@@ -995,7 +995,7 @@ type OpenAIResponsesStreamEventVariant =
 export type OpenAIResponsesReasoningItem = OpenAIResponsesInputReasoning | OpenAIResponsesOutputReasoning;
 
 export { isOpenAIResponsesTerminalEvent, isOpenAIResponsesErrorEvent, openaiResponsesResultFromStreamEvent } from './terminal-event.ts';
-export { isOpenAIResponsesAssistantInputItem } from './assistant-items.ts';
+export { isOpenAIResponsesAssistantInputItem, isOpenAIResponsesOutputBoundaryItem } from './assistant-items.ts';
 export {
   WEB_SEARCH_HOSTED_TYPE_NAMES,
   collectOpenAIResponsesToolEntries,

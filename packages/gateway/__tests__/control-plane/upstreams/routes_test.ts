@@ -781,3 +781,25 @@ test('manual Ollama usage refresh commits activity and current balance together'
   });
   assertEquals(paths.toSorted(), ['/api/balance', '/api/me', '/api/usage']);
 });
+
+test('POST /api/upstreams validates and serializes custom openaiResponsesRetentionSeconds', async () => {
+  const { adminSession } = await setupAppTest();
+
+  const invalidRes = await requestApp(
+    '/api/upstreams',
+    authed(adminSession, createBody({
+      config: { ...customConfig, openaiResponsesRetentionSeconds: -5 },
+    })),
+  );
+  assertEquals(invalidRes.status, 400);
+
+  const createdRes = await requestApp(
+    '/api/upstreams',
+    authed(adminSession, createBody({
+      config: { ...customConfig, openaiResponsesRetentionSeconds: 86400 },
+    })),
+  );
+  assertEquals(createdRes.status, 201);
+  const created = await createdRes.json() as JsonObject;
+  assertEquals(created.config.openaiResponsesRetentionSeconds, 86400);
+});

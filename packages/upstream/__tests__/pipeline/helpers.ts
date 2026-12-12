@@ -36,6 +36,7 @@ export const stubUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}):
 export const stubUpstreamServices = (overrides: Partial<UpstreamServices> = {}): UpstreamServices => ({
   http: overrides.http ?? { fetcher: () => directFetcher },
   repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
+  ...(overrides.responsesSession !== undefined ? { responsesSession: overrides.responsesSession } : {}),
 });
 
 export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): UpstreamModel => ({

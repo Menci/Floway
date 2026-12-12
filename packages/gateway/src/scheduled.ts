@@ -3,6 +3,7 @@ import type { ScheduledMaintenanceRepo } from './repo/types.ts';
 import { sweepExpirations } from './scheduled/expiration-sweeps.ts';
 import { scheduleModelsCacheRefreshes } from './scheduled/models-refresh.ts';
 import { collectSpilledFiles } from './scheduled/spilled-files.ts';
+import { sweepUpstreamResponsesState } from './scheduled/upstream-responses-state.ts';
 import { runUpstreamScheduledTasks } from './scheduled/upstreams.ts';
 import { getImageCacheStore, type BackgroundScheduler } from '@floway-dev/platform';
 
@@ -73,6 +74,8 @@ export const runScheduledMaintenance = async (
     };
     try {
       await runSweep('expirations.sweep', () => sweepExpirations(nowMs));
+      await heartbeat.assertOwned();
+      await runSweep('upstreamResponsesState.sweep', () => sweepUpstreamResponsesState(nowMs));
       await heartbeat.assertOwned();
       await runSweep('spilledFiles.collect', () => collectSpilledFiles(nowMs));
       await heartbeat.assertOwned();

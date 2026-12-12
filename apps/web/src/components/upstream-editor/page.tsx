@@ -18,6 +18,7 @@ import {
   modelsEditable,
   updateBody,
   valuesFromRecord,
+  type CustomEditorConfig,
   type ModelListingFailure,
   type UpstreamEditorLoaderData,
   type UpstreamEditorValues,
@@ -101,8 +102,15 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     if (values.modelPrefix?.addressable.length === 0) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.prefix', path: ['modelPrefix'] });
     if (!modelsAreValid(values.manualModels, record.kind)) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.models', path: ['manualModels'] });
     if (record.kind === 'custom') {
-      const config = values.config as Extract<UpstreamRecord, { kind: 'custom' }>['config'];
+      const config = values.config as CustomEditorConfig;
       refineCustomIngressHeaderRules(config.ingressHeadersRules, ctx);
+      if (config.openaiResponsesRetentionSeconds === 'invalid') {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'common.retention.invalid',
+          path: ['config', 'openaiResponsesRetentionSeconds'],
+        });
+      }
     }
     // An upstream that already exists keeps the credential it was created
     // with, and the editor never sends it back.

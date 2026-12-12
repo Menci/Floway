@@ -6,7 +6,7 @@ import { querySqlPerformanceSlices } from './performance-slices-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { generateSessionToken } from './session-tokens.ts';
 import { SqlSpilledFilesRepo } from './spilled-files-sql.ts';
-import { runStatements } from './sql-batch.ts';
+import { requireChanges, runStatements } from './sql-batch.ts';
 import type {
   AccessRecordsRepo,
   ApiKey,
@@ -50,6 +50,7 @@ import type {
   SessionsRepo,
   UpstreamModelsRepo,
   UpstreamRepo,
+  UpstreamResponsesStateRepo,
   UsageMetricRecord,
   UsageRecord,
   UsageOverviewQueryOptions,
@@ -62,6 +63,7 @@ import type {
 } from './types.ts';
 import { SqlUpstreamMetricsRepo } from './upstream-metrics-sql.ts';
 import { SqlUpstreamModelsRepo, SqlUpstreamRepo } from './upstream-models-sql.ts';
+import { SqlUpstreamResponsesStateRepo } from './upstream-responses-state-sql.ts';
 import { usageMetricRows } from './usage-metrics.ts';
 import { querySqlUsageOverview } from './usage-overview-sql.ts';
 import {
@@ -260,19 +262,37 @@ class SqlApiKeyRepo implements ApiKeyRepo {
   }
 
   async softDelete(id: string): Promise<boolean> {
-    const result = await this.db
-      .prepare('UPDATE api_keys SET deleted_at = ?, responses_retention_seconds = 0 WHERE id = ? AND deleted_at IS NULL')
-      .bind(new Date().toISOString(), id)
-      .run();
-    return (result.meta.changes ?? 0) > 0;
+    const results = await runStatements(this.db, [
+      this.db
+        .prepare('UPDATE api_keys SET deleted_at = ?, responses_retention_seconds = 0 WHERE id = ? AND deleted_at IS NULL')
+        .bind(new Date().toISOString(), id),
+      // Drive the primary key `(upstream_id, api_key_id, prefix_hash)` through
+      // the small `upstreams` table so key deletion never full-scans the state table.
+      this.db
+        .prepare(
+          `DELETE FROM upstream_responses_state
+           WHERE upstream_id IN (SELECT id FROM upstreams)
+             AND api_key_id = ?`,
+        )
+        .bind(id),
+    ]);
+    return requireChanges(results[0], `apiKeys.softDelete(${id})`) > 0;
   }
 
   async softDeleteByUserId(userId: number): Promise<number> {
-    const result = await this.db
-      .prepare('UPDATE api_keys SET deleted_at = ?, responses_retention_seconds = 0 WHERE user_id = ? AND deleted_at IS NULL')
-      .bind(new Date().toISOString(), userId)
-      .run();
-    return result.meta.changes ?? 0;
+    const results = await runStatements(this.db, [
+      this.db
+        .prepare('UPDATE api_keys SET deleted_at = ?, responses_retention_seconds = 0 WHERE user_id = ? AND deleted_at IS NULL')
+        .bind(new Date().toISOString(), userId),
+      this.db
+        .prepare(
+          `DELETE FROM upstream_responses_state
+           WHERE upstream_id IN (SELECT id FROM upstreams)
+             AND api_key_id IN (SELECT id FROM api_keys WHERE user_id = ?)`,
+        )
+        .bind(userId),
+    ]);
+    return requireChanges(results[0], `apiKeys.softDeleteByUserId(${userId})`);
   }
 
   async deleteAll(): Promise<void> {
@@ -1801,6 +1821,7 @@ export class SqlRepo implements Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: OpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: OpenAIResponsesSnapshotsRepo;
+  upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;
   scheduledMaintenance: ScheduledMaintenanceRepo;
@@ -1864,6 +1885,7 @@ export class SqlRepo implements Repo {
     this.modelAliases = new SqlModelAliasesRepo(db);
     this.openaiResponsesItems = new SqlOpenAIResponsesItemsRepo(db, fileStore);
     this.openaiResponsesSnapshots = new SqlOpenAIResponsesSnapshotsRepo(db);
+    this.upstreamResponsesState = new SqlUpstreamResponsesStateRepo(db);
     this.spilledFiles = new SqlSpilledFilesRepo(db);
     this.expirationSweeps = new SqlExpirationSweepsRepo(db);
     this.scheduledMaintenance = new SqlScheduledMaintenanceRepo(db);

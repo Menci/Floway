@@ -4,7 +4,6 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
-import { RetentionField, parsedRetention, type RetentionValue } from './retention-field';
 import { keySourceFields, keyWriteBody, refineKeySource, type KeySource } from './source';
 import { KeySourceControl } from './source-field';
 import { api, callApi } from '../../api/client';
@@ -15,6 +14,7 @@ import { DialogShell } from '../ui/dialog-shell';
 import { Input } from '../ui/fluent-form-controls';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { useOutcomeToasts } from '../ui/outcome-toast';
+import { RetentionField, parsedRetention, type RetentionValue } from '../ui/retention-field';
 import { SettingsCard, SettingsSwitch } from '../ui/settings-card';
 import { useDiscardGuard } from '../ui/use-discard-guard';
 import { UpstreamAccessControl } from '../upstreams/access-control';
@@ -78,7 +78,7 @@ export function KeyDialog(props: KeyDialogProps) {
             if (value[field] === 'invalid') {
               ctx.addIssue({
                 code: 'custom',
-                message: 'apiKeys.retention.invalid',
+                message: 'common.retention.invalid',
                 path: [field],
               });
             }

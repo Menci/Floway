@@ -2,9 +2,9 @@ import type InputMask from 'imask/esm/controls/input';
 import IMask from 'imask/esm/imask';
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 
+import { Combobox, LISTBOX_POSITIONING } from './fluent-form-controls';
 import { MaskedRetention, type DurationUnit, type FormatDuration, type MaskedRetentionOptions, type MaskedRetentionValue } from './retention-mask';
 import { fluentComponents } from '../../fluent';
-import { Combobox, LISTBOX_POSITIONING } from '../ui/fluent-form-controls';
 
 const { Option } = fluentComponents;
 
@@ -46,7 +46,9 @@ const editorStateFor = (
 // IMask owns the text and selection while Fluent owns the options and popup.
 // Keeping that bridge here gives every retention field the same editing model.
 export function RetentionCombobox({
+  align = 'end',
   ariaDescribedBy,
+  className = '!w-auto flex-none',
   defaultUnit,
   disabled,
   formatDuration,
@@ -59,7 +61,9 @@ export function RetentionCombobox({
   presets,
   value,
 }: {
+  align?: 'start' | 'end' | undefined;
   ariaDescribedBy?: string | undefined;
+  className?: string | undefined;
   defaultUnit: DurationUnit;
   disabled: boolean;
   formatDuration: FormatDuration;
@@ -167,7 +171,7 @@ export function RetentionCombobox({
     aria-describedby={ariaDescribedBy}
     aria-invalid={invalid || undefined}
     aria-label={label}
-    className="!w-auto flex-none"
+    className={className}
     disabled={disabled}
     freeform
     // An input has no intrinsic content width, so the character count sizes the
@@ -181,7 +185,7 @@ export function RetentionCombobox({
     onOptionSelect={(_, data) => data.optionValue !== undefined && selectChoice(data.optionValue as Exclude<Choice, 'custom'>)}
     open={open}
     placeholder={placeholder}
-    positioning={{ ...LISTBOX_POSITIONING, align: 'end' }}
+    positioning={{ ...LISTBOX_POSITIONING, align }}
     selectedOptions={editor.choice === 'custom' ? [] : [editor.choice]}
     ref={setInput}
     value={editor.custom}

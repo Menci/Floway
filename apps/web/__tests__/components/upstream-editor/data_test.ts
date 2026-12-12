@@ -1,7 +1,15 @@
 import { expect, test } from 'vitest';
 
 import type { UpstreamRecord } from '../../../src/api/types';
-import { canFetchModelCatalog, createBody, manualModelsSupported, previewRecord, updateBody, valuesFromRecord } from '../../../src/components/upstream-editor/data';
+import {
+  canFetchModelCatalog,
+  createBody,
+  manualModelsSupported,
+  previewRecord,
+  updateBody,
+  valuesFromRecord,
+  type CustomEditorConfig,
+} from '../../../src/components/upstream-editor/data';
 import { upstreamRecord } from '../../api/upstream-fixture';
 
 type CustomRecord = Extract<UpstreamRecord, { kind: 'custom' }>;
@@ -18,6 +26,7 @@ const record = upstreamRecord('up_custom', {
       { key: 'x-route', value: 'fast' },
     ],
     modelsFetch: { enabled: false, authStyle: 'bearer' },
+    openaiResponsesRetentionSeconds: 0,
   },
   manual_models: [],
   state: null,
@@ -60,4 +69,17 @@ test('Kimi Code only allows catalog fetch once persisted and preserves connectio
   expect(previewRecord(record, values).config).toEqual(expected);
   expect(updateBody(record, values, 'full').config).toEqual(expected);
   expect(canFetchModelCatalog({ ...record, id: 'up_kimi' }, { region: 'china', apiKeySet: true })).toBe(true);
+});
+
+test('Custom editor round-trips openaiResponsesRetentionSeconds and rejects invalid values on serialization', () => {
+  const customWithRetention = {
+    ...record,
+    config: { ...record.config, openaiResponsesRetentionSeconds: 86400 },
+  };
+  const values = valuesFromRecord(customWithRetention);
+  expect((values.config as CustomEditorConfig).openaiResponsesRetentionSeconds).toBe(86400);
+  expect((createBody(customWithRetention, values).config as CustomRecord['config']).openaiResponsesRetentionSeconds).toBe(86400);
+
+  (values.config as CustomEditorConfig).openaiResponsesRetentionSeconds = 'invalid';
+  expect(() => createBody(customWithRetention, values)).toThrow(TypeError);
 });

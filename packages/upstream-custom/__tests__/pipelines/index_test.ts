@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { customPipelines } from '../../src/pipelines/index.ts';
+import { isReplayableBody, readReplayableBody, type FetchInit } from '@floway-dev/http';
 import { getHeader, getHeaders, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import {
   jsonResponse,
@@ -11,6 +12,11 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import type { HttpCaptureRequest } from '@floway-dev/upstream';
+
+const readBodyJson = async (body: FetchInit['body']): Promise<Record<string, unknown>> => {
+  const init = isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null);
+  return JSON.parse(await new Response(init).text()) as Record<string, unknown>;
+};
 
 const captureRecorder = (captured: HttpCaptureRequest[]) => (request: HttpCaptureRequest) => {
   captured.push(request);
@@ -145,5 +151,150 @@ describe('customPipelines', () => {
     );
 
     expect(errRun.response.response.ok).toBe(false);
+  });
+
+  test('openaiResponses chains stored turns scoped by ingressHeadersRules and disables session when retention is 0 or store-false flag is enabled', async () => {
+    const rows = new Map<string, { prefixHash: string; responseId: string; expiresAt: number }>();
+    const responsesSession = {
+      lookupLongestPrefix: async (_upstreamId: string, hashes: readonly string[], nowMs: number) => {
+        for (const h of hashes) {
+          const row = rows.get(h);
+          if (row !== undefined && row.expiresAt > nowMs) return row;
+        }
+        return null;
+      },
+      upsert: async (record: { prefixHash: string; responseId: string; expiresAt: number }) => {
+        rows.set(record.prefixHash, { prefixHash: record.prefixHash, responseId: record.responseId, expiresAt: record.expiresAt });
+      },
+      deleteAncestors: async () => 0,
+    };
+
+    const makeSnapshot = (retentionSeconds: number) => stubUpstreamSnapshot({
+      kind: 'custom',
+      config: {
+        baseUrl: 'https://custom.example.com',
+        apiKey: 'sk-test',
+        endpoints: { openaiResponses: {} },
+        ingressHeadersRules: [
+          { key: 'X-Tenant-Id', value: null },
+          { key: 'X-Static-Tag', value: 'fixed' },
+        ],
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+        openaiResponsesRetentionSeconds: retentionSeconds,
+      },
+    });
+
+    const wireBodies: Record<string, unknown>[] = [];
+    const run = async (options: {
+      readonly retentionSeconds: number;
+      readonly input: readonly ({ readonly type: 'message'; readonly role: 'user' | 'assistant'; readonly content: string })[];
+      readonly headers: readonly (readonly [string, string])[];
+      readonly enabledFlags?: readonly ('openai-responses-store-false')[];
+    }) => {
+      await runPipeline(
+        customPipelines.openaiResponses,
+        {
+          'inbound.http.headers': options.headers,
+          upstream: makeSnapshot(options.retentionSeconds),
+          model: stubUpstreamModel({
+            upstreamModelId: 'gpt-5',
+            ...(options.enabledFlags !== undefined ? { enabledFlags: options.enabledFlags } : {}),
+          }),
+          payload: { input: [...options.input] },
+        },
+        stubUpstreamServices({
+          responsesSession,
+          http: {
+            fetcher: () => async (_url, init) => {
+              wireBodies.push(await readBodyJson(init?.body));
+              const n = wireBodies.length;
+              const msg = {
+                type: 'message',
+                id: `msg_${n}`,
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: `Reply ${n}`, annotations: [] }],
+              };
+              return sseResponse(
+                'event: response.completed\n'
+                + `data: ${JSON.stringify({
+                  type: 'response.completed',
+                  sequence_number: 0,
+                  response: {
+                    id: `resp_${n}`,
+                    object: 'response',
+                    model: 'gpt-5',
+                    status: 'completed',
+                    output: [msg],
+                    error: null,
+                    incomplete_details: null,
+                  },
+                })}\n\n`,
+              );
+            },
+          },
+        }),
+        {
+          onResponse: async (res, host) => {
+            if (res.response.ok) {
+              for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+            }
+          },
+        },
+      );
+    };
+
+    await run({
+      retentionSeconds: 3600,
+      headers: [['x-tenant-id', 't-1'], ['x-ignored', 'a']],
+      input: [{ type: 'message', role: 'user', content: 'hi' }],
+    });
+    expect(wireBodies[0]!.previous_response_id).toBeUndefined();
+
+    await run({
+      retentionSeconds: 3600,
+      headers: [['X-Tenant-Id', 't-1'], ['x-ignored', 'b']],
+      input: [
+        { type: 'message', role: 'user', content: 'hi' },
+        { type: 'message', role: 'assistant', content: 'Reply 1' },
+        { type: 'message', role: 'user', content: 'same tenant' },
+      ],
+    });
+    expect(wireBodies[1]!.previous_response_id).toBe('resp_1');
+    expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'same tenant' }]);
+
+    await run({
+      retentionSeconds: 3600,
+      headers: [['x-tenant-id', 't-2']],
+      input: [
+        { type: 'message', role: 'user', content: 'hi' },
+        { type: 'message', role: 'assistant', content: 'Reply 1' },
+        { type: 'message', role: 'user', content: 'other tenant' },
+      ],
+    });
+    expect(wireBodies[2]!.previous_response_id).toBeUndefined();
+
+    await run({
+      retentionSeconds: 0,
+      headers: [['x-tenant-id', 't-1']],
+      input: [
+        { type: 'message', role: 'user', content: 'hi' },
+        { type: 'message', role: 'assistant', content: 'Reply 1' },
+        { type: 'message', role: 'user', content: 'retention zero' },
+      ],
+    });
+    expect(wireBodies[3]!.previous_response_id).toBeUndefined();
+
+    await run({
+      retentionSeconds: 3600,
+      headers: [['x-tenant-id', 't-1']],
+      enabledFlags: ['openai-responses-store-false'],
+      input: [
+        { type: 'message', role: 'user', content: 'hi' },
+        { type: 'message', role: 'assistant', content: 'Reply 1' },
+        { type: 'message', role: 'user', content: 'flag disabled' },
+      ],
+    });
+    expect(wireBodies[4]!.previous_response_id).toBeUndefined();
   });
 });

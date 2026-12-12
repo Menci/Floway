@@ -21,6 +21,7 @@ const customRecord = (apiKey: string, modelsFetchEnabled = false) => upstreamRec
     endpoints: { openaiChatCompletions: {} },
     ingressHeadersRules: [],
     modelsFetch: { enabled: modelsFetchEnabled, authStyle: 'bearer' },
+    openaiResponsesRetentionSeconds: 0,
   },
   manual_models: [],
   state: null,

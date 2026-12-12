@@ -12,6 +12,7 @@ import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/b
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
+  makeTestCustomUpstreamConfig,
   makeTestUpstreamModel,
   withUpstreamHandlers,
   type TestPipelineEnv,
@@ -57,6 +58,7 @@ export const seedUpstreamModel = async (
   options: {
     readonly upstreamId?: string;
     readonly kind?: UpstreamKind;
+    readonly config?: unknown;
     readonly model?: Partial<UpstreamModel>;
     readonly extraModels?: readonly Partial<UpstreamModel>[];
   } = {},
@@ -71,7 +73,7 @@ export const seedUpstreamModel = async (
     enabled: true,
     usageRefreshIntervalMinutes: 0,
     sortOrder: 0,
-    config: {},
+    config: options.config ?? (kind === 'custom' ? makeTestCustomUpstreamConfig() : {}),
     state: {},
     flagOverrides: {},
     disabledPublicModelIds: [],

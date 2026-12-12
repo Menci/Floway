@@ -722,6 +722,39 @@ export interface OpenAIResponsesSnapshotsRepo {
   deleteAll(): Promise<void>;
 }
 
+export interface StoredUpstreamResponsesState {
+  readonly upstreamId: string;
+  readonly apiKeyId: string;
+  readonly prefixHash: string;
+  readonly responseId: string;
+  readonly parentPrefixHash: string | null;
+  readonly expiresAt: number;
+}
+
+export interface UpstreamResponsesStateMatch {
+  readonly prefixHash: string;
+  readonly responseId: string;
+  readonly expiresAt: number;
+}
+
+// Data-plane backend contract for upstream stateful OpenAI Responses prefix
+// tracking. Kept free of SQL/lifecycle methods so non-SQL backends (such as
+// ephemeral WebSocket/Durable Object state) can implement the same contract.
+export interface UpstreamResponsesStateBackend {
+  lookupLongestPrefix(
+    upstreamId: string,
+    apiKeyId: string,
+    candidateHashesDesc: readonly string[],
+    nowMs: number,
+  ): Promise<UpstreamResponsesStateMatch | null>;
+  upsert(record: StoredUpstreamResponsesState, expectedUpstreamVersion: number): Promise<void>;
+  deleteAncestors(upstreamId: string, apiKeyId: string, prefixHash: string): Promise<number>;
+}
+
+export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBackend {
+  deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
+}
+
 export interface SpilledFilesRepo {
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]>;
   acknowledge(token: string): Promise<number>;
@@ -795,6 +828,7 @@ export interface Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: OpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: OpenAIResponsesSnapshotsRepo;
+  upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;
   scheduledMaintenance: ScheduledMaintenanceRepo;

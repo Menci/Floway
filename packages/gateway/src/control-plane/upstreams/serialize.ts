@@ -61,6 +61,7 @@ export const upstreamRecordToJson = (
         ...(config.pathOverrides !== undefined ? { pathOverrides: clone(config.pathOverrides) } : {}),
         ingressHeadersRules: clone(config.ingressHeadersRules),
         modelsFetch: clone(config.modelsFetch),
+        openaiResponsesRetentionSeconds: config.openaiResponsesRetentionSeconds,
         apiKeySet: hasSecret(config.apiKey),
       },
       manual_models: clone([...manualModels]),
@@ -247,7 +248,20 @@ export const blueprintUpstreamRecord = (kind: UpstreamKind): BlueprintSerialized
     // OpenAI-compatible chat endpoint whose model catalog the upstream itself
     // publishes. The blueprint is the create form's opening record, so this is
     // the only place a new upstream's starting values are decided.
-    return { ...base, kind, config: { baseUrl: '', apiKey: '', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [], modelsFetch: { enabled: true, authStyle: 'bearer' } }, manual_models: [], state: null };
+    return {
+      ...base,
+      kind,
+      config: {
+        baseUrl: '',
+        apiKey: '',
+        endpoints: { openaiChatCompletions: {} },
+        ingressHeadersRules: [],
+        modelsFetch: { enabled: true, authStyle: 'bearer' },
+        openaiResponsesRetentionSeconds: 0,
+      },
+      manual_models: [],
+      state: null,
+    };
   case 'azure':
     return { ...base, kind, config: { endpoint: '', apiKey: '' }, manual_models: [], state: null };
   case 'vertex':

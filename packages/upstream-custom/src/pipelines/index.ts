@@ -7,7 +7,7 @@ import {
 import { applyCustomProtocolHeaders } from './lib/headers.ts';
 import { customFilterInboundHeadersStage } from './stages/filter-inbound-headers.ts';
 import { customNormalizeGeminiModelStage } from './stages/normalize-gemini-model.ts';
-import { compose, required } from '@floway-dev/pipeline';
+import { compose, headersToPlainEntries, required } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
@@ -18,6 +18,8 @@ import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
+  createManageOpenAIResponsesSessionStage,
+  hasFlag,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -109,6 +111,14 @@ export const customPipelines = {
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
+      createManageOpenAIResponsesSessionStage({
+        name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
+        resolveRetentionSeconds: (upstream, model) =>
+          hasFlag(model, 'openai-responses-store-false')
+            ? 0
+            : parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
+        resolveScopeHeaders: ({ headers }) => headersToPlainEntries(headers),
+      }),
       buildCustomHttpRequest('openaiResponses', ({ model, payload, headers }, config) => ({
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
         method: 'POST',

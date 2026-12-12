@@ -13,6 +13,7 @@ import type {
 import type { UpstreamModel } from '../model.ts';
 import type { UpstreamSnapshot } from '../record.ts';
 import type { UpstreamRuntimeRepo } from '../repo.ts';
+import type { UpstreamResponsesSessionStore } from '../responses-session.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
   defineSpace,
@@ -37,6 +38,7 @@ export interface UpstreamHttpService {
 export interface UpstreamServices {
   readonly http: UpstreamHttpService;
   readonly repo: UpstreamRuntimeRepo;
+  readonly responsesSession?: UpstreamResponsesSessionStore;
 }
 
 interface UpstreamRequest {
