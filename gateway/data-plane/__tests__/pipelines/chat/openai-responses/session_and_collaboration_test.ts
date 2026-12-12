@@ -36,6 +36,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
             events: makeSimpleResponseEvents({
               text: replyText,
               responseId: `resp_up_${seenPayloads.length}`,
+              previousResponseId: seenPayloads.length === 1 ? 'resp_up_leaked' : null,
               messageId: `msg_${seenPayloads.length}`,
             }).map(e => ok(e)),
           },
@@ -51,10 +52,12 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
         },
       });
       expect(turn1.response.status, turn1.bodyText).toBe(200);
-      const turn1Json = JSON.parse(turn1.bodyText) as { id: string };
+      const turn1Json = JSON.parse(turn1.bodyText) as { id: string; previous_response_id: string | null };
       expect(turn1Json.id).toMatch(/^resp_/);
+      expect(turn1Json.previous_response_id).toBeNull();
 
-      // Verify turn 2 hydrates full turn 1 input + output from per-request repo.
+      // Verify turn 2 hydrates full turn 1 input + output from per-request repo
+      // and echoes the client's Floway previous_response_id despite upstream null.
       const turn2 = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
         body: {
           model: 'gpt-test',
@@ -65,6 +68,8 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
         },
       });
       expect(turn2.response.status, turn2.bodyText).toBe(200);
+      const turn2Json = JSON.parse(turn2.bodyText) as { previous_response_id: string | null };
+      expect(turn2Json.previous_response_id).toBe(turn1Json.id);
       expect(seenPayloads).toHaveLength(2);
       const turn2Payload = seenPayloads[1]!;
       expect(turn2Payload.previous_response_id).toBeUndefined();
