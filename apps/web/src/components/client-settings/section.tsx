@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { ClientSettingsCards } from './cards';
 import {
@@ -37,15 +37,17 @@ export function ClientSettingsSection({
 }) {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
+  const [prevInitial, setPrevInitial] = useState(initialSettings);
   const [saved, setSaved] = useState<ClientSettingsOverrides>(initialSettings);
   const [draft, setDraft] = useState<ClientSettingsDraft>(() => draftFromClientSettings(initialSettings));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  if (initialSettings !== prevInitial) {
+    setPrevInitial(initialSettings);
     setSaved(initialSettings);
     setDraft(draftFromClientSettings(initialSettings));
-  }, [initialSettings]);
+  }
 
   const invalid = hasInvalidClientSettingsDraft(draft);
   const dirty = !invalid && !areClientSettingsOverridesEqual(toClientSettingsOverrides(draft), saved);
