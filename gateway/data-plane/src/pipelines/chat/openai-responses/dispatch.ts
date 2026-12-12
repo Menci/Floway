@@ -6,7 +6,7 @@ import {
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
   openaiResponsesUnsupportedModelError,
-} from './lib/encode-http.ts';
+} from './lib/errors.ts';
 import { openaiResponsesTargetPicker } from './lib/shape.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';

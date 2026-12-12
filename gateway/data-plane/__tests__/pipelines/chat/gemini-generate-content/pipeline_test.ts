@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { renderGeminiGenerateContentError } from '../../../../src/pipelines/chat/gemini-generate-content/lib/encode-http.ts';
+import { renderGeminiGenerateContentError } from '../../../../src/pipelines/chat/gemini-generate-content/lib/errors.ts';
 import {
   stripSafetySettingsFromPayload,
   stripUnsupportedPartFieldsFromPayload,

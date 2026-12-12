@@ -3,7 +3,7 @@ import {
   chatTranslatedResponseEdge,
   executePairwiseTranslation,
 } from '../../common/index.ts';
-import { anthropicMessagesInputError } from '../lib/encode-http.ts';
+import { anthropicMessagesInputError } from '../lib/errors.ts';
 import { anthropicMessagesGenerateTargetPicker } from '../lib/shape.ts';
 import {
   defineBranch,

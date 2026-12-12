@@ -1,4 +1,4 @@
-import { anthropicMessagesGatewayError } from './lib/encode-http.ts';
+import { anthropicMessagesGatewayError } from './lib/errors.ts';
 import {
   anthropicMessagesUsageOptions,
   createAnthropicMessagesStreamCompletenessTracker,

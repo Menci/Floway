@@ -14,7 +14,7 @@ import {
   toOwnedBytes,
 } from '../../../../common/index.ts';
 import { getCompiledDataPlane } from '../../../../compiled.ts';
-import { openaiResponsesStreamErrorMessage } from '../../lib/encode-http.ts';
+import { openaiResponsesStreamErrorMessage } from '../../lib/errors.ts';
 import {
   createExternalImageFetcher,
   type ExternalImageFetcher,

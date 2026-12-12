@@ -1,4 +1,4 @@
-import { geminiGenerateContentGatewayError } from './lib/encode-http.ts';
+import { geminiGenerateContentGatewayError } from './lib/errors.ts';
 import {
   createGeminiGenerateContentStreamCompletenessTracker,
   geminiGenerateContentUsageOptions,

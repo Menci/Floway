@@ -3,7 +3,7 @@ import {
   type GatewayServices,
   type InboundHttpResponseValue,
 } from '../../../common/index.ts';
-import { geminiGenerateContentRpcErrorPayload } from '../lib/encode-http.ts';
+import { geminiGenerateContentRpcErrorPayload } from '../lib/errors.ts';
 import { parseGeminiGenerateContentUrl } from '../lib/parse-http.ts';
 import {
   defineBranch,

@@ -423,7 +423,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     expect(envStrErr.dumpStubs.stored[0]!.record.meta.error).toMatchObject({ kind: 'failed' });
   });
 
-  it('handles terminal stream Err and catches mid-stream panics cleanly inside encode-http', async () => {
+  it('handles terminal stream Err and catches mid-stream panics cleanly inside encode-protocol-response', async () => {
     const envErr = createTestPipelineEnv();
     const bgErr: Promise<unknown>[] = [];
     await seedAudioModel(envErr);
@@ -457,7 +457,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     await Promise.all(bgErr);
     expect((await envErr.repo.performance.listAll())[0]!.errorsNoOutput).toBe(1);
 
-    // Mid-stream panic inside upstream generator: caught in encode-http, logged, dump failed, cursor discarded.
+    // Mid-stream panic inside upstream generator: caught in encode-protocol-response, logged, dump failed, cursor discarded.
     const envPanic = createTestPipelineEnv();
     const bgPanic: Promise<unknown>[] = [];
     await seedAudioModel(envPanic);

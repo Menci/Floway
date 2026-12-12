@@ -4,7 +4,7 @@ import { createDataPlaneAuthMiddleware, servePipelineHttp } from './hosts/http.t
 import { servePipelineWebSocket } from './hosts/websocket.ts';
 import { serveGeminiModelInfo } from './models/gemini.ts';
 import { isGeminiClient, serveModels } from './models/http.ts';
-import { renderGeminiGenerateContentHostError } from './pipelines/chat/gemini-generate-content/lib/encode-http.ts';
+import { renderGeminiGenerateContentHostError } from './pipelines/chat/gemini-generate-content/lib/errors.ts';
 import type { CompiledGatewayHttpRoute, HostErrorRenderer } from './pipelines/common/index.ts';
 import { renderOpenAIHostError } from './pipelines/common/lib/openai-errors.ts';
 import { getCompiledDataPlane } from './pipelines/compiled.ts';

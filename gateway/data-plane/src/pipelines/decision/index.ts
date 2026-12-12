@@ -5,10 +5,11 @@ import { toInternalDebugError } from '../../shared/internal-error.ts';
 import { tokenUsage } from '../../shared/telemetry/usage.ts';
 import {
   createDispatchUpstreamStage,
-  createEncodeJsonHttpStage,
+  createEncodeProtocolResponseStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   defineHttpRoute,
+  encodeHttpStage,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
@@ -108,8 +109,9 @@ const createDecisionRoute = (sourceProtocol: DecisionProtocol) => defineHttpRout
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       createParseDecisionHttpStage(sourceProtocol),
-      createEncodeJsonHttpStage({
-        name: `gateway:decision:${sourceProtocol}:encode-http`,
+      encodeHttpStage,
+      createEncodeProtocolResponseStage({
+        name: `gateway:decision:${sourceProtocol}:encode-protocol-response`,
         wrapNonJson: wrapNonJsonApiError,
       }),
       createResolveCandidatesStage({

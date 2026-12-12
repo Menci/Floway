@@ -3,30 +3,21 @@ import {
   toInternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
-  createEncodeDualModeHttpStage,
-  jsonRenderedHttpError,
-  jsonResponseHeaders,
-  sseResponseHeaders,
+  createEncodeInboundProtocolResponseStage,
   type GatewayServices,
   type SseStreamHandlers,
 } from '../../../common/index.ts';
-import { openaiInternalErrorPayload } from '../../../common/lib/openai-errors.ts';
-import {
-  createOpenAIResponsesCollector,
-  wrapNonJsonOpenAIResponsesError,
-} from '../lib/encode-http.ts';
+import { wrapNonJsonOpenAIResponsesError } from '../lib/errors.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../lib/items.ts';
 import {
   setHeader,
-  type HttpHeaders,
   type StageScope,
 } from '@floway-dev/pipeline';
 import {
   eventFrame,
-  sseCommentFrame,
   sseFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
@@ -39,23 +30,9 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { HttpResponseHead } from '@floway-dev/upstream';
 
-const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L82-L86
 const DONE_FRAME = sseFrame('[DONE]');
-
-const buildOpenAIResponsesJsonHeaders = (head: HttpResponseHead): HttpHeaders => setHeader(
-  jsonResponseHeaders(head),
-  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
-  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
-);
-
-const buildOpenAIResponsesSseHeaders = (head: Pick<HttpResponseHead, 'headers'>): HttpHeaders => setHeader(
-  sseResponseHeaders(head),
-  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
-  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
-);
 
 const createOpenAIResponsesSseHandlers = (
   _req: Record<never, never>,
@@ -116,7 +93,6 @@ const createOpenAIResponsesSseHandlers = (
   };
 
   return {
-    keepAliveFrame: KEEP_ALIVE_FRAME,
     panicLogMessage: 'OpenAI Responses streaming panic',
     onEvent: rawEvent => {
       if (emittedTerminal) return [];
@@ -169,17 +145,22 @@ const createOpenAIResponsesSseHandlers = (
       if (upstreamFailure !== undefined) return buildFailedTrailer(upstreamFailure);
       return [];
     },
-    onStreamError: streamError => encodeOpenAIResponsesSseFailure(streamError),
-    onPanic: panic => encodeOpenAIResponsesSseFailure(panic),
+    onError: error => encodeOpenAIResponsesSseFailure(error),
   };
 };
 
-export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('openaiResponses', {
-  name: 'gateway:openai-responses:encode-http',
+export const encodeOpenAIResponsesResponseStage = createEncodeInboundProtocolResponseStage({
+  name: 'gateway:openai-responses:encode-protocol-response',
   wrapNonJson: wrapNonJsonOpenAIResponsesError,
-  createCollector: (_head, dump) => createOpenAIResponsesCollector(dump),
-  renderStreamError: cause => jsonRenderedHttpError(502, openaiInternalErrorPayload(cause)),
+  okHeaders: headers => setHeader(
+    headers,
+    OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
+    OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
+  ),
   createSseHandlers: createOpenAIResponsesSseHandlers,
-  jsonHeaders: buildOpenAIResponsesJsonHeaders,
-  sseHeaders: buildOpenAIResponsesSseHeaders,
+});
+
+export const encodeOpenAIResponsesCompactResponseStage = createEncodeInboundProtocolResponseStage({
+  name: 'gateway:openai-responses-compact:encode-protocol-response',
+  wrapNonJson: wrapNonJsonOpenAIResponsesError,
 });

@@ -9,7 +9,7 @@ import {
   type GatewayServices,
   type RenderedHttpError,
 } from '../../../../src/pipelines/common/index.ts';
-import { collectStream } from '../../../../src/pipelines/common/stages/encode-http.ts';
+import { collectStream } from '../../../../src/pipelines/common/stages/collect-stream.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import {
   compile,
@@ -73,7 +73,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         }
         let text = '';
         let stopped = false;
-        const collected = await collectStream<AnthropicMessagesStreamEventEx, AnthropicMessagesResult>(
+        const collected = await collectStream<AnthropicMessagesStreamEventEx, AnthropicMessagesResult, RenderedHttpError>(
           scope,
           response.value.body,
           {

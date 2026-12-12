@@ -327,7 +327,7 @@ describe('completions/openai-completions flat pipeline', () => {
         body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi' } },
       })).rejects.toThrow(RangeError);
 
-      // Streaming: RangeError in finish() panics stream -> caught by encode-http, logged, SSE error emitted.
+      // Streaming: RangeError in finish() panics stream -> caught by encode-protocol-response, logged, SSE error emitted.
       mode = 'sse-bad-flag';
       const logs: LogEntry[] = [];
       const ssePanic = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiCompletions, env.services, {

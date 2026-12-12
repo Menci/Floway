@@ -248,7 +248,7 @@ describe('chat/openai-chat-completions pipeline', () => {
         body: jsonBody({ model: 'gpt-exclusive', messages: [{ role: 'user', content: 'hi' }] }),
       })).rejects.toThrow(RangeError);
 
-      // Streaming: mid-stream RangeError caught by encode-http, logged, and rendered as SSE error frame.
+      // Streaming: mid-stream RangeError caught by encode-protocol-response, logged, and rendered as SSE error frame.
       const logs: LogEntry[] = [];
       const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env.services, {
         body: jsonBody({ model: 'gpt-exclusive', stream: true, messages: [{ role: 'user', content: 'hi' }] }),

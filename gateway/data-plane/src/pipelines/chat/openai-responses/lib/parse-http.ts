@@ -1,4 +1,4 @@
-import { openaiResponsesInputErrorBody } from './encode-http.ts';
+import { openaiResponsesInputErrorBody } from './errors.ts';
 import {
   isJsonObject,
   type HttpRequestBody,

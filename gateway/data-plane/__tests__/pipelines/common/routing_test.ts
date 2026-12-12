@@ -12,11 +12,11 @@ import {
 import { protocolError } from '../../../src/pipelines/common/lib/errors.ts';
 import { inboundHttpResponseValue } from '../../../src/pipelines/common/lib/http-response.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../src/pipelines/common/lib/keepalive.ts';
+import { openaiUnsupportedUpstreamError } from '../../../src/pipelines/common/lib/openai-errors.ts';
 import {
-  openaiUnsupportedUpstreamError,
-  wrapNonJsonApiError,
-} from '../../../src/pipelines/common/lib/openai-errors.ts';
-import { wrapSseStream } from '../../../src/pipelines/common/lib/sse-stream.ts';
+  frameSseStream,
+  withSseKeepAlive,
+} from '../../../src/pipelines/common/lib/sse-stream.ts';
 import {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
@@ -28,7 +28,6 @@ import {
   type InboundHttpResponse,
 } from '../../../src/pipelines/common/space.ts';
 import { createDispatchUpstreamStage } from '../../../src/pipelines/common/stages/dispatch-upstream.ts';
-import { createEncodeJsonHttpStage } from '../../../src/pipelines/common/stages/encode-http.ts';
 import { createResolveCandidatesStage } from '../../../src/pipelines/common/stages/resolve-candidates.ts';
 import { runFailoverStage } from '../../../src/pipelines/common/stages/run-failover.ts';
 import {
@@ -55,7 +54,7 @@ import {
   service,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { openaiErrorBody, sseCommentFrame, sseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { openaiErrorBody, sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
 import { ProxyDialError } from '@floway-dev/proxy';
 import { runStepStageContract } from '@floway-dev/test-utils';
 import {
@@ -722,7 +721,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(retryAfterUpstreamThenGateway.upstream?.id).toBe('up_1');
   });
 
-  it('dispatchUpstream routes single-branch across anthropicBeta, scalar json HTTP, and empty targets', async () => {
+  it('dispatchUpstream routes single-branch across anthropicBeta and empty targets', async () => {
     const env = createTestPipelineEnv();
     const candidate = makeTestCandidate({ upstream: { id: 'up_custom', kind: 'custom' } });
 
@@ -750,26 +749,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
               'outbound.http.dialStartedAt': 100,
             };
           },
-        })],
-      }),
-      openaiCompletions: compose({
-        name: 'mock:completions',
-        spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
-        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-        response: OPERATION_RESPONSE,
-        stages: [defineTerminal({
-          name: 'mock:completions',
-          response: {
-            response: required<OperationResponse<'openaiCompletions'>['response']>(),
-            'outbound.http.dialStartedAt': optional<number>(),
-          },
-          execute: async () => ({
-            response: operationOk(
-              { status: 200, headers: [] },
-              { id: 'cmpl_1', object: 'text_completion' as const, created: 1, model: 'gpt-5', choices: [] },
-            ),
-            'outbound.http.dialStartedAt': 200,
-          }),
         })],
       }),
     });
@@ -828,81 +807,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     }
     expect(res['outbound.http.dialStartedAt']).toBe(100);
 
-    // 2. Flat openaiCompletions HTTP pipeline with encode-json-http.
-    const compiledCompletionsHttp = withUpstreamRegistrations([mockRegistration], () => compile(compose({
-      name: 'test:completions-http',
-      spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions],
-      request: INBOUND_HTTP_REQUEST,
-      response: INBOUND_HTTP_RESPONSE,
-      stages: [
-        defineStep({
-          name: 'test:completions-parse',
-          request: {
-            needs: {
-              'inbound.http.url': required<string>(),
-              'inbound.http.method': required<string>(),
-              'inbound.http.body': required<HttpRequestBody>(),
-            },
-            consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
-            provides: {
-              modelId: required<string>(),
-              payload: required<ProtocolOpMap['openaiCompletions']['request']['payload']>(),
-            },
-          },
-          execute: async (req, scope) => {
-            const { 'inbound.http.url': _u, 'inbound.http.method': _m, 'inbound.http.body': _b, ...rest } = req;
-            return await scope.next({ ...rest, modelId: 'gpt-5', payload: { prompt: 'hi' } });
-          },
-        }),
-        createEncodeJsonHttpStage({ wrapNonJson: wrapNonJsonApiError }),
-        defineStep({
-          name: 'test:completions-inject',
-          request: {
-            needs: { modelId: required<string>() },
-            consumes: ['modelId'],
-            provides: {
-              upstream: required<UpstreamSnapshot>(),
-              model: required<UpstreamModel>(),
-            },
-          },
-          response: {
-            needs: {
-              response: required<OperationResponse<'openaiCompletions'>['response']>(),
-              'outbound.http.dialStartedAt': optional<number>(),
-            },
-            consumes: ['outbound.http.dialStartedAt'],
-          },
-          execute: async (req, scope) => {
-            const { modelId: _m, ...rest } = req;
-            const out = await scope.next({ ...rest, upstream: candidate.upstream, model: candidate.model });
-            const { 'outbound.http.dialStartedAt': _d, ...clean } = out;
-            return clean;
-          },
-        }),
-        createDispatchUpstreamStage('openaiCompletions', {
-          unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiCompletions'),
-        }),
-      ],
-    })));
-
-    const completionsHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const completionsCall = completionsHost.run(compiledCompletionsHttp, {
-      'inbound.http.url': 'https://localhost/v1/completions',
-      'inbound.http.method': 'POST',
-      'inbound.http.headers': [],
-      'inbound.http.body': { kind: 'none' },
-    }, env.services);
-    const completionsRes = await completionsCall;
-    completionsHost.cancel(completionsCall);
-    completionsHost.close();
-
-    expect(completionsRes['inbound.http.response'].head.status).toBe(200);
-    expect(completionsRes['inbound.http.response'].body).toEqual({
-      kind: 'json',
-      value: { id: 'cmpl_1', object: 'text_completion', created: 1, model: 'gpt-5', choices: [] },
-    });
-
-    // 3. Empty upstreamRegistry fails loud at compile time; registered kinds lacking the op return protocol 400 in-place.
+    // 2. Empty upstreamRegistry fails loud at compile time; registered kinds lacking the op return protocol 400 in-place.
     const emptyDispatchPipeline = compose({
       name: 'test:empty-registry-dispatch',
       spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
@@ -944,11 +849,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     }
   });
 
-  it('wrapSseStream emits keep-alive via fake timers and never emits onEof/onPanic when cancelled mid-pull', async () => {
+  it('frameSseStream + withSseKeepAlive emits keep-alive via fake timers and never emits onEof/onError when cancelled mid-pull', async () => {
     vi.useFakeTimers();
     const env = createTestPipelineEnv();
     let eofCalls = 0;
-    let panicCalls = 0;
+    let errorCalls = 0;
 
     const pipeline = compose({
       name: 'test:sse-dispose',
@@ -972,20 +877,19 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
               producer.signal.addEventListener('abort', () => resolve(), { once: true });
             });
           })());
-          const wrapped = wrapSseStream(scope, upstreamStream, () => ({
-            keepAliveFrame: sseCommentFrame('keepalive'),
+          const framed = frameSseStream(scope, upstreamStream, () => ({
             panicLogMessage: 'test panic',
             onEvent: value => [sseFrame(value)],
             onEof: () => {
               eofCalls += 1;
               return [sseFrame('[DONE]')];
             },
-            onStreamError: () => [],
-            onPanic: () => {
-              panicCalls += 1;
+            onError: () => {
+              errorCalls += 1;
               return [];
             },
           }));
+          const wrapped = withSseKeepAlive(scope, framed, sseCommentFrame('keepalive'));
           return {
             'inbound.http.response': inboundHttpResponseValue(
               { status: 200, headers: [['content-type', 'text/event-stream']] },
@@ -1023,7 +927,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       expect(keepAliveStep.value.value).toEqual(sseCommentFrame('keepalive'));
     }
 
-    // Start another pull, cancel the call before discarding the reader, and verify no onEof/onPanic fires.
+    // Start another pull, cancel the call before discarding the reader, and verify no onEof/onError fires.
     const pendingPull = reader.next();
     host.cancel(call);
     reader.discard();
@@ -1032,7 +936,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     host.close();
 
     expect(eofCalls).toBe(0);
-    expect(panicCalls).toBe(0);
+    expect(errorCalls).toBe(0);
   });
 
   it('getCompiledDataPlane compiles all pipelines once, returns the cached singleton, and resets cleanly via resetCompiledDataPlaneForTesting', () => {

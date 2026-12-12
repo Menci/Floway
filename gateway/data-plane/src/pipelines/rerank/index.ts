@@ -9,10 +9,11 @@ import { createParseRerankHttpStage } from './stages/parse-http.ts';
 import { createTranslateRerankStage } from './stages/translate-response.ts';
 import {
   createDispatchUpstreamStage,
-  createEncodeJsonHttpStage,
+  createEncodeProtocolResponseStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   defineHttpRoute,
+  encodeHttpStage,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
@@ -81,8 +82,9 @@ const createRerankRoute = (sourceProtocol: RerankSourceProtocol) => defineHttpRo
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       createParseRerankHttpStage(sourceProtocol),
-      createEncodeJsonHttpStage({
-        name: `gateway:rerank:${sourceProtocol}:encode-http`,
+      encodeHttpStage,
+      createEncodeProtocolResponseStage({
+        name: `gateway:rerank:${sourceProtocol}:encode-protocol-response`,
         wrapNonJson: rerankWrapNonJsonError(sourceProtocol),
       }),
       createResolveCandidatesStage({
