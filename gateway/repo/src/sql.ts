@@ -1,9 +1,11 @@
 import { SqlExpirationSweepsRepo } from './expiration-sweeps-sql.ts';
 import { decodeAliasTargets, decodeAnnouncedMetadata, encodeAliasTargets, encodeAnnouncedMetadata } from './model-alias-codecs.ts';
 import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses-state-sql.ts';
+import { bucketForTtftMs, bucketForTpotUs } from './performance-histogram.ts';
 import { querySqlPerformanceOverview } from './performance-overview-sql.ts';
 import { querySqlPerformanceSlices } from './performance-slices-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
+import { parseServerSecret } from './server-secret.ts';
 import { generateSessionToken } from './session-tokens.ts';
 import { SqlSpilledFilesRepo } from './spilled-files-sql.ts';
 import { runStatements } from './sql-batch.ts';
@@ -24,15 +26,9 @@ import type {
   BackoffRow,
   ModelAliasesRepo,
   ModelAliasRecord,
-  PerformanceBucketRow,
-  PerformanceDimensions,
-  PerformanceMetric,
   PerformanceOverviewQueryOptions,
-  PerformanceOverviewResult,
   PerformanceSliceQuery,
   PerformanceRepo,
-  PerformanceSample,
-  PerformanceTelemetryRecord,
   ProxyBackoffRepo,
   ProxyRecord,
   ProxyRepo,
@@ -44,16 +40,12 @@ import type {
   SiteSettings,
   SiteSettingsRepo,
   WebSearchConfigRepo,
-  WebSearchUsageRecord,
   WebSearchUsageRepo,
   Session,
   SessionsRepo,
   UpstreamModelsRepo,
   UpstreamRepo,
-  UsageMetricRecord,
-  UsageRecord,
   UsageOverviewQueryOptions,
-  UsageOverviewResult,
   UsageRepo,
   User,
   UserDirectory,
@@ -62,8 +54,8 @@ import type {
 } from './types.ts';
 import { SqlUpstreamMetricsRepo } from './upstream-metrics-sql.ts';
 import { SqlUpstreamModelsRepo, SqlUpstreamRepo } from './upstream-models-sql.ts';
-import { usageMetricRows } from './usage-metrics.ts';
 import { querySqlUsageOverview } from './usage-overview-sql.ts';
+import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
 import {
   accessScopeDepth,
   accessScopeKey,
@@ -77,10 +69,21 @@ import {
   type AccessScope,
   type AccessValues,
   validateAccessRecordInput,
-} from '@floway-dev/access-control';
-import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
-import { parsePerformanceOperation, bucketForTtftMs, bucketForTpotUs, parseServerSecret } from '@floway-dev/gateway-contracts';
-import { assertWebSearchBackendName, type WebSearchConfig } from '@floway-dev/gateway-contracts';
+} from '@floway-dev/gateway-access-control';
+import { assertWebSearchBackendName, parsePerformanceOperation, usageMetricRows } from '@floway-dev/gateway-contracts';
+import type {
+  PerformanceBucketRow,
+  PerformanceDimensions,
+  PerformanceMetric,
+  PerformanceOverviewResult,
+  PerformanceSample,
+  PerformanceTelemetryRecord,
+  UsageMetricRecord,
+  UsageOverviewResult,
+  UsageRecord,
+  WebSearchConfig,
+  WebSearchUsageRecord,
+} from '@floway-dev/gateway-contracts';
 import type { FileStore, SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 import { addDecimalStrings, canonicalPricingSelectorKey, defaultUserPreferences, parseBillingMetric, parseModelKind, parseNonNegativeDecimalString, parsePricingSelectorKey, parseStoredUserPreferences, serializeUserPreferences, type AliasSelection, type AnnouncedMetadata, type UserPreferences } from '@floway-dev/protocols/common';
 
@@ -92,6 +95,7 @@ interface ApiKeyRow {
   server_secret: string;
   created_at: string;
   last_used_at: string | null;
+  enabled: number;
   upstream_ids: string | null;
   randomize_upstreams: number;
   deleted_at: string | null;
@@ -99,7 +103,7 @@ interface ApiKeyRow {
   responses_retention_seconds: number;
 }
 
-const API_KEY_COLUMNS = 'id, user_id, name, key, server_secret, created_at, last_used_at, upstream_ids, randomize_upstreams, deleted_at, dump_retention_seconds, responses_retention_seconds';
+const API_KEY_COLUMNS = 'id, user_id, name, key, server_secret, created_at, last_used_at, enabled, upstream_ids, randomize_upstreams, deleted_at, dump_retention_seconds, responses_retention_seconds';
 
 const serializeUpstreamIds = (value: readonly string[] | null): string | null => (value === null ? null : JSON.stringify(value));
 
@@ -130,6 +134,7 @@ const toApiKey = (row: ApiKeyRow): ApiKey => ({
   serverSecret: parseServerSecret(row.server_secret, `api_keys.server_secret for id=${row.id}`),
   createdAt: row.created_at,
   ...(row.last_used_at === null ? {} : { lastUsedAt: row.last_used_at }),
+  enabled: row.enabled === 1,
   upstreamIds: parseUpstreamIds(row.upstream_ids, `api_keys.id=${row.id}`),
   randomizeUpstreams: row.randomize_upstreams === 1,
   deletedAt: row.deleted_at,
@@ -189,13 +194,14 @@ class SqlApiKeyRepo implements ApiKeyRepo {
   async save(key: ApiKey): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO api_keys (${API_KEY_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO api_keys (${API_KEY_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            user_id = excluded.user_id,
            name = excluded.name,
            key = excluded.key,
            server_secret = excluded.server_secret,
            last_used_at = excluded.last_used_at,
+           enabled = excluded.enabled,
            upstream_ids = excluded.upstream_ids,
            randomize_upstreams = excluded.randomize_upstreams,
            deleted_at = excluded.deleted_at,
@@ -210,6 +216,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
         key.serverSecret,
         key.createdAt,
         key.lastUsedAt ?? null,
+        key.enabled ? 1 : 0,
         serializeUpstreamIds(key.upstreamIds),
         key.randomizeUpstreams ? 1 : 0,
         key.deletedAt,
@@ -222,6 +229,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
   async update(id: string, patch: ApiKeyUpdate): Promise<ApiKey | null> {
     const hasName = sqliteBoolean(patch.name !== undefined);
     const hasKey = sqliteBoolean(patch.key !== undefined);
+    const hasEnabled = sqliteBoolean(patch.enabled !== undefined);
     const hasUpstreamIds = sqliteBoolean(patch.upstreamIds !== undefined);
     const hasRandomizeUpstreams = sqliteBoolean(patch.randomizeUpstreams !== undefined);
     const hasDumpRetention = sqliteBoolean(patch.dumpRetentionSeconds !== undefined);
@@ -231,6 +239,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
         `UPDATE api_keys
          SET name = CASE WHEN ? THEN ? ELSE name END,
              key = CASE WHEN ? THEN ? ELSE key END,
+             enabled = CASE WHEN ? THEN ? ELSE enabled END,
              upstream_ids = CASE WHEN ? THEN ? ELSE upstream_ids END,
              randomize_upstreams = CASE WHEN ? THEN ? ELSE randomize_upstreams END,
              dump_retention_seconds = CASE WHEN ? THEN ? ELSE dump_retention_seconds END,
@@ -241,6 +250,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
       .bind(
         hasName ? 1 : 0, patch.name ?? null,
         hasKey ? 1 : 0, patch.key ?? null,
+        hasEnabled ? 1 : 0, patch.enabled ? 1 : 0,
         hasUpstreamIds ? 1 : 0, hasUpstreamIds ? serializeUpstreamIds(patch.upstreamIds!) : null,
         hasRandomizeUpstreams ? 1 : 0, patch.randomizeUpstreams ? 1 : 0,
         hasDumpRetention ? 1 : 0, patch.dumpRetentionSeconds ?? null,

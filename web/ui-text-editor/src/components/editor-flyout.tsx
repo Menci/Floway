@@ -17,7 +17,8 @@ import {
 } from '../core/geometry';
 import { LANGUAGE_LABELS, useUiTextEditorStore } from '../store';
 import { supportedLanguages, type SupportedLanguage } from '@floway-dev/web-i18n';
-import { copyToClipboard, ScrollArea, Textarea, useScrollAreaHost } from '@floway-dev/web-ui';
+import { copyToClipboard, Textarea } from '@floway-dev/web-ui';
+import { ScrollArea, useScrollAreaHost } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, Label, Tooltip, mergeClasses, useMergedRefs } = fluentComponents;
@@ -335,7 +336,7 @@ export function EditorFlyout({ anchorRect, candidates, escapeHandlerRef, initial
   return (
     <div
       ref={surfaceRef}
-      aria-label={t('common.uiTextEditor.flyoutTitle')}
+      aria-label={t('uiTextEditor.flyoutTitle')}
       className="floway-ui-text-editor-surface floway-ui-text-editor-flyout"
       role="dialog"
       style={{ left: `${position.left}px`, top: `${position.top}px` }}
@@ -398,14 +399,14 @@ export function EditorFlyout({ anchorRect, candidates, escapeHandlerRef, initial
             )}
             <EditorIconButton
               icon={copiedKey ? <Checkmark16Regular /> : <Copy16Regular />}
-              label={copiedKey ? t('common.uiTextEditor.keyCopied') : t('common.uiTextEditor.copyKey')}
+              label={copiedKey ? t('uiTextEditor.keyCopied') : t('uiTextEditor.copyKey')}
               onClick={() => void handleCopyKey()}
             />
           </span>
         </div>
         <EditorIconButton
           icon={<Dismiss16Regular />}
-          label={t('common.uiTextEditor.close')}
+          label={t('uiTextEditor.close')}
           onClick={onClose}
         />
 
@@ -413,7 +414,7 @@ export function EditorFlyout({ anchorRect, candidates, escapeHandlerRef, initial
           <CandidateKeyListbox
             activeKey={activeKey}
             candidates={candidates}
-            emptyPlaceholder={t('common.uiTextEditor.emptyTextPlaceholder')}
+            emptyPlaceholder={t('uiTextEditor.emptyTextPlaceholder')}
             getCandidatePreview={getCandidatePreview}
             highlightedIndex={highlightedIndex}
             listboxId={listboxId}
@@ -443,7 +444,7 @@ export function EditorFlyout({ anchorRect, candidates, escapeHandlerRef, initial
                 {modified && (
                   <EditorIconButton
                     icon={<ArrowUndo16Regular />}
-                    label={t('common.uiTextEditor.resetLanguage')}
+                    label={t('uiTextEditor.resetLanguage')}
                     onClick={() => handleResetLanguage(language)}
                   />
                 )}
@@ -453,7 +454,7 @@ export function EditorFlyout({ anchorRect, candidates, escapeHandlerRef, initial
                 ref={index === 0 ? firstInputRef : undefined}
                 className="w-full"
                 id={inputId}
-                placeholder={t('common.uiTextEditor.emptyTextPlaceholder')}
+                placeholder={t('uiTextEditor.emptyTextPlaceholder')}
                 rows={Math.min(5, Math.max(2, values[language].split('\n').length))}
                 value={values[language]}
                 onChange={(_, data) => {
@@ -474,12 +475,12 @@ export function EditorFlyout({ anchorRect, candidates, escapeHandlerRef, initial
 
         <div className="floway-ui-text-editor-field">
           <div className="floway-ui-text-editor-field-header">
-            <Label htmlFor={noteInputId}>{t('common.uiTextEditor.noteLabel')}</Label>
+            <Label htmlFor={noteInputId}>{t('uiTextEditor.noteLabel')}</Label>
           </div>
           <Textarea
             className="w-full"
             id={noteInputId}
-            placeholder={t('common.uiTextEditor.notePlaceholder')}
+            placeholder={t('uiTextEditor.notePlaceholder')}
             rows={2}
             value={note}
             onChange={(_, data) => setNote(data.value)}
@@ -493,21 +494,21 @@ export function EditorFlyout({ anchorRect, candidates, escapeHandlerRef, initial
           {existingEntry && (
             <EditorIconButton
               icon={<Delete16Regular />}
-              label={t('common.uiTextEditor.delete')}
+              label={t('uiTextEditor.delete')}
               onClick={handleRevertEntry}
             />
           )}
         </div>
         <div className="flex items-center gap-2">
           <Button appearance="secondary" onClick={onClose}>
-            {t('common.cancel')}
+            {t('ui.cancel')}
           </Button>
           <Button
             appearance="primary"
             disabled={!hasAnyDiffOrNote && !existingEntry}
             onClick={handleSave}
           >
-            {t('common.uiTextEditor.save')}
+            {t('uiTextEditor.save')}
           </Button>
         </div>
       </div>

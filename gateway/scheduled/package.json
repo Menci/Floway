@@ -14,7 +14,6 @@
   },
   "dependencies": {
     "@floway-dev/gateway-catalog": "workspace:*",
-    "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-dial": "workspace:*",
     "@floway-dev/gateway-dump": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
@@ -22,16 +21,9 @@
     "@floway-dev/upstream": "workspace:*"
   },
   "devDependencies": {
+    "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/http": "workspace:*",
-    "@floway-dev/test-utils": "workspace:*",
-    "@floway-dev/upstream-azure": "workspace:*",
-    "@floway-dev/upstream-chatgpt": "workspace:*",
-    "@floway-dev/upstream-claude-code": "workspace:*",
-    "@floway-dev/upstream-copilot": "workspace:*",
-    "@floway-dev/upstream-custom": "workspace:*",
-    "@floway-dev/upstream-kimi-code": "workspace:*",
-    "@floway-dev/upstream-ollama": "workspace:*",
-    "@floway-dev/upstream-vertex": "workspace:*"
+    "@floway-dev/test-utils": "workspace:*"
   }
 }

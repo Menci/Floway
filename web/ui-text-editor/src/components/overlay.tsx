@@ -536,7 +536,7 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
 
   const highlightMetaParts: string[] = [];
   if (hoverTarget?.primaryInvisible) {
-    highlightMetaParts.push(t('common.uiTextEditor.hiddenLabel'));
+    highlightMetaParts.push(t('uiTextEditor.hiddenLabel'));
   }
   if (hoverTarget && hoverTarget.candidates.length > 1) {
     highlightMetaParts.push(`+${hoverTarget.candidates.length - 1}`);
@@ -610,7 +610,7 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
 
             {showDock && (
               <div
-                aria-label={t('common.uiTextEditor.dockLabel')}
+                aria-label={t('uiTextEditor.dockLabel')}
                 className="floway-ui-text-editor-dock"
                 role="region"
               >
@@ -620,15 +620,15 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
                   size="small"
                   onClick={() => setPanelOpen(prev => !prev)}
                 >
-                  {t('common.uiTextEditor.editsCount', { count: activeCount })}
+                  {t('uiTextEditor.editsCount', { count: activeCount })}
                 </Button>
 
                 <span className="floway-ui-text-editor-dock-divider" />
 
-                <Tooltip content={t('common.uiTextEditor.previewLanguage')} mountNode={portalRoot} relationship="description">
+                <Tooltip content={t('uiTextEditor.previewLanguage')} mountNode={portalRoot} relationship="description">
                   <Button
                     appearance="subtle"
-                    aria-label={t('common.uiTextEditor.previewLanguage')}
+                    aria-label={t('uiTextEditor.previewLanguage')}
                     icon={<LocalLanguageZiIcon size={16} />}
                     size="small"
                     onClick={() => void handlePreviewLanguageToggle()}
@@ -646,7 +646,7 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
                       size="small"
                       onClick={() => void exportActiveEdits()}
                     >
-                      {quickCopied ? t('common.copy.copied') : t('common.uiTextEditor.export')}
+                      {quickCopied ? t('ui.copy.copied') : t('uiTextEditor.export')}
                     </Button>
                   </>
                 )}

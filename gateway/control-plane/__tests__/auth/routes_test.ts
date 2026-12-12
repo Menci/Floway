@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
+import { hashPassword } from '../../src/shared/passwords.ts';
 import { buildCustomUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { hashPassword } from '@floway-dev/gateway-runtime';
 import { initRuntimeKind } from '@floway-dev/platform';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -42,7 +42,7 @@ test('/auth/login rejects a same-length ADMIN_KEY mismatch', async () => {
 // Zero-config passwordless admin login: with no ADMIN_KEY set, a brand-new
 // local instance still lets the operator in. The cases below cover the
 // dev/prod matrix on both runtimes — dev accepts, prod refuses. Node prod
-// additionally hard-fails at boot (see apps/platform-node/entry.ts), but
+// additionally hard-fails at boot (see platforms/node/entry.ts), but
 // this per-request guard is the Cloudflare-side gate and Node
 // defence-in-depth.
 

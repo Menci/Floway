@@ -5,14 +5,9 @@ import { ollamaFetchShow, ollamaFetchTags } from '../src/fetch.ts';
 import { ollamaPipelines } from '../src/pipelines/index.ts';
 import { directFetcher } from '@floway-dev/http';
 import { isSecret, unwrapSecret } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  sseResponse,
-  stubUpstreamModel,
-  stubUpstreamServices,
-  withMockedFetch,
-} from '@floway-dev/test-utils';
+import { runPipeline, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type HttpCaptureRequest, type UpstreamRecord } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_ollama_test',

@@ -13,11 +13,7 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
   protocolOpSpaces,
@@ -29,6 +25,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 import type {
   ClaudeCodeAccessTokenEntry,
   ClaudeCodeAccountCredential,

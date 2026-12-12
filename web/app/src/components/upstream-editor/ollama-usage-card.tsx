@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import { api, callApi } from '../../api/client';
 import type { OllamaUsageRefresh, UpstreamRecordEnvelope } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { useUserPreferences } from '../../lib/use-preferences';
+import { useUserPreferences } from '../../stores/use-preferences';
 import { activityCostHint, activityCostText, activityRangeDays, type OllamaRecord, readWindows } from '../upstreams/ollama-usage';
 import { QuotaProgressRow } from '../upstreams/quota-progress-row';
 import { UpstreamKindIcon } from '../upstreams/upstream-kind-badge';

@@ -114,7 +114,7 @@ export function CodeBlock({ code, collapsed = false, copyOutcome, disabled = fal
           onClick={onCopy}
           size="small"
         >
-          {copyLabel(copyOutcome, t('common.copy.action'))}
+          {copyLabel(copyOutcome, t('ui.copy.action'))}
         </Button>
       </div>
       {!collapsed && <ScrollArea axes={wrap ? 'vertical' : 'both'} className={mergeClasses('winui-focus-rect-within', styles.scroll)}>

@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
+import { migrationSqlByFilename } from '../test-sqlite.ts';
 
 const MIGRATION = '0105_drop_upstream_kind_check.sql';
 

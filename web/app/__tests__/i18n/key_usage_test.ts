@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import en from '../../src/i18n/locales/en';
 import { BILLING_METRICS, MODEL_KINDS } from '@floway-dev/protocols/common';
 import { ALL_UPSTREAM_KINDS, OPTIONAL_FLAG_IDS } from '@floway-dev/upstream-shared';
-import { isPlural, leafKeys, pluralBase } from '@floway-dev/web-i18n/keys';
+import { isPlural, leafKeys, pluralBase } from '@floway-dev/web-i18n/testing';
 
 const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 

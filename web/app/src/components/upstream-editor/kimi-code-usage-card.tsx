@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import { api, callApi } from '../../api/client';
 import type { KimiCodeUsageRefresh, UpstreamRecordEnvelope } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { useUserPreferences } from '../../lib/use-preferences';
+import { useUserPreferences } from '../../stores/use-preferences';
 import { kimiCodeAccount, kimiCodeAccountName, readKimiCodeWindows, type KimiCodeRecord } from '../upstreams/kimi-code-account';
 import { QuotaProgressRow } from '../upstreams/quota-progress-row';
 import { UpstreamKindIcon } from '../upstreams/upstream-kind-badge';

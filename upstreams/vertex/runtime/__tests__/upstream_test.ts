@@ -24,13 +24,7 @@ import {
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
-import {
-  jsonResponse,
-  runPipeline,
-  sseResponse,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
 import {
   hasFlag,
   operationOk,
@@ -49,6 +43,7 @@ import {
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const MODELS: UpstreamModelConfig[] = [
   { kind: 'chat', upstreamModelId: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {}, openaiChatCompletions: {} } },

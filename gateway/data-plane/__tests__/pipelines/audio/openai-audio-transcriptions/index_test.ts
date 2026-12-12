@@ -2,9 +2,9 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
-import { openaiAudioTranscriptionsEntry } from '../../../../src/pipelines/audio/openai-audio-transcriptions/index.ts';
+import { openaiAudioTranscriptionsRoute } from '../../../../src/pipelines/audio/openai-audio-transcriptions/index.ts';
 import { openaiAudioTranscriptionUsageMeasurement } from '../../../../src/pipelines/audio/openai-audio-transcriptions/lib/usage.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/pipelines/common/index.ts';
+import { compileHttpRoute, DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/pipelines/common/index.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -109,7 +109,8 @@ const mountAudioApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/v1/audio/transcriptions', c => servePipelineHttp(c, openaiAudioTranscriptionsEntry));
+  const entry = compileHttpRoute(openaiAudioTranscriptionsRoute);
+  app.post('/v1/audio/transcriptions', c => servePipelineHttp(c, entry));
   return app;
 };
 

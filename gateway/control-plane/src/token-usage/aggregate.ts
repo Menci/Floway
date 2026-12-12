@@ -1,28 +1,10 @@
-import type { UsageRecord } from '@floway-dev/gateway-repo';
-import { addDecimalStrings, multiplyDecimalStrings, tokenUsageUnattributedUserId, type BillingMetric, type DecimalString } from '@floway-dev/protocols/common';
-
-export interface DisplayUsageMetric {
-  metric: BillingMetric;
-  quantity: DecimalString;
-}
-
-export interface DisplayUsageRecord {
-  keyId: string;
-  model: string;
-  hour: string;
-  requests: number;
-  metrics: DisplayUsageMetric[];
-  cost: DecimalString | null;
-}
-
-export interface DisplayUsageByUserRecord {
-  userId: number;
-  model: string;
-  hour: string;
-  requests: number;
-  metrics: DisplayUsageMetric[];
-  cost: DecimalString | null;
-}
+import type {
+  DisplayUsageByUserRecord,
+  DisplayUsageMetric,
+  DisplayUsageRecord,
+  UsageRecord,
+} from '@floway-dev/gateway-contracts';
+import { addDecimalStrings, multiplyDecimalStrings, tokenUsageUnattributedUserId, type DecimalString } from '@floway-dev/protocols/common';
 
 const recordCostUsd = (record: UsageRecord): DecimalString | null => {
   let total: DecimalString = '0';

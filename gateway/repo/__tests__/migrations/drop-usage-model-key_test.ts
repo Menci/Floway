@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
+import { migrationSqlByFilename } from '../test-sqlite.ts';
 
 const MIGRATION = '0106_drop_usage_model_key.sql';
 

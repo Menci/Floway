@@ -1,10 +1,18 @@
 import type { accessRecordBody, reorderAccessRecordsBody, resolveAccessBody } from '../schemas.ts';
+import {
+  canAuditPrincipal,
+  hasPermissionAuditTarget,
+  loadPermissionAuditContext,
+  type PermissionAuditContext,
+  permissionAuditVisiblePrincipals,
+} from './permission-audit.ts';
 import { userToAdminWire } from '../users/wire.ts';
-import { resolveEffectiveAssignments, AccessRecordConflictError } from '@floway-dev/access-control';
-import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/access-control';
+import { resolveEffectiveAssignments, AccessRecordConflictError } from '@floway-dev/gateway-access-control';
+import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { type AuthedContext, canAuditPrincipal, type CtxWithJson, hasPermissionAuditTarget, loadPermissionAuditContext, type PermissionAuditContext, permissionAuditVisiblePrincipals, userFromContext } from '@floway-dev/gateway-runtime';
+import { type AuthedContext, userFromContext } from '@floway-dev/gateway-runtime';
 import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import type { CtxWithJson } from '@floway-dev/upstream-control-plane';
 
 const parseRecordId = (raw: string): number | null => {
   const id = Number(raw);

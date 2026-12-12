@@ -1,6 +1,6 @@
 import { abortOptions, api, callApi } from '../../api/client';
 import type { UpstreamOption } from '../../api/types';
-import { dashboardInterval, type DashboardRange } from '@floway-dev/web-charts';
+import { dashboardInterval, type DashboardRange } from '../telemetry/dashboard-time';
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;

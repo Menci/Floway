@@ -3,14 +3,13 @@ import { describe, expect, test } from 'vitest';
 import { azurePipelines } from '../../src/pipelines/index.ts';
 import { isReplayableBody, readReplayableBody } from '@floway-dev/http';
 import { getHeader, isSecret, unwrapSecret } from '@floway-dev/pipeline';
+import { jsonResponse, runPipeline } from '@floway-dev/test-utils';
+import type { HttpCaptureRequest } from '@floway-dev/upstream';
 import {
-  jsonResponse,
-  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
-import type { HttpCaptureRequest } from '@floway-dev/upstream';
+} from '@floway-dev/upstream/testing';
 
 const azureSnapshot = (endpoint = 'https://example.openai.azure.com') =>
   stubUpstreamSnapshot({

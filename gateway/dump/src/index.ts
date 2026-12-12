@@ -6,4 +6,3 @@ export * from './registry.ts';
 export * from './storage-codec.ts';
 export * from './store-contract.ts';
 export * from './wire.ts';
-export * from '@floway-dev/gateway-contracts';

@@ -10,7 +10,8 @@ export const VERTEX_DEFAULT_FLAGS: FlagDefaults = {
   'openai-responses-compact-shim': true,
   'openai-responses-compact-decrypt': false,
   'openai-responses-collaboration-shim': true,
-  'openai-responses-custom-tool-shim': false,
+  // Vertex's OpenAI-compatible endpoint does not support `type: "custom"` tools.
+  'custom-tool-shim': true,
   'openai-responses-agent-message-shim': false,
   'openai-responses-standalone-tool-output-shim': false,
   'serialize-stream-items': false,

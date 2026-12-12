@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 import { ChatGPTResetCards } from './chatgpt-reset-cards';
 import { useTranslation } from '../../i18n/translation';
-import { useUserPreferences } from '../../lib/use-preferences';
+import { useUserPreferences } from '../../stores/use-preferences';
 import { shortAccountId } from '../upstreams/account-id';
 import { accountStatus, type ChatGPTRecord, chatgptRenewable, findCredential, latestCredits, planLabel, quotaEntries } from '../upstreams/chatgpt-account';
 import { QuotaProgressRow } from '../upstreams/quota-progress-row';

@@ -1,10 +1,11 @@
 import { Hono } from 'hono';
 
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
-import type {
-  GatewayServices,
-  InboundHttpRequest,
-  InboundHttpResponse,
+import {
+  compileHttpRoute,
+  type CompiledGatewayHttpRoute,
+  type GatewayHttpRoute,
+  type GatewayServices,
 } from '../../../../src/pipelines/common/index.ts';
 import {
   makeTestUpstreamModel,
@@ -20,7 +21,6 @@ import {
   createStream,
   err,
   ok,
-  type CompiledPipeline,
   type HttpHeaders,
   type Result,
   type StageScope,
@@ -398,10 +398,7 @@ export const withStubResponses = async <T>(
   fn: () => T | Promise<T>,
 ): Promise<T> => await withUpstreamHandlers(createStubResponsesHandlers(handlers), fn);
 
-export interface HttpRouteEntry {
-  readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => InboundHttpResponse;
-}
+export type HttpRouteEntry = GatewayHttpRoute | CompiledGatewayHttpRoute;
 
 export const mountHttpEntryApp = (
   route: HttpRouteEntry,
@@ -411,6 +408,7 @@ export const mountHttpEntryApp = (
     readonly bg: Promise<unknown>[];
   },
 ): Hono<{ Variables: AuthVars }> => {
+  const compiled = 'pipeline' in route ? compileHttpRoute(route) : route;
   initRuntimeKind('node');
   initEnv(() => undefined);
   initExternalResourceFetcher(env.services.externalResourceFetcher);
@@ -423,7 +421,7 @@ export const mountHttpEntryApp = (
     c.set('user', env.services.auth.user);
     return await next();
   });
-  app.post(path, c => servePipelineHttp(c, route));
+  app.post(path, c => servePipelineHttp(c, compiled));
   return app;
 };
 

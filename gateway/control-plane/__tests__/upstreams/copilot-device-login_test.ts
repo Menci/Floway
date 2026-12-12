@@ -3,7 +3,13 @@ import { test } from 'vitest';
 import { buildCopilotUpstreamRecord, copilotModels, MOCKED_FETCH_EGRESS, requestApp, setupAppTest } from '../test-utils/app.ts';
 import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { flushBackground } from '@floway-dev/gateway-runtime/testing';
-import { assertEquals, assertStringIncludes, jsonResponse, stubUpstreamModel, withMockedFetch } from '@floway-dev/test-utils';
+import {
+  assertEquals,
+  assertStringIncludes,
+  jsonResponse,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const githubUser = {
   id: 777,

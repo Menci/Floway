@@ -4,8 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { hasUsageCallout, UsageChartCallout } from './callout';
 import type { CalloutPoint, UsageChartModel } from './types';
 import { useTranslation } from '../../i18n/translation';
-import { AssumedChartHover, useChartFrame, ChartHost, chartMargins, chartPlotWidth, chartTickCount, FluentChartPointMarkers, visibleSeriesData } from '@floway-dev/web-charts';
-import { chartTickValues, formatAxisDate, type ChartBucket, chartHoverPointer, LinkedChartAssumedHover, nearestChartPoint, useLinkedChartHover, type ChartHoverPointer } from '@floway-dev/web-charts';
+import type { ChartBucket } from '../telemetry/dashboard-time';
+import { AssumedChartHover, chartHoverPointer, ChartHost, chartMargins, chartPlotWidth, chartTickCount, chartTickValues, FluentChartPointMarkers, formatAxisDate, LinkedChartAssumedHover, nearestChartPoint, useChartFrame, useLinkedChartHover, visibleSeriesData, type ChartHoverPointer } from '@floway-dev/web-charts';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { makeStyles } = fluentComponents;

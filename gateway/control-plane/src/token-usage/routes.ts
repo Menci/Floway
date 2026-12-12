@@ -9,9 +9,9 @@ import type { tokenUsageQuery } from '../schemas.ts';
 import { buildKeyToUserMap } from '../shared/key-to-user.ts';
 import { loadTelemetryOverviewIdentity, telemetryIdentityMetadata, telemetryRecordVisible } from '../shared/telemetry-overview.ts';
 import { resolveUsageView } from '../shared/usage-view.ts';
-import type { TokenUsageByKeyResponse, TokenUsageByUserResponse } from '../usage-types.ts';
+import type { TokenUsageByKeyResponse, TokenUsageByUserResponse } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { type CtxWithQuery } from '@floway-dev/gateway-runtime';
+import type { CtxWithQuery } from '@floway-dev/upstream-control-plane';
 
 export const tokenUsage = async (c: CtxWithQuery<typeof tokenUsageQuery>) => {
   const query = c.req.valid('query');

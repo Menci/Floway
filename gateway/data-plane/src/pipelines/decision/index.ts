@@ -8,7 +8,7 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
@@ -18,20 +18,22 @@ import {
   panicHttpStatus,
   runFailoverStage,
   usageEntryFromTokenUsage,
+  type HostErrorRenderer,
 } from '../common/index.ts';
 import {
   localApiError,
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../common/lib/openai-errors.ts';
-import type { TokenUsage } from '@floway-dev/gateway-repo';
+import type { TokenUsage } from '@floway-dev/gateway-contracts';
 import {
   compose,
   defineSpace,
   type Result,
 } from '@floway-dev/pipeline';
 import {
+  openaiErrorBody,
   splitInclusiveInputTokens,
   type DecisionProtocol,
 } from '@floway-dev/protocols/common';
@@ -86,7 +88,19 @@ const decisionTarget = compose({
   ],
 });
 
-const createDecisionEntry = (sourceProtocol: DecisionProtocol) => defineHttpRouteEntry(
+const renderTypesafeSystemOneHostError: HostErrorRenderer = error => {
+  switch (error.kind) {
+  case 'panic':
+    return jsonErrorHttpResponse(panicHttpStatus(error.error), { error: toInternalDebugError(error.error) });
+  case 'authorization_failed':
+    return jsonErrorHttpResponse(
+      error.failure.status,
+      openaiErrorBody(error.failure.message, 'authentication_error', { code: error.failure.reason }),
+    );
+  }
+};
+
+const createDecisionRoute = (sourceProtocol: DecisionProtocol) => defineHttpRoute(
   compose({
     name: `gateway:decision:${sourceProtocol}`,
     spaces: [gatewaySpace, decisionRenderedSpace],
@@ -116,9 +130,9 @@ const createDecisionEntry = (sourceProtocol: DecisionProtocol) => defineHttpRout
     ],
   }),
   sourceProtocol === 'openai-decisions'
-    ? openaiPanicResponse
-    : (error: unknown) => jsonErrorHttpResponse(panicHttpStatus(error), { error: toInternalDebugError(error) }),
+    ? renderOpenAIHostError
+    : renderTypesafeSystemOneHostError,
 );
 
-export const typesafeSystemOneEntry = createDecisionEntry('typesafe-systemone');
-export const openAiDecisionsEntry = createDecisionEntry('openai-decisions');
+export const typesafeSystemOneRoute = createDecisionRoute('typesafe-systemone');
+export const openAiDecisionsRoute = createDecisionRoute('openai-decisions');

@@ -9,9 +9,9 @@ import {
 } from './warnings';
 import { useTranslation } from '../../i18n/translation';
 import type { CatalogIndex } from '../models/catalog-index';
+import { filterModelOptions } from '../models/model-query';
 import type { AliasTarget, ModelKind } from '@floway-dev/protocols/common';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
-import { filterModelOptions } from '@floway-dev/web-lib';
 import { useDangerTextClass, Combobox, Dropdown, Input, TWO_COLUMN_FORM_CLASS, TooltipIconButton } from '@floway-dev/web-ui';
 import { ReorderHandle, type ReorderHandleProps } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';

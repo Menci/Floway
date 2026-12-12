@@ -3,22 +3,11 @@
 // fetch_page into a single `requests` count per (backend, keyId, hour) or
 // (backend, userId, hour).
 
-import type { WebSearchBackendName } from '@floway-dev/gateway-contracts';
-import type { WebSearchUsageRecord } from '@floway-dev/gateway-repo';
-
-export interface DisplayWebSearchUsageByKeyRecord {
-  backend: WebSearchBackendName;
-  keyId: string;
-  hour: string;
-  requests: number;
-}
-
-export interface DisplayWebSearchUsageByUserRecord {
-  backend: WebSearchBackendName;
-  userId: number;
-  hour: string;
-  requests: number;
-}
+import type {
+  DisplayWebSearchUsageByKeyRecord,
+  DisplayWebSearchUsageByUserRecord,
+  WebSearchUsageRecord,
+} from '@floway-dev/gateway-contracts';
 
 export const aggregateWebSearchUsageByKey = (records: readonly WebSearchUsageRecord[]): DisplayWebSearchUsageByKeyRecord[] => {
   const grouped = new Map<string, DisplayWebSearchUsageByKeyRecord>();

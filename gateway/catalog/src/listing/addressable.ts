@@ -15,7 +15,7 @@ import {
   type InternalModel,
   type ModelContribution,
 } from '../upstreams/catalog.ts';
-import { type AccessEvaluation, type AccessResolver, createAccessResolver, type ModelUsePlan } from '@floway-dev/access-control';
+import { type AccessEvaluation, type AccessResolver, createAccessResolver, type ModelUsePlan } from '@floway-dev/gateway-access-control';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type {
   CatalogUpstreamRow,

@@ -30,7 +30,7 @@ export function OutcomeMessageBar({
   title?: string | undefined;
 }) {
   const { t } = useTranslation();
-  const dismissLabel = t('common.dismiss');
+  const dismissLabel = t('ui.dismiss');
 
   return (
     <MessageBar className={className} intent={intent}>

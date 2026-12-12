@@ -11,7 +11,7 @@ import {
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
 } from '../types.ts';
-import { isJsonObject } from '@floway-dev/gateway-contracts';
+import { isJsonObject } from '@floway-dev/protocols/common';
 
 // Microsoft publishes api.microsoft.ai/v3 as Web IQ's REST API base.
 // https://webiq.microsoft.ai/documentation/quick-start/

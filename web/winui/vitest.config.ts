@@ -9,6 +9,6 @@ export default defineConfig({
     include: ['__tests__/**/*_test.{ts,tsx}'],
     environment: 'happy-dom',
     server: { deps: { inline: [/@fluentui\//, /@griffel\//, /tabster/] } },
-    setupFiles: ['../lib/src/testing/setup.ts'],
+    setupFiles: ['./__tests__/setup.ts'],
   },
 });

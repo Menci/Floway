@@ -10,11 +10,7 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   upstreamSpace,
@@ -23,6 +19,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 import type {
   ClaudeCodeAccountCredential,
   ClaudeCodeUpstreamState,

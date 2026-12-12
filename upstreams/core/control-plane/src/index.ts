@@ -19,6 +19,7 @@ export {
   type DashboardUpstreamRecordForPlugins,
   type FullResponseForPlugins,
   type FullSerializedForPlugins,
+  type FullUpstreamActionErrorFn,
   type ListedUpstreamModel,
   type MergePluginRoutesSchema,
   type ModelsCacheStatus,
@@ -49,3 +50,8 @@ export {
   upstreamModelSchema,
   upstreamRecordEnvelope,
 } from './schemas.ts';
+export {
+  zValidator,
+  type CtxWithJson,
+  type CtxWithQuery,
+} from './zod-validator.ts';

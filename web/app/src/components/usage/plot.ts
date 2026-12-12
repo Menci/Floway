@@ -2,9 +2,9 @@ import type { ChartProps } from '@fluentui/react-charts';
 
 import { metricConfig, summaryFieldForMetric } from './metrics';
 import type { DisplayUsageRecord, SearchChartModel, SearchUsageResponse, TokenChartModel, TokenCounters, TokenSummary, UsageMetric, UsageRange } from './types';
+import type { ChartBucket } from '../telemetry/dashboard-time';
 import { parseTelemetryHour, type BillingMetric, type DecimalString } from '@floway-dev/protocols/common';
-import { hueForSeriesSlot, OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, stableSeriesHues, withUniqueSeriesLegends, areaSeries, lineSeries } from '@floway-dev/web-charts';
-import type { ChartBucket, ChartSeries } from '@floway-dev/web-charts';
+import { areaSeries, hueForSeriesSlot, lineSeries, OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, stableSeriesHues, withUniqueSeriesLegends, type ChartSeries } from '@floway-dev/web-charts';
 import { decimalStringToPlottableNumber, sumDecimalStrings } from '@floway-dev/web-lib';
 import type { MultiselectOption } from '@floway-dev/web-ui';
 

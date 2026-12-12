@@ -1,4 +1,4 @@
-export const uiCommonZhHans = {
+export const uiZhHans = {
   calendar: {
     previousMonth: '上个月',
     nextMonth: '下个月',

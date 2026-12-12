@@ -16,7 +16,15 @@ import { useTranslation } from '../../i18n/translation';
 import { SeriesIncludesText } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatCount, formatTokenRate } from '@floway-dev/web-lib';
-import { EmptyStateLine, ScrollArea, sortDirectionProps, TableTrailingCell, TableTrailingHeader, TableColumns, TruncationTooltip } from '@floway-dev/web-ui';
+import {
+  EmptyStateLine,
+  sortDirectionProps,
+  TableTrailingCell,
+  TableTrailingHeader,
+  TableColumns,
+  TruncationTooltip,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {

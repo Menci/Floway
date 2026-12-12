@@ -3,8 +3,9 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Dashboard from '../../src/routes/dashboard';
+import { resetScrollPositionsForTest } from '../../src/routes/scroll-restoration';
 import { primeDefaultSession } from '../test-session';
-import { pageNavigation, resetScrollPositionsForTest } from '@floway-dev/web-lib';
+import { pageNavigation } from '@floway-dev/web-lib';
 import { BackNavigationButton, RouteLink } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 

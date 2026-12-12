@@ -69,7 +69,7 @@ export function PasswordDialog({ onOpenChange, open, onSaved, user }: {
     <>{discardConfirmation}<DialogShell
       open={open}
       actions={<DialogActions>
-        <Button disabled={saving} onClick={requestClose}>{t('common.cancel')}</Button>
+        <Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button>
         <Button appearance="primary" disabledFocusable={saving} type="submit">
           {t('directory.users.actions.save')}
         </Button>

@@ -15,7 +15,7 @@ import { quotaRingTone, WALL_CLOCK_REFRESH_MS, windowLengthLabel } from './subsc
 import { upstreamKindLabel } from './upstream-kind-badge';
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
-import { useUserPreferences } from '../../lib/use-preferences';
+import { useUserPreferences } from '../../stores/use-preferences';
 import type { QuotaDisplay } from '@floway-dev/protocols/common';
 import { KIMI_CODE_WINDOW_SECONDS, readKimiCodeUsage } from '@floway-dev/upstream-kimi-code-shared';
 import { readOllamaAccountUsage } from '@floway-dev/upstream-ollama-shared';

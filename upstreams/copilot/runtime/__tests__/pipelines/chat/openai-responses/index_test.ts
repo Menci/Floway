@@ -19,13 +19,15 @@ import {
   jsonResponse,
   runPipeline,
   sseResponse,
-  stubUpstreamModel,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamSnapshot,
   testFetcher,
   withMockedFetch,
 } from '@floway-dev/test-utils';
 import { UpstreamContractError, type OperationStreamError } from '@floway-dev/upstream';
+import {
+  stubUpstreamModel,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamSnapshot,
+} from '@floway-dev/upstream/testing';
 
 const copilotSnapshot = () => stubUpstreamSnapshot({
   id: 'up_copilot_resp',

@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import { api, callApi } from '../../api/client';
 import type { CopilotQuotaSnapshot } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { useUserPreferences } from '../../lib/use-preferences';
+import { useUserPreferences } from '../../stores/use-preferences';
 import { copilotQuota, copilotQuotaName, type CopilotRecord, formatBucketAmount, readBuckets, shownBuckets } from '../upstreams/copilot-quota';
 import { QuotaProgressRow } from '../upstreams/quota-progress-row';
 import { useLocale } from '@floway-dev/web-i18n';

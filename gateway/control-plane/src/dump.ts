@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { ownedKeyForUser } from './shared/owned-key.ts';
 import { getDumpBroker, getDumpStore, dumpRecordToWire } from '@floway-dev/gateway-dump';
-import { zValidator } from '@floway-dev/gateway-runtime';
+import { zValidator } from '@floway-dev/upstream-control-plane';
 
 const LIST_LIMIT_DEFAULT = 100;
 const LIST_LIMIT_MAX = 200;
@@ -52,7 +52,7 @@ export const dumpRoutes = new Hono()
     const { q, failures } = c.req.valid('query');
     // Browsers cannot set custom headers on EventSource, so this SSE route
     // accepts the session token via `?session=` (path-pinned in
-    // authMiddleware).
+    // controlPlaneAuthMiddleware).
     const owned = await ownedKey(c);
     if (owned.id === null) return c.json({ error: owned.error }, 404);
 

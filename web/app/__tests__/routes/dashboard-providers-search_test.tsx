@@ -80,7 +80,7 @@ describe('what a failed search test says', () => {
     expect(screen.getByText('unauthorized')).toBeTruthy();
     expect(screen.getByText('Invalid API key.')).toBeTruthy();
 
-    const dismissButtons = screen.getAllByRole('button', { name: i18n.t('common.dismiss') });
+    const dismissButtons = screen.getAllByRole('button', { name: i18n.t('ui.dismiss') });
     expect(dismissButtons).toHaveLength(1);
     await act(async () => { dismissButtons[0]?.click(); });
     expect(screen.queryByRole('heading', { name: i18n.t('search.testResults') })).toBeNull();

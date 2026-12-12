@@ -1,6 +1,6 @@
 import { isEqual, uniqWith } from 'es-toolkit';
 
-import { createAccessResolver } from '@floway-dev/access-control';
+import { createAccessResolver } from '@floway-dev/gateway-access-control';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { ModelAliasRecord, Repo, ResolvedUpstreamModelMatch, StoredUpstreamRecord, User } from '@floway-dev/gateway-repo';
 import type { AliasRules, ModelKind } from '@floway-dev/protocols/common';

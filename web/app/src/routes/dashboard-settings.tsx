@@ -10,11 +10,11 @@ import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-settings';
 import { requireDashboardSession } from './guards';
 import { changeOwnPassword, updateOwnPreferences } from '../api/auth';
-import { useUserPreferences } from '../lib/use-preferences';
 import { useAuthStore } from '../stores/auth-store';
+import { useUserPreferences } from '../stores/use-preferences';
 import { QUOTA_DISPLAYS, type QuotaDisplay, type UserPreferences } from '@floway-dev/protocols/common';
 import { browserLanguage, languageNames, normalizeLanguage, supportedLanguages } from '@floway-dev/web-i18n';
-import { DashboardPageHeader, DialogShell, Dropdown, Input, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
+import { PageHeader, DialogShell, Dropdown, Input, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
 import { getAltKeyLabel, syncUiTextEditorPreference } from '@floway-dev/web-ui-text-editor';
 import { fluentComponents } from '@floway-dev/web-winui';
 
@@ -80,7 +80,7 @@ export default function DashboardSettings() {
 
   return (
     <section className="dashboard-page max-w-[960px]">
-      <DashboardPageHeader description={t('settings.account.description')} title={t('settings.account.title')} />
+      <PageHeader title={t('settings.account.title')} />
 
       <div className={SETTINGS_PAGE_CLASS}>
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.appearance')} /></div>
@@ -288,7 +288,7 @@ function PasswordDialog({ onOpenChange, open }: { onOpenChange: (open: boolean) 
 
   return <DialogShell
     actions={<DialogActions>
-      <Button disabled={saving} onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+      <Button disabled={saving} onClick={() => onOpenChange(false)}>{t('ui.cancel')}</Button>
       <Button appearance="primary" disabledFocusable={saving} type="submit">{t('settings.account.password.submit')}</Button>
     </DialogActions>}
     onOpenChange={(_, data) => { if (!data.open && !saving) onOpenChange(false); }}

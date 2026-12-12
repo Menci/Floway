@@ -15,11 +15,7 @@ import {
   type Logger,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamServices,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   upstreamSpace,
@@ -27,6 +23,7 @@ import {
   type OutboundHttpFramedResponse,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('Kimi Code arm-probes stage', () => {
   test('kimiCodeArmProbesStage arms probes on framed 2xx/403/429, skips other statuses and transport/body errors, and rejects non-kimi-code snapshots', async () => {

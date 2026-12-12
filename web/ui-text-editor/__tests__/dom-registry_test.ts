@@ -20,8 +20,8 @@ describe('UiTextEditorDomRegistry', () => {
     container = document.createElement('div');
     const hostA = document.createElement('button');
     const hostB = document.createElement('div');
-    hostA.textContent = wrapWithKeyMarkers('Cancel', 'common.cancel');
-    hostA.setAttribute('aria-label', wrapWithKeyMarkers('Close', 'common.uiTextEditor.close'));
+    hostA.textContent = wrapWithKeyMarkers('Cancel', 'ui.cancel');
+    hostA.setAttribute('aria-label', wrapWithKeyMarkers('Close', 'uiTextEditor.close'));
     container.append(hostA, hostB);
     document.body.append(container);
 
@@ -40,10 +40,10 @@ describe('UiTextEditorDomRegistry', () => {
       expect(hostA.getAttribute('aria-label')).toBe('Close');
 
       const initialHit = registry.resolveAtPoint(document, 20, 20);
-      expect(initialHit?.candidates).toEqual(['common.cancel', 'common.uiTextEditor.close']);
+      expect(initialHit?.candidates).toEqual(['ui.cancel', 'uiTextEditor.close']);
 
       hostA.removeAttribute('aria-label');
-      expect(registry.resolveAtPoint(document, 20, 20)?.candidates).toEqual(['common.cancel']);
+      expect(registry.resolveAtPoint(document, 20, 20)?.candidates).toEqual(['ui.cancel']);
 
       const textNode = hostA.firstChild as Text;
       hostB.append(textNode);
@@ -130,14 +130,14 @@ describe('UiTextEditorDomRegistry', () => {
 
     const multiButton = document.createElement('button');
     const firstLabel = document.createElement('span');
-    firstLabel.textContent = wrapWithKeyMarkers('Save', 'common.save');
+    firstLabel.textContent = wrapWithKeyMarkers('Save', 'uiTextEditor.save');
     const secondLabel = document.createElement('span');
-    secondLabel.textContent = wrapWithKeyMarkers('Cancel', 'common.cancel');
+    secondLabel.textContent = wrapWithKeyMarkers('Cancel', 'ui.cancel');
     multiButton.append(firstLabel, secondLabel);
 
     const directTextButton = document.createElement('button');
     const directIcon = document.createElement('span');
-    directTextButton.append(directIcon, document.createTextNode(wrapWithKeyMarkers('Export', 'common.uiTextEditor.export')));
+    directTextButton.append(directIcon, document.createTextNode(wrapWithKeyMarkers('Export', 'uiTextEditor.export')));
 
     const dropdownRoot = document.createElement('div');
     dropdownRoot.style.border = '1px solid rgb(200, 200, 200)';
@@ -195,7 +195,7 @@ describe('UiTextEditorDomRegistry', () => {
       const directPaddingHit = registry.resolveAtPoint(document, 140, 132);
       expect(directPaddingHit?.element).toBe(directTextButton);
       expect(directPaddingHit?.rect).toEqual(directTextRect);
-      expect(directPaddingHit?.primaryKey).toBe('common.uiTextEditor.export');
+      expect(directPaddingHit?.primaryKey).toBe('uiTextEditor.export');
 
       stack = [dropdownButton, dropdownRoot, container, document.body];
       const dropdownPaddingHit = registry.resolveAtPoint(document, 220, 184);
@@ -288,7 +288,7 @@ describe('UiTextEditorDomRegistry', () => {
 
     const inertSection = document.createElement('div');
     inertSection.setAttribute('inert', '');
-    inertSection.textContent = wrapWithKeyMarkers('Background label', 'common.save');
+    inertSection.textContent = wrapWithKeyMarkers('Background label', 'uiTextEditor.save');
 
     container.append(badge, srOnlyHeader, pageShell, inertSection);
     document.body.append(container);
@@ -336,7 +336,7 @@ describe('UiTextEditorDomRegistry', () => {
       // Inert elements are non-interactive but still visually rendered, so they stay inspectable.
       stack = [inertSection, container, document.body];
       const inertHit = registry.resolveAtPoint(document, 80, 128);
-      expect(inertHit?.primaryKey).toBe('common.save');
+      expect(inertHit?.primaryKey).toBe('uiTextEditor.save');
       expect(inertHit?.primaryInvisible).toBeUndefined();
       expect(inertHit?.rect).toEqual(inertRect);
 

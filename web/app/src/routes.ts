@@ -1,6 +1,6 @@
 import { type RouteConfig, index, route } from '@react-router/dev/routes';
 
-import { LEGACY_REDIRECT_RULES } from '@floway-dev/web-lib';
+import { LEGACY_REDIRECT_RULES } from './routes/legacy-redirects.ts';
 
 const legacyRedirectRoute = (path: string) =>
   route(path, 'routes/legacy-redirects.tsx', { id: `routes/legacy-redirects-${path.replace(/[^\w]+/g, '-')}` });
@@ -48,7 +48,10 @@ export default [
     route('providers/search', 'routes/dashboard-providers-search.tsx'),
     route('providers/proxy', 'routes/dashboard-providers-proxy.tsx'),
     route('providers/model-aliases', 'routes/dashboard-providers-model-aliases.tsx'),
-    route('services/api-keys', 'routes/dashboard-services-api-keys.tsx'),
+    route('services/api-keys', 'routes/dashboard-services-api-keys-layout.tsx', [
+      index('routes/dashboard-services-api-keys.tsx'),
+      route(':keyId', 'routes/dashboard-services-api-keys-detail.tsx'),
+    ]),
     route('services/api-docs', 'routes/dashboard-services-api-docs.tsx'),
     route('monitor/requests', 'routes/dashboard-monitor-requests.tsx'),
     route('monitor/usage', 'routes/dashboard-monitor-usage.tsx'),

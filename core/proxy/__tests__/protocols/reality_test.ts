@@ -2,6 +2,7 @@ import { hmac } from '@noble/hashes/hmac.js';
 import { sha512 } from '@noble/hashes/sha2.js';
 import { describe, expect, it } from 'vitest';
 
+import { hexDecode } from '../../src/encoding.ts';
 import {
   buildRealityAad,
   buildRealitySessionId,
@@ -11,7 +12,6 @@ import {
 import type { DialTarget } from '../../src/types.ts';
 import { makeFakeSocketDial } from '../test-utils/fake-socket-dial.ts';
 import type { RealityProxyConfig } from '@floway-dev/proxy-config';
-import { hexDecode } from '@floway-dev/proxy-config';
 
 describe('buildRealitySessionId', () => {
   it('packs version, timestamp, and short id into 32 bytes', () => {

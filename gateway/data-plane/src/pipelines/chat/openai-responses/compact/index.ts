@@ -3,15 +3,18 @@ import { parseOpenAIResponsesCompactHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIResponsesCompactTargetStage } from './stages/route-target.ts';
 import { stampOpenAIResponsesCompactAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
+  compileHttpRoute,
   createEncodeJsonHttpStage,
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
+  type CompiledGatewayHttpRoute,
+  type GatewayHttpRoute,
 } from '../../../common/index.ts';
-import { openaiPanicResponse } from '../../../common/lib/openai-errors.ts';
+import { renderOpenAIHostError } from '../../../common/lib/openai-errors.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
@@ -19,7 +22,7 @@ import {
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
 } from '../../common/index.ts';
-import { openaiResponsesDispatchTail } from '../dispatch.ts';
+import { createOpenAIResponsesDispatchTail } from '../dispatch.ts';
 import {
   projectOpenAIResponsesAffinityIngress,
   unwrapOpenAIResponsesAffinity,
@@ -31,11 +34,17 @@ import {
   wrapNonJsonOpenAIResponsesError,
 } from '../lib/encode-http.ts';
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
+import {
+  compileHostedToolSubRequests,
+  type HostedToolSubRequestEntries,
+} from '../stages/run-hosted-tools/index.ts';
 import { openaiResponsesCompactTarget } from '../target.ts';
 import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-export const openaiResponsesCompactEntry = defineHttpRouteEntry(
+export const createOpenAIResponsesCompactRoute = (
+  subRequests: HostedToolSubRequestEntries,
+): GatewayHttpRoute => defineHttpRoute(
   compose({
     name: 'gateway:openai-responses-compact',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact, chatTranslationSpace],
@@ -66,9 +75,13 @@ export const openaiResponsesCompactEntry = defineHttpRouteEntry(
       stampOpenAIResponsesCompactAffinityEgressStage,
       routeOpenAIResponsesCompactTargetStage.to({
         native: openaiResponsesCompactTarget,
-        generate: openaiResponsesDispatchTail,
+        generate: createOpenAIResponsesDispatchTail(subRequests),
       }),
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );
+
+export const compileOpenAIResponsesCompactRoute = (
+  subRequests: HostedToolSubRequestEntries = compileHostedToolSubRequests(),
+): CompiledGatewayHttpRoute => compileHttpRoute(createOpenAIResponsesCompactRoute(subRequests));

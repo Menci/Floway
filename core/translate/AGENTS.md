@@ -70,4 +70,4 @@ Protocol-native request normalization and Part data classification belong to
   upstream stream, belongs to the gateway boundary that owns that policy.
 
 See the project root `AGENTS.md` for package boundary rules
-(`packages/protocols` vs `packages/translate` vs `packages/gateway`).
+(`core/protocols` vs `core/translate` vs `gateway/*`).

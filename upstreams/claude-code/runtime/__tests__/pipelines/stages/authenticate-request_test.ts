@@ -16,11 +16,7 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import {
-  runPipeline,
-  stubUpstreamServices,
-  testFetcher,
-} from '@floway-dev/test-utils';
+import { runPipeline, testFetcher } from '@floway-dev/test-utils';
 import {
   OAuthRefreshTimeoutError,
   operationOk,
@@ -33,6 +29,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 import type {
   ClaudeCodeAccessTokenEntry,
   ClaudeCodeAccountCredential,

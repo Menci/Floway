@@ -1,215 +1,107 @@
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 
-import { useTranslation } from '../i18n/translation';
-import type { Route } from './+types/dashboard-services-api-keys';
 import { requireDashboardSession } from './guards';
-import { abortOptions, api, callApi } from '../api/client';
-import { mapResult, mergeResults } from '../api/partial-results';
-import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../api/types';
-import type { AgentSetupLease } from '../components/api-keys/agent-setup';
-import { AgentSetupCard } from '../components/api-keys/agent-setup-card';
-import { KeyDialog } from '../components/api-keys/editor';
-import { RotateKeyDialog } from '../components/api-keys/rotate-dialog';
-import { KeysTable } from '../components/api-keys/table';
-import { reachableModels } from '../components/models/reachability';
-import { ConfirmDialog, DashboardPageHeader, EmptyStateLine, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useCopyToClipboard, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import { api, callApi } from '../api/client';
+import type { ApiKey } from '../api/types';
+import { reloadApiKeys, useApiKeysDataStore } from '../components/api-keys/data-store';
+import { ApiKeysList } from '../components/api-keys/list';
+import { useTranslation } from '../i18n/translation';
+import {
+  EmptyStateLine,
+  OutcomeMessageBar,
+  PageHeader,
+  Panel,
+  useCopyToClipboard,
+  useOutcomeToasts,
+} from '@floway-dev/web-ui';
 
-const selectedKeyStorageKey = 'floway-agent-setup-selected-key';
-
-// `null` is a fetch that failed, distinct from a deployment that genuinely holds
-// no keys: an empty table invites a second copy of a key that already exists.
-interface ApiKeysPageData {
-  keys: ApiKey[] | null;
-  upstreams: UpstreamOption[] | null;
-  models: ControlPlaneModel[] | null;
-  error: string | null;
-}
-
-interface LoaderData extends ApiKeysPageData {
-  selectedKeyId: string;
-  setupError: string | null;
-  setupLease: AgentSetupLease | null;
-}
-
-const loadPageData = async (
-  current: Pick<ApiKeysPageData, 'keys' | 'upstreams' | 'models'>,
-  signal?: AbortSignal,
-): Promise<ApiKeysPageData> => {
-  const [keysRes, upstreamsRes, modelsRes] = await Promise.all([
-    callApi(() => api.api.keys.$get(undefined, abortOptions(signal))),
-    callApi(() => api.api['upstream-options'].$get({ query: { view: 'key' } }, abortOptions(signal))),
-    callApi(() => api.api.models.$get({ query: { include_unlisted: 'true' } }, abortOptions(signal))),
-  ]);
-  const { values, error } = mergeResults(current, {
-    keys: keysRes,
-    upstreams: upstreamsRes,
-    models: mapResult(modelsRes, body => body.data),
-  });
-  return { ...values, error };
-};
-
-const unloadedPageData: Pick<ApiKeysPageData, 'keys' | 'upstreams' | 'models'> = { keys: null, upstreams: null, models: null };
-
-export async function clientLoader(): Promise<LoaderData> {
+export async function clientLoader() {
   requireDashboardSession();
-  const data = await loadPageData(unloadedPageData);
-  const stored = localStorage.getItem(selectedKeyStorageKey) ?? '';
-  const selectedKeyId = data.keys?.some(key => key.id === stored) ? stored : '';
-  if (!selectedKeyId) return { ...data, selectedKeyId, setupError: null, setupLease: null };
-  const setup = await callApi(() => api.api.setup.$post({ json: { apiKeyId: selectedKeyId } }));
-  return { ...data, selectedKeyId, setupError: setup.error?.message ?? null, setupLease: setup.data ?? null };
+  return null;
 }
 
-export default function DashboardServicesApiKeys({ loaderData }: Route.ComponentProps) {
+export default function DashboardServicesApiKeys() {
   const { t } = useTranslation();
-  const [data, setData] = useState<ApiKeysPageData>(loaderData);
-  const [selectedKeyId, setSelectedKeyId] = useState(loaderData.selectedKeyId);
-  const [pageError, setPageError] = useState(loaderData.error);
-  const editorDialog = useDialogInvocation<{ kind: 'create' } | { kind: 'edit'; apiKey: ApiKey }>();
-  const rotateDialog = useDialogInvocation<ApiKey>();
-  const deleteDialog = useDialogInvocation<ApiKey>();
-  const [deletingKey, setDeletingKey] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-
-  // The error belongs to the attempt that produced it, not to the dialog.
-  const openDeleteDialog = (target: ApiKey) => {
-    setDeleteError(null);
-    deleteDialog.open(target);
-  };
-  const clipboard = useCopyToClipboard();
-
-  const selectedKey = data.keys?.find(key => key.id === selectedKeyId) ?? null;
-  const agentSetupModels = selectedKey && data.models
-    ? reachableModels(data.models, selectedKey.upstream_ids)
-    : [];
-
-  // Written where the picking happens rather than mirrored off rendered state:
-  // the loader answers with no id whenever the key list did not arrive, so an
-  // effect watching that would erase a selection the next load would restore.
-  const selectKey = (id: string) => {
-    setSelectedKeyId(id);
-    if (id) localStorage.setItem(selectedKeyStorageKey, id);
-    else localStorage.removeItem(selectedKeyStorageKey);
-  };
-
   const toasts = useOutcomeToasts();
+  const clipboard = useCopyToClipboard();
+  const keys = useApiKeysDataStore(state => state.keys);
+  const upstreams = useApiKeysDataStore(state => state.upstreams);
+  const pageError = useApiKeysDataStore(state => state.error);
+  const setPageError = useApiKeysDataStore(state => state.setError);
+  const patchKeyLocal = useApiKeysDataStore(state => state.patchKeyLocal);
+  const upsertKeyLocal = useApiKeysDataStore(state => state.upsertKeyLocal);
+  const removeKeyLocal = useApiKeysDataStore(state => state.removeKeyLocal);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
 
-  const reload = useCallback(async (signal: AbortSignal) => {
-    const next = await loadPageData(data, signal);
-    if (signal.aborted) return;
-    setData(next);
-    setPageError(next.error);
-    // A key the reload no longer lists is gone rather than merely unfetched:
-    // `loadPageData` keeps the keys it already had when the request fails.
-    if (!next.keys?.some(key => key.id === selectedKeyId)) selectKey('');
-  }, [data, selectedKeyId]);
+  const markBusy = (id: string, busy: boolean) => {
+    setBusyIds(current => {
+      const next = new Set(current);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
 
-  const { refresh, refreshing } = useRefresh(reload);
-
-  const deleteKey = async (key: ApiKey) => {
-    setDeleteError(null);
-    setDeletingKey(true);
-    const handle = toasts.start(t('apiKeys.toast.delete.pending', { name: key.name }));
-    const result = await callApi(() => api.api.keys[':id'].$delete({ param: { id: key.id } }));
-    setDeletingKey(false);
+  const toggleEnabled = async (key: ApiKey, enabled: boolean) => {
+    if (busyIds.has(key.id)) return;
+    markBusy(key.id, true);
+    setPageError(null);
+    patchKeyLocal(key.id, { enabled });
+    const result = await callApi(() => api.api.keys[':id'].$patch({
+      param: { id: key.id },
+      json: { enabled },
+    }));
     if (result.error) {
-      handle.settle();
-      setDeleteError(result.error.message);
+      markBusy(key.id, false);
+      patchKeyLocal(key.id, { enabled: key.enabled });
+      setPageError(result.error.message);
       return;
     }
-    deleteDialog.close();
-    handle.succeed(t('apiKeys.toast.delete.success', { name: key.name }));
-    await refresh();
+    const refreshed = await reloadApiKeys();
+    markBusy(key.id, false);
+    if (refreshed.error !== null) {
+      upsertKeyLocal(result.data);
+      setPageError(refreshed.error);
+    }
   };
 
-  const { keys, models, upstreams } = data;
-  const loaded = keys !== null && models !== null && upstreams !== null;
+  const deleteKey = async (key: ApiKey): Promise<string | null> => {
+    markBusy(key.id, true);
+    const handle = toasts.start(t('apiKeys.toast.delete.pending', { name: key.name }));
+    const result = await callApi(() => api.api.keys[':id'].$delete({ param: { id: key.id } }));
+    if (result.error) {
+      markBusy(key.id, false);
+      handle.settle();
+      return result.error.message;
+    }
+    const refreshed = await reloadApiKeys();
+    markBusy(key.id, false);
+    if (refreshed.error !== null) {
+      removeKeyLocal(key.id);
+      setPageError(refreshed.error);
+    }
+    handle.succeed(t('apiKeys.toast.delete.success', { name: key.name }));
+    return null;
+  };
 
-  return (
-    <section className="dashboard-page">
-      <DashboardPageHeader
-        actions={<ResourceListActions
-          createDisabled={!loaded}
-          createLabel={t('apiKeys.actions.create')}
-          disabled={deletingKey}
-          onCreate={() => editorDialog.open({ kind: 'create' })}
-          onRefresh={() => void refresh()}
-          refreshLabel={t('apiKeys.actions.refresh')}
-          refreshing={refreshing}
-        />}
-        description={t('apiKeys.description')}
-        title={t('apiKeys.title')}
-      />
+  const loaded = keys !== null && upstreams !== null;
 
-      {pageError && (
-        <OutcomeMessageBar onDismiss={() => setPageError(null)}>{pageError}</OutcomeMessageBar>
-      )}
+  return <section className="grid gap-3 min-w-0 max-w-[960px]">
+    <PageHeader title={t('apiKeys.title')} />
 
-      {!loaded ? <Panel><EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine></Panel> : <>
-        <ResourceListPanel>
-          <KeysTable
-            disabled={refreshing || deletingKey}
-            keys={keys}
-            onDelete={openDeleteDialog}
-            onEdit={apiKey => editorDialog.open({ kind: 'edit', apiKey })}
-            onRotate={rotateDialog.open}
-            onSelect={selectKey}
-            clipboard={clipboard}
-            selectedKeyId={selectedKey?.id ?? ''}
-            upstreams={upstreams}
-          />
-        </ResourceListPanel>
+    {pageError && (
+      <OutcomeMessageBar onDismiss={() => setPageError(null)}>{pageError}</OutcomeMessageBar>
+    )}
 
-        <Panel className="min-w-0">
-          <AgentSetupCard
-            initialApiKeyId={loaderData.selectedKeyId || null}
-            initialError={loaderData.setupError}
-            initialLease={loaderData.setupLease}
-            models={agentSetupModels}
-            clipboard={clipboard}
-            selectedKey={selectedKey}
-          />
-        </Panel>
-
-        {editorDialog.invocation?.value.kind === 'create' && <KeyDialog
-          open={editorDialog.isOpen}
-          key={editorDialog.invocation.key}
-          mode="create"
-          onOpenChange={open => { if (!open) editorDialog.close(); }}
-          onSaved={async key => { await refresh(); selectKey(key.id); }}
+    {!loaded
+      ? <Panel><EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine></Panel>
+      : <ApiKeysList
+          busyIds={busyIds}
+          clipboard={clipboard}
+          keys={keys}
+          onDelete={deleteKey}
+          onToggleEnabled={toggleEnabled}
           upstreams={upstreams}
         />}
-        {editorDialog.invocation?.value.kind === 'edit' && <KeyDialog
-          open={editorDialog.isOpen}
-          apiKey={editorDialog.invocation.value.apiKey}
-          key={editorDialog.invocation.key}
-          mode="edit"
-          onOpenChange={open => { if (!open) editorDialog.close(); }}
-          onSaved={refresh}
-          upstreams={upstreams}
-        />}
-        {rotateDialog.invocation && <RotateKeyDialog
-          open={rotateDialog.isOpen}
-          apiKey={rotateDialog.invocation.value}
-          key={rotateDialog.invocation.key}
-          onOpenChange={open => { if (!open) rotateDialog.close(); }}
-          onSaved={refresh}
-        />}
-        {deleteDialog.invocation && <ConfirmDialog
-          open={deleteDialog.isOpen}
-          actionLabel={t('apiKeys.actions.delete')}
-          busy={deletingKey}
-          error={deleteError}
-          key={deleteDialog.invocation.key}
-          message={t('apiKeys.delete.message', {
-            name: deleteDialog.invocation.value.name,
-          })}
-          onConfirm={() => void deleteKey(deleteDialog.invocation!.value)}
-          onDismissError={() => setDeleteError(null)}
-          onOpenChange={open => { if (!open) deleteDialog.close(); }}
-          title={t('apiKeys.delete.title')}
-        />}
-      </>}
-    </section>
-  );
+  </section>;
 }

@@ -3,7 +3,7 @@ import { useRef } from 'react';
 import { describe, expect, it } from 'vitest';
 
 import { fluentComponents } from '../src/fluent';
-import { renderInApp } from '../src/testing/render';
+import { renderInApp } from './testing/render';
 
 const { Toast, Toaster, ToastTitle, useToastController } = fluentComponents;
 

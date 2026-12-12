@@ -35,7 +35,7 @@ const contentTypeFor = (path: string): string =>
 // React Router emits browser assets into dist/client. The sibling dist/server
 // tree is build-time machinery, not a browser-served application.
 const defaultNodeWebDistDir = (): string =>
-  fileURLToPath(new URL('../../web/app/dist/client/', import.meta.url));
+  fileURLToPath(new URL('../../../web/app/dist/client/', import.meta.url));
 
 const isStaticAssetPath = (pathname: string): boolean =>
   pathname.startsWith('/assets/');

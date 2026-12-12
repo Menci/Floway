@@ -13,8 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/access-control": "workspace:*",
-    "@floway-dev/gateway-contracts": "workspace:*",
+    "@floway-dev/gateway-access-control": "workspace:*",
     "@floway-dev/gateway-dial": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/http": "workspace:*",

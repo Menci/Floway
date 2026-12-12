@@ -9,15 +9,50 @@
     "./src/scroll-area.tsx"
   ],
   "exports": {
-    ".": "./src/index.ts",
-    "./body-editor": "./src/body-editor.tsx",
-    "./code-block": "./src/code-block.tsx",
-    "./critical-css": "./src/critical-css.ts",
-    "./json-editor": "./src/json-editor.tsx",
-    "./locales/en": "./src/locales/en.ts",
-    "./locales/zh-Hans": "./src/locales/zh-Hans.ts",
-    "./monaco-workers": "./src/monaco-workers.ts",
-    "./prism": "./src/prism.ts"
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    },
+    "./body-editor": {
+      "import": "./src/body-editor.tsx",
+      "types": "./src/body-editor.tsx"
+    },
+    "./code-block": {
+      "import": "./src/code-block.tsx",
+      "types": "./src/code-block.tsx"
+    },
+    "./critical-css": {
+      "import": "./src/critical-css.ts",
+      "types": "./src/critical-css.ts"
+    },
+    "./json-editor": {
+      "import": "./src/json-editor.tsx",
+      "types": "./src/json-editor.tsx"
+    },
+    "./locales/en": {
+      "import": "./src/locales/en.ts",
+      "types": "./src/locales/en.ts"
+    },
+    "./locales/zh-Hans": {
+      "import": "./src/locales/zh-Hans.ts",
+      "types": "./src/locales/zh-Hans.ts"
+    },
+    "./markdown": {
+      "import": "./src/markdown.tsx",
+      "types": "./src/markdown.tsx"
+    },
+    "./monaco-workers": {
+      "import": "./src/monaco-workers.ts",
+      "types": "./src/monaco-workers.ts"
+    },
+    "./prism": {
+      "import": "./src/prism.ts",
+      "types": "./src/prism.ts"
+    },
+    "./scroll-area": {
+      "import": "./src/scroll-area.tsx",
+      "types": "./src/scroll-area.tsx"
+    }
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
@@ -33,6 +68,7 @@
     "overlayscrollbars": "2.13.0",
     "prismjs": "^1.30.0",
     "react": "^19.2.8",
+    "react-dom": "^19.2.8",
     "react-markdown": "^10.1.0",
     "react-router": "8.3.0",
     "remark-gfm": "^4.0.1"
@@ -40,11 +76,10 @@
   "devDependencies": {
     "@testing-library/react": "^16.3.0",
     "@types/culori": "^4.0.1",
-    "@types/node": "^22",
     "@types/prismjs": "^1.26.6",
     "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
     "happy-dom": "^20.11.1",
-    "vite": "^8.3.8",
-    "vitest": "4.1.10"
+    "vite": "^8.3.8"
   }
 }

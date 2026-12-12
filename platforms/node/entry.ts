@@ -5,16 +5,15 @@ import { bootstrapNodePlatform } from './src/bootstrap.ts';
 import { applyMigrations } from './src/migrate.ts';
 import { startScheduledMaintenance } from './src/scheduled-maintenance.ts';
 import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
+import { createApp } from '@floway-dev/gateway';
+import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
-  createApp,
   initBackgroundSchedulerResolver,
   initGatewayRuntimeBindingsResolver,
-  initRepo,
   initWebSocketUpgradeResolver,
-  runScheduledMaintenance,
-  SqlRepo,
   type GatewayRuntimeBindings,
-} from '@floway-dev/gateway';
+} from '@floway-dev/gateway-runtime';
+import { runScheduledMaintenance } from '@floway-dev/gateway-scheduled';
 import { getEnvOptional } from '@floway-dev/platform';
 
 // In Node we don't have Workers' executionCtx.waitUntil — there's no request

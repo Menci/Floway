@@ -1,10 +1,10 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { afterEach, expect, test } from 'vitest';
 
-import { createNodeFetchHandler, STATIC_ASSET_CACHE_CONTROL } from '../src/static-web.ts';
+import { createNodeFetchHandler, nodeWebDistDir, STATIC_ASSET_CACHE_CONTROL } from '../src/static-web.ts';
 
 const directories: string[] = [];
 
@@ -91,4 +91,8 @@ test('preserves gateway 404s and never falls back for missing assets', async () 
 
   const traversal = await fetch(new Request('http://floway.test/%2e%2e%2foutside'));
   expect(traversal.status).toBe(404);
+});
+
+test('resolves the default web dist directory to the workspace web/app/dist/client output', () => {
+  expect(resolve(nodeWebDistDir({}))).toBe(resolve(import.meta.dirname, '../../../web/app/dist/client'));
 });

@@ -4,13 +4,7 @@ import { claudeCodePipelines } from '../../src/pipelines/index.ts';
 import * as mimicry from '../../src/pipelines/lib/mimicry.ts';
 import { getHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import {
-  readJsonRequest,
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamServices,
-  testFetcher,
-} from '@floway-dev/test-utils';
+import { readJsonRequest, runPipeline, testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type HttpCaptureRequest,
@@ -19,6 +13,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 import type {
   ClaudeCodeAccessTokenEntry,
   ClaudeCodeAccountCredential,

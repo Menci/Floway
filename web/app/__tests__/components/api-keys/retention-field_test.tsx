@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { RetentionField, type RetentionValue } from '../../../src/components/api-keys/retention-field';
 import { i18n } from '../../../src/i18n';
+import { RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '@floway-dev/gateway-contracts';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const DUMP_PRESETS = [
@@ -12,9 +13,6 @@ const DUMP_PRESETS = [
   { seconds: 24 * 3600 },
   { seconds: 7 * 86400 },
 ] as const;
-
-const OPENAI_RESPONSES_MAX_SECONDS = 10 * 365 * 86400;
-const SECONDS_PER_DAY = 86400;
 
 type FieldProps = Parameters<typeof RetentionField>[0];
 
@@ -95,7 +93,7 @@ describe('retention field', () => {
   it('enforces the configured range and whole-day granularity', () => {
     const { input, onChange } = renderField({
       defaultUnit: 'd',
-      maximumSeconds: OPENAI_RESPONSES_MAX_SECONDS,
+      maximumSeconds: RETENTION_MAX_SECONDS,
       minimumSeconds: SECONDS_PER_DAY,
       multipleOfSeconds: SECONDS_PER_DAY,
       offValue: 0,

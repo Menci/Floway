@@ -11,7 +11,19 @@ import { useTranslation } from '../../i18n/translation';
 import { HuePicker } from '../upstreams/hue-picker';
 import { MODEL_PREFIX_MAX_LENGTH } from '@floway-dev/protocols/common';
 import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
-import { Dropdown, Input, infoLabelSlot, MultiselectCombobox, valuesAsOptions, PANEL_INSET_CLASS, ReorderHandle, useReorderList, ScrollArea, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
+import {
+  Dropdown,
+  Input,
+  infoLabelSlot,
+  MultiselectCombobox,
+  valuesAsOptions,
+  PANEL_INSET_CLASS,
+  ReorderHandle,
+  useReorderList,
+  StatusBadge,
+  TooltipIconButton,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, Checkbox, Field, MessageBar, MessageBarBody, Option, Text } = fluentComponents;

@@ -4,11 +4,8 @@ import { createHttpCapture } from '../src/http-capture.ts';
 import type { DumpCapture } from '@floway-dev/gateway-contracts';
 import { compose, optional, required, secret } from '@floway-dev/pipeline';
 import { encodeJsonBody } from '@floway-dev/protocols/common';
-import {
-  runPipeline,
-  stubUpstreamServices,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
+import { stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 import {
   sendHttpStage,
   upstreamSpace,

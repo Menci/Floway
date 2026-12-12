@@ -8,7 +8,7 @@ import { useAuthStore } from '../../src/stores/auth-store';
 import { defaultUserPreferences } from '@floway-dev/protocols/common';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
-import { __testing as mirrorTesting } from '@floway-dev/web-ui-text-editor';
+import { __testing as mirrorTesting } from '@floway-dev/web-ui-text-editor/testing';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 stubLocalStorage();

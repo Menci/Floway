@@ -41,7 +41,6 @@ export interface LocalWebSearchService {
 
 export interface CreateLocalWebSearchServiceOptions {
   readonly repo: Repo;
-  readonly resolveBackend?: (config: WebSearchConfig) => ConfiguredWebSearchBackend;
 }
 
 // Per-request local web-search service running Tavily/Jina/Microsoft Web IQ
@@ -49,7 +48,6 @@ export interface CreateLocalWebSearchServiceOptions {
 // resolution across rounds within the run.
 export const createLocalWebSearchService = ({
   repo,
-  resolveBackend: resolveConfigured = resolveConfiguredWebSearchBackend,
 }: CreateLocalWebSearchServiceOptions): LocalWebSearchService => {
   let configPromise: Promise<WebSearchConfig> | null = null;
   let backendPromise: Promise<ConfiguredWebSearchBackend> | null = null;
@@ -65,7 +63,7 @@ export const createLocalWebSearchService = ({
 
   const resolveBackend = (): Promise<ConfiguredWebSearchBackend> => {
     if (backendPromise !== null) return backendPromise;
-    backendPromise = loadConfig().then(resolveConfigured, error => {
+    backendPromise = loadConfig().then(resolveConfiguredWebSearchBackend, error => {
       backendPromise = null;
       throw error;
     });

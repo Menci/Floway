@@ -6,24 +6,23 @@ import {
   serializeUpstreamFull,
   serializeUpstreamRedacted,
 } from './serialize.ts';
+import { checkMany, loadSubjectAccessResolver } from '../access-control/check.ts';
+import {
+  resolveUpstreamAccesses,
+  resolveUpstreamEditLevel,
+  type UpstreamAccess,
+} from '../access-control/upstream-edit.ts';
 import type { reorderUpstreamsBody, updateUpstreamBody, upstreamOptionsQuery } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { appendUpstream, saveUpstream } from '../shared/save-upstreams.ts';
-import { shortId } from '@floway-dev/gateway-contracts';
 import { getRepo, isDirectFallbackId, normalizeProxyFallbackList } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamMeta, StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import {
   type AuthedContext,
   backgroundSchedulerFromContext,
-  checkMany,
-  type CtxWithJson,
-  type CtxWithQuery,
   effectiveUpstreamIdsFromContext,
   getRuntimeLocation,
-  loadSubjectAccessResolver,
-  resolveUpstreamAccesses,
-  resolveUpstreamEditLevel,
-  type UpstreamAccess,
+  shortId,
   userFromContext,
 } from '@floway-dev/gateway-runtime';
 import { normalizeModelPrefix, type ModelPrefixConfig } from '@floway-dev/protocols/common';
@@ -39,6 +38,8 @@ import {
   type AnyUpstreamControlPlanePlugin,
   type BlueprintResponseForPlugins,
   type CreateUpstreamBodySchema,
+  type CtxWithJson,
+  type CtxWithQuery,
   type FullResponseForPlugins,
   type ListedUpstreamModel,
   type RedactedResponseForPlugins,

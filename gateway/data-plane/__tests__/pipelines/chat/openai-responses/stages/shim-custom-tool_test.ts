@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { openaiResponsesEntry } from '../../../../../src/pipelines/chat/openai-responses/index.ts';
+import { compileOpenAIResponsesRoute } from '../../../../../src/pipelines/chat/openai-responses/index.ts';
 import { shimOpenAIResponsesCustomToolStage } from '../../../../../src/pipelines/chat/openai-responses/stages/shim-custom-tool.ts';
 import { gatewaySpace } from '../../../../../src/pipelines/common/index.ts';
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
@@ -31,7 +31,6 @@ import {
   assertEquals,
   jsonResponse,
   runPipeline,
-  stubUpstreamModel,
   withMockedFetch,
 } from '@floway-dev/test-utils';
 import {
@@ -42,10 +41,11 @@ import {
   type OperationStreamError,
   type UpstreamModel,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-const FLAG: readonly FlagId[] = ['openai-responses-custom-tool-shim'];
+const FLAG: readonly FlagId[] = ['custom-tool-shim'];
 
 const execCustomTool = (): OpenAIResponsesCustomTool => ({
   type: 'custom',
@@ -572,7 +572,7 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
     model: {
       id: 'kimi-k2.8-preview',
       upstreamModelId: 'kimi-for-coding',
-      enabledFlags: ['openai-responses-custom-tool-shim', 'openai-responses-web-search-shim'],
+      enabledFlags: ['custom-tool-shim', 'openai-responses-web-search-shim'],
     },
   });
 
@@ -635,7 +635,7 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
       return jsonResponse({ results: [{ title: 'Kimi', url: 'https://kimi.ai', content: 'Kimi AI' }] });
     }
     throw new Error(`Unexpected fetch: ${request.url}`);
-  }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+  }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
     body: {
       model: 'kimi-k2.8-preview',
       stream: true,

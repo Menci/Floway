@@ -5,7 +5,6 @@ import {
   runPipeline,
   runStepStageContract,
 } from '../src/pipeline.ts';
-import { stubUpstreamServices, stubUpstreamSnapshot } from '../src/stubs.ts';
 import {
   carryResources,
   compose,
@@ -19,7 +18,6 @@ import {
   type Result,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { OperationError } from '@floway-dev/upstream';
 
 describe('Floway stage contract test helpers', () => {
   it('verifies stage continuation handoffs with the @floway-dev/test-utils canary utility even when open remainder is empty', async () => {
@@ -94,15 +92,13 @@ describe('Floway stage contract test helpers', () => {
     expect(branchRes.response).toEqual({ result: 10 });
   });
 
-  it('runs pipelines with UpstreamSnapshot version and explicit carryResources Stream results', async () => {
-    const snapshot = stubUpstreamSnapshot({ id: 'up-test', version: 4 });
-    expect(snapshot.version).toBe(4);
-    const services = stubUpstreamServices();
+  it('runs pipelines with explicit carryResources Stream results', async () => {
+    const services = {};
 
     const observed: string[] = [];
     const space = defineSpace<
       { readonly label: string },
-      { readonly response: Result<Stream<string, never>, OperationError> },
+      { readonly response: Result<Stream<string, never>, Error> },
       typeof services
     >();
 
@@ -115,7 +111,7 @@ describe('Floway stage contract test helpers', () => {
         defineTerminal({
           name: 'test:produce-stream',
           request: { label: required<string>() },
-          response: { response: required<Result<Stream<string, never>, OperationError>>() },
+          response: { response: required<Result<Stream<string, never>, Error>>() },
           execute: async (req, scope) => {
             const stream = createStream<Result<string, never>>(scope, () => (async function* () {
               yield ok(req.label);

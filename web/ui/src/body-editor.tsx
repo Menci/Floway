@@ -13,7 +13,7 @@ import { fluentComponents, monospaceStack } from '@floway-dev/web-winui';
 
 const { Button, Menu, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger } = fluentComponents;
 
-export default function BodyEditor({ text, json, label, toolbarStart, emptyText }: { text: string; json: boolean; label: string; toolbarStart?: ReactNode | undefined; emptyText?: string | undefined }) {
+export function BodyEditor({ text, json, label, toolbarStart, emptyText }: { text: string; json: boolean; label: string; toolbarStart?: ReactNode | undefined; emptyText?: string | undefined }) {
   const { t } = useTranslation();
   const [wrap, setWrap] = useState(true);
   const { copy, outcomeFor } = useCopyToClipboard();
@@ -67,18 +67,18 @@ export default function BodyEditor({ text, json, label, toolbarStart, emptyText 
     <div className={`${PANEL_BAND_CLASS} flex items-center gap-2 min-w-0 shrink-0`}>
       <div className="min-w-0">{toolbarStart}</div>
       <div className="ml-auto flex items-center gap-2 shrink-0">
-        <TooltipIconButton icon={<SearchRegular />} label={t('common.bodyViewer.find')} onClick={() => void editorRef.current?.getAction('actions.find')?.run()} />
-        <TooltipIconButton icon={copyOutcomeIcon(outcomeFor())} label={copyLabel(outcomeFor(), t('common.copy.action'))} onClick={() => copy(text)} />
+        <TooltipIconButton icon={<SearchRegular />} label={t('ui.bodyViewer.find')} onClick={() => void editorRef.current?.getAction('actions.find')?.run()} />
+        <TooltipIconButton icon={copyOutcomeIcon(outcomeFor())} label={copyLabel(outcomeFor(), t('ui.copy.action'))} onClick={() => copy(text)} />
         <Menu checkedValues={{ wrap: wrap ? ['on'] : [] }} onCheckedValueChange={(_, data) => {
           const enabled = data.checkedItems.includes('on');
           setWrap(enabled);
           editorRef.current?.updateOptions({ wordWrap: enabled ? 'on' : 'off' });
         }}>
-          <MenuTrigger disableButtonEnhancement><Button size="small" appearance="subtle" icon={<MoreHorizontalRegular />} aria-label={t('common.bodyViewer.options')} /></MenuTrigger>
+          <MenuTrigger disableButtonEnhancement><Button size="small" appearance="subtle" icon={<MoreHorizontalRegular />} aria-label={t('ui.bodyViewer.options')} /></MenuTrigger>
           <MenuPopover><MenuList>
-            {json && <MenuItem onClick={() => void editorRef.current?.getAction('editor.foldLevel2')?.run()}>{t('common.bodyViewer.fold')}</MenuItem>}
-            {json && <MenuItem onClick={() => void editorRef.current?.getAction('editor.unfoldAll')?.run()}>{t('common.bodyViewer.unfold')}</MenuItem>}
-            <MenuItemCheckbox name="wrap" value="on">{t('common.bodyViewer.wrap')}</MenuItemCheckbox>
+            {json && <MenuItem onClick={() => void editorRef.current?.getAction('editor.foldLevel2')?.run()}>{t('ui.bodyViewer.fold')}</MenuItem>}
+            {json && <MenuItem onClick={() => void editorRef.current?.getAction('editor.unfoldAll')?.run()}>{t('ui.bodyViewer.unfold')}</MenuItem>}
+            <MenuItemCheckbox name="wrap" value="on">{t('ui.bodyViewer.wrap')}</MenuItemCheckbox>
           </MenuList></MenuPopover>
         </Menu>
       </div>
@@ -87,3 +87,5 @@ export default function BodyEditor({ text, json, label, toolbarStart, emptyText 
     <div className="flex-1 min-h-0 min-w-0" ref={containerRef} />
   </div>;
 }
+
+export default BodyEditor;

@@ -3,7 +3,7 @@ import type { BlankSchema, MergeSchemaPath, Schema } from 'hono/types';
 import { z } from 'zod';
 
 import { upstreamBaseFields } from './schemas.ts';
-import type { StoredUpstreamRecord } from '@floway-dev/gateway-repo';
+import type { StoredUpstreamRecord, User } from '@floway-dev/gateway-repo';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import type { ModelEndpoints, ModelPrefixConfig } from '@floway-dev/protocols/common';
@@ -31,7 +31,13 @@ export interface UpstreamChange {
 
 export type SaveUpstreamFn = (change: UpstreamChange) => Promise<StoredUpstreamRecord>;
 
+export type FullUpstreamActionErrorFn = (
+  subject: User,
+  upstreamId: string,
+) => Promise<{ status: 403 | 404; error: string } | null>;
+
 export interface UpstreamControlPlaneRouteDeps {
+  readonly fullUpstreamActionError: FullUpstreamActionErrorFn;
   readonly saveUpstream: SaveUpstreamFn;
 }
 

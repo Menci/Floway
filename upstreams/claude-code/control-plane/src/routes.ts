@@ -5,11 +5,8 @@ import { createUpstreamRuntimeRepo, getRepo } from '@floway-dev/gateway-repo';
 import {
   type AuthVars,
   backgroundSchedulerFromContext,
-  type CtxWithJson,
-  fullUpstreamActionError,
   getRuntimeLocation,
   userFromContext,
-  zValidator,
 } from '@floway-dev/gateway-runtime';
 import type { Fetcher } from '@floway-dev/http';
 import type { UpstreamRecord } from '@floway-dev/upstream';
@@ -34,6 +31,8 @@ import {
   resolveControlPlaneFetcher,
   upstreamErrorMessage as errorMessage,
   upstreamRecordEnvelope,
+  zValidator,
+  type CtxWithJson,
   type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
 
@@ -70,10 +69,10 @@ export const claudeCodeProbeBody = recordOnlyBody;
 // caller posts the draft record; when `record.id !== ''` the produced
 // patch is targeted-persisted, otherwise only returned for the
 // front-end to merge into its draft.
-export const createClaudeCodeControlPlaneRoutes = ({ saveUpstream }: UpstreamControlPlaneRouteDeps) => {
+export const createClaudeCodeControlPlaneRoutes = (deps: UpstreamControlPlaneRouteDeps) => {
   const claudeCodeOAuthAuthorizeUrl = async (c: CtxWithJson<typeof claudeCodeOAuthAuthorizeUrlBody>) => {
     const { record, challenge, state } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     const authorize_url = buildClaudeCodeAuthorizeUrl({ state, codeChallenge: challenge, kind: 'oauth' });
     return c.json({ authorize_url });
@@ -81,7 +80,7 @@ export const createClaudeCodeControlPlaneRoutes = ({ saveUpstream }: UpstreamCon
 
   const claudeCodeSetupTokenAuthorizeUrl = async (c: CtxWithJson<typeof claudeCodeSetupTokenAuthorizeUrlBody>) => {
     const { record, challenge, state } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     const authorize_url = buildClaudeCodeAuthorizeUrl({ state, codeChallenge: challenge, kind: 'setup-token' });
     return c.json({ authorize_url });
@@ -90,7 +89,7 @@ export const createClaudeCodeControlPlaneRoutes = ({ saveUpstream }: UpstreamCon
   const claudeCodeOAuthExchange = async (c: CtxWithJson<typeof claudeCodeOAuthExchangeBody>) => {
     const body = c.req.valid('json');
     const { record } = body;
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     if (record.kind !== 'claude-code') return c.json({ error: 'Upstream is not a Claude Code upstream' }, 400);
 
@@ -127,7 +126,7 @@ export const createClaudeCodeControlPlaneRoutes = ({ saveUpstream }: UpstreamCon
         state: ingestion.state,
         updatedAt: new Date().toISOString(),
       };
-      await saveUpstream({
+      await deps.saveUpstream({
         previous: dbRecord,
         next,
         refreshContext: {
@@ -142,7 +141,7 @@ export const createClaudeCodeControlPlaneRoutes = ({ saveUpstream }: UpstreamCon
 
   const claudeCodeSetupTokenExchange = async (c: CtxWithJson<typeof claudeCodeSetupTokenExchangeBody>) => {
     const { record, callback } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     if (record.kind !== 'claude-code') return c.json({ error: 'Upstream is not a Claude Code upstream' }, 400);
 
@@ -179,7 +178,7 @@ export const createClaudeCodeControlPlaneRoutes = ({ saveUpstream }: UpstreamCon
         state: ingestion.state,
         updatedAt: new Date().toISOString(),
       };
-      await saveUpstream({
+      await deps.saveUpstream({
         previous: dbRecord,
         next,
         refreshContext: {
@@ -194,7 +193,7 @@ export const createClaudeCodeControlPlaneRoutes = ({ saveUpstream }: UpstreamCon
 
   const claudeCodeOAuthRefresh = async (c: CtxWithJson<typeof claudeCodeOAuthRefreshBody>) => {
     const { record } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     if (record.kind !== 'claude-code') return c.json({ error: 'Upstream is not a Claude Code upstream' }, 400);
     // Refresh delegates to the data plane's `ensureClaudeCodeAccessToken`
@@ -245,7 +244,7 @@ export const createClaudeCodeControlPlaneRoutes = ({ saveUpstream }: UpstreamCon
 
   const claudeCodeProbe = async (c: CtxWithJson<typeof claudeCodeProbeBody>) => {
     const { record } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     if (record.kind !== 'claude-code') return c.json({ error: 'Quota probe is only supported for claude-code upstreams' }, 400);
     const actor = userFromContext(c).id;

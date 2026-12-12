@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 
+import { sweepExpirations } from '../../src/expiration-sweeps.ts';
 import { initDumpStore } from '@floway-dev/gateway-dump';
 import { FileDumpStore, initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, wrapSqlJsDatabase } from '@floway-dev/gateway-repo/testing';
-import { sweepExpirations } from '@floway-dev/gateway-scheduled';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const integrityMigration = (): string => {
@@ -180,6 +180,7 @@ test('drained completion cannot remove a queue whose domain still has rows', asy
     serverSecret: 'aa'.repeat(32),
     createdAt: '2026-01-01T00:00:00Z',
     upstreamIds: null,
+    enabled: true,
     randomizeUpstreams: false,
     deletedAt: null,
     dumpRetentionSeconds: 3600,

@@ -13,8 +13,8 @@ import type {
   PerformanceTelemetryContext,
   TelemetryModelIdentity,
 } from '@floway-dev/gateway-contracts';
-import { mergeUsageQuantities } from '@floway-dev/gateway-repo';
-import type { TokenUsage } from '@floway-dev/gateway-repo';
+import { mergeUsageQuantities } from '@floway-dev/gateway-contracts';
+import type { TokenUsage } from '@floway-dev/gateway-contracts';
 import {
   createStream,
   type Result,

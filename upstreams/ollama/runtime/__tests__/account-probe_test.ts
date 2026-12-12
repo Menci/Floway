@@ -11,13 +11,9 @@ import { assertOllamaUpstreamRecord } from '../src/config.ts';
 import { ollamaPipelines } from '../src/pipelines/index.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamServices,
-  withMockedFetch,
-} from '@floway-dev/test-utils';
+import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const UPSTREAM_ID = 'up_ollama_account';
 

@@ -71,8 +71,8 @@ jobs:
 
   # Lint is type-aware: every file is parsed against its TypeScript project, so
   # its cost scales with file count and loaded TS projects. It runs as three
-  # category-level jobs (`web` + `platforms`, `gateway`, and `core` + `upstreams`
-  # + `scripts` + `tools`), covering every lintable file without enumerating
+  # category-level jobs (`web` + `platforms`, `gateway` + `scripts` + `tools`,
+  # and `core` + `upstreams`), covering every lintable file without enumerating
   # individual packages.
   lint:
     permissions:
@@ -84,10 +84,13 @@ jobs:
         include:
           - name: lint (web & platforms)
             targets: web platforms
-          - name: lint (gateway)
-            targets: gateway
-          - name: lint (core, upstreams & tooling)
-            targets: core upstreams scripts tools
+            typegen: true
+          - name: lint (gateway & tooling)
+            targets: gateway scripts tools
+            typegen: false
+          - name: lint (core & upstreams)
+            targets: core upstreams
+            typegen: false
     name: ${{ matrix.name }}
     steps:
       - name: Checkout
@@ -95,6 +98,7 @@ jobs:
       - name: Set up workspace
         uses: ./.github/actions/setup-workspace
       - name: Generate route types
+        if: matrix.typegen
         run: pnpm run typegen
       - name: ${{ matrix.name }}
         run: pnpm exec cross-env NODE_OPTIONS="--max-old-space-size=12288" eslint --cache ${{ matrix.targets }}

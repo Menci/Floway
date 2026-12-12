@@ -14,17 +14,14 @@ import {
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
   toUpstreamSnapshot,
   upstreamSpace,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const sonnetModel = stubUpstreamModel({
   id: 'claude-sonnet-4-5',

@@ -1,2 +1,2 @@
-export { getOpenAIImagesEditsSubRequestEntry, openaiImagesEditsEntry } from './edits/index.ts';
-export { getOpenAIImagesGenerationsSubRequestEntry, openaiImagesGenerationsEntry } from './generations/index.ts';
+export { openaiImagesEditsRoute, openaiImagesEditsSubRequestPipeline } from './edits/index.ts';
+export { openaiImagesGenerationsRoute, openaiImagesGenerationsSubRequestPipeline } from './generations/index.ts';

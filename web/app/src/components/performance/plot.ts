@@ -10,8 +10,8 @@ import {
   type PerformancePercentile,
   type PerformanceRange,
 } from './overview';
-import { type ChartBucket, type ChartSeries, type SeriesLegendEntry, withUniqueSeriesLegends } from '@floway-dev/web-charts';
-import { hueForSeriesSlot, lineSeries } from '@floway-dev/web-charts';
+import type { ChartBucket } from '../telemetry/dashboard-time';
+import { hueForSeriesSlot, lineSeries, type ChartSeries, type SeriesLegendEntry, withUniqueSeriesLegends } from '@floway-dev/web-charts';
 
 export interface PerformanceChartPointDetails { outputSpeed: number | null; ttft: number | null }
 export interface PerformancePlot {

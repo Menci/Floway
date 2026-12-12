@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import type { TokenUsageOverviewResponse } from '../../src/usage-types.ts';
 import { buildCustomUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
+import type { TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
 import type { ApiKey } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest, tokenUsageMetrics } from '@floway-dev/gateway-repo/testing';
 import { assertEquals } from '@floway-dev/test-utils';
@@ -19,6 +19,7 @@ const adminKey: ApiKey = {
   serverSecret: '01'.repeat(32),
   createdAt: '2026-04-01T00:00:00.000Z',
   upstreamIds: null,
+  enabled: true,
   randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,

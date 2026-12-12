@@ -10,7 +10,7 @@ import { countRecords, PREVIEW_LABEL_KEYS, recordSummary } from '../components/b
 import { useTranslation, type TFunction } from '../i18n/translation';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatCount, dateTime } from '@floway-dev/web-lib';
-import { ConfirmDialog, DashboardPageHeader, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, OutcomeMessageBar, useOutcomeToasts, SectionHeader, useDialogInvocation } from '@floway-dev/web-ui';
+import { ConfirmDialog, PageHeader, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, OutcomeMessageBar, useOutcomeToasts, SectionHeader, useDialogInvocation } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {
@@ -229,7 +229,7 @@ export default function DashboardAdminBackupRestore() {
 
   return (
     <section className="dashboard-page max-w-[960px]">
-      <DashboardPageHeader description={t('backupRestore.description')} title={t('backupRestore.title')} />
+      <PageHeader title={t('backupRestore.title')} />
 
       <div className={SETTINGS_PAGE_CLASS}>
         <div className={SETTINGS_SECTION_HEADER_CLASS}>

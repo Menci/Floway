@@ -3,8 +3,9 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { config, rawModel, record, speedCatalog } from './fixtures.ts';
 import { kimiCodeUpstreamRegistration } from '../src/index.ts';
 import { priceRequest } from '@floway-dev/protocols/common';
-import { stubUpstreamRuntimeRepo, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import { hasFlag, UpstreamModelsUnavailableError } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -23,7 +24,7 @@ test('the live catalog owns model capabilities, context, thinking requirement an
       chat: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { mandatory: true, effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
     });
     expect(hasFlag(models[0], 'openai-responses-agent-message-shim')).toBe(true);
-    expect(hasFlag(models[0], 'openai-responses-custom-tool-shim')).toBe(true);
+    expect(hasFlag(models[0], 'custom-tool-shim')).toBe(true);
     expect(models[1].chat?.reasoning).toEqual({ mandatory: false });
     expect(models[1].chat?.modalities?.input).toEqual(['text']);
     expect(models[2].chat?.reasoning).toBeUndefined();

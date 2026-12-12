@@ -1,4 +1,4 @@
-import type { initWebSocketUpgradeResolver } from '@floway-dev/gateway';
+import type { initWebSocketUpgradeResolver } from '@floway-dev/gateway-runtime';
 
 export const upgradeCloudflareWebSocket: NonNullable<Parameters<typeof initWebSocketUpgradeResolver>[0]> = (
   _c,

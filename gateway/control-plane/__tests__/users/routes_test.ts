@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
+import { hashPassword } from '../../src/shared/passwords.ts';
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
-import { hashPassword } from '@floway-dev/gateway-runtime';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const adminPost = (sessionId: string, body: unknown) => requestApp('/api/users', {

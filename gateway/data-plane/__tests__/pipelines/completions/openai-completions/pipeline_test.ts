@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  compileHttpRoute,
   serializeBufferedHttpResponseBody,
+  type GatewayHttpRoute,
   type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../../../src/pipelines/common/index.ts';
-import { openaiCompletionsEntry } from '../../../../src/pipelines/completions/openai-completions/index.ts';
+import { openaiCompletionsRoute } from '../../../../src/pipelines/completions/openai-completions/index.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -23,7 +23,6 @@ import {
   createStream,
   err,
   ok,
-  type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
   type Result,
@@ -77,7 +76,7 @@ const seedUpstream = async (
 };
 
 const runHttpEntry = async (
-  route: { readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> },
+  route: GatewayHttpRoute,
   services: GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
@@ -85,13 +84,14 @@ const runHttpEntry = async (
   },
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
+  const compiled = compileHttpRoute(route);
   const bg: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
     waitUntil: p => { bg.push(p); },
     ...(options.logs !== undefined ? { onLog: logEntry => { options.logs!.push(logEntry); } } : {}),
   });
-  const call = host.run(route.entry, {
+  const call = host.run(compiled.entry, {
     'inbound.http.url': 'http://localhost/v1/completions',
     'inbound.http.method': 'POST',
     'inbound.http.headers': request.headers ?? [['content-type', 'application/json']],
@@ -143,22 +143,22 @@ describe('completions/openai-completions flat pipeline', () => {
         }),
       },
     }, async () => {
-      const invalidJson = await runHttpEntry(openaiCompletionsEntry, env.services, {
+      const invalidJson = await runHttpEntry(openaiCompletionsRoute, env.services, {
         body: { kind: 'text', text: 'not-json' },
       });
       expect(invalidJson.status).toBe(400);
 
-      const missingModel = await runHttpEntry(openaiCompletionsEntry, env.services, {
+      const missingModel = await runHttpEntry(openaiCompletionsRoute, env.services, {
         body: { kind: 'json', value: { model: 'does-not-exist', prompt: 'hi' } },
       });
       expect(missingModel.status).toBe(404);
 
-      const unsupported = await runHttpEntry(openaiCompletionsEntry, env.services, {
+      const unsupported = await runHttpEntry(openaiCompletionsRoute, env.services, {
         body: { kind: 'json', value: { model: 'chat-only', prompt: 'hi' } },
       });
       expect(unsupported.status).toBe(400);
 
-      const okRes = await runHttpEntry(openaiCompletionsEntry, env.services, {
+      const okRes = await runHttpEntry(openaiCompletionsRoute, env.services, {
         body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi' } },
       });
       expect(okRes.status).toBe(200);
@@ -226,7 +226,7 @@ describe('completions/openai-completions flat pipeline', () => {
       },
     }, async () => {
       // Client omits stream_options.include_usage -> stripped from client SSE, preserved in dump & billing.
-      const res = await runHttpEntry(openaiCompletionsEntry, env.services, {
+      const res = await runHttpEntry(openaiCompletionsRoute, env.services, {
         body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi', stream: true } },
       });
       expect(res.status).toBe(200);
@@ -259,7 +259,7 @@ describe('completions/openai-completions flat pipeline', () => {
 
       // Client opts in -> usage chunk is forwarded.
       const optedInEnv = createTestPipelineEnv({ repo: baseEnv.repo });
-      const withUsage = await runHttpEntry(openaiCompletionsEntry, optedInEnv.services, {
+      const withUsage = await runHttpEntry(openaiCompletionsRoute, optedInEnv.services, {
         body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi', stream: true, stream_options: { include_usage: true } } },
       });
       expect(withUsage.bodyText).toContain('"prompt_tokens":7');
@@ -324,14 +324,14 @@ describe('completions/openai-completions flat pipeline', () => {
       },
     }, async () => {
       // Non-streaming: RangeError propagates out of computeUsage synchronously.
-      await expect(runHttpEntry(openaiCompletionsEntry, env.services, {
+      await expect(runHttpEntry(openaiCompletionsRoute, env.services, {
         body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi' } },
       })).rejects.toThrow(RangeError);
 
       // Streaming: RangeError in finish() panics stream -> caught by encode-http, logged, SSE error emitted.
       mode = 'sse-bad-flag';
       const logs: LogEntry[] = [];
-      const ssePanic = await runHttpEntry(openaiCompletionsEntry, env.services, {
+      const ssePanic = await runHttpEntry(openaiCompletionsRoute, env.services, {
         body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi', stream: true } },
       }, { logs });
       expect(ssePanic.status).toBe(200);
@@ -340,7 +340,7 @@ describe('completions/openai-completions flat pipeline', () => {
 
       // Premature EOF Err -> emits OpenAI SSE error frame without [DONE].
       mode = 'sse-incomplete';
-      const incomplete = await runHttpEntry(openaiCompletionsEntry, env.services, {
+      const incomplete = await runHttpEntry(openaiCompletionsRoute, env.services, {
         body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi', stream: true } },
       });
       expect(incomplete.bodyText).toContain('without a [DONE] sentinel');
@@ -348,15 +348,15 @@ describe('completions/openai-completions flat pipeline', () => {
 
       // Native in-band error event -> forwarded verbatim without [DONE].
       mode = 'sse-native-error';
-      const nativeErr = await runHttpEntry(openaiCompletionsEntry, env.services, {
+      const nativeErr = await runHttpEntry(openaiCompletionsRoute, env.services, {
         body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi', stream: true } },
       });
       expect(nativeErr.bodyText).toContain('"vendor_failure"');
       expect(nativeErr.bodyText).not.toContain('data: [DONE]');
 
-      const panicResp = openaiCompletionsEntry.panicResponse(new Error('completions panic'))['inbound.http.response'];
+      const panicResp = openaiCompletionsRoute.renderHostError({ kind: 'panic', error: new Error('completions panic') })['inbound.http.response'];
       expect(panicResp.head.status).toBe(500);
-      const transportPanicResp = openaiCompletionsEntry.panicResponse(new HttpTransportError(new Error('reset')))['inbound.http.response'];
+      const transportPanicResp = openaiCompletionsRoute.renderHostError({ kind: 'panic', error: new HttpTransportError(new Error('reset')) })['inbound.http.response'];
       expect(transportPanicResp.head.status).toBe(502);
     });
   });

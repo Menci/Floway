@@ -8,6 +8,7 @@ export * from './image-cache-store.ts';
 export * from './image-processor.ts';
 export * from './runtime-kind.ts';
 export * from './sha256.ts';
+export * from './sleep.ts';
 export * from './socket-dial.ts';
 export * from './sql-database.ts';
 export * from './timing-safe-equal.ts';

@@ -16,12 +16,13 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import { runPipeline, stubUpstreamServices } from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   upstreamSpace,
   type HttpTransportFailure,
   type OutboundHttpRawResponse,
 } from '@floway-dev/upstream';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();

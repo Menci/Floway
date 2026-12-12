@@ -17,7 +17,7 @@ import { indexUserDirectory, type DirectoryGroupOption } from '../components/use
 import { PasswordDialog } from '../components/users/password-dialog';
 import { UsersTable } from '../components/users/table';
 import { useAuthStore } from '../stores/auth-store';
-import { ConfirmDialog, DashboardPageHeader, EmptyStateLine, Input, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import { ConfirmDialog, PageHeader, EmptyStateLine, Input, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, Tab, TabList, Text } = fluentComponents;
@@ -185,14 +185,13 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
 
   return (
     <section aria-busy={busy} className="dashboard-page">
-      <DashboardPageHeader
+      <PageHeader
         actions={<ResourceListActions
           disabled={deleting || deletingGroup || changingMember}
           onRefresh={() => void refresh()}
           refreshLabel={t('directory.users.actions.refresh')}
           refreshing={refreshing}
         />}
-        description={t('directory.description')}
         title={t('directory.title')}
       />
 

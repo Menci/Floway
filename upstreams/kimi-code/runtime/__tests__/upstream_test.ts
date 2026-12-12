@@ -6,13 +6,7 @@ import { kimiCodePipelines } from '../src/pipelines/index.ts';
 import { HttpTransportError, type Fetcher } from '@floway-dev/http';
 import { getHeader, isSecret, isStream, unwrapSecret, type HostScope, type Pipeline, type Result, type Stream } from '@floway-dev/pipeline';
 import { priceRequest } from '@floway-dev/protocols/common';
-import {
-  runPipeline,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
-  testFetcher,
-  withMockedFetch,
-} from '@floway-dev/test-utils';
+import { runPipeline, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type HttpCaptureRequest,
@@ -25,6 +19,7 @@ import {
   type OperationStreamError,
   type ProtocolStreamEvent,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 import { readKimiCodeUpstreamState } from '@floway-dev/upstream-kimi-code-shared';
 
 type KimiCodeOp = keyof typeof kimiCodePipelines;

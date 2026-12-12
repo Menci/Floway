@@ -4,8 +4,8 @@
 
 import { concat, copy, encodeAtypAddress } from '../bytes.ts';
 import { ProxyDialError } from '../dial-error.ts';
+import { hexDecode } from '../encoding.ts';
 import type { DialResult, DialTarget } from '../types.ts';
-import { hexDecode } from '@floway-dev/proxy-config';
 
 export const vlessFrameOverStream = async (
   transport: { readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> },

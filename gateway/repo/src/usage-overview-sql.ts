@@ -1,10 +1,6 @@
 import { overviewBucketBinds, overviewBucketSql, type OverviewBucket, type OverviewBucketId } from './telemetry-bucket-sql.ts';
-import type {
-  UsageOverviewAxis,
-  UsageOverviewQueryOptions,
-  UsageOverviewRecord,
-  UsageOverviewResult,
-} from './types.ts';
+import type { UsageOverviewQueryOptions } from './types.ts';
+import type { UsageOverviewAxis, UsageOverviewRecord, UsageOverviewResult } from '@floway-dev/gateway-contracts';
 import type { SqlBindValue, SqlDatabase } from '@floway-dev/platform';
 import {
   addDecimalStrings,

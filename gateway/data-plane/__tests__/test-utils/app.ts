@@ -5,7 +5,7 @@ import { logger } from 'hono/logger';
 
 import { mountDataPlane } from '../../src/routes.ts';
 import { refreshModels } from '@floway-dev/gateway-catalog';
-import { type AuthVars, authMiddleware, internalErrorResponse } from '@floway-dev/gateway-runtime';
+import { type AuthVars, controlPlaneAuthMiddleware, internalErrorResponse } from '@floway-dev/gateway-runtime';
 import { createAppTestHarness } from '@floway-dev/gateway-runtime/testing';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
@@ -17,9 +17,9 @@ const createDataPlaneTestApp = () => {
       ? c.json({ error: error.message }, error.status)
       : internalErrorResponse(error, c))
     .use('*', logger())
-    .use('*', cors())
-    .use('*', authMiddleware);
+    .use('*', cors());
   mountDataPlane(honoApp);
+  honoApp.all('*', controlPlaneAuthMiddleware, c => c.notFound());
   return honoApp;
 };
 

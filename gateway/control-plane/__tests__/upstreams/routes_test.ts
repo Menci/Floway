@@ -5,8 +5,9 @@ import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { flushBackground } from '@floway-dev/gateway-runtime/testing';
-import { assertEquals, jsonResponse, stubUpstreamModel, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 type JsonObject = Record<string, any>;
 

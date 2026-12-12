@@ -6,7 +6,7 @@ import {
   requestOnlyUsageEntry,
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
-import type { UsageQuantities } from '@floway-dev/gateway-repo';
+import type { UsageQuantities } from '@floway-dev/gateway-contracts';
 import { getHeader } from '@floway-dev/pipeline';
 import {
   isJsonMediaType,
