@@ -181,7 +181,7 @@ const createOpenAIResponsesSseHandlers = (
 export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('openaiResponses', {
   name: 'gateway:openai-responses:encode-http',
   wrapNonJson: wrapNonJsonOpenAIResponsesError,
-  createCollector: createOpenAIResponsesCollector,
+  createCollector: (_head, dump) => createOpenAIResponsesCollector(dump),
   renderStreamError: cause => jsonRenderedHttpError(502, openaiInternalErrorPayload(cause)),
   createSseHandlers: createOpenAIResponsesSseHandlers,
   jsonHeaders: buildOpenAIResponsesJsonHeaders,

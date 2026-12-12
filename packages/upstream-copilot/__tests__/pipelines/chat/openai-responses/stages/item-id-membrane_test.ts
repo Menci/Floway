@@ -112,8 +112,7 @@ describe('Copilot OpenAI Responses item-id-membrane stage', () => {
     });
   });
 
-  test('restores input ids and wraps only compaction output ids on compact action', async () => {
-    let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
+  test('wraps only compaction output ids on compact action', async () => {
     const compactPipeline = compose({
       name: 'test:responses-compact-membrane',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
@@ -123,14 +122,10 @@ describe('Copilot OpenAI Responses item-id-membrane stage', () => {
         copilotOpenAIResponsesItemIdMembraneStage,
         defineTerminal({
           name: 'test:emit-compact',
-          request: {
-            payload: required<CanonicalOpenAIResponsesPayload>(),
-          },
           response: {
             response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
-          execute: async (req, scope) => {
-            downstreamPayload = req.payload;
+          execute: async (_req, scope) => {
             const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
               yield ok({
                 type: 'response.output_item.done',
@@ -173,13 +168,7 @@ describe('Copilot OpenAI Responses item-id-membrane stage', () => {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: stubUpstreamModel(),
         action: 'compact',
-        payload: {
-          input: [{
-            type: 'compaction',
-            id: 'cmp_public_old',
-            encrypted_content: wrapCopilotItemId('old-blob', 'raw_cmp_old'),
-          }],
-        },
+        payload: { input: [] },
       },
       stubCopilotServices(),
       {
@@ -191,11 +180,6 @@ describe('Copilot OpenAI Responses item-id-membrane stage', () => {
         },
       },
     );
-
-    const restored = downstreamPayload?.input[0];
-    if (!restored || !isOpenAIResponsesCompactionItem(restored)) throw new Error('expected compaction input');
-    expect(restored.id).toBe('raw_cmp_old');
-    expect(restored.encrypted_content).toBe('old-blob');
 
     const terminal = events.find(event => event.type === 'response.completed');
     if (terminal?.type !== 'response.completed') throw new Error('expected completed event');

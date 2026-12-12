@@ -58,9 +58,7 @@ interface OpenAIResponsesCustomToolLoweringPlan {
 
 export type LowerOpenAIResponsesCustomToolsResult = LowerRequestResult<
   CanonicalOpenAIResponsesPayload,
-  {
-    readonly createStreamRestorer: () => LoweringStreamRestorer<OpenAIResponsesStreamEventEx>;
-  }
+  OpenAIResponsesStreamEventEx
 >;
 
 const toolListsOf = (
@@ -658,11 +656,6 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
   return { push, flush: () => [] };
 };
 
-const bindResponsesCustomToolRestorers = (plan: OpenAIResponsesCustomToolLoweringPlan) => ({
-  createStreamRestorer: (): LoweringStreamRestorer<OpenAIResponsesStreamEventEx> =>
-    createOpenAIResponsesCustomToolStreamRestorer(plan),
-});
-
 export const lowerOpenAIResponsesCustomTools = (
   payload: CanonicalOpenAIResponsesPayload,
 ): LowerOpenAIResponsesCustomToolsResult => {
@@ -682,7 +675,7 @@ export const lowerOpenAIResponsesCustomTools = (
     return {
       kind: 'rewritten',
       payload: rewrittenPayload,
-      ...bindResponsesCustomToolRestorers(plan),
+      createStreamRestorer: () => createOpenAIResponsesCustomToolStreamRestorer(plan),
     };
   } catch (error) {
     if (error instanceof CustomToolLoweringError) {

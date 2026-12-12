@@ -390,7 +390,6 @@ test('Copilot plugin runs OpenAI Responses prep on compact and sends x-initiator
       });
 
       if (!response.response.ok) throw new Error(`expected compaction result, got error: ${JSON.stringify(response.response.error)}`);
-      assertEquals(response['outbound.http.dialStartedAt'], undefined);
       const terminal = events.find(item => item.ok && item.value.type === 'response.completed');
       if (!terminal?.ok || terminal.value.type !== 'response.completed') throw new Error('expected response.completed');
       assertEquals(terminal.value.response.object, 'response.compaction');

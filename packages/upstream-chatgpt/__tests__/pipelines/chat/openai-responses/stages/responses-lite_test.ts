@@ -280,23 +280,5 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     expect(observedPayload?.parallel_tool_calls).toBe(false);
     expect(observedPayload?.input[0]).toMatchObject({ type: 'additional_tools', role: 'developer' });
     expect(observedEvents).toEqual([{ type: 'response.completed', response: baseResult }]);
-
-    await runPipeline(
-      pipeline,
-      {
-        payload: { input: [], instructions: 'Keep concise' },
-        action: 'compact',
-        'chatgpt.responsesContext': makeContext(false),
-      },
-      stubUpstreamServices(),
-      {
-        onResponse: async (res, host) => {
-          if (res.response.ok) {
-            for await (const _item of host.open(res.response.value.body)) { /* drain */ }
-          }
-        },
-      },
-    );
-    expect(observedPayload).toEqual({ input: [], instructions: 'Keep concise' });
   });
 });

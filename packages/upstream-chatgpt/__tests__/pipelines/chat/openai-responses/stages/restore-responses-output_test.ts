@@ -84,7 +84,7 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
     });
   });
 
-  test('passes through error responses and compact action untouched', async () => {
+  test('passes through error responses untouched', async () => {
     const pipeline = compose({
       name: 'test:chatgpt-restore-responses-output-error',
       spaces: [protocolOpSpaces.openaiResponses],

@@ -35,7 +35,7 @@ import type {
   OpenAIImagesGenerationsPayload,
 } from '@floway-dev/protocols/openai-images';
 import {
-  openaiResponsesResultToEvents,
+  openaiResponsesCompactionToEvents,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesOutputItemEx,
@@ -257,6 +257,7 @@ export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}
   return {
     [kind]: {
       openaiResponses: async (req, scope) => {
+        const dialStartedAt = performance.now();
         if (req.action === 'compact') {
           const compactResult = handlers.onCompact !== undefined
             ? await handlers.onCompact({
@@ -280,24 +281,24 @@ export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}
                 ),
               };
           if (!compactResult.response.ok) {
-            return { response: compactResult.response };
+            return {
+              'outbound.http.dialStartedAt': dialStartedAt,
+              response: compactResult.response,
+            };
           }
           const { head, body } = compactResult.response.value;
           const stream = createStream(scope, () =>
             (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
-              for (const frame of openaiResponsesResultToEvents(
-                body as unknown as OpenAIResponsesResultEx,
-                { genericOutputItems: true, terminal: 'response.completed' },
-              )) {
+              for (const frame of openaiResponsesCompactionToEvents(body)) {
                 yield ok(frame.event);
               }
             })());
           return {
+            'outbound.http.dialStartedAt': dialStartedAt,
             response: operationOk(head, stream),
           };
         }
 
-        const dialStartedAt = performance.now();
         if (handlers.onGenerate === undefined) {
           const events = makeSimpleResponseEvents({ model: req.model.id });
           const stream = createStream(scope, () => (async function* () {

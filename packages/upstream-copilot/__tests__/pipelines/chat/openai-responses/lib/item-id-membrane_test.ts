@@ -12,6 +12,7 @@ import {
 } from '../../../../../src/pipelines/chat/openai-responses/lib/item-id-membrane.ts';
 import {
   isOpenAIResponsesCompactionItem,
+  openaiResponsesCompactionToEvents,
   openaiResponsesResultToEvents,
   type CanonicalOpenAIResponsesInputItem,
   type OpenAIResponsesCompactionResultEx,
@@ -251,10 +252,8 @@ test('normalizeCompactionStreamEvent wraps compaction items consistently across 
   };
 
   const state = createStreamItemIdState();
-  const normalized = openaiResponsesResultToEvents(
-    compactResult as unknown as OpenAIResponsesResultEx,
-    { genericOutputItems: true, terminal: 'response.completed' },
-  ).map(frame => normalizeCompactionStreamEvent(frame.event, state));
+  const normalized = openaiResponsesCompactionToEvents(compactResult)
+    .map(frame => normalizeCompactionStreamEvent(frame.event, state));
 
   const terminal = eventAt(normalized, 'response.completed').response;
   expect('id' in terminal.output[0]! ? terminal.output[0]!.id : undefined).toBe('msg_retained');

@@ -32,7 +32,6 @@ import {
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
-  type OpenAIResponsesAction,
   type OutboundHttpRequest,
   type ProtocolOp,
   type UpstreamPipelineMap,
@@ -112,25 +111,22 @@ export const customPipelines = {
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
-      createBuildHttpRequestStage('openaiResponses', {
-        name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
-        needs: { action: required<OpenAIResponsesAction>() },
-        build: ({ upstream, model, payload, headers, action }) => {
-          const config = parseCustomConfigFromSnapshot(upstream);
-          return action === 'compact'
-            ? {
-                url: joinBaseAndPath(config.baseUrl, derivedPathFor(config, '/responses', '/compact')),
-                method: 'POST',
-                headers: applyCustomProtocolHeaders(config, 'bearer', headers),
-                body: { kind: 'json', value: { ...toCompactPayloadShape(payload), model: model.upstreamModelId } },
-              }
-            : {
-                url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
-                method: 'POST',
-                headers: applyCustomProtocolHeaders(config, 'bearer', headers),
-                body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
-              };
-        },
+      buildCustomHttpRequest('openaiResponses', ({ model, payload, headers, action }, config) => {
+        const isCompact = action === 'compact';
+        return {
+          url: joinBaseAndPath(
+            config.baseUrl,
+            isCompact ? derivedPathFor(config, '/responses', '/compact') : pathOverrideFor(config, '/responses'),
+          ),
+          method: 'POST',
+          headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+          body: {
+            kind: 'json',
+            value: isCompact
+              ? { ...toCompactPayloadShape(payload), model: model.upstreamModelId }
+              : { ...payload, stream: true, model: model.upstreamModelId },
+          },
+        };
       }),
       createDecodeOpenAIResponsesStage(),
       readHttpResponseStage,

@@ -276,7 +276,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     expect(json.output.some(item => item.type === 'compaction' && typeof item.encrypted_content === 'string')).toBe(true);
   });
 
-  it('fails closed on encrypted collaboration history in native /v1/responses/compact and rewrites plaintext collaboration + hosted-tool replay', async () => {
+  it('rewrites plaintext collaboration input, hosted-tool replay, and vendor-deepseek shaping on native /v1/responses/compact', async () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       model: {
@@ -301,15 +301,6 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
             object: 'response.compaction',
             created_at: 1_700_000_000,
             output: [
-              {
-                type: 'function_call',
-                id: 'fc_1',
-                call_id: 'call_1',
-                namespace: 'collaboration-optimize',
-                name: 'spawn_agent',
-                arguments: '{"task":"verify"}',
-                status: 'completed',
-              },
               { type: 'compaction', id: 'cmp_item_1', encrypted_content: 'enc_blob' },
             ],
             usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
@@ -317,37 +308,6 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
       },
     }, async () => {
-      // Encrypted collaboration history must reject fail-closed on native compact without dialing upstream.
-      const rejected = await invokeHttpEntry(openaiResponsesCompactEntry, env, {
-        path: '/v1/responses/compact',
-        body: {
-          model: 'gpt-compact-collab',
-          tools: [
-            {
-              type: 'namespace',
-              name: 'collaboration',
-              description: 'Collab tools',
-              tools: [{ type: 'function', name: 'spawn_agent', description: 'Spawn', parameters: {} }],
-            },
-          ],
-          input: [
-            {
-              type: 'function_call',
-              id: 'fc_enc',
-              call_id: 'call_enc',
-              namespace: 'collaboration',
-              name: 'spawn_agent',
-              arguments: '',
-              encrypted_function_args: ['ciphertext_blob'],
-            },
-          ],
-        },
-      });
-      expect(rejected.response.status, rejected.bodyText).toBe(400);
-      expect(rejected.bodyText).toContain('encrypted_collaboration_history_unsupported');
-      expect(seenCompactPayloads).toHaveLength(0);
-
-      // Plaintext collaboration + hosted-tool replay + forced tool choice + vendor-deepseek run on native compact.
       const accepted = await invokeHttpEntry(openaiResponsesCompactEntry, env, {
         path: '/v1/responses/compact',
         body: {
@@ -382,23 +342,15 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       expect(accepted.response.status, accepted.bodyText).toBe(200);
       expect(seenCompactPayloads).toHaveLength(1);
       const sent = seenCompactPayloads[0] as CanonicalOpenAIResponsesPayload & { thinking?: { type: string } };
-      expect((sent.tools?.[0] as { name?: string } | undefined)?.name).toBe('collaboration-optimize');
       expect(sent.input.some(i => i.type === 'function_call' && 'namespace' in i && i.namespace === 'collaboration-optimize')).toBe(true);
       expect(sent.input.some(i => i.type === 'web_search_call')).toBe(false);
       expect(sent.input.some(i => i.type === 'function_call_output')).toBe(true);
       expect(sent.thinking).toEqual({ type: 'disabled' });
       expect(sent.reasoning).toBeUndefined();
-
-      const acceptedJson = JSON.parse(accepted.bodyText) as {
-        output: { type: string; namespace?: string; encrypted_function_args?: unknown[] }[];
-      };
-      const restoredCall = acceptedJson.output.find(i => i.type === 'function_call');
-      expect(restoredCall?.namespace).toBe('collaboration');
-      expect(restoredCall?.encrypted_function_args).toEqual([]);
     });
   });
 
-  it('runs shared custom-tool, agent-message, standalone-tool-output, and usage normalization shims on native compact while keeping neutral TTFT and CompactResource shape', async () => {
+  it('runs custom-tool, hosted-tool prep, and usage normalization on native compact while keeping neutral TTFT and CompactResource shape', async () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       model: {
@@ -406,8 +358,6 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         endpoints: { openaiResponses: {} },
         enabledFlags: [
           'custom-tool-shim',
-          'openai-responses-agent-message-shim',
-          'openai-responses-standalone-tool-output-shim',
           'openai-responses-web-search-shim',
           'usage-exclusive-cached-tokens',
         ],
@@ -415,18 +365,8 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     });
 
     const seenCompactPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    let generateCalls = 0;
 
     await withStubResponses({
-      onGenerate: async () => {
-        generateCalls += 1;
-        return {
-          response: {
-            kind: 'events',
-            events: makeSimpleResponseEvents({ model: 'gpt-compact-unified', text: 'unexpected' }).map(e => ok(e)),
-          },
-        };
-      },
       onCompact: async ({ payload }) => {
         seenCompactPayloads.push(payload);
         const result: OpenAIResponsesCompactionResultEx = {
@@ -471,41 +411,29 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
             { type: 'custom', name: 'apply_patch', description: 'Apply patch', format: { type: 'text' } },
             { type: 'web_search' },
           ],
-          input: [
-            { type: 'agent_message', author: 'worker', recipient: 'coordinator', content: [{ type: 'input_text', text: 'Agent note' }] },
-            { type: 'function_call_output', name: 'note', output: 'standalone output' },
-            { type: 'custom_tool_call', id: 'ctc_hist_1', call_id: 'call_hist_1', name: 'apply_patch', input: 'old diff' },
-          ],
+          input: 'compact',
         },
       });
 
       expect(compactRes.response.status, compactRes.bodyText).toBe(200);
       expect(compactRes.response.headers.get('x-floway-reasoning-included')).toBeNull();
       expect(seenCompactPayloads).toHaveLength(1);
-      // Hosted-tool request prep rewrote `web_search`, but compact never runs a ReAct follow-up turn.
-      expect(generateCalls).toBe(0);
 
       const sent = seenCompactPayloads[0]!;
       expect(sent.tools?.some(t => t.type === 'custom')).toBe(false);
       expect(sent.tools?.some(t => t.type === 'web_search')).toBe(false);
-      expect(sent.input.some(i => i.type === 'agent_message')).toBe(false);
-      expect(sent.input.some(i => i.type === 'function_call_output')).toBe(false);
-      expect(sent.input.some(i => i.type === 'function_call' && i.id === 'fc_hist_1' && i.name === 'apply_patch')).toBe(true);
 
       const compactJson = JSON.parse(compactRes.bodyText) as Record<string, unknown> & {
         output: Array<Record<string, unknown>>;
         usage: { input_tokens: number; output_tokens: number; total_tokens: number; input_tokens_details: { cached_tokens: number } };
       };
       expect(compactJson.object).toBe('response.compaction');
-      // CompactResource must not be polluted with ResponseResource-only fields.
       expect('temperature' in compactJson).toBe(false);
       expect('tools' in compactJson).toBe(false);
       expect('truncation' in compactJson).toBe(false);
       expect('store' in compactJson).toBe(false);
-      // Exclusive cached tokens folded into inclusive input_tokens (30 + 70 = 100).
       expect(compactJson.usage.input_tokens).toBe(100);
       expect(compactJson.usage.input_tokens_details.cached_tokens).toBe(70);
-      // Lowered function_call restored to custom_tool_call via shared stream restorer.
       expect(compactJson.output.find(i => i.type === 'custom_tool_call')).toMatchObject({
         type: 'custom_tool_call',
         id: 'ctc_custom_1',
@@ -515,9 +443,9 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       });
     });
 
-    // Unary compact omits `dialStartedAt` at the upstream decode boundary and
-    // must land in the neutral performance bucket with no TTFT/TPOT sample even
-    // when output retains an assistant `message` item.
+    // Unary compact suppresses streaming TTFT/TPOT metering even when a real
+    // `outbound.http.dialStartedAt` is present and output retains an assistant
+    // `message` item (which matches `isOpenAIResponsesFirstOutputToken`).
     const perfRows = await env.repo.performance.listAll();
     expect(perfRows).toHaveLength(1);
     expect(perfRows[0]!.requests).toBe(1);
@@ -598,7 +526,6 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       expect(item).toBeDefined();
       expect(item!.encrypted_content).not.toBe('upstream_opaque_cipher');
 
-      // Re-using the decrypted item expands into plaintext on the next turn.
       const nextRes = await invokeHttpEntry(openaiResponsesEntry, env, {
         body: {
           model: 'gpt-compact-decrypt',

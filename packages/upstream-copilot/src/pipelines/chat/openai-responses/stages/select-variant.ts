@@ -12,8 +12,7 @@ const openaiResponsesReasoningEffort = (body: CanonicalOpenAIResponsesPayload): 
 
 // `service_tier` naming the accelerated lane selects `-fast` when available and
 // falls back to the base variant otherwise, since Copilot reports the actually
-// served tier on the response. Compaction turns do not upgrade to reasoning-effort
-// variants so `/responses/compact` stays on the base model unless fast is requested.
+// served tier on the response.
 // https://github.com/openai/codex/issues/32191
 export const copilotOpenAIResponsesSelectVariantStage = defineStep({
   name: 'copilot:openai-responses:select-variant',

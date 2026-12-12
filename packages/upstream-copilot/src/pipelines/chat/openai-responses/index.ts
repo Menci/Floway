@@ -8,22 +8,19 @@ import { copilotOpenAIResponsesGuardWhitespaceStage } from './stages/guard-white
 import { copilotOpenAIResponsesItemIdMembraneStage } from './stages/item-id-membrane.ts';
 import { copilotOpenAIResponsesSelectVariantStage } from './stages/select-variant.ts';
 import { COMPACTION_TRIGGER, compactionResponse } from '../../../compaction.ts';
-import type { CopilotTokenEntry } from '../../../state.ts';
 import {
   copilotAuthenticateRequestStage,
   copilotAuthSpace,
 } from '../../common/stages/authenticate-request.ts';
-import { toCopilotOutboundHttpRequest } from '../../common/stages/build-http-request.ts';
+import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
 import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
-import { compose, getHeader, ok, required } from '@floway-dev/pipeline';
+import { compose, getHeader, ok } from '@floway-dev/pipeline';
 import {
   fillEmptyNamespaceDescriptions,
-  type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesResultEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  createBuildHttpRequestStage,
   createDecodeOpenAIResponsesStage,
   decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
@@ -37,7 +34,6 @@ import {
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
   upstreamSpace,
   type DecodeOpenAIResponsesCompactFn,
-  type OpenAIResponsesAction,
 } from '@floway-dev/upstream';
 
 const decodeCopilotCompactionResult: DecodeOpenAIResponsesCompactFn = (
@@ -67,23 +63,6 @@ const decodeCopilotCompactionResult: DecodeOpenAIResponsesCompactFn = (
   return ok(compactionResponse(req.payload.input, raw));
 };
 
-const copilotOpenAIResponsesCompressImagesStage = createCopilotCompressImagesStage({
-  name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:compress-images`,
-  compress: compressResponsesPayload,
-});
-
-const shapeCopilotResponsesPayload = (
-  payload: CanonicalOpenAIResponsesPayload,
-): CanonicalOpenAIResponsesPayload =>
-  stripImageGenerationFromPayload(
-    stripServiceTier(
-      fillEmptyNamespaceDescriptions(payload),
-    ),
-  );
-
-// Copilot drives compaction over `/responses` with `stream: false` and a
-// trailing `compaction_trigger` input item, deriving headers from the
-// post-trigger wire input so compaction turns carry `x-initiator: agent`.
 export const copilotOpenAIResponsesPipeline = compose({
   name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}`,
   spaces: [upstreamSpace, protocolOpSpaces.openaiResponses, copilotAuthSpace],
@@ -91,42 +70,36 @@ export const copilotOpenAIResponsesPipeline = compose({
   response: OPERATION_RESPONSE,
   stages: [
     copilotOpenAIResponsesSelectVariantStage,
-    copilotOpenAIResponsesCompressImagesStage,
+    createCopilotCompressImagesStage({
+      name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:compress-images`,
+      compress: compressResponsesPayload,
+    }),
     copilotOpenAIResponsesItemIdMembraneStage,
     copilotAuthenticateRequestStage,
-    createBuildHttpRequestStage('openaiResponses', {
-      name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
-      needs: {
-        'copilot.auth': required<CopilotTokenEntry>(),
-        action: required<OpenAIResponsesAction>(),
-      },
-      consumes: ['copilot.auth'],
-      build: ({ model, payload, action, 'copilot.auth': auth }) => {
-        const wireBody = shapeCopilotResponsesPayload(payload);
-        if (action === 'compact') {
-          const wireInput = [...wireBody.input, COMPACTION_TRIGGER];
-          return toCopilotOutboundHttpRequest(auth, {
-            path: '/responses',
-            method: 'POST',
-            headers: deriveOpenAIResponsesWireHeaders(wireInput),
-            body: {
-              kind: 'json',
-              value: {
-                ...wireBody,
-                input: wireInput,
-                stream: false,
-                model: model.upstreamModelId,
-              },
-            },
-          });
-        }
-        return toCopilotOutboundHttpRequest(auth, {
-          path: '/responses',
-          method: 'POST',
-          headers: deriveOpenAIResponsesWireHeaders(wireBody.input),
-          body: { kind: 'json', value: { ...wireBody, model: model.upstreamModelId, stream: true } },
-        });
-      },
+    createCopilotBuildHttpRequestStage('openaiResponses', ({ model, payload, action }) => {
+      const wireBody = stripImageGenerationFromPayload(
+        stripServiceTier(
+          fillEmptyNamespaceDescriptions(payload),
+        ),
+      );
+      const isCompact = action === 'compact';
+      // Copilot has no `/responses/compact` endpoint; derive headers from the
+      // post-trigger wire input so compaction turns carry `x-initiator: agent`.
+      const wireInput = isCompact ? [...wireBody.input, COMPACTION_TRIGGER] : wireBody.input;
+      return {
+        path: '/responses',
+        method: 'POST',
+        headers: deriveOpenAIResponsesWireHeaders(wireInput),
+        body: {
+          kind: 'json',
+          value: {
+            ...wireBody,
+            input: wireInput,
+            stream: !isCompact,
+            model: model.upstreamModelId,
+          },
+        },
+      };
     }),
     copilotOpenAIResponsesGuardWhitespaceStage,
     createDecodeOpenAIResponsesStage({

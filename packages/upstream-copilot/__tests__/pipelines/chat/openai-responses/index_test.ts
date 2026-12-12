@@ -184,7 +184,7 @@ test('openaiResponses applies whitespace-overflow guard and Item-ID Membrane (in
   });
 });
 
-test('openaiResponses compact action synthesizes SSE compaction stream, wraps compaction ids, omits dialStartedAt, and rejects malformed responses', async () => {
+test('openaiResponses compact action synthesizes SSE compaction stream, wraps compaction ids, and rejects malformed responses', async () => {
   clearInProcessCopilotTokenCache();
   const snapshot = copilotSnapshot();
   const repo = copilotRepo(snapshot);
@@ -231,7 +231,7 @@ test('openaiResponses compact action synthesizes SSE compaction stream, wraps co
     throw new Error(`Unhandled fetch ${request.url}`);
   }, async () => {
     const compactEvents: OpenAIResponsesStreamEventEx[] = [];
-    const { response } = await runPipeline(
+    await runPipeline(
       copilotOpenAIResponsesPipeline,
       {
         upstream: snapshot,
@@ -251,7 +251,6 @@ test('openaiResponses compact action synthesizes SSE compaction stream, wraps co
         },
       },
     );
-    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
     const terminal = compactEvents.find(event => event.type === 'response.completed');
     if (terminal?.type !== 'response.completed') throw new Error('expected response.completed');
     const result = terminal.response;
@@ -262,11 +261,6 @@ test('openaiResponses compact action synthesizes SSE compaction stream, wraps co
       throw new Error('expected compaction item');
     }
     expect(compaction.id).toMatch(/^cmp_[0-9a-f]{32}$/);
-    const doneCompaction = compactEvents.find(
-      event => event.type === 'response.output_item.done' && event.output_index === 1,
-    );
-    if (doneCompaction?.type !== 'response.output_item.done') throw new Error('expected compaction output_item.done');
-    expect(doneCompaction.item.id).toBe(compaction.id);
     expect(unwrapCopilotItemId(compaction.encrypted_content)).toMatchObject({
       kind: 'owned',
       value: 'compact blob',

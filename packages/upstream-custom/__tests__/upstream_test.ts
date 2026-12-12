@@ -291,7 +291,7 @@ describe('customUpstreamRegistration', () => {
     });
 
     let compactTerminal: unknown;
-    const compactRes = await runCustomPipeline(
+    await runCustomPipeline(
       'openaiResponses',
       { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload, action: 'compact' },
       fetcher,
@@ -306,7 +306,6 @@ describe('customUpstreamRegistration', () => {
         }
       },
     );
-    expect(compactRes['outbound.http.dialStartedAt']).toBeUndefined();
     expect(compactTerminal).toEqual({
       id: 'cmp_1',
       object: 'response.compaction',

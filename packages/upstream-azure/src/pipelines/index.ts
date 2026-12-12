@@ -6,7 +6,7 @@ import {
   azureResourceRootUrl,
 } from '../endpoint.ts';
 import { anthropicHeaders, openAIHeaders } from './lib/headers.ts';
-import { compose, required } from '@floway-dev/pipeline';
+import { compose } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
@@ -31,7 +31,6 @@ import {
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
-  type OpenAIResponsesAction,
   type OutboundHttpRequest,
   type ProtocolOp,
   type UpstreamPipelineMap,
@@ -96,32 +95,20 @@ export const azurePipelines = {
     request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      createBuildHttpRequestStage('openaiResponses', {
-        name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
-        needs: { action: required<OpenAIResponsesAction>() },
-        build: ({ upstream, model, payload, action }) => {
-          const config = parseAzureConfigFromSnapshot(upstream);
-          const normalized = fillEmptyNamespaceDescriptions(payload);
-          return action === 'compact'
-            ? {
-                url: azureOpenAiV1Url(config.endpoint, '/responses/compact'),
-                method: 'POST',
-                headers: openAIHeaders(config),
-                body: {
-                  kind: 'json',
-                  value: { ...toCompactPayloadShape(normalized), model: model.upstreamModelId },
-                },
-              }
-            : {
-                url: azureOpenAiV1Url(config.endpoint, '/responses'),
-                method: 'POST',
-                headers: openAIHeaders(config),
-                body: {
-                  kind: 'json',
-                  value: { ...normalized, stream: true, model: model.upstreamModelId },
-                },
-              };
-        },
+      buildAzureHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
+        const normalized = fillEmptyNamespaceDescriptions(payload);
+        const isCompact = action === 'compact';
+        return {
+          url: azureOpenAiV1Url(config.endpoint, isCompact ? '/responses/compact' : '/responses'),
+          method: 'POST',
+          headers: openAIHeaders(config),
+          body: {
+            kind: 'json',
+            value: isCompact
+              ? { ...toCompactPayloadShape(normalized), model: model.upstreamModelId }
+              : { ...normalized, stream: true, model: model.upstreamModelId },
+          },
+        };
       }),
       createDecodeOpenAIResponsesStage(),
       readHttpResponseStage,

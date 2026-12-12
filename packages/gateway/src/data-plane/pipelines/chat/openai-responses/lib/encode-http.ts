@@ -22,7 +22,6 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import type {
-  HttpResponseHead,
   OperationError,
   OperationStreamError,
 } from '@floway-dev/upstream';
@@ -47,7 +46,7 @@ const ERROR_HTTP_STATUS = new Map<string, number>([
 
 // OpenAI SDKs classify API failures by these HTTP categories.
 // https://github.com/openai/openai-node/blob/b579bcb3e586d22269ffe6fe504653a0e05acbe8/src/core/error.ts#L60-L94
-export const openaiResponsesErrorHttpStatus = (
+const openaiResponsesErrorHttpStatus = (
   event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>,
 ): number => {
   const { type: _type, sequence_number: _sequenceNumber, ...fields } = event;
@@ -140,7 +139,6 @@ const errorEventWithoutSequence = (
 };
 
 export const createOpenAIResponsesCollector = (
-  _head: HttpResponseHead,
   dump: GatewayServices['dump'],
   options?: { readonly recordFrames?: boolean },
 ): StreamCollector<OpenAIResponsesStreamEventEx, OpenAIResponsesResultEx> => {

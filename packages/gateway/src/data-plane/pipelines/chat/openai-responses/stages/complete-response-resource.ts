@@ -36,9 +36,10 @@ export const completeOpenAIResponsesResourceStage = defineStep({
     provides: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
   },
   execute: async (req, scope) => {
-    // Extract only scalar/config request defaults before crossing `scope.next`
-    // so `req.payload.input` is eligible for GC during streaming and
-    // `previous_response_id` is captured before `manage-session` strips it.
+    // Mounted ahead of `manage-session` so `previous_response_id` is still
+    // present; extract `input`-free request defaults before crossing
+    // `scope.next` so `req.payload.input` stays eligible for GC across I/O and
+    // streaming.
     const resourceSources: ResponseResourceSources = {
       request: extractResponseResourceRequestDefaults(req.payload),
       createdAt: Math.floor(scope.services.startedAt / 1000),
@@ -58,7 +59,7 @@ export const completeOpenAIResponsesResourceStage = defineStep({
               yield item;
               return;
             }
-            yield ok(completeOpenAIResponsesEventResource(item.value, resourceSources) as OpenAIResponsesStreamEventEx);
+            yield ok(completeOpenAIResponsesEventResource(item.value, resourceSources));
           }
         } finally {
           reader.discard();

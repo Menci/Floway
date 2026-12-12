@@ -16,11 +16,10 @@ import {
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
-// Symmetric Responses Lite membrane for `/codex/responses` and
-// `/codex/responses/compact`: encodes top-level `tools` and `instructions` into
-// Lite input items on the request path, and on `generate` projects those moved
-// fields back onto decoded SSE response snapshots. Compaction responses carry
-// no top-level response snapshot fields, so `compact` skips response projection.
+// Responses Lite membrane for `/codex/responses` and `/codex/responses/compact`:
+// encodes top-level `tools` and `instructions` into Lite input items on ingress,
+// and projects those moved fields back onto response snapshots only on `generate`
+// because compaction responses carry no top-level snapshot fields.
 export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
   name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:apply-responses-lite`,
   request: {

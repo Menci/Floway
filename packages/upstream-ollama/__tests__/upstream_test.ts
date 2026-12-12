@@ -476,13 +476,12 @@ describe('ollamaUpstreamRegistration', () => {
       services,
       { onResponse: drain },
     );
-    const compactRun = await runPipeline(
+    await runPipeline(
       ollamaPipelines.openaiResponses,
       { upstream: snapshot, model: model!, payload: { input: [], temperature: 0.5, store: false }, action: 'compact' },
       services,
       { onResponse: drain },
     );
-    expect(compactRun.response['outbound.http.dialStartedAt']).toBeUndefined();
     await runPipeline(
       ollamaPipelines.anthropicMessages,
       {

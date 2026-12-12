@@ -20,7 +20,6 @@ import {
   routeOpenAIResponsesViaOpenAIChatCompletions,
 } from '@floway-dev/translate';
 import type {
-  OpenAIResponsesAction,
   ProtocolOperationResult,
   UpstreamModel,
 } from '@floway-dev/upstream';
@@ -31,7 +30,6 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
   request: {
     model: required<UpstreamModel>(),
     payload: required<CanonicalOpenAIResponsesPayload>(),
-    action: required<OpenAIResponsesAction>(),
   },
   shortCircuit: {
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -68,11 +66,6 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
     const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'openaiResponses') {
       return await scope.to.self(req);
-    }
-    if (req.action === 'compact') {
-      throw new Error(
-        `routeOpenAIResponsesTargetStage: action='compact' reached translated targetApi='${targetApi}' — shimOpenAIResponsesCompactStage must pivot compact to generate`,
-      );
     }
 
     if (targetApi === 'anthropicMessages') {

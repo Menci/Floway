@@ -360,7 +360,7 @@ describe('azureUpstreamRegistration', () => {
     expect(errors).toEqual(['incomplete']);
   });
 
-  test('openaiResponses compact action projects payload via toCompactPayloadShape, fills namespace descriptions, synthesizes SSE, omits dialStartedAt, and preserves upstream errors', async () => {
+  test('openaiResponses compact action projects payload via toCompactPayloadShape, fills namespace descriptions, synthesizes SSE, and preserves upstream errors', async () => {
     const record = azureRecord();
     const [upstreamModel] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
@@ -371,7 +371,7 @@ describe('azureUpstreamRegistration', () => {
     let observedUrl = '';
     let observedBody: Record<string, unknown> | undefined;
     let terminalResponse: unknown;
-    const okRes = await runAzurePipeline(
+    await runAzurePipeline(
       'openaiResponses',
       {
         upstream: toUpstreamSnapshot(record),
@@ -416,7 +416,6 @@ describe('azureUpstreamRegistration', () => {
         tools: [{ type: 'namespace', name: 'search_ns', description: 'Tools in the search_ns namespace.', tools: [] }],
       }],
     });
-    expect(okRes['outbound.http.dialStartedAt']).toBeUndefined();
     expect(terminalResponse).toEqual({ id: 'cmp_1', object: 'response.compaction', output: [] });
 
     const errRes = await runAzurePipeline(

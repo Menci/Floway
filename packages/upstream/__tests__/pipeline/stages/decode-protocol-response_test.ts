@@ -27,8 +27,10 @@ import {
   type ProtocolOperationResult,
   type UpstreamPipelineMap,
 } from '../../../src/pipeline/space.ts';
-import { createDecodeOpenAIResponsesStage } from '../../../src/pipeline/stages/decode-openai-responses.ts';
-import { createDecodeProtocolResponseStage } from '../../../src/pipeline/stages/decode-protocol-response.ts';
+import {
+  createDecodeOpenAIResponsesStage,
+  createDecodeProtocolResponseStage,
+} from '../../../src/pipeline/stages/decode-protocol-response.ts';
 import { readHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
 import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import type { UpstreamSnapshot } from '../../../src/record.ts';
@@ -628,7 +630,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       },
     );
-    expect(compactRun.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(typeof compactRun.response['outbound.http.dialStartedAt']).toBe('number');
     expect(compactEvents.map(event => (event as { type: string }).type)).toEqual([
       'response.created',
       'response.in_progress',
@@ -662,7 +664,7 @@ describe('createDecodeProtocolResponseStage', () => {
       ],
     });
     let reshapedTerminalId: string | undefined;
-    const reshapedRun = await runPipeline(
+    await runPipeline(
       reshapedCompactPipeline,
       {
         upstream: stubUpstreamSnapshot(),
@@ -691,7 +693,6 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       },
     );
-    expect(reshapedRun.response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(reshapedTerminalId).toBe('reshaped-raw-9');
 
     const compactSseRun = await runPipeline(

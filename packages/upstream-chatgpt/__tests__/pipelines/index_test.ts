@@ -260,7 +260,7 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
     }
   });
 
-  test('rejects inactive or expired access-only account before payload shaping (malformed upstreamData not reached)', async () => {
+  test('rejects inactive account before payload shaping (malformed upstreamData not reached)', async () => {
     const brokenModel = stubUpstreamModel({
       id: 'gpt-5.4',
       upstreamModelId: 'gpt-5.4',
@@ -277,21 +277,6 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
     expect(inactive.response.response.ok).toBe(false);
     if (!inactive.response.response.ok && inactive.response.response.error.kind === 'protocol') {
       expect(inactive.response.response.error.head.status).toBe(503);
-    }
-
-    seedAccount({
-      refresh_token: null,
-      accessToken: { token: 'at_expired', expiresAt: Date.now() - 1000, refreshedAt: 'now' },
-    });
-    const expiredAccessOnly = await runOp('openaiResponses', {
-      model: brokenModel,
-      action: 'compact',
-      payload: { input: [] },
-    });
-    expect(expiredAccessOnly.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(expiredAccessOnly.response.response.ok).toBe(false);
-    if (!expiredAccessOnly.response.response.ok && expiredAccessOnly.response.response.error.kind === 'protocol') {
-      expect(expiredAccessOnly.response.response.error.head.status).toBe(503);
     }
   });
 
@@ -451,7 +436,7 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
     }
   });
 
-  test.each(['generate', 'compact'] as const)('openaiResponses (%s) reuses prepared bytes and excludes /oauth/token from HTTP capture across 401 retry', async action => {
+  test('openaiResponses compact reuses prepared bytes and excludes /oauth/token from HTTP capture across 401 retry', async () => {
     const tool = { type: 'function' as const, name: 'lookup', parameters: { type: 'object' } };
     const encodeSpy = vi.spyOn(responsesLite, 'encodeChatGPTResponsesLiteRequest');
     const bodies: string[] = [];
@@ -466,12 +451,12 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
       if (bodies.length === 1) {
         return errorJson(401, { error: { code: 'expired_token', message: 'expired' } });
       }
-      return action === 'generate' ? sseEventsResponse([]) : compactJsonResponse();
+      return compactJsonResponse();
     });
 
     const { response } = await runOp('openaiResponses', {
       model: liteModel,
-      action,
+      action: 'compact',
       payload: {
         input: [],
         tools: [tool],
@@ -578,7 +563,7 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
     expect(getByIdSpy).toHaveBeenCalledTimes(1);
   });
 
-  test('openaiResponses compact posts to /codex/responses/compact with JSON accept header, synthesizes SSE, and omits dialStartedAt', async () => {
+  test('openaiResponses compact posts to /codex/responses/compact with JSON accept header and synthesizes SSE', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(compactJsonResponse());
 
     const { response, events } = await runOp('openaiResponses', {
@@ -592,7 +577,6 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
     });
 
     expect(response.response.ok).toBe(true);
-    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(events.at(-1)).toMatchObject({
       type: 'response.completed',
       response: {

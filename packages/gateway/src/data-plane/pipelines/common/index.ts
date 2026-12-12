@@ -69,8 +69,8 @@ export {
 export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export {
   bufferedScalarEncoder,
-  collectStream,
   createEncodeBufferedHttpStage,
+  createEncodeCollectedJsonHttpStage,
   createEncodeDualModeHttpStage,
   createEncodeJsonHttpStage,
   createEncodeStreamOrScalarHttpStage,

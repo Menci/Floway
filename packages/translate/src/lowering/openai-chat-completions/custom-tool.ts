@@ -41,9 +41,7 @@ interface OpenAIChatCompletionsCustomToolLoweringPlan {
 
 export type LowerOpenAIChatCompletionsCustomToolsResult = LowerRequestResult<
   OpenAIChatCompletionsPayloadEx,
-  {
-    readonly createStreamRestorer: () => LoweringStreamRestorer<OpenAIChatCompletionsStreamEventEx>;
-  }
+  OpenAIChatCompletionsStreamEventEx
 >;
 
 const hasCustomToolChoice = (choice: OpenAIChatCompletionsToolChoice | undefined): boolean => {
@@ -200,11 +198,6 @@ const lowerMessage = (
   return { ...message, tool_calls: toolCalls };
 };
 
-const bindChatCustomToolRestorer = (plan: OpenAIChatCompletionsCustomToolLoweringPlan) => ({
-  createStreamRestorer: (): LoweringStreamRestorer<OpenAIChatCompletionsStreamEventEx> =>
-    createOpenAIChatCompletionsCustomToolStreamRestorer(plan),
-});
-
 export const lowerOpenAIChatCompletionsCustomTools = (
   payload: OpenAIChatCompletionsPayloadEx,
 ): LowerOpenAIChatCompletionsCustomToolsResult => {
@@ -223,7 +216,7 @@ export const lowerOpenAIChatCompletionsCustomTools = (
     return {
       kind: 'rewritten',
       payload: rewrittenPayload,
-      ...bindChatCustomToolRestorer(plan),
+      createStreamRestorer: () => createOpenAIChatCompletionsCustomToolStreamRestorer(plan),
     };
   } catch (error) {
     if (error instanceof CustomToolLoweringError) {

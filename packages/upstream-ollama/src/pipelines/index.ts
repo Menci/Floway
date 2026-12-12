@@ -1,6 +1,6 @@
 import { parseOllamaConfigFromSnapshot, type OllamaUpstreamConfig } from '../config.ts';
 import { ollamaArmProbesStage } from './stages/arm-probes.ts';
-import { compose, required, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
+import { compose, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
@@ -23,7 +23,6 @@ import {
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
-  type OpenAIResponsesAction,
   type OutboundHttpRequest,
   type ProtocolOp,
   type UpstreamPipelineMap,
@@ -95,25 +94,19 @@ export const ollamaPipelines = {
     request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      createBuildHttpRequestStage('openaiResponses', {
-        name: `ollama:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
-        needs: { action: required<OpenAIResponsesAction>() },
-        build: ({ upstream, model, payload, action }) => {
-          const config = parseOllamaConfigFromSnapshot(upstream);
-          return action === 'compact'
-            ? {
-                url: joinBaseAndPath(config.baseUrl, '/v1/responses/compact'),
-                method: 'POST',
-                headers: ollamaHeaders(config),
-                body: { kind: 'json', value: { ...toCompactPayloadShape(payload), model: model.upstreamModelId } },
-              }
-            : {
-                url: joinBaseAndPath(config.baseUrl, '/v1/responses'),
-                method: 'POST',
-                headers: ollamaHeaders(config),
-                body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
-              };
-        },
+      buildOllamaHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
+        const isCompact = action === 'compact';
+        return {
+          url: joinBaseAndPath(config.baseUrl, isCompact ? '/v1/responses/compact' : '/v1/responses'),
+          method: 'POST',
+          headers: ollamaHeaders(config),
+          body: {
+            kind: 'json',
+            value: isCompact
+              ? { ...toCompactPayloadShape(payload), model: model.upstreamModelId }
+              : { ...payload, stream: true, model: model.upstreamModelId },
+          },
+        };
       }),
       createDecodeOpenAIResponsesStage(),
       ollamaArmProbesStage,

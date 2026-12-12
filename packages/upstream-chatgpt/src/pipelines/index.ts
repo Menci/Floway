@@ -56,7 +56,6 @@ import {
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
-  type OpenAIResponsesAction,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
 
@@ -130,58 +129,40 @@ export const chatgptPipelines = {
       createBuildHttpRequestStage('openaiResponses', {
         name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
         needs: {
-          action: required<OpenAIResponsesAction>(),
           'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
         },
         consumes: ['chatgpt.responsesContext'],
         build: ({ model, payload, action, 'chatgpt.responsesContext': context }) => {
-          if (action === 'compact') {
-            const turnMetadata = buildChatGPTTurnMetadataJson(
-              context.identity,
-              { requestKind: 'compaction' },
-              context.clientTurnMetadata,
-            );
-            return {
-              url: `${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_RESPONSES_COMPACT_PATH}`,
-              method: 'POST',
-              headers: buildCodexWireHeaders({
-                accept: 'application/json',
-                identity: context.identity,
-                turnMetadataJson: turnMetadata.header,
-                responsesLite: context.responsesLite,
-              }),
-              body: {
-                kind: 'json',
-                value: buildChatGPTOpenAIResponsesCompactBody(payload, model.id),
-              },
-            };
-          }
-
+          const isCompact = action === 'compact';
           const turnMetadata = buildChatGPTTurnMetadataJson(
             context.identity,
-            payload.input.some(item => item.type === 'compaction_trigger')
-              ? CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA
-              : { requestKind: 'turn' },
+            isCompact
+              ? { requestKind: 'compaction' }
+              : payload.input.some(item => item.type === 'compaction_trigger')
+                ? CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA
+                : { requestKind: 'turn' },
             context.clientTurnMetadata,
           );
           return {
-            url: `${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_RESPONSES_PATH}`,
+            url: `${CHATGPT_BACKEND_BASE}${isCompact ? CHATGPT_OPENAI_RESPONSES_COMPACT_PATH : CHATGPT_OPENAI_RESPONSES_PATH}`,
             method: 'POST',
             headers: buildCodexWireHeaders({
-              accept: 'text/event-stream',
+              accept: isCompact ? 'application/json' : 'text/event-stream',
               identity: context.identity,
               turnMetadataJson: turnMetadata.header,
               responsesLite: context.responsesLite,
             }),
             body: {
               kind: 'json',
-              value: buildChatGPTOpenAIResponsesBody(
-                payload,
-                model.id,
-                context.identity,
-                turnMetadata.body,
-                context.clientMetadata,
-              ),
+              value: isCompact
+                ? buildChatGPTOpenAIResponsesCompactBody(payload, model.id)
+                : buildChatGPTOpenAIResponsesBody(
+                    payload,
+                    model.id,
+                    context.identity,
+                    turnMetadata.body,
+                    context.clientMetadata,
+                  ),
             },
           };
         },
