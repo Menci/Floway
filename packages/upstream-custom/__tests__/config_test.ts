@@ -1,8 +1,12 @@
 import { expect, test } from 'vitest';
 
 import { parseCustomConfigFromSnapshot } from '../src/config.ts';
-import { assertCustomUpstreamRecord } from '../src/index.ts';
-import { assertEquals, assertThrows } from '@floway-dev/test-utils';
+import {
+  assertCustomUpstreamRecord,
+  CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+  customUpstreamRegistration,
+} from '../src/index.ts';
+import { assertEquals, assertThrows, stubUpstreamModel } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
 const baseRecord: UpstreamRecord = {
@@ -102,4 +106,46 @@ test('parseCustomConfigFromSnapshot memoizes parsed config per snapshot instance
   const first = parseCustomConfigFromSnapshot(firstSnapshot);
   expect(parseCustomConfigFromSnapshot(firstSnapshot)).toBe(first);
   expect(parseCustomConfigFromSnapshot(secondSnapshot)).not.toBe(first);
+});
+
+test('openaiResponsesRetentionSeconds defaults to 0, validates bounds, and gates supportsOpenAIResponsesPreviousResponse', () => {
+  expect(assertCustomUpstreamRecord(baseRecord).config.openaiResponsesRetentionSeconds).toBe(0);
+  expect(
+    assertCustomUpstreamRecord({
+      ...baseRecord,
+      config: { ...(baseRecord.config as Record<string, unknown>), openaiResponsesRetentionSeconds: 3600 },
+    }).config.openaiResponsesRetentionSeconds,
+  ).toBe(3600);
+  expect(
+    assertCustomUpstreamRecord({
+      ...baseRecord,
+      config: {
+        ...(baseRecord.config as Record<string, unknown>),
+        openaiResponsesRetentionSeconds: CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+      },
+    }).config.openaiResponsesRetentionSeconds,
+  ).toBe(CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS);
+
+  for (const invalid of [-1, 1.5, '3600', null, CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS + 1]) {
+    assertThrows(
+      () => assertCustomUpstreamRecord({
+        ...baseRecord,
+        config: { ...(baseRecord.config as Record<string, unknown>), openaiResponsesRetentionSeconds: invalid },
+      }),
+      Error,
+    );
+  }
+
+  const disabledSnapshot = toUpstreamSnapshot({ ...baseRecord, version: 1 });
+  const enabledSnapshot = toUpstreamSnapshot({
+    ...baseRecord,
+    version: 1,
+    config: { ...(baseRecord.config as Record<string, unknown>), openaiResponsesRetentionSeconds: 86400 },
+  });
+  const model = stubUpstreamModel();
+  const storeFalseModel = stubUpstreamModel({ enabledFlags: ['openai-responses-store-false'] });
+
+  expect(customUpstreamRegistration.supportsOpenAIResponsesPreviousResponse?.(disabledSnapshot, model)).toBe(false);
+  expect(customUpstreamRegistration.supportsOpenAIResponsesPreviousResponse?.(enabledSnapshot, model)).toBe(true);
+  expect(customUpstreamRegistration.supportsOpenAIResponsesPreviousResponse?.(enabledSnapshot, storeFalseModel)).toBe(false);
 });

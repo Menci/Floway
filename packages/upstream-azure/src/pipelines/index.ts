@@ -18,7 +18,9 @@ import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
+  createEmitOpenAIResponsesStoredRetentionStage,
   joinBaseAndPath,
+  OPENAI_RESPONSES_OPERATION_RESPONSE,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
@@ -33,6 +35,10 @@ import {
   type ProtocolOp,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
+
+// Azure OpenAI retains stored Responses API data for 30 days by default.
+// https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/responses
+const AZURE_OPENAI_RESPONSES_RETENTION_SECONDS = 30 * 24 * 60 * 60;
 
 // gpt-image-2 (released 2026-04-21) and the gpt-image-1 family are exposed
 // only under Azure's preview lifecycle today. We will drop the query suffix
@@ -91,7 +97,7 @@ export const azurePipelines = {
     name: `azure:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
+    response: OPENAI_RESPONSES_OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('openaiResponses', ({ model, payload }, config) => ({
         url: azureOpenAiV1Url(config.endpoint, '/responses'),
@@ -102,6 +108,10 @@ export const azurePipelines = {
           value: { ...fillEmptyNamespaceDescriptions(payload), stream: true, model: model.upstreamModelId },
         },
       })),
+      createEmitOpenAIResponsesStoredRetentionStage({
+        name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:emit-stored-retention`,
+        resolveRetentionSeconds: () => AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
+      }),
       createDecodeProtocolResponseStage('openaiResponses'),
       readHttpResponseStage,
       sendHttpStage,

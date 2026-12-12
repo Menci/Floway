@@ -103,6 +103,13 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     if (record.kind === 'custom') {
       const config = values.config as Extract<UpstreamRecord, { kind: 'custom' }>['config'];
       refineCustomIngressHeaderRules(config.ingressHeadersRules, ctx);
+      if ((config.openaiResponsesRetentionSeconds as unknown) === 'invalid') {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'apiKeys.retention.invalid',
+          path: ['config', 'openaiResponsesRetentionSeconds'],
+        });
+      }
     }
     // An upstream that already exists keeps the credential it was created
     // with, and the editor never sends it back.

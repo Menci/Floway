@@ -1,11 +1,14 @@
-import { isOpenAIResponsesAssistantInputItem, type CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+import { isOpenAIResponsesAssistantInputItem } from './assistant-items.ts';
+import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
 
 export type OpenAIResponsesConversationTurn = {
   readonly role: 'assistant' | 'client';
   readonly items: CanonicalOpenAIResponsesInputItem[];
 };
 
-export const partitionOpenAIResponsesTurns = (input: readonly CanonicalOpenAIResponsesInputItem[]): OpenAIResponsesConversationTurn[] => {
+export const partitionOpenAIResponsesTurns = (
+  input: readonly CanonicalOpenAIResponsesInputItem[],
+): OpenAIResponsesConversationTurn[] => {
   const turns: { role: 'assistant' | 'client'; items: CanonicalOpenAIResponsesInputItem[] }[] = [];
   for (const item of input) {
     const role = isOpenAIResponsesAssistantInputItem(item) ? 'assistant' : 'client';

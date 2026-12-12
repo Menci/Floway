@@ -18,7 +18,9 @@ import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
+  createEmitOpenAIResponsesStoredRetentionStage,
   joinBaseAndPath,
+  OPENAI_RESPONSES_OPERATION_RESPONSE,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
@@ -106,7 +108,7 @@ export const customPipelines = {
     name: `custom:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
+    response: OPENAI_RESPONSES_OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('openaiResponses', ({ model, payload, headers }, config) => ({
@@ -115,6 +117,10 @@ export const customPipelines = {
         headers: applyCustomProtocolHeaders(config, 'bearer', headers),
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       })),
+      createEmitOpenAIResponsesStoredRetentionStage({
+        name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:emit-stored-retention`,
+        resolveRetentionSeconds: ({ upstream }) => parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
+      }),
       createDecodeProtocolResponseStage('openaiResponses'),
       readHttpResponseStage,
       sendHttpStage,

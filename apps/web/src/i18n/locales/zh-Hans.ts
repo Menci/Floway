@@ -265,6 +265,8 @@ const zhHansCN = {
         documentTitleCopy: '复制上游',
         unsaved: '有未保存更改',
         pathOverridesHint: '留空时使用对应的默认 /v1 路径。',
+        openaiResponsesRetentionHint: '上游为 `previous_response_id` 续接保留已存储 OpenAI Responses 响应的时长。若上游不保留响应，请保持不启用。',
+        openaiResponsesRetentionOff: '不启用',
         disabledModelsHint: '禁用后的模型不会出现在目录中，也不会参与路由；其元数据仍可编辑。',
         disabledModelsPlaceholder: '搜索模型…',
         disabledModelsSelected_other: '已禁用 {{count, number}} 个模型',
@@ -301,6 +303,7 @@ const zhHansCN = {
           catalogPath: '模型目录路径',
           defaultEndpoints: '默认 LLM API',
           pathOverrides: '路径覆盖',
+          openaiResponsesRetention: 'OpenAI Responses 保留时长',
         },
         auth: {
           bearer: 'Bearer Auth',

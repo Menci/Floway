@@ -272,6 +272,8 @@ const en = {
         documentTitleCopy: 'Copy upstream',
         unsaved: 'Unsaved changes',
         pathOverridesHint: 'Leave an entry blank to use its default /v1 path.',
+        openaiResponsesRetentionHint: 'How long this upstream retains stored OpenAI Responses items for `previous_response_id` chaining. Leave disabled if the upstream does not retain responses.',
+        openaiResponsesRetentionOff: 'Disabled',
         disabledModelsHint: 'Disabled models stay hidden from the catalog and routing while their metadata remains editable.',
         disabledModelsPlaceholder: 'Search models…',
         disabledModelsSelected_one: '{{count, number}} model disabled',
@@ -309,6 +311,7 @@ const en = {
           catalogPath: 'Catalog path',
           defaultEndpoints: 'Default LLM endpoints',
           pathOverrides: 'Path overrides',
+          openaiResponsesRetention: 'OpenAI Responses retention',
         },
         auth: {
           bearer: 'Bearer Auth',

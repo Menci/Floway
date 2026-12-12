@@ -781,3 +781,53 @@ test('manual Ollama usage refresh commits activity and current balance together'
   });
   assertEquals(paths.toSorted(), ['/api/balance', '/api/me', '/api/usage']);
 });
+
+test('custom upstream openaiResponsesRetentionSeconds defaults to 0, validates bounds, and invalidates stored state on config update', async () => {
+  const { adminSession, repo } = await setupAppTest();
+
+  const blueprintRes = await requestApp('/api/upstreams/blueprint?kind=custom', authed(adminSession));
+  assertEquals(blueprintRes.status, 200);
+  const blueprint = await blueprintRes.json() as JsonObject;
+  assertEquals(blueprint.config.openaiResponsesRetentionSeconds, 0);
+
+  const invalidRes = await requestApp(
+    '/api/upstreams',
+    authed(adminSession, createBody({
+      config: { ...customConfig, openaiResponsesRetentionSeconds: -5 },
+    })),
+  );
+  assertEquals(invalidRes.status, 400);
+
+  const createdRes = await requestApp(
+    '/api/upstreams',
+    authed(adminSession, createBody({
+      config: { ...customConfig, openaiResponsesRetentionSeconds: 86400 },
+    })),
+  );
+  assertEquals(createdRes.status, 201);
+  const created = await createdRes.json() as JsonObject;
+  assertEquals(created.config.openaiResponsesRetentionSeconds, 86400);
+
+  await repo.upstreamResponsesState.upsert({
+    upstreamId: created.id as string,
+    apiKeyId: 'key_1',
+    prefixHash: 'hash_1',
+    responseId: 'resp_1',
+    parentPrefixHash: null,
+    expiresAt: Date.now() + 60_000,
+  });
+
+  // Updating retention config invalidates upstream_responses_state for that upstream.
+  const patchRes = await requestApp(`/api/upstreams/${created.id}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
+    body: JSON.stringify({ config: { openaiResponsesRetentionSeconds: 3600 } }),
+  });
+  assertEquals(patchRes.status, 200);
+  const patched = await patchRes.json() as JsonObject;
+  assertEquals(patched.config.openaiResponsesRetentionSeconds, 3600);
+  assertEquals(
+    await repo.upstreamResponsesState.lookupLongestPrefix(created.id as string, 'key_1', ['hash_1'], Date.now()),
+    null,
+  );
+});

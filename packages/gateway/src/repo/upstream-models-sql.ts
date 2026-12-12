@@ -658,6 +658,13 @@ export class SqlUpstreamRepo implements UpstreamRepo {
     const prevDisabledJson = JSON.stringify(normalizeDisabledPublicModelIds(previous.disabledPublicModelIds));
     const nextDisabledJson = JSON.stringify(normalizeDisabledPublicModelIds(upstream.disabledPublicModelIds));
     const syncDisabledJson = prevDisabledJson !== nextDisabledJson ? nextDisabledJson : undefined;
+    const prevConfigJson = serializeStoredConfig(previous.config);
+    const nextConfigJson = serializeStoredConfig(upstream.config);
+    const prevFlagsJson = JSON.stringify(normalizeFlagOverrides(previous.flagOverrides));
+    const nextFlagsJson = JSON.stringify(normalizeFlagOverrides(upstream.flagOverrides));
+    const invalidateResponsesState = previous.kind !== upstream.kind
+      || prevConfigJson !== nextConfigJson
+      || prevFlagsJson !== nextFlagsJson;
 
     const updateStmt = this.db
       .prepare(
@@ -689,10 +696,10 @@ export class SqlUpstreamRepo implements UpstreamRepo {
         upstream.sortOrder,
         upstream.updatedAt,
         nextVersion,
-        serializeStoredConfig(upstream.config),
+        nextConfigJson,
         sqliteBoolean(replaceState),
         serializeStoredState(upstream.state),
-        JSON.stringify(normalizeFlagOverrides(upstream.flagOverrides)),
+        nextFlagsJson,
         nextDisabledJson,
         JSON.stringify(normalizeProxyFallbackList(upstream.proxyFallbackList)),
         prefix.prefix,
@@ -707,6 +714,17 @@ export class SqlUpstreamRepo implements UpstreamRepo {
     const stmts = [
       updateStmt,
       ...appendChildWriteStatements(this.db, upstream.id, nextVersion, manualModels, modelsWrite, syncDisabledJson),
+      ...(invalidateResponsesState
+        ? [
+            this.db
+              .prepare(
+                `DELETE FROM upstream_responses_state
+                 WHERE upstream_id = ?
+                   AND EXISTS (SELECT 1 FROM upstreams WHERE id = ? AND version = ?)`,
+              )
+              .bind(upstream.id, upstream.id, nextVersion),
+          ]
+        : []),
     ];
     const results = await runStatements(this.db, stmts);
     if (requireChanges(results[0], `upstreams.replace(${upstream.id})`) === 0) return null;
@@ -714,12 +732,18 @@ export class SqlUpstreamRepo implements UpstreamRepo {
   }
 
   async delete(id: string): Promise<boolean> {
-    const result = await this.db.prepare('DELETE FROM upstreams WHERE id = ?').bind(id).run();
-    return requireChanges(result, `upstreams.delete(${id})`) > 0;
+    const results = await runStatements(this.db, [
+      this.db.prepare('DELETE FROM upstreams WHERE id = ?').bind(id),
+      this.db.prepare('DELETE FROM upstream_responses_state WHERE upstream_id = ?').bind(id),
+    ]);
+    return requireChanges(results[0], `upstreams.delete(${id})`) > 0;
   }
 
   async deleteAll(): Promise<void> {
-    await this.db.prepare('DELETE FROM upstreams').run();
+    await runStatements(this.db, [
+      this.db.prepare('DELETE FROM upstreams'),
+      this.db.prepare('DELETE FROM upstream_responses_state'),
+    ]);
   }
 
   async publishModelsRefresh(input: ModelsRefreshSuccessInput): Promise<number | null> {

@@ -7,6 +7,7 @@ import type {
   UpstreamRecord,
   UpstreamRecordEnvelope,
 } from '../../api/types';
+import { parsedRetention, type RetentionValue } from '../ui/retention-field';
 import { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX } from '@floway-dev/protocols/browser';
 import type {
   UpstreamKind,
@@ -269,6 +270,9 @@ const configFromValues = (record: UpstreamRecord, values: UpstreamEditorValues):
       if (entries.length) custom.pathOverrides = Object.fromEntries(entries);
       else delete custom.pathOverrides;
     }
+    custom.openaiResponsesRetentionSeconds = parsedRetention(
+      custom.openaiResponsesRetentionSeconds as Exclude<RetentionValue, null>,
+    );
   }
   return config as unknown as UpstreamRecord['config'];
 };

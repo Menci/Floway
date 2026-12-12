@@ -12,6 +12,7 @@ import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/b
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
+  makeTestCustomUpstreamConfig,
   makeTestUpstreamModel,
   withUpstreamHandlers,
   type TestPipelineEnv,
@@ -57,6 +58,7 @@ export const seedUpstreamModel = async (
   options: {
     readonly upstreamId?: string;
     readonly kind?: UpstreamKind;
+    readonly config?: unknown;
     readonly model?: Partial<UpstreamModel>;
     readonly extraModels?: readonly Partial<UpstreamModel>[];
   } = {},
@@ -71,7 +73,7 @@ export const seedUpstreamModel = async (
     enabled: true,
     usageRefreshIntervalMinutes: 0,
     sortOrder: 0,
-    config: {},
+    config: options.config ?? (kind === 'custom' ? makeTestCustomUpstreamConfig() : {}),
     state: {},
     flagOverrides: {},
     disabledPublicModelIds: [],
@@ -111,12 +113,14 @@ export interface StubResponsesHandlers {
   }) => Promise<
     | {
       readonly head?: HttpResponseHead;
+      readonly storedRetentionSeconds?: number;
       readonly response:
         | { readonly kind: 'events'; readonly events: readonly Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] }
         | { readonly kind: 'generator'; readonly create: () => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> };
     }
     | {
       readonly head?: never;
+      readonly storedRetentionSeconds?: never;
       readonly response: { readonly kind: 'error'; readonly error: ProtocolOperationError<'openaiResponses'> };
     }
   >;
@@ -279,11 +283,15 @@ export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}
           status: 200,
           headers: [['content-type', 'text/event-stream']],
         };
+        const retentionSlot = handled.storedRetentionSeconds !== undefined
+          ? { 'openaiResponses.storedRetentionSeconds': handled.storedRetentionSeconds }
+          : {};
         if (handled.response.kind === 'generator') {
           const create = handled.response.create;
           const stream = createStream(scope, () => create());
           return {
             'outbound.http.dialStartedAt': dialStartedAt,
+            ...retentionSlot,
             response: operationOk(head, stream),
           };
         }
@@ -293,6 +301,7 @@ export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}
         })());
         return {
           'outbound.http.dialStartedAt': dialStartedAt,
+          ...retentionSlot,
           response: operationOk(head, stream),
         };
       },

@@ -1,9 +1,9 @@
-import { assertCustomUpstreamRecord } from './config.ts';
+import { assertCustomUpstreamRecord, parseCustomConfigFromSnapshot } from './config.ts';
 import { CUSTOM_DEFAULT_FLAGS } from './defaults.ts';
 import { fetchCustomModels } from './fetch-models.ts';
 import { projectCustomManualModels, projectCustomModels } from './models.ts';
 import { customPipelines } from './pipelines/index.ts';
-import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
+import { hasFlag, upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
 
 export const customUpstreamRegistration: UpstreamRegistration = {
   kind: 'custom',
@@ -16,12 +16,16 @@ export const customUpstreamRegistration: UpstreamRegistration = {
     return projectCustomModels(record, manualModels, response);
   },
   projectManualModels: projectCustomManualModels,
+  supportsOpenAIResponsesPreviousResponse: (upstream, model) =>
+    !hasFlag(model, 'openai-responses-store-false')
+    && parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds > 0,
 };
 
 upstreamRegistry.register(customUpstreamRegistration);
 
 export {
   assertCustomUpstreamRecord,
+  CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   validateCustomManualModels,
   type CustomAuthStyle,
   type CustomIngressHeaderRule,

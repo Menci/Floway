@@ -50,6 +50,7 @@ import type {
   SessionsRepo,
   UpstreamModelsRepo,
   UpstreamRepo,
+  UpstreamResponsesStateRepo,
   UsageMetricRecord,
   UsageRecord,
   UsageOverviewQueryOptions,
@@ -62,6 +63,7 @@ import type {
 } from './types.ts';
 import { SqlUpstreamMetricsRepo } from './upstream-metrics-sql.ts';
 import { SqlUpstreamModelsRepo, SqlUpstreamRepo } from './upstream-models-sql.ts';
+import { SqlUpstreamResponsesStateRepo } from './upstream-responses-state-sql.ts';
 import { usageMetricRows } from './usage-metrics.ts';
 import { querySqlUsageOverview } from './usage-overview-sql.ts';
 import {
@@ -1801,6 +1803,7 @@ export class SqlRepo implements Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: OpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: OpenAIResponsesSnapshotsRepo;
+  upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;
   scheduledMaintenance: ScheduledMaintenanceRepo;
@@ -1864,6 +1867,7 @@ export class SqlRepo implements Repo {
     this.modelAliases = new SqlModelAliasesRepo(db);
     this.openaiResponsesItems = new SqlOpenAIResponsesItemsRepo(db, fileStore);
     this.openaiResponsesSnapshots = new SqlOpenAIResponsesSnapshotsRepo(db);
+    this.upstreamResponsesState = new SqlUpstreamResponsesStateRepo(db);
     this.spilledFiles = new SqlSpilledFilesRepo(db);
     this.expirationSweeps = new SqlExpirationSweepsRepo(db);
     this.scheduledMaintenance = new SqlScheduledMaintenanceRepo(db);

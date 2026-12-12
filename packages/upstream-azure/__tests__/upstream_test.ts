@@ -752,4 +752,52 @@ describe('azureUpstreamRegistration', () => {
       expect(imageRes.response.value.body).toEqual({ created: 1, data: [] });
     }
   });
+
+  test('openaiResponses declares previous_response_id support unless openai-responses-store-false is enabled and emits 30-day retention per stored response', async () => {
+    const record = azureRecord();
+    const snapshot = toUpstreamSnapshot(record);
+    const [model] = await azureUpstreamRegistration.getModels(record, {
+      fetcher: directFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: defaultAzureModels,
+    });
+    const storeFalseModel: UpstreamModel = { ...model!, enabledFlags: ['openai-responses-store-false'] };
+
+    expect(azureUpstreamRegistration.supportsOpenAIResponsesPreviousResponse?.(snapshot, model!)).toBe(true);
+    expect(azureUpstreamRegistration.supportsOpenAIResponsesPreviousResponse?.(snapshot, storeFalseModel)).toBe(false);
+
+    const completedSse = () => sseResponse(
+      'event: response.completed\n'
+      + 'data: {"type":"response.completed","sequence_number":0,"response":{"id":"resp_az_1","object":"response","model":"gpt-prod","status":"completed","output":[],"error":null,"incomplete_details":null}}\n\n',
+    );
+    const drain = async (res: OperationResponse<'openaiResponses'>, host: HostScope) => {
+      if (res.response.ok) {
+        for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+      }
+    };
+
+    const defaultStoreRes = await runAzurePipeline(
+      'openaiResponses',
+      { upstream: snapshot, model: model!, payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] } },
+      async () => completedSse(),
+      drain,
+    );
+    expect(defaultStoreRes['openaiResponses.storedRetentionSeconds']).toBe(30 * 24 * 60 * 60);
+
+    const storeFalseRes = await runAzurePipeline(
+      'openaiResponses',
+      { upstream: snapshot, model: model!, payload: { input: [{ type: 'message', role: 'user', content: 'hi' }], store: false } },
+      async () => completedSse(),
+      drain,
+    );
+    expect(storeFalseRes['openaiResponses.storedRetentionSeconds']).toBeUndefined();
+
+    const errorRes = await runAzurePipeline(
+      'openaiResponses',
+      { upstream: snapshot, model: model!, payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] } },
+      async () => jsonResponse({ error: { message: 'bad request', type: 'invalid_request_error' } }, 400),
+    );
+    expect(errorRes.response.ok).toBe(false);
+    expect(errorRes['openaiResponses.storedRetentionSeconds']).toBeUndefined();
+  });
 });

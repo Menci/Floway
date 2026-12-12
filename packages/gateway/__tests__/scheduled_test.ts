@@ -201,6 +201,7 @@ test('final heartbeat and release failures are both preserved', async () => {
   vi.spyOn(repo.scheduledMaintenance, 'renew')
     .mockResolvedValueOnce()
     .mockResolvedValueOnce()
+    .mockResolvedValueOnce()
     .mockRejectedValueOnce(renewalError);
   const releaseError = new Error('release failed');
   vi.spyOn(repo.scheduledMaintenance, 'release').mockRejectedValueOnce(releaseError);

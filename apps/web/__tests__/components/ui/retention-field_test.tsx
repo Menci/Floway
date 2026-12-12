@@ -2,7 +2,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { RetentionField, type RetentionValue } from '../../../src/components/api-keys/retention-field';
+import { RetentionField, type RetentionValue } from '../../../src/components/ui/retention-field';
 import { i18n } from '../../../src/i18n';
 import { renderInApp } from '../../render';
 

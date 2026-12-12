@@ -146,4 +146,57 @@ describe('customPipelines', () => {
 
     expect(errRun.response.response.ok).toBe(false);
   });
+
+  test('openaiResponses emits storedRetentionSeconds only when configured retention > 0, response is 2xx, and outbound store !== false', async () => {
+    const completedSse = () => sseResponse(
+      'event: response.completed\n'
+      + 'data: {"type":"response.completed","sequence_number":0,"response":{"id":"resp_1","object":"response","model":"gpt-5","status":"completed","output":[],"error":null,"incomplete_details":null}}\n\n',
+    );
+    const makeSnapshot = (retentionSeconds: number) => stubUpstreamSnapshot({
+      kind: 'custom',
+      config: {
+        baseUrl: 'https://custom.example.com',
+        apiKey: 'sk-test',
+        endpoints: { openaiResponses: {} },
+        ingressHeadersRules: [],
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+        openaiResponsesRetentionSeconds: retentionSeconds,
+      },
+    });
+    const run = async (retentionSeconds: number, store: boolean | undefined, status = 200) => {
+      const result = await runPipeline(
+        customPipelines.openaiResponses,
+        {
+          'inbound.http.headers': [],
+          upstream: makeSnapshot(retentionSeconds),
+          model: stubUpstreamModel({ upstreamModelId: 'gpt-5' }),
+          payload: {
+            input: [{ type: 'message', role: 'user', content: 'hi' }],
+            ...(store !== undefined ? { store } : {}),
+          },
+        },
+        stubUpstreamServices({
+          http: {
+            fetcher: () => async () => status === 200
+              ? completedSse()
+              : jsonResponse({ error: { message: 'bad request', type: 'invalid_request_error' } }, status),
+          },
+        }),
+        {
+          onResponse: async (res, host) => {
+            if (res.response.ok) {
+              for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+            }
+          },
+        },
+      );
+      return result.response;
+    };
+
+    expect((await run(3600, undefined))['openaiResponses.storedRetentionSeconds']).toBe(3600);
+    expect((await run(3600, true))['openaiResponses.storedRetentionSeconds']).toBe(3600);
+    expect((await run(3600, false))['openaiResponses.storedRetentionSeconds']).toBeUndefined();
+    expect((await run(0, true))['openaiResponses.storedRetentionSeconds']).toBeUndefined();
+    expect((await run(3600, true, 400))['openaiResponses.storedRetentionSeconds']).toBeUndefined();
+  });
 });

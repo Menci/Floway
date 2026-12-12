@@ -11,6 +11,7 @@ import {
   openaiResponsesCompactUsageOptions,
   openaiResponsesUsageOptions,
 } from './lib/usage.ts';
+import { manageOpenAIResponsesUpstreamStateStage } from './stages/manage-upstream-state.ts';
 import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
 import { shapeOpenAIResponsesRequestStage } from './stages/shape-request.ts';
 import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
@@ -47,6 +48,7 @@ export const openaiResponsesTarget = compose({
     }),
     shapeOpenAIResponsesRequestStage,
     normalizeOpenAIResponsesUsageStage,
+    manageOpenAIResponsesUpstreamStateStage,
     createEnforceStreamCompletenessStage('openaiResponses', {
       missingTerminalMessage: OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
       createTracker: createOpenAIResponsesStreamCompletenessTracker,

@@ -24,6 +24,7 @@ import { CUSTOM_API_KEY_MAX_LENGTH, KEY_SOURCES } from '../shared/api-key-tokens
 import { RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '../shared/retention.ts';
 import { isTelemetryBucketGranularity, kindForEndpoints, MODEL_KINDS, MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, parseNonNegativeDecimalString, QUOTA_DISPLAYS, RERANK_PROTOCOLS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
 import { ALL_UPSTREAM_KINDS, type FlagOverrides, parseFlagOverridesWire } from '@floway-dev/upstream';
+import { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS } from '@floway-dev/upstream-custom';
 
 // --- shared atoms ---
 
@@ -205,6 +206,9 @@ const customConfigSchema = z.object({
     authStyle: z.enum(['bearer', 'x-api-key', 'x-goog-api-key']),
     endpoint: z.string().exactOptional(),
   }).exactOptional(),
+  // Seconds this upstream promises to retain stored Responses API items for
+  // `previous_response_id` chaining (0 disables stateful Responses egress).
+  openaiResponsesRetentionSeconds: z.number().int().min(0).max(CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS).exactOptional(),
 });
 
 const azureConfigSchema = z.object({
