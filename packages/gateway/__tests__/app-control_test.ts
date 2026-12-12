@@ -32,10 +32,8 @@ test('API key users only see their own key in /api/keys', async () => {
     serverSecret: '00'.repeat(32),
     createdAt: '2026-03-15T00:00:00.000Z',
     upstreamIds: null,
-    randomizeUpstreams: false,
     deletedAt: null,
     dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: 0,
   });
 
   const response = await requestApp('/api/keys', {

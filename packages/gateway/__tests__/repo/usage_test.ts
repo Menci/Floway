@@ -39,10 +39,8 @@ const apiKey = (id: string, userId: number): ApiKey => ({
   serverSecret: String(userId).padStart(2, '0').repeat(32),
   createdAt: '2026-01-01T00:00:00.000Z',
   upstreamIds: null,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
 });
 
 const query = (repo: Repo) => repo.usage.query({ keyIds: ['key-1'], start: '2026-07-12T00', end: '2026-07-12T01' });

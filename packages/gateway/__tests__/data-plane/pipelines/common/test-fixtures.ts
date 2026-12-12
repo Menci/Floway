@@ -10,6 +10,7 @@ import type { ApiKey, Repo, User } from '../../../../src/repo/types.ts';
 import { initGatewayRuntimeBindingsResolver, type GatewayRuntimeBindings } from '../../../../src/runtime/bindings.ts';
 import { installDumpStubs, type DumpStubHandle } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
+import { resolveClientSettings } from '@floway-dev/protocols/common';
 import { createInMemoryImageProcessor } from '@floway-dev/test-utils';
 import {
   OPTIONAL_FLAG_IDS,
@@ -42,10 +43,8 @@ export const makeTestApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   serverSecret: TEST_SERVER_SECRET,
   createdAt: '2026-01-01T00:00:00.000Z',
   upstreamIds: null,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
   ...overrides,
 });
 
@@ -55,7 +54,7 @@ const makeTestAuth = (overrides: Partial<GatewayAuth> = {}): GatewayAuth => {
     user: overrides.user ?? makeTestUser(),
     apiKey,
     upstreamIds: overrides.upstreamIds ?? apiKey.upstreamIds,
-    randomizeUpstreams: overrides.randomizeUpstreams ?? apiKey.randomizeUpstreams,
+    clientSettings: overrides.clientSettings ?? resolveClientSettings({}),
   };
 };
 

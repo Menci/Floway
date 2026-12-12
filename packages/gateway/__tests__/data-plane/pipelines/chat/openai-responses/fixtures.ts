@@ -422,6 +422,7 @@ export const mountHttpEntryApp = (
   app.use('*', async (c, next) => {
     c.set('apiKey', env.services.auth.apiKey);
     c.set('user', env.services.auth.user);
+    c.set('clientSettings', env.services.auth.clientSettings);
     return await next();
   });
   app.post(path, c => servePipelineHttp(c, route));
