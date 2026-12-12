@@ -24,7 +24,7 @@ export function RotateKeyDialog({
   apiKey: ApiKey;
   onOpenChange: (open: boolean) => void;
   open: boolean;
-  onSaved: () => Promise<void>;
+  onSaved: (key: ApiKey) => Promise<void> | void;
 }) {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
@@ -57,7 +57,7 @@ export function RotateKeyDialog({
       }
       onOpenChange(false);
       handle.succeed(t('apiKeys.toast.rotate.success', { name: snapName }));
-      await onSaved();
+      await onSaved(result.data);
     } finally {
       setSaving(false);
     }

@@ -24,7 +24,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   type GatewayCoreOutput,
 } from '../../../../src/pipelines/common/index.ts';
-import { openaiPanicResponse } from '../../../../src/pipelines/common/lib/openai-errors.ts';
+import { renderOpenAIHostError } from '../../../../src/pipelines/common/lib/openai-errors.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { initBackgroundSchedulerResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
@@ -122,7 +122,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     expect(usageRows[0]!.metrics).toContainEqual(expect.objectContaining({ metric: 'input_tokens', quantity: '12' }));
   });
 
-  it('returns 400 on invalid JSON/schema, 404 on missing model, and 500/502 from openaiPanicResponse', async () => {
+  it('returns 400 on invalid JSON/schema, 404 on missing model, and 500/502 from renderOpenAIHostError', async () => {
     const env = createTestPipelineEnv();
 
     await withStubResponses({}, async () => {
@@ -139,7 +139,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       expect(missingModel.response.status).toBe(404);
     });
 
-    const panicResp = openaiPanicResponse(new Error('boom'))['inbound.http.response'];
+    const panicResp = renderOpenAIHostError({ kind: 'panic', error: new Error('boom') })['inbound.http.response'];
     expect(panicResp.head.status).toBe(500);
     expect(panicResp.body.kind).toBe('json');
     const panicBody = (panicResp.body as { readonly kind: 'json'; readonly value: unknown }).value as {
@@ -149,7 +149,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     expect(panicBody.error.message).toContain('boom');
     expect(panicBody.error.provider_specific_fields).toBeDefined();
 
-    const transportPanicResp = openaiPanicResponse(new HttpTransportError(new Error('dial reset')))['inbound.http.response'];
+    const transportPanicResp = renderOpenAIHostError({ kind: 'panic', error: new HttpTransportError(new Error('dial reset')) })['inbound.http.response'];
     expect(transportPanicResp.head.status).toBe(502);
   });
 
@@ -228,7 +228,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       ],
     }));
 
-    const app = mountHttpEntryApp({ entry: miniEntry, panicResponse: openaiPanicResponse }, env, { bg });
+    const app = mountHttpEntryApp({ entry: miniEntry, renderHostError: renderOpenAIHostError }, env, { bg });
     const response = await app.fetch(new Request('https://gateway.test/v1/responses', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

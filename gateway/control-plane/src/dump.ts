@@ -52,7 +52,7 @@ export const dumpRoutes = new Hono()
     const { q, failures } = c.req.valid('query');
     // Browsers cannot set custom headers on EventSource, so this SSE route
     // accepts the session token via `?session=` (path-pinned in
-    // authMiddleware).
+    // controlPlaneAuthMiddleware).
     const owned = await ownedKey(c);
     if (owned.id === null) return c.json({ error: owned.error }, 404);
 

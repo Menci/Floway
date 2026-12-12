@@ -13,7 +13,7 @@ import {
 } from '../../common/index.ts';
 import {
   localApiError,
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
 import {
@@ -93,5 +93,5 @@ export const openaiCompletionsRoute = defineHttpRoute(
       }),
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );

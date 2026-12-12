@@ -18,7 +18,7 @@ import {
   type CompiledGatewayHttpRoute,
   type GatewayHttpRoute,
 } from '../../common/index.ts';
-import { openaiPanicResponse } from '../../common/lib/openai-errors.ts';
+import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
 import {
   chatStreamSpace,
   chatTranslationSpace,
@@ -46,7 +46,7 @@ export const createOpenAIResponsesRoute = (
       createOpenAIResponsesDispatchTail(subRequests),
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );
 
 export const compileOpenAIResponsesRoute = (

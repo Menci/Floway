@@ -4,8 +4,8 @@ import {
   unwrapGeminiGenerateContentAffinity,
 } from './lib/affinity.ts';
 import {
+  renderGeminiGenerateContentHostError,
   geminiGenerateContentMissingModelError,
-  geminiGenerateContentPanicResponse,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentUnsupportedModelError,
 } from './lib/encode-http.ts';
@@ -91,5 +91,5 @@ export const geminiGenerateContentRoute = defineHttpRoute(
       }),
     ],
   }),
-  geminiGenerateContentPanicResponse,
+  renderGeminiGenerateContentHostError,
 );

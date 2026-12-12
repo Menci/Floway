@@ -19,6 +19,7 @@ const adminKey: ApiKey = {
   serverSecret: '01'.repeat(32),
   createdAt: '2026-04-01T00:00:00.000Z',
   upstreamIds: null,
+  enabled: true,
   randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,

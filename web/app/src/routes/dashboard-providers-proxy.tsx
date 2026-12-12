@@ -109,7 +109,6 @@ export default function DashboardProvidersProxy({ loaderData }: Route.ComponentP
           refreshLabel={t('proxies.actions.refresh')}
           refreshing={refreshing}
         />}
-        description={t('proxies.description')}
         title={t('proxies.title')}
       />
 

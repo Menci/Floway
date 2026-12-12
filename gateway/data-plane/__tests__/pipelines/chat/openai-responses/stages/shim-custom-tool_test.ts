@@ -45,7 +45,7 @@ import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-const FLAG: readonly FlagId[] = ['openai-responses-custom-tool-shim'];
+const FLAG: readonly FlagId[] = ['custom-tool-shim'];
 
 const execCustomTool = (): OpenAIResponsesCustomTool => ({
   type: 'custom',
@@ -572,7 +572,7 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
     model: {
       id: 'kimi-k2.8-preview',
       upstreamModelId: 'kimi-for-coding',
-      enabledFlags: ['openai-responses-custom-tool-shim', 'openai-responses-web-search-shim'],
+      enabledFlags: ['custom-tool-shim', 'openai-responses-web-search-shim'],
     },
   });
 

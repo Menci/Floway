@@ -1,6 +1,7 @@
 export * from './avatar-hue';
 export * from './back-navigation-button';
 export * from './badge-hue';
+export * from './breadcrumb-header';
 export * from './calendar-navigation-icon';
 export * from './calendar-range';
 export * from './chip';
@@ -36,6 +37,7 @@ export * from './resource-list';
 export * from './route-link';
 export * from './route-menu-item';
 export * from './row-title';
+export * from './searchable-menu-flyout';
 export * from './secret-input';
 export * from './section-header';
 export * from './settings-card';

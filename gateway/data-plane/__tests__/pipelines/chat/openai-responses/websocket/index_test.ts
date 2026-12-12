@@ -405,17 +405,48 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       expect(ws.sent.some(m => m.type === 'response.completed')).toBe(true);
       vi.useRealTimers();
 
-      // Revoke API key in per-request bindings.repo before turn 3 -> rejected with 401!
+      // Disabling the key mid-connection surfaces api_key_disabled; soft-deleting it surfaces invalid_api_key.
+      await env.repo.apiKeys.update(apiKey.id, { enabled: false });
+      const errorCountBeforeDisable = ws.sent.filter(m => m.type === 'error').length;
+      ws.sendClient({
+        type: 'response.create',
+        model: 'gpt-test',
+        input: 'Should be rejected while key is disabled',
+      });
+      await waitFor(() => ws.sent.filter(m => m.type === 'error').length > errorCountBeforeDisable);
+      const disabledErr = ws.sent.filter(m => m.type === 'error').at(-1) as {
+        status: number;
+        error: { type: string; code: string; message: string };
+      };
+      expect(disabledErr).toMatchObject({
+        status: 401,
+        error: {
+          type: 'authentication_error',
+          code: 'api_key_disabled',
+          message: 'API key is disabled.',
+        },
+      });
+
       await env.repo.apiKeys.softDelete(apiKey.id);
-      const errorCountBefore = ws.sent.filter(m => m.type === 'error').length;
+      const errorCountBeforeRevoke = ws.sent.filter(m => m.type === 'error').length;
       ws.sendClient({
         type: 'response.create',
         model: 'gpt-test',
         input: 'Should be rejected after key revocation',
       });
-      await waitFor(() => ws.sent.filter(m => m.type === 'error').length > errorCountBefore);
-      const authErr = ws.sent.filter(m => m.type === 'error').at(-1) as { status: number };
-      expect(authErr.status).toBe(401);
+      await waitFor(() => ws.sent.filter(m => m.type === 'error').length > errorCountBeforeRevoke);
+      const revokedErr = ws.sent.filter(m => m.type === 'error').at(-1) as {
+        status: number;
+        error: { type: string; code: string; message: string };
+      };
+      expect(revokedErr).toMatchObject({
+        status: 401,
+        error: {
+          type: 'authentication_error',
+          code: 'invalid_api_key',
+          message: 'Invalid API key.',
+        },
+      });
 
       await ws.close();
     });

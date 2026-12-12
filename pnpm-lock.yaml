@@ -252,6 +252,9 @@ importers:
       '@floway-dev/gateway-data-plane':
         specifier: workspace:*
         version: link:../data-plane
+      '@floway-dev/gateway-runtime':
+        specifier: workspace:*
+        version: link:../runtime
       '@floway-dev/upstream-azure':
         specifier: workspace:*
         version: link:../../upstreams/azure/runtime
@@ -283,9 +286,6 @@ importers:
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../repo
-      '@floway-dev/gateway-runtime':
-        specifier: workspace:*
-        version: link:../runtime
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../core/platform
@@ -1455,6 +1455,9 @@ importers:
       react:
         specifier: ^19.2.8
         version: 19.2.8
+      react-dom:
+        specifier: ^19.2.8
+        version: 19.2.8(react@19.2.8)
       react-markdown:
         specifier: ^10.1.0
         version: 10.1.0(@types/react@19.2.17)(react@19.2.8)
@@ -1477,6 +1480,9 @@ importers:
       '@types/react':
         specifier: ^19.2.17
         version: 19.2.17
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.2.3(@types/react@19.2.17)
       happy-dom:
         specifier: ^20.11.1
         version: 20.11.1

@@ -13,7 +13,7 @@ import {
 } from '../../../common/index.ts';
 import {
   localApiError,
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../../common/lib/openai-errors.ts';
 import { openaiImagesUsageOptions } from '../lib/usage.ts';
@@ -62,5 +62,5 @@ export const openaiImagesEditsRoute = defineHttpRoute(
       openaiImagesEditsCore,
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );

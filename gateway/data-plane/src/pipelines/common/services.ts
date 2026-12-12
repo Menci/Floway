@@ -3,9 +3,8 @@ import {
   type SharedProxyCatalog,
 } from '@floway-dev/gateway-dial';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
-import { createUpstreamRuntimeRepo } from '@floway-dev/gateway-repo';
-import type { ApiKey, Repo, User } from '@floway-dev/gateway-repo';
-import type { GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
+import { createUpstreamRuntimeRepo, type ApiKey, type Repo, type User } from '@floway-dev/gateway-repo';
+import type { AuthFailure, GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
 import { createLocalWebSearchService, type LocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { Fetcher } from '@floway-dev/http';
 import type { ExternalResourceFetcher } from '@floway-dev/platform';
@@ -34,8 +33,12 @@ export interface GatewayServices extends UpstreamServices {
   readonly subRequestServices: () => GatewayServices;
 }
 
+export type ReauthenticateResult =
+  | { readonly ok: true; readonly auth: GatewayAuth }
+  | { readonly ok: false; readonly failure: AuthFailure };
+
 export interface GatewayWebSocketServices {
-  readonly reauthenticate: () => Promise<GatewayAuth | null>;
+  readonly reauthenticate: () => Promise<ReauthenticateResult>;
   readonly createTurnServices: (options: {
     readonly auth: GatewayAuth;
     readonly requestBytes: Uint8Array;

@@ -5,7 +5,7 @@ import { logger } from 'hono/logger';
 
 import { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes } from './agent-setup.ts';
 import { controlPlaneRoutes } from './routes.ts';
-import { type AuthVars, authMiddleware, internalErrorResponse } from '@floway-dev/gateway-runtime';
+import { type AuthVars, internalErrorResponse } from '@floway-dev/gateway-runtime';
 
 // Builds the control-plane Hono instance as a single chained expression so its
 // inferred return type carries the full path/method map Hono RPC needs without
@@ -23,7 +23,6 @@ export const createControlPlaneApp = () =>
     .route(AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes)
     .use('*', logger())
     .use('*', cors())
-    .use('*', authMiddleware)
     .route('/', controlPlaneRoutes);
 
 export type ControlPlaneAppType = ReturnType<typeof createControlPlaneApp>;

@@ -361,6 +361,7 @@ const apiKeyUpstreamIdsSchema = z.array(z.string().min(1))
 
 export const createKeyBody = z.object({
   name: z.string().min(1),
+  enabled: z.boolean().exactOptional(),
   upstream_ids: apiKeyUpstreamIdsSchema,
   randomize_upstreams: z.boolean().exactOptional(),
   dump_retention_seconds: dumpRetentionSecondsSchema.exactOptional(),
@@ -372,6 +373,7 @@ export const rotateKeyBody = z.object(keySourceShape);
 
 export const updateKeyBody = z.object({
   name: z.string().min(1).exactOptional(),
+  enabled: z.boolean().exactOptional(),
   upstream_ids: apiKeyUpstreamIdsSchema,
   randomize_upstreams: z.boolean().exactOptional(),
   dump_retention_seconds: dumpRetentionSecondsSchema.exactOptional(),
@@ -818,7 +820,7 @@ export const siteSettingsBody = z.object({
 // --- data transfer ---
 
 export const importBody = z.object({
-  version: z.literal(28, { error: 'version must be 28 — older export formats are not supported; re-export from the current deployment' }),
+  version: z.literal(29, { error: 'version must be 29 — older export formats are not supported; re-export from the current deployment' }),
   mode: z.enum(['merge', 'replace'], { error: "mode must be 'merge' or 'replace'" }),
   data: z.unknown().exactOptional(),
 });

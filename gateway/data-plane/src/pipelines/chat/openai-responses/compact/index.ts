@@ -14,7 +14,7 @@ import {
   type CompiledGatewayHttpRoute,
   type GatewayHttpRoute,
 } from '../../../common/index.ts';
-import { openaiPanicResponse } from '../../../common/lib/openai-errors.ts';
+import { renderOpenAIHostError } from '../../../common/lib/openai-errors.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
@@ -79,7 +79,7 @@ export const createOpenAIResponsesCompactRoute = (
       }),
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );
 
 export const compileOpenAIResponsesCompactRoute = (

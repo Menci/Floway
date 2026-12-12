@@ -1,6 +1,6 @@
 import {
+  renderRerankHostError,
   rerankGatewayError,
-  rerankPanicResponse,
   rerankUnsupportedUpstreamError,
   rerankWrapNonJsonError,
 } from './lib/errors.ts';
@@ -102,7 +102,7 @@ const createRerankRoute = (sourceProtocol: RerankSourceProtocol) => defineHttpRo
       }),
     ],
   }),
-  rerankPanicResponse(sourceProtocol),
+  renderRerankHostError(sourceProtocol),
 );
 
 export const cohereV1RerankRoute = createRerankRoute('cohere-v1');

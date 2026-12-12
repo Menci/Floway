@@ -1,20 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
 import { criticalCss } from '../src/critical.css';
-import { winuiCss } from '@floway-dev/web-winui/css';
+import { winuiCss } from '../src/winui.css';
 
 // A stylesheet module that reaches neither aggregator paints nothing, and
 // nothing else in the app would notice: the modules are strings, so a missing
 // entry in a barrel is neither a type error nor a runtime one. The glob matches
 // the tree rather than a list of names, so adding a stylesheet and forgetting
-// the barrel fails here. `critical.css.ts` is itself an aggregator, so it is
-// the one module excluded.
+// the barrel fails here. `critical.css.ts` and `winui.css.ts` are themselves
+// aggregators, so they are the modules excluded.
 const stylesheetModules = import.meta.glob<Record<string, unknown>>(
   [
     '../src/**/*.css.ts',
     '../../winui/src/**/*.css.ts',
     '../../ui/src/**/*.css.ts',
     '!../src/critical.css.ts',
+    '!../src/winui.css.ts',
   ],
   { eager: true },
 );

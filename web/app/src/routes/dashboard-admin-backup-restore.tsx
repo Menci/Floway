@@ -229,7 +229,7 @@ export default function DashboardAdminBackupRestore() {
 
   return (
     <section className="dashboard-page max-w-[960px]">
-      <PageHeader description={t('backupRestore.description')} title={t('backupRestore.title')} />
+      <PageHeader title={t('backupRestore.title')} />
 
       <div className={SETTINGS_PAGE_CLASS}>
         <div className={SETTINGS_SECTION_HEADER_CLASS}>

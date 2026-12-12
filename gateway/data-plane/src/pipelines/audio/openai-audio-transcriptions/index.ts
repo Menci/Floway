@@ -13,7 +13,7 @@ import {
 } from '../../common/index.ts';
 import {
   localApiError,
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
 import { compose } from '@floway-dev/pipeline';
@@ -50,5 +50,5 @@ export const openaiAudioTranscriptionsRoute = defineHttpRoute(
       }),
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );

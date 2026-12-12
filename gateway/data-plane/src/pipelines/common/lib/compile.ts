@@ -1,3 +1,4 @@
+import type { HostErrorRenderer } from './errors.ts';
 import type {
   GatewayServices,
   InboundHttpRequest,
@@ -7,23 +8,23 @@ import { compile, type CompiledPipeline, type Pipeline } from '@floway-dev/pipel
 
 export interface GatewayHttpRoute {
   readonly pipeline: Pipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => InboundHttpResponse;
+  readonly renderHostError: HostErrorRenderer;
 }
 
 export interface CompiledGatewayHttpRoute {
   readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => InboundHttpResponse;
+  readonly renderHostError: HostErrorRenderer;
 }
 
 export const defineHttpRoute = (
   pipeline: Pipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
-  panicResponse: (error: unknown) => InboundHttpResponse,
+  renderHostError: HostErrorRenderer,
 ): GatewayHttpRoute => ({
   pipeline,
-  panicResponse,
+  renderHostError,
 });
 
 export const compileHttpRoute = (route: GatewayHttpRoute): CompiledGatewayHttpRoute => ({
   entry: compile(route.pipeline),
-  panicResponse: route.panicResponse,
+  renderHostError: route.renderHostError,
 });

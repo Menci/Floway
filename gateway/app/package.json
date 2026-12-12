@@ -15,6 +15,7 @@
   "dependencies": {
     "@floway-dev/gateway-control-plane": "workspace:*",
     "@floway-dev/gateway-data-plane": "workspace:*",
+    "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/upstream-azure": "workspace:*",
     "@floway-dev/upstream-chatgpt": "workspace:*",
     "@floway-dev/upstream-claude-code": "workspace:*",
@@ -27,7 +28,6 @@
   "devDependencies": {
     "@floway-dev/gateway-catalog": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
-    "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/test-utils": "workspace:*",
     "@floway-dev/upstream": "workspace:*"

@@ -80,7 +80,7 @@ export default function DashboardSettings() {
 
   return (
     <section className="dashboard-page max-w-[960px]">
-      <PageHeader description={t('settings.account.description')} title={t('settings.account.title')} />
+      <PageHeader title={t('settings.account.title')} />
 
       <div className={SETTINGS_PAGE_CLASS}>
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.appearance')} /></div>

@@ -69,6 +69,7 @@ export const createUser = async (c: CtxWithJson<typeof createUserBody>) => {
     key: generateApiKeyToken(),
     serverSecret: generateServerSecret(),
     createdAt: new Date().toISOString(),
+    enabled: true,
     upstreamIds: null,
     randomizeUpstreams: false,
     deletedAt: null,

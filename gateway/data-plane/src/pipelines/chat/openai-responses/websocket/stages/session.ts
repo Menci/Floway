@@ -39,11 +39,12 @@ export const createOpenAIResponsesWebSocketSessionStage = (turnEntry: WebSocketT
       message: OpenAIResponsesWebSocketClientEvent,
     ): Promise<void> => {
       const eventId = typeof message.event_id === 'string' ? message.event_id : undefined;
-      if ((await ctx.scope.services.reauthenticate()) === null) {
-        emitWsError(ctx, 401, {
+      const authed = await ctx.scope.services.reauthenticate();
+      if (!authed.ok) {
+        emitWsError(ctx, authed.failure.status, {
           type: 'authentication_error',
-          code: 'invalid_api_key',
-          message: 'Invalid API key.',
+          code: authed.failure.reason,
+          message: authed.failure.message,
         }, eventId);
         return;
       }

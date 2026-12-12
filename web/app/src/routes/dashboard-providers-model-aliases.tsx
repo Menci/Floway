@@ -124,7 +124,6 @@ export default function DashboardProvidersModelAliases({ loaderData }: Route.Com
         refreshLabel={t('models.aliases.actions.refresh')}
         refreshing={refreshing}
       />}
-      description={t('models.aliases.description')}
       title={t('models.aliases.title')}
     />
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{t('models.aliases.errors.message', { message: error })}</OutcomeMessageBar>}

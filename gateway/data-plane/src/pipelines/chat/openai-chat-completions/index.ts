@@ -21,7 +21,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
-import { openaiPanicResponse } from '../../common/lib/openai-errors.ts';
+import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
@@ -78,5 +78,5 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
       }),
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );

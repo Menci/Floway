@@ -10,7 +10,7 @@ t('models.badges.aliasOfCount', { count: 2 });
 declare const dynamicKey: string;
 t(dynamicKey, { upstreamValue: true });
 
-declare const mixedInterpolationKey: 'ui.cancel' | 'apiKeys.configuration.usingKey';
+declare const mixedInterpolationKey: 'ui.cancel' | 'apiKeys.delete.message';
 t(mixedInterpolationKey, { name: 'key' });
 
 // @ts-expect-error -- A string without placeholders does not accept a values object.
@@ -34,11 +34,11 @@ t('ui.cancel' as 'ui.cancel' | 'ui.cacnel');
 // @ts-expect-error -- Values must satisfy every possible member of a union key.
 t(mixedInterpolationKey);
 
-void <Trans i18nKey="apiKeys.configuration.usingKey" values={{ name: 'key' }} />;
+void <Trans i18nKey="apiKeys.delete.message" values={{ name: 'key' }} />;
 void <Trans count={2} i18nKey="models.badges.aliasOfCount" />;
 
 // @ts-expect-error -- Trans uses the same string interpolation contract as t.
-void <Trans i18nKey="apiKeys.configuration.usingKey" values={{ name: 1 }} />;
+void <Trans i18nKey="apiKeys.delete.message" values={{ name: 1 }} />;
 // @ts-expect-error -- A plural Trans requires the count that selects its form.
 void <Trans i18nKey="models.badges.aliasOfCount" />;
 // @ts-expect-error -- Trans plural selection requires a numeric count.
