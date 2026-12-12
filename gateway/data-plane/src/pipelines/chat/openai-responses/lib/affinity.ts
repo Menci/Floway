@@ -21,8 +21,8 @@ import {
 } from '../../common/lib/affinity.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
+  createStream,
   ok,
-  transformStream,
   type Result,
   type StageScope,
   type Stream,
@@ -457,8 +457,9 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
   source: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
   options: AffinityEgressOptions,
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> =>
-  transformStream(scope, source, reader =>
+  createStream(scope, producer =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
+      const reader = producer.open(source);
       const { wrapItem, wrapResult } = createNaturalItemWrapper(options);
       const syntheticCarriers = new Map<string, Promise<string>>();
       let firstItem: { readonly outputIndex: number; readonly canCarry: boolean } | undefined;
@@ -652,7 +653,7 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
       } finally {
         reader.discard();
       }
-    })());
+    })(), { moveResources: [source] });
 
 export const applyOpenAIResponsesAffinityToCompaction = async (
   result: OpenAIResponsesCompactionResultEx,

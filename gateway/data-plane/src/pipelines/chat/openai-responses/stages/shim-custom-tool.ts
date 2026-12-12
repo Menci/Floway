@@ -3,10 +3,10 @@ import {
   rewriteCustomToolShimPayload,
 } from '../lib/custom-tool-shim.ts';
 import {
+  createStream,
   defineStep,
   ok,
   required,
-  transformStream,
   type Result,
 } from '@floway-dev/pipeline';
 import type {
@@ -57,8 +57,9 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
 
     const { head, body: stream } = res.response.value;
     const restoreEvent = createCustomToolStreamRestorer(rewritten.plan);
-    const wrappedStream = transformStream(scope, stream, reader =>
+    const wrappedStream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
+        const reader = producer.open(stream);
         try {
           for await (const item of reader) {
             if (!item.ok) {
@@ -72,7 +73,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
         } finally {
           reader.discard();
         }
-      })());
+      })(), { moveResources: [stream] });
 
     return {
       ...res,

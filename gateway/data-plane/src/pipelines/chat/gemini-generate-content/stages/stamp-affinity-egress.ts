@@ -6,11 +6,11 @@ import {
 } from '../../common/index.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
+  createStream,
   defineStep,
   ok,
   required,
   service,
-  transformStream,
   type Result,
   type StageScope,
   type Stream,
@@ -60,7 +60,8 @@ const wrapGeminiGenerateContentAffinityEgress = <S>(
   source: Stream<GeminiGenerateContentStreamEvent, OperationStreamError>,
   options: AffinityEgressOptions,
 ): Stream<GeminiGenerateContentStreamEvent, OperationStreamError> =>
-  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>> {
+  createStream(scope, producer => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>> {
+    const reader = producer.open(source);
     const anchoredCandidates = new Set<number>();
     const suppressedEvents = new WeakSet<GeminiGenerateContentResult>();
     let pending: GeminiGenerateContentResult | undefined;
@@ -135,7 +136,7 @@ const wrapGeminiGenerateContentAffinityEgress = <S>(
     } finally {
       reader.discard();
     }
-  })());
+  })(), { moveResources: [source] });
 
 const cloneGeminiGenerateContentEvent = (event: WireResult): GeminiGenerateContentResult => {
   const { candidates, ...rest } = event;

@@ -7,11 +7,11 @@ import {
 import { isEncryptedReasoningDetail } from '../lib/affinity.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
+  createStream,
   defineStep,
   ok,
   required,
   service,
-  transformStream,
   type Result,
   type StageScope,
   type Stream,
@@ -78,7 +78,8 @@ const wrapOpenAIChatCompletionsAffinityEgress = <S>(
   source: Stream<OpenAIChatCompletionsStreamEventEx, OperationStreamError>,
   options: AffinityEgressOptions,
 ): Stream<OpenAIChatCompletionsStreamEventEx, OperationStreamError> =>
-  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
+  createStream(scope, producer => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
+    const reader = producer.open(source);
     // One choice is one logical assistant element, so its carrier frame before
     // finish_reason (or native completion when finish_reason is absent) is both
     // the turn prefix and final opaque snapshot.
@@ -185,7 +186,7 @@ const wrapOpenAIChatCompletionsAffinityEgress = <S>(
     } finally {
       reader.discard();
     }
-  })());
+  })(), { moveResources: [source] });
 
 export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
   name: 'gateway:openai-chat-completions:stamp-affinity-egress',
