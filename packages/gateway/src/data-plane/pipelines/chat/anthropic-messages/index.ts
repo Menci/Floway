@@ -27,7 +27,6 @@ import {
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createSerializeStreamItemsStage,
@@ -44,7 +43,7 @@ export { anthropicMessagesCountTokensEntry } from './count-tokens/index.ts';
 export const anthropicMessagesEntry = {
   entry: compile(compose({
     name: 'gateway:anthropic-messages',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatStreamSpace, chatTranslationSpace],
+    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatTranslationSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
