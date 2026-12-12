@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { requireDashboardSession } from './guards';
 import { api, callApi } from '../api/client';
 import type { ApiKey } from '../api/types';
 import { reloadApiKeys, useApiKeysDataStore } from '../components/api-keys/data-store';
@@ -11,6 +12,11 @@ import { useOutcomeToasts } from '../components/ui/outcome-toast';
 import { Panel } from '../components/ui/panel';
 import { useCopyToClipboard } from '../components/ui/use-copy-to-clipboard';
 import { useTranslation } from '../i18n/translation';
+
+export async function clientLoader() {
+  requireDashboardSession();
+  return null;
+}
 
 export default function DashboardServicesApiKeys() {
   const { t } = useTranslation();

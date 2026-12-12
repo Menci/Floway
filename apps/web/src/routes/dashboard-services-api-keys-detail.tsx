@@ -2,6 +2,7 @@ import { useContext, useState } from 'react';
 import { Navigate } from 'react-router';
 
 import type { Route } from './+types/dashboard-services-api-keys-detail';
+import { requireDashboardSession } from './guards';
 import type { ApiKey } from '../api/types';
 import { useApiKeysDataStore } from '../components/api-keys/data-store';
 import { ApiKeyDetailPage } from '../components/api-keys/detail-page';
@@ -37,6 +38,11 @@ const buildDetailEntry = (paramKeyId: string | undefined, keys: ApiKey[] | null)
     initialKey: keys?.find(item => item.id === paramKeyId) ?? null,
   };
 };
+
+export async function clientLoader() {
+  requireDashboardSession();
+  return null;
+}
 
 export default function DashboardServicesApiKeysDetail({ params }: Route.ComponentProps) {
   const { t } = useTranslation();
