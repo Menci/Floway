@@ -8,6 +8,7 @@ import {
   panicHttpStatus,
   protocolError,
   renderedErrorText,
+  type EarlyStreamFailure,
   type GatewayServices,
   type InboundHttpResponse,
   type RenderedHttpError,
@@ -142,7 +143,7 @@ export const encodeAnthropicSseFailure = (
   return sseFrame(JSON.stringify(event), 'error');
 };
 
-export const formatAnthropicEarlyError = (
+const formatAnthropicEarlyError = (
   response: RenderedHttpError,
   dump: GatewayServices['dump'],
 ): readonly SseWritableFrame[] => {
@@ -161,3 +162,11 @@ export const formatAnthropicEarlyError = (
   dump?.frame(eventFrame(event));
   return [sseFrame(JSON.stringify(event), 'error')];
 };
+
+export const formatAnthropicEarlyFailure = (
+  failure: EarlyStreamFailure,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] =>
+  failure.kind === 'panic'
+    ? [encodeAnthropicSseFailure(failure.error, dump)]
+    : formatAnthropicEarlyError(failure.response, dump);

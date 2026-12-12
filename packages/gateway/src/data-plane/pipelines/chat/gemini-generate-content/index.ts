@@ -4,8 +4,7 @@ import {
   unwrapGeminiGenerateContentAffinity,
 } from './lib/affinity.ts';
 import {
-  encodeGeminiSseFailure,
-  formatGeminiEarlyError,
+  formatGeminiEarlyFailure,
   GEMINI_SSE_KEEP_ALIVE_FRAME,
   geminiGenerateContentMissingModelError,
   geminiGenerateContentPanicResponse,
@@ -53,13 +52,9 @@ const geminiGenerateContentGeneratePipeline = compose({
   response: INBOUND_HTTP_RESPONSE,
   stages: [
     parseGeminiGenerateContentHttpStage,
-    createEarlyStreamHttpStage({
-      name: 'gateway:gemini-generate-content:early-stream',
-      protocol: 'geminiGenerateContent',
+    createEarlyStreamHttpStage('geminiGenerateContent', {
       keepAliveFrame: () => GEMINI_SSE_KEEP_ALIVE_FRAME,
-      formatErrorFrames: formatGeminiEarlyError,
-      onPanic: (panic, producer) => [encodeGeminiSseFailure(panic, producer.services.dump)],
-      panicLogMessage: 'Mid-stream panic while encoding Gemini GenerateContent SSE response',
+      onNonStreamError: formatGeminiEarlyFailure,
     }),
     encodeGeminiGenerateContentHttpStage,
     createResolveCandidatesStage({

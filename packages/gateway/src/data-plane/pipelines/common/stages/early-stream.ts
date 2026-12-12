@@ -1,6 +1,9 @@
 import type { RenderedHttpError } from '../lib/errors.ts';
 import { inboundHttpResponseValue, sseResponseHeaders } from '../lib/http-response.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../lib/keepalive.ts';
+import {
+  COMMENT_KEEP_ALIVE,
+  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+} from '../lib/keepalive.ts';
 import type {
   GatewayServices,
   InboundHttpResponse,
@@ -24,13 +27,26 @@ import {
   type SseWritableFrame,
   type StreamingHttpProtocol,
 } from '@floway-dev/protocols/common';
-import type { AbortedFailure } from '@floway-dev/upstream';
+import { PROTOCOL_OPS, type AbortedFailure } from '@floway-dev/upstream';
 
 // Grace period before committing an early HTTP 200 SSE response. Fast local
 // validation failures and fast upstream responses (including 4xx/5xx with
 // headers like Retry-After) settle inside this window and preserve verbatim
 // HTTP status and headers; only slow upstream TTFB crosses into early SSE.
 export const EARLY_STREAM_GRACE_PERIOD_MS = 5_000;
+
+export type EarlyStreamFailure =
+  | { readonly kind: 'response'; readonly response: RenderedHttpError }
+  | { readonly kind: 'panic'; readonly error: unknown };
+
+export interface EarlyStreamStageOptions {
+  readonly onNonStreamError: (
+    failure: EarlyStreamFailure,
+    dump: GatewayServices['dump'],
+  ) => readonly SseWritableFrame[];
+  readonly keepAliveFrame?: (producer: StageScope<GatewayServices>) => SseWritableFrame;
+  readonly sseHeaders?: () => HttpHeaders;
+}
 
 type SettledCallOutcome<T> =
   | { readonly ok: true; readonly value: T }
@@ -68,23 +84,7 @@ const abortedResult = (signal: AbortSignal): Result<SseWritableFrame, AbortedFai
     ? { kind: 'aborted' }
     : { kind: 'aborted', reason: signal.reason });
 
-export interface EarlyStreamStageOptions<ConsumeStream extends boolean = false> {
-  readonly name: string;
-  readonly protocol: StreamingHttpProtocol;
-  readonly consumeStream?: ConsumeStream;
-  readonly sseHeaders?: () => HttpHeaders;
-  readonly keepAliveFrame: (producer: StageScope<GatewayServices>) => SseWritableFrame;
-  readonly formatErrorFrames: (
-    response: RenderedHttpError,
-    dump: GatewayServices['dump'],
-  ) => readonly SseWritableFrame[];
-  readonly onPanic: (
-    panic: unknown,
-    producer: StageScope<GatewayServices>,
-  ) => readonly SseWritableFrame[];
-  readonly panicLogMessage: string;
-}
-
+const defaultKeepAliveFrame = (): SseWritableFrame => COMMENT_KEEP_ALIVE;
 const defaultSseHeaders = (): HttpHeaders => sseResponseHeaders({ headers: [] });
 
 // Sits between `parse-http` and `encode-http` on streaming HTTP entries so
@@ -92,15 +92,14 @@ const defaultSseHeaders = (): HttpHeaders => sseResponseHeaders({ headers: [] })
 // grace period, downstream `inbound.http.response` values and panics pass
 // through verbatim; past it, this stage commits HTTP 200 SSE immediately,
 // adopts the pending `encode-http` call via `createStream({ moveCalls })`,
-// forwards `body.stream` when downstream succeeds with SSE, and translates
-// late buffered errors or panics into protocol-native SSE error frames.
-export const createEarlyStreamHttpStage = <const ConsumeStream extends boolean = false>(
-  options: EarlyStreamStageOptions<ConsumeStream>,
+// forwards `body.stream` when downstream succeeds with SSE, and delegates
+// late non-stream responses or panics to `onNonStreamError`.
+export const createEarlyStreamHttpStage = (
+  protocol: StreamingHttpProtocol,
+  options: EarlyStreamStageOptions,
 ) => {
+  const resolveKeepAliveFrame = options.keepAliveFrame ?? defaultKeepAliveFrame;
   const buildSseHeaders = options.sseHeaders ?? defaultSseHeaders;
-  const consumes = (options.consumeStream === true
-    ? ['stream']
-    : []) as unknown as (ConsumeStream extends true ? readonly ['stream'] : readonly []);
 
   const finishExecute = async <TRes extends InboundHttpResponse>(
     call: Promise<TRes>,
@@ -131,7 +130,7 @@ export const createEarlyStreamHttpStage = <const ConsumeStream extends boolean =
       producer =>
         (async function* (): AsyncGenerator<Result<SseWritableFrame, AbortedFailure>> {
           const signal = producer.signal;
-          const keepAliveFrame = options.keepAliveFrame(producer);
+          const keepAliveFrame = resolveKeepAliveFrame(producer);
           let innerReader: StreamReader<SseWritableFrame, AbortedFailure> | null = null;
           let innerReachedNativeDone = false;
 
@@ -168,9 +167,12 @@ export const createEarlyStreamHttpStage = <const ConsumeStream extends boolean =
                 yield abortedResult(signal);
                 return;
               }
-              producer.log.error(options.panicLogMessage, outcome.error);
+              producer.log.error('Early streaming response panic', outcome.error);
               producer.services.dump?.failed(outcome.error);
-              for (const frame of options.onPanic(outcome.error, producer)) {
+              for (const frame of options.onNonStreamError(
+                { kind: 'panic', error: outcome.error },
+                producer.services.dump,
+              )) {
                 yield ok(frame);
               }
               return;
@@ -185,8 +187,8 @@ export const createEarlyStreamHttpStage = <const ConsumeStream extends boolean =
                 yield abortedResult(signal);
                 return;
               }
-              for (const frame of options.formatErrorFrames(
-                { head: res.head, body: res.body },
+              for (const frame of options.onNonStreamError(
+                { kind: 'response', response: { head: res.head, body: res.body } },
                 producer.services.dump,
               )) {
                 yield ok(frame);
@@ -223,11 +225,10 @@ export const createEarlyStreamHttpStage = <const ConsumeStream extends boolean =
   };
 
   return defineStep({
-    name: options.name,
+    name: `gateway:${PROTOCOL_OPS[protocol].slug}:early-stream`,
     services: service<GatewayServices>(),
     request: {
       needs: { stream: required<boolean>() },
-      consumes,
     },
     response: {
       needs: {
@@ -241,19 +242,13 @@ export const createEarlyStreamHttpStage = <const ConsumeStream extends boolean =
     shortCircuit: {
       'inbound.http.response': required<InboundHttpResponseValue>(),
     },
-    // Synchronous trampoline drops `req` and `nextReq` from the stack before
-    // any await so multi-MB request payloads stay eligible for GC during slow
-    // upstream TTFB and streaming.
+    // Synchronous trampoline drops `req` from the stack before any await so
+    // multi-MB request payloads stay eligible for GC during slow upstream
+    // TTFB and streaming.
     execute: (req, scope) => {
       const wantsStream = req.stream;
-      const nextReq = options.consumeStream === true
-        ? (() => {
-            const { stream: _stream, ...rest } = req as Record<string, unknown>;
-            return rest;
-          })()
-        : req;
-      const call = scope.next(nextReq as Parameters<typeof scope.next>[0]);
-      if (!wantsStream || !isEarlyStreamResponseEnabled(scope.services.auth.clientSettings, options.protocol)) {
+      const call = scope.next(req);
+      if (!wantsStream || !isEarlyStreamResponseEnabled(scope.services.auth.clientSettings, protocol)) {
         return call;
       }
       return finishExecute(call, scope);

@@ -14,7 +14,6 @@ import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts'
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { openaiChatCompletionsTarget } from './target.ts';
 import {
-  COMMENT_KEEP_ALIVE,
   createEarlyStreamHttpStage,
   createResolveCandidatesStage,
   gatewaySpace,
@@ -23,8 +22,7 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
-  encodeOpenAISseFailure,
-  formatOpenAIJsonDataEarlyError,
+  formatOpenAIEarlyFailure,
   openaiPanicResponse,
 } from '../../common/lib/openai-errors.ts';
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
@@ -56,13 +54,8 @@ export const openaiChatCompletionsEntry = {
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIChatCompletionsHttpStage,
-      createEarlyStreamHttpStage({
-        name: 'gateway:openai-chat-completions:early-stream',
-        protocol: 'openaiChatCompletions',
-        keepAliveFrame: () => COMMENT_KEEP_ALIVE,
-        formatErrorFrames: formatOpenAIJsonDataEarlyError,
-        onPanic: (panic, producer) => [encodeOpenAISseFailure(panic, producer.services.dump)],
-        panicLogMessage: 'Mid-stream panic while encoding OpenAI Chat Completions SSE response',
+      createEarlyStreamHttpStage('openaiChatCompletions', {
+        onNonStreamError: formatOpenAIEarlyFailure,
       }),
       encodeOpenAIChatCompletionsHttpStage,
       createResolveCandidatesStage({

@@ -19,11 +19,13 @@ import {
   defineStep,
   err,
   isStream,
+  optional,
   required,
   service,
   type Err,
   type HttpHeaders,
   type Ok,
+  type OptionalSlot,
   type PickTypedSpec,
   type RequiredSlot,
   type Result,
@@ -259,6 +261,10 @@ type StreamOrScalarOp = {
         : Op;
 }[ProtocolOp];
 
+interface StreamOrScalarBaseNeeds {
+  readonly stream: OptionalSlot<boolean>;
+}
+
 export const createEncodeStreamOrScalarHttpStage = <
   Op extends StreamOrScalarOp,
   const ExtraNeeds extends TypedKeySpec = Record<never, never>,
@@ -280,26 +286,35 @@ export const createEncodeStreamOrScalarHttpStage = <
       producer: StageScope<GatewayServices>,
     ) => SseStreamHandlers<ProtocolStreamEvent<Op>>;
   } & HttpErrorRenderer<ProtocolOperationError<Op>>,
-) =>
-  defineEncodeHttpStage<ProtocolOperationResult<Op>, ExtraNeeds, ExtraConsumes>({
+) => {
+  const extraConsumes = options.consumes ?? [];
+  const needs = {
+    stream: optional<boolean>(),
+    ...options.needs,
+  } as StreamOrScalarBaseNeeds & ExtraNeeds;
+  const consumes = ['stream', ...extraConsumes] as readonly ['stream', ...ExtraConsumes];
+
+  return defineEncodeHttpStage<ProtocolOperationResult<Op>, StreamOrScalarBaseNeeds & ExtraNeeds, readonly ['stream', ...ExtraConsumes]>({
     name: options.name,
-    ...(options.needs !== undefined ? { needs: options.needs } : {}),
-    ...(options.consumes !== undefined ? { consumes: options.consumes } : {}),
+    needs,
+    consumes,
     renderError: resolveErrorRenderer(options),
-    encodeOk: ({ head, body }, extraInput, scope) => {
+    encodeOk: ({ head, body }, request, scope) => {
       if (!isStream(body)) {
         return encodeScalarHttpResponse(head, options.encodeScalar(body as ProtocolScalarResponse<Op>, head));
       }
+      const { stream: _stream, ...extraInput } = request as Record<string, unknown>;
       return encodeSseHttpResponse(
         scope,
         head,
         body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>,
-        producer => options.createSseHandlers(extraInput, producer),
+        producer => options.createSseHandlers(extraInput as PickTypedSpec<ExtraNeeds>, producer),
         options.sseHeaders,
         options.sseStatus,
       );
     },
   });
+};
 
 type DualModeStreamOp = {
   [K in ProtocolOp]: ProtocolResponse<K> extends Stream<any, OperationStreamError> ? K : never;

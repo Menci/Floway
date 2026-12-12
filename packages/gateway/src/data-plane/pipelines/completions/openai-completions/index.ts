@@ -2,7 +2,6 @@ import { openaiCompletionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAICompletionsHttpStage } from './stages/encode-http.ts';
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import {
-  COMMENT_KEEP_ALIVE,
   createDispatchUpstreamStage,
   createEarlyStreamHttpStage,
   createRecordMeteringStage,
@@ -13,8 +12,7 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
-  encodeOpenAISseFailure,
-  formatOpenAIJsonDataEarlyError,
+  formatOpenAIEarlyFailure,
   localApiError,
   openaiPanicResponse,
   openaiUnsupportedUpstreamError,
@@ -76,14 +74,8 @@ export const openaiCompletionsEntry = {
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAICompletionsHttpStage,
-      createEarlyStreamHttpStage({
-        name: 'gateway:openai-completions:early-stream',
-        protocol: 'openaiCompletions',
-        consumeStream: true,
-        keepAliveFrame: () => COMMENT_KEEP_ALIVE,
-        formatErrorFrames: formatOpenAIJsonDataEarlyError,
-        onPanic: (panic, producer) => [encodeOpenAISseFailure(panic, producer.services.dump)],
-        panicLogMessage: 'Mid-stream panic while encoding OpenAI Completions SSE response',
+      createEarlyStreamHttpStage('openaiCompletions', {
+        onNonStreamError: formatOpenAIEarlyFailure,
       }),
       encodeOpenAICompletionsHttpStage,
       createResolveCandidatesStage({

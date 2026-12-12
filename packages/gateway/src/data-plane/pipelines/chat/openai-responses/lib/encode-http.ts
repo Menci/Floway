@@ -11,6 +11,7 @@ import {
   protocolError,
   renderedErrorText,
   sseResponseHeaders,
+  type EarlyStreamFailure,
   type GatewayServices,
   type RenderedHttpError,
 } from '../../../common/index.ts';
@@ -189,7 +190,7 @@ export const encodeOpenAIResponsesErrorEvent = (
   return openaiResponsesProtocolFrameToSSEFrame(frame);
 };
 
-export const encodeOpenAIResponsesInitialSseFailure = (
+const encodeOpenAIResponsesInitialSseFailure = (
   error: unknown,
   dump: GatewayServices['dump'],
 ): readonly SseWritableFrame[] => [
@@ -197,7 +198,7 @@ export const encodeOpenAIResponsesInitialSseFailure = (
   OPENAI_RESPONSES_DONE_FRAME,
 ];
 
-export const formatOpenAIResponsesEarlyError = (
+const formatOpenAIResponsesEarlyError = (
   response: RenderedHttpError,
   dump: GatewayServices['dump'],
 ): readonly SseWritableFrame[] => {
@@ -237,3 +238,11 @@ export const formatOpenAIResponsesEarlyError = (
   dump?.frame(eventFrame(event));
   return [sseFrame(JSON.stringify(event), 'error'), OPENAI_RESPONSES_DONE_FRAME];
 };
+
+export const formatOpenAIResponsesEarlyFailure = (
+  failure: EarlyStreamFailure,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] =>
+  failure.kind === 'panic'
+    ? encodeOpenAIResponsesInitialSseFailure(failure.error, dump)
+    : formatOpenAIResponsesEarlyError(failure.response, dump);

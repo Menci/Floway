@@ -8,6 +8,7 @@ import {
   jsonErrorHttpResponse,
   protocolError,
   renderedErrorText,
+  type EarlyStreamFailure,
   type GatewayServices,
   type InboundHttpResponse,
   type RenderedHttpError,
@@ -211,7 +212,7 @@ export const encodeGeminiSseFailure = (
   return geminiGenerateContentProtocolFrameToSSEFrame(frame)!;
 };
 
-export const formatGeminiEarlyError = (
+const formatGeminiEarlyError = (
   response: RenderedHttpError,
   dump: GatewayServices['dump'],
 ): readonly SseWritableFrame[] => {
@@ -228,3 +229,11 @@ export const formatGeminiEarlyError = (
   dump?.frame(eventFrame(payload));
   return [sseFrame(JSON.stringify(payload))];
 };
+
+export const formatGeminiEarlyFailure = (
+  failure: EarlyStreamFailure,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] =>
+  failure.kind === 'panic'
+    ? [encodeGeminiSseFailure(failure.error, dump)]
+    : formatGeminiEarlyError(failure.response, dump);

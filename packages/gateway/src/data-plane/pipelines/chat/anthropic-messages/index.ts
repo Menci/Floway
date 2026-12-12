@@ -8,8 +8,7 @@ import {
   anthropicMessagesPanicResponse,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
-  encodeAnthropicSseFailure,
-  formatAnthropicEarlyError,
+  formatAnthropicEarlyFailure,
 } from './lib/encode-http.ts';
 import { anthropicMessagesGenerateTargetPicker } from './lib/shape.ts';
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
@@ -52,13 +51,9 @@ export const anthropicMessagesEntry = {
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseAnthropicMessagesHttpStage,
-      createEarlyStreamHttpStage({
-        name: 'gateway:anthropic-messages:early-stream',
-        protocol: 'anthropicMessages',
+      createEarlyStreamHttpStage('anthropicMessages', {
         keepAliveFrame: () => ANTHROPIC_SSE_KEEP_ALIVE_FRAME,
-        formatErrorFrames: formatAnthropicEarlyError,
-        onPanic: (panic, producer) => [encodeAnthropicSseFailure(panic, producer.services.dump)],
-        panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
+        onNonStreamError: formatAnthropicEarlyFailure,
       }),
       encodeAnthropicMessagesHttpStage,
       createResolveCandidatesStage({

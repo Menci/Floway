@@ -5,6 +5,7 @@ import type {
   GatewayServices,
   InboundHttpResponse,
 } from '../space.ts';
+import type { EarlyStreamFailure } from '../stages/early-stream.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
   eventFrame,
@@ -71,7 +72,7 @@ export const encodeOpenAISseFailure = (
   return sseFrame(JSON.stringify(payload));
 };
 
-export const formatOpenAIJsonDataEarlyError = (
+const formatOpenAIJsonDataEarlyError = (
   response: RenderedHttpError,
   dump: GatewayServices['dump'],
 ): readonly SseWritableFrame[] => {
@@ -82,3 +83,11 @@ export const formatOpenAIJsonDataEarlyError = (
   dump?.frame(eventFrame(payload));
   return [sseFrame(JSON.stringify(payload))];
 };
+
+export const formatOpenAIEarlyFailure = (
+  failure: EarlyStreamFailure,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] =>
+  failure.kind === 'panic'
+    ? [encodeOpenAISseFailure(failure.error, dump)]
+    : formatOpenAIJsonDataEarlyError(failure.response, dump);

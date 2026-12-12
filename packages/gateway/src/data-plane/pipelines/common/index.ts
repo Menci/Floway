@@ -70,6 +70,7 @@ export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export {
   createEarlyStreamHttpStage,
   EARLY_STREAM_GRACE_PERIOD_MS,
+  type EarlyStreamFailure,
   type EarlyStreamStageOptions,
 } from './stages/early-stream.ts';
 export {
