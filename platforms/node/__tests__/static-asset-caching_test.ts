@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { STATIC_ASSET_CACHE_CONTROL } from '../../../platforms/node/src/static-web.ts';
+import { STATIC_ASSET_CACHE_CONTROL } from '../src/static-web.ts';
 
 // Two hosting topologies serve the client build's hashed assets themselves --
 // Workers Static Assets on Cloudflare and the Node static handler in the

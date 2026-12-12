@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { describe, expect, it } from 'vitest';
 
-import { isGatewayPath as nodeIsGatewayPath } from '../../../platforms/node/src/static-web.ts';
+import { isGatewayPath as nodeIsGatewayPath } from '../src/static-web.ts';
 import { isGatewayPath, VITE_PROXIED_GATEWAY_PATHS } from '@floway-dev/gateway-contracts';
 import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/protocols/common';
 

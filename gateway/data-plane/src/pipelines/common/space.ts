@@ -1,7 +1,6 @@
 import type { GatewayAuth, GatewayServices, GatewayWebSocketServices } from './services.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
-import type { TelemetryModelIdentity } from '@floway-dev/gateway-contracts';
-import type { UsageQuantities } from '@floway-dev/gateway-contracts';
+import type { TelemetryModelIdentity, UsageQuantities } from '@floway-dev/gateway-contracts';
 import {
   defineSpace,
   required,
