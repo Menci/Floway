@@ -10,6 +10,10 @@ import type { UpstreamChatModelConfig } from '@floway-dev/upstream';
 // enforces a per-model gate ("Audio input is not supported by this model.").
 // Hardcode Responses models known to accept audio input by post-merge public id
 // so internal metadata and Codex catalogs advertise audio accurately.
+//
+// Before adding another model here, inspect Copilot's live `/models` payload:
+// once `/models` exposes how to detect audio input support, remove this set
+// instead of extending it and derive audio input solely from `/models`.
 // https://developers.openai.com/api/docs/models/gpt-6.3-astra
 // https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/models-manager/models.json
 const COPILOT_AUDIO_INPUT_MODELS: ReadonlySet<string> = new Set([
