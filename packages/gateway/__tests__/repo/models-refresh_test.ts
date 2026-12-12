@@ -21,7 +21,7 @@ const record: UpstreamRecord = {
   updatedAt: '2026-08-01T00:00:00.000Z',
   config: { tenant: 'current' },
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,

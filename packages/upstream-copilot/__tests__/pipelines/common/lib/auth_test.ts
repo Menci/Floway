@@ -47,7 +47,7 @@ const createRepoAndClearCache = (initialState: unknown = null): {
     createdAt: '2026-03-15T00:00:00.000Z',
     updatedAt: '2026-03-15T00:00:00.000Z',
     state: null,
-    flagOverrides: {},
+    optionOverrides: {},
     disabledPublicModelIds: [],
     proxyFallbackList: [],
     modelPrefix: null,

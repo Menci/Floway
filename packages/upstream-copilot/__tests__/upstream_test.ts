@@ -16,11 +16,11 @@ import {
   jsonResponse,
   runPipeline,
   sseResponse,
+  STUB_UPSTREAM_OPTIONS,
   stubUpstreamRuntimeRepo,
   withMockedFetch,
 } from '@floway-dev/test-utils';
 import {
-  hasFlag,
   toUpstreamSnapshot,
   type HttpCaptureRequest,
   type UpstreamModel,
@@ -46,7 +46,7 @@ const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): Upstream
     createdAt: '2026-03-15T00:00:00.000Z',
     updatedAt: '2026-03-15T00:00:00.000Z',
     state: null,
-    flagOverrides: {},
+    optionOverrides: {},
     disabledPublicModelIds: [],
     proxyFallbackList: [],
     modelPrefix: null,
@@ -405,7 +405,7 @@ test('Copilot plugin runs OpenAI Responses prep on compact and sends x-initiator
 
 test('per-model provider default beats operator upstream override — Claude < 4.8 keeps the system rewrite', async () => {
   const { copilotUpstream, repo } = await setupCopilotTest({
-    flagOverrides: { 'rewrite-mid-conv-system-to-user': false },
+    optionOverrides: { inlineSystem: 'keep' },
   });
 
   await withMockedFetch(
@@ -428,9 +428,9 @@ test('per-model provider default beats operator upstream override — Claude < 4
       const claude48 = models.find(m => m.id === 'claude-opus-4-8');
       const gpt = models.find(m => m.id === 'gpt-test');
       if (!claude46 || !claude48 || !gpt) throw new Error('expected all three models');
-      assertEquals(hasFlag(claude46, 'rewrite-mid-conv-system-to-user'), true);
-      assertEquals(hasFlag(claude48, 'rewrite-mid-conv-system-to-user'), false);
-      assertEquals(hasFlag(gpt, 'rewrite-mid-conv-system-to-user'), false);
+      assertEquals(claude46.options.inlineSystem, 'rewrite-all');
+      assertEquals(claude48.options.inlineSystem, 'rewrite-disallowed');
+      assertEquals(gpt.options.inlineSystem, 'keep');
     },
   );
 });
@@ -1055,7 +1055,7 @@ test('Copilot token endpoint 429 + Retry-After surfaces as raw OperationError wi
     kind: 'chat',
     endpoints: { openaiChatCompletions: {} },
     opaqueBlobCompatibilityScope: { bindToUpstream: true },
-    enabledFlags: [],
+    options: STUB_UPSTREAM_OPTIONS,
     upstreamData: { rawModels: [{ id: 'gpt-chat', supported_endpoints: ['/chat/completions'] }] },
   };
   const capturedRequests: HttpCaptureRequest[] = [];

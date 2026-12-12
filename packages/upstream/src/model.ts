@@ -1,5 +1,5 @@
-import type { FlagId, FlagOverrides } from './flags.ts';
 import type { UpstreamChatModelConfig } from './model-config.ts';
+import type { UpstreamOptionOverrides, UpstreamOptionValues } from './options.ts';
 import type {
   DecisionTarget,
   ModelEndpoints,
@@ -38,10 +38,10 @@ export interface ModelMetadata {
 // Per-upstream projection returned by every upstream's `getModels` and carried
 // in the `model` request field at dispatch time. Carries model metadata plus
 // `upstreamData` (opaque upstream-private invocation data whose shape is owned
-// by the emitting upstream), `enabledFlags` (the effective flag list for the
+// by the emitting upstream), `options` (the effective behavior options for the
 // model on the emitting upstream, already resolved through every layer), and
-// `flagOverrides` (optional dashboard-only view of the per-model layer that
-// fed into `enabledFlags`).
+// `optionOverrides` (optional dashboard-only view of the per-model layer that
+// fed into `options`).
 export interface UpstreamModel extends ModelMetadata {
   // The upstream-neutral catalog id shown on auto rows and used when an
   // opaque-blob scope omits its key. An upstream that selects a request-time
@@ -51,18 +51,17 @@ export interface UpstreamModel extends ModelMetadata {
   upstreamData?: unknown;
   rerankTarget?: RerankTarget;
   decisionTarget?: DecisionTarget;
-  enabledFlags: readonly FlagId[];
-  // Upstream's per-model flag call as a sparse override — each entry states
-  // the upstream's opinion for that flag on this specific model. Absent when
+  options: UpstreamOptionValues;
+  // Upstream's per-model option call as a sparse override — each entry states
+  // the upstream's opinion for that option on this specific model. Absent when
   // the upstream has no per-model call on this model; when present, the map is
   // non-empty (producers elide empty overlays before emission). Populated only
   // for upstreams with a per-model rule; other upstreams leave it undefined.
   //
-  // The data plane consumes the already-resolved `enabledFlags` and never
-  // re-layers this. The field exists so the dashboard's auto-row flag view can
-  // render a per-flag pill showing which flags the upstream itself calls on
-  // this specific model.
-  flagOverrides?: FlagOverrides;
+  // The data plane consumes the already-resolved `options` and never
+  // re-layers this. The field exists so the dashboard's auto-row options view
+  // can display which options the upstream itself pins on this specific model.
+  optionOverrides?: UpstreamOptionOverrides;
 }
 
 export const requireDecisionTarget = (model: UpstreamModel): DecisionTarget => {

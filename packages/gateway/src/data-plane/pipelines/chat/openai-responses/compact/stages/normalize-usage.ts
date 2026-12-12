@@ -1,7 +1,6 @@
 import { rewriteOpenAIResponsesCompactionUsage } from '../../lib/usage.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import {
-  hasFlag,
   operationOk,
   type ProtocolOperationResult,
   type UpstreamModel,
@@ -24,7 +23,7 @@ export const normalizeOpenAIResponsesCompactUsageStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const declaredExclusive = hasFlag(req.model, 'usage-exclusive-cached-tokens');
+    const declaredExclusive = req.model.options.usageCachedTokensAccounting === 'exclusive';
     const identity = `${req.upstream.id}/${req.model.id}`;
     const { head, body } = res.response.value;
     const normalized = rewriteOpenAIResponsesCompactionUsage(

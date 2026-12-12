@@ -23,10 +23,10 @@ const lease = (expiresAt = Date.now() + 120_000) => ({
 
 describe('Agent Setup lease lifecycle', () => {
   const storage = stubLocalStorage();
-  let view: RenderHookResult<SetupState, { apiKeyId: string | null }>;
+  let view: RenderHookResult<SetupState, { apiKeyId: string }>;
 
-  const mount = (apiKeyId: string | null) => {
-    view = renderHook(({ apiKeyId: key }: { apiKeyId: string | null }) => useAgentSetup(key), {
+  const mount = (apiKeyId: string) => {
+    view = renderHook(({ apiKeyId: key }: { apiKeyId: string }) => useAgentSetup(key), {
       initialProps: { apiKeyId },
     });
   };
@@ -92,19 +92,22 @@ describe('Agent Setup lease lifecycle', () => {
     expect(current().error).toBe('save rejected');
   });
 
-  it('carries an edit made before a key was selected into the configuration it saves', async () => {
+  it('carries an edit made before the lease answers into the configuration it saves', async () => {
     const saves: { configuration: { codex: { model: string | null } } }[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'PUT') saves.push(JSON.parse(String(init.body)) as (typeof saves)[number]);
-      return Response.json(lease());
+    let resolveLease!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        saves.push(JSON.parse(String(init.body)) as (typeof saves)[number]);
+        return Promise.resolve(Response.json(lease()));
+      }
+      return new Promise<Response>(done => { resolveLease = done; });
     }));
-    mount(null);
-    await settle();
+    mount('key-1');
     await act(async () => current().updateDraft(configuration => ({
       ...configuration,
       codex: { ...configuration.codex, model: 'gpt-early' },
     })));
-    view.rerender({ apiKeyId: 'key-1' });
+    resolveLease(Response.json(lease()));
     await settle();
     expect(current().draft.codex.model).toBe('gpt-early');
     await advance(400);

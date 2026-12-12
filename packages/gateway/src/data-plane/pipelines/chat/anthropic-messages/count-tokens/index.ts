@@ -24,8 +24,8 @@ import {
   unwrapAnthropicMessagesAffinity,
 } from '../lib/affinity.ts';
 import {
+  renderAnthropicMessagesHostError,
   anthropicMessagesMissingModelError,
-  anthropicMessagesPanicResponse,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
   wrapNonJsonAnthropicMessagesError,
@@ -66,7 +66,7 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
   },
   execute: async (req, scope) => {
     const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.model.endpoints);
-    if (!shouldRunWebSearchShim(targetApi, req.model.enabledFlags)) {
+    if (!shouldRunWebSearchShim(targetApi, req.model.options)) {
       return await scope.next(req);
     }
     const prepared = prepareAnthropicMessagesWebSearchShimRequest(req.payload);
@@ -113,5 +113,5 @@ export const anthropicMessagesCountTokensEntry = {
       }),
     ],
   })),
-  panicResponse: anthropicMessagesPanicResponse,
+  renderHostError: renderAnthropicMessagesHostError,
 };

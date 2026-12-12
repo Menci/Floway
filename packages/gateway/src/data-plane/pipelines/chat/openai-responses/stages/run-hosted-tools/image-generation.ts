@@ -58,10 +58,9 @@ import {
   type OpenAIResponsesOutputImageGenerationCall,
   type OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  hasFlag,
-  type OperationError,
-  type OperationStreamError,
+import type {
+  OperationError,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 const SHIM_TOOL_NAME = 'image_generation';
@@ -1239,7 +1238,7 @@ const expandImageGenerationCall = (
 
 export const imageGenerationHostedTool: HostedToolRegistration = async ({ payload, model, scope }) => {
   const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
-  if (targetApi === 'openaiResponses' && !hasFlag(model, 'openai-responses-image-generation-shim')) {
+  if (targetApi === 'openaiResponses' && model.options.openaiResponsesImageGeneration !== 'shim') {
     return { type: 'inactive' };
   }
 

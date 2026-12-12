@@ -8,7 +8,9 @@ export type OpenAIResponsesConversationTurn = {
 export const partitionOpenAIResponsesTurns = (input: readonly CanonicalOpenAIResponsesInputItem[]): OpenAIResponsesConversationTurn[] => {
   const turns: { role: 'assistant' | 'client'; items: CanonicalOpenAIResponsesInputItem[] }[] = [];
   for (const item of input) {
-    const role = isOpenAIResponsesAssistantInputItem(item) ? 'assistant' : 'client';
+    // `agent_message` can appear as model output in Responses, while in input
+    // cross-protocol translation lowers it into a framed user-role slot.
+    const role = item.type !== 'agent_message' && isOpenAIResponsesAssistantInputItem(item) ? 'assistant' : 'client';
     const previous = turns.at(-1);
     if (previous?.role === role) previous.items.push(item);
     else turns.push({ role, items: [item] });

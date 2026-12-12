@@ -52,14 +52,6 @@ test('a new tool closes the preceding function and later updates warn without re
   } finally { warning.mockRestore(); }
 });
 
-test('a wrapped custom input is published when its native function boundary closes', async () => {
-  const frames = await gated([tool(0, '{"input":"text"}', 'call0', 'script'), tool(1, '{}', 'call1', 'lookup')], [chat({}, 'tool_calls'), doneFrame()], source => readOpenAIChatCompletionsEvents(source, { customToolNames: new Set(['script']) }), output => {
-    expect(output).toContainEqual({ type: 'write', kind: 'append', path: ['choices', 0, 'items', 0, 'input'], value: 'text' });
-    expect(output).toContainEqual({ type: 'item_end', choice: 0, item: 0, status: 'completed' });
-  });
-  expect((await collectIR(iterate(frames))).choices[0].items[0]).toMatchObject({ type: 'custom_tool_call', input: 'text' });
-});
-
 const irPrefix = (callId?: string | typeof IRAbsent): IRRecord[] => [
   { type: 'write', kind: 'initialize', path: ['choices', 0], value: { items: [] } },
   { type: 'write', kind: 'assign', path: ['model'], value: 'served' },

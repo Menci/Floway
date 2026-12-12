@@ -1,10 +1,26 @@
 export {
-  hasFlag,
-  OPTIONAL_FLAG_IDS,
-  parseFlagOverridesWire,
-  resolveEffectiveFlags,
-} from './flags.ts';
-export type { FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
+  describeOptionValueError,
+  isKnownUpstreamOptionId,
+  normalizeOptionOverrides,
+  parseOptionOverridesWire,
+  resolveEffectiveOptions,
+  resolveUpstreamOptionsWithSource,
+  UPSTREAM_OPTION_GROUPS,
+  UPSTREAM_OPTION_IDS,
+  UPSTREAM_OPTION_SPECS,
+  validateOptionOverridesRecord,
+} from './options.ts';
+export type {
+  ResolvedUpstreamOptions,
+  ResolvedUpstreamOptionValue,
+  UpstreamOptionDefaults,
+  UpstreamOptionGroupId,
+  UpstreamOptionId,
+  UpstreamOptionOverrides,
+  UpstreamOptionScope,
+  UpstreamOptionSpec,
+  UpstreamOptionValues,
+} from './options.ts';
 
 export {
   decodeJsonObjectFromBufferedBody,

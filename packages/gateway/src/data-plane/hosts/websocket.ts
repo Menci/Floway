@@ -20,10 +20,10 @@ import {
   toOwnedBytes,
   wsBinaryMessage,
   wsTextMessage,
-  type GatewayAuth,
   type GatewayWebSocketServices,
   type InboundWebSocketRequest,
   type InboundWebSocketResponse,
+  type ReauthenticateResult,
   type WebSocketMessage,
 } from '../pipelines/common/index.ts';
 import { createLocalWebSearchService } from '../tools/web-search/service.ts';
@@ -140,14 +140,17 @@ export const servePipelineWebSocket = async (
   };
 
   const wsServices: GatewayWebSocketServices = {
-    reauthenticate: async (): Promise<GatewayAuth | null> => {
+    reauthenticate: async (): Promise<ReauthenticateResult> => {
       const resolved = await resolveAuthenticatedApiKey(bindings.repo, authenticatedRawKey);
-      if (resolved === null) return null;
+      if (!resolved.ok) return resolved;
       return {
-        user: resolved.user,
-        apiKey: resolved.apiKey,
-        upstreamIds: resolved.apiKey.upstreamIds,
-        randomizeUpstreams: resolved.apiKey.randomizeUpstreams,
+        ok: true,
+        auth: {
+          user: resolved.user,
+          apiKey: resolved.apiKey,
+          upstreamIds: resolved.apiKey.upstreamIds,
+          randomizeUpstreams: resolved.apiKey.randomizeUpstreams,
+        },
       };
     },
     createTurnServices: ({ auth, requestBytes, startedAt }) => {

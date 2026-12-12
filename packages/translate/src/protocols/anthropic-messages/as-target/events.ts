@@ -5,9 +5,9 @@ import type { ToolNameContext } from '../../../composition/request/tool-names.ts
 import { createIRBuilder, type IRItemHandle, type IRPartHandle } from '../../../ir/output/builder.ts';
 import type { IRRecord } from '../../../ir/output/records.ts';
 import type { IROutputSourceCitation } from '../../../ir/output/types.ts';
+import { unwrapCustomToolInput } from '../../../lowering/custom-tool.ts';
 import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, type ReadFieldState, type ReadFieldStates } from '../../../round-trip/reference/reference-builder.ts';
-import { unwrapCustomToolInput } from '../../../shared/custom-tool.ts';
 import { requireJSONObject } from '../../../shared/json/object.ts';
 import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import {

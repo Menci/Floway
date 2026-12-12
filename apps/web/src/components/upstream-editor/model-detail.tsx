@@ -5,8 +5,8 @@ import type { ModelRow } from './data';
 import { publicModelId } from './data';
 import { DecisionTargetEditor } from './decision-target-editor';
 import { chatEndpointKeysFor, endpointOptionsFor, IMAGE_ENDPOINT_KEYS, modelKindsFor, shapeForKind } from './endpoints';
-import { FeatureFlagsEditor } from './feature-flags';
 import { type ModelValidationField, modelValidationIssues } from './model-validation';
+import { UpstreamOptionsEditor } from './options';
 import { PricingEditor } from './pricing-editor';
 import { RerankTargetEditor } from './rerank-target-editor';
 import { EditorSection } from './section';
@@ -22,6 +22,7 @@ import { Checkbox, Dropdown, Input, Switch } from '../ui/fluent-form-controls';
 import { CHECKBOX_LIST_CLASS, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS } from '../ui/layout';
 import { InlineMarkdown } from '../ui/markdown';
 import { MultiselectCombobox, valuesAsOptions } from '../ui/multiselect-combobox';
+import { Panel } from '../ui/panel';
 import { SectionHeader } from '../ui/section-header';
 import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream/browser';
 
@@ -46,7 +47,7 @@ export function ModelDetail({
   revealValidation,
   row,
   section,
-  upstreamFlags,
+  upstreamOptions,
 }: {
   onChange: (value: UpstreamModelConfig) => void;
   onDelete: () => void;
@@ -56,8 +57,8 @@ export function ModelDetail({
   record: UpstreamRecord;
   revealValidation: boolean;
   row: ModelRow;
-  section: 'details' | 'flags';
-  upstreamFlags: UpstreamRecord['flag_overrides'];
+  section: 'details' | 'options';
+  upstreamOptions: UpstreamRecord['option_overrides'];
 }) {
   const { t } = useTranslation();
   const reasoningLabelId = useId();
@@ -131,13 +132,13 @@ export function ModelDetail({
         />
       } />
 
-      {section === 'flags' ? <FeatureFlagsEditor
-        defaults={record.flag_defaults}
-        inherited={upstreamFlags}
+      {section === 'options' ? <UpstreamOptionsEditor
+        defaults={record.option_defaults}
+        inherited={upstreamOptions}
         readOnly={fieldsReadOnly}
-        value={row.config.flagOverrides ?? {}}
-        onChange={flagOverrides => patch({ flagOverrides: Object.keys(flagOverrides).length === 0 ? undefined : flagOverrides })}
-      /> : <>
+        value={row.config.optionOverrides ?? {}}
+        onChange={optionOverrides => patch({ optionOverrides: Object.keys(optionOverrides).length === 0 ? undefined : optionOverrides })}
+      /> : <Panel className="!grid !gap-5">
         {summaryError && <MessageBar intent="error"><MessageBarBody><InlineMarkdown>{t(summaryError.message)}</InlineMarkdown></MessageBarBody></MessageBar>}
 
         <EditorSection level={3} title={t('models.editor.identity')}>
@@ -253,7 +254,7 @@ export function ModelDetail({
         {!fieldsReadOnly && <Button icon={<DeleteRegular />} onClick={onDelete}>
           {t('models.editor.delete')}
         </Button>}
-      </>}
+      </Panel>}
     </div>
   );
 }

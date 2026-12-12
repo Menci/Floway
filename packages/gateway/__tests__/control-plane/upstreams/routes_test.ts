@@ -46,7 +46,7 @@ const createBody = (overrides: Record<string, unknown> = {}) => ({
   name: 'Test custom upstream',
   hue: 210,
   config: customConfig,
-  flag_overrides: {},
+  option_overrides: {},
   proxy_fallback_list: MOCKED_FETCH_EGRESS,
   ...overrides,
 });
@@ -73,7 +73,7 @@ test('POST /api/upstreams creates custom upstreams and redacts bearer tokens', a
         { key: 'X-Route', value: 'configured' },
       ],
     },
-    flag_overrides: { 'vendor-qwen': true },
+    option_overrides: { vendorDialect: 'qwen' },
   })));
 
   assertEquals(resp.status, 201);
@@ -87,7 +87,7 @@ test('POST /api/upstreams creates custom upstreams and redacts bearer tokens', a
     { key: 'x-empty', value: '' },
     { key: 'x-route', value: 'configured' },
   ]);
-  assertEquals(created.flag_overrides, { 'vendor-qwen': true });
+  assertEquals(created.option_overrides, { vendorDialect: 'qwen' });
 
   const stored = await repo.upstreams.getById(created.id);
   assertEquals((stored?.config as Record<string, unknown>).apiKey, 'sk-test');
@@ -248,7 +248,7 @@ test('POST /api/upstreams/:id/list-models reads the saved config and publishes a
     sortOrder: 0,
     createdAt: '2026-05-22T00:00:00.000Z',
     updatedAt: '2026-05-22T00:00:00.000Z',
-    flagOverrides: {},
+    optionOverrides: {},
     disabledPublicModelIds: [],
     proxyFallbackList: MOCKED_FETCH_EGRESS,
     modelPrefix: null,

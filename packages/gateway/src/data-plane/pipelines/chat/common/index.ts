@@ -30,6 +30,7 @@ export {
   isOpenAIChatCompletionsFirstOutputToken,
   isOpenAIResponsesFirstOutputToken,
 } from './lib/first-output-token.ts';
+export { restoreLoweredStream } from './lib/lowering-stream.ts';
 export { SidecarDomain } from './lib/sidecar-codec.ts';
 export { shouldSerializeStreamItems } from './lib/stream-compatibility.ts';
 export { executePairwiseTranslation } from './lib/translate.ts';

@@ -24,6 +24,7 @@ const key = (now: number): ApiKey => ({
   serverSecret: '55'.repeat(32),
   createdAt: new Date(now).toISOString(),
   upstreamIds: null,
+  enabled: true,
   randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: 3600,

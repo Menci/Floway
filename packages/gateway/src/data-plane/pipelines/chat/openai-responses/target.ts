@@ -13,8 +13,10 @@ import {
 } from './lib/usage.ts';
 import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
 import { shapeOpenAIResponsesRequestStage } from './stages/shape-request.ts';
+import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
 import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
 import { shimOpenAIResponsesCustomToolStage } from './stages/shim-custom-tool.ts';
+import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -37,6 +39,8 @@ export const openaiResponsesTarget = compose({
   request: CHAT_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
+    shimOpenAIResponsesAgentMessageStage,
+    shimOpenAIResponsesStandaloneToolOutputStage,
     shimOpenAIResponsesCollaborationStage,
     shimOpenAIResponsesCustomToolStage,
     createRecordMeteringStage('openaiResponses', {

@@ -109,10 +109,7 @@ export default function DashboardProvidersSearch({ loaderData }: Route.Component
 
   return (
     <section className="dashboard-page max-w-[960px]">
-      <DashboardPageHeader
-        description={t('search.description')}
-        title={t('search.title')}
-      />
+      <DashboardPageHeader title={t('search.title')} />
 
       {loadError && (
         <OutcomeMessageBar onDismiss={() => setLoadError(null)}>{loadError}</OutcomeMessageBar>

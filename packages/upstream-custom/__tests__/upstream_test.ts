@@ -41,7 +41,7 @@ const buildCustomUpstream = (options: BuildOptions = {}): UpstreamRecord & { rea
   createdAt: '2026-06-01T00:00:00.000Z',
   updatedAt: '2026-06-01T00:00:00.000Z',
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,
@@ -119,7 +119,7 @@ describe('customUpstreamRegistration', () => {
         expect(models).toHaveLength(1);
         expect(models[0]!.id).toBe('manual-only');
         expect(models[0]!.upstreamModelId).toBe('manual-only');
-        expect(Array.isArray(models[0]!.enabledFlags)).toBe(true);
+        expect(models[0]!.options.anthropicMessagesStripBillingAttribution).toBe(true);
         expect(models[0]!.opaqueBlobCompatibilityScope).toEqual({ bindToUpstream: true });
         expect(models[0]!.chat).toEqual({ image_detail_original: true });
       },

@@ -75,7 +75,10 @@ export const openaiChatCompletionsTargetProtocol: TargetProtocol<
         enveloped.turns,
         legacyResults,
       ),
-      context: { ...flattened.context, envelopedFunctionToolNames: enveloped.names },
+      context: {
+        originalToolNames: flattened.context.originalToolNames,
+        envelopedFunctionToolNames: enveloped.names,
+      },
     };
   },
   readEvents: (frames, context, roundTripReader) =>
@@ -83,6 +86,6 @@ export const openaiChatCompletionsTargetProtocol: TargetProtocol<
   readError: readOpenAIChatCompletionsErrorBody,
 };
 
-interface OpenAIChatCompletionsTargetContext extends ToolNameContext {
+interface OpenAIChatCompletionsTargetContext extends Pick<ToolNameContext, 'originalToolNames'> {
   readonly envelopedFunctionToolNames: ReadonlySet<string>;
 }

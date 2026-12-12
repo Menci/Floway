@@ -1,11 +1,10 @@
 import { localApiError } from '../../../common/lib/openai-errors.ts';
 import type { Err } from '@floway-dev/pipeline';
 import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
-import type { TranslateInputError } from '@floway-dev/translate';
 import type { OperationError } from '@floway-dev/upstream';
 
 export const openaiChatCompletionsInputError = (
-  error: TranslateInputError,
+  error: { readonly message: string; readonly param?: string },
 ): Err<OperationError<OpenAIErrorBodyEx>> =>
   localApiError(400, error.message, {
     param: error.param ?? 'messages',

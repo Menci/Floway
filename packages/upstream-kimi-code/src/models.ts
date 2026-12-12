@@ -1,12 +1,12 @@
 import { assertKimiCodeUpstreamRecord, type KimiCodeUpstreamConfig } from './config.ts';
-import { KIMI_CODE_DEFAULT_FLAGS } from './defaults.ts';
+import { KIMI_CODE_DEFAULT_OPTIONS } from './defaults.ts';
 import { kimiCodeFetch } from './fetch.ts';
 import type { KimiCodeUpstreamData } from './model-selection.ts';
 import { pricingForKimiCodePublicModelId } from './pricing.ts';
 import { kimiCodeModelLabel, parseKimiCodeModelName, publicKimiCodeModelId } from './public-model-id.ts';
 import { object, string, number } from './validation.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { fetchUpstreamModels, resolveEffectiveFlags, UpstreamModelsUnavailableError, type FlagId, type UpstreamGetModelsOptions, type UpstreamModel, type UpstreamRecord } from '@floway-dev/upstream';
+import { fetchUpstreamModels, resolveEffectiveOptions, UpstreamModelsUnavailableError, type UpstreamGetModelsOptions, type UpstreamModel, type UpstreamOptionValues, type UpstreamRecord } from '@floway-dev/upstream';
 
 // Capability and effort metadata are authoritative; display names establish
 // public presentation ids and model-version identity. Only catalog ids are
@@ -22,7 +22,7 @@ import { fetchUpstreamModels, resolveEffectiveFlags, UpstreamModelsUnavailableEr
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 const isContextCappedVariant = (publicId: string): boolean => publicId.endsWith('-256k');
 
-const projectCatalog = (value: unknown, enabledFlags: readonly FlagId[]): UpstreamModel[] => {
+const projectCatalog = (value: unknown, options: UpstreamOptionValues): UpstreamModel[] => {
   const body = object(value, 'Kimi Code models');
   if (!Array.isArray(body.data)) throw new TypeError('Kimi Code models.data must be an array');
   const models = body.data.flatMap(value => {
@@ -64,7 +64,7 @@ const projectCatalog = (value: unknown, enabledFlags: readonly FlagId[]): Upstre
       // remains honest under a speed-free public id only with a fast selector.
       // https://www.kimi.com/code/docs/en/kimi-code/models.html
       upstreamData,
-      enabledFlags,
+      options,
       chat: { ...chat, modalities },
       opaqueBlobCompatibilityScope: { bindToUpstream: true },
     } satisfies UpstreamModel;
@@ -111,12 +111,12 @@ const projectCatalog = (value: unknown, enabledFlags: readonly FlagId[]): Upstre
   });
 };
 
-export const fetchKimiCodeModels = (config: KimiCodeUpstreamConfig, fetcher: Fetcher, enabledFlags: readonly FlagId[]): Promise<UpstreamModel[]> =>
+export const fetchKimiCodeModels = (config: KimiCodeUpstreamConfig, fetcher: Fetcher, options: UpstreamOptionValues): Promise<UpstreamModel[]> =>
   fetchUpstreamModels(
     () => kimiCodeFetch(config, '/models', { method: 'GET' }, fetcher),
     value => {
       try {
-        return projectCatalog(value, enabledFlags);
+        return projectCatalog(value, options);
       } catch (cause) {
         throw new UpstreamModelsUnavailableError(null, cause);
       }
@@ -125,6 +125,6 @@ export const fetchKimiCodeModels = (config: KimiCodeUpstreamConfig, fetcher: Fet
 
 export const getKimiCodeModels = (record: UpstreamRecord, { fetcher }: UpstreamGetModelsOptions): Promise<UpstreamModel[]> => {
   const { config } = assertKimiCodeUpstreamRecord(record);
-  const enabledFlags = resolveEffectiveFlags([KIMI_CODE_DEFAULT_FLAGS, record.flagOverrides]);
-  return fetchKimiCodeModels(config, fetcher, enabledFlags);
+  const options = resolveEffectiveOptions(KIMI_CODE_DEFAULT_OPTIONS, [record.optionOverrides]);
+  return fetchKimiCodeModels(config, fetcher, options);
 };

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
-import { CHATGPT_DEFAULT_FLAGS } from '../src/defaults.ts';
+import { CHATGPT_DEFAULT_OPTIONS } from '../src/defaults.ts';
 import { chatgptUpstreamRegistration } from '../src/index.ts';
 import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state.ts';
 import { directFetcher } from '@floway-dev/http';
@@ -33,7 +33,7 @@ const baseRecord: UpstreamRecord & { version: number } = {
   updatedAt: '2026-06-05T00:00:00.000Z',
   config: { accounts: [{ email: 'a@b.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'plus' }] },
   state: { accounts: [{ chatgptAccountId: 'acc', refresh_token: 'rt_v1', state: 'active', state_updated_at: '2026-01-01T00:00:00Z', openaiDeviceId: '11111111-2222-4333-8444-555555555555', accessToken: null, quotaSnapshot: null }] },
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,
@@ -99,9 +99,9 @@ const oauthTokenResponse = (overrides: Partial<{ access_token: string; refresh_t
 }), { status: 200, headers: new Headers({ 'content-type': 'application/json' }) });
 
 describe('chatgptUpstreamRegistration', () => {
-  test('default flags declare openai-responses-store-false: true to match /codex/responses requirement (Q1)', () => {
-    expect(CHATGPT_DEFAULT_FLAGS['openai-responses-store-false']).toBe(true);
-    expect(chatgptUpstreamRegistration.defaultFlags['openai-responses-store-false']).toBe(true);
+  test('default options declare openaiResponsesStore: force-false to match /codex/responses requirement (Q1)', () => {
+    expect(CHATGPT_DEFAULT_OPTIONS.openaiResponsesStore).toBe('force-false');
+    expect(chatgptUpstreamRegistration.defaultOptions.openaiResponsesStore).toBe('force-false');
   });
 
   test('getModels uses the cached access token when fresh and surfaces every catalog entry', async () => {
@@ -112,7 +112,7 @@ describe('chatgptUpstreamRegistration', () => {
     expect(models[0].upstreamData).toEqual({ contextWindow: 272000, useResponsesLite: false });
     expect(models[1].upstreamData).toEqual({ contextWindow: 272000, useResponsesLite: true });
     expect(models[2]).toMatchObject({ kind: 'image', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } });
-    expect(Array.isArray(models[0].enabledFlags)).toBe(true);
+    expect(models[0].options.openaiResponsesStore).toBe('force-false');
   });
 
   test('getModels mints an access token when none is cached, then fetches the catalog', async () => {

@@ -201,7 +201,6 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           refreshLabel={t('directory.users.actions.refresh')}
           refreshing={refreshing}
         />}
-        description={t('directory.description')}
         title={t('directory.title')}
       />
 

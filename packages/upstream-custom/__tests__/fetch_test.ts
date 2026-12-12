@@ -43,7 +43,7 @@ const baseRecord: UpstreamRecord & { readonly version: number } = {
     ingressHeadersRules: [],
   },
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,

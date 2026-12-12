@@ -18,10 +18,11 @@ import {
   panicHttpStatus,
   runFailoverStage,
   usageEntryFromTokenUsage,
+  type HostErrorRenderer,
 } from '../common/index.ts';
 import {
   localApiError,
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../common/lib/openai-errors.ts';
@@ -32,6 +33,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
+  openaiErrorBody,
   splitInclusiveInputTokens,
   type DecisionProtocol,
 } from '@floway-dev/protocols/common';
@@ -86,6 +88,18 @@ const decisionTarget = compose({
   ],
 });
 
+const renderTypesafeSystemOneHostError: HostErrorRenderer = error => {
+  switch (error.kind) {
+  case 'panic':
+    return jsonErrorHttpResponse(panicHttpStatus(error.error), { error: toInternalDebugError(error.error) });
+  case 'authorization_failed':
+    return jsonErrorHttpResponse(
+      error.failure.status,
+      openaiErrorBody(error.failure.message, 'authentication_error', { code: error.failure.reason }),
+    );
+  }
+};
+
 const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
   entry: compile(compose({
     name: `gateway:decision:${sourceProtocol}`,
@@ -115,9 +129,9 @@ const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
       }),
     ],
   })),
-  panicResponse: sourceProtocol === 'openai-decisions'
-    ? openaiPanicResponse
-    : (error: unknown) => jsonErrorHttpResponse(panicHttpStatus(error), { error: toInternalDebugError(error) }),
+  renderHostError: sourceProtocol === 'openai-decisions'
+    ? renderOpenAIHostError
+    : renderTypesafeSystemOneHostError,
 });
 
 export const typesafeSystemOneEntry = createDecisionEntry('typesafe-systemone');

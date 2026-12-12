@@ -2,9 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { decodeUpstreamFlagOverrides, decodeUpstreamManualModel, decodeUpstreamModel } from '../../src/repo/upstream-codecs.ts';
 import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
-import { parseFlagOverridesWire } from '@floway-dev/upstream';
 
 const MIGRATION = '0104_drop_vendor_kimi_flag.sql';
 
@@ -59,22 +57,20 @@ test('migration 0104 removes vendor-kimi from upstreams, manual models, and cach
   }
 
   const upstream = db.prepare("SELECT flag_overrides FROM upstreams WHERE id = 'up_kimi'").get() as { flag_overrides: string };
-  const overrides = decodeUpstreamFlagOverrides(upstream.flag_overrides, 'up_kimi');
-  expect(overrides).toEqual({ 'vendor-qwen': false });
-  expect(() => parseFlagOverridesWire(overrides)).not.toThrow();
+  expect(JSON.parse(upstream.flag_overrides)).toEqual({ 'vendor-qwen': false });
 
   const manual = db.prepare("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_kimi'").get() as { config_json: string };
-  expect(decodeUpstreamManualModel(manual.config_json, 'up_kimi').flagOverrides).toEqual({
+  expect((JSON.parse(manual.config_json) as { flagOverrides?: unknown }).flagOverrides).toEqual({
     'usage-exclusive-cached-tokens': true,
   });
 
   const cached = db.prepare("SELECT model_json FROM upstream_models WHERE upstream_id = 'up_kimi' AND model_id = 'm-cached'").get() as { model_json: string };
-  const decodedCached = decodeUpstreamModel(cached.model_json, 'up_kimi');
+  const decodedCached = JSON.parse(cached.model_json) as { enabledFlags?: unknown; flagOverrides?: unknown };
   expect(decodedCached.enabledFlags).toEqual(['strip-billing-attribution']);
   expect(decodedCached.flagOverrides).toEqual({ 'strip-billing-attribution': true });
 
   const onlyKimi = db.prepare("SELECT model_json FROM upstream_models WHERE upstream_id = 'up_kimi' AND model_id = 'm-only-kimi'").get() as { model_json: string };
-  expect(decodeUpstreamModel(onlyKimi.model_json, 'up_kimi').enabledFlags).toEqual([]);
+  expect((JSON.parse(onlyKimi.model_json) as { enabledFlags?: unknown }).enabledFlags).toEqual([]);
 
   db.close();
 });
