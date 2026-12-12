@@ -365,3 +365,58 @@ test('OpenAI Chat Completions stream restorer drains unresolved before native cu
   assertEquals(errorRestorer.flush(), []);
   expect(warnSpy).not.toHaveBeenCalled();
 });
+
+test('custom-tool lowering rejects undeclared custom tool_choice only when it collides with a declared function tool', () => {
+  expect(lowerOpenAIChatCompletionsCustomTools({
+    stream: true,
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [{ type: 'function', function: { name: 'edit', parameters: { type: 'object' } } }],
+    tool_choice: { type: 'custom', custom: { name: 'edit' } },
+  })).toMatchObject({ kind: 'error', param: 'tool_choice' });
+
+  expect(lowerOpenAIChatCompletionsCustomTools({
+    stream: true,
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [{ type: 'function', function: { name: 'edit', parameters: { type: 'object' } } }],
+    tool_choice: {
+      type: 'allowed_tools',
+      allowed_tools: {
+        mode: 'required',
+        tools: [{ type: 'custom', custom: { name: 'edit' } }],
+      },
+    },
+  })).toMatchObject({ kind: 'error', param: 'tool_choice.allowed_tools.tools[0]' });
+
+  const chatPassthrough = lowerOpenAIChatCompletionsCustomTools({
+    stream: true,
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [{ type: 'function', function: { name: 'other', parameters: { type: 'object' } } }],
+    tool_choice: { type: 'custom', custom: { name: 'missing' } },
+  });
+  assert(chatPassthrough.kind === 'rewritten');
+  assertEquals(chatPassthrough.payload.tool_choice, { type: 'function', function: { name: 'missing' } });
+
+  expect(lowerOpenAIResponsesCustomTools({
+    input: [],
+    tools: [{ type: 'function', name: 'edit', parameters: { type: 'object' } }],
+    tool_choice: { type: 'custom', name: 'edit' },
+  })).toMatchObject({ kind: 'error', param: 'tool_choice' });
+
+  expect(lowerOpenAIResponsesCustomTools({
+    input: [],
+    tools: [{ type: 'namespace', name: 'fs', description: 'File tools', tools: [{ type: 'function', name: 'edit', parameters: { type: 'object' } }] }],
+    tool_choice: {
+      type: 'allowed_tools',
+      mode: 'required',
+      tools: [{ type: 'custom', name: 'fs.edit' }],
+    },
+  })).toMatchObject({ kind: 'error', param: 'tool_choice.tools[0]' });
+
+  const responsesPassthrough = lowerOpenAIResponsesCustomTools({
+    input: [],
+    tools: [{ type: 'function', name: 'other', parameters: { type: 'object' } }],
+    tool_choice: { type: 'custom', name: 'missing' },
+  });
+  assert(responsesPassthrough.kind === 'rewritten');
+  assertEquals(responsesPassthrough.payload.tool_choice, { type: 'function', name: 'missing' });
+});

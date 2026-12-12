@@ -110,9 +110,13 @@ const parseCustomToolFormat = (
   throw new CustomToolLoweringError(`Cannot lower an unrecognized custom tool format at '${path}'.`, path);
 };
 
-const buildLoweringPlan = (payload: CanonicalOpenAIResponsesPayload): OpenAIResponsesCustomToolLoweringPlan => {
+const buildLoweringPlan = (payload: CanonicalOpenAIResponsesPayload): {
+  readonly plan: OpenAIResponsesCustomToolLoweringPlan;
+  readonly declaredFunctionSelectors: Set<string>;
+} => {
   const functionNamesByScope = new Map<string, Set<string>>();
   const takenByScope = new Map<string, Set<string>>();
+  const declaredFunctionSelectors = new Set<string>();
   const ensureSet = (map: Map<string, Set<string>>, key: string): Set<string> => {
     let set = map.get(key);
     if (set === undefined) {
@@ -132,12 +136,20 @@ const buildLoweringPlan = (payload: CanonicalOpenAIResponsesPayload): OpenAIResp
 
   for (const { tools } of toolListsOf(payload)) {
     for (const tool of tools) {
-      if (tool.type === 'function') recordFunctionName(undefined, tool.name);
-      else if (tool.type === 'custom') reserveName(undefined, tool.name);
-      else if (tool.type === 'namespace') {
+      if (tool.type === 'function') {
+        recordFunctionName(undefined, tool.name);
+        declaredFunctionSelectors.add(tool.name);
+      } else if (tool.type === 'custom') {
+        reserveName(undefined, tool.name);
+      } else if (tool.type === 'namespace') {
         for (const child of tool.tools) {
-          if (child.type === 'function') recordFunctionName(tool.name, child.name);
-          else if (child.type === 'custom') reserveName(tool.name, child.name);
+          if (child.type === 'function') {
+            recordFunctionName(tool.name, child.name);
+            declaredFunctionSelectors.add(`${tool.name}.${child.name}`);
+            declaredFunctionSelectors.add(`${tool.name}__${child.name}`);
+          } else if (child.type === 'custom') {
+            reserveName(tool.name, child.name);
+          }
         }
       }
     }
@@ -198,10 +210,13 @@ const buildLoweringPlan = (payload: CanonicalOpenAIResponsesPayload): OpenAIResp
   }
 
   return {
-    loweredByOriginal,
-    originalByWire,
-    flatFunctionNames: functionNamesByScope.get(scopeKey(undefined)) ?? new Set(),
-    undeclaredChoiceNames: new Set(),
+    plan: {
+      loweredByOriginal,
+      originalByWire,
+      flatFunctionNames: functionNamesByScope.get(scopeKey(undefined)) ?? new Set(),
+      undeclaredChoiceNames: new Set(),
+    },
+    declaredFunctionSelectors,
   };
 };
 
@@ -284,6 +299,7 @@ const matchQualifiedSelector = (
 const lowerToolChoice = (
   choice: OpenAIResponsesToolChoice | null,
   plan: OpenAIResponsesCustomToolLoweringPlan,
+  declaredFunctionSelectors: ReadonlySet<string>,
 ): OpenAIResponsesToolChoice | null => {
   if (!isRecord(choice)) return choice;
   const lowerSelector = (selector: Record<string, unknown>, path: string): Record<string, unknown> => {
@@ -297,6 +313,12 @@ const lowerToolChoice = (
     if (qualified.length === 1) {
       const { entry, separator } = qualified[0]!;
       return { ...selector, type: 'function', name: `${entry.namespace!}${separator}${entry.wireName}` };
+    }
+    if (declaredFunctionSelectors.has(selector.name)) {
+      throw new CustomToolLoweringError(
+        `Cannot lower undeclared custom tool selector '${selector.name}' because a function tool with the same name is declared.`,
+        path,
+      );
     }
     plan.undeclaredChoiceNames.add(selector.name);
     return { ...selector, type: 'function', name: selector.name };
@@ -642,13 +664,13 @@ export const lowerOpenAIResponsesCustomTools = (
     return { kind: 'unchanged' };
   }
 
-  const plan = buildLoweringPlan(payload);
+  const { plan, declaredFunctionSelectors } = buildLoweringPlan(payload);
   try {
     const { tools, tool_choice: toolChoice } = payload;
     const rewrittenPayload: CanonicalOpenAIResponsesPayload = {
       ...payload,
       ...(Array.isArray(tools) ? { tools: lowerTools(tools, plan, 'tools') } : {}),
-      ...(toolChoice === undefined ? {} : { tool_choice: lowerToolChoice(toolChoice, plan) }),
+      ...(toolChoice === undefined ? {} : { tool_choice: lowerToolChoice(toolChoice, plan, declaredFunctionSelectors) }),
       input: payload.input.map((item, index) => lowerInputItem(item, index, plan)),
     };
     return { kind: 'rewritten', payload: rewrittenPayload, plan };

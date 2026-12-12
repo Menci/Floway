@@ -86,17 +86,24 @@ const parseChatCustomToolFormat = (
 
 const buildLoweringPlan = (payload: OpenAIChatCompletionsPayloadEx): {
   readonly wireByOriginal: Map<string, string>;
+  readonly declaredFunctionNames: Set<string>;
   readonly plan: OpenAIChatCompletionsCustomToolLoweringPlan;
 } => {
   const functionNames = new Set<string>();
+  const declaredFunctionNames = new Set<string>();
   const customNames = new Set<string>();
 
   for (const fn of payload.functions ?? []) {
     functionNames.add(fn.name);
+    declaredFunctionNames.add(fn.name);
   }
   for (const tool of payload.tools ?? []) {
-    if (tool.type === 'function') functionNames.add(tool.function.name);
-    else if (tool.type === 'custom') customNames.add(tool.custom.name);
+    if (tool.type === 'function') {
+      functionNames.add(tool.function.name);
+      declaredFunctionNames.add(tool.function.name);
+    } else if (tool.type === 'custom') {
+      customNames.add(tool.custom.name);
+    }
   }
   for (const message of payload.messages) {
     if (message.role !== 'assistant') continue;
@@ -116,7 +123,7 @@ const buildLoweringPlan = (payload: OpenAIChatCompletionsPayloadEx): {
     originalByWire.set(wireName, name);
   }
 
-  return { wireByOriginal, plan: { originalByWire } };
+  return { wireByOriginal, declaredFunctionNames, plan: { originalByWire } };
 };
 
 const lowerTool = (
@@ -142,26 +149,35 @@ const lowerTool = (
 const lowerToolChoice = (
   choice: OpenAIChatCompletionsToolChoice,
   wireByOriginal: ReadonlyMap<string, string>,
+  declaredFunctionNames: ReadonlySet<string>,
 ): OpenAIChatCompletionsToolChoice => {
   if (!isJsonObject(choice)) return choice;
-  const lowerSelector = (selector: Record<string, unknown>): Record<string, unknown> => {
+  const lowerSelector = (selector: Record<string, unknown>, path: string): Record<string, unknown> => {
     if (selector.type !== 'custom' || !isJsonObject(selector.custom) || typeof selector.custom.name !== 'string') {
       return selector;
     }
     const { custom, ...rest } = selector;
-    const wireName = wireByOriginal.get(custom.name as string) ?? (custom.name as string);
-    return { ...rest, type: 'function', function: { name: wireName } };
+    const name = custom.name as string;
+    const wireName = wireByOriginal.get(name);
+    if (wireName === undefined && declaredFunctionNames.has(name)) {
+      throw new CustomToolLoweringError(
+        `Cannot lower undeclared custom tool selector '${name}' because a function tool with the same name is declared.`,
+        path,
+      );
+    }
+    return { ...rest, type: 'function', function: { name: wireName ?? name } };
   };
   if (choice.type === 'allowed_tools' && isJsonObject(choice.allowed_tools) && Array.isArray(choice.allowed_tools.tools)) {
     return {
       ...choice,
       allowed_tools: {
         ...choice.allowed_tools,
-        tools: choice.allowed_tools.tools.map(entry => (isJsonObject(entry) ? lowerSelector(entry) : entry)),
+        tools: choice.allowed_tools.tools.map((entry, index) =>
+          isJsonObject(entry) ? lowerSelector(entry, `tool_choice.allowed_tools.tools[${index}]`) : entry),
       },
     } as OpenAIChatCompletionsToolChoice;
   }
-  return lowerSelector(choice) as OpenAIChatCompletionsToolChoice;
+  return lowerSelector(choice, 'tool_choice') as OpenAIChatCompletionsToolChoice;
 };
 
 const lowerMessage = (
@@ -193,12 +209,12 @@ export const lowerOpenAIChatCompletionsCustomTools = (
     return { kind: 'unchanged' };
   }
 
-  const { wireByOriginal, plan } = buildLoweringPlan(payload);
+  const { wireByOriginal, declaredFunctionNames, plan } = buildLoweringPlan(payload);
   try {
     const rewrittenPayload: OpenAIChatCompletionsPayloadEx = {
       ...payload,
       ...(Array.isArray(payload.tools) ? { tools: payload.tools.map((tool, index) => lowerTool(tool, index, wireByOriginal)) } : {}),
-      ...(payload.tool_choice === undefined ? {} : { tool_choice: lowerToolChoice(payload.tool_choice, wireByOriginal) }),
+      ...(payload.tool_choice === undefined ? {} : { tool_choice: lowerToolChoice(payload.tool_choice, wireByOriginal, declaredFunctionNames) }),
       messages: payload.messages.map(message => lowerMessage(message, wireByOriginal)),
     };
     return { kind: 'rewritten', payload: rewrittenPayload, plan };
