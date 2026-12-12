@@ -73,6 +73,20 @@ const en = {
         copied: 'Copied',
         failed: 'Copy failed',
       },
+      retention: {
+        durationPlaceholder: 'e.g. 2, 30m, 3d',
+        units: {
+          second_one: 'second',
+          second_other: 'seconds',
+          minute_one: 'minute',
+          minute_other: 'minutes',
+          hour_one: 'hour',
+          hour_other: 'hours',
+          day_one: 'day',
+          day_other: 'days',
+        },
+        invalid: 'Enter a valid retention window.',
+      },
       uiTextEditor: {
         dockLabel: 'UI text editor',
         editsCount_one: '{{count, number}} edit',

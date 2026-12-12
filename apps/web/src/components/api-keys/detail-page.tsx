@@ -15,7 +15,6 @@ import { z } from 'zod';
 import { AgentSetupCard } from './agent-setup-card';
 import { reloadApiKeys, useApiKeysDataStore } from './data-store';
 import { KeyIcon } from './key-icons';
-import { RetentionField, parsedRetention, type RetentionValue } from './retention-field';
 import { RotateKeyDialog } from './rotate-dialog';
 import { api, callApi } from '../../api/client';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
@@ -32,6 +31,7 @@ import { SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS } from '../ui/layout
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { useOutcomeToasts } from '../ui/outcome-toast';
 import { Panel } from '../ui/panel';
+import { RetentionField, parsedRetention, type RetentionValue } from '../ui/retention-field';
 import { SearchableMenuFlyout } from '../ui/searchable-menu-flyout';
 import { SectionHeader } from '../ui/section-header';
 import { SettingsCard, SettingsSwitch } from '../ui/settings-card';
@@ -82,7 +82,7 @@ const keyFormSchema = z
       if (value[field] === 'invalid') {
         ctx.addIssue({
           code: 'custom',
-          message: 'apiKeys.retention.invalid',
+          message: 'common.retention.invalid',
           path: [field],
         });
       }
