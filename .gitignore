@@ -5,8 +5,8 @@
 node_modules/
 docs/superpowers
 .superpowers
-apps/web/dist/
-apps/web/.react-router/
+web/app/dist/
+web/app/.react-router/
 .tmp/run-local-demo/
 .tmp/test-health/
 *.tsbuildinfo
@@ -19,4 +19,4 @@ apps/web/.react-router/
 # repo root for `pnpm run dev:node` invoked at the root, one under the package
 # itself when entry.ts resolves the default `./data/` relative to its own cwd.
 /data/
-apps/platform-node/data/
+platforms/node/data/

@@ -1,0 +1,38 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { copyToClipboard } from '../src/copy-to-clipboard';
+import { useCopyToClipboard } from '../src/use-copy-to-clipboard';
+import { advance } from '@floway-dev/web-lib/testing';
+
+vi.mock('../src/copy-to-clipboard', () => ({ copyToClipboard: vi.fn() }));
+
+const copyResult = vi.mocked(copyToClipboard);
+
+// The copy itself resolves on a microtask the fake timers do not hold, so a
+// press has to be awaited before its outcome is on screen.
+const press = async (copy: () => void) => { await act(async () => { copy(); }); };
+
+describe('copy outcome expiry', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    copyResult.mockResolvedValue(true);
+  });
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('does not let one button\'s expiry clear another button\'s result', async () => {
+    const { result } = renderHook(() => useCopyToClipboard());
+
+    await press(() => { result.current.copy('first', 'row-1'); });
+    await advance(1_000);
+    await press(() => { result.current.copy('second', 'row-2'); });
+    await advance(500);
+
+    expect(result.current.outcomeFor('row-2')).toBe('copied');
+
+    await advance(1_000);
+
+    expect(result.current.outcomeFor('row-2')).toBe('idle');
+  });
+});

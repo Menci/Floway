@@ -1,0 +1,26 @@
+{
+  "name": "@floway-dev/agent-setup",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.scripts.json",
+    "generate-assets": "jiti scripts/generate-assets.ts"
+  },
+  "dependencies": {
+    "@floway-dev/agent-setup-config": "workspace:*",
+    "@hono/zod-validator": "^0.8.0",
+    "hono": "^4.13.20",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@floway-dev/test-utils": "workspace:*",
+    "@types/node": "^22"
+  }
+}

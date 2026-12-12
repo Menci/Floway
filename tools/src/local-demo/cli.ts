@@ -62,10 +62,10 @@ export const adminKeyForRuntime = (runtime: Runtime): string => runtime === 'wor
 
 export const workerdConfig = (root: string): unknown => ({
   name: 'floway-local-demo',
-  main: join(root, 'apps', 'platform-cloudflare', 'entry.ts'),
+  main: join(root, 'platforms', 'cloudflare', 'entry.ts'),
   compatibility_date: '2025-01-01',
   compatibility_flags: ['nodejs_compat', 'enable_ctx_exports'],
-  d1_databases: [{ binding: 'DB', database_name: 'floway-local-demo', database_id: 'floway-local-demo', migrations_dir: join(root, 'packages', 'gateway', 'migrations') }],
+  d1_databases: [{ binding: 'DB', database_name: 'floway-local-demo', database_id: 'floway-local-demo', migrations_dir: join(root, 'gateway', 'repo', 'migrations') }],
   r2_buckets: [{ binding: 'FILES', bucket_name: 'floway-local-demo' }],
   images: { binding: 'IMAGES' },
   kv_namespaces: [{ binding: 'KV', id: 'floway-local-demo' }],

@@ -1,6 +1,9 @@
 packages:
-  - packages/*
-  - apps/*
+  - core/*
+  - upstreams/*/*
+  - gateway/*
+  - web/*
+  - platforms/*
   - tools
 
 # pnpm blocks lifecycle scripts by default. These four ship prebuilt binaries

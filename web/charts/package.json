@@ -1,0 +1,40 @@
+{
+  "name": "@floway-dev/web-charts",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    },
+    "./locales/en": {
+      "import": "./src/locales/en.ts",
+      "types": "./src/locales/en.ts"
+    },
+    "./locales/zh-Hans": {
+      "import": "./src/locales/zh-Hans.ts",
+      "types": "./src/locales/zh-Hans.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/web-i18n": "workspace:*",
+    "@floway-dev/web-lib": "workspace:*",
+    "@floway-dev/web-ui": "workspace:*",
+    "@floway-dev/web-winui": "workspace:*",
+    "@fluentui/react-charts": "^9.3.22",
+    "@fluentui/react-icons": "^2.0.334",
+    "d3-shape": "^3.2.0",
+    "react": "^19.2.8"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.0",
+    "@types/d3-shape": "^3.1.8",
+    "@types/react": "^19.2.17",
+    "happy-dom": "^20.11.1"
+  }
+}

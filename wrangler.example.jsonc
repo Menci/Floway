@@ -23,9 +23,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "<YOUR_WORKER_NAME>",
-  "main": "apps/platform-cloudflare/entry.ts",
+  "main": "platforms/cloudflare/entry.ts",
   "compatibility_date": "2025-01-01",
-  // `@reclaimprotocol/tls/webcrypto` (used by packages/http and the proxy
+  // `@reclaimprotocol/tls/webcrypto` (used by core/http and the proxy
   // REALITY dialer) still imports `webcrypto` from `crypto`, so the Worker
   // cannot resolve those modules at cold start without the Node compat flag.
   // `ctx.exports` needs an explicit flag at this compatibility date:
@@ -48,23 +48,24 @@
     "crons": ["* * * * *"]
   },
   "assets": {
-    "directory": "apps/web/dist/client",
+    "directory": "web/app/dist/client",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "single-page-application",
     // The path set that diverts to the Worker (rather than being served by
     // Workers Static Assets as a SPA fallback) restates, for production on
-    // Cloudflare, the set two other files restate for their topologies:
+    // Cloudflare, the set `@floway-dev/gateway-contracts` (`gateway-paths.ts`)
+    // owns for both the Node static handler and Vite dev proxy:
     //
-    //   - `isGatewayPath` in apps/platform-node/src/static-web.ts (the Node
+    //   - `isGatewayPath` in platforms/node/src/static-web.ts (the Node
     //     self-host topology).
-    //   - `wranglerProxiedPaths` in apps/web/gateway-paths.ts (the `vite dev`
+    //   - `VITE_PROXIED_GATEWAY_PATHS` in web/app/vite.config.ts (the `vite dev`
     //     proxy-to-wrangler-dev topology).
     //
     // All three describe the same concept: every path the gateway owns; the
     // rest is the SPA. Bare data-plane paths are listed when the gateway also
     // accepts a root form. Drift is silent and surfaces only as a 404 the SPA
     // fallback served for a real gateway endpoint, so
-    // apps/web/__tests__/gateway-paths_test.ts replays the public data-plane
+    // web/app/__tests__/gateway-paths_test.ts replays the public data-plane
     // route table through all three.
     "run_worker_first": [
       "/api/*",
@@ -94,7 +95,7 @@
       "binding": "DB",
       "database_name": "<YOUR_D1_DATABASE_NAME>",
       "database_id": "<YOUR_D1_DATABASE_ID>",
-      "migrations_dir": "packages/gateway/migrations"
+      "migrations_dir": "gateway/repo/migrations"
     }
   ],
   "r2_buckets": [

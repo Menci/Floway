@@ -29,10 +29,12 @@ RUN set -eux; \
     rm /tmp/node.tar.xz; \
     corepack enable
 
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json LICENSE ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY patches ./patches
-COPY apps ./apps
-COPY packages ./packages
+COPY core ./core
+COPY upstreams ./upstreams
+COPY gateway ./gateway
+COPY platforms/node ./platforms/node
 
 # The web bundle is platform-independent, so this stage starts from a native
 # Node image for BUILDPLATFORM; inheriting `base` would retain its
@@ -44,26 +46,28 @@ ENV PNPM_HOME=/pnpm
 ENV PATH="$PNPM_HOME:/usr/local/bin:$PATH"
 RUN corepack enable
 
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json LICENSE ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY patches ./patches
-COPY apps ./apps
-COPY packages ./packages
+COPY core ./core
+COPY upstreams ./upstreams
+COPY gateway ./gateway
+COPY web ./web
 
-RUN pnpm install --frozen-lockfile --ignore-scripts
+RUN pnpm install --frozen-lockfile --ignore-scripts --filter @floway-dev/web...
 RUN pnpm run build:web
 
-# `--prod` skips every workspace's devDependencies, most importantly
-# `wrangler → miniflare → sharp@0.34.5` at the repo root, so the image does
-# not carry a second sharp/libvips prebuilt.
+# Install only `@floway-dev/platform-node`'s production workspace closure so
+# the server image excludes `web/*` dependencies, `tools/`, and devDependencies
+# such as `wrangler -> miniflare -> sharp`.
 # `--ignore-scripts` bypasses the root `prepare: husky` hook whose binary
 # lives in devDependencies; nothing else in the tree needs an install
 # script (sharp 0.33+ ships prebuilts through optional deps).
 FROM base AS server
-RUN pnpm install --frozen-lockfile --prod --ignore-scripts
-COPY --from=web-build /app/apps/web/dist/client ./apps/web/dist/client
+RUN pnpm install --frozen-lockfile --prod --ignore-scripts --filter @floway-dev/platform-node...
+COPY --from=web-build /app/web/app/dist/client ./web/app/dist/client
 # The former nginx dashboard image exposed the repository license at /LICENSE.
 # Keep that public path while the Node static handler owns the web bundle.
-COPY LICENSE ./apps/web/dist/client/LICENSE
+COPY LICENSE ./web/app/dist/client/LICENSE
 
 ENV NODE_ENV=production
 ENV PORT=8788

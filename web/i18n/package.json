@@ -1,0 +1,31 @@
+{
+  "name": "@floway-dev/web-i18n",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    },
+    "./testing": {
+      "import": "./__tests__/testing.ts",
+      "types": "./__tests__/testing.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/web-lib": "workspace:*",
+    "i18next": "^26.3.6",
+    "react": "^19.2.8",
+    "react-i18next": "^17.0.11"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.17",
+    "happy-dom": "^20.11.1"
+  }
+}
