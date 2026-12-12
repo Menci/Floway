@@ -21,7 +21,6 @@ export interface GatewayAuth {
   readonly user: User;
   readonly apiKey: ApiKey;
   readonly upstreamIds: readonly string[] | null;
-  readonly randomizeUpstreams: boolean;
   readonly clientSettings: ResolvedClientSettings;
 }
 

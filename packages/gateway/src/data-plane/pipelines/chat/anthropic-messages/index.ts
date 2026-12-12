@@ -10,7 +10,10 @@ import {
 } from './lib/encode-http.ts';
 import { anthropicMessagesGenerateTargetPicker } from './lib/shape.ts';
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
-import { encodeAnthropicMessagesHttpStage } from './stages/encode-http.ts';
+import {
+  anthropicMessagesEarlyStream,
+  encodeAnthropicMessagesHttpStage,
+} from './stages/encode-http.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
 import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
@@ -79,4 +82,5 @@ export const anthropicMessagesEntry = {
     ],
   })),
   panicResponse: anthropicMessagesPanicResponse,
+  earlyStream: anthropicMessagesEarlyStream,
 };

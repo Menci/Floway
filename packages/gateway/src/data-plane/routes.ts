@@ -1,6 +1,5 @@
 import type { Hono } from 'hono';
 
-import { EARLY_STREAM_POLICIES, type EarlyStreamRoutePolicy } from './hosts/early-stream.ts';
 import { servePipelineHttp } from './hosts/http.ts';
 import { servePipelineWebSocket } from './hosts/websocket.ts';
 import { serveGeminiModelInfo } from './models/gemini.ts';
@@ -19,6 +18,7 @@ import {
   openaiResponsesWebSocketEntry,
 } from './pipelines/chat/openai-responses/index.ts';
 import type {
+  EarlyStreamRoutePolicy,
   GatewayServices,
   InboundHttpRequest,
   InboundHttpResponse,
@@ -55,12 +55,12 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
     route: {
       readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
       readonly panicResponse: (error: unknown) => InboundHttpResponse;
+      readonly earlyStream?: EarlyStreamRoutePolicy;
     },
-    earlyStream?: EarlyStreamRoutePolicy,
-  ) => (c: AuthedContext) => servePipelineHttp(c, earlyStream === undefined ? route : { ...route, earlyStream });
+  ) => (c: AuthedContext) => servePipelineHttp(c, route);
 
   const alphaSearchHandler = httpRoute(alphaSearchEntry);
-  const openaiResponsesHandler = httpRoute(openaiResponsesEntry, EARLY_STREAM_POLICIES.openaiResponses);
+  const openaiResponsesHandler = httpRoute(openaiResponsesEntry);
   const openaiResponsesCompactHandler = httpRoute(openaiResponsesCompactEntry);
   const openaiResponsesWebSocketHandler = (c: AuthedContext) => servePipelineWebSocket(c, {
     entry: openaiResponsesWebSocketEntry,
@@ -69,13 +69,13 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   const openaiImagesEditsHandler = httpRoute(openaiImagesEditsEntry);
 
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.alphaSearch, alphaSearchHandler);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiChatCompletions, httpRoute(openaiChatCompletionsEntry, EARLY_STREAM_POLICIES.openaiChatCompletions));
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiChatCompletions, httpRoute(openaiChatCompletionsEntry));
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiResponses, openaiResponsesHandler);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesCompact, openaiResponsesCompactHandler);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.anthropicMessages, httpRoute(anthropicMessagesEntry, EARLY_STREAM_POLICIES.anthropicMessages));
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.anthropicMessages, httpRoute(anthropicMessagesEntry));
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.anthropicMessagesCountTokens, httpRoute(anthropicMessagesCountTokensEntry));
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesWebSocket, openaiResponsesWebSocketHandler);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiGenerateContentAction, httpRoute(geminiGenerateContentEntry, EARLY_STREAM_POLICIES.geminiGenerateContent));
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiGenerateContentAction, httpRoute(geminiGenerateContentEntry));
 
   // Codex model-provider compatibility namespace. Codex appends `models`,
   // `responses`, `responses/compact`, `images/generations`, `images/edits`,
@@ -101,10 +101,10 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.models, serveModels);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, serveGeminiModelInfo);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings, httpRoute(openaiEmbeddingsEntry));
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiCompletions, httpRoute(openaiCompletionsEntry, EARLY_STREAM_POLICIES.openaiCompletions));
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiCompletions, httpRoute(openaiCompletionsEntry));
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations, openaiImagesGenerationsHandler);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiImagesEdits, openaiImagesEditsHandler);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiAudioTranscriptions, httpRoute(openaiAudioTranscriptionsEntry, EARLY_STREAM_POLICIES.openaiAudioTranscriptions));
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiAudioTranscriptions, httpRoute(openaiAudioTranscriptionsEntry));
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.cohereV1Rerank, httpRoute(cohereV1RerankEntry));
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.cohereV2Rerank, httpRoute(cohereV2RerankEntry));
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.jinaV1Rerank, httpRoute(jinaV1RerankEntry));

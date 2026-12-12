@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { EARLY_STREAM_GRACE_PERIOD_MS } from '../../../src/data-plane/hosts/early-stream.ts';
+import { EARLY_STREAM_GRACE_PERIOD_MS } from '../../../src/data-plane/hosts/http.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../src/data-plane/pipelines/common/lib/keepalive.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
 import { FakeTime } from '../../test-time.ts';

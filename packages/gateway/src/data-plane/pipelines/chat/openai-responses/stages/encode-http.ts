@@ -1,14 +1,18 @@
-import { openaiResponsesKeepAliveFrame } from '../../../../hosts/early-stream.ts';
 import {
   internalDebugErrorFields,
   toInternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
+  COMMENT_KEEP_ALIVE,
   createEncodeDualModeHttpStage,
+  extractBufferedJsonOrText,
+  isJsonStreamRequest,
   jsonRenderedHttpError,
   jsonResponseHeaders,
   sseResponseHeaders,
+  type EarlyStreamRoutePolicy,
   type GatewayServices,
+  type InboundHttpResponseValue,
   type SseStreamHandlers,
   type StreamCollector,
 } from '../../../common/index.ts';
@@ -30,7 +34,9 @@ import {
 } from '@floway-dev/pipeline';
 import {
   eventFrame,
+  isJsonObject,
   sseFrame,
+  type ResolvedClientSettings,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import {
@@ -46,6 +52,17 @@ import type { HttpResponseHead } from '@floway-dev/upstream';
 
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L82-L86
 const DONE_FRAME = sseFrame('[DONE]');
+const PING_KEEP_ALIVE: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
+
+// Rust `eventsource-stream` discards SSE comments without yielding, so clients
+// such as OpenAI Codex never reset their stream idle timer on `: keepalive`,
+// whereas `event: ping` + `{"type":"ping"}` resets the timer and hits their
+// wildcard branch. Official Node/Python SDK stream helpers reject unknown event
+// types, so this remains opt-in via client settings.
+// https://github.com/jpopesculian/eventsource-stream/blob/3d46f1c758f9ee4681e9da0427556d24c53f9c01/src/event_stream.rs#L70
+// https://github.com/openai/codex/blob/cc02805fc5bdf6690c3aae14678d5785c55909f8/codex-rs/codex-api/src/sse/responses.rs#L622-L720
+const openaiResponsesKeepAliveFrame = (clientSettings: ResolvedClientSettings): SseWritableFrame =>
+  clientSettings.openaiResponsesPingKeepAlive.value ? PING_KEEP_ALIVE : COMMENT_KEEP_ALIVE;
 
 const buildOpenAIResponsesJsonHeaders = (head: HttpResponseHead): HttpHeaders => setHeader(
   jsonResponseHeaders(head),
@@ -249,3 +266,46 @@ export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('ope
   jsonHeaders: buildOpenAIResponsesJsonHeaders,
   sseHeaders: buildOpenAIResponsesSseHeaders,
 });
+
+const formatOpenAIResponsesEarlyError = (
+  response: InboundHttpResponseValue,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const { parsed, text } = extractBufferedJsonOrText(response);
+  let code = `http_${response.head.status}`;
+  let message = text || `HTTP ${response.head.status}`;
+  let nestedError: Record<string, unknown> = { code, message };
+
+  if (isJsonObject(parsed)) {
+    if (isJsonObject(parsed.error)) {
+      const errObj = parsed.error;
+      if (typeof errObj.code === 'string') code = errObj.code;
+      else if (typeof errObj.type === 'string') code = errObj.type;
+      if (typeof errObj.message === 'string') message = errObj.message;
+      nestedError = { ...errObj, code, message };
+    } else if (typeof parsed.message === 'string') {
+      if (typeof parsed.code === 'string') code = parsed.code;
+      message = parsed.message;
+      nestedError = { code, message };
+    }
+  }
+
+  const event = {
+    type: 'error',
+    sequence_number: 0,
+    code,
+    message,
+    param: null,
+    error: nestedError,
+  };
+  dump?.frame(eventFrame(event));
+  return [sseFrame(JSON.stringify(event), 'error'), DONE_FRAME];
+};
+
+export const openaiResponsesEarlyStream: EarlyStreamRoutePolicy = {
+  protocol: 'openaiResponses',
+  isStreamingRequest: isJsonStreamRequest,
+  keepAliveFrame: openaiResponsesKeepAliveFrame,
+  formatBufferedErrorFrames: formatOpenAIResponsesEarlyError,
+  sseHeaders: () => buildOpenAIResponsesSseHeaders({ headers: [] }),
+};
