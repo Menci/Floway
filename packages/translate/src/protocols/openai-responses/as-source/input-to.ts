@@ -1,4 +1,5 @@
 import { requireCallableSelector } from './allowed-tools.ts';
+import { partitionOpenAIResponsesTurns, type OpenAIResponsesConversationTurn } from './conversation-turns.ts';
 import { rejectProgramCaller, rejectProgrammaticOpenAIResponsesPayload } from './programmatic-tooling.ts';
 import type { OpenAIResponsesSourceAssistantTurn } from './round-trip.ts';
 import type { SourceReading } from '../../../composition/reading.ts';
@@ -21,14 +22,12 @@ import type {
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
-import {
-  partitionOpenAIResponsesTurns,
-  type CanonicalOpenAIResponsesInputItem,
-  type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesConversationTurn,
-  type OpenAIResponsesInputContent,
-  type OpenAIResponsesInputMessage,
-  type OpenAIResponsesTool,
+import type {
+  CanonicalOpenAIResponsesInputItem,
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesInputContent,
+  OpenAIResponsesInputMessage,
+  OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
 const imageMedia = (part: Extract<OpenAIResponsesInputContent, { type: 'input_image' }>): IRInputMedia => {

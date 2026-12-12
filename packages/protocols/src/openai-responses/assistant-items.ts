@@ -13,7 +13,6 @@ export const isOpenAIResponsesAssistantInputItem = (item: CanonicalOpenAIRespons
   ? item.role === 'assistant'
   : assistantItemTypes.has(item.type);
 
-// Items that can terminate a stored upstream response output (assistant items
-// plus compaction records), marking valid `previous_response_id` split points.
+// Items that can terminate a stored response output, marking valid `previous_response_id` split points.
 export const isOpenAIResponsesOutputBoundaryItem = (item: CanonicalOpenAIResponsesInputItem): boolean =>
   isOpenAIResponsesAssistantInputItem(item) || isOpenAIResponsesCompactionItem(item);

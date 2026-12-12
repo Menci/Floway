@@ -996,7 +996,6 @@ export type OpenAIResponsesReasoningItem = OpenAIResponsesInputReasoning | OpenA
 
 export { isOpenAIResponsesTerminalEvent, isOpenAIResponsesErrorEvent, openaiResponsesResultFromStreamEvent } from './terminal-event.ts';
 export { isOpenAIResponsesAssistantInputItem, isOpenAIResponsesOutputBoundaryItem } from './assistant-items.ts';
-export { partitionOpenAIResponsesTurns, type OpenAIResponsesConversationTurn } from './conversation-turns.ts';
 export {
   WEB_SEARCH_HOSTED_TYPE_NAMES,
   collectOpenAIResponsesToolEntries,

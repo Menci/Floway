@@ -106,7 +106,6 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       const vA = await seedUpstream(repo, 'up_a');
       const store = repo.upstreamResponsesState;
 
-      // Missing upstream or mismatched version must not insert stale/orphan rows.
       await store.upsert({
         upstreamId: 'up_missing',
         apiKeyId: 'key_1',
@@ -229,7 +228,6 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
         expiresAt: 99_000,
       }, savedOther.version);
 
-      // Renaming keeps state intact.
       const stored1 = (await repo.upstreams.getById('up_stateful'))!;
       const renamed = await repo.upstreams.replace({
         previous: stored1,
@@ -238,7 +236,6 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       expect(renamed).not.toBeNull();
       expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_stateful', 'key_1', ['h1'], 1_000)).not.toBeNull();
 
-      // Config edit purges state for that upstream only.
       const stored2 = (await repo.upstreams.getById('up_stateful'))!;
       const updatedConfig = (await repo.upstreams.replace({
         previous: stored2,
@@ -250,7 +247,6 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_stateful', 'key_1', ['h1'], 1_000)).toBeNull();
       expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_other', 'key_1', ['h_other'], 1_000)).not.toBeNull();
 
-      // Manual model edit purges state for that upstream only.
       await repo.upstreamResponsesState.upsert({
         upstreamId: 'up_stateful',
         apiKeyId: 'key_1',
@@ -272,7 +268,6 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       }))!;
       expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_stateful', 'key_1', ['h_manual'], 1_000)).toBeNull();
 
-      // API key softDelete and softDeleteByUserId purge state for those keys only.
       await repo.apiKeys.save(makeApiKeyRecord('key_single', 1, '01'));
       await repo.apiKeys.save(makeApiKeyRecord('key_user2', 2, '02'));
       await repo.apiKeys.save(makeApiKeyRecord('key_keep', 1, '03'));
@@ -296,7 +291,6 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_stateful', 'key_user2', ['h_key_user2'], 1_000)).toBeNull();
       expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_stateful', 'key_keep', ['h_key_keep'], 1_000)).not.toBeNull();
 
-      // Upstream delete purges remaining state for that upstream while keeping other upstreams intact.
       expect(await repo.upstreams.delete('up_stateful')).toBe(true);
       expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_stateful', 'key_keep', ['h_key_keep'], 1_000)).toBeNull();
       expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_other', 'key_1', ['h_other'], 1_000)).not.toBeNull();

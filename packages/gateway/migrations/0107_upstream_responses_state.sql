@@ -17,7 +17,7 @@ CREATE INDEX idx_upstream_responses_state_expires
   ON upstream_responses_state (expires_at);
 
 -- Backfill custom upstream configs with an explicit zero retention (disabled)
--- so every stored custom upstream carries the field expected by the parser.
+-- so stored rows match the canonical `CustomUpstreamConfig` shape.
 UPDATE upstreams
 SET config_json = json_set(config_json, '$.openaiResponsesRetentionSeconds', 0)
 WHERE kind = 'custom'

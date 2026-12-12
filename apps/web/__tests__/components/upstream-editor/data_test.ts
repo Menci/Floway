@@ -1,7 +1,15 @@
 import { expect, test } from 'vitest';
 
 import type { UpstreamRecord } from '../../../src/api/types';
-import { canFetchModelCatalog, createBody, manualModelsSupported, previewRecord, updateBody, valuesFromRecord } from '../../../src/components/upstream-editor/data';
+import {
+  canFetchModelCatalog,
+  createBody,
+  manualModelsSupported,
+  previewRecord,
+  updateBody,
+  valuesFromRecord,
+  type CustomEditorConfig,
+} from '../../../src/components/upstream-editor/data';
 import { upstreamRecord } from '../../api/upstream-fixture';
 
 type CustomRecord = Extract<UpstreamRecord, { kind: 'custom' }>;
@@ -69,10 +77,9 @@ test('Custom editor round-trips openaiResponsesRetentionSeconds and rejects inva
     config: { ...record.config, openaiResponsesRetentionSeconds: 86400 },
   };
   const values = valuesFromRecord(customWithRetention);
-  expect((values.config as CustomRecord['config']).openaiResponsesRetentionSeconds).toBe(86400);
+  expect((values.config as CustomEditorConfig).openaiResponsesRetentionSeconds).toBe(86400);
   expect((createBody(customWithRetention, values).config as CustomRecord['config']).openaiResponsesRetentionSeconds).toBe(86400);
-  expect((updateBody(customWithRetention, values, 'full').config as CustomRecord['config']).openaiResponsesRetentionSeconds).toBe(86400);
 
-  (values.config as Record<string, unknown>).openaiResponsesRetentionSeconds = 'invalid';
+  (values.config as CustomEditorConfig).openaiResponsesRetentionSeconds = 'invalid';
   expect(() => createBody(customWithRetention, values)).toThrow(TypeError);
 });

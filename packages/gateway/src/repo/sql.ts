@@ -6,7 +6,7 @@ import { querySqlPerformanceSlices } from './performance-slices-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { generateSessionToken } from './session-tokens.ts';
 import { SqlSpilledFilesRepo } from './spilled-files-sql.ts';
-import { runStatements } from './sql-batch.ts';
+import { requireChanges, runStatements } from './sql-batch.ts';
 import type {
   AccessRecordsRepo,
   ApiKey,
@@ -276,7 +276,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
         )
         .bind(id),
     ]);
-    return (results[0]?.meta.changes ?? 0) > 0;
+    return requireChanges(results[0], `apiKeys.softDelete(${id})`) > 0;
   }
 
   async softDeleteByUserId(userId: number): Promise<number> {
@@ -292,7 +292,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
         )
         .bind(userId),
     ]);
-    return results[0]?.meta.changes ?? 0;
+    return requireChanges(results[0], `apiKeys.softDeleteByUserId(${userId})`);
   }
 
   async deleteAll(): Promise<void> {

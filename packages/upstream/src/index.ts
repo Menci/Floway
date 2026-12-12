@@ -102,7 +102,6 @@ export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 export { createDecodeProtocolResponseStage } from './pipeline/stages/decode-protocol-response.ts';
 
 export { createEmitOpenAIResponsesStoredRetentionStage } from './pipeline/stages/emit-openai-responses-stored-retention.ts';
-export type { EmitOpenAIResponsesStoredRetentionOptions } from './pipeline/stages/emit-openai-responses-stored-retention.ts';
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';
 export type {

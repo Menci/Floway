@@ -81,8 +81,6 @@ export interface CustomIngressHeaderRule {
   value: string | null;
 }
 
-export { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS };
-
 export interface CustomUpstreamConfig {
   apiKey: string;
   baseUrl: string;

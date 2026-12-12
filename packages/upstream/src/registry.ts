@@ -1,7 +1,6 @@
 import type { FlagDefaults } from './flags.ts';
 import type { UpstreamModelConfig } from './model-config.ts';
 import type { UpstreamModel } from './model.ts';
-import type { ProtocolOperationError } from './pipeline/ops.ts';
 import type { UpstreamPipelineMap } from './pipeline/space.ts';
 import type { UpstreamKind, UpstreamRecord, UpstreamSnapshot } from './record.ts';
 import type { UpstreamRuntimeRepo } from './repo.ts';
@@ -16,10 +15,10 @@ export interface UpstreamGetModelsOptions {
 }
 
 // Complete upstream registration for one `UpstreamKind`: static pipeline map
-// for data-plane dispatch plus management hooks (`defaultFlags`, `getModels`,
-// optional `runScheduledTask`, and optional OpenAI Responses stateful egress
-// capability hooks). Each `@floway-dev/upstream-*` package registers itself
-// into the process-wide `upstreamRegistry` singleton on import.
+// and optional OpenAI Responses stateful egress hooks for data-plane dispatch,
+// plus management hooks (`defaultFlags`, `getModels`, optional `runScheduledTask`).
+// Each `@floway-dev/upstream-*` package registers itself into the process-wide
+// `upstreamRegistry` singleton on import.
 export interface UpstreamRegistration {
   readonly kind: UpstreamKind;
   readonly defaultFlags: FlagDefaults;
@@ -32,7 +31,6 @@ export interface UpstreamRegistration {
     upstream: UpstreamSnapshot,
     inboundHeaders: HttpHeaders,
   ) => readonly (readonly [string, string])[];
-  readonly isOpenAIResponsesPreviousResponseMismatch?: (error: ProtocolOperationError<'openaiResponses'>) => boolean;
 }
 
 export interface UpstreamRegistry {

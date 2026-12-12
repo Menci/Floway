@@ -1,5 +1,7 @@
-import { isOpenAIResponsesAssistantInputItem } from './assistant-items.ts';
-import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
+import {
+  isOpenAIResponsesAssistantInputItem,
+  type CanonicalOpenAIResponsesInputItem,
+} from '@floway-dev/protocols/openai-responses';
 
 export type OpenAIResponsesConversationTurn = {
   readonly role: 'assistant' | 'client';

@@ -33,12 +33,10 @@ type UpstreamDispatchTestRequest<Op extends ProtocolOp> =
   }
   & ProtocolOpMap[Op]['request'];
 
-type UpstreamDispatchTestResponse<Op extends ProtocolOp> = OperationResponse<Op>;
-
 export type UpstreamDispatchTestHandler<Op extends ProtocolOp = ProtocolOp> = (
   req: UpstreamDispatchTestRequest<Op>,
   scope: StageScope<GatewayServices>,
-) => Promise<UpstreamDispatchTestResponse<Op>>;
+) => Promise<OperationResponse<Op>>;
 
 export type UpstreamDispatchTestOverrides = ReadonlyMap<
   string,
@@ -79,24 +77,31 @@ interface DispatchUpstreamStageOptions<Op extends ProtocolOp> {
   readonly unsupportedUpstreamError: (upstreamKind: string) => Err<OperationError<ProtocolError<Op>>>;
 }
 
-interface DispatchUpstreamBranchScope<Op extends ProtocolOp> extends StageScope<GatewayServices> {
-  readonly to: Readonly<Record<string, ((req: UpstreamDispatchTestRequest<Op>) => Promise<UpstreamDispatchTestResponse<Op>>) | undefined>>;
-}
-
-const executeDispatchUpstream = async <Op extends ProtocolOp>(
+const executeDispatchUpstream = async <
+  Op extends ProtocolOp,
+  TReq extends {
+    readonly upstream: UpstreamSnapshot;
+    readonly model: UpstreamModel;
+    readonly payload: ProtocolOpMap[Op]['request']['payload'];
+    readonly 'inbound.http.headers': HttpHeaders;
+  },
+  TRes extends { readonly response: ProtocolOperationResult<Op> },
+>(
   op: Op,
   options: DispatchUpstreamStageOptions<Op>,
-  req: UpstreamDispatchTestRequest<Op>,
-  scope: DispatchUpstreamBranchScope<Op>,
-): Promise<UpstreamDispatchTestResponse<Op>> => {
+  req: TReq,
+  scope: StageScope<GatewayServices> & {
+    readonly to: Readonly<Record<string, ((req: TReq) => Promise<TRes>) | undefined>>;
+  },
+): Promise<TRes | OperationResponse<Op> | { readonly response: ProtocolOperationResult<Op> }> => {
   if (testOverrides !== null) {
     const handler = testOverrides.get(req.upstream.kind)?.[op] as
       | UpstreamDispatchTestHandler<Op>
       | undefined;
     if (handler === undefined) {
-      return { response: options.unsupportedUpstreamError(req.upstream.kind) } as UpstreamDispatchTestResponse<Op>;
+      return { response: options.unsupportedUpstreamError(req.upstream.kind) };
     }
-    const res = await handler(req, scope);
+    const res = await handler(req as unknown as UpstreamDispatchTestRequest<Op>, scope);
     if (!res.response.ok) {
       scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
     }
@@ -104,7 +109,7 @@ const executeDispatchUpstream = async <Op extends ProtocolOp>(
   }
   const target = scope.to[req.upstream.kind];
   if (target === undefined) {
-    return { response: options.unsupportedUpstreamError(req.upstream.kind) } as UpstreamDispatchTestResponse<Op>;
+    return { response: options.unsupportedUpstreamError(req.upstream.kind) };
   }
   const res = await target(req);
   if (!res.response.ok) {
@@ -113,7 +118,11 @@ const executeDispatchUpstream = async <Op extends ProtocolOp>(
   return res;
 };
 
-const createBaseDispatchUpstreamStage = <Op extends Exclude<ProtocolOp, 'openaiResponses'>>(
+// Routes upstream execution strictly through registered upstream pipelines in
+// `upstreamRegistry` so gateway data-plane stays decoupled from concrete
+// `@floway-dev/upstream-*` packages. Callers inject their protocol error
+// builder so this branch carries zero protocol-specific error shapes.
+export const createDispatchUpstreamStage = <Op extends Exclude<ProtocolOp, 'openaiResponses'>>(
   op: Op,
   options: DispatchUpstreamStageOptions<Op>,
 ) => {
@@ -140,16 +149,11 @@ const createBaseDispatchUpstreamStage = <Op extends Exclude<ProtocolOp, 'openaiR
         },
       },
     }),
-    execute: (req, scope) => executeDispatchUpstream(
-      op,
-      options,
-      req as UpstreamDispatchTestRequest<Op>,
-      scope as unknown as DispatchUpstreamBranchScope<Op>,
-    ),
+    execute: (req, scope) => executeDispatchUpstream(op, options, req, scope),
   }).to(targets);
 };
 
-const createOpenAIResponsesDispatchUpstreamStage = (
+export const createOpenAIResponsesDispatchUpstreamStage = (
   options: DispatchUpstreamStageOptions<'openaiResponses'>,
 ) => {
   const op = 'openaiResponses' as const;
@@ -178,33 +182,6 @@ const createOpenAIResponsesDispatchUpstreamStage = (
         },
       },
     }),
-    execute: (req, scope) => executeDispatchUpstream(
-      op,
-      options,
-      req,
-      scope as unknown as DispatchUpstreamBranchScope<'openaiResponses'>,
-    ),
+    execute: (req, scope) => executeDispatchUpstream(op, options, req, scope),
   }).to(targets);
 };
-
-// Routes upstream execution strictly through registered upstream pipelines in
-// `upstreamRegistry` so gateway data-plane stays decoupled from concrete
-// `@floway-dev/upstream-*` packages. Callers inject their protocol error
-// builder so this branch carries zero protocol-specific error shapes.
-export function createDispatchUpstreamStage(
-  op: 'openaiResponses',
-  options: DispatchUpstreamStageOptions<'openaiResponses'>,
-): ReturnType<typeof createOpenAIResponsesDispatchUpstreamStage>;
-export function createDispatchUpstreamStage<Op extends Exclude<ProtocolOp, 'openaiResponses'>>(
-  op: Op,
-  options: DispatchUpstreamStageOptions<Op>,
-): ReturnType<typeof createBaseDispatchUpstreamStage<Op>>;
-export function createDispatchUpstreamStage(
-  op: ProtocolOp,
-  options: DispatchUpstreamStageOptions<any>,
-): ReturnType<typeof createOpenAIResponsesDispatchUpstreamStage> | ReturnType<typeof createBaseDispatchUpstreamStage<any>> {
-  if (op === 'openaiResponses') {
-    return createOpenAIResponsesDispatchUpstreamStage(options);
-  }
-  return createBaseDispatchUpstreamStage(op, options);
-}

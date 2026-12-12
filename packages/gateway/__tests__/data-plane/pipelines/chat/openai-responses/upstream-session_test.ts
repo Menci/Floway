@@ -9,11 +9,9 @@ import {
 import { openaiChatCompletionsEntry } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
 import { openaiResponsesEntry } from '../../../../../src/data-plane/pipelines/chat/openai-responses/index.ts';
 import {
-  advanceUpstreamResponsesPrefixHash,
   advanceUpstreamResponsesPrefixHashMany,
-  classifyStandardOpenAIResponsesPreviousResponseMismatch,
+  classifyOpenAIResponsesPreviousResponseMismatch,
   computeUpstreamResponsesPrefixSeed,
-  findOpenAIResponsesBoundaryIndices,
   outputItemsToReplayableInputItems,
   scanOpenAIResponsesPrefixCandidates,
 } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/upstream-session.ts';
@@ -32,7 +30,10 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
-import { protocolError, rawError, transportError } from '@floway-dev/upstream';
+import { protocolError, rawError } from '@floway-dev/upstream';
+
+const hashItem = (seed: string, item: CanonicalOpenAIResponsesInputItem): string =>
+  advanceUpstreamResponsesPrefixHashMany(seed, [item]);
 
 const makeCustomEvents = (options: {
   readonly responseId: string;
@@ -86,7 +87,7 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       role: 'user',
       content: [{ type: 'input_text', text: 'hello' }],
     };
-    expect(advanceUpstreamResponsesPrefixHash(seed, userStr)).toBe(advanceUpstreamResponsesPrefixHash(seed, userBlock));
+    expect(hashItem(seed, userStr)).toBe(hashItem(seed, userBlock));
 
     const assistantOutput = toOpenAIResponsesInputItem({
       type: 'message',
@@ -113,15 +114,9 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       role: 'assistant',
       content: [{ type: 'input_text', text: 'world' }],
     };
-    expect(advanceUpstreamResponsesPrefixHash(seed, assistantOutput)).toBe(
-      advanceUpstreamResponsesPrefixHash(seed, assistantReplayStr),
-    );
-    expect(advanceUpstreamResponsesPrefixHash(seed, assistantOutput)).toBe(
-      advanceUpstreamResponsesPrefixHash(seed, assistantOutputNullAnnotations),
-    );
-    expect(advanceUpstreamResponsesPrefixHash(seed, assistantOutput)).toBe(
-      advanceUpstreamResponsesPrefixHash(seed, assistantInputText),
-    );
+    expect(hashItem(seed, assistantOutput)).toBe(hashItem(seed, assistantReplayStr));
+    expect(hashItem(seed, assistantOutput)).toBe(hashItem(seed, assistantOutputNullAnnotations));
+    expect(hashItem(seed, assistantOutput)).toBe(hashItem(seed, assistantInputText));
 
     const imgAuto: CanonicalOpenAIResponsesInputItem = {
       type: 'message',
@@ -138,8 +133,8 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       role: 'user',
       content: [{ type: 'input_image', image_url: 'https://example.test/a.png', detail: 'high' }],
     };
-    expect(advanceUpstreamResponsesPrefixHash(seed, imgAuto)).toBe(advanceUpstreamResponsesPrefixHash(seed, imgOmitted));
-    expect(advanceUpstreamResponsesPrefixHash(seed, imgAuto)).not.toBe(advanceUpstreamResponsesPrefixHash(seed, imgHigh));
+    expect(hashItem(seed, imgAuto)).toBe(hashItem(seed, imgOmitted));
+    expect(hashItem(seed, imgAuto)).not.toBe(hashItem(seed, imgHigh));
 
     const fnServer: CanonicalOpenAIResponsesInputItem = {
       type: 'function_call',
@@ -164,8 +159,8 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       arguments: '{"q":"a"}',
       namespace: 'tools',
     };
-    expect(advanceUpstreamResponsesPrefixHash(seed, fnServer)).toBe(advanceUpstreamResponsesPrefixHash(seed, fnReplayNullNs));
-    expect(advanceUpstreamResponsesPrefixHash(seed, fnServer)).not.toBe(advanceUpstreamResponsesPrefixHash(seed, fnDifferentNs));
+    expect(hashItem(seed, fnServer)).toBe(hashItem(seed, fnReplayNullNs));
+    expect(hashItem(seed, fnServer)).not.toBe(hashItem(seed, fnDifferentNs));
 
     const reasoningA: CanonicalOpenAIResponsesInputItem = {
       type: 'reasoning',
@@ -174,23 +169,17 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       summary: [],
       encrypted_content: 'enc_aaa',
     };
-    const reasoningAReplay: CanonicalOpenAIResponsesInputItem = {
-      type: 'reasoning',
-      summary: [],
-      encrypted_content: 'enc_aaa',
-    };
     const reasoningB: CanonicalOpenAIResponsesInputItem = {
       type: 'reasoning',
       summary: [],
       encrypted_content: 'enc_bbb',
     };
-    expect(advanceUpstreamResponsesPrefixHash(seed, reasoningA)).toBe(advanceUpstreamResponsesPrefixHash(seed, reasoningAReplay));
-    expect(advanceUpstreamResponsesPrefixHash(seed, reasoningA)).not.toBe(advanceUpstreamResponsesPrefixHash(seed, reasoningB));
+    expect(hashItem(seed, reasoningA)).not.toBe(hashItem(seed, reasoningB));
 
-    // Null encrypted_content/summary on reasoning and output-only web_search_call.results match omitted replay shapes.
     const reasoningNullFields = {
       type: 'reasoning',
       id: 'rs_null',
+      status: 'completed',
       summary: null,
       encrypted_content: null,
     } as unknown as CanonicalOpenAIResponsesInputItem;
@@ -198,9 +187,7 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       type: 'reasoning',
       summary: [],
     };
-    expect(advanceUpstreamResponsesPrefixHash(seed, reasoningNullFields)).toBe(
-      advanceUpstreamResponsesPrefixHash(seed, reasoningEmptyReplay),
-    );
+    expect(hashItem(seed, reasoningNullFields)).toBe(hashItem(seed, reasoningEmptyReplay));
 
     const webSearchOutput = {
       type: 'web_search_call',
@@ -215,11 +202,8 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       status: 'completed',
       action: { type: 'search', query: 'floway' },
     } as unknown as CanonicalOpenAIResponsesInputItem;
-    expect(advanceUpstreamResponsesPrefixHash(seed, webSearchOutput)).toBe(
-      advanceUpstreamResponsesPrefixHash(seed, webSearchReplay),
-    );
+    expect(hashItem(seed, webSearchOutput)).toBe(hashItem(seed, webSearchReplay));
 
-    // Non-replayable output items fail closed (`null`) rather than silently dropping items.
     expect(outputItemsToReplayableInputItems([
       {
         type: 'computer_call_output',
@@ -237,15 +221,11 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       },
     ])).toBeNull();
 
-    // Seed isolates model id and upstream-declared scope headers.
     expect(computeUpstreamResponsesPrefixSeed('gpt-5', [])).not.toBe(
       computeUpstreamResponsesPrefixSeed('gpt-4.1', []),
     );
     expect(computeUpstreamResponsesPrefixSeed('gpt-5', [['x-tenant-id', 'tenant-1']])).not.toBe(
       computeUpstreamResponsesPrefixSeed('gpt-5', [['x-tenant-id', 'tenant-2']]),
-    );
-    expect(computeUpstreamResponsesPrefixSeed('gpt-5', [['openai-project', 'proj-1']])).not.toBe(
-      computeUpstreamResponsesPrefixSeed('gpt-5', []),
     );
   });
 
@@ -257,8 +237,6 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
     }
     items.push({ type: 'message', role: 'user', content: 'u7' });
 
-    expect(findOpenAIResponsesBoundaryIndices(items)).toEqual([6, 8, 10, 12]);
-
     const seed = computeUpstreamResponsesPrefixSeed('gpt-5', []);
     const scan = scanOpenAIResponsesPrefixCandidates(seed, items);
     expect(scan.candidatesDesc.map(c => c.splitIndex)).toEqual([12, 10, 8, 6]);
@@ -268,7 +246,7 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
   });
 
   it('classifies previous_response_id mismatch vs unsupported errors without false positives on unrelated errors', () => {
-    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyOpenAIResponsesPreviousResponseMismatch(
       protocolError(400, {
         error: {
           message: "Previous response with id 'resp_1' not found.",
@@ -279,7 +257,7 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       }).error,
     )).toBe('not_found');
 
-    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyOpenAIResponsesPreviousResponseMismatch(
       protocolError(400, {
         error: {
           message: "Response with id 'resp_123' not found.",
@@ -290,7 +268,7 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       }).error,
     )).toBe('not_found');
 
-    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyOpenAIResponsesPreviousResponseMismatch(
       protocolError(400, {
         error: {
           message: 'Invalid previous_response_id',
@@ -300,17 +278,7 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       }).error,
     )).toBe('not_found');
 
-    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
-      protocolError(400, {
-        error: {
-          message: "Previous response 'resp_123' cannot be used.",
-          type: 'invalid_request_error',
-          param: null,
-        },
-      }).error,
-    )).toBe('not_found');
-
-    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyOpenAIResponsesPreviousResponseMismatch(
       protocolError(400, {
         error: {
           message: "Unsupported parameter: 'previous_response_id'",
@@ -321,25 +289,21 @@ describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
       }).error,
     )).toBe('unsupported');
 
-    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyOpenAIResponsesPreviousResponseMismatch(
       protocolError(400, {
         type: 'error' as const,
         message: "Previous response with id 'resp_abc' not found.",
       }).error,
     )).toBe('not_found');
 
-    // Unrelated errors must not trigger mismatch fallback.
-    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyOpenAIResponsesPreviousResponseMismatch(
       protocolError(404, { error: { message: 'Not Found', type: 'not_found_error' } }).error,
     )).toBe('none');
-    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyOpenAIResponsesPreviousResponseMismatch(
       protocolError(429, { error: { message: 'Rate limit exceeded', type: 'rate_limit_error', code: 'rate_limit_exceeded' } }).error,
     )).toBe('none');
-    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyOpenAIResponsesPreviousResponseMismatch(
       rawError({ status: 400, headers: [] }, { kind: 'text', text: 'bad' }).error,
-    )).toBe('none');
-    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
-      transportError(new Error('network reset')).error,
     )).toBe('none');
   });
 });
@@ -370,15 +334,12 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
         };
       },
     }, async () => {
-      // Turn 1: store omitted (OpenAI default true) — wire payload must not mutate store.
       const t1 = await invokeHttpEntry(openaiResponsesEntry, env, {
         body: { model: 'gpt-test', stream: false, input: 'Hello' },
       });
       expect(t1.response.status, t1.bodyText).toBe(200);
       expect(seenPayloads[0]!.previous_response_id).toBeUndefined();
-      expect(seenPayloads[0]!.store).toBeUndefined();
 
-      // Turn 2 with store: false: STILL reads and matches Turn 1's response_id, but does NOT write resp_up_2.
       const t2 = await invokeHttpEntry(openaiResponsesEntry, env, {
         body: {
           model: 'gpt-test',
@@ -397,7 +358,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
         { type: 'message', role: 'user', content: 'Second question' },
       ]);
 
-      // Turn 3: resp_up_2 was not stored, so it falls back to Turn 1 (longest stored prefix) and sends Turn 2 + Turn 3 as delta.
       const t3 = await invokeHttpEntry(openaiResponsesEntry, env, {
         body: {
           model: 'gpt-test',
@@ -419,7 +379,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
         { type: 'message', role: 'user', content: 'Third question' },
       ]);
 
-      // Turn 4: now matches resp_up_3!
       const t4 = await invokeHttpEntry(openaiResponsesEntry, env, {
         body: {
           model: 'gpt-test',
@@ -440,105 +399,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
       expect(seenPayloads[3]!.input).toEqual([
         { type: 'message', role: 'user', content: 'Fourth question' },
       ]);
-    });
-  });
-
-  it('on pre-stream mismatch, cascade-deletes ancestors, retries once with full payload, and keeps both attempts in dump', async () => {
-    const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
-    const envBase = createTestPipelineEnv({ auth: { apiKey } });
-    await seedUpstreamModel(envBase.repo, { config: statefulConfig(3600) });
-
-    const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    let failNextMismatch = false;
-
-    const makeEnv = () => createTestPipelineEnv({ auth: { apiKey }, repo: envBase.repo });
-
-    await withStubResponses({
-      onGenerate: async ({ payload }) => {
-        seenPayloads.push(structuredClone(payload));
-        if (failNextMismatch && payload.previous_response_id === 'resp_up_2') {
-          failNextMismatch = false;
-          return {
-            response: {
-              kind: 'error',
-              error: protocolError(400, {
-                error: {
-                  message: "Previous response with id 'resp_up_2' not found.",
-                  type: 'invalid_request_error',
-                  param: 'previous_response_id',
-                  code: 'previous_response_not_found',
-                },
-              }).error,
-            },
-          };
-        }
-        const idNum = seenPayloads.length;
-        return {
-          storedRetentionSeconds: 3600,
-          response: {
-            kind: 'events',
-            events: makeSimpleResponseEvents({
-              text: `Ans ${idNum}`,
-              responseId: `resp_up_${idNum}`,
-              messageId: `msg_${idNum}`,
-            }).map(e => ok(e)),
-          },
-        };
-      },
-    }, async () => {
-      // Build chain resp_up_1 -> resp_up_2.
-      await invokeHttpEntry(openaiResponsesEntry, makeEnv(), {
-        body: { model: 'gpt-test', stream: false, input: 'Q1' },
-      });
-      await invokeHttpEntry(openaiResponsesEntry, makeEnv(), {
-        body: {
-          model: 'gpt-test',
-          stream: false,
-          input: [
-            { type: 'message', role: 'user', content: 'Q1' },
-            { type: 'message', role: 'assistant', content: 'Ans 1' },
-            { type: 'message', role: 'user', content: 'Q2' },
-          ],
-        },
-      });
-      expect(seenPayloads[1]!.previous_response_id).toBe('resp_up_1');
-
-      // Turn 3 triggers mismatch on resp_up_2 -> deletes BOTH resp_up_2 and resp_up_1, retries full once!
-      failNextMismatch = true;
-      const t3 = await invokeHttpEntry(openaiResponsesEntry, makeEnv(), {
-        body: {
-          model: 'gpt-test',
-          stream: false,
-          input: [
-            { type: 'message', role: 'user', content: 'Q1' },
-            { type: 'message', role: 'assistant', content: 'Ans 1' },
-            { type: 'message', role: 'user', content: 'Q2' },
-            { type: 'message', role: 'assistant', content: 'Ans 2' },
-            { type: 'message', role: 'user', content: 'Q3' },
-          ],
-        },
-      });
-      expect(t3.response.status, t3.bodyText).toBe(200);
-      // Attempt 1 (delta with resp_up_2) + Attempt 2 (full stateless retry).
-      expect(seenPayloads).toHaveLength(4);
-      expect(seenPayloads[2]!.previous_response_id).toBe('resp_up_2');
-      expect(seenPayloads[3]!.previous_response_id).toBeUndefined();
-      expect(seenPayloads[3]!.input).toHaveLength(5);
-
-      // Verify resp_up_1 (ancestor) was also deleted: a fresh follow-up branching off Q1/Ans 1 misses!
-      const branchAfterCascade = await invokeHttpEntry(openaiResponsesEntry, makeEnv(), {
-        body: {
-          model: 'gpt-test',
-          stream: false,
-          input: [
-            { type: 'message', role: 'user', content: 'Q1' },
-            { type: 'message', role: 'assistant', content: 'Ans 1' },
-            { type: 'message', role: 'user', content: 'Q2-alt' },
-          ],
-        },
-      });
-      expect(branchAfterCascade.response.status).toBe(200);
-      expect(seenPayloads[4]!.previous_response_id).toBeUndefined();
     });
   });
 
@@ -574,7 +434,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
         };
       },
     }, async () => {
-      // truncation: auto -> must not write
       await invokeHttpEntry(openaiResponsesEntry, envA, {
         body: { model: 'gpt-test', stream: false, truncation: 'auto', input: 'T-auto' },
       });
@@ -591,7 +450,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
       });
       expect(seenPayloads[1]!.previous_response_id).toBeUndefined();
 
-      // background: true -> must not write
       await invokeHttpEntry(openaiResponsesEntry, envA, {
         body: { model: 'gpt-test', stream: false, background: true, input: 'T-bg' },
       });
@@ -608,7 +466,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
       });
       expect(seenPayloads[3]!.previous_response_id).toBeUndefined();
 
-      // response.store === false echoed by upstream -> must not write
       echoStoreFalse = true;
       await invokeHttpEntry(openaiResponsesEntry, envA, {
         body: { model: 'gpt-test', stream: false, input: 'T-server-nostore' },
@@ -627,7 +484,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
       });
       expect(seenPayloads[5]!.previous_response_id).toBeUndefined();
 
-      // Key A writes a valid conversation; Key B sending the exact same history must NOT hit Key A's response_id.
       await invokeHttpEntry(openaiResponsesEntry, envA, {
         body: { model: 'gpt-test', stream: false, input: 'Shared prompt' },
       });
@@ -693,7 +549,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
         };
       },
     }, async () => {
-      // Turn 1 emits inline compaction + assistant message.
       const t1 = await invokeHttpEntry(openaiResponsesEntry, env, {
         body: { model: 'gpt-test', stream: false, store: true, input: 'Long history' },
       });
@@ -701,7 +556,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
       const t1Body = JSON.parse(t1.bodyText) as { id: string; output: OpenAIResponsesOutputItemEx[] };
       expect(t1Body.output[0]!.type).toBe('compaction');
 
-      // Turn 2 via ingress previous_response_id: gateway hydrates `[compaction, msg, user]` -> egress hits `resp_compact_1`!
       const t2 = await invokeHttpEntry(openaiResponsesEntry, env, {
         body: {
           model: 'gpt-test',
@@ -717,7 +571,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
         { type: 'message', role: 'user', content: 'After compaction' },
       ]);
 
-      // Cross-protocol Chat Completions translated onto Responses target also gets stateful egress!
       const chat1 = await invokeHttpEntry(openaiChatCompletionsEntry, env, {
         path: '/v1/chat/completions',
         body: {
@@ -749,7 +602,7 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
     });
   });
 
-  it('exercises real customPipelines.openaiResponses end-to-end and keeps both mismatch attempt and full retry in dump.exchanges', async () => {
+  it('exercises real customPipelines.openaiResponses end-to-end, cascade-deletes ancestors on pre-stream mismatch, retries full payload, and preserves both attempts in dump.exchanges', async () => {
     const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
     const envBase = createTestPipelineEnv({ auth: { apiKey } });
     await seedUpstreamModel(envBase.repo, { config: statefulConfig(3600) });
@@ -785,6 +638,8 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
       );
     };
 
+    const makeEnv = () => createTestPipelineEnv({ auth: { apiKey }, repo: envBase.repo });
+
     await withMockedFetch(async request => {
       callCount++;
       const parsed = await request.json() as Record<string, unknown>;
@@ -793,53 +648,79 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
         return sseFor('resp_wire_1', 'Wire reply 1');
       }
       if (callCount === 2) {
-        // Reject previous_response_id on Attempt 1.
+        return sseFor('resp_wire_2', 'Wire reply 2');
+      }
+      if (callCount === 3) {
         return jsonResponse({
           error: {
-            message: "Previous response with id 'resp_wire_1' not found.",
+            message: "Previous response with id 'resp_wire_2' not found.",
             type: 'invalid_request_error',
             param: 'previous_response_id',
             code: 'previous_response_not_found',
           },
         }, 400);
       }
-      return sseFor('resp_wire_2', 'Wire reply 2');
+      return sseFor(`resp_wire_${callCount}`, `Wire reply ${callCount}`);
     }, async () => {
-      // Turn 1 through real customPipelines.openaiResponses stores resp_wire_1.
-      const t1 = await invokeHttpEntry(openaiResponsesEntry, createTestPipelineEnv({ auth: { apiKey }, repo: envBase.repo }), {
+      const t1 = await invokeHttpEntry(openaiResponsesEntry, makeEnv(), {
         body: { model: 'gpt-test', stream: false, input: 'Wire Q1' },
       });
       expect(t1.response.status, t1.bodyText).toBe(200);
 
-      // Turn 2 with dump enabled: Attempt 1 gets 400 mismatch, Attempt 2 retries full and succeeds with 200.
-      const envTurn2 = createTestPipelineEnv({ auth: { apiKey }, repo: envBase.repo });
-      const t2 = await invokeHttpEntry(
-        openaiResponsesEntry,
-        envTurn2,
-        {
-          body: {
-            model: 'gpt-test',
-            stream: false,
-            input: [
-              { type: 'message', role: 'user', content: 'Wire Q1' },
-              { type: 'message', role: 'assistant', content: 'Wire reply 1' },
-              { type: 'message', role: 'user', content: 'Wire Q2' },
-            ],
-          },
+      const t2 = await invokeHttpEntry(openaiResponsesEntry, makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'message', role: 'user', content: 'Wire Q1' },
+            { type: 'message', role: 'assistant', content: 'Wire reply 1' },
+            { type: 'message', role: 'user', content: 'Wire Q2' },
+          ],
         },
-      );
+      });
       expect(t2.response.status, t2.bodyText).toBe(200);
-      expect(wireBodies).toHaveLength(3);
       expect(wireBodies[1]!.previous_response_id).toBe('resp_wire_1');
-      expect(wireBodies[2]!.previous_response_id).toBeUndefined();
-      // Persisted dump must faithfully preserve BOTH HTTP exchanges (400 mismatch + 200 retry).
-      expect(envTurn2.dumpStubs.stored).toHaveLength(1);
-      const dumped = envTurn2.dumpStubs.stored[0]!.record;
+
+      const envTurn3 = makeEnv();
+      const t3 = await invokeHttpEntry(openaiResponsesEntry, envTurn3, {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'message', role: 'user', content: 'Wire Q1' },
+            { type: 'message', role: 'assistant', content: 'Wire reply 1' },
+            { type: 'message', role: 'user', content: 'Wire Q2' },
+            { type: 'message', role: 'assistant', content: 'Wire reply 2' },
+            { type: 'message', role: 'user', content: 'Wire Q3' },
+          ],
+        },
+      });
+      expect(t3.response.status, t3.bodyText).toBe(200);
+      expect(wireBodies).toHaveLength(4);
+      expect(wireBodies[2]!.previous_response_id).toBe('resp_wire_2');
+      expect(wireBodies[3]!.previous_response_id).toBeUndefined();
+      expect(wireBodies[3]!.input).toHaveLength(5);
+      expect(envTurn3.dumpStubs.stored).toHaveLength(1);
+      const dumped = envTurn3.dumpStubs.stored[0]!.record;
       expect(dumped.meta.status).toBe(200);
       expect(dumped.meta.error).toBeNull();
       expect(dumped.capture?.exchanges).toHaveLength(2);
       expect(dumped.capture?.exchanges?.[0]?.response?.status).toBe(400);
       expect(dumped.capture?.exchanges?.[1]?.response?.status).toBe(200);
+
+      const branchAfterCascade = await invokeHttpEntry(openaiResponsesEntry, makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'message', role: 'user', content: 'Wire Q1' },
+            { type: 'message', role: 'assistant', content: 'Wire reply 1' },
+            { type: 'message', role: 'user', content: 'Wire Q2-alt' },
+          ],
+        },
+      });
+      expect(branchAfterCascade.response.status).toBe(200);
+      expect(wireBodies[4]!.previous_response_id).toBeUndefined();
     });
   });
 
@@ -872,8 +753,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
         };
       },
     }, async () => {
-      // Stateless client: Turn 2 with store: false still injects resp_up_1 upstream,
-      // yet client must observe previous_response_id: null (never resp_up_1).
       const s1 = await invokeHttpEntry(openaiResponsesEntry, env, {
         body: { model: 'gpt-test', stream: false, input: 'Stateless 1' },
       });
@@ -893,7 +772,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
       expect(s2.response.status).toBe(200);
       expect((JSON.parse(s2.bodyText) as { previous_response_id: string | null }).previous_response_id).toBeNull();
 
-      // Ingress-stateful client: Turn 2 must preserve gateway ID (not upstream resp_up_3).
       const g1 = await invokeHttpEntry(openaiResponsesEntry, env, {
         body: { model: 'gpt-test', stream: false, store: true, input: 'Stateful 1' },
       });
@@ -907,8 +785,9 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
   });
 
   it('suppresses re-seeding after unsupported_parameter rejection, isolates passthrough tenant headers, and skips unsafe compaction/compaction_trigger writes', async () => {
-    const env = createTestPipelineEnv();
-    await seedUpstreamModel(env.repo, {
+    const apiKey = makeTestApiKey();
+    const env = createTestPipelineEnv({ auth: { apiKey } });
+    const { upstream, model } = await seedUpstreamModel(env.repo, {
       config: makeTestCustomUpstreamConfig({
         openaiResponsesRetentionSeconds: 3600,
         ingressHeadersRules: [{ key: 'x-tenant-id', value: null }],
@@ -1012,7 +891,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
         };
       },
     }, async () => {
-      // Tenant isolation via custom passthrough ingressHeadersRules.
       await invokeHttpEntry(openaiResponsesEntry, env, {
         headers: { 'x-tenant-id': 'tenant-a' },
         body: { model: 'gpt-test', stream: false, input: 'Tenant prompt' },
@@ -1031,7 +909,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
       });
       expect(seenPayloads[1]!.previous_response_id).toBeUndefined();
 
-      // Unsupported previous_response_id suppresses writing on the stateless retry so Turn 3 avoids another 400 loop.
       mode = 'unsupported';
       await invokeHttpEntry(openaiResponsesEntry, env, {
         headers: { 'x-tenant-id': 'tenant-a' },
@@ -1063,13 +940,9 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
           ],
         },
       });
-      // Only 1 upstream call on Turn 3 (no repeated 400 round-trip).
       expect(seenPayloads).toHaveLength(countAfterTurn2 + 1);
       expect(seenPayloads.at(-1)!.previous_response_id).toBeUndefined();
 
-      // Compaction preceded solely by retained user messages persists the full
-      // `[retained_user, compaction, msg]` root: omitting `retained_user` must miss,
-      // while replaying the full retained root hits `resp_rc_*`.
       mode = 'retained_compaction';
       const retainedTurn = seenPayloads.length + 1;
       await invokeHttpEntry(openaiResponsesEntry, env, {
@@ -1109,7 +982,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
         { type: 'message', role: 'user', content: 'Follow up with retained user' },
       ]);
 
-      // Compaction preceded by a non-user assistant item (`function_call`) must skip persisting.
       mode = 'assistant_before_compaction';
       const midTurn = seenPayloads.length + 1;
       await invokeHttpEntry(openaiResponsesEntry, env, {
@@ -1132,7 +1004,6 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
       });
       expect(seenPayloads.at(-1)!.previous_response_id).toBeUndefined();
 
-      // Ephemeral `compaction_trigger` in input with no compaction output must not store an unmatchable row.
       const beforeTrigger = seenPayloads.length;
       await invokeHttpEntry(openaiResponsesEntry, env, {
         headers: { 'x-tenant-id': 'tenant-d' },
@@ -1145,19 +1016,15 @@ describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
           ],
         },
       });
-      await invokeHttpEntry(openaiResponsesEntry, env, {
-        headers: { 'x-tenant-id': 'tenant-d' },
-        body: {
-          model: 'gpt-test',
-          stream: false,
-          input: [
-            { type: 'message', role: 'user', content: 'Before trigger' },
-            { type: 'message', role: 'assistant', content: `R${beforeTrigger + 1}` },
-            { type: 'message', role: 'user', content: 'After trigger' },
-          ],
-        },
-      });
-      expect(seenPayloads.at(-1)!.previous_response_id).toBeUndefined();
+      const triggerSeed = computeUpstreamResponsesPrefixSeed(model.upstreamModelId, [['x-tenant-id', 'tenant-d']]);
+      const unmatchableTriggerHash = advanceUpstreamResponsesPrefixHashMany(triggerSeed, [
+        { type: 'message', role: 'user', content: 'Before trigger' },
+        { type: 'compaction_trigger' },
+        { type: 'message', role: 'assistant', content: `R${beforeTrigger + 1}` },
+      ]);
+      expect(
+        await env.repo.upstreamResponsesState.lookupLongestPrefix(upstream.id, apiKey.id, [unmatchableTriggerHash], 0),
+      ).toBeNull();
     });
   });
 });

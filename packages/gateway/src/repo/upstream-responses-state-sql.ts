@@ -1,3 +1,4 @@
+import { requireChanges } from './sql-batch.ts';
 import type {
   StoredUpstreamResponsesState,
   UpstreamResponsesStateMatch,
@@ -94,8 +95,7 @@ export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo
              ON s.upstream_id = ?
             AND s.api_key_id = ?
             AND s.prefix_hash = a.parent_prefix_hash
-           WHERE a.parent_prefix_hash IS NOT NULL
-             AND a.depth < ?
+           WHERE a.depth < ?
          )
          DELETE FROM upstream_responses_state
          WHERE upstream_id = ?
@@ -113,7 +113,7 @@ export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo
         apiKeyId,
       )
       .run();
-    return result.meta.changes ?? 0;
+    return requireChanges(result, `upstreamResponsesState.deleteAncestors(${upstreamId}, ${apiKeyId})`);
   }
 
   async deleteExpiredBatch(nowMs: number, limit: number): Promise<number> {
@@ -130,6 +130,6 @@ export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo
       )
       .bind(nowMs, limit)
       .run();
-    return result.meta.changes ?? 0;
+    return requireChanges(result, 'upstreamResponsesState.deleteExpiredBatch');
   }
 }

@@ -18,6 +18,7 @@ import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaborati
 import { shimOpenAIResponsesCustomToolStage } from './stages/shim-custom-tool.ts';
 import {
   createDispatchUpstreamStage,
+  createOpenAIResponsesDispatchUpstreamStage,
   createRecordMeteringStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -53,7 +54,7 @@ export const openaiResponsesTarget = compose({
       missingTerminalMessage: OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
       createTracker: createOpenAIResponsesStreamCompletenessTracker,
     }),
-    createDispatchUpstreamStage('openaiResponses', {
+    createOpenAIResponsesDispatchUpstreamStage({
       unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponses'),
     }),
   ],

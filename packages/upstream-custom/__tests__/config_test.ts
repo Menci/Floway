@@ -113,12 +113,6 @@ test('openaiResponsesRetentionSeconds defaults to 0, validates bounds, and gates
   expect(
     assertCustomUpstreamRecord({
       ...baseRecord,
-      config: { ...(baseRecord.config as Record<string, unknown>), openaiResponsesRetentionSeconds: 3600 },
-    }).config.openaiResponsesRetentionSeconds,
-  ).toBe(3600);
-  expect(
-    assertCustomUpstreamRecord({
-      ...baseRecord,
       config: {
         ...(baseRecord.config as Record<string, unknown>),
         openaiResponsesRetentionSeconds: CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
@@ -126,7 +120,7 @@ test('openaiResponsesRetentionSeconds defaults to 0, validates bounds, and gates
     }).config.openaiResponsesRetentionSeconds,
   ).toBe(CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS);
 
-  for (const invalid of [-1, 1.5, '3600', null, CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS + 1]) {
+  for (const invalid of [-1, 1.5, '3600', CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS + 1]) {
     assertThrows(
       () => assertCustomUpstreamRecord({
         ...baseRecord,

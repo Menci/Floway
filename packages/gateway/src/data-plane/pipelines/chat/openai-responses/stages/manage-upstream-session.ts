@@ -12,16 +12,19 @@ import {
   findLastCompactionIndex,
   outputItemsToReplayableInputItems,
   scanOpenAIResponsesPrefixCandidates,
+  type UpstreamResponsesPrefixCandidate,
+  type UpstreamResponsesPrefixScan,
 } from '../lib/upstream-session.ts';
 import {
   defineStep,
-  isStream,
   ok,
   optional,
   required,
   service,
   transformStream,
   type HttpHeaders,
+  type StageScope,
+  type Stream,
 } from '@floway-dev/pipeline';
 import {
   isOpenAIResponsesCompactionItem,
@@ -34,35 +37,40 @@ import {
 import {
   operationOk,
   upstreamRegistry,
+  type OperationStreamError,
   type ProtocolOperationResult,
   type UpstreamModel,
+  type UpstreamRegistration,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-interface SentWriteAnchor {
-  // Hash of the input prefix already accounted for up to `trailingInput`.
-  readonly prefixHash: string;
-  // Trailing items sent after `prefixHash`, eagerly folded into a scalar hash
-  // before entering `transformStream` so `req.payload` stays GC-eligible.
-  readonly trailingInput: readonly CanonicalOpenAIResponsesInputItem[];
-  // `parent_prefix_hash` for the new row (`null` for stateless/full requests).
+interface UpstreamSessionWriteContext {
+  readonly upstreamId: string;
+  readonly upstreamVersion: number;
+  readonly apiKeyId: string;
+  readonly seedHash: string;
+  readonly afterInputHash: string;
   readonly parentPrefixHash: string | null;
+  readonly inputHasCompactionTrigger: boolean;
+  readonly retentionSeconds: number;
 }
 
 const hasExternalStateReference = (payload: CanonicalOpenAIResponsesPayload): boolean =>
-  (typeof payload.previous_response_id === 'string' && payload.previous_response_id.length > 0)
-  || payload.conversation !== undefined && payload.conversation !== null
-  || payload.prompt !== undefined && payload.prompt !== null;
+  payload.conversation != null || payload.prompt != null;
 
-const isWriteEligiblePayload = (payload: CanonicalOpenAIResponsesPayload): boolean =>
-  !hasExternalStateReference(payload)
-  && payload.truncation !== 'auto'
-  && payload.background !== true;
+const computeSeedHash = (
+  registration: UpstreamRegistration,
+  upstream: UpstreamSnapshot,
+  model: UpstreamModel,
+  inboundHeaders: HttpHeaders,
+): string => {
+  const scopeHeaders = registration.getOpenAIResponsesStateScopeHeaders?.(upstream, inboundHeaders) ?? [];
+  return computeUpstreamResponsesPrefixSeed(model.upstreamModelId, scopeHeaders);
+};
 
-// Strip upstream-echoed `previous_response_id` on turns where this stage
-// injected it so downstream `completeResponseResource` falls through to the
-// client's own `previous_response_id` (null for stateless clients, gateway ID
-// for ingress-stateful clients) rather than leaking an internal upstream ID.
+// Strip upstream-echoed `previous_response_id` on injected turns so downstream
+// `completeResponseResource` preserves the client's own `previous_response_id`
+// (`null` for stateless clients, gateway ID for ingress-stateful clients).
 const stripInjectedPreviousResponseId = (
   event: OpenAIResponsesStreamEventEx,
 ): OpenAIResponsesStreamEventEx => {
@@ -86,28 +94,11 @@ const isRetainedCompactionPrefixItem = (item: CanonicalOpenAIResponsesInputItem)
   (item.type === 'message' && item.role === 'user')
   || isOpenAIResponsesCompactionItem(item);
 
-const buildStoredRecord = (options: {
-  readonly upstreamId: string;
-  readonly apiKeyId: string;
-  readonly seedHash: string;
-  readonly afterInputHash: string;
-  readonly parentPrefixHash: string | null;
-  readonly inputHasCompactionTrigger: boolean;
-  readonly response: OpenAIResponsesResultEx;
-  readonly retentionSeconds: number;
-  readonly nowMs: number;
-}): StoredUpstreamResponsesState | null => {
-  const {
-    upstreamId,
-    apiKeyId,
-    seedHash,
-    afterInputHash,
-    parentPrefixHash: anchorParentPrefixHash,
-    inputHasCompactionTrigger,
-    response,
-    retentionSeconds,
-    nowMs,
-  } = options;
+const buildStoredRecord = (
+  write: UpstreamSessionWriteContext,
+  response: OpenAIResponsesResultEx,
+  nowMs: number,
+): StoredUpstreamResponsesState | null => {
   if (response.store === false || typeof response.id !== 'string' || response.id.length === 0) {
     return null;
   }
@@ -120,46 +111,83 @@ const buildStoredRecord = (options: {
   let prefixHash: string;
   let parentPrefixHash: string | null;
   if (lastCompactionIndex >= 0) {
-    // Only persist a compaction root when every item preceding the final
-    // compaction item is a retained user message or compaction item, hashing
-    // the full `outputItems` so retained user context is never sliced off.
+    // Persist a compaction root only when preceding items are retained
+    // user/compaction items, hashing all of `outputItems` to keep them in the key.
     if (!outputItems.slice(0, lastCompactionIndex).every(isRetainedCompactionPrefixItem)) {
       return null;
     }
-    prefixHash = advanceUpstreamResponsesPrefixHashMany(seedHash, outputItems);
+    prefixHash = advanceUpstreamResponsesPrefixHashMany(write.seedHash, outputItems);
     parentPrefixHash = null;
   } else {
-    // `compaction_trigger` is an ephemeral control item never replayed in
-    // subsequent turns; skip persisting when upstream emitted no compaction.
-    if (inputHasCompactionTrigger) return null;
-    prefixHash = advanceUpstreamResponsesPrefixHashMany(afterInputHash, outputItems);
-    parentPrefixHash = anchorParentPrefixHash;
+    // `compaction_trigger` is ephemeral and never replayed by clients, so
+    // persisting a turn that did not compact would create an unmatchable row.
+    if (write.inputHasCompactionTrigger) return null;
+    prefixHash = advanceUpstreamResponsesPrefixHashMany(write.afterInputHash, outputItems);
+    parentPrefixHash = write.parentPrefixHash;
   }
 
   return {
-    upstreamId,
-    apiKeyId,
+    upstreamId: write.upstreamId,
+    apiKeyId: write.apiKeyId,
     prefixHash,
     responseId: response.id,
     parentPrefixHash,
-    expiresAt: computeUpstreamResponsesExpiresAt(nowMs, retentionSeconds),
+    expiresAt: computeUpstreamResponsesExpiresAt(nowMs, write.retentionSeconds),
   };
+};
+
+// Module-level wrapper keeps `transformStream` isolated from `execute`'s
+// lexical scope so `req.payload` stays eligible for GC once the stage returns.
+const wrapUpstreamSessionStream = (
+  scope: StageScope<GatewayServices>,
+  body: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
+  options: {
+    readonly backend: UpstreamResponsesStateBackend;
+    readonly writeContext: UpstreamSessionWriteContext | null;
+    readonly stripPreviousResponseId: boolean;
+  },
+): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
+  const { backend, writeContext, stripPreviousResponseId } = options;
+  return transformStream(scope, body, reader => (async function* () {
+    try {
+      for await (const item of reader) {
+        if (!item.ok) {
+          yield item;
+          return;
+        }
+        if (writeContext !== null && item.value.type === 'response.completed') {
+          const record = buildStoredRecord(writeContext, item.value.response, Date.now());
+          if (record !== null) {
+            await backend.upsert(record, writeContext.upstreamVersion);
+          }
+        }
+        if (stripPreviousResponseId) {
+          const scrubbed = stripInjectedPreviousResponseId(item.value);
+          yield scrubbed === item.value ? item : ok(scrubbed);
+        } else {
+          yield item;
+        }
+      }
+    } finally {
+      reader.discard();
+    }
+  })());
 };
 
 // Maintains upstream OpenAI Responses prefix chains (`previous_response_id`)
 // per `(upstream_id, api_key_id)` inside `openaiResponsesTarget`.
 //
 // Read and write are decoupled:
-// - Read probes the last 4 assistant/compaction turn boundaries whenever the
-//   upstream declares `supportsOpenAIResponsesPreviousResponse`, even if the
-//   current turn sets `store: false`. On a pre-stream mismatch error it cancels
-//   the delta attempt, cascades ancestor deletion, and retries once with the
-//   full stateless payload while preserving both attempts in the dump archive.
-// - Write activates strictly when the upstream pipeline emitted a positive
-//   `openaiResponses.storedRetentionSeconds` for this response, the upstream
-//   did not reject `previous_response_id` as unsupported, and the stream
-//   completes with `response.store !== false`, awaiting persistence before
-//   yielding `response.completed`.
+// - Read probes recent output boundaries whenever the upstream's
+//   `supportsOpenAIResponsesPreviousResponse` returns true (including
+//   `store: false` turns). On a pre-stream mismatch it cancels the delta
+//   attempt, cascade-deletes ancestors, and retries once statelessly so both
+//   attempts remain in the dump archive.
+// - Write persists eligible turns when the upstream emits
+//   `openaiResponses.storedRetentionSeconds`, `previous_response_id` was not
+//   rejected as unsupported, and the stream completes with a replayable
+//   boundary output and `response.store !== false`, awaiting persistence
+//   before yielding `response.completed`.
 export const manageOpenAIResponsesUpstreamSessionStage = defineStep({
   name: 'gateway:openai-responses:manage-upstream-session',
   services: service<GatewayServices>(),
@@ -195,25 +223,14 @@ export const manageOpenAIResponsesUpstreamSessionStage = defineStep({
       && (registration.supportsOpenAIResponsesPreviousResponse?.(req.upstream, req.model) ?? false);
 
     let seedHash: string | null = null;
-    const getSeedHash = (): string => {
-      if (seedHash === null) {
-        const scopeHeaders = registration.getOpenAIResponsesStateScopeHeaders?.(
-          req.upstream,
-          req['inbound.http.headers'],
-        ) ?? [];
-        seedHash = computeUpstreamResponsesPrefixSeed(req.model.upstreamModelId, scopeHeaders);
-      }
-      return seedHash;
-    };
-
-    let scan: ReturnType<typeof scanOpenAIResponsesPrefixCandidates> | null = null;
+    let scan: UpstreamResponsesPrefixScan | null = null;
+    let matchedHit: UpstreamResponsesPrefixCandidate | null = null;
     let finalRes: Awaited<ReturnType<typeof scope.next>> | null = null;
-    let writeAnchor: SentWriteAnchor | null = null;
-    let injectedPreviousResponseId = false;
     let suppressWrite = false;
 
     if (canRead) {
-      scan = scanOpenAIResponsesPrefixCandidates(getSeedHash(), req.payload.input);
+      seedHash = computeSeedHash(registration, req.upstream, req.model, req['inbound.http.headers']);
+      scan = scanOpenAIResponsesPrefixCandidates(seedHash, req.payload.input);
       if (scan.candidatesDesc.length > 0) {
         const match = await backend.lookupLongestPrefix(
           req.upstream.id,
@@ -223,144 +240,86 @@ export const manageOpenAIResponsesUpstreamSessionStage = defineStep({
         );
         if (match !== null) {
           const hit = scan.candidatesDesc.find(candidate => candidate.prefixHash === match.prefixHash);
-          if (hit !== undefined) {
-            const deltaInput = req.payload.input.slice(hit.splitIndex);
-            const deltaReq = {
-              ...req,
-              payload: {
-                ...req.payload,
-                previous_response_id: match.responseId,
-                input: deltaInput,
-              },
-            };
-            const attempt1Call = scope.next(deltaReq);
-            const attempt1Res = await attempt1Call;
-            if (!attempt1Res.response.ok) {
-              const mismatch = classifyOpenAIResponsesPreviousResponseMismatch(
-                attempt1Res.response.error,
-                registration,
-              );
-              if (mismatch !== 'none') {
-                if (mismatch === 'unsupported') suppressWrite = true;
-                scope.cancel(attempt1Call);
-                await backend.deleteAncestors(req.upstream.id, apiKeyId, match.prefixHash);
-                finalRes = await scope.next(req);
-                writeAnchor = {
-                  prefixHash: scan.hashAtHashedThrough,
-                  trailingInput: req.payload.input.slice(scan.hashedThroughIndex),
-                  parentPrefixHash: null,
-                };
-              } else {
-                finalRes = attempt1Res;
-              }
+          if (hit === undefined) {
+            throw new Error(`Upstream responses state backend returned unmatched prefixHash "${match.prefixHash}"`);
+          }
+          const deltaReq = {
+            ...req,
+            payload: {
+              ...req.payload,
+              previous_response_id: match.responseId,
+              input: req.payload.input.slice(hit.splitIndex),
+            },
+          };
+          const attempt1Call = scope.next(deltaReq);
+          const attempt1Res = await attempt1Call;
+          if (!attempt1Res.response.ok) {
+            const mismatch = classifyOpenAIResponsesPreviousResponseMismatch(attempt1Res.response.error);
+            if (mismatch !== 'none') {
+              if (mismatch === 'unsupported') suppressWrite = true;
+              scope.cancel(attempt1Call);
+              await backend.deleteAncestors(req.upstream.id, apiKeyId, match.prefixHash);
             } else {
               finalRes = attempt1Res;
-              injectedPreviousResponseId = true;
-              writeAnchor = {
-                prefixHash: hit.prefixHash,
-                trailingInput: deltaInput,
-                parentPrefixHash: hit.prefixHash,
-              };
             }
+          } else {
+            finalRes = attempt1Res;
+            matchedHit = hit;
           }
         }
       }
     }
 
-    if (finalRes === null) {
-      finalRes = await scope.next(req);
-      writeAnchor = scan !== null
-        ? {
-            prefixHash: scan.hashAtHashedThrough,
-            trailingInput: req.payload.input.slice(scan.hashedThroughIndex),
-            parentPrefixHash: null,
-          }
-        : null;
-    }
+    finalRes ??= await scope.next(req);
 
     const {
       'openaiResponses.storedRetentionSeconds': retentionSeconds,
       ...restRes
     } = finalRes;
-    if (!finalRes.response.ok || !isStream(finalRes.response.value.body)) {
+    if (!finalRes.response.ok) {
       return restRes;
     }
 
+    const injectedPreviousResponseId = matchedHit !== null;
     const shouldWrite = !suppressWrite
       && retentionSeconds !== undefined
-      && retentionSeconds > 0
-      && isWriteEligiblePayload(req.payload);
+      && !externalState
+      && req.payload.truncation !== 'auto'
+      && req.payload.background !== true;
 
     if (!injectedPreviousResponseId && !shouldWrite) {
       return restRes;
     }
 
-    // Extract only scalar values before creating the stream wrapper so
-    // `req.payload` (including large attachments) is eligible for GC on return.
-    const upstreamId = req.upstream.id;
-    const upstreamVersion = req.upstream.version;
-    let resolvedSeedHash = '';
-    let afterInputHash = '';
-    let parentPrefixHash: string | null = null;
-    let inputHasCompactionTrigger = false;
-    const resolvedRetentionSeconds = shouldWrite ? retentionSeconds : 0;
-
+    let writeContext: UpstreamSessionWriteContext | null = null;
     if (shouldWrite) {
-      resolvedSeedHash = getSeedHash();
-      const resolvedAnchor: SentWriteAnchor = writeAnchor ?? {
-        prefixHash: resolvedSeedHash,
-        trailingInput: req.payload.input,
-        parentPrefixHash: null,
+      seedHash ??= computeSeedHash(registration, req.upstream, req.model, req['inbound.http.headers']);
+      const afterInputHash = scan !== null
+        ? advanceUpstreamResponsesPrefixHashMany(
+            scan.hashAtHashedThrough,
+            req.payload.input.slice(scan.hashedThroughIndex),
+          )
+        : advanceUpstreamResponsesPrefixHashMany(seedHash, req.payload.input);
+      writeContext = {
+        upstreamId: req.upstream.id,
+        upstreamVersion: req.upstream.version,
+        apiKeyId,
+        seedHash,
+        afterInputHash,
+        parentPrefixHash: matchedHit?.prefixHash ?? null,
+        inputHasCompactionTrigger: containsCompactionTrigger(req.payload.input),
+        retentionSeconds,
       };
-      afterInputHash = advanceUpstreamResponsesPrefixHashMany(
-        resolvedAnchor.prefixHash,
-        resolvedAnchor.trailingInput,
-      );
-      parentPrefixHash = resolvedAnchor.parentPrefixHash;
-      inputHasCompactionTrigger = containsCompactionTrigger(req.payload.input);
     }
 
     const { head, body } = finalRes.response.value;
-    const wrappedStream = transformStream(scope, body, reader => (async function* () {
-      let persisted = false;
-      try {
-        for await (const item of reader) {
-          if (!item.ok) {
-            yield item;
-            return;
-          }
-          if (shouldWrite && !persisted && item.value.type === 'response.completed') {
-            persisted = true;
-            const record = buildStoredRecord({
-              upstreamId,
-              apiKeyId,
-              seedHash: resolvedSeedHash,
-              afterInputHash,
-              parentPrefixHash,
-              inputHasCompactionTrigger,
-              response: item.value.response,
-              retentionSeconds: resolvedRetentionSeconds,
-              nowMs: Date.now(),
-            });
-            if (record !== null) {
-              await backend.upsert(record, upstreamVersion);
-            }
-          }
-          if (injectedPreviousResponseId) {
-            const scrubbed = stripInjectedPreviousResponseId(item.value);
-            yield scrubbed === item.value ? item : ok(scrubbed);
-          } else {
-            yield item;
-          }
-        }
-      } finally {
-        reader.discard();
-      }
-    })());
-
     return {
       ...restRes,
-      response: operationOk(head, wrappedStream),
+      response: operationOk(head, wrapUpstreamSessionStream(scope, body, {
+        backend,
+        writeContext,
+        stripPreviousResponseId: injectedPreviousResponseId,
+      })),
     };
   },
 });

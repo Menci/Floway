@@ -32,6 +32,23 @@ const comboboxValueFor = (value: RetentionValue, offValue: 0 | null): RetentionC
   return value;
 };
 
+interface RetentionDurationControlProps {
+  align?: 'start' | 'end' | undefined;
+  ariaDescribedBy?: string | undefined;
+  className?: string | undefined;
+  defaultUnit?: DurationUnit | undefined;
+  disabled?: boolean | undefined;
+  label: string;
+  maximumSeconds?: number | undefined;
+  minimumSeconds?: number | undefined;
+  multipleOfSeconds?: number | undefined;
+  offLabel: string;
+  offValue: 0 | null;
+  onChange: (value: RetentionValue) => void;
+  presets: readonly RetentionPreset[];
+  value: RetentionValue;
+}
+
 export function RetentionDurationControl({
   align,
   ariaDescribedBy,
@@ -47,22 +64,7 @@ export function RetentionDurationControl({
   onChange,
   presets,
   value,
-}: {
-  align?: 'start' | 'end' | undefined;
-  ariaDescribedBy?: string | undefined;
-  className?: string | undefined;
-  defaultUnit?: DurationUnit | undefined;
-  disabled?: boolean | undefined;
-  label: string;
-  maximumSeconds?: number | undefined;
-  minimumSeconds?: number | undefined;
-  multipleOfSeconds?: number | undefined;
-  offLabel: string;
-  offValue: 0 | null;
-  onChange: (value: RetentionValue) => void;
-  presets: readonly RetentionPreset[];
-  value: RetentionValue;
-}) {
+}: RetentionDurationControlProps) {
   const { t } = useTranslation();
   const formatDuration = useCallback<FormatDuration>((draft, unit) => {
     const count = /^\d+$/.test(draft) ? Number(draft) : 2;
@@ -112,55 +114,24 @@ export function RetentionDurationControl({
 // period stays inside the 240 a settings row gives its action.
 // https://github.com/microsoft/PowerToys/blob/70e0fc22952c79c6e12dce4096f4b0692ded9d90/src/settings-ui/Settings.UI/SettingsXAML/App.xaml#L68
 export function RetentionField({
-  defaultUnit = 'h',
   description,
-  disabled = false,
   icon,
-  label,
-  maximumSeconds,
-  minimumSeconds = 1,
-  multipleOfSeconds = 1,
-  offLabel,
-  offValue,
-  onChange,
-  presets,
-  value,
-}: {
-  defaultUnit?: DurationUnit | undefined;
+  ...controlProps
+}: Omit<RetentionDurationControlProps, 'align' | 'ariaDescribedBy' | 'className'> & {
   description: string;
-  disabled?: boolean | undefined;
   icon: ReactNode;
-  label: string;
-  maximumSeconds?: number | undefined;
-  minimumSeconds?: number | undefined;
-  multipleOfSeconds?: number | undefined;
-  offLabel: string;
-  offValue: 0 | null;
-  onChange: (value: RetentionValue) => void;
-  presets: readonly RetentionPreset[];
-  value: RetentionValue;
 }) {
   const { t } = useTranslation();
   const dangerText = useDangerTextClass();
   const errorId = useId();
-  const invalid = value === 'invalid';
+  const invalid = controlProps.value === 'invalid';
   const action = <RetentionDurationControl
+    {...controlProps}
     ariaDescribedBy={invalid ? errorId : undefined}
-    defaultUnit={defaultUnit}
-    disabled={disabled}
-    label={label}
-    maximumSeconds={maximumSeconds}
-    minimumSeconds={minimumSeconds}
-    multipleOfSeconds={multipleOfSeconds}
-    offLabel={offLabel}
-    offValue={offValue}
-    onChange={onChange}
-    presets={presets}
-    value={value}
   />;
 
   return <>
-    <SettingsCard action={action} description={description} header={label} icon={icon} />
+    <SettingsCard action={action} description={description} header={controlProps.label} icon={icon} />
     {invalid && <Text className={dangerText} id={errorId} role="alert" size={200}>{t('common.retention.invalid')}</Text>}
   </>;
 }

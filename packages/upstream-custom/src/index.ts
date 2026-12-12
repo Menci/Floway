@@ -25,9 +25,8 @@ export const customUpstreamRegistration: UpstreamRegistration = {
     const scopeHeaders: Array<readonly [string, string]> = [];
     for (const rule of ingressHeadersRules) {
       if (rule.value !== null) continue;
-      const key = rule.key.toLowerCase();
-      for (const value of getHeaders(inboundHeaders, key)) {
-        scopeHeaders.push([key, value]);
+      for (const value of getHeaders(inboundHeaders, rule.key)) {
+        scopeHeaders.push([rule.key, value]);
       }
     }
     return scopeHeaders;
@@ -38,7 +37,6 @@ upstreamRegistry.register(customUpstreamRegistration);
 
 export {
   assertCustomUpstreamRecord,
-  CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   validateCustomManualModels,
   type CustomAuthStyle,
   type CustomIngressHeaderRule,
@@ -48,3 +46,4 @@ export {
 } from './config.ts';
 export { fetchCustomModels, type CustomModelsResponse, type CustomRawModel } from './fetch-models.ts';
 export { projectCustomManualModels, projectCustomModels } from './models.ts';
+export { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS } from './retention.ts';

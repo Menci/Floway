@@ -15,7 +15,7 @@ import { ChatGPTImportForm } from './chatgpt-import';
 import { ClaudeCodeAccountCard } from './claude-code-account-card';
 import { CopilotQuotaCard } from './copilot-quota-card';
 import { CustomIngressHeaderRules } from './custom-ingress-header-rules';
-import type { UpstreamEditorValues } from './data';
+import type { CustomEditorConfig, UpstreamEditorValues } from './data';
 import { isPersisted, previewRecord } from './data';
 import { CHAT_ENDPOINT_KEYS, endpointOptionsFor, PATH_OVERRIDE_OPTIONS } from './endpoints';
 import { KimiCodeUsageCard } from './kimi-code-usage-card';
@@ -34,7 +34,7 @@ import { infoLabelSlot } from '../ui/info-label';
 import { CHECKBOX_LIST_CLASS, TWO_COLUMN_FORM_CLASS } from '../ui/layout';
 import { InlineMarkdown } from '../ui/markdown';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
-import { RetentionDurationControl, type RetentionValue } from '../ui/retention-field';
+import { RetentionDurationControl } from '../ui/retention-field';
 import { SecretInput } from '../ui/secret-input';
 import { SwitchSetting } from '../ui/switch-setting';
 import { TooltipIconButton } from '../ui/tooltip-icon-button';
@@ -65,7 +65,7 @@ const {
 // one kind, so it states that kind and gets its own config's paths and value
 // types back.
 type ValuesForKind<K extends UpstreamKind> = Omit<UpstreamEditorValues, 'config'> & {
-  config: Extract<UpstreamRecord, { kind: K }>['config'];
+  config: K extends 'custom' ? CustomEditorConfig : Extract<UpstreamRecord, { kind: K }>['config'];
 };
 
 // OAuth 2.0 device flow slow_down increases the current polling interval by five seconds.
@@ -187,8 +187,7 @@ function CustomConfig({ readOnly }: { readOnly: boolean }) {
         control={control}
         name="config.openaiResponsesRetentionSeconds"
         render={({ field }) => {
-          const value = field.value as Exclude<RetentionValue, null>;
-          const invalid = value === 'invalid';
+          const invalid = field.value === 'invalid';
           return (
             <Field
               label={{
@@ -210,8 +209,8 @@ function CustomConfig({ readOnly }: { readOnly: boolean }) {
                 offLabel={t('upstreams.editor.openaiResponsesRetentionOff')}
                 offValue={0}
                 presets={CUSTOM_OPENAI_RESPONSES_RETENTION_PRESETS}
-                value={value}
-                onChange={next => field.onChange(next)}
+                value={field.value}
+                onChange={field.onChange}
               />
             </Field>
           );

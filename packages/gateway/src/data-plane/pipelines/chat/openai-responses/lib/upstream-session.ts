@@ -3,6 +3,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import {
   encodeBase64url,
   isJsonObject,
+  isOpenAIErrorBody,
   jsonByteChunks,
 } from '@floway-dev/protocols/common';
 import {
@@ -10,13 +11,11 @@ import {
   isOpenAIResponsesOutputBoundaryItem,
   toOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesInputItem,
-  type OpenAIResponsesErrorBodyEx,
-  type OpenAIResponsesFlatErrorBody,
   type OpenAIResponsesOutputItemEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { ProtocolOperationError, UpstreamRegistration } from '@floway-dev/upstream';
+import type { ProtocolOperationError } from '@floway-dev/upstream';
 
-export const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
+const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 
 const PREFIX_HASH_DOMAIN_TAG = 'floway:egress-prefix:v1';
 
@@ -43,9 +42,6 @@ const sha256Base64url = (value: unknown): string => {
 };
 
 const canonicalizeJsonValue = (value: unknown): unknown => {
-  if (typeof value === 'number') {
-    return Object.is(value, -0) ? 0 : value;
-  }
   if (Array.isArray(value)) {
     return value.map(canonicalizeJsonValue);
   }
@@ -61,7 +57,7 @@ const canonicalizeJsonValue = (value: unknown): unknown => {
 
 const canonicalizeContentPart = (
   part: unknown,
-  role: string | null,
+  isAssistant: boolean,
 ): unknown => {
   if (!isJsonObject(part)) return canonicalizeJsonValue(part);
   const next: Record<string, unknown> = { ...part };
@@ -69,7 +65,7 @@ const canonicalizeContentPart = (
 
   // Match `normalizeAssistantInputText`: assistant `input_text` emitted by some
   // upstreams is normalized to `output_text` before replay.
-  if (role === 'assistant' && partType === 'input_text') {
+  if (isAssistant && partType === 'input_text') {
     next.type = 'output_text';
   }
 
@@ -97,11 +93,11 @@ const canonicalizeContentPart = (
 // Strict 1:1 item canonicalization: strips only output-only/ephemeral envelope
 // metadata and folds strictly equivalent wire encodings so an item returned in
 // `response.output` hashes identically when replayed in a subsequent `input[]`.
-export const canonicalizeOpenAIResponsesInputItem = (
+const canonicalizeOpenAIResponsesInputItem = (
   item: CanonicalOpenAIResponsesInputItem,
 ): unknown => {
   const record: Record<string, unknown> = { ...(item as unknown as Record<string, unknown>) };
-  const type = typeof record.type === 'string' ? record.type : '';
+  const type = item.type;
 
   delete record.created_by;
 
@@ -113,19 +109,19 @@ export const canonicalizeOpenAIResponsesInputItem = (
   }
 
   if (type === 'message') {
-    const role = typeof record.role === 'string' ? record.role : null;
+    const isAssistant = record.role === 'assistant';
     if (record.phase === null) {
       delete record.phase;
     }
     if (typeof record.content === 'string') {
       record.content = [
         canonicalizeContentPart(
-          { type: role === 'assistant' ? 'output_text' : 'input_text', text: record.content },
-          role,
+          { type: isAssistant ? 'output_text' : 'input_text', text: record.content },
+          isAssistant,
         ),
       ];
     } else if (Array.isArray(record.content)) {
-      record.content = record.content.map(part => canonicalizeContentPart(part, role));
+      record.content = record.content.map(part => canonicalizeContentPart(part, isAssistant));
     }
   } else if (type === 'reasoning') {
     if (record.summary === null || (Array.isArray(record.summary) && record.summary.length === 0)) {
@@ -162,7 +158,7 @@ export const canonicalizeOpenAIResponsesInputItem = (
       delete record.caller;
     }
     if (Array.isArray(record.output)) {
-      record.output = record.output.map(part => canonicalizeContentPart(part, null));
+      record.output = record.output.map(part => canonicalizeContentPart(part, false));
     }
   } else if (type === 'shell_call_output' && Array.isArray(record.output)) {
     record.output = record.output.map(entry => {
@@ -175,15 +171,15 @@ export const canonicalizeOpenAIResponsesInputItem = (
   return canonicalizeJsonValue(record);
 };
 
-// Seed the per-conversation Merkle chain with the upstream model id plus any
-// upstream-declared passthrough tenant-scoping headers so responses never cross
-// model or tenant boundaries under the same gateway API key.
+// Seed the per-conversation Merkle chain with the upstream model id and
+// upstream-declared scoping headers so responses never cross model or tenant
+// boundaries under the same gateway API key.
 export const computeUpstreamResponsesPrefixSeed = (
   upstreamModelId: string,
-  scopeHeaders: readonly (readonly [string, string])[] = [],
+  scopeHeaders: readonly (readonly [string, string])[],
 ): string => sha256Base64url([PREFIX_HASH_DOMAIN_TAG, upstreamModelId, scopeHeaders]);
 
-export const advanceUpstreamResponsesPrefixHash = (
+const advanceUpstreamResponsesPrefixHash = (
   previousHash: string,
   item: CanonicalOpenAIResponsesInputItem,
 ): string => sha256Base64url([previousHash, canonicalizeOpenAIResponsesInputItem(item)]);
@@ -205,20 +201,16 @@ export interface UpstreamResponsesPrefixCandidate {
 }
 
 export interface UpstreamResponsesPrefixScan {
-  // Ordered longest prefix first (descending `splitIndex`), capped at `maxCandidates`.
   readonly candidatesDesc: readonly UpstreamResponsesPrefixCandidate[];
-  // Highest `splitIndex` hashed so far (`0` when no candidate boundary exists).
   readonly hashedThroughIndex: number;
-  // Prefix hash at `hashedThroughIndex` (`seedHash` when `hashedThroughIndex === 0`),
+  // Checkpoint hash at `hashedThroughIndex` (`seedHash` when `0`),
   // reused on write so `input[0..hashedThroughIndex - 1]` is never hashed twice.
   readonly hashAtHashedThrough: string;
 }
 
-export const findOpenAIResponsesBoundaryIndices = (
+const findOpenAIResponsesBoundaryIndices = (
   input: readonly CanonicalOpenAIResponsesInputItem[],
-  maxCandidates = UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES,
 ): number[] => {
-  if (input.length < 2 || maxCandidates <= 0) return [];
   const boundaries: number[] = [];
   for (let index = 1; index < input.length; index++) {
     if (
@@ -228,19 +220,18 @@ export const findOpenAIResponsesBoundaryIndices = (
       boundaries.push(index);
     }
   }
-  return boundaries.length <= maxCandidates
+  return boundaries.length <= UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES
     ? boundaries
-    : boundaries.slice(boundaries.length - maxCandidates);
+    : boundaries.slice(boundaries.length - UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES);
 };
 
-// Hash only up to the last candidate boundary (`hashedThroughIndex < input.length`)
-// so the trailing delta is never hashed on cache miss or upstream failure.
+// Hash only up to the last candidate boundary so the trailing delta is
+// deferred past lookup and skipped on upstream failure or non-persisted turns.
 export const scanOpenAIResponsesPrefixCandidates = (
   seedHash: string,
   input: readonly CanonicalOpenAIResponsesInputItem[],
-  maxCandidates = UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES,
 ): UpstreamResponsesPrefixScan => {
-  const boundariesAsc = findOpenAIResponsesBoundaryIndices(input, maxCandidates);
+  const boundariesAsc = findOpenAIResponsesBoundaryIndices(input);
   if (boundariesAsc.length === 0) {
     return {
       candidatesDesc: [],
@@ -268,9 +259,8 @@ export const scanOpenAIResponsesPrefixCandidates = (
   };
 };
 
-// Converts all response output items to replayable input items. Returns `null`
-// if any item cannot be replayed (e.g. failed computer_call_output), upholding
-// the strict 1:1 history invariant rather than silently dropping items.
+// Fail closed (`null`) if any output item cannot be replayed so stored hashes
+// uphold the 1:1 history invariant.
 export const outputItemsToReplayableInputItems = (
   output: readonly OpenAIResponsesOutputItemEx[],
 ): CanonicalOpenAIResponsesInputItem[] | null => {
@@ -297,32 +287,13 @@ export const computeUpstreamResponsesExpiresAt = (
   retentionSeconds: number,
 ): number => {
   const ttlMs = retentionSeconds * 1000;
-  // Reserve a small safety margin (up to 60s, capped at 10% of TTL) so clock
-  // skew and transit latency do not cause lookups just past upstream expiry.
+  // Reserve a safety margin so clock skew and transit latency do not cause
+  // lookups just past upstream expiry.
   const skewMarginMs = Math.min(60_000, Math.floor(ttlMs * 0.1));
-  return nowMs + Math.max(1, ttlMs - skewMarginMs);
+  return nowMs + ttlMs - skewMarginMs;
 };
 
-const extractOpenAIResponsesErrorFields = (
-  body: OpenAIResponsesErrorBodyEx,
-): { readonly code: string | null; readonly param: string | null; readonly message: string } => {
-  if ('error' in body && isJsonObject(body.error)) {
-    const inner = body.error;
-    return {
-      code: typeof inner.code === 'string' ? inner.code : null,
-      param: typeof inner.param === 'string' ? inner.param : null,
-      message: typeof inner.message === 'string' ? inner.message : '',
-    };
-  }
-  const flat = body as OpenAIResponsesFlatErrorBody;
-  return {
-    code: typeof flat.code === 'string' ? flat.code : null,
-    param: typeof flat.param === 'string' ? flat.param : null,
-    message: typeof flat.message === 'string' ? flat.message : '',
-  };
-};
-
-export type PreviousResponseMismatchKind = 'none' | 'not_found' | 'unsupported';
+type PreviousResponseMismatchKind = 'none' | 'not_found' | 'unsupported';
 
 const PREVIOUS_RESPONSE_MENTION_PATTERN = /\b(previous_response_id|previous response)\b/i;
 const UNSUPPORTED_MESSAGE_PATTERN = /\b(unsupported|not supported)\b/i;
@@ -331,18 +302,17 @@ const PREVIOUS_RESPONSE_MISMATCH_KEYWORD_PATTERN =
 const NOT_FOUND_WITH_RESPONSE_REF_PATTERN = /\bresponse\b.*\bnot found\b/i;
 const RESPONSE_REF_HINT_PATTERN = /\bresp_|previous/i;
 
-// Standard OpenAI / OpenResponses mismatch classifier for a failed
-// `previous_response_id` attempt before a 2xx stream opens. Distinguishes
+// Classifies pre-stream `previous_response_id` errors, distinguishing
 // stale/expired references (`not_found`) from upstreams rejecting the feature
-// (`unsupported`) so the stage avoids re-seeding an infinite 2x retry loop.
-export const classifyStandardOpenAIResponsesPreviousResponseMismatch = (
+// (`unsupported`) so the stage suppresses re-seeding on later turns.
+export const classifyOpenAIResponsesPreviousResponseMismatch = (
   error: ProtocolOperationError<'openaiResponses'>,
 ): PreviousResponseMismatchKind => {
   if (error.kind !== 'protocol') return 'none';
   const status = error.head.status;
   if (status !== 400 && status !== 404) return 'none';
 
-  const { code, param, message } = extractOpenAIResponsesErrorFields(error.error);
+  const { code, param, message } = isOpenAIErrorBody(error.error) ? error.error.error : error.error;
   const mentionsPreviousResponse = param === 'previous_response_id'
     || PREVIOUS_RESPONSE_MENTION_PATTERN.test(message);
 
@@ -362,19 +332,3 @@ export const classifyStandardOpenAIResponsesPreviousResponseMismatch = (
   }
   return 'none';
 };
-
-export const classifyOpenAIResponsesPreviousResponseMismatch = (
-  error: ProtocolOperationError<'openaiResponses'>,
-  registration: UpstreamRegistration,
-): PreviousResponseMismatchKind => {
-  const standard = classifyStandardOpenAIResponsesPreviousResponseMismatch(error);
-  if (standard !== 'none') return standard;
-  return registration.isOpenAIResponsesPreviousResponseMismatch?.(error) === true
-    ? 'not_found'
-    : 'none';
-};
-
-export const isOpenAIResponsesPreviousResponseMismatch = (
-  error: ProtocolOperationError<'openaiResponses'>,
-  registration: UpstreamRegistration,
-): boolean => classifyOpenAIResponsesPreviousResponseMismatch(error, registration) !== 'none';

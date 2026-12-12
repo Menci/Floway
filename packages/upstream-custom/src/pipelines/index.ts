@@ -119,7 +119,7 @@ export const customPipelines = {
       })),
       createEmitOpenAIResponsesStoredRetentionStage({
         name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:emit-stored-retention`,
-        resolveRetentionSeconds: ({ upstream }) => parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
+        resolveRetentionSeconds: upstream => parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
       }),
       createDecodeProtocolResponseStage('openaiResponses'),
       readHttpResponseStage,

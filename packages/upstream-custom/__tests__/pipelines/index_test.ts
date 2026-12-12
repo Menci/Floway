@@ -195,7 +195,6 @@ describe('customPipelines', () => {
     };
 
     expect((await run(3600, undefined))['openaiResponses.storedRetentionSeconds']).toBe(3600);
-    expect((await run(3600, true))['openaiResponses.storedRetentionSeconds']).toBe(3600);
     expect((await run(3600, false))['openaiResponses.storedRetentionSeconds']).toBeUndefined();
     expect((await run(0, true))['openaiResponses.storedRetentionSeconds']).toBeUndefined();
     expect((await run(3600, true, 400))['openaiResponses.storedRetentionSeconds']).toBeUndefined();

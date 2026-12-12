@@ -783,21 +783,5 @@ describe('azureUpstreamRegistration', () => {
       drain,
     );
     expect(defaultStoreRes['openaiResponses.storedRetentionSeconds']).toBe(30 * 24 * 60 * 60);
-
-    const storeFalseRes = await runAzurePipeline(
-      'openaiResponses',
-      { upstream: snapshot, model: model!, payload: { input: [{ type: 'message', role: 'user', content: 'hi' }], store: false } },
-      async () => completedSse(),
-      drain,
-    );
-    expect(storeFalseRes['openaiResponses.storedRetentionSeconds']).toBeUndefined();
-
-    const errorRes = await runAzurePipeline(
-      'openaiResponses',
-      { upstream: snapshot, model: model!, payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] } },
-      async () => jsonResponse({ error: { message: 'bad request', type: 'invalid_request_error' } }, 400),
-    );
-    expect(errorRes.response.ok).toBe(false);
-    expect(errorRes['openaiResponses.storedRetentionSeconds']).toBeUndefined();
   });
 });

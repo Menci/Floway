@@ -65,6 +65,17 @@ export interface ModelRow {
   hasAuto: boolean;
 }
 
+export type CustomEditorConfig = Omit<
+  Extract<UpstreamRecord, { kind: 'custom' }>['config'],
+  'openaiResponsesRetentionSeconds'
+> & {
+  openaiResponsesRetentionSeconds: Exclude<RetentionValue, null>;
+};
+
+export type UpstreamEditorConfig =
+  | CustomEditorConfig
+  | Exclude<UpstreamRecord, { kind: 'custom' }>['config'];
+
 export interface UpstreamEditorValues {
   name: string;
   enabled: boolean;
@@ -74,7 +85,7 @@ export interface UpstreamEditorValues {
   modelPrefix: UpstreamRecord['model_prefix'];
   disabledPublicModelIds: string[];
   flagOverrides: UpstreamRecord['flag_overrides'];
-  config: UpstreamRecord['config'];
+  config: UpstreamEditorConfig;
   state: UpstreamRecord['state'];
   manualModels: UpstreamModelConfig[];
 }
@@ -119,7 +130,7 @@ export const canFetchModelCatalog = (record: UpstreamRecord, config: UpstreamEdi
   if (!isPersisted(record) || hasLocalManualCatalog(record)) return false;
   switch (record.kind) {
   case 'custom': {
-    const custom = config as Extract<UpstreamRecord, { kind: 'custom' }>['config'];
+    const custom = config as CustomEditorConfig;
     return Boolean(custom.baseUrl) && custom.modelsFetch.enabled;
   }
   case 'ollama':
@@ -271,7 +282,7 @@ const configFromValues = (record: UpstreamRecord, values: UpstreamEditorValues):
       else delete custom.pathOverrides;
     }
     custom.openaiResponsesRetentionSeconds = parsedRetention(
-      custom.openaiResponsesRetentionSeconds as Exclude<RetentionValue, null>,
+      (values.config as CustomEditorConfig).openaiResponsesRetentionSeconds,
     );
   }
   return config as unknown as UpstreamRecord['config'];
