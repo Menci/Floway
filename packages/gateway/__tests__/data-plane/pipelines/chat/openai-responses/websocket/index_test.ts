@@ -387,21 +387,21 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       expect(transportFrame.error.message).toContain('upstream dial reset');
 
       // Turn 3: slow stream emits floway:keep_alive after first event with monotonic sequence_number.
-      vi.useFakeTimers();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       ws.sendClient({
         type: 'response.create',
         model: 'gpt-test',
         input: 'Trigger keepalive',
       });
-      for (let i = 0; i < 20 && !ws.sent.some(m => m.type === 'response.created'); i++) {
-        await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < 200 && !ws.sent.some(m => m.type === 'response.created'); i++) {
+        await new Promise<void>(resolve => setImmediate(resolve));
       }
       expect(ws.sent.some(m => m.type === 'response.created')).toBe(true);
       await vi.advanceTimersByTimeAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
       expect(ws.sent.some(m => m.type === KEEP_ALIVE_EVENT_TYPE)).toBe(true);
       releaseKeepAliveGate();
-      for (let i = 0; i < 20 && !ws.sent.some(m => m.type === 'response.completed'); i++) {
-        await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < 200 && !ws.sent.some(m => m.type === 'response.completed'); i++) {
+        await new Promise<void>(resolve => setImmediate(resolve));
       }
       expect(ws.sent.some(m => m.type === 'response.completed')).toBe(true);
       vi.useRealTimers();
