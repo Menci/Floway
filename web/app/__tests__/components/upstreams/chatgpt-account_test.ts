@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ChatGPTQuotaSnapshotMap, ChatGPTRateLimitResetCredit, UpstreamRecord } from '../../../src/api/types';
-import { accountStatus, chatgptRenewable, chatgptResetCreditIsUsable, findCredential, quotaEntries } from '../../../src/components/upstreams/chatgpt-account';
-
-type ChatGPTRecord = Extract<UpstreamRecord, { kind: 'chatgpt' }>;
+import {
+  accountStatus,
+  chatgptRenewable,
+  chatgptResetCreditIsUsable,
+  findCredential,
+  quotaEntries,
+  type ChatGPTQuotaSnapshotMap,
+  type ChatGPTRateLimitResetCredit,
+  type ChatGPTRecord,
+} from '@floway-dev/upstream-chatgpt-web';
 
 const ACCOUNT_ID = 'acct_0123456789abcdef';
 const NOW = Date.parse('2026-07-28T12:00:00.000Z');

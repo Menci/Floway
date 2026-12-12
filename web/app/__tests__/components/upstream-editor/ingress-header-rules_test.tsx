@@ -5,12 +5,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import type { UpstreamRecord } from '../../../src/api/types';
-import { refineCustomIngressHeaderRules } from '../../../src/components/upstream-editor/custom-ingress-header-rules-validation';
 import type { UpstreamEditorValues } from '../../../src/components/upstream-editor/data';
 import { valuesFromRecord } from '../../../src/components/upstream-editor/data';
 import { UpstreamKindConfigSection } from '../../../src/components/upstream-editor/upstream-kind-config';
 import { i18n } from '../../../src/i18n';
 import { upstreamRecord } from '../../api/upstream-fixture';
+import { refineCustomIngressHeaderRules } from '@floway-dev/upstream-custom-web';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 type CustomRecord = Extract<UpstreamRecord, { kind: 'custom' }>;

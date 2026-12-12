@@ -1,0 +1,32 @@
+{
+  "name": "@floway-dev/upstream-chatgpt-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./locales/en": "./src/locales/en.ts",
+    "./locales/zh-Hans": "./src/locales/zh-Hans.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/upstream-chatgpt-control-plane": "workspace:*",
+    "@floway-dev/upstream-chatgpt-shared": "workspace:*",
+    "@floway-dev/upstream-web": "workspace:*",
+    "@floway-dev/web-i18n": "workspace:*",
+    "@floway-dev/web-lib": "workspace:*",
+    "@floway-dev/web-ui": "workspace:*",
+    "@floway-dev/web-winui": "workspace:*",
+    "@fluentui/react-icons": "^2.0.334",
+    "hono": "^4.13.20",
+    "react": "^19.2.8",
+    "react-hook-form": "^7.83.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.17",
+    "vite": "^8.3.8"
+  }
+}

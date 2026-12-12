@@ -118,3 +118,5 @@ export const copilotControlPlanePlugin = defineUpstreamControlPlanePlugin<Copilo
   }),
   createRoutes: createCopilotControlPlaneRoutes,
 });
+
+export type CopilotControlPlaneRoutes = ReturnType<typeof createCopilotControlPlaneRoutes>;

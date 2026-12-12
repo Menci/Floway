@@ -112,3 +112,5 @@ export const kimiCodeControlPlanePlugin = defineUpstreamControlPlanePlugin<KimiC
   createRoutes: () => new Hono<{ Variables: AuthVars }>()
     .post('/usage', zValidator('json', kimiCodeUsageBody), kimiCodeUsage),
 });
+
+export type KimiCodeControlPlaneRoutes = ReturnType<NonNullable<typeof kimiCodeControlPlanePlugin.createRoutes>>;

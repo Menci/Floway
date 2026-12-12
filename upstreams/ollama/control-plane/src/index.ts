@@ -155,3 +155,5 @@ export const ollamaControlPlanePlugin = defineUpstreamControlPlanePlugin<OllamaD
   createRoutes: () => new Hono<{ Variables: AuthVars }>()
     .post('/usage', zValidator('json', ollamaUsageBody), ollamaUsage),
 });
+
+export type OllamaControlPlaneRoutes = ReturnType<NonNullable<typeof ollamaControlPlanePlugin.createRoutes>>;

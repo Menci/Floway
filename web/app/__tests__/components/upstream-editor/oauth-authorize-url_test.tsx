@@ -8,19 +8,6 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const AUTHORIZE_URL_PATH = '/api/upstreams/claude-code/oauth/authorize-url';
 
-// Only the generation is under test, so the material is handed out by the
-// suite and the real stash / recall keep writing sessionStorage.
-const { pkceResolvers } = vi.hoisted(() => ({
-  pkceResolvers: [] as Array<(value: { verifier: string; challenge: string; state: string }) => void>,
-}));
-
-vi.mock('../../../src/components/upstream-editor/pkce', async importOriginal => ({
-  ...await importOriginal<typeof import('../../../src/components/upstream-editor/pkce')>(),
-  generatePkce: () => new Promise(resolve => { pkceResolvers.push(resolve); }),
-}));
-
-const material = (n: number) => ({ verifier: `verifier-${n}`, challenge: `challenge-${n}`, state: `state-${n}` });
-
 const record = upstreamRecord('up_claude', {
   name: 'Claude',
   kind: 'claude-code',
@@ -28,10 +15,8 @@ const record = upstreamRecord('up_claude', {
   state: { accounts: [] },
 });
 
-let fetchMock: ReturnType<typeof vi.fn>;
-
-const authorizeUrlCount = () =>
-  fetchMock.mock.calls.filter(([input]) => String(input).includes(AUTHORIZE_URL_PATH)).length;
+let pendingDigests: Array<{ verifier: string; resolve: () => void }>;
+let postedStates: string[];
 
 const stashed = (flowKind: string) => {
   const raw = sessionStorage.getItem(`floway-pkce:claude-code:${flowKind}`);
@@ -39,18 +24,31 @@ const stashed = (flowKind: string) => {
 };
 
 beforeEach(() => {
-  pkceResolvers.length = 0;
+  pendingDigests = [];
+  postedStates = [];
   sessionStorage.clear();
-  fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation((_algorithm, data) => {
+    const bytes = ArrayBuffer.isView(data)
+      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+      : new Uint8Array(data);
+    const verifier = new TextDecoder().decode(bytes);
+    return new Promise<ArrayBuffer>(resolve => {
+      pendingDigests.push({ verifier, resolve: () => resolve(new Uint8Array(32).buffer) });
+    });
+  });
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), 'http://localhost');
     if (pathname !== AUTHORIZE_URL_PATH) throw new Error(`Unexpected request to ${pathname}`);
     const body = JSON.parse(String(init?.body)) as { state: string };
+    postedStates.push(body.state);
     return Response.json({ authorize_url: `https://claude.ai/oauth/authorize?state=${body.state}` });
-  });
-  vi.stubGlobal('fetch', fetchMock);
+  }));
 });
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('OAuth authorize-url preparation', () => {
   it('keeps the stashed verifier with the authorize URL when a superseded run resolves last', async () => {
@@ -61,20 +59,21 @@ describe('OAuth authorize-url preparation', () => {
     await settle();
     fireEvent.click(screen.getByRole('tab', { name: 'OAuth' }));
     await settle();
-    expect(pkceResolvers).toHaveLength(3);
+    expect(pendingDigests).toHaveLength(3);
 
     // Newest first: the two superseded runs then finish their crypto against a
     // generation that has already moved on.
-    pkceResolvers[2]!(material(3));
+    pendingDigests[2]!.resolve();
     await settle();
-    pkceResolvers[1]!(material(2));
-    pkceResolvers[0]!(material(1));
+    pendingDigests[1]!.resolve();
+    pendingDigests[0]!.resolve();
     await settle();
 
-    expect(authorizeUrlCount()).toBe(1);
+    expect(postedStates).toHaveLength(1);
+    const expectedState = postedStates[0]!;
     const link = await screen.findByRole('link');
-    expect(link.getAttribute('href')).toBe('https://claude.ai/oauth/authorize?state=state-3');
-    expect(stashed('oauth')).toEqual({ verifier: 'verifier-3', state: 'state-3' });
+    expect(link.getAttribute('href')).toBe(`https://claude.ai/oauth/authorize?state=${expectedState}`);
+    expect(stashed('oauth')).toEqual({ verifier: pendingDigests[2]!.verifier, state: expectedState });
     expect(stashed('setup-token')).toBeNull();
   });
 });

@@ -1,22 +1,25 @@
 import { fireEvent, screen } from '@testing-library/react';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { KimiCodeUsageCard } from '../../../src/components/upstream-editor/kimi-code-usage-card';
 import { i18n } from '../../../src/i18n';
 import { primeDefaultSession } from '../../test-session';
 import { currentUsage, kimiCodeRecord, legacyUsage } from '../upstreams/kimi-code-fixture';
+import { KimiCodeUsageCard } from '@floway-dev/upstream-kimi-code-web';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-const mocks = vi.hoisted(() => ({ refresh: vi.fn() }));
-vi.mock('../../../src/api/client', () => ({
-  api: { api: { upstreams: { 'kimi-code': { usage: { $post: mocks.refresh } } } } },
-  callApi: (operation: () => unknown) => operation(),
-}));
+let usageResponse: unknown;
 
 beforeEach(() => {
   primeDefaultSession();
-  mocks.refresh.mockReset();
+  usageResponse = null;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path !== '/api/upstreams/kimi-code/usage') throw new Error(`Unexpected request to ${path}`);
+    return Response.json(usageResponse);
+  }));
 });
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 test.each([
   ['current', currentUsage, 'monthly'],
@@ -38,12 +41,10 @@ test('a successful quota refresh remains successful when account details are una
     attemptedAt: 1000, error: null,
     observation: { fetchedAt: 1000, data: { userId: 'fake-user', globalId: null, nickname: 'Old name', status: '', region: '', userLevel: 0, userLevelName: 'Pro', domain: 0, domainName: '', goodsVersion: null, username: null, email: null, bio: null, avatar: null, phone: null, createdTime: null, lastLoginTime: null } },
   };
-  mocks.refresh.mockResolvedValue({
-    data: {
-      observation: { fetchedAt: 2000, data: legacyUsage },
-      account: null, accountError: 'account details unavailable',
-    }, error: null,
-  });
+  usageResponse = {
+    observation: { fetchedAt: 2000, data: legacyUsage },
+    account: null, accountError: 'account details unavailable',
+  };
   renderInApp(<KimiCodeUsageCard record={record} probeRecord={{ ...record }} />);
   expect(screen.getByText('Old name')).toBeTruthy();
   expect(screen.getByText(/old quota failure/)).toBeTruthy();

@@ -1,11 +1,10 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ChatGPTResetCards } from '../../../src/components/upstream-editor/chatgpt-reset-cards';
-import type { ChatGPTRecord } from '../../../src/components/upstreams/chatgpt-account';
 import { i18n } from '../../../src/i18n';
 import { upstreamRecord } from '../../api/upstream-fixture';
 import { primeDefaultSession } from '../../test-session';
+import { ChatGPTResetCards, type ChatGPTRecord } from '@floway-dev/upstream-chatgpt-web';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 

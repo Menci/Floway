@@ -52,6 +52,11 @@ const WEB_GATEWAY_PATTERN = {
   message: 'Web packages may only import runtime code from @floway-dev/gateway-contracts and types from @floway-dev/gateway/app-type.',
 };
 
+const WEB_UPSTREAM_RUNTIME_PATTERN = {
+  regex: '^@floway-dev/upstream(?:$|-(?!(?:web|shared|control-plane)(?:$|/)|.+-(?:web|shared|control-plane)(?:$|/)))',
+  message: 'Web packages cannot import server-side upstream runtime packages; use @floway-dev/upstream-shared, @floway-dev/upstream-web, or type-only imports from control-plane.',
+};
+
 const WEB_RESTRICTED_IMPORT_PATTERNS = [
   ...RESTRICTED_IMPORT_PATTERNS,
   {
@@ -59,6 +64,7 @@ const WEB_RESTRICTED_IMPORT_PATTERNS = [
     message: 'The /browser subpath pattern has been replaced by dedicated shared workspace packages.',
   },
   WEB_GATEWAY_PATTERN,
+  WEB_UPSTREAM_RUNTIME_PATTERN,
 ];
 
 const WEB_TEST_RESTRICTED_IMPORT_PATTERNS = [
@@ -68,6 +74,7 @@ const WEB_TEST_RESTRICTED_IMPORT_PATTERNS = [
     message: 'The /browser subpath pattern has been replaced by dedicated shared workspace packages.',
   },
   WEB_GATEWAY_PATTERN,
+  WEB_UPSTREAM_RUNTIME_PATTERN,
 ];
 
 const projectList = discoverWorkspaceTsconfigs();
@@ -365,6 +372,12 @@ const config: Linter.Config[] = [
         selector: 'ExportNamedDeclaration[exportKind!="type"][source.value="@floway-dev/gateway/app-type"]',
         message: 'Web packages must use export type for @floway-dev/gateway/app-type.',
       }, {
+        selector: 'ImportDeclaration[importKind!="type"][source.value=/^@floway-dev\\/upstream-(?:.*-)?control-plane$/]',
+        message: 'Web packages must use import type for @floway-dev/upstream-*-control-plane.',
+      }, {
+        selector: 'ExportNamedDeclaration[exportKind!="type"][source.value=/^@floway-dev\\/upstream-(?:.*-)?control-plane$/]',
+        message: 'Web packages must use export type for @floway-dev/upstream-*-control-plane.',
+      }, {
         selector: 'ImportDeclaration[importKind!="type"][source.value="@fluentui/react-components"]',
         message: 'Import Fluent values through @floway-dev/web-winui (`fluentComponents`) so WinUI appearance, motion, and decorators reach every instance. Use `import type` when only types are needed.',
       }, {
@@ -406,6 +419,22 @@ const config: Linter.Config[] = [
         // `truncate` contributes `text-overflow: ellipsis` and nothing else.
         selector: 'JSXOpeningElement[name.name="Text"]:has(JSXAttribute[name.name="truncate"]):not(:has(JSXAttribute[name.name="wrap"]))',
         message: 'Fluent\'s `truncate` only adds the ellipsis. The single line and the clip come from `wrap={false}`, and the clip needs a block display, so a Text that trims states all three.',
+      }],
+    },
+  },
+  {
+    files: ['web/app/src/**/*.{ts,tsx}'],
+    ignores: ['web/app/src/upstreams/**'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [WEB_REACT_I18NEXT_RESTRICTION],
+        patterns: [
+          ...WEB_RESTRICTED_IMPORT_PATTERNS,
+          {
+            regex: '^@floway-dev/upstream-(?!(?:web|shared)(?:$|/))',
+            message: 'Web app code must have no static dependency on concrete upstream packages; register vendors in web/app/src/upstreams/ and read them through upstreamWebRegistry.',
+          },
+        ],
       }],
     },
   },

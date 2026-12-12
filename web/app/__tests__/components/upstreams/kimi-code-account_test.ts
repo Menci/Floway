@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { kimiCodeRecord } from './kimi-code-fixture';
-import { kimiCodeAccount, kimiCodeAccountName, kimiCodePlanLabel } from '../../../src/components/upstreams/kimi-code-account';
+import { kimiCodeAccount, kimiCodeAccountName, kimiCodePlanLabel } from '@floway-dev/upstream-kimi-code-web';
 
 test('account identity is optional and empty names retain a readable identity', () => {
   const record = kimiCodeRecord();

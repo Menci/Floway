@@ -1,12 +1,11 @@
 import type { InferRequestType } from 'hono/client';
 
-import { PATH_OVERRIDE_OPTIONS } from './endpoints';
 import { api, callApi } from '../../api/client';
 import type {
   UpstreamModelsFailureResponse,
   UpstreamRecord,
-  UpstreamRecordEnvelope,
 } from '../../api/types';
+import { upstreamWebRegistry } from '../../upstreams';
 import type { UpstreamEditLevel } from '@floway-dev/access-control';
 import type { RuntimeInfo } from '@floway-dev/gateway-contracts';
 import { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX } from '@floway-dev/protocols/common';
@@ -16,6 +15,7 @@ import {
   type UpstreamKind,
   type UpstreamModelConfig,
 } from '@floway-dev/upstream-shared';
+import { withRegisteredKey, type UpstreamEditorValues as CoreUpstreamEditorValues } from '@floway-dev/upstream-web';
 
 type CreateUpstreamBody = InferRequestType<typeof api.api.upstreams.$post>['json'];
 type UpdateUpstreamBody = InferRequestType<typeof api.api.upstreams[':id']['$patch']>['json'];
@@ -47,7 +47,7 @@ export type UpstreamEditorLoaderData = UpstreamEditorLoaderDataBase & (
 export const isPersisted = (record: UpstreamRecord): boolean => record.id !== '';
 
 export const isOAuthUpstream = (record: UpstreamRecord): boolean =>
-  record.kind === 'copilot' || record.kind === 'chatgpt' || record.kind === 'claude-code';
+  upstreamWebRegistry.get(record.kind).isOAuth === true;
 
 export const hasUnsavedDiscoveryInputs = (
   dirtyFields: Partial<Record<keyof UpstreamEditorValues, unknown>>,
@@ -63,30 +63,13 @@ export interface ModelRow {
   hasAuto: boolean;
 }
 
-export interface UpstreamEditorValues {
-  name: string;
-  enabled: boolean;
-  usageRefreshIntervalMinutes: number;
-  hue: UpstreamRecord['hue'];
-  proxyFallbackList: UpstreamRecord['proxy_fallback_list'];
-  modelPrefix: UpstreamRecord['model_prefix'];
-  disabledPublicModelIds: string[];
-  flagOverrides: UpstreamRecord['flag_overrides'];
-  config: UpstreamRecord['config'];
-  state: UpstreamRecord['state'];
-  manualModels: UpstreamModelConfig[];
-}
+export type UpstreamEditorValues = CoreUpstreamEditorValues<
+  UpstreamRecord['config'],
+  UpstreamRecord['state']
+>;
 
-export const upstreamDefaultName: Record<UpstreamKind, string> = {
-  custom: 'Custom upstream',
-  azure: 'Azure AI',
-  vertex: 'Vertex AI',
-  copilot: 'GitHub Copilot',
-  chatgpt: 'ChatGPT',
-  'claude-code': 'Claude Code',
-  'kimi-code': 'Kimi Code',
-  ollama: 'Ollama',
-};
+export const upstreamDefaultNameFor = (kind: UpstreamKind): string =>
+  upstreamWebRegistry.get(kind).defaultName;
 
 // Proxy names are part of an upstream's readable configuration, so every
 // editor loads them; only changing the fallback list needs Full.
@@ -107,7 +90,7 @@ export const loadEditorAux = async (upstreamId?: string): Promise<EditorAuxData>
 
 // Kinds whose catalog is exactly the operator's manual models, so there is no
 // upstream listing to fetch or a cache to report on.
-export const hasLocalManualCatalog = (record: UpstreamRecord): record is Extract<UpstreamRecord, { kind: 'azure' | 'vertex' }> =>
+export const hasLocalManualCatalog = (record: UpstreamRecord): boolean =>
   isLocalManualCatalogKind(record.kind);
 
 // Whether a saved upstream has what it takes to fetch its model catalog.
@@ -115,16 +98,8 @@ export const hasLocalManualCatalog = (record: UpstreamRecord): record is Extract
 // upstream activates the Refresh action (which prompts to save first).
 export const canFetchModelCatalog = (record: UpstreamRecord, config: UpstreamEditorValues['config']): boolean => {
   if (!isPersisted(record) || hasLocalManualCatalog(record)) return false;
-  switch (record.kind) {
-  case 'custom': {
-    const custom = config as Extract<UpstreamRecord, { kind: 'custom' }>['config'];
-    return Boolean(custom.baseUrl) && custom.modelsFetch.enabled;
-  }
-  case 'ollama':
-    return Boolean((config as Extract<UpstreamRecord, { kind: 'ollama' }>['config']).baseUrl);
-  default:
-    return true;
-  }
+  const check = upstreamWebRegistry.get(record.kind).canFetchModelCatalog;
+  return check === undefined ? true : check(config);
 };
 
 // Turning a listed model on or off is a catalog edit rather than a structural
@@ -138,7 +113,7 @@ export const modelsEditable = (editLevel: UpstreamEditLevel): boolean => editLev
 
 // For other kinds the catalog is the provider's, and the editor can only
 // enable and disable what it lists.
-export const manualModelsSupported = (record: UpstreamRecord): record is Extract<UpstreamRecord, { kind: 'custom' | 'azure' | 'vertex' | 'ollama' }> =>
+export const manualModelsSupported = (record: UpstreamRecord): record is Extract<UpstreamRecord, { manual_models: UpstreamModelConfig[] }> =>
   supportsManualModels(record.kind);
 
 export interface ModelCatalogFetch {
@@ -179,52 +154,8 @@ export const fetchSavedModelCatalog = async (
   return { discovered: result.data.data, modelsError: null, modelsCache: result.data.modelsCache };
 };
 
-// A field react-hook-form has registered owns its key from then on: mounting it
-// writes the key into the edited values even when nothing filled it in, and
-// dirtiness is decided by comparing those values against the ones the form
-// opened with -- key by key, so a key one side lacks entirely reads as an edit.
-// An optional field therefore opens with its key already present -- at the
-// stored value when there is one, and undefined otherwise -- and every
-// optional field the editor registers needs that seed.
-const withRegisteredKey = <T extends object, K extends keyof T>(key: K, value: T): T =>
-  ({ [key]: undefined, ...value }) as T;
-
-// The API key input registers `config.apiKey` for every kind that renders it,
-// so the form opens with that key present. Seeding an empty string for a config
-// that stores none is what makes a key typed and then deleted read as the state
-// the form opened in; the stored string itself is what the input displays.
-const withApiKeyField = <T extends object>(config: T): T & { apiKey: string } =>
-  ({ ...structuredClone(config), apiKey: (config as { apiKey?: string | null }).apiKey ?? '' });
-
 export const valuesFromRecord = (record: UpstreamRecord): UpstreamEditorValues => {
-  // Kinds whose credential is an API key render a registered field for it, so
-  // the value the editor opens with is the one the operator can see and edit.
-  // The input masks it; nothing about the stored record is withheld.
-  const config: UpstreamRecord['config'] = record.kind === 'custom'
-    ? {
-        ...withApiKeyField(record.config),
-        // The override fields register the whole map, so the edited value
-        // carries every listed path whether or not the stored config does.
-        // Seeding the blanks keeps the saved state and the edited state the
-        // same shape; configFromValues drops the map again when all of it is
-        // blank, and a stored path the form does not list survives the merge.
-        pathOverrides: { ...Object.fromEntries(PATH_OVERRIDE_OPTIONS.map(({ path }) => [path, ''])), ...record.config.pathOverrides },
-        ingressHeadersRules: [
-          ...structuredClone(record.config.ingressHeadersRules),
-          { key: '', value: null },
-        ],
-        modelsFetch: {
-          ...withRegisteredKey('endpoint', structuredClone(record.config.modelsFetch)),
-          authStyle: record.config.modelsFetch.authStyle,
-        },
-      }
-    : record.kind === 'azure' || record.kind === 'ollama' || record.kind === 'kimi-code'
-      ? withApiKeyField(record.config)
-      : record.kind === 'vertex'
-        // Redacted Vertex records omit `config.credentials` while the editor
-        // registers it, so seed an empty string like `withApiKeyField`.
-        ? { ...structuredClone(record.config), credentials: record.config.credentials ?? '' }
-        : structuredClone(record.config);
+  const config = upstreamWebRegistry.get(record.kind).prepareFormConfig(record) as UpstreamRecord['config'];
   const manualModels = manualModelsSupported(record) ? structuredClone(record.manual_models) : [];
   return {
     name: record.name,
@@ -242,52 +173,26 @@ export const valuesFromRecord = (record: UpstreamRecord): UpstreamEditorValues =
 };
 
 // The editor holds one flat form model for every provider kind, so the config
-// is assembled structurally and only becomes a specific union member here.
-const configFromValues = (record: UpstreamRecord, values: UpstreamEditorValues): UpstreamRecord['config'] => {
-  const config = structuredClone(values.config) as unknown as Record<string, unknown>;
-  // An emptied key must reach the provider as a cleared credential; omitting
-  // it would let the config merge restore the stored key.
-  if (typeof config.apiKey === 'string') config.apiKey = config.apiKey.trim();
-  if (record.kind === 'vertex') {
-    const vertex = config as unknown as Extract<UpstreamRecord, { kind: 'vertex' }>['config'];
-    vertex.projectId = vertex.projectId.trim();
-    vertex.location = vertex.location.trim();
-    if (vertex.credentials !== undefined) vertex.credentials = vertex.credentials.trim();
-  }
-  if (record.kind === 'custom') {
-    const custom = config as Record<string, unknown>;
-    const ingressHeadersRules = custom.ingressHeadersRules as { key: string; value: string | null }[];
-    custom.ingressHeadersRules = ingressHeadersRules.flatMap(rule => {
-      const key = rule.key.trim().toLowerCase();
-      return key === '' ? [] : [{ key, value: rule.value }];
-    });
-    if (custom.pathOverrides && typeof custom.pathOverrides === 'object') {
-      const entries = Object.entries(custom.pathOverrides as Record<string, string>)
-        .map(([key, value]) => [key, typeof value === 'string' ? value.trim() : ''] as const)
-        .filter(([, value]) => value.length > 0);
-      if (entries.length) custom.pathOverrides = Object.fromEntries(entries);
-      else delete custom.pathOverrides;
-    }
-  }
-  return config as unknown as UpstreamRecord['config'];
+// is normalized through the owning plugin before crossing the wire.
+const configFromValues = (record: UpstreamRecord, values: CoreUpstreamEditorValues): UpstreamRecord['config'] => {
+  const normalize = upstreamWebRegistry.get(record.kind).normalizeSubmitConfig;
+  return (normalize !== undefined ? normalize(values.config) : structuredClone(values.config)) as UpstreamRecord['config'];
 };
 
-export const previewRecord = (record: UpstreamRecord, values: UpstreamEditorValues): UpstreamRecordEnvelope => {
-  return {
-    ...record,
-    name: values.name.trim(),
-    enabled: values.enabled,
-    usage_refresh_interval_minutes: values.usageRefreshIntervalMinutes,
-    hue: values.hue,
-    config: configFromValues(record, values),
-    ...(manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
-    state: values.state,
-    proxy_fallback_list: values.proxyFallbackList,
-    model_prefix: values.modelPrefix,
-    disabled_public_model_ids: values.disabledPublicModelIds,
-    flag_overrides: values.flagOverrides,
-  };
-};
+export const previewRecord = (record: UpstreamRecord, values: CoreUpstreamEditorValues): Record<string, unknown> => ({
+  ...record,
+  name: values.name.trim(),
+  enabled: values.enabled,
+  usage_refresh_interval_minutes: values.usageRefreshIntervalMinutes,
+  hue: values.hue,
+  config: configFromValues(record, values),
+  ...(manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
+  state: values.state,
+  proxy_fallback_list: values.proxyFallbackList,
+  model_prefix: values.modelPrefix,
+  disabled_public_model_ids: values.disabledPublicModelIds,
+  flag_overrides: values.flagOverrides,
+});
 
 // `sort_order` is left out: the server appends a new upstream after the last
 // one when the field is absent, and the list page owns reordering afterwards.

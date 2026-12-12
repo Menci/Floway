@@ -131,3 +131,5 @@ export const claudeCodeControlPlanePlugin = defineUpstreamControlPlanePlugin<Cla
   }),
   createRoutes: createClaudeCodeControlPlaneRoutes,
 });
+
+export type ClaudeCodeControlPlaneRoutes = ReturnType<typeof createClaudeCodeControlPlaneRoutes>;

@@ -9,13 +9,14 @@ import { FeatureFlagsEditor } from './feature-flags';
 import { type ModelValidationField, modelValidationIssues } from './model-validation';
 import { PricingEditor } from './pricing-editor';
 import { RerankTargetEditor } from './rerank-target-editor';
-import { EditorSection } from './section';
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
+import { upstreamWebRegistry } from '../../upstreams';
 import { ModelInputFields } from '../models/input-modalities';
 import { pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
 import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import { EditorSection } from '@floway-dev/upstream-web';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import { ChoiceGroup, Checkbox, Dropdown, Input, Switch, CHECKBOX_LIST_CLASS, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS, InlineMarkdown, MultiselectCombobox, valuesAsOptions, SectionHeader } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
@@ -147,8 +148,8 @@ export function ModelDetail({
                 {modelKindsFor(record.kind).map(kind => <Option key={kind} value={kind}>{modelKindLabel(kind)}</Option>)}
               </Dropdown>
             </Field>
-            {record.kind !== 'kimi-code' && <Field className="min-w-0" label={record.kind === 'azure' ? t('models.editor.deployment') : t('models.editor.upstreamId')} validationMessage={upstreamIdError} validationState={upstreamIdError ? 'error' : 'none'}>
-              <Input className="!w-full font-mono" placeholder={record.kind === 'azure' ? t('models.editor.deploymentPlaceholder') : undefined} readOnly={fieldsReadOnly || row.hasAuto} ref={upstreamIdRef} value={row.config.upstreamModelId} onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)} onChange={(_, data) => patch({ upstreamModelId: data.value })} />
+            {upstreamWebRegistry.get(record.kind).upstreamIdField?.visible !== false && <Field className="min-w-0" label={upstreamWebRegistry.get(record.kind).upstreamIdField?.labelKey === 'deployment' ? t('models.editor.deployment') : t('models.editor.upstreamId')} validationMessage={upstreamIdError} validationState={upstreamIdError ? 'error' : 'none'}>
+              <Input className="!w-full font-mono" placeholder={upstreamWebRegistry.get(record.kind).upstreamIdField?.labelKey === 'deployment' ? t('models.editor.deploymentPlaceholder') : undefined} readOnly={fieldsReadOnly || row.hasAuto} ref={upstreamIdRef} value={row.config.upstreamModelId} onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)} onChange={(_, data) => patch({ upstreamModelId: data.value })} />
             </Field>}
             <Field className="min-w-0" label={t('models.editor.publicId')}>
               <Input className="!w-full font-mono" placeholder={row.config.upstreamModelId || undefined} readOnly={fieldsReadOnly} value={row.config.publicModelId ?? ''} onChange={(_, data) => patch({ publicModelId: data.value || undefined })} />
@@ -204,7 +205,7 @@ export function ModelDetail({
           <RerankTargetEditor readOnly={fieldsReadOnly} value={row.config.rerankTarget} onChange={rerankTarget => patch({ rerankTarget })} />
         </EditorSection>}
 
-        {row.config.kind === 'decision' && record.kind === 'custom' && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
+        {row.config.kind === 'decision' && upstreamWebRegistry.get(record.kind).supportsDecisionTarget === true && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
           <DecisionTargetEditor readOnly={fieldsReadOnly} value={row.config.decisionTarget ?? { protocol: 'typesafe-systemone' }} onChange={decisionTarget => patch({ decisionTarget })} />
         </EditorSection>}
 

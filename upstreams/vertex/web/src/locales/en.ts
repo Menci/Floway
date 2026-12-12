@@ -1,0 +1,23 @@
+export const vertexKindLocaleEn = {
+  label: 'Vertex AI',
+  description: 'Google Cloud Vertex AI',
+} as const;
+
+export const vertexEditorLocaleEn = {
+  projectId: 'Project ID',
+  projectIdHint: 'Google Cloud project addressed by Vertex requests, and fallback quota project when user credentials omit `quota_project_id`. Leave it blank to use the project named in the credentials.',
+  location: 'Location',
+  locationHint: '`global`, the `us` or `eu` multi-region, or a region such as `us-east5`.',
+  credentials: 'Application Default Credentials',
+  credentialsHint: 'Paste the contents of `application_default_credentials.json`. `gcloud auth application-default login` writes it to `~/.config/gcloud` on Linux and macOS and to `%APPDATA%\\gcloud` on Windows. A service account key file also works.',
+  loadFile: 'Load from file',
+  showCredentials: 'Show credentials',
+  hideCredentials: 'Hide credentials',
+} as const;
+
+export const vertexModelsEditorLocaleEn = {
+  vertexModelIdInvalid: 'Enter a bare model ID or `publisher/model`.',
+  vertexChatOnly: 'Vertex AI supports only chat models.',
+  vertexEndpointsInvalid: 'Vertex AI supports only OpenAI Chat Completions, Anthropic Messages, and Gemini GenerateContent.',
+  vertexAnthropicPublisher: 'Anthropic Messages on Vertex AI requires a bare model ID or an `anthropic/` publisher prefix.',
+} as const;

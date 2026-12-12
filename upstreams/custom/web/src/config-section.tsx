@@ -1,0 +1,189 @@
+import { ChevronDown12Regular } from '@fluentui/react-icons';
+import { Controller, useFormContext, useWatch } from 'react-hook-form';
+
+import { CustomIngressHeaderRules } from './ingress-header-rules';
+import { useTranslation } from './translation';
+import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
+import {
+  ApiKeySecretField,
+  CHAT_ENDPOINT_KEYS,
+  EditorSection,
+  endpointOptionsFor,
+  type UpstreamConfigSectionProps,
+  type UpstreamEditorValues,
+} from '@floway-dev/upstream-web';
+import { CHECKBOX_LIST_CLASS, Input, Switch, TWO_COLUMN_FORM_CLASS } from '@floway-dev/web-ui';
+import { fluentComponents } from '@floway-dev/web-winui';
+
+const { Checkbox, Field, Menu, MenuItemRadio, MenuList, MenuPopover, MenuTrigger } = fluentComponents;
+
+// Every override the custom provider accepts, in the order the editor lists it:
+// the key the config stores it under, the protocol name shown beside it, and
+// the path it resolves to when unset. This is not a projection of the endpoint
+// keys: `rerank` and `decision` pick their path per model, and OpenAI Search is
+// the one overridable surface with no `ModelEndpoints` key of its own.
+export const PATH_OVERRIDE_OPTIONS = [
+  { path: '/completions', label: 'OpenAI Completions', defaultPath: '/v1/completions' },
+  { path: '/chat/completions', label: 'OpenAI Chat Completions', defaultPath: '/v1/chat/completions' },
+  { path: '/responses', label: 'OpenAI Responses', defaultPath: '/v1/responses' },
+  { path: '/messages', label: 'Anthropic Messages', defaultPath: '/v1/messages' },
+  { path: '/v1beta/models', label: 'Gemini Models', defaultPath: '/v1beta/models' },
+  { path: '/embeddings', label: 'OpenAI Embeddings', defaultPath: '/v1/embeddings' },
+  { path: '/alpha/search', label: 'OpenAI Search', defaultPath: '/v1/alpha/search' },
+  { path: '/images/generations', label: 'OpenAI Images Generations', defaultPath: '/v1/images/generations' },
+  { path: '/images/edits', label: 'OpenAI Images Edits', defaultPath: '/v1/images/edits' },
+] as const;
+
+type CustomFormValues = UpstreamEditorValues<CustomDashboardUpstreamRecord['config'], CustomDashboardUpstreamRecord['state']>;
+
+export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDashboardUpstreamRecord>) {
+  const { t } = useTranslation();
+  const { control } = useFormContext<CustomFormValues>();
+  const fetchesCatalog = useWatch({ control, name: 'config.modelsFetch.enabled' });
+  const modelsFetchAuthStyleLabel = (value: CustomDashboardUpstreamRecord['config']['modelsFetch']['authStyle']) => {
+    switch (value) {
+    case 'bearer': return t('upstreams.editor.auth.bearer');
+    case 'x-api-key': return 'x-api-key';
+    case 'x-goog-api-key': return 'x-goog-api-key';
+    }
+  };
+  const modelsFetchAuthStyle = useWatch({ control, name: 'config.modelsFetch.authStyle' });
+  return (
+    <div className="grid gap-4">
+      <Field label={t('upstreams.editor.fields.baseUrl')}>
+        <Controller
+          control={control}
+          name="config.baseUrl"
+          render={({ field }) => (
+            <Input
+              className="font-mono"
+              name={field.name}
+              onBlur={field.onBlur}
+              onChange={(_, data) => field.onChange(data.value)}
+              placeholder="https://api.openai.com"
+              readOnly={readOnly}
+              ref={field.ref}
+              value={field.value}
+            />
+          )}
+        />
+      </Field>
+      <ApiKeySecretField readOnly={readOnly} />
+      <Controller control={control} name="config.modelsFetch.enabled" render={({ field }) => (
+        <Switch
+          checked={field.value}
+          label={t('upstreams.editor.fields.fetchModels')}
+          readOnly={readOnly}
+          onChange={(_, data) => field.onChange(data.checked)}
+        />
+      )} />
+      {fetchesCatalog && (
+        <Field label={{
+          className: '!w-full !max-w-full',
+          children: <span className="flex w-full min-w-0 items-center justify-between gap-3">
+            <span className="floway-control-label truncate">{t('upstreams.editor.fields.catalogPath')}</span>
+            <Controller control={control} name="config.modelsFetch.authStyle" render={({ field }) => (
+              <Menu
+                // The trigger sits at the right edge of the field's label row,
+                // so the menu opens from that edge rather than the left one.
+                positioning={{ position: 'below', align: 'end' }}
+                checkedValues={{ authStyle: [field.value] }}
+                onCheckedValueChange={(_, data) => {
+                  if (!readOnly && data.checkedItems[0] !== undefined) field.onChange(data.checkedItems[0]);
+                }}
+              >
+                <MenuTrigger disableButtonEnhancement>
+                  <button
+                    aria-label={t('upstreams.editor.fields.fetchModelsAuthStyle')}
+                    className="winui-focus-rect floway-control-label inline-flex flex-none items-center gap-1.5 border-0 bg-transparent p-0 text-fui-fg1"
+                    disabled={readOnly}
+                    type="button"
+                  >
+                    <span>{modelsFetchAuthStyleLabel(field.value)}</span>
+                    <ChevronDown12Regular aria-hidden className="block flex-none" />
+                  </button>
+                </MenuTrigger>
+                <MenuPopover>
+                  <MenuList>
+                    <MenuItemRadio name="authStyle" value="bearer">{t('upstreams.editor.auth.bearer')}</MenuItemRadio>
+                    <MenuItemRadio name="authStyle" value="x-api-key">x-api-key</MenuItemRadio>
+                    <MenuItemRadio name="authStyle" value="x-goog-api-key">x-goog-api-key</MenuItemRadio>
+                  </MenuList>
+                </MenuPopover>
+              </Menu>
+            )} />
+          </span>,
+        }}>
+          <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={modelsFetchAuthStyle === 'x-goog-api-key' ? '/v1beta/models' : '/v1/models'} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
+        </Field>
+      )}
+      <CustomIngressHeaderRules readOnly={readOnly} />
+    </div>
+  );
+}
+
+const endpointOptions = endpointOptionsFor(CHAT_ENDPOINT_KEYS);
+
+function EndpointPicker({ readOnly }: { readOnly: boolean }) {
+  const { t } = useTranslation();
+  const { control, getValues, setValue } = useFormContext<CustomFormValues>();
+  const config = useWatch({ control, name: 'config' });
+  const value = config.endpoints;
+  return <EditorSection level={3} title={t('upstreams.editor.fields.defaultEndpoints')}>
+    <div className={`grid ${CHECKBOX_LIST_CLASS}`}>
+      {endpointOptions.map(({ key, label }) => {
+        const selected = value[key] !== undefined;
+        return <Checkbox
+          key={key}
+          checked={selected}
+          label={label}
+          readOnly={readOnly}
+          onChange={(_, data) => {
+            const latestConfig = getValues('config');
+            const next = { ...latestConfig.endpoints };
+            if (data.checked) next[key] = {}; else delete next[key];
+            setValue('config', { ...latestConfig, endpoints: next }, { shouldDirty: true });
+          }} />;
+      })}
+    </div>
+  </EditorSection>;
+}
+
+export function CustomApiPaths({ readOnly }: { readOnly: boolean }) {
+  const { t } = useTranslation();
+  const { control } = useFormContext<CustomFormValues>();
+  return (
+    <div className="grid gap-4">
+      <EndpointPicker readOnly={readOnly} />
+      <EditorSection
+        hint={t('upstreams.editor.pathOverridesHint')}
+        level={3}
+        title={t('upstreams.editor.fields.pathOverrides')}
+      >
+        <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
+          {PATH_OVERRIDE_OPTIONS.map(({ label, path, defaultPath }) => (
+            <Controller
+              control={control}
+              key={path}
+              name={`config.pathOverrides.${path}`}
+              render={({ field }) => (
+                <Field className="min-w-0" label={{ children: <span className="block truncate" title={label}>{label}</span> }}>
+                  <Input
+                    className="!w-full font-mono"
+                    name={field.name}
+                    onBlur={field.onBlur}
+                    onChange={(_, data) => field.onChange(data.value)}
+                    placeholder={defaultPath}
+                    readOnly={readOnly}
+                    ref={field.ref}
+                    value={field.value ?? ''}
+                  />
+                </Field>
+              )}
+            />
+          ))}
+        </div>
+      </EditorSection>
+    </div>
+  );
+}

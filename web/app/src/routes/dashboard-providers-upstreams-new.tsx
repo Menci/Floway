@@ -6,20 +6,21 @@ import { revalidateOnPathnameChange } from './revalidation';
 import { api, callApi } from '../api/client';
 import {
   loadEditorAux,
-  upstreamDefaultName,
+  upstreamDefaultNameFor,
 } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
-import { ALL_UPSTREAM_KINDS } from '@floway-dev/upstream-shared';
+import { upstreamWebRegistry } from '../upstreams';
 import { dashboardWorkspaceHandle, pickDistinctHue } from '@floway-dev/web-lib';
 
 export const handle = dashboardWorkspaceHandle;
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   await requireDashboardAdmin();
-  const kind = ALL_UPSTREAM_KINDS.find(candidate => candidate === params.kind);
-  if (!kind) {
+  const candidate = params.kind;
+  if (!upstreamWebRegistry.has(candidate)) {
     throw redirect('/dashboard/providers/upstreams');
   }
+  const kind = candidate;
   const [recordResult, aux, upstreamsResult] = await Promise.all([
     callApi(() =>
       api.api.upstreams.blueprint.$get({ query: { kind } })),
@@ -30,7 +31,7 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   if (upstreamsResult.error) throw new Error(upstreamsResult.error.message);
   const record = {
     ...recordResult.data,
-    name: upstreamDefaultName[kind],
+    name: upstreamDefaultNameFor(kind),
     enabled: true,
     // A blueprint carries no hue: the badge only has to be told apart from the
     // ones already on screen, which is a fact the dashboard holds and the

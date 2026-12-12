@@ -4,13 +4,14 @@ import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-
 
 import type { EditorAuxData, RuntimeInfo, UpstreamEditLevel, UpstreamEditorValues } from './data';
 import { isOAuthUpstream, modelPrefixIsValid, modelsEditable, publicModelId } from './data';
-import { EditorSection } from './section';
 import { ApiPathsSection, UpstreamKindConfigSection } from './upstream-kind-config';
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
+import { upstreamWebRegistry } from '../../upstreams';
 import { HuePicker } from '../upstreams/hue-picker';
 import { MODEL_PREFIX_MAX_LENGTH } from '@floway-dev/protocols/common';
 import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import { EditorSection } from '@floway-dev/upstream-web';
 import { Dropdown, Input, infoLabelSlot, MultiselectCombobox, valuesAsOptions, PANEL_INSET_CLASS, ReorderHandle, useReorderList, ScrollArea, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
@@ -47,11 +48,13 @@ export function UpstreamConfigSidebar({
   // the two lives in the model workspace, not in this sidebar.
   const immutable = editLevel !== 'full';
   const [config, state] = useWatch({ control, name: ['config', 'state'] });
-  const usageRefreshDisabled = record.kind === 'claude-code'
-    ? !(state as Extract<UpstreamRecord, { kind: 'claude-code' }>['state']).accounts.some(account => account.tokenKind === 'oauth')
-    : record.kind === 'ollama' && (config as Extract<UpstreamRecord, { kind: 'ollama' }>['config']).cloudUsage !== true;
-  const usageRefreshInfo = [t('upstreams.editor.usageRefresh.description'),
-    record.kind === 'claude-code' ? t('upstreams.editor.usageRefresh.claudeCodeRequirement') : record.kind === 'ollama' ? t('upstreams.editor.usageRefresh.ollamaRequirement') : ''].filter(Boolean).join(' ');
+  const plugin = upstreamWebRegistry.get(record.kind);
+  const usageRefreshRequirement = plugin.usageRefreshRequirement?.(config, state);
+  const usageRefreshDisabled = usageRefreshRequirement?.disabled ?? false;
+  const usageRefreshInfo = [
+    t('upstreams.editor.usageRefresh.description'),
+    usageRefreshRequirement?.hintKey !== undefined ? t(usageRefreshRequirement.hintKey) : '',
+  ].filter(Boolean).join(' ');
   return <ScrollArea axes="vertical" className="h-full min-h-0 max-[1050px]:h-auto" noTabIndex viewportClassName="scroll-py-1">
     <div className={PANEL_INSET_CLASS}>
       <aside className="grid gap-7">
@@ -98,7 +101,7 @@ export function UpstreamConfigSidebar({
               onPatch={onPatch}
             />
           </EditorSection>
-          {(record.kind === 'copilot' || record.kind === 'chatgpt' || record.kind === 'claude-code' || record.kind === 'ollama' || record.kind === 'kimi-code') && <EditorSection
+          {plugin.supportsUsageRefresh === true && <EditorSection
             title={t('upstreams.editor.usageRefresh.title')}
           >
             <Controller control={control} name="usageRefreshIntervalMinutes" render={({ field }) => (
@@ -123,7 +126,7 @@ export function UpstreamConfigSidebar({
               </Field>
             )} />
           </EditorSection>}
-          {record.kind === 'custom' && (
+          {plugin.ApiPathsSection !== undefined && (
             <EditorSection title={t('upstreams.editor.sections.apiPaths')}>
               <ApiPathsSection readOnly={immutable} record={record} />
             </EditorSection>

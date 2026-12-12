@@ -8,6 +8,7 @@ import type { UpstreamRecord } from '../api/types';
 import { loadEditorAux } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
 import { i18n } from '../i18n';
+import { upstreamWebRegistry } from '../upstreams';
 import { dashboardWorkspaceHandle, pickDistinctHue } from '@floway-dev/web-lib';
 import { withoutUiTextEditorMarkers } from '@floway-dev/web-ui-text-editor';
 
@@ -34,34 +35,7 @@ const copyableRecord = (source: UpstreamRecord, name: string, hue: number): Upst
     hue,
     modelsCache: { fetchedAt: null, lastError: null, modelCount: null },
   };
-
-  switch (source.kind) {
-  case 'custom':
-    return { ...base, kind: 'custom', config: structuredClone(source.config), manual_models: structuredClone(source.manual_models), state: null };
-  case 'azure':
-    return { ...base, kind: 'azure', config: structuredClone(source.config), manual_models: structuredClone(source.manual_models), state: null };
-  case 'vertex':
-    return { ...base, kind: 'vertex', config: structuredClone(source.config), manual_models: structuredClone(source.manual_models), state: null };
-  case 'ollama':
-    return { ...base, kind: 'ollama', config: structuredClone(source.config), manual_models: structuredClone(source.manual_models), state: null };
-  case 'kimi-code':
-    return { ...base, kind: 'kimi-code', config: structuredClone(source.config), state: null };
-  case 'copilot':
-    return {
-      ...base,
-      kind: 'copilot',
-      config: {
-        githubHost: source.config.githubHost,
-        githubToken: '',
-        user: { login: '', avatar_url: '', name: null, id: 0 },
-      },
-      state: null,
-    };
-  case 'chatgpt':
-    return { ...base, kind: 'chatgpt', config: { accounts: [] }, state: { accounts: [] } };
-  case 'claude-code':
-    return { ...base, kind: 'claude-code', config: { accounts: [] }, state: { accounts: [] } };
-  }
+  return upstreamWebRegistry.get(source.kind).cloneForCopy(source, base) as UpstreamRecord;
 };
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
