@@ -81,8 +81,8 @@ export interface ResponseResourceSources {
 }
 
 // Completes all 31 required `ResponseResource` keys at client egress using
-// upstream values first, request values second, and OpenResponses stated defaults
-// only where the schema forbids omission and `null`.
+// gateway-owned session fields, upstream values, request values, and
+// OpenResponses stated defaults where the schema forbids omission and `null`.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2691-L2778
 export const completeResponseResource = (
   upstream: OpenAIResponsesResultEx,
@@ -96,6 +96,10 @@ export const completeResponseResource = (
     created_at: sources.createdAt,
     completed_at: terminal ? Math.floor(Date.now() / 1000) : null,
     store: sources.stored,
+    // `previous_response_id` belongs to Floway's client session namespace: an
+    // upstream's explicit `null` must not erase the client's ID and a stateful
+    // upstream's own response ID must not leak across the gateway boundary.
+    previous_response_id: request.previous_response_id ?? null,
 
     tools: stated<OpenAIResponsesTool[]>([upstream.tools, request.tools], []).map(completeTool),
     tool_choice: stated([upstream.tool_choice, request.tool_choice], 'auto'),
@@ -111,7 +115,6 @@ export const completeResponseResource = (
     service_tier: stated([upstream.service_tier, request.service_tier], 'default'),
     metadata: stated<Record<string, string>>([upstream.metadata, request.metadata], {}),
 
-    previous_response_id: observed([upstream.previous_response_id, request.previous_response_id]),
     instructions: observed([upstream.instructions, request.instructions]),
     max_output_tokens: observed([upstream.max_output_tokens, request.max_output_tokens]),
     max_tool_calls: observed([upstream.max_tool_calls, request.max_tool_calls]),
