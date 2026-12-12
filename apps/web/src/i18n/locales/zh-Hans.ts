@@ -1307,7 +1307,6 @@ const zhHansCN = {
         title: 'API 密钥',
         name: '名称',
         upstreams: '上游',
-        upstreamOrder: '上游顺序',
         created: '创建时间',
         lastUsed: '最近使用',
         actions: '操作',
@@ -1329,11 +1328,7 @@ const zhHansCN = {
         customKey: '自定义 API 密钥',
         customKeyPlaceholder: '粘贴自定义 API 密钥',
         retention: '请求捕获保留',
-        openaiResponsesRetention: 'Stateful OpenAI Responses 保留',
-        openaiResponsesRetentionHint: '该 API 密钥的 OpenAI Responses 条目可被后续请求按 ID 引用的时长',
         retentionHint: '启用后，通过该 API 密钥发起的模型请求会在配置窗口内被记录',
-        randomizeUpstreams: '随机排列上游顺序',
-        randomizeUpstreamsHint: '为每个新请求随机排列上游顺序，同时为已有会话保留上游亲和性',
       },
       validation: {
         nameRequired: '名称不能为空。',
@@ -1344,10 +1339,6 @@ const zhHansCN = {
         none: '无',
         summary: '{{first}} +{{count, number}}',
         inheritsTitle: '继承全局上游顺序',
-      },
-      upstreamOrder: {
-        configured: '优先级顺序',
-        random: '随机',
       },
       retention: {
         offCapture: '关闭（不记录）',
@@ -1366,8 +1357,6 @@ const zhHansCN = {
         invalid: '请输入有效的保留时长。',
         warningDisable: '保存后会删除该 API 密钥的已捕获请求。',
         warningShrink: '保存后会删除超过新窗口的已捕获请求。',
-        openaiResponsesWarningDisable: '保存后会删除该 API 密钥已存储的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
-        openaiResponsesWarningShrink: '保存后会删除超过新窗口的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
       },
       configuration: {
         title: 'Agent 配置',
@@ -2110,7 +2099,7 @@ const zhHansCN = {
     settings: {
       account: {
         title: '设置',
-        description: '额度展示、语言、密码与开发者工具',
+        description: '额度展示、语言、密码、客户端默认设置与开发者工具',
         appearance: '外观',
         security: '安全',
         developer: '开发者',
@@ -2149,7 +2138,8 @@ const zhHansCN = {
       },
       site: {
         title: '站点设置',
-        description: '设置此部署对外显示的名称',
+        description: '设置此部署对外显示的名称与全局客户端默认设置',
+        general: '常规',
         name: '站点名称',
         nameHint: '显示在图标旁和浏览器标题中。留空则使用内置名称。',
         namePlaceholder: 'Floway',
@@ -2157,6 +2147,65 @@ const zhHansCN = {
         updated: '站点名称已更新',
         validation: {
           tooLong: '最多输入 {{max}} 个字符。',
+        },
+      },
+      client: {
+        title: '客户端设置',
+        save: '保存客户端设置',
+        saved: '客户端设置已保存',
+        inheritedValue: '{{value}}（{{source}}）',
+        perProtocol: '按协议设置',
+        sources: {
+          default: '默认',
+          global: '全局',
+          user: '用户',
+          key: 'API 密钥',
+        },
+        randomizeUpstreams: {
+          title: '随机排列上游顺序',
+          description: '为新请求随机排列上游顺序，并保留会话亲和性',
+        },
+        openaiResponsesRetention: {
+          title: 'Stateful OpenAI Responses 保留',
+          description: 'OpenAI Responses 条目可供后续按 ID 引用的保留时长',
+          warnings: {
+            global: {
+              disable: '保存后会删除继承全局设置的 API 密钥已存储的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+              shrink: '保存后会删除继承全局设置的 API 密钥中超过新窗口的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+            },
+            user: {
+              disable: '保存后会删除继承此设置的 API 密钥已存储的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+              shrink: '保存后会删除继承此设置的 API 密钥中超过新窗口的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+            },
+            key: {
+              disable: '保存后会删除该 API 密钥已存储的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+              shrink: '保存后会删除超过新窗口的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+            },
+          },
+        },
+        earlyStreamResponse: {
+          title: '提前响应流式 HTTP 请求',
+          description: '上游超过 5 秒未响应时提前返回 200 SSE 与保活帧，防止客户端超时',
+        },
+        openaiResponsesPingKeepAlive: {
+          title: 'OpenAI Responses SSE ping 保活',
+          description: '发送 {"type":"ping"} 事件替代 SSE 注释，重置客户端空闲超时',
+        },
+        anthropicMessagesCacheTtl: {
+          title: '覆盖 Anthropic Messages 缓存时长',
+          description: '设置 Anthropic Messages 已有缓存断点的过期时间',
+          options: {
+            '5m': '5 分钟',
+            '1h': '1 小时',
+          },
+        },
+        protocols: {
+          openaiResponses: 'OpenAI Responses',
+          openaiChatCompletions: 'OpenAI Chat Completions',
+          anthropicMessages: 'Anthropic Messages',
+          geminiGenerateContent: 'Gemini GenerateContent',
+          openaiCompletions: 'OpenAI Completions',
+          openaiAudioTranscriptions: 'OpenAI Audio Transcriptions',
         },
       },
     },

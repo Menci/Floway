@@ -16,6 +16,7 @@ const data = {
   performanceIncluded: false,
   searchConfig: null,
   siteSettings: { siteName: null },
+  clientSettings: [],
 };
 
 const backup = (overrides: Record<string, unknown> = {}) => JSON.stringify({

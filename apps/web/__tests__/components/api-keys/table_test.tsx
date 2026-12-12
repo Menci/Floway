@@ -14,8 +14,8 @@ import { renderInApp } from '../../render';
 // sits inside one, so editing, rotating, deleting or copying a key used to
 // select it on the way.
 const keys: ApiKey[] = [
-  { id: 'first', name: 'First key', key: 'sk-first', upstream_ids: null, randomize_upstreams: false, created_at: '2026-01-01T00:00:00.000Z', last_used_at: null, dump_retention_seconds: null, responses_retention_seconds: 0 },
-  { id: 'second', name: 'Second key', key: 'sk-second', upstream_ids: null, randomize_upstreams: true, created_at: '2026-01-02T00:00:00.000Z', last_used_at: null, dump_retention_seconds: 3600, responses_retention_seconds: 0 },
+  { id: 'first', name: 'First key', key: 'sk-first', upstream_ids: null, created_at: '2026-01-01T00:00:00.000Z', last_used_at: null, dump_retention_seconds: null, client_settings: {} },
+  { id: 'second', name: 'Second key', key: 'sk-second', upstream_ids: null, created_at: '2026-01-02T00:00:00.000Z', last_used_at: null, dump_retention_seconds: 3600, client_settings: { randomizeUpstreams: true } },
 ];
 
 const clipboard = { copy: vi.fn(), outcomeFor: () => 'idle' as const };
@@ -67,6 +67,12 @@ describe('API keys table selection', () => {
 
     await act(async () => { capturedLink.click(); });
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('omits the upstream order column from the table', () => {
+    const view = renderTable(vi.fn());
+    const headers = view.getAllByRole('columnheader').map(cell => cell.textContent);
+    expect(headers).not.toContain('Upstream order');
   });
 
   // The same table below the width where it becomes a list of rows, whose
