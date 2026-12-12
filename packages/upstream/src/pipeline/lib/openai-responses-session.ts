@@ -1,5 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 
+import type { ProtocolOperationError } from '../ops.ts';
 import {
   encodeBase64url,
   isJsonObject,
@@ -13,7 +14,6 @@ import {
   type CanonicalOpenAIResponsesInputItem,
   type OpenAIResponsesOutputItemEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { ProtocolOperationError } from '@floway-dev/upstream';
 
 const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 
@@ -173,7 +173,7 @@ const canonicalizeOpenAIResponsesInputItem = (
 
 // Seed the per-conversation Merkle chain with the upstream model id and
 // upstream-declared scoping headers so responses never cross model or tenant
-// boundaries under the same gateway API key.
+// boundaries under the same caller scope.
 export const computeUpstreamResponsesPrefixSeed = (
   upstreamModelId: string,
   scopeHeaders: readonly (readonly [string, string])[],

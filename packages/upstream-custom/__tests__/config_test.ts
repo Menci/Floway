@@ -4,9 +4,8 @@ import { parseCustomConfigFromSnapshot } from '../src/config.ts';
 import {
   assertCustomUpstreamRecord,
   CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
-  customUpstreamRegistration,
 } from '../src/index.ts';
-import { assertEquals, assertThrows, stubUpstreamModel } from '@floway-dev/test-utils';
+import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
 const baseRecord: UpstreamRecord = {
@@ -108,7 +107,7 @@ test('parseCustomConfigFromSnapshot memoizes parsed config per snapshot instance
   expect(parseCustomConfigFromSnapshot(secondSnapshot)).not.toBe(first);
 });
 
-test('openaiResponsesRetentionSeconds defaults to 0, validates bounds, and gates supportsOpenAIResponsesPreviousResponse', () => {
+test('openaiResponsesRetentionSeconds defaults to 0 and validates bounds', () => {
   expect(assertCustomUpstreamRecord(baseRecord).config.openaiResponsesRetentionSeconds).toBe(0);
   expect(
     assertCustomUpstreamRecord({
@@ -129,17 +128,4 @@ test('openaiResponsesRetentionSeconds defaults to 0, validates bounds, and gates
       Error,
     );
   }
-
-  const disabledSnapshot = toUpstreamSnapshot({ ...baseRecord, version: 1 });
-  const enabledSnapshot = toUpstreamSnapshot({
-    ...baseRecord,
-    version: 1,
-    config: { ...(baseRecord.config as Record<string, unknown>), openaiResponsesRetentionSeconds: 86400 },
-  });
-  const model = stubUpstreamModel();
-  const storeFalseModel = stubUpstreamModel({ enabledFlags: ['openai-responses-store-false'] });
-
-  expect(customUpstreamRegistration.supportsOpenAIResponsesPreviousResponse?.(disabledSnapshot, model)).toBe(false);
-  expect(customUpstreamRegistration.supportsOpenAIResponsesPreviousResponse?.(enabledSnapshot, model)).toBe(true);
-  expect(customUpstreamRegistration.supportsOpenAIResponsesPreviousResponse?.(enabledSnapshot, storeFalseModel)).toBe(false);
 });

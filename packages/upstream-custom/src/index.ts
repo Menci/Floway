@@ -1,10 +1,9 @@
-import { assertCustomUpstreamRecord, parseCustomConfigFromSnapshot } from './config.ts';
+import { assertCustomUpstreamRecord } from './config.ts';
 import { CUSTOM_DEFAULT_FLAGS } from './defaults.ts';
 import { fetchCustomModels } from './fetch-models.ts';
 import { projectCustomManualModels, projectCustomModels } from './models.ts';
 import { customPipelines } from './pipelines/index.ts';
-import { getHeaders } from '@floway-dev/pipeline';
-import { hasFlag, upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
+import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
 
 export const customUpstreamRegistration: UpstreamRegistration = {
   kind: 'custom',
@@ -17,20 +16,6 @@ export const customUpstreamRegistration: UpstreamRegistration = {
     return projectCustomModels(record, manualModels, response);
   },
   projectManualModels: projectCustomManualModels,
-  supportsOpenAIResponsesPreviousResponse: (upstream, model) =>
-    !hasFlag(model, 'openai-responses-store-false')
-    && parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds > 0,
-  getOpenAIResponsesStateScopeHeaders: (upstream, inboundHeaders) => {
-    const { ingressHeadersRules } = parseCustomConfigFromSnapshot(upstream);
-    const scopeHeaders: Array<readonly [string, string]> = [];
-    for (const rule of ingressHeadersRules) {
-      if (rule.value !== null) continue;
-      for (const value of getHeaders(inboundHeaders, rule.key)) {
-        scopeHeaders.push([rule.key, value]);
-      }
-    }
-    return scopeHeaders;
-  },
 };
 
 upstreamRegistry.register(customUpstreamRegistration);

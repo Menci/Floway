@@ -4,7 +4,7 @@ import {
 } from '../../../dial/per-request.ts';
 import type { DumpAccumulator } from '../../../dump/accumulator.ts';
 import { createUpstreamRuntimeRepo } from '../../../repo/index.ts';
-import type { ApiKey, Repo, User } from '../../../repo/types.ts';
+import type { ApiKey, Repo, UpstreamResponsesStateBackend, User } from '../../../repo/types.ts';
 import type { GatewayRuntimeBindings } from '../../../runtime/bindings.ts';
 import { createLocalWebSearchService, type LocalWebSearchService } from '../../tools/web-search/service.ts';
 import type { Fetcher } from '@floway-dev/http';
@@ -12,9 +12,22 @@ import type { ExternalResourceFetcher } from '@floway-dev/platform';
 import type {
   HttpCapture,
   UpstreamHttpService,
+  UpstreamResponsesSessionStore,
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+const createScopedResponsesSessionStore = (
+  backend: UpstreamResponsesStateBackend,
+  apiKeyId: string,
+): UpstreamResponsesSessionStore => ({
+  lookupLongestPrefix: (upstreamId, candidateHashesDesc, nowMs) =>
+    backend.lookupLongestPrefix(upstreamId, apiKeyId, candidateHashesDesc, nowMs),
+  upsert: (record, expectedUpstreamVersion) =>
+    backend.upsert({ ...record, apiKeyId }, expectedUpstreamVersion),
+  deleteAncestors: (upstreamId, prefixHash) =>
+    backend.deleteAncestors(upstreamId, apiKeyId, prefixHash),
+});
 
 export interface GatewayAuth {
   readonly user: User;
@@ -99,6 +112,7 @@ export const createGatewayServices = (options: {
     runtimeLocation,
     http,
     repo: runtimeRepo,
+    responsesSession: createScopedResponsesSessionStore(bindings.repo.upstreamResponsesState, auth.apiKey.id),
     gatewayRepo: bindings.repo,
     imageProcessor: bindings.imageProcessor,
     dump,

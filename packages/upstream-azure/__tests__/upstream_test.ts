@@ -99,6 +99,7 @@ const runAzurePipeline = async <Op extends AzureOp>(
   req: AzureDirectRequest<Op>,
   fetcher: Fetcher,
   onResponse?: (res: OperationResponse<Op>, host: HostScope) => void | Promise<void>,
+  responsesSession?: UpstreamServices['responsesSession'],
 ): Promise<OperationResponse<Op>> => {
   const pipeline = azurePipelines[op] as Pipeline<
     AzureDirectRequest<Op>,
@@ -108,7 +109,10 @@ const runAzurePipeline = async <Op extends AzureOp>(
   const result = await runPipeline(
     pipeline,
     req,
-    stubUpstreamServices({ http: { fetcher: () => fetcher } }),
+    stubUpstreamServices({
+      http: { fetcher: () => fetcher },
+      ...(responsesSession !== undefined ? { responsesSession } : {}),
+    }),
     onResponse === undefined ? {} : { onResponse },
   );
   expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
@@ -753,7 +757,7 @@ describe('azureUpstreamRegistration', () => {
     }
   });
 
-  test('openaiResponses declares previous_response_id support unless openai-responses-store-false is enabled and emits 30-day retention per stored response', async () => {
+  test('openaiResponses chains stored turns with 30-day retention unless openai-responses-store-false is enabled', async () => {
     const record = azureRecord();
     const snapshot = toUpstreamSnapshot(record);
     const [model] = await azureUpstreamRegistration.getModels(record, {
@@ -763,25 +767,107 @@ describe('azureUpstreamRegistration', () => {
     });
     const storeFalseModel: UpstreamModel = { ...model!, enabledFlags: ['openai-responses-store-false'] };
 
-    expect(azureUpstreamRegistration.supportsOpenAIResponsesPreviousResponse?.(snapshot, model!)).toBe(true);
-    expect(azureUpstreamRegistration.supportsOpenAIResponsesPreviousResponse?.(snapshot, storeFalseModel)).toBe(false);
+    const rows = new Map<string, { prefixHash: string; responseId: string; expiresAt: number }>();
+    const sessionStore: NonNullable<UpstreamServices['responsesSession']> = {
+      lookupLongestPrefix: async (_upstreamId, hashes, nowMs) => {
+        for (const h of hashes) {
+          const row = rows.get(h);
+          if (row !== undefined && row.expiresAt > nowMs) return row;
+        }
+        return null;
+      },
+      upsert: async rec => {
+        rows.set(rec.prefixHash, { prefixHash: rec.prefixHash, responseId: rec.responseId, expiresAt: rec.expiresAt });
+      },
+      deleteAncestors: async () => 0,
+    };
 
-    const completedSse = () => sseResponse(
-      'event: response.completed\n'
-      + 'data: {"type":"response.completed","sequence_number":0,"response":{"id":"resp_az_1","object":"response","model":"gpt-prod","status":"completed","output":[],"error":null,"incomplete_details":null}}\n\n',
-    );
+    const wireBodies: Record<string, unknown>[] = [];
+    const fetcher: Fetcher = async (_url, init) => {
+      wireBodies.push(await readBodyJson(init?.body));
+      const n = wireBodies.length;
+      const msg = {
+        type: 'message',
+        id: `msg_az_${n}`,
+        role: 'assistant',
+        status: 'completed',
+        content: [{ type: 'output_text', text: `Reply ${n}`, annotations: [] }],
+      };
+      return sseResponse(
+        'event: response.completed\n'
+        + `data: ${JSON.stringify({
+          type: 'response.completed',
+          sequence_number: 0,
+          response: {
+            id: `resp_az_${n}`,
+            object: 'response',
+            model: 'gpt-prod',
+            status: 'completed',
+            output: [msg],
+            error: null,
+            incomplete_details: null,
+          },
+        })}\n\n`,
+      );
+    };
     const drain = async (res: OperationResponse<'openaiResponses'>, host: HostScope) => {
       if (res.response.ok) {
         for await (const _item of host.open(res.response.value.body)) { /* drain */ }
       }
     };
 
-    const defaultStoreRes = await runAzurePipeline(
+    const beforeMs = Date.now();
+    await runAzurePipeline(
       'openaiResponses',
       { upstream: snapshot, model: model!, payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] } },
-      async () => completedSse(),
+      fetcher,
       drain,
+      sessionStore,
     );
-    expect(defaultStoreRes['openaiResponses.storedRetentionSeconds']).toBe(30 * 24 * 60 * 60);
+    expect(rows.size).toBe(1);
+    const stored = [...rows.values()][0]!;
+    const expectedMinExpiry = beforeMs + 30 * 24 * 60 * 60 * 1000 - 60_000;
+    expect(stored.expiresAt).toBeGreaterThanOrEqual(expectedMinExpiry);
+
+    await runAzurePipeline(
+      'openaiResponses',
+      {
+        upstream: snapshot,
+        model: model!,
+        payload: {
+          input: [
+            { type: 'message', role: 'user', content: 'hi' },
+            { type: 'message', role: 'assistant', content: 'Reply 1' },
+            { type: 'message', role: 'user', content: 'next' },
+          ],
+        },
+      },
+      fetcher,
+      drain,
+      sessionStore,
+    );
+    expect(wireBodies[1]!.previous_response_id).toBe('resp_az_1');
+    expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'next' }]);
+
+    const sizeBeforeDisabled = rows.size;
+    await runAzurePipeline(
+      'openaiResponses',
+      {
+        upstream: snapshot,
+        model: storeFalseModel,
+        payload: {
+          input: [
+            { type: 'message', role: 'user', content: 'hi' },
+            { type: 'message', role: 'assistant', content: 'Reply 1' },
+            { type: 'message', role: 'user', content: 'disabled turn' },
+          ],
+        },
+      },
+      fetcher,
+      drain,
+      sessionStore,
+    );
+    expect(wireBodies[2]!.previous_response_id).toBeUndefined();
+    expect(rows.size).toBe(sizeBeforeDisabled);
   });
 });

@@ -5,7 +5,6 @@ import type {
   ProtocolOperationError,
   ProtocolOpMap,
   ProtocolResponse,
-  ProtocolResponseFields,
 } from './ops.ts';
 import type {
   HttpCapture,
@@ -14,6 +13,7 @@ import type {
 import type { UpstreamModel } from '../model.ts';
 import type { UpstreamSnapshot } from '../record.ts';
 import type { UpstreamRuntimeRepo } from '../repo.ts';
+import type { UpstreamResponsesSessionStore } from '../responses-session.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
   defineSpace,
@@ -38,6 +38,7 @@ export interface UpstreamHttpService {
 export interface UpstreamServices {
   readonly http: UpstreamHttpService;
   readonly repo: UpstreamRuntimeRepo;
+  readonly responsesSession?: UpstreamResponsesSessionStore;
 }
 
 interface UpstreamRequest {
@@ -62,9 +63,9 @@ interface UpstreamResponse {
 export type ProtocolOperationResult<Op extends ProtocolOp> =
   Result<OperationOk<ProtocolResponse<Op>>, ProtocolOperationError<Op>>;
 
-type ProtocolOpResponseSlot<Op extends ProtocolOp> = {
+interface ProtocolOpResponseSlot<Op extends ProtocolOp> {
   response: ProtocolOperationResult<Op>;
-} & ProtocolResponseFields<Op>;
+}
 
 // Unified upstream infrastructure vocabulary: target snapshot/model, inbound
 // client headers, outbound HTTP transport keys, and `UpstreamServices`.
@@ -116,21 +117,14 @@ export const OPERATION_RESPONSE = {
   'outbound.http.dialStartedAt': optional,
 } as const;
 
-export const OPENAI_RESPONSES_OPERATION_RESPONSE = {
-  ...OPERATION_RESPONSE,
-  'openaiResponses.storedRetentionSeconds': optional,
-} as const;
-
 export type UpstreamPipelineRequest<Op extends ProtocolOp> =
   Pick<UpstreamRequest, 'upstream' | 'model' | 'inbound.http.headers'>
   & ProtocolOpMap[Op]['request'];
 
 export type OperationResponse<Op extends ProtocolOp> = PickSpec<
-  UpstreamResponse & { response: ProtocolOperationResult<Op> },
+  UpstreamResponse & ProtocolOpResponseSlot<Op>,
   typeof OPERATION_RESPONSE
-> & {
-  readonly [K in keyof ProtocolResponseFields<Op>]?: ProtocolResponseFields<Op>[K];
-};
+>;
 
 export type UpstreamPipeline<
   Op extends ProtocolOp,

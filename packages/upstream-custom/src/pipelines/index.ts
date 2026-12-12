@@ -7,7 +7,7 @@ import {
 import { applyCustomProtocolHeaders } from './lib/headers.ts';
 import { customFilterInboundHeadersStage } from './stages/filter-inbound-headers.ts';
 import { customNormalizeGeminiModelStage } from './stages/normalize-gemini-model.ts';
-import { compose, required } from '@floway-dev/pipeline';
+import { compose, headersToPlainEntries, required } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
@@ -18,9 +18,9 @@ import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
-  createEmitOpenAIResponsesStoredRetentionStage,
+  createManageOpenAIResponsesSessionStage,
+  hasFlag,
   joinBaseAndPath,
-  OPENAI_RESPONSES_OPERATION_RESPONSE,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
@@ -108,19 +108,23 @@ export const customPipelines = {
     name: `custom:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPENAI_RESPONSES_OPERATION_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
+      createManageOpenAIResponsesSessionStage({
+        name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
+        resolveRetentionSeconds: (upstream, model) =>
+          hasFlag(model, 'openai-responses-store-false')
+            ? 0
+            : parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
+        resolveScopeHeaders: ({ headers }) => headersToPlainEntries(headers),
+      }),
       buildCustomHttpRequest('openaiResponses', ({ model, payload, headers }, config) => ({
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
         method: 'POST',
         headers: applyCustomProtocolHeaders(config, 'bearer', headers),
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       })),
-      createEmitOpenAIResponsesStoredRetentionStage({
-        name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:emit-stored-retention`,
-        resolveRetentionSeconds: upstream => parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
-      }),
       createDecodeProtocolResponseStage('openaiResponses'),
       readHttpResponseStage,
       sendHttpStage,

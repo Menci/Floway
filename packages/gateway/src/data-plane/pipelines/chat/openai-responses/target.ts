@@ -11,14 +11,12 @@ import {
   openaiResponsesCompactUsageOptions,
   openaiResponsesUsageOptions,
 } from './lib/usage.ts';
-import { manageOpenAIResponsesUpstreamSessionStage } from './stages/manage-upstream-session.ts';
 import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
 import { shapeOpenAIResponsesRequestStage } from './stages/shape-request.ts';
 import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
 import { shimOpenAIResponsesCustomToolStage } from './stages/shim-custom-tool.ts';
 import {
   createDispatchUpstreamStage,
-  createOpenAIResponsesDispatchUpstreamStage,
   createRecordMeteringStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -49,12 +47,11 @@ export const openaiResponsesTarget = compose({
     }),
     shapeOpenAIResponsesRequestStage,
     normalizeOpenAIResponsesUsageStage,
-    manageOpenAIResponsesUpstreamSessionStage,
     createEnforceStreamCompletenessStage('openaiResponses', {
       missingTerminalMessage: OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
       createTracker: createOpenAIResponsesStreamCompletenessTracker,
     }),
-    createOpenAIResponsesDispatchUpstreamStage({
+    createDispatchUpstreamStage('openaiResponses', {
       unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponses'),
     }),
   ],

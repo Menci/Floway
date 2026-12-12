@@ -103,8 +103,7 @@ export type OperationStreamError = ProtocolStreamError<HttpTransportFailure>;
 //   same upstream contract as all other protocols between edge URL parsing and
 //   outbound URL formatting.
 // - `response` declares each op's protocol response directly (stream, scalar,
-//   or union); optional `responseFields` declares op-specific sibling response
-//   Space keys alongside `response`.
+//   or union).
 export interface ProtocolOpMap {
   readonly openaiChatCompletions: {
     readonly request: { payload: OpenAIChatCompletionsPayloadEx };
@@ -114,13 +113,6 @@ export interface ProtocolOpMap {
   readonly openaiResponses: {
     readonly request: { payload: CanonicalOpenAIResponsesPayload };
     readonly response: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>;
-    readonly responseFields: {
-      // Seconds the upstream promises to retain this specific stored response
-      // for `previous_response_id` chaining. Emitted only when the outbound
-      // request was sent with `store !== false` and the upstream carries a
-      // positive retention promise.
-      'openaiResponses.storedRetentionSeconds': number;
-    };
     readonly error: OpenAIResponsesErrorBodyEx;
   };
   readonly openaiResponsesCompact: {
@@ -196,15 +188,8 @@ export interface ProtocolOpMap {
   };
 }
 
-type ProtocolOpResponseFieldsTable = {
-  readonly [K in ProtocolOp]: ProtocolOpMap[K] extends { readonly responseFields: infer TFields }
-    ? TFields
-    : Record<never, never>;
-};
-
 export type ProtocolOp = keyof ProtocolOpMap;
 export type ProtocolResponse<Op extends ProtocolOp> = ProtocolOpMap[Op]['response'];
-export type ProtocolResponseFields<Op extends ProtocolOp> = ProtocolOpResponseFieldsTable[Op];
 export type ProtocolStreamEvent<Op extends ProtocolOp> =
   [Extract<ProtocolOpMap[Op]['response'], Stream<any, any>>] extends [never]
     ? never

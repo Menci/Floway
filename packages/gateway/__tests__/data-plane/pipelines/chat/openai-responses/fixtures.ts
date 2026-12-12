@@ -113,14 +113,12 @@ export interface StubResponsesHandlers {
   }) => Promise<
     | {
       readonly head?: HttpResponseHead;
-      readonly storedRetentionSeconds?: number;
       readonly response:
         | { readonly kind: 'events'; readonly events: readonly Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] }
         | { readonly kind: 'generator'; readonly create: () => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> };
     }
     | {
       readonly head?: never;
-      readonly storedRetentionSeconds?: never;
       readonly response: { readonly kind: 'error'; readonly error: ProtocolOperationError<'openaiResponses'> };
     }
   >;
@@ -283,15 +281,11 @@ export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}
           status: 200,
           headers: [['content-type', 'text/event-stream']],
         };
-        const retentionSlot = handled.storedRetentionSeconds !== undefined
-          ? { 'openaiResponses.storedRetentionSeconds': handled.storedRetentionSeconds }
-          : {};
         if (handled.response.kind === 'generator') {
           const create = handled.response.create;
           const stream = createStream(scope, () => create());
           return {
             'outbound.http.dialStartedAt': dialStartedAt,
-            ...retentionSlot,
             response: operationOk(head, stream),
           };
         }
@@ -301,7 +295,6 @@ export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}
         })());
         return {
           'outbound.http.dialStartedAt': dialStartedAt,
-          ...retentionSlot,
           response: operationOk(head, stream),
         };
       },

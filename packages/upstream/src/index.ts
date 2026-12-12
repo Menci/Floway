@@ -101,7 +101,7 @@ export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 
 export { createDecodeProtocolResponseStage } from './pipeline/stages/decode-protocol-response.ts';
 
-export { createEmitOpenAIResponsesStoredRetentionStage } from './pipeline/stages/emit-openai-responses-stored-retention.ts';
+export { createManageOpenAIResponsesSessionStage } from './pipeline/stages/manage-openai-responses-session.ts';
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';
 export type {
@@ -119,7 +119,6 @@ export type {
 } from './pipeline/ops.ts';
 
 export {
-  OPENAI_RESPONSES_OPERATION_RESPONSE,
   OPERATION_RESPONSE,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
@@ -135,6 +134,12 @@ export type {
   UpstreamPipelineRequest,
   UpstreamServices,
 } from './pipeline/space.ts';
+
+export type {
+  UpstreamResponsesSessionMatch,
+  UpstreamResponsesSessionRecord,
+  UpstreamResponsesSessionStore,
+} from './responses-session.ts';
 
 export { upstreamRegistry } from './registry.ts';
 export type {

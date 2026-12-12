@@ -18,9 +18,9 @@ import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
-  createEmitOpenAIResponsesStoredRetentionStage,
+  createManageOpenAIResponsesSessionStage,
+  hasFlag,
   joinBaseAndPath,
-  OPENAI_RESPONSES_OPERATION_RESPONSE,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
@@ -97,8 +97,13 @@ export const azurePipelines = {
     name: `azure:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_REQUEST,
-    response: OPENAI_RESPONSES_OPERATION_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
+      createManageOpenAIResponsesSessionStage({
+        name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
+        resolveRetentionSeconds: (_upstream, model) =>
+          hasFlag(model, 'openai-responses-store-false') ? 0 : AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
+      }),
       buildAzureHttpRequest('openaiResponses', ({ model, payload }, config) => ({
         url: azureOpenAiV1Url(config.endpoint, '/responses'),
         method: 'POST',
@@ -108,10 +113,6 @@ export const azurePipelines = {
           value: { ...fillEmptyNamespaceDescriptions(payload), stream: true, model: model.upstreamModelId },
         },
       })),
-      createEmitOpenAIResponsesStoredRetentionStage({
-        name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:emit-stored-retention`,
-        resolveRetentionSeconds: () => AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
-      }),
       createDecodeProtocolResponseStage('openaiResponses'),
       readHttpResponseStage,
       sendHttpStage,

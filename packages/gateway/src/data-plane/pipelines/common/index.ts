@@ -64,10 +64,7 @@ export {
   type UsageEntry,
   type WebSocketMessage,
 } from './space.ts';
-export {
-  createDispatchUpstreamStage,
-  createOpenAIResponsesDispatchUpstreamStage,
-} from './stages/dispatch-upstream.ts';
+export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export {
   bufferedScalarEncoder,
   createEncodeBufferedHttpStage,
