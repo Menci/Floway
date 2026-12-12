@@ -795,8 +795,6 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     await invoke({ background: true, input: [{ type: 'message', role: 'user', content: 'T-bg' }] }, store);
     mode = 'echo_store_false';
     await invoke({ input: [{ type: 'message', role: 'user', content: 'T-nostore' }] }, store);
-    mode = 'echo_truncation_auto';
-    await invoke({ input: [{ type: 'message', role: 'user', content: 'T-resp-trunc' }] }, store);
     mode = 'reasoning_only';
     await invoke({ input: [{ type: 'message', role: 'user', content: 'T-ro' }] }, store);
     mode = 'normal';
@@ -807,6 +805,23 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     }, store);
     expect(seenPayloads.at(-1)!.previous_response_id).toBe('resp_external_1');
     expect(store.rows.size).toBe(0);
+
+    // Upstreams such as LM Studio unconditionally echo `truncation: 'auto'` even
+    // when the request did not ask for it; persistence stays gated on the request.
+    mode = 'echo_truncation_auto';
+    const echoedTruncTurn = callNum + 1;
+    await invoke({ input: [{ type: 'message', role: 'user', content: 'T-resp-trunc' }] }, store);
+    mode = 'normal';
+    await invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'T-resp-trunc' },
+        { type: 'message', role: 'assistant', content: `R${echoedTruncTurn}` },
+        { type: 'message', role: 'user', content: 'T-resp-trunc-2' },
+      ],
+    }, store);
+    expect(seenPayloads.at(-1)!.previous_response_id).toBe(`resp_${echoedTruncTurn}`);
+    expect(seenPayloads.at(-1)!.input).toEqual([{ type: 'message', role: 'user', content: 'T-resp-trunc-2' }]);
+    store.rows.clear();
 
     mode = 'split_with_reasoning';
     const splitTurn = callNum + 1;

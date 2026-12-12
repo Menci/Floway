@@ -106,9 +106,11 @@ const buildStoredRecord = (
   response: OpenAIResponsesResultEx,
   nowMs: number,
 ): UpstreamResponsesSessionRecord | null => {
+  // Rely on the request-side `payload.truncation !== 'auto'` guard rather than
+  // `response.truncation`: some upstreams such as LM Studio unconditionally
+  // echo `truncation: 'auto'` on every response even when not requested.
   if (
     response.store === false
-    || response.truncation === 'auto'
     || typeof response.id !== 'string'
     || response.id.length === 0
   ) {
