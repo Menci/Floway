@@ -27,5 +27,3 @@ test('inclusive output usage splits reasoning into a disjoint count', () => {
   expect(() => splitInclusiveOutputTokens(5, 6)).toThrowError();
   expect(() => splitInclusiveOutputTokens(5, 1.5)).toThrowError();
 });
-
-

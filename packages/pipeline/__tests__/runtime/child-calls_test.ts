@@ -265,6 +265,58 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     expect(observedSignal!.aborted).toBe(true);
     expect(await pendingCall).toEqual({ ok: false });
     host3.close();
+
+    // 4. Multi-hop continuation release preserves cancellation propagation to materialized leaf signals
+    //    both for outer `scope.cancel(firstCall)` retries and for later parent aborts before host close.
+    const hopSignals: AbortSignal[] = [];
+    let attempt = 0;
+    const outerRetry = defineStep({
+      name: 'outer-retry',
+      response: { needs: { ok: required<boolean>() } },
+      execute: async (req, scope) => {
+        const first = scope.next(req);
+        expect(await first).toEqual({ ok: false });
+        scope.cancel(first);
+        expect(hopSignals[0]!.aborted).toBe(true);
+        return await scope.next(req);
+      },
+    });
+    const middleHop = defineStep({
+      name: 'middle-hop',
+      execute: async (req, scope) => await scope.next(req),
+    });
+    const leafCapture = defineTerminal({
+      name: 'leaf-capture',
+      request: { mode: required<'hang' | 'fast'>() },
+      response: { ok: required<boolean>() },
+      execute: async (_req, scope) => {
+        attempt += 1;
+        hopSignals.push(scope.signal);
+        return { ok: attempt === 2 };
+      },
+    });
+    const multiHop = compile(compose({
+      name: 'multi-hop-cancel',
+      spaces: [space],
+      request: { mode: required },
+      response: { ok: required },
+      stages: [outerRetry, middleHop, leafCapture],
+    }));
+
+    const parent4 = new AbortController();
+    const host4 = createHostScope({ signal: parent4.signal, waitUntil: () => {} });
+    const multiCall = host4.run(multiHop, { mode: 'fast' }, {});
+    expect(await multiCall).toEqual({ ok: true });
+    expect(hopSignals).toHaveLength(2);
+    expect(hopSignals[0]!.aborted).toBe(true);
+    expect(hopSignals[1]!.aborted).toBe(false);
+
+    const lateReason = new Error('multi-hop-parent-abort');
+    parent4.abort(lateReason);
+    expect(hopSignals[1]!.aborted).toBe(true);
+    expect(hopSignals[1]!.reason).toBe(lateReason);
+    host4.cancel(multiCall);
+    host4.close();
   });
 
   it('separates per-direction same-named keys, restricts discard() to Resources, and handles cancel(call) across pending, fulfilled, and already-rejected states', async () => {

@@ -34,10 +34,15 @@ export interface CancelNode {
   leases: number;
 }
 
+// A node with a materialized `controller` must remain linked to its live parent
+// after intermediate stages return (`releaseContinuation`) so subsequent
+// ancestor `scope.cancel(call)` or parent signal aborts still propagate to any
+// retained descendant `AbortSignal`. Ancestor `abortCancelNode` or
+// `detachRootCancelNode` tears down the entire attached subtree.
 const pruneCancelNode = (node: CancelNode): void => {
   let current: CancelNode | null = node;
   while (current !== null) {
-    if (current.leases > 0) return;
+    if (current.leases > 0 || current.controller !== null) return;
     if (current.children !== null && current.children.size > 0) return;
     const parent: CancelNode | null = current.parent;
     if (parent === null) return;
