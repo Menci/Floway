@@ -17,7 +17,20 @@ import { pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
 import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
-import { ChoiceGroup, Checkbox, Dropdown, Input, Switch, CHECKBOX_LIST_CLASS, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS, InlineMarkdown, MultiselectCombobox, valuesAsOptions, SectionHeader } from '@floway-dev/web-ui';
+import {
+  ChoiceGroup,
+  Checkbox,
+  Dropdown,
+  Input,
+  Switch,
+  CHECKBOX_LIST_CLASS,
+  PANE_GAP_CLASS,
+  TWO_COLUMN_FORM_CLASS,
+  MultiselectCombobox,
+  valuesAsOptions,
+  SectionHeader,
+} from '@floway-dev/web-ui';
+import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {

@@ -8,7 +8,7 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
@@ -25,7 +25,7 @@ import {
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../common/lib/openai-errors.ts';
-import type { TokenUsage } from '@floway-dev/gateway-repo';
+import type { TokenUsage } from '@floway-dev/gateway-contracts';
 import {
   compose,
   defineSpace,
@@ -86,7 +86,7 @@ const decisionTarget = compose({
   ],
 });
 
-const createDecisionEntry = (sourceProtocol: DecisionProtocol) => defineHttpRouteEntry(
+const createDecisionRoute = (sourceProtocol: DecisionProtocol) => defineHttpRoute(
   compose({
     name: `gateway:decision:${sourceProtocol}`,
     spaces: [gatewaySpace, decisionRenderedSpace],
@@ -120,5 +120,5 @@ const createDecisionEntry = (sourceProtocol: DecisionProtocol) => defineHttpRout
     : (error: unknown) => jsonErrorHttpResponse(panicHttpStatus(error), { error: toInternalDebugError(error) }),
 );
 
-export const typesafeSystemOneEntry = createDecisionEntry('typesafe-systemone');
-export const openAiDecisionsEntry = createDecisionEntry('openai-decisions');
+export const typesafeSystemOneRoute = createDecisionRoute('typesafe-systemone');
+export const openAiDecisionsRoute = createDecisionRoute('openai-decisions');

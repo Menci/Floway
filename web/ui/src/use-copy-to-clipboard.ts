@@ -20,8 +20,8 @@ export const copyOutcomeIcon = (outcome: CopyOutcome): ReactElement =>
   createElement(COPY_OUTCOME_ICON[outcome]);
 
 const COPY_OUTCOME_LABEL_KEY = {
-  copied: 'common.copy.copied',
-  failed: 'common.copy.failed',
+  copied: 'ui.copy.copied',
+  failed: 'ui.copy.failed',
 } as const;
 
 export const useCopyLabel = (): ((outcome: CopyOutcome, idle: string) => string) => {

@@ -2,14 +2,22 @@ import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 
 import { exportData, importData } from '../../src/data-transfer/routes.ts';
+import { zValidator } from '../../src/middleware/zod-validator.ts';
 import { exportQuery, importBody } from '../../src/schemas.ts';
 import { upstreamRecordToFullJson } from '../../src/upstreams/serialize.ts';
+import type { PerformanceTelemetryRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
-import type { ApiKey, GroupWithMembers, Repo, PerformanceTelemetryRecord, WebSearchUsageRecord, StoredOpenAIResponsesItem, StoredUpstreamRecord, UsageRecord, User } from '@floway-dev/gateway-repo';
+import type {
+  ApiKey,
+  GroupWithMembers,
+  Repo,
+  StoredOpenAIResponsesItem,
+  StoredUpstreamRecord,
+  User,
+} from '@floway-dev/gateway-repo';
 import { InMemoryRepo, createSqliteTestDb, saveUpstreamForTest, tokenUsageMetrics } from '@floway-dev/gateway-repo/testing';
-import { zValidator } from '@floway-dev/gateway-runtime';
 import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search';
 import { assertEquals } from '@floway-dev/test-utils';
 

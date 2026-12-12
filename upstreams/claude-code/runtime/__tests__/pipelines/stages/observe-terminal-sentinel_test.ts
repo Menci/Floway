@@ -8,10 +8,7 @@ import {
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
   toUpstreamSnapshot,
@@ -20,6 +17,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 import type {
   ClaudeCodeAccountCredential,
   ClaudeCodeUpstreamState,

@@ -52,7 +52,7 @@ export function ConfirmFlyout({ actionLabel, disabled = false, icon, message, on
       <Text>{message}</Text>
       {error && <OutcomeMessageBar>{error}</OutcomeMessageBar>}
       <div className="flex justify-end gap-2">
-        <Button autoFocus disabled={busy} onClick={() => setOpen(false)}>{t('common.cancel')}</Button>
+        <Button autoFocus disabled={busy} onClick={() => setOpen(false)}>{t('ui.cancel')}</Button>
         <Button appearance="primary" disabledFocusable={busy || disabled} onClick={() => void confirm()}>{actionLabel}</Button>
       </div>
     </PopoverSurface>

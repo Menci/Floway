@@ -5,12 +5,7 @@ import {
   kimiCodeSelectOpenAIModelStage,
 } from '../../../src/pipelines/stages/select-model.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamServices,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
   OPERATION_RESPONSE,
@@ -22,6 +17,11 @@ import {
   type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
+import {
+  stubUpstreamModel,
+  stubUpstreamServices,
+  stubUpstreamSnapshot,
+} from '@floway-dev/upstream/testing';
 
 describe('Kimi Code select-model stages', () => {
   test('OpenAI select-model stage updates model for downstream and short-circuits 400 on fast-only mismatch', async () => {

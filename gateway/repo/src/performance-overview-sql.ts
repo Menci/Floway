@@ -1,9 +1,9 @@
+import type { PerformanceOverviewQueryOptions } from './types.ts';
 import type {
   PerformanceDisplayRecord,
   PerformanceOverviewAxis,
-  PerformanceOverviewQueryOptions,
   PerformanceOverviewResult,
-} from './types.ts';
+} from '@floway-dev/gateway-contracts';
 import { parsePerformanceOperation } from '@floway-dev/gateway-contracts';
 import type { SqlBindValue, SqlDatabase } from '@floway-dev/platform';
 

@@ -1,7 +1,6 @@
 export * from './assumed-hover';
 export * from './callout-popover';
 export * from './callout-table';
-export * from './dashboard-time';
 export * from './frame-styles';
 export * from './host';
 export * from './layout';
@@ -23,4 +22,5 @@ export * from './series-legends';
 export * from './series-marker';
 export * from './series-plot';
 export * from './series-selection';
+export * from './time';
 export * from './use-element-size';

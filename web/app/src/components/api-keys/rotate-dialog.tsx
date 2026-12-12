@@ -72,7 +72,7 @@ export function RotateKeyDialog({
       actions={
         <DialogActions>
           <Button disabled={saving} onClick={requestClose}>
-            {t('common.cancel')}
+            {t('ui.cancel')}
           </Button>
           <Button appearance="primary" disabledFocusable={saving} type="submit">
             {t('apiKeys.actions.rotate')}

@@ -20,12 +20,12 @@ import {
   emitWsError,
   type ActiveOpenAIResponsesTurnState,
 } from '../lib/stream.ts';
-import { runOpenAIResponsesWebSocketTurn } from '../lib/turn.ts';
+import { runOpenAIResponsesWebSocketTurn, type WebSocketTurnEntry } from '../lib/turn.ts';
 
 // Owns strictly WebSocket connection multiplexing, `response.interrupt`
 // routing, and per-turn framing; payload canonicalization, session storage,
 // and target routing stay shared with HTTP in `../../lib/` and `../../dispatch.ts`.
-export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage({
+export const createOpenAIResponsesWebSocketSessionStage = (turnEntry: WebSocketTurnEntry) => createWebSocketSessionStage({
   name: 'gateway:openai-responses-websocket:session',
   headers: [[OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE]],
   createSession: ctx => {
@@ -106,6 +106,7 @@ export const openaiResponsesWebSocketSessionStage = createWebSocketSessionStage(
                 wsSession,
                 rawMessage: message,
                 turn,
+                turnEntry,
               });
             } finally {
               if (activeTurn === turn) activeTurn = undefined;

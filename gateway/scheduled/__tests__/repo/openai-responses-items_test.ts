@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { collectSpilledFiles } from '../../src/spilled-files.ts';
 import { initRepo, hashOpenAIResponsesJson, prepareStoredOpenAIResponsesPayload, quantizeOpenAIResponsesRefreshedAt, openaiResponsesStateCutoff, SqlRepo } from '@floway-dev/gateway-repo';
 import type { ApiKey, Repo, StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, InMemoryRepo } from '@floway-dev/gateway-repo/testing';
-import { collectSpilledFiles } from '@floway-dev/gateway-scheduled';
 import { initFileStore } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 

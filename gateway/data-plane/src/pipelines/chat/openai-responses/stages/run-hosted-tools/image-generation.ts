@@ -13,8 +13,6 @@ import {
   isAbortedOperationStreamError,
   toOwnedBytes,
 } from '../../../../common/index.ts';
-import { getOpenAIImagesEditsSubRequestEntry } from '../../../../image/openai-images/edits/index.ts';
-import { getOpenAIImagesGenerationsSubRequestEntry } from '../../../../image/openai-images/generations/index.ts';
 import { openaiResponsesStreamErrorMessage } from '../../lib/encode-http.ts';
 import {
   createExternalImageFetcher,
@@ -22,13 +20,13 @@ import {
   type ExternalImageFetchResult,
 } from '../../lib/external-image-fetcher.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
-import { sleep } from '@floway-dev/gateway-contracts';
 import {
   getHeader,
   isStream,
   type HttpHeaders,
   type StreamReader,
 } from '@floway-dev/pipeline';
+import { sleep } from '@floway-dev/platform';
 import { dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
 import {
   decodeForgivingBase64,
@@ -1136,12 +1134,12 @@ const runImageSubRequestWithRetries = async function* (args: {
       if (signal.aborted) return abortedSlotReturn(signal);
 
       const sub = isEdit
-        ? await producerCtx.openSubRequest(getOpenAIImagesEditsSubRequestEntry(), {
+        ? await producerCtx.openSubRequest(producerCtx.subRequests.openaiImagesEdits, {
             'inbound.http.headers': [],
             modelId: config.model,
             payload: editRequest!,
           })
-        : await producerCtx.openSubRequest(getOpenAIImagesGenerationsSubRequestEntry(), {
+        : await producerCtx.openSubRequest(producerCtx.subRequests.openaiImagesGenerations, {
             'inbound.http.headers': [],
             modelId: config.model,
             payload: generationsPayload!,

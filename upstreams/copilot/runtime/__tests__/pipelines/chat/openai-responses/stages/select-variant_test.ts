@@ -6,17 +6,14 @@ import {
 } from '../../../../../src/pipelines/chat/openai-responses/stages/select-variant.ts';
 import { stubCopilotServices } from '../../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type UpstreamModel,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('Copilot OpenAI Responses select-variant stages', () => {
   test('selects fast variant on priority service_tier and preserves base model id when tier is omitted', async () => {

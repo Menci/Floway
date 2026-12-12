@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { getPlatformProxy, type PlatformProxy, unstable_splitSqlQuery as splitSqlQuery } from 'wrangler';
 
-import { SqlRepo } from '@floway-dev/gateway';
+import { SqlRepo } from '@floway-dev/gateway-repo';
 import { migrationsDir } from '@floway-dev/gateway-repo/migrations-dir';
 import type { SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 

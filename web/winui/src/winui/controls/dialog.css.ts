@@ -76,7 +76,7 @@ export const dialogCss = `
 }
 
 /* The default close action is a bare button carrying Fluent's reset and no
-   fui-Button class, so nothing in ../controls/button.css.ts reaches it and the
+   fui-Button class, so nothing in ./button.css.ts reaches it and the
    reset itself declares only inherited colours with no pointer branch -- the
    glyph answered neither hover nor press. A close glyph inside a WinUI surface
    is TeachingTip's AlternateCloseButton: the subtle fill ramp under a

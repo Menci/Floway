@@ -3,14 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { customUpstreamRegistration } from '../src/index.ts';
 import { directFetcher, isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
 import type { HostScope } from '@floway-dev/pipeline';
-import {
-  jsonResponse,
-  runPipeline,
-  sseResponse,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
-  withMockedFetch,
-} from '@floway-dev/test-utils';
+import { jsonResponse, runPipeline, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamModelConfig,
@@ -19,6 +12,7 @@ import {
   type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const readBodyJson = async (body: FetchInit['body']): Promise<unknown> =>
   JSON.parse(await new Response(isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null)).text());

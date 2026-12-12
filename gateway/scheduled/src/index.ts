@@ -6,8 +6,6 @@ import type { ScheduledMaintenanceRepo } from '@floway-dev/gateway-repo';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { getImageCacheStore, type BackgroundScheduler } from '@floway-dev/platform';
 
-export { collectSpilledFiles, runUpstreamScheduledTasks, scheduleModelsCacheRefreshes, sweepExpirations };
-
 const MAINTENANCE_CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
 const MAINTENANCE_HEARTBEAT_INTERVAL_MS = 60 * 1000;
 

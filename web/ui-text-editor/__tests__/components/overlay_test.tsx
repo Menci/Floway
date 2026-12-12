@@ -5,7 +5,8 @@ import UiTextEditorOverlay from '../../src/components/overlay';
 import { defaultKeyMarkerChannel } from '../../src/core/markers';
 import { __testing as storeTesting, useUiTextEditorStore } from '../../src/store';
 import { i18n, setLanguage } from '@floway-dev/web-i18n';
-import { renderInApp, stubLocalStorage } from '@floway-dev/web-winui/testing';
+import { stubLocalStorage } from '@floway-dev/web-lib/testing';
+import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const wrapWithKeyMarkers = defaultKeyMarkerChannel.wrap;
 
@@ -27,7 +28,7 @@ describe('UiTextEditorOverlay', () => {
     renderInApp(
       <>
         <button data-testid="trigger" onMouseLeave={onExternalLeave} type="button">
-          {wrapWithKeyMarkers('Cancel', 'common.cancel')}
+          {wrapWithKeyMarkers('Cancel', 'ui.cancel')}
         </button>
         <UiTextEditorOverlay />
       </>,
@@ -53,7 +54,7 @@ describe('UiTextEditorOverlay', () => {
     const { container } = renderInApp(
       <>
         <button data-testid="target-btn" onClick={onButtonClick} type="button">
-          {wrapWithKeyMarkers('Cancel', 'common.cancel')}
+          {wrapWithKeyMarkers('Cancel', 'ui.cancel')}
         </button>
         <UiTextEditorOverlay />
       </>,
@@ -93,7 +94,7 @@ describe('UiTextEditorOverlay', () => {
     const { container } = renderInApp(
       <>
         <p data-testid="multi-key">
-          {`${wrapWithKeyMarkers('Cancel', 'common.cancel')} ${wrapWithKeyMarkers('Save', 'common.save')}`}
+          {`${wrapWithKeyMarkers('Cancel', 'ui.cancel')} ${wrapWithKeyMarkers('Save', 'uiTextEditor.save')}`}
         </p>
         <UiTextEditorOverlay />
       </>,
@@ -124,13 +125,13 @@ describe('UiTextEditorOverlay', () => {
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
     expect(screen.getByRole('dialog', { name: 'Edit' })).toBeTruthy();
 
-    const trigger = screen.getByRole('button', { name: 'common.save' });
+    const trigger = screen.getByRole('button', { name: 'uiTextEditor.save' });
     fireEvent.click(trigger);
-    const otherOption = screen.getByRole('option', { name: /common\.cancel/ });
+    const otherOption = screen.getByRole('option', { name: /ui\.cancel/ });
     fireEvent.click(otherOption);
 
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
-    expect(screen.getByRole('button', { name: 'common.cancel' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'ui.cancel' })).toBeTruthy();
 
     if (originalElementsFromPoint === undefined) {
       delete (document as unknown as { elementsFromPoint?: unknown }).elementsFromPoint;
@@ -315,7 +316,7 @@ describe('UiTextEditorOverlay', () => {
     const { container } = renderInApp(
       <>
         <button data-testid="anchored-btn" type="button">
-          {wrapWithKeyMarkers('Cancel', 'common.cancel')}
+          {wrapWithKeyMarkers('Cancel', 'ui.cancel')}
         </button>
         <UiTextEditorOverlay />
       </>,
@@ -374,7 +375,7 @@ describe('UiTextEditorOverlay', () => {
     act(() => {
       const store = useUiTextEditorStore.getState();
       store.saveEntry({
-        key: 'common.cancel',
+        key: 'ui.cancel',
         values: { en: 'Dismiss' },
         note: '',
       });
@@ -382,26 +383,26 @@ describe('UiTextEditorOverlay', () => {
       expect(snapshot).not.toBeNull();
       store.commitExportSnapshot(snapshot!);
       store.saveEntry({
-        key: 'common.cancel',
+        key: 'ui.cancel',
         values: { en: 'Apply' },
         note: '',
       });
     });
 
     fireEvent.click(await screen.findByRole('button', {
-      name: i18n.t('common.uiTextEditor.editsCount', { count: 1 }),
+      name: i18n.t('uiTextEditor.editsCount', { count: 1 }),
     }));
     const panel = await screen.findByRole('dialog', {
-      name: i18n.t('common.uiTextEditor.panelTitle'),
+      name: i18n.t('uiTextEditor.panelTitle'),
     });
     expect(panel.querySelector('.floway-scroll-area.floway-ui-text-editor-body-scroll')).not.toBeNull();
 
     fireEvent.click(screen.getByRole('button', {
-      name: i18n.t('common.uiTextEditor.historyTitle'),
+      name: i18n.t('uiTextEditor.historyTitle'),
     }));
     await waitFor(() => {
       expect(panel.querySelector('.floway-scroll-area.floway-ui-text-editor-body-scroll')).not.toBeNull();
-      expect(screen.getByText(i18n.t('common.uiTextEditor.currentEdits'))).toBeTruthy();
+      expect(screen.getByText(i18n.t('uiTextEditor.currentEdits'))).toBeTruthy();
     });
   });
 });

@@ -1,4 +1,4 @@
-import { base64, base64urlnopad, hex } from '@scure/base';
+import { base64, base64urlnopad } from '@scure/base';
 
 const ASCII_WHITESPACE = /[\t\n\f\r ]/g;
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -7,22 +7,11 @@ const BASE64_BODY = /^[A-Za-z0-9+/]*$/;
 export const utf8Bytes = (s: string): Uint8Array<ArrayBuffer> =>
   new TextEncoder().encode(s) as Uint8Array<ArrayBuffer>;
 
-/**
- * Parse a hex string into bytes. Throws on odd length or any non-hex
- * character — `parseInt('zz', 16)` returns NaN which would otherwise
- * silently write the byte slot as 0 and let a typo through wire framing.
- */
-export const hexDecode = (s: string): Uint8Array<ArrayBuffer> => {
-  return new Uint8Array(hex.decode(s));
-};
-
-export const base64EncodeBytes = (bytes: Uint8Array): string => base64.encode(bytes);
-
 export const base64UrlEncodeBytes = (bytes: Uint8Array): string => base64urlnopad.encode(bytes);
 
 /**
- * Base64-decode the inverse of {@link base64EncodeBytes}. Existing proxy URIs
- * accept the Web `atob` input policy: ASCII whitespace and omitted padding.
+ * Base64-decode proxy URI payloads using the Web `atob` input policy:
+ * ASCII whitespace and omitted padding.
  */
 export const base64DecodeBytes = (s: string): Uint8Array<ArrayBuffer> => {
   return new Uint8Array(base64.decode(normalizeForgivingBase64(s)));

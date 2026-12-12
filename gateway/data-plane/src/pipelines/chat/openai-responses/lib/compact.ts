@@ -10,7 +10,7 @@ import {
   type GatewayCoreOutput,
 } from '../../../common/index.ts';
 import type { UpstreamTranslationMeta } from '../../common/index.ts';
-import { decodeBase64UrlJson, encodeBase64UrlJson, isJsonObject } from '@floway-dev/gateway-contracts';
+import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../common/lib/base64url-json.ts';
 import {
   createStream,
   ok,
@@ -20,6 +20,7 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesCompactionItem,

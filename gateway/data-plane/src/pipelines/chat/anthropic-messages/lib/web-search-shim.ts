@@ -1,5 +1,5 @@
 import { protocolError } from '../../../common/index.ts';
-import { decodeBase64UrlJson, encodeBase64UrlJson } from '@floway-dev/gateway-contracts';
+import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../common/lib/base64url-json.ts';
 import type {
   LocalWebSearchService,
   WebSearchBackend,

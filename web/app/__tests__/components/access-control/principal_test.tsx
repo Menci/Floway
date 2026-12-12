@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 
 import { PrincipalPicker } from '../../../src/components/access-control/principal';
 import type { ScopeExpressionData } from '../../../src/components/access-control/scope-expression';
-import type { AccessPrincipal } from '@floway-dev/access-control';
+import type { AccessPrincipal } from '@floway-dev/gateway-access-control';
 import { defaultUserPreferences } from '@floway-dev/protocols/common';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 

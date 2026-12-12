@@ -1,6 +1,6 @@
 import { type RouteConfig, index, route } from '@react-router/dev/routes';
 
-import { LEGACY_REDIRECT_RULES } from '@floway-dev/web-lib';
+import { LEGACY_REDIRECT_RULES } from './routes/legacy-redirects.ts';
 
 const legacyRedirectRoute = (path: string) =>
   route(path, 'routes/legacy-redirects.tsx', { id: `routes/legacy-redirects-${path.replace(/[^\w]+/g, '-')}` });

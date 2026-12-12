@@ -7,11 +7,7 @@ import {
   defineTerminal,
   required,
 } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
   OPERATION_RESPONSE,
@@ -21,6 +17,7 @@ import {
   type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 describe('customNormalizeGeminiModelStage', () => {
   test('strips models/ prefix for downstream stages on both 2xx and error responses', async () => {

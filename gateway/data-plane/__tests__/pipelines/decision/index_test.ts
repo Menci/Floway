@@ -2,9 +2,10 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { servePipelineHttp } from '../../../src/hosts/http.ts';
+import { compileHttpRoute } from '../../../src/pipelines/common/index.ts';
 import {
-  openAiDecisionsEntry,
-  typesafeSystemOneEntry,
+  openAiDecisionsRoute,
+  typesafeSystemOneRoute,
 } from '../../../src/pipelines/decision/index.ts';
 import {
   createTestPipelineEnv,
@@ -40,9 +41,9 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
-const DECISION_ENTRIES = {
-  'typesafe-systemone': typesafeSystemOneEntry,
-  'openai-decisions': openAiDecisionsEntry,
+const DECISION_ROUTES = {
+  'typesafe-systemone': typesafeSystemOneRoute,
+  'openai-decisions': openAiDecisionsRoute,
 } as const;
 
 const makeDecisionUpstream = (id = 'up_decision', sortOrder = 0): UpstreamRecord => ({
@@ -99,7 +100,7 @@ const mountDecisionApp = (
   initEnv(() => undefined);
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
-  const decision = DECISION_ENTRIES[sourceProtocol];
+  const decision = compileHttpRoute(DECISION_ROUTES[sourceProtocol]);
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {

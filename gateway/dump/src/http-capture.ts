@@ -1,5 +1,5 @@
 import { encodeBodyForWire } from './wire.ts';
-import type { DumpCapture } from '@floway-dev/gateway-contracts';
+import { REDACTED_HEADER_VALUE, type DumpCapture } from '@floway-dev/gateway-contracts';
 import { isSecret, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   HttpCapture,
@@ -8,13 +8,11 @@ import type {
   HttpResponseHead,
 } from '@floway-dev/upstream';
 
-const REDACTED_SECRET_VALUE = '[redacted]';
-
 const errorText = (error: unknown): string =>
   error instanceof Error ? error.stack ?? error.message : String(error);
 
 const redactHeadersAtRest = (headers: HttpHeaders): Array<[string, string]> =>
-  headers.map(([name, value]): [string, string] => [name, isSecret(value) ? REDACTED_SECRET_VALUE : value]);
+  headers.map(([name, value]): [string, string] => [name, isSecret(value) ? REDACTED_HEADER_VALUE : value]);
 
 const contentTypeOf = (headers: ReadonlyArray<readonly [string, string]>): string =>
   headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '';

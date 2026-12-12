@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { openaiResponsesEntry } from '../../../../../../src/pipelines/chat/openai-responses/index.ts';
+import { compileOpenAIResponsesRoute } from '../../../../../../src/pipelines/chat/openai-responses/index.ts';
 import { createGatewayServices } from '../../../../../../src/pipelines/common/services.ts';
 import { createTestPipelineEnv } from '../../../../common/test-fixtures.ts';
 import {
@@ -175,7 +175,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     }, async () => await withMockedTavily(
       q => { localSearchQueries.push(q); },
-      async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+      async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
         body: {
           model: 'gpt-search',
           stream: true,
@@ -252,7 +252,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: 'Alpha Hit: https://alpha.test' } }),
         };
       },
-    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
       body: {
         model: 'gpt-alpha',
         stream: false,
@@ -322,7 +322,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           }),
         };
       },
-    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
       body: {
         model: 'gpt-img',
         stream: false,
@@ -402,7 +402,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
         };
       },
-    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
       body: {
         model: 'gpt-img-partials',
         stream: true,
@@ -477,7 +477,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     }, async () => await withMockedTavily(
       () => {},
-      async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+      async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
         body: {
           model: 'gpt-panic-r2',
           stream: true,
@@ -579,7 +579,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
             }),
           }
         : {}),
-    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
       body: {
         model: 'gpt-img-err-host',
         stream: false,
@@ -645,7 +645,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       onImageGenerations: async () => ({
         response: transportError(new Error('image upstream socket hang up')),
       }),
-    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
       body: {
         model: 'gpt-img-transport',
         stream: false,
@@ -752,7 +752,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           }),
         };
       },
-    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
       body: {
         model: 'gpt-img-edit-transcode',
         stream: false,
@@ -858,7 +858,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       onAlphaSearch: async () => ({
         response: scenario.failAlpha(),
       }),
-    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
       body: {
         model: 'gpt-alpha',
         stream: true,
@@ -957,7 +957,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           };
         },
       }, async () => {
-        const call = host.run(openaiResponsesEntry.entry, {
+        const call = host.run(compileOpenAIResponsesRoute().entry, {
           'inbound.http.url': 'https://gateway.test/v1/responses',
           'inbound.http.method': 'POST',
           'inbound.http.headers': [['content-type', 'application/json']],
@@ -1042,7 +1042,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     }, async () => await withMockedTavily(
       () => {},
-      async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+      async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
         body: {
           model: 'gpt-transport-r2',
           stream: true,

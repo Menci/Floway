@@ -1,9 +1,8 @@
+import { type CtxWithQuery } from '../middleware/zod-validator.ts';
 import type { tokenUsageOverviewQuery } from '../schemas.ts';
 import { loadTelemetryOverviewIdentity, planTelemetrySlices, readTelemetryOverviewWindow, shiftTelemetryHour, telemetryIdentityError, telemetryIdentityMetadata, telemetryOverviewVisibility, telemetryUpstreamMetadata, type TelemetryOverviewWindow } from '../shared/telemetry-overview.ts';
-import type { TokenUsageOverviewResponse } from '../usage-types.ts';
-import { type OverviewBucket, overviewBucketKey, type UsageOverviewGroupBy } from '@floway-dev/gateway-repo';
-import { getRepo } from '@floway-dev/gateway-repo';
-import { type CtxWithQuery } from '@floway-dev/gateway-runtime';
+import type { TokenUsageOverviewResponse, UsageOverviewGroupBy } from '@floway-dev/gateway-contracts';
+import { getRepo, overviewBucketKey, type OverviewBucket } from '@floway-dev/gateway-repo';
 import { parseTelemetryHour, telemetryBucketHours, usageUpstreamFromDimensionValue } from '@floway-dev/protocols/common';
 
 type Ctx = CtxWithQuery<typeof tokenUsageOverviewQuery>;

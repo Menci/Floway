@@ -4,7 +4,7 @@ import type { ComponentProps, Ref } from 'react';
 
 import { permissionState, permissionValueLabel } from './values';
 import { useTranslation } from '../../i18n/translation';
-import type { AccessPermission, AccessValues, UpstreamEditLevel } from '@floway-dev/access-control';
+import type { AccessPermission, AccessValues, UpstreamEditLevel } from '@floway-dev/gateway-access-control';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Label, Radio, RadioGroup, Tooltip, makeStyles, tokens } = fluentComponents;

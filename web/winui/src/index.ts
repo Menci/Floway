@@ -1,8 +1,6 @@
 export {
+  configureFluentComponents,
   fluentComponents,
-  registerFluentOverrides,
-  type FluentComponentOverrides,
-  type OverridableFluentKey,
 } from './fluent';
 export { baseFontStack, monospaceStack } from './font-stacks';
 export { flowayDarkTheme, flowayLightTheme } from './theme';

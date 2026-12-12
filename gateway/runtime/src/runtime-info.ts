@@ -1,8 +1,6 @@
 import type { RuntimeInfo } from '@floway-dev/gateway-contracts';
 import { getEnvOptional, getRuntimeKind } from '@floway-dev/platform';
 
-export type { RuntimeInfo };
-
 // Location tag for the incoming request, always non-empty and uppercase.
 // On Cloudflare the value is `request.cf.colo`; on Node it comes from the
 // operator-set `RUNTIME_LOCATION` env var and defaults to `LOCAL`. Uppercasing

@@ -3,9 +3,9 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 
+import { zValidator } from './middleware/zod-validator.ts';
 import { ownedKeyForUser } from './shared/owned-key.ts';
 import { getDumpBroker, getDumpStore, dumpRecordToWire } from '@floway-dev/gateway-dump';
-import { zValidator } from '@floway-dev/gateway-runtime';
 
 const LIST_LIMIT_DEFAULT = 100;
 const LIST_LIMIT_MAX = 200;

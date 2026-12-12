@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { expect, test } from 'vitest';
 
 import { PermissionFields } from '../../../src/components/access-control/permission-fields';
-import type { AccessValues } from '@floway-dev/access-control';
+import type { AccessValues } from '@floway-dev/gateway-access-control';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 function Editor() {

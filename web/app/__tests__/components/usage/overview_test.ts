@@ -1,10 +1,10 @@
 import { expect, test, vi } from 'vitest';
 
+import { dashboardFixedRangeQuery } from '../../../src/components/telemetry/dashboard-time';
 import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot } from '../../../src/components/telemetry/snapshot';
 import { createUsageOverviewLoader } from '../../../src/components/usage/data';
 import { usageOverviewForDisplay } from '../../../src/components/usage/overview';
 import type { TokenUsageOverviewBucket, TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
-import { dashboardFixedRangeQuery } from '@floway-dev/web-charts';
 
 const bucket = (
   start: string, end: string, group: string, requests: number, cost: `${number}` | null,

@@ -1,3 +1,4 @@
+import { gunzipBytes, gzipBytes } from './gzip.ts';
 import { DUMP_FILE_PREFIX, SPILLED_FILE_STAGE_GRACE_MS } from './spilled-files-policy.ts';
 import { parseUpstreamHue, parseUpstreamKind } from './upstream-parse.ts';
 import type {
@@ -12,7 +13,7 @@ import type {
   StoredDumpResponseBody,
   StoredDumpUpstreamResponse,
 } from '@floway-dev/gateway-contracts';
-import { dumpCaptureEnvelopeSchema, gunzipBytes, gzipBytes } from '@floway-dev/gateway-contracts';
+import { dumpCaptureEnvelopeSchema } from '@floway-dev/gateway-contracts';
 import type { DumpBodyDescriptor, DumpListOptions, DumpStore } from '@floway-dev/gateway-dump';
 import {
   decodeDumpBodyDescriptor,

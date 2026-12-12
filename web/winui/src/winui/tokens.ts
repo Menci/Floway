@@ -25,7 +25,7 @@
 // component restyling an element this layer paints has to escalate to
 // !important; there is none anywhere in this directory, and one outside it
 // should say at the declaration which rule here it is taking back, the way
-// ../components/ui/danger.ts does.
+// web/ui/src/danger.ts does.
 //
 // The rejected alternative was to scope each rule under an ancestor
 // `.fui-FluentProvider`. It reaches portalled surfaces only while Fluent's
@@ -625,7 +625,7 @@ export const winuiTokenCss = `
 
 /* ComboBoxThemeMinWidth, which WinUI puts on the template's Background border so
    the field keeps a body no matter how short the selected value is. Spent by
-   ../components/ui/fluent-form-controls.tsx, where it is the floor a select
+   web/ui/src/fluent-form-controls.tsx, where it is the floor a select
    falls back to.
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L321
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L571 */

@@ -3,14 +3,25 @@ import { z } from 'zod';
 import { USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { validateManualModels } from '../shared/manual-models.ts';
+import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
-import { accessRecordInputSchema } from '@floway-dev/access-control';
-import type { AccessRecordInput } from '@floway-dev/access-control';
+import { accessRecordInputSchema } from '@floway-dev/gateway-access-control';
+import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
 import { supportsManualModels } from '@floway-dev/gateway-catalog';
-import { parsePerformanceOperation, RETENTION_MAX_SECONDS, parseServerSecret, isWebSearchBackendName } from '@floway-dev/gateway-contracts';
-import type { ApiKey, Group, SiteSettings, UpstreamMetricRecord, PerformanceMetric, PerformanceTelemetryRecord, UsageRecord, User, WebSearchUsageRecord } from '@floway-dev/gateway-repo';
-import { parseDisabledPublicModelIdsWire, isOpenAIResponsesRetentionSeconds, OPENAI_RESPONSES_RETENTION_MAX_SECONDS, OPENAI_RESPONSES_RETENTION_MIN_SECONDS, isDirectFallbackId, normalizeProxyFallbackList, SEED_ADMIN_USER_ID, normalizeUpstreamHue } from '@floway-dev/gateway-repo';
-import { PASSWORD_HASH_SCHEME } from '@floway-dev/gateway-runtime';
+import {
+  parsePerformanceOperation,
+  RETENTION_MAX_SECONDS,
+  isWebSearchBackendName,
+} from '@floway-dev/gateway-contracts';
+import type {
+  UpstreamMetricRecord,
+  PerformanceMetric,
+  PerformanceTelemetryRecord,
+  UsageRecord,
+  WebSearchUsageRecord,
+} from '@floway-dev/gateway-contracts';
+import type { ApiKey, Group, SiteSettings, User } from '@floway-dev/gateway-repo';
+import { parseServerSecret, parseDisabledPublicModelIdsWire, isOpenAIResponsesRetentionSeconds, OPENAI_RESPONSES_RETENTION_MAX_SECONDS, OPENAI_RESPONSES_RETENTION_MIN_SECONDS, isDirectFallbackId, normalizeProxyFallbackList, SEED_ADMIN_USER_ID, normalizeUpstreamHue } from '@floway-dev/gateway-repo';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
 import { BILLING_METRICS, canonicalizePricingSelector, normalizeModelPrefix, type BillingMetric, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';

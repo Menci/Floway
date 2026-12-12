@@ -19,13 +19,7 @@ import {
   type HttpHeaders,
   type StageScope,
 } from '@floway-dev/pipeline';
-import {
-  jsonResponse,
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { jsonResponse, runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
   OPERATION_RESPONSE,
@@ -35,6 +29,11 @@ import {
   type ProtocolOperationResult,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import {
+  stubUpstreamModel,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamSnapshot,
+} from '@floway-dev/upstream/testing';
 
 const copilotSnapshot = () => stubUpstreamSnapshot({
   id: 'up_copilot_auth_stage',

@@ -5,13 +5,13 @@
 // upstream cells visible through Audit grants.
 
 import { aggregateUsageByUserForDisplay, aggregateUsageForDisplay } from './aggregate.ts';
+import { type CtxWithQuery } from '../middleware/zod-validator.ts';
 import type { tokenUsageQuery } from '../schemas.ts';
 import { buildKeyToUserMap } from '../shared/key-to-user.ts';
 import { loadTelemetryOverviewIdentity, telemetryIdentityMetadata, telemetryRecordVisible } from '../shared/telemetry-overview.ts';
 import { resolveUsageView } from '../shared/usage-view.ts';
-import type { TokenUsageByKeyResponse, TokenUsageByUserResponse } from '../usage-types.ts';
+import type { TokenUsageByKeyResponse, TokenUsageByUserResponse } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { type CtxWithQuery } from '@floway-dev/gateway-runtime';
 
 export const tokenUsage = async (c: CtxWithQuery<typeof tokenUsageQuery>) => {
   const query = c.req.valid('query');

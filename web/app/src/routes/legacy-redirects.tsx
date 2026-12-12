@@ -1,7 +1,7 @@
 import { redirect } from 'react-router';
 
 import type { Route } from './+types/legacy-redirects';
-import { legacyRedirectTarget } from '@floway-dev/web-lib';
+import { legacyRedirectTarget } from './legacy-redirects.ts';
 
 export async function clientLoader({ request }: Route.ClientLoaderArgs) {
   const url = new URL(request.url);

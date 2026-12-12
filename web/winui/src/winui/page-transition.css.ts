@@ -1,11 +1,11 @@
 // The page transition, drawn as WinUI 3's EntranceNavigationTransitionInfo,
-// over the leaving and arriving frames that ../../routes/dashboard.tsx stacks
+// over the leaving and arriving frames that web/app/src/routes/dashboard.tsx stacks
 // in one grid cell. The View Transition API would snapshot the outgoing page
 // instead and make those frames unnecessary; they are here so the transition
 // does not depend on its availability.
 
 // The leg that owns how long the outgoing frame stays mounted: it is dropped
-// when this animation ends, so ../components/page-frames.tsx recognises it by
+// when this animation ends, so web/app/src/components/page-frames.tsx recognises it by
 // name off the animation event.
 export const PAGE_LEAVE_ANIMATION = 'floway-page-leave';
 
@@ -31,7 +31,7 @@ export const pageTransitionCss = `
     to { opacity: 1; translate: none; }
   }
 
-  /* Only the resting position is stated here; ../../routes/dashboard.tsx starts
+  /* Only the resting position is stated here; web/app/src/routes/dashboard.tsx starts
      the reload entrance on the element, because a CSS animation takes its start
      time from the frame its style was recalculated in rather than the frame it
      is first painted in -- this frame is recalculated mid-hydration, so 84ms of

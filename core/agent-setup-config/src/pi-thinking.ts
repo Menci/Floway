@@ -6,7 +6,7 @@ import type { ChatModelInfo } from '@floway-dev/protocols/common';
 export const piThinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type PiThinkingLevel = typeof piThinkingLevels[number];
 export type PiThinkingLevelMap = Record<PiThinkingLevel, string | null>;
-export type PiThinkingLevelMapResult = { supported: true; map: PiThinkingLevelMap } | { supported: false; message: string };
+type PiThinkingLevelMapResult = { supported: true; map: PiThinkingLevelMap } | { supported: false; message: string };
 
 export const piThinkingLevelMap = (reasoning: ChatModelInfo['reasoning'], modelId: string): PiThinkingLevelMapResult => {
   const supported = reasoning?.effort?.supported ?? [];

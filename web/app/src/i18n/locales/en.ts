@@ -1,6 +1,6 @@
-import { chartsSeriesEn } from '@floway-dev/web-charts/locales/en';
+import { chartsEn } from '@floway-dev/web-charts/locales/en';
 import { shellLoadingLabel } from '@floway-dev/web-i18n';
-import { uiCommonEn } from '@floway-dev/web-ui/locales/en';
+import { uiEn } from '@floway-dev/web-ui/locales/en';
 import { uiTextEditorEn } from '@floway-dev/web-ui-text-editor/locales/en';
 
 const en = {
@@ -23,10 +23,8 @@ const en = {
       },
     },
     common: {
-      ...uiCommonEn,
       language: 'Language',
       loading: shellLoadingLabel,
-      uiTextEditor: uiTextEditorEn,
       errors: {
         refresh: 'Refresh',
         back: 'Back',
@@ -44,6 +42,9 @@ const en = {
         usernamePattern: 'Username must be 64 characters or fewer and use only letters, numbers, underscores, dots, or hyphens.',
       },
     },
+    ui: uiEn,
+    charts: chartsEn,
+    uiTextEditor: uiTextEditorEn,
     auth: {
       adminKeyHint: 'Sign in as the default administrator with a blank username and <adminKey>ADMIN_KEY</adminKey> as the password.',
       login: {
@@ -1527,7 +1528,6 @@ const en = {
           foldSmallSeries: 'Fold small series into Other',
           saveFailed: 'Could not save preference: {{error}}',
         },
-        series: chartsSeriesEn,
       },
       usage: {
         title: 'Usage',

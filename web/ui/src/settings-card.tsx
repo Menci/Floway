@@ -397,7 +397,7 @@ export function SettingsSwitch({ checked, disabled, label, onChange }: {
   const styles = useStyles();
   const { t } = useTranslation();
   return <span className={styles.switchRow}>
-    <Text className={mergeClasses(styles.readout, disabled === true && styles.readoutDisabled)}>{t(checked ? 'common.on' : 'common.off')}</Text>
+    <Text className={mergeClasses(styles.readout, disabled === true && styles.readoutDisabled)}>{t(checked ? 'ui.on' : 'ui.off')}</Text>
     <Switch aria-label={label} checked={checked} disabled={disabled} onChange={(_, data) => onChange(data.checked)} />
   </span>;
 }

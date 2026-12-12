@@ -10,7 +10,7 @@ import {
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
 } from '../types.ts';
-import { isJsonObject } from '@floway-dev/gateway-contracts';
+import { isJsonObject } from '@floway-dev/protocols/common';
 
 const JINA_SEARCH_URL = 'https://s.jina.ai/';
 const JINA_READER_URL = 'https://r.jina.ai/';

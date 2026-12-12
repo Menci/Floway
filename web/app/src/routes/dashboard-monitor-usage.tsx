@@ -6,6 +6,7 @@ import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import type { GlobalError } from '../api/client';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
+import { dashboardChartBuckets, sameDashboardRange } from '../components/telemetry/dashboard-time';
 import { TelemetryFilterFields } from '../components/telemetry/dimension-controls';
 import { TelemetryDisplayOptionsMenu } from '../components/telemetry/display-options-menu';
 import { changeTelemetryFilter, changeTelemetryGroupBy, scopeTelemetryIdentity } from '../components/telemetry/filter-state';
@@ -20,11 +21,10 @@ import { TokenUsageCharts } from '../components/usage/token-charts';
 import type { UsageGroupBy, UsageMetric, UsageRange } from '../components/usage/types';
 import { parseUsageUrlState, serializeUsageUrlState, type UsageUrlState } from '../components/usage/url-state';
 import { useTranslation } from '../i18n/translation';
-import { useUserPreferences } from '../lib/use-preferences';
-import { dashboardChartBuckets, sameDashboardRange } from '@floway-dev/web-charts';
+import { useUserPreferences } from '../stores/use-preferences';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatCount, useEntryRewrite } from '@floway-dev/web-lib';
-import { DashboardPageHeader, EmptyStateLine, OutcomeMessageBar, PANEL_STACK_CLASS, Panel, ResourceListActions, useRefreshOnChange } from '@floway-dev/web-ui';
+import { PageHeader, EmptyStateLine, OutcomeMessageBar, PANEL_STACK_CLASS, Panel, ResourceListActions, useRefreshOnChange } from '@floway-dev/web-ui';
 
 type LoaderData = Awaited<ReturnType<typeof loadUsagePageData>> & {
   currentUserId: string;
@@ -130,7 +130,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
       buckets,
       foldSmallSeries,
       hidden: hiddenSearch,
-      otherLabel: t('monitoring.charts.series.other'),
+      otherLabel: t('charts.series.other'),
     }),
     [buckets, foldSmallSeries, hiddenSearch, loadedQuery.range, search, t],
   );
@@ -158,7 +158,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
   }));
 
   return <section className="dashboard-page">
-    <DashboardPageHeader
+    <PageHeader
       actions={<ResourceListActions appearance="subtle" onRefresh={() => void refresh()} refreshLabel={t('monitoring.usage.actions.refresh')} refreshing={refreshing} />}
       description={t('monitoring.usage.description')}
       title={t('monitoring.usage.title')}

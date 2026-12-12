@@ -4,11 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildPerformanceQuery, type PerformanceDataset } from '../../src/components/performance/data';
 import { parsePerformanceUrlState, type PerformanceDisplayRecord, type PerformanceOverviewView } from '../../src/components/performance/overview';
+import { dashboardFixedBucketFrames } from '../../src/components/telemetry/dashboard-time';
 import { i18n } from '../../src/i18n';
 import DashboardMonitorPerformance from '../../src/routes/dashboard-monitor-performance';
 import { useAuthStore } from '../../src/stores/auth-store';
 import { primeDefaultSession } from '../test-session';
-import { dashboardFixedBucketFrames } from '@floway-dev/web-charts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';

@@ -1,6 +1,6 @@
+import { parseDashboardRange, serializeDashboardRange, type DashboardRange } from '../telemetry/dashboard-time';
 import { clearGroupedTelemetryFilters } from '../telemetry/filter-state';
 import { parseHiddenSeries, serializeHiddenSeries } from '../telemetry/hidden-series-url';
-import { parseDashboardRange, serializeDashboardRange, type DashboardRange } from '@floway-dev/web-charts';
 import { oneOf, repeatedValues } from '@floway-dev/web-lib';
 
 export type PerformanceRange = DashboardRange;

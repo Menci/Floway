@@ -1,4 +1,4 @@
-# AGENTS.md — apps/web
+# AGENTS.md — web/app
 
 How to work in this package. The architecture is in the repo-root `AGENTS.md`,
 and so are the working rules that apply to the whole repository — read its

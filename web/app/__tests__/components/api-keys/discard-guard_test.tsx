@@ -37,11 +37,11 @@ const renderKeyDialog = (onOpenChange: (open: boolean) => void) => renderInApp(
 );
 
 const cancel = async () => {
-  const button = screen.getAllByRole('button', { name: i18n.t('common.cancel') }).at(0);
+  const button = screen.getAllByRole('button', { name: i18n.t('ui.cancel') }).at(0);
   await act(async () => { button?.click(); });
 };
 
-const discardPrompt = () => screen.queryByText(i18n.t('common.discard.message'));
+const discardPrompt = () => screen.queryByText(i18n.t('ui.discard.message'));
 
 describe('API key dialogs guard a draft', () => {
   it('asks before dropping an edited name', async () => {

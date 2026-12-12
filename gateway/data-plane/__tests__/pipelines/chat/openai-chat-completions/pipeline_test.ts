@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { openaiChatCompletionsEntry } from '../../../../src/pipelines/chat/openai-chat-completions/index.ts';
+import { openaiChatCompletionsRoute } from '../../../../src/pipelines/chat/openai-chat-completions/index.ts';
 import {
   normalizeVendorDeepSeekOutbound,
   normalizeVendorMistralOutbound,
   normalizeVendorQwenOutbound,
 } from '../../../../src/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import {
+  compileHttpRoute,
   serializeBufferedHttpResponseBody,
+  type GatewayHttpRoute,
   type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../../../src/pipelines/common/index.ts';
 import {
   createTestPipelineEnv,
@@ -25,7 +25,6 @@ import {
   createHostScope,
   createStream,
   ok,
-  type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
   type Result,
@@ -83,7 +82,7 @@ const seedUpstream = async (
 };
 
 const runHttpEntry = async (
-  route: { readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> },
+  route: GatewayHttpRoute,
   services: GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
@@ -91,13 +90,14 @@ const runHttpEntry = async (
   },
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
+  const compiled = compileHttpRoute(route);
   const bg: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
     waitUntil: p => { bg.push(p); },
     ...(options.logs !== undefined ? { onLog: logEntry => { options.logs!.push(logEntry); } } : {}),
   });
-  const call = host.run(route.entry, {
+  const call = host.run(compiled.entry, {
     'inbound.http.url': 'http://localhost/v1/chat/completions',
     'inbound.http.method': 'POST',
     'inbound.http.headers': request.headers ?? [['content-type', 'application/json']],
@@ -163,7 +163,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       },
     }, async () => {
       for (const field of ['prompt_cache_options', 'user'] as const) {
-        const bad = await runHttpEntry(openaiChatCompletionsEntry, env.services, {
+        const bad = await runHttpEntry(openaiChatCompletionsRoute, env.services, {
           body: jsonBody({ model: 'gpt-5', messages: [{ role: 'user', content: 'hi' }], [field]: null }),
         });
         expect(bad.status).toBe(400);
@@ -178,7 +178,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }
 
       // Without stream_options.include_usage: upstream still receives include_usage: true, client does NOT see choices:[], billing still records usage!
-      const withoutUsage = await runHttpEntry(openaiChatCompletionsEntry, env.services, {
+      const withoutUsage = await runHttpEntry(openaiChatCompletionsRoute, env.services, {
         body: jsonBody({ model: 'gpt-5', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
       });
       expect(withoutUsage.status).toBe(200);
@@ -188,7 +188,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       expect(withoutUsage.bodyText).toContain('data: [DONE]');
 
       // With stream_options.include_usage: true: client receives normalized nested usage chunk.
-      const withUsage = await runHttpEntry(openaiChatCompletionsEntry, env.services, {
+      const withUsage = await runHttpEntry(openaiChatCompletionsRoute, env.services, {
         body: jsonBody({ model: 'gpt-5', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'user', content: 'hi' }] }),
       });
       expect(withUsage.status).toBe(200);
@@ -245,22 +245,22 @@ describe('chat/openai-chat-completions pipeline', () => {
       },
     }, async () => {
       // Non-streaming: stream panic propagates out of collectStream as stage panic (RangeError).
-      await expect(runHttpEntry(openaiChatCompletionsEntry, env.services, {
+      await expect(runHttpEntry(openaiChatCompletionsRoute, env.services, {
         body: jsonBody({ model: 'gpt-exclusive', messages: [{ role: 'user', content: 'hi' }] }),
       })).rejects.toThrow(RangeError);
 
       // Streaming: mid-stream RangeError caught by encode-http, logged, and rendered as SSE error frame.
       const logs: LogEntry[] = [];
-      const sseRes = await runHttpEntry(openaiChatCompletionsEntry, env.services, {
+      const sseRes = await runHttpEntry(openaiChatCompletionsRoute, env.services, {
         body: jsonBody({ model: 'gpt-exclusive', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
       }, { logs });
       expect(sseRes.status).toBe(200);
       expect(sseRes.bodyText).toContain('usage-exclusive-cached-tokens is enabled');
       expect(logs.some(entry => entry.level === 'error')).toBe(true);
 
-      const panicResp = openaiChatCompletionsEntry.panicResponse(new RangeError('exclusive mismatch'))['inbound.http.response'];
+      const panicResp = openaiChatCompletionsRoute.panicResponse(new RangeError('exclusive mismatch'))['inbound.http.response'];
       expect(panicResp.head.status).toBe(500);
-      const transportPanicResp = openaiChatCompletionsEntry.panicResponse(new HttpTransportError(new Error('reset')))['inbound.http.response'];
+      const transportPanicResp = openaiChatCompletionsRoute.panicResponse(new HttpTransportError(new Error('reset')))['inbound.http.response'];
       expect(transportPanicResp.head.status).toBe(502);
     });
   });
@@ -343,7 +343,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           };
         },
       },
-    }, async () => await runHttpEntry(openaiChatCompletionsEntry, env.services, {
+    }, async () => await runHttpEntry(openaiChatCompletionsRoute, env.services, {
       body: jsonBody({
         model: 'deepseek-r1',
         prompt_cache_key: 'should-strip',
@@ -421,7 +421,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           };
         },
       },
-    }, async () => await runHttpEntry(openaiChatCompletionsEntry, env.services, {
+    }, async () => await runHttpEntry(openaiChatCompletionsRoute, env.services, {
       headers: [['content-type', 'application/json'], ['anthropic-beta', 'must-not-leak']],
       body: jsonBody({ model: 'claude-via-chat', messages: [{ role: 'user', content: 'hi' }] }),
     }));

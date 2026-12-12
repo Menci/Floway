@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 
+import { type CtxWithJson } from '../middleware/zod-validator.ts';
 import type { webSearchConfigSchema } from '../schemas.ts';
-import { type CtxWithJson } from '@floway-dev/gateway-runtime';
 import { testWebSearchConfigConnection, loadWebSearchConfig, parseWebSearchConfigStrict, saveWebSearchConfig } from '@floway-dev/gateway-web-search';
 
 export const getWebSearchConfigRoute = async (c: Context) => c.json(await loadWebSearchConfig());

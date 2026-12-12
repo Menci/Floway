@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { assembleCodexCatalog } from '../../src/codex/models.ts';
 import type { AddressableIdEntry, CatalogUpstreamMeta, InternalModel } from '@floway-dev/gateway-catalog';
-import { stubUpstreamModel } from '@floway-dev/test-utils';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const meta = (id: string, kind: CatalogUpstreamMeta['kind']): CatalogUpstreamMeta => ({
   id,

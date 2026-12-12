@@ -56,7 +56,7 @@ export function GroupDialog({ group, groups, onOpenChange, onSaved, open }: {
 
   return <>{discardConfirmation}<DialogShell
     actions={<DialogActions>
-      <Button disabled={saving} onClick={requestClose}>{t('common.cancel')}</Button>
+      <Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button>
       <Button appearance="primary" disabledFocusable={saving} type="submit">{t(group ? 'directory.groups.actions.save' : 'directory.groups.actions.create')}</Button>
     </DialogActions>}
     onOpenChange={(_, event) => !event.open && !saving && requestClose()}

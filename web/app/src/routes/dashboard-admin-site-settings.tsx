@@ -9,7 +9,7 @@ import type { Route } from './+types/dashboard-admin-site-settings';
 import { requireDashboardAdmin } from './guards';
 import { getSiteSettings, putSiteSettings } from '../api/site-settings';
 import { useSiteSettingsStore } from '../stores/site-settings-store';
-import { DashboardPageHeader, Input, SETTINGS_PAGE_CLASS, OutcomeMessageBar, useOutcomeToasts, SettingsCard } from '@floway-dev/web-ui';
+import { PageHeader, Input, SETTINGS_PAGE_CLASS, OutcomeMessageBar, useOutcomeToasts, SettingsCard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {
@@ -85,7 +85,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
 
   return (
     <section className="dashboard-page max-w-[960px]">
-      <DashboardPageHeader description={t('settings.site.description')} title={t('settings.site.title')} />
+      <PageHeader description={t('settings.site.description')} title={t('settings.site.title')} />
 
       {/* A failed read is not an empty setting: offering the form would let a
           save overwrite a name this page never saw. */}

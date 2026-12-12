@@ -11,14 +11,13 @@ import { api, callApi } from '../../api/client';
 import type { ApiKey, UpstreamOption } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { UpstreamAccessControl } from '../upstreams/access-control';
+import { RETENTION_MAX_SECONDS } from '@floway-dev/gateway-contracts';
 import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, SettingsCard, SettingsSwitch, useDiscardGuard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, DialogActions, DialogTitle, Field } = fluentComponents;
 
 interface KeyFormValues { name: string; keySource: KeySource; customKey: string; upstreamOverride: boolean; upstreamIds: string[]; randomizeUpstreams: boolean; dumpRetention: RetentionValue; openaiResponsesRetention: Exclude<RetentionValue, null> }
-
-const OPENAI_RESPONSES_RETENTION_MAX_SECONDS = 10 * 365 * 86400;
 
 const DUMP_RETENTION_PRESETS = [
   { seconds: 3600 },
@@ -160,7 +159,7 @@ export function KeyDialog(props: KeyDialogProps) {
       actions={
         <DialogActions>
           <Button disabled={saving} onClick={requestClose}>
-            {t('common.cancel')}
+            {t('ui.cancel')}
           </Button>
           <Button appearance="primary" disabledFocusable={saving} type="submit">
             {isCreate ? t('apiKeys.actions.create') : t('apiKeys.actions.save')}
@@ -250,7 +249,7 @@ export function KeyDialog(props: KeyDialogProps) {
               disabled={saving}
               icon={<Database24Regular />}
               label={t('apiKeys.form.openaiResponsesRetention')}
-              maximumSeconds={OPENAI_RESPONSES_RETENTION_MAX_SECONDS}
+              maximumSeconds={RETENTION_MAX_SECONDS}
               minimumSeconds={86400}
               multipleOfSeconds={86400}
               offLabel={t('apiKeys.retention.offPersist')}

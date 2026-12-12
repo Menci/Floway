@@ -5,14 +5,7 @@ import { directFetcher, isReplayableBody, readReplayableBody, type Fetcher, type
 import { isStream, type HostScope } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/protocols/common';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
-import {
-  jsonResponse,
-  runPipeline,
-  sseResponse,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
-  withMockedFetch,
-} from '@floway-dev/test-utils';
+import { jsonResponse, runPipeline, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamModelConfig,
@@ -21,6 +14,7 @@ import {
   type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const readBodyJson = async (body: FetchInit['body']): Promise<unknown> =>
   JSON.parse(await new Response(isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null)).text());

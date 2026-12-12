@@ -1,7 +1,7 @@
 import { ArrowClockwiseRegular } from '@fluentui/react-icons';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
-import { useUserPreferences } from '../../lib/use-preferences';
+import { useUserPreferences } from '../../stores/use-preferences';
 import { shortAccountId } from '../upstreams/account-id';
 import {
   accountStatus,

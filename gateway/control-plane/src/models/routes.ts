@@ -1,9 +1,9 @@
+import type { CtxWithQuery } from '../middleware/zod-validator.ts';
 import type { modelsQuery } from '../schemas.ts';
 import { type AddressableIdEntry, type CatalogUpstreamMeta, type InternalModel, listedRealModels, loadAddressableSurfaces } from '@floway-dev/gateway-catalog';
 import { toPublicModel, mergeAliasesIntoModels } from '@floway-dev/gateway-catalog';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { effectiveUpstreamIdsFromContext, userFromContext } from '@floway-dev/gateway-runtime';
-import type { CtxWithQuery } from '@floway-dev/gateway-runtime';
 import type { PublicModel, PublicModelsResponse } from '@floway-dev/protocols/common';
 import type { UpstreamKind } from '@floway-dev/upstream';
 

@@ -2,7 +2,7 @@ import { Trans, type TFunction } from '../../src/i18n/translation';
 
 declare const t: TFunction;
 
-t('common.cancel');
+t('ui.cancel');
 t('search.unavailable', { id: 'provider-id' });
 t('proxies.form.timeoutPlaceholder', { seconds: 30 });
 t('models.badges.aliasOfCount', { count: 2 });
@@ -10,11 +10,11 @@ t('models.badges.aliasOfCount', { count: 2 });
 declare const dynamicKey: string;
 t(dynamicKey, { upstreamValue: true });
 
-declare const mixedInterpolationKey: 'common.cancel' | 'apiKeys.configuration.usingKey';
+declare const mixedInterpolationKey: 'ui.cancel' | 'apiKeys.configuration.usingKey';
 t(mixedInterpolationKey, { name: 'key' });
 
 // @ts-expect-error -- A string without placeholders does not accept a values object.
-t('common.cancel', {});
+t('ui.cancel', {});
 // @ts-expect-error -- A bare placeholder requires its string value.
 t('search.unavailable');
 // @ts-expect-error -- A bare placeholder cannot receive a number.
@@ -28,9 +28,9 @@ t('models.badges.aliasOfCount');
 // @ts-expect-error -- Plural selection requires a numeric count.
 t('models.badges.aliasOfCount', { count: '2' });
 // @ts-expect-error -- A literal absent from the catalogue is a typo, not a dynamic key.
-t('common.cacnel');
+t('ui.cacnel');
 // @ts-expect-error -- Every member of a union must belong to the catalogue.
-t('common.cancel' as 'common.cancel' | 'common.cacnel');
+t('ui.cancel' as 'ui.cancel' | 'ui.cacnel');
 // @ts-expect-error -- Values must satisfy every possible member of a union key.
 t(mixedInterpolationKey);
 
@@ -46,4 +46,4 @@ void <Trans count="2" i18nKey="models.badges.aliasOfCount" />;
 // @ts-expect-error -- The count prop owns plural interpolation; values must not duplicate it.
 void <Trans count={2} i18nKey="models.badges.aliasOfCount" values={{ count: 2 }} />;
 // @ts-expect-error -- Trans accepts catalogue keys only.
-void <Trans i18nKey="common.cacnel" />;
+void <Trans i18nKey="ui.cacnel" />;

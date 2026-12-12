@@ -8,7 +8,16 @@ import type { DirectoryMember } from '../users/directory';
 import { UserIdentity } from '../users/identity';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, shortDate } from '@floway-dev/web-lib';
-import { ConfirmFlyout, EmptyState, Input, Panel, ScrollArea, TableActionsHeader, TableColumns, TooltipIconButton } from '@floway-dev/web-ui';
+import {
+  ConfirmFlyout,
+  EmptyState,
+  Input,
+  Panel,
+  TableActionsHeader,
+  TableColumns,
+  TooltipIconButton,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, List, ListItem, Popover, PopoverSurface, PopoverTrigger, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, Tooltip, makeStyles, mergeClasses } = fluentComponents;

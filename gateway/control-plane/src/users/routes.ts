@@ -1,11 +1,12 @@
 import { userToAdminWire, userToDirectoryWire } from './wire.ts';
+import { type CtxWithJson } from '../middleware/zod-validator.ts';
 import type { changeOwnPasswordBody, createUserBody, updateOwnPreferencesBody, updateUserBody } from '../schemas.ts';
-import { generateServerSecret } from '@floway-dev/gateway-contracts';
+import { generateApiKeyToken } from '../shared/api-key-tokens.ts';
+import { hashPassword, verifyPassword } from '../shared/passwords.ts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
-import { getRepo, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
+import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
 import type { ApiKey, User } from '@floway-dev/gateway-repo';
-import { type CtxWithJson, type AuthedContext, sessionIdFromContext, userFromContext } from '@floway-dev/gateway-runtime';
-import { generateApiKeyToken, hashPassword, verifyPassword } from '@floway-dev/gateway-runtime';
+import { type AuthedContext, sessionIdFromContext, userFromContext } from '@floway-dev/gateway-runtime';
 import { defaultUserPreferences, type UserPreferences } from '@floway-dev/protocols/common';
 
 const parseUserId = (raw: string): number | null => {

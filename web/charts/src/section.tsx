@@ -34,19 +34,19 @@ export type { ChartSectionOther };
 
 export function SeriesIncludesText({ names }: { names: readonly string[] }) {
   const { t } = useTranslation();
-  const listSeparator = t('monitoring.charts.series.listSeparator');
+  const listSeparator = t('charts.series.listSeparator');
   return (
     <Text size={200}>
       {names.length > LISTED_MEMBERS
         ? <Trans
             components={STRONG_COMPONENTS}
             count={names.length - LISTED_MEMBERS}
-            i18nKey="monitoring.charts.series.includesTruncated"
+            i18nKey="charts.series.includesTruncated"
             values={{ members: names.slice(0, LISTED_MEMBERS).join(listSeparator) }}
           />
         : <Trans
             components={STRONG_COMPONENTS}
-            i18nKey="monitoring.charts.series.includes"
+            i18nKey="charts.series.includes"
             values={{ members: names.join(listSeparator) }}
           />}
     </Text>
@@ -109,20 +109,20 @@ export function ChartSection({
   };
 
   const seriesTooltip = (members: readonly string[] | undefined) => members === undefined
-    ? t('monitoring.charts.series.toggleHint')
+    ? t('charts.series.toggleHint')
     : (
         <span className="grid gap-1">
           <SeriesIncludesText names={members} />
-          <Text size={200} className="text-fui-fg2">{t('monitoring.charts.series.toggleHint')}</Text>
+          <Text size={200} className="text-fui-fg2">{t('charts.series.toggleHint')}</Text>
         </span>
       );
 
   const otherTooltip = otherExpanded
-    ? t('monitoring.charts.series.otherToggleHint')
+    ? t('charts.series.otherToggleHint')
     : (
         <span className="grid gap-1">
           <SeriesIncludesText names={otherMembers.map(member => member.label)} />
-          <Text size={200} className="text-fui-fg2">{t('monitoring.charts.series.otherToggleHint')}</Text>
+          <Text size={200} className="text-fui-fg2">{t('charts.series.otherToggleHint')}</Text>
         </span>
       );
 
@@ -148,14 +148,14 @@ export function ChartSection({
     <section className="grid gap-3 min-w-0">
       <SectionHeader level={2} title={title} actions={
         <Toolbar aria-label={controlsLabel} className="!p-0" size="small">
-          <Tooltip content={t('monitoring.charts.series.all')} relationship="label">
-            <ToolbarButton aria-label={t('monitoring.charts.series.all')} icon={<SelectAllOnRegular />} onClick={() => onHiddenChange(new Set())} />
+          <Tooltip content={t('charts.series.all')} relationship="label">
+            <ToolbarButton aria-label={t('charts.series.all')} icon={<SelectAllOnRegular />} onClick={() => onHiddenChange(new Set())} />
           </Tooltip>
-          <Tooltip content={t('monitoring.charts.series.none')} relationship="label">
-            <ToolbarButton aria-label={t('monitoring.charts.series.none')} icon={<SelectAllOffRegular />} onClick={() => onHiddenChange(new Set(allIds))} />
+          <Tooltip content={t('charts.series.none')} relationship="label">
+            <ToolbarButton aria-label={t('charts.series.none')} icon={<SelectAllOffRegular />} onClick={() => onHiddenChange(new Set(allIds))} />
           </Tooltip>
-          <Tooltip content={t('monitoring.charts.series.invert')} relationship="label">
-            <ToolbarButton aria-label={t('monitoring.charts.series.invert')} icon={<SquareMultipleRegular />} onClick={() => onHiddenChange(invertedSeries(allIds, hidden))} />
+          <Tooltip content={t('charts.series.invert')} relationship="label">
+            <ToolbarButton aria-label={t('charts.series.invert')} icon={<SquareMultipleRegular />} onClick={() => onHiddenChange(invertedSeries(allIds, hidden))} />
           </Tooltip>
           {actions !== undefined && <><ToolbarDivider />{actions}</>}
         </Toolbar>
@@ -176,13 +176,13 @@ export function ChartSection({
                   onDoubleClick={isolateOtherWhole}
                 >
                   {otherPartiallyHidden
-                    ? t('monitoring.charts.series.otherPartial', { visible: otherVisibleCount, count: otherMembers.length })
-                    : t('monitoring.charts.series.otherCount', { count: otherMembers.length })}
+                    ? t('charts.series.otherPartial', { visible: otherVisibleCount, count: otherMembers.length })
+                    : t('charts.series.otherCount', { count: otherMembers.length })}
                 </InteractionTagPrimary>
               </Tooltip>
               <InteractionTagSecondary
                 aria-expanded={otherExpanded}
-                aria-label={t(otherExpanded ? 'monitoring.charts.series.collapseOther' : 'monitoring.charts.series.expandOther')}
+                aria-label={t(otherExpanded ? 'charts.series.collapseOther' : 'charts.series.expandOther')}
                 onClick={() => setOtherExpanded(current => !current)}
               >
                 {otherExpanded ? <ChevronUp12Regular /> : <ChevronDown12Regular />}

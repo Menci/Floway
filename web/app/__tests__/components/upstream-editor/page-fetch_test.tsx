@@ -196,7 +196,7 @@ test('dirty discovery inputs save first, then make one independent Fetch request
   fireEvent.click(screen.getByRole('button', { name: 'Fetch models' }));
   expect(await screen.findByText(i18n.t('upstreams.editor.fetchDirty.title'))).toBeTruthy();
   expect(apiMocks.patch).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: i18n.t('common.cancel') }));
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.cancel') }));
   expect(apiMocks.patch).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole('button', { name: 'Fetch models' }));

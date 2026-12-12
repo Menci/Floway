@@ -9,8 +9,8 @@ import {
   VertexTokenExchangeError,
 } from '../src/credentials.ts';
 import { readVertexUpstreamState, type VertexUpstreamState } from '../src/state.ts';
-import { stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
 import type { OAuthDetach } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
 const base64UrlDecode = (value: string): Uint8Array<ArrayBuffer> => Uint8Array.from(Buffer.from(value, 'base64url'));
 

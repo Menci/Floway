@@ -10,13 +10,7 @@ import {
 } from '@floway-dev/pipeline';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
-import {
-  jsonResponse,
-  runPipeline,
-  sseResponse,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamModelConfig,
@@ -25,6 +19,7 @@ import {
   type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const HEADER = 'x-route';
 

@@ -5,7 +5,7 @@ import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -64,7 +64,7 @@ const forceOpenAICompletionsStreamUsageStage = defineStep({
 
 // OpenAI Completions is never a cross-protocol translation target, so its
 // pipeline dispatches directly to the upstream without target routing.
-export const openaiCompletionsEntry = defineHttpRouteEntry(
+export const openaiCompletionsRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-completions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions, openaiStreamUsageSpace],

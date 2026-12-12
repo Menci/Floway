@@ -12,11 +12,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
   protocolOpSpaces,
@@ -26,6 +22,7 @@ import {
   type OperationStreamError,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
   test('emits in-band api_error event and stops stream when function_call_arguments delta exceeds whitespace threshold', async () => {

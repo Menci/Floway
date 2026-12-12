@@ -7,17 +7,14 @@ import {
 } from '../../../../../src/pipelines/chat/anthropic-messages/stages/select-variant.ts';
 import { stubCopilotServices } from '../../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   upstreamSpace,
   type UpstreamModel,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('Copilot Anthropic Messages select-variant stages', () => {
   test('selects fast variant on messages and 1M variant on count_tokens', async () => {

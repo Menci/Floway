@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/gateway": "workspace:*",
+    "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-claude-code": "workspace:*",
@@ -23,7 +23,8 @@
     "@floway-dev/upstream-ollama": "workspace:*",
     "fflate": "^0.8.3",
     "jsonc-parser": "^3.3.1",
-    "tsx": "^4"
+    "tsx": "^4",
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*",

@@ -12,7 +12,7 @@ import microsoftIconUrl from '../assets/microsoft-color.svg';
 import tavilyIconUrl from '../assets/tavily-color.svg';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
 import { eligibleSearchUpstreams, servesChatFor } from '../components/search/eligibility';
-import { useDangerTextClass, DashboardPageHeader, EmptyStateLine, Dropdown, LISTBOX_POSITIONING, PANEL_STACK_CLASS, TWO_COLUMN_FORM_CLASS, OpenLinkLabel, OutcomeMessageBar, useOutcomeToasts, Panel, SecretInput, SectionHeader, SettingsExpander, SettingsSwitch, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
+import { useDangerTextClass, PageHeader, EmptyStateLine, Dropdown, LISTBOX_POSITIONING, PANEL_STACK_CLASS, TWO_COLUMN_FORM_CLASS, OpenLinkLabel, OutcomeMessageBar, useOutcomeToasts, Panel, SecretInput, SectionHeader, SettingsExpander, SettingsSwitch, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 type SearchConfigTestResult = InferResponseType<typeof api.api['search-config']['test']['$post'], 200>;
@@ -96,7 +96,7 @@ export default function DashboardProvidersSearch({ loaderData }: Route.Component
 
   return (
     <section className="dashboard-page max-w-[960px]">
-      <DashboardPageHeader
+      <PageHeader
         description={t('search.description')}
         title={t('search.title')}
       />
@@ -388,7 +388,7 @@ function SearchSettings({ config, models, upstreams }: {
           <SectionHeader
             actions={<TooltipIconButton
               icon={<DismissRegular />}
-              label={t('common.dismiss')}
+              label={t('ui.dismiss')}
               onClick={() => setTestResult(null)}
             />}
             level={2}

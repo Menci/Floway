@@ -8,7 +8,7 @@ import {
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
-import type { TokenUsage } from '@floway-dev/gateway-repo';
+import type { TokenUsage } from '@floway-dev/gateway-contracts';
 import {
   billableServiceTier,
   isOpenAIUsageOnlyEventShape,

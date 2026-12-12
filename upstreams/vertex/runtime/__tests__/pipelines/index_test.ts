@@ -2,14 +2,13 @@ import { describe, expect, test } from 'vitest';
 
 import { vertexPipelines } from '../../src/pipelines/index.ts';
 import { recordingFetcher, userCredentials, vertexRecord, vertexRuntimeRepo } from '../fixtures.ts';
+import { jsonResponse, runPipeline } from '@floway-dev/test-utils';
+import { toUpstreamSnapshot } from '@floway-dev/upstream';
 import {
-  jsonResponse,
-  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
-import { toUpstreamSnapshot } from '@floway-dev/upstream';
+} from '@floway-dev/upstream/testing';
 
 const setupVertex = () => {
   const record = vertexRecord({

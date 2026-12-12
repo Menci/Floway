@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useLocation, type NavigateOptions } from 'react-router';
 
-// The WinUI page transition (../winui/page-transition.css.ts) is opt-in because
+// The WinUI page transition (web/winui/src/winui/page-transition.css.ts) is opt-in because
 // the router cannot tell a page change from a URL rewrite, and pages holding
 // filter and selection state in the query string navigate on almost every
 // interaction -- animating those would put a page transition on a checkbox.
@@ -28,7 +28,7 @@ export const shouldRestoreScroll = (state: unknown): boolean =>
 // was entered with is dropped and a later back navigation into it plays
 // nothing. Carrying the entry's own state forward leaves its provenance alone;
 // what keeps the rewrite itself from reading as a page change is the replace,
-// which ../components/page-frames.tsx tests for.
+// which web/app/src/components/page-frames.tsx tests for.
 export const useEntryRewrite = (): NavigateOptions => {
   const state: unknown = useLocation().state;
   // Stable per entry, so an effect may hold this in its dependencies.

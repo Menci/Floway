@@ -10,7 +10,8 @@ import { accountPage, dashboardPages, navGroups } from './pages';
 import { useTranslation } from '../../i18n/translation';
 import { useAuthStore } from '../../stores/auth-store';
 import { pageNavigation } from '@floway-dev/web-lib';
-import { ConfirmDialog, ScrollArea, useDialogInvocation } from '@floway-dev/web-ui';
+import { ConfirmDialog, useDialogInvocation } from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { NavSelectionIndicator, fluentComponents } from '@floway-dev/web-winui';
 
 const {

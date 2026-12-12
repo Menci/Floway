@@ -6,7 +6,15 @@ import { useTranslation } from '../../i18n/translation';
 import { GroupMemberships } from '../groups/memberships';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, shortDate } from '@floway-dev/web-lib';
-import { ResourceListEmptyState, ScrollArea, TABLE_ACTIONS_WIDTH, TableActions, TableActionsHeader, TableColumns, TooltipIconButton } from '@floway-dev/web-ui';
+import {
+  ResourceListEmptyState,
+  TABLE_ACTIONS_WIDTH,
+  TableActions,
+  TableActionsHeader,
+  TableColumns,
+  TooltipIconButton,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {

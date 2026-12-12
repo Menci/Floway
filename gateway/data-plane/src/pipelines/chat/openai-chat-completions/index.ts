@@ -15,7 +15,7 @@ import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-af
 import { openaiChatCompletionsTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -39,7 +39,7 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 // Protocol-private request metadata for `stream_options.include_usage`.
 const openaiStreamUsageSpace = defineSpace<{ includeUsage: boolean }, Record<never, never>>();
 
-export const openaiChatCompletionsEntry = defineHttpRouteEntry(
+export const openaiChatCompletionsRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-chat-completions',
     spaces: [

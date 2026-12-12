@@ -10,8 +10,16 @@ import { principalKey, principalName } from './principals';
 import { ScopeExpression, type ScopeExpressionData } from './scope-expression';
 import type { AccessRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import type { AccessScope, PermissionDecisions } from '@floway-dev/access-control';
-import { ConfirmFlyout, ReorderHandle, useReorderList, ScrollArea, TableActions, TableColumns, TooltipIconButton } from '@floway-dev/web-ui';
+import type { AccessScope, PermissionDecisions } from '@floway-dev/gateway-access-control';
+import {
+  ConfirmFlyout,
+  ReorderHandle,
+  useReorderList,
+  TableActions,
+  TableColumns,
+  TooltipIconButton,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, makeStyles } = fluentComponents;

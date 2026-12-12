@@ -7,6 +7,7 @@ import { authLogin, authLogout, authMe } from './auth/routes.ts';
 import { exportData, importData } from './data-transfer/routes.ts';
 import { dumpRoutes } from './dump.ts';
 import { createGroup, deleteGroup, listGroups, setGroupMember, updateGroup } from './groups/routes.ts';
+import { zValidator } from './middleware/zod-validator.ts';
 import { createAlias, deleteAlias, listAliases, updateAlias } from './model-aliases/routes.ts';
 import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
@@ -27,7 +28,7 @@ import { ollamaUsage } from './upstreams/ollama.ts';
 import { createUpstream, deleteUpstream, getUpstream, getUpstreamBlueprint, listUpstreamOptions, listUpstreams, reorderUpstreams, updateUpstream } from './upstreams/routes.ts';
 import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
 import { type AuthedContext, type AuthVars, userFromContext } from '@floway-dev/gateway-runtime';
-import { zValidator, getRuntimeInfo } from '@floway-dev/gateway-runtime';
+import { getRuntimeInfo } from '@floway-dev/gateway-runtime';
 
 const adminOnlyMiddleware = async (c: AuthedContext, next: Next) => {
   if (!userFromContext(c).isAdmin) {

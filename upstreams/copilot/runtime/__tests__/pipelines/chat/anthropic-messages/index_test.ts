@@ -9,12 +9,14 @@ import {
   jsonResponse,
   runPipeline,
   sseResponse,
-  stubUpstreamModel,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamSnapshot,
   testFetcher,
   withMockedFetch,
 } from '@floway-dev/test-utils';
+import {
+  stubUpstreamModel,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamSnapshot,
+} from '@floway-dev/upstream/testing';
 
 const COMPACT_LAST_MESSAGE_TEXT =
   'Your task is to create a detailed summary of the conversation so far.\n\n' +

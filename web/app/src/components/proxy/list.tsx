@@ -4,7 +4,18 @@ import { hostPortLabel, KIND_HUES } from './config';
 import type { ProxyRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { kindFromUri } from '@floway-dev/proxy-config';
-import { useBadgeHue, Chip, ResourceListEmptyState, ScrollArea, TABLE_ACTIONS_WIDTH, TableActions, TableActionsHeader, TableColumns, TooltipIconButton, TruncationTooltip } from '@floway-dev/web-ui';
+import {
+  useBadgeHue,
+  Chip,
+  ResourceListEmptyState,
+  TABLE_ACTIONS_WIDTH,
+  TableActions,
+  TableActionsHeader,
+  TableColumns,
+  TooltipIconButton,
+  TruncationTooltip,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {

@@ -15,13 +15,7 @@ import {
   type Pipeline,
 } from '@floway-dev/pipeline';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
-import {
-  jsonResponse,
-  runPipeline,
-  sseResponse,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
 import {
   hasFlag,
   protocolOpSpaces,
@@ -38,6 +32,7 @@ import {
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 type AzureOp = keyof typeof azurePipelines;
 type AzureDirectRequest<Op extends AzureOp> =

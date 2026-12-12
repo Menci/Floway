@@ -12,11 +12,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
   protocolOpSpaces,
@@ -26,6 +22,7 @@ import {
   type OperationStreamError,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('copilotOpenAIChatCompletionsGuardWhitespaceStage', () => {
   test('aborts stream with terminal incomplete Err when tool-call arguments exceed consecutive whitespace limit', async () => {

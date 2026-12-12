@@ -13,7 +13,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream-shared": "workspace:*"
   }
 }

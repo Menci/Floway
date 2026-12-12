@@ -30,7 +30,20 @@ import { isOllamaCloudBaseUrl } from '../upstreams/ollama-usage';
 import { UpstreamKindIcon, upstreamKindLabel } from '../upstreams/upstream-kind-badge';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import { errorMessage } from '@floway-dev/web-lib';
-import { ChoiceGroup, Input, Switch, Textarea, infoLabelSlot, CHECKBOX_LIST_CLASS, TWO_COLUMN_FORM_CLASS, InlineMarkdown, OutcomeMessageBar, SecretInput, SwitchSetting, TooltipIconButton } from '@floway-dev/web-ui';
+import {
+  ChoiceGroup,
+  Input,
+  Switch,
+  Textarea,
+  infoLabelSlot,
+  CHECKBOX_LIST_CLASS,
+  TWO_COLUMN_FORM_CLASS,
+  OutcomeMessageBar,
+  SecretInput,
+  SwitchSetting,
+  TooltipIconButton,
+} from '@floway-dev/web-ui';
+import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {
@@ -610,7 +623,7 @@ function OAuthConfig({ onPatch, readOnly, record }: {
       <Button appearance="primary" disabledFocusable={refreshing} icon={refreshing ? <Spinner size="tiny" /> : <ArrowClockwiseRegular />} onClick={() => void refreshCredential()}>
         {t('upstreams.editor.oauth.refresh')}
       </Button>
-      <Button onClick={() => setOpen(value => !value)}>{open ? t('common.cancel') : t('upstreams.editor.oauth.reimport')}</Button>
+      <Button onClick={() => setOpen(value => !value)}>{open ? t('ui.cancel') : t('upstreams.editor.oauth.reimport')}</Button>
     </div>}
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
     {open && !readOnly && (record.kind === 'chatgpt'

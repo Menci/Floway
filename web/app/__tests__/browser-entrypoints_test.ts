@@ -1,34 +1,105 @@
+import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { build, type Plugin } from 'vite';
 import { expect, test } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 
 const repoRoot = resolve(import.meta.dirname, '../../..');
 const webRoot = resolve(repoRoot, 'web/app');
 
-const browserPackages = [
-  ['agent-setup-config', 'core/agent-setup-config/src/index.ts'],
-  ['proxy-config', 'core/proxy-config/src/index.ts'],
-  ['protocols-common', 'core/protocols/src/common/index.ts'],
-  ['protocols-openai-completions', 'core/protocols/src/openai-completions/index.ts'],
-  ['protocols-openai-chat-completions', 'core/protocols/src/openai-chat-completions/index.ts'],
-  ['protocols-openai-responses', 'core/protocols/src/openai-responses/index.ts'],
-  ['protocols-anthropic-messages', 'core/protocols/src/anthropic-messages/index.ts'],
-  ['protocols-gemini-generate-content', 'core/protocols/src/gemini-generate-content/index.ts'],
-  ['protocols-rerank', 'core/protocols/src/rerank/index.ts'],
-  ['protocols-decision', 'core/protocols/src/decision/index.ts'],
-  ['gateway-contracts', 'gateway/contracts/src/index.ts'],
-  ['access-control', 'gateway/access-control/src/index.ts'],
-  ['upstream-shared', 'upstreams/core/shared/src/index.ts'],
-  ['upstream-chatgpt-shared', 'upstreams/chatgpt/shared/src/index.ts'],
-  ['upstream-claude-code-shared', 'upstreams/claude-code/shared/src/index.ts'],
-  ['upstream-copilot-shared', 'upstreams/copilot/shared/src/index.ts'],
-  ['upstream-custom-shared', 'upstreams/custom/shared/src/index.ts'],
-  ['upstream-kimi-code-shared', 'upstreams/kimi-code/shared/src/index.ts'],
-  ['upstream-ollama-shared', 'upstreams/ollama/shared/src/index.ts'],
-  ['upstream-vertex-shared', 'upstreams/vertex/shared/src/index.ts'],
-] as const;
+type PackageExportTarget = string | { import?: string; types?: string };
+
+interface PackageManifest {
+  name: string;
+  dependencies?: Record<string, string>;
+  exports?: Record<string, PackageExportTarget>;
+}
+
+interface WorkspacePackage {
+  name: string;
+  relDir: string;
+  manifest: PackageManifest;
+}
+
+const readJson = <T>(filePath: string): T =>
+  JSON.parse(readFileSync(filePath, 'utf8')) as T;
+
+const discoverWorkspacePackages = (): Map<string, WorkspacePackage> => {
+  const workspaceConfig = parseYaml(readFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'utf8')) as {
+    packages: string[];
+  };
+  const byName = new Map<string, WorkspacePackage>();
+  for (const pattern of workspaceConfig.packages) {
+    const normalized = pattern.trim().replace(/\/+$/, '');
+    for (const match of globSync(normalized, { cwd: repoRoot })) {
+      const relDir = match.replaceAll('\\', '/').replace(/\/+$/, '');
+      const pkgJsonPath = join(repoRoot, relDir, 'package.json');
+      if (!statSync(join(repoRoot, relDir)).isDirectory() || !existsSync(pkgJsonPath)) continue;
+      const manifest = readJson<PackageManifest>(pkgJsonPath);
+      byName.set(manifest.name, { name: manifest.name, relDir, manifest });
+    }
+  }
+  return byName;
+};
+
+const isBrowserSafeSharedDir = (relDir: string): boolean =>
+  relDir === 'core/protocols'
+  || relDir === 'core/proxy-config'
+  || relDir === 'core/agent-setup-config'
+  || /^upstreams\/[^/]+\/shared$/.test(relDir)
+  || relDir === 'gateway/access-control'
+  || relDir === 'gateway/contracts';
+
+const resolveRuntimeImportTarget = (target: PackageExportTarget): string | null => {
+  if (typeof target === 'string') return target;
+  return typeof target.import === 'string' ? target.import : null;
+};
+
+const discoverBrowserEntries = (): {
+  runtimeWorkspaceDeps: WorkspacePackage[];
+  browserEntries: [string, string][];
+} => {
+  const workspacePackages = discoverWorkspacePackages();
+  const webManifest = readJson<PackageManifest>(join(webRoot, 'package.json'));
+  const workspaceDepNames = Object.keys(webManifest.dependencies ?? {})
+    .filter(name => name.startsWith('@floway-dev/'))
+    .sort();
+
+  const runtimeWorkspaceDeps: WorkspacePackage[] = [];
+  const browserEntries: [string, string][] = [];
+
+  for (const depName of workspaceDepNames) {
+    const pkg = workspacePackages.get(depName);
+    if (!pkg) {
+      throw new Error(`web/app runtime dependency ${depName} was not found in pnpm-workspace.yaml`);
+    }
+    runtimeWorkspaceDeps.push(pkg);
+
+    if (depName.startsWith('@floway-dev/web-')) continue;
+
+    const shortName = depName.replace(/^@floway-dev\//, '');
+    const packageExports = pkg.manifest.exports ?? {};
+    let exportedCount = 0;
+    for (const [subpath, target] of Object.entries(packageExports)) {
+      if (subpath === './testing' || subpath.startsWith('./testing/')) continue;
+      const importTarget = resolveRuntimeImportTarget(target);
+      if (importTarget === null) continue;
+      const entryName = subpath === '.'
+        ? shortName
+        : `${shortName}-${subpath.slice(2).replaceAll('/', '-')}`;
+      browserEntries.push([entryName, resolve(repoRoot, pkg.relDir, importTarget)]);
+      exportedCount += 1;
+    }
+
+    if (exportedCount === 0) {
+      throw new Error(`web/app runtime dependency ${depName} (${pkg.relDir}) exposes no runtime import subpaths`);
+    }
+  }
+
+  return { runtimeWorkspaceDeps, browserEntries };
+};
 
 const browserGuard = (): Plugin => ({
   name: 'browser-boundary-guard',
@@ -40,7 +111,20 @@ const browserGuard = (): Plugin => ({
   },
 });
 
+test('web/app runtime workspace dependencies are restricted to web/* and browser-safe shared packages', () => {
+  const { runtimeWorkspaceDeps } = discoverBrowserEntries();
+  expect(runtimeWorkspaceDeps.length).toBeGreaterThan(0);
+
+  const unexpected = runtimeWorkspaceDeps
+    .filter(pkg => !pkg.relDir.startsWith('web/') && !isBrowserSafeSharedDir(pkg.relDir))
+    .map(pkg => `${pkg.name} (${pkg.relDir})`);
+  expect(unexpected).toEqual([]);
+});
+
 test('browser-shared workspace packages exclude backend modules even without tree-shaking', async () => {
+  const { browserEntries } = discoverBrowserEntries();
+  expect(browserEntries.length).toBeGreaterThan(0);
+
   const modules = new Set<string>();
   const entryExports = new Map<string, string[]>();
   await build({
@@ -62,15 +146,15 @@ test('browser-shared workspace packages exclude backend modules even without tre
       write: false,
       minify: false,
       lib: {
-        entry: Object.fromEntries(browserPackages.map(([name, rel]) => [name, resolve(repoRoot, rel)])),
+        entry: Object.fromEntries(browserEntries),
         formats: ['es'],
       },
       rolldownOptions: { treeshake: false },
     },
   });
 
-  expect([...entryExports.keys()].sort()).toEqual(browserPackages.map(([name]) => name).sort());
-  expect(modules.size).toBeGreaterThan(browserPackages.length);
+  expect([...entryExports.keys()].sort()).toEqual(browserEntries.map(([name]) => name).sort());
+  expect(modules.size).toBeGreaterThan(browserEntries.length);
   expect([...modules].filter(id =>
     /\/core\/(http|pipeline|platform|proxy|agent-setup|translate|test-utils)\//.test(id)
     || /\/upstreams\/[^/]+\/runtime\//.test(id)

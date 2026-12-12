@@ -10,15 +10,18 @@
     },
     "./app-type": {
       "types": "./src/app-type.ts"
+    },
+    "./testing": {
+      "import": "./__tests__/testing.ts",
+      "types": "./__tests__/testing.ts"
     }
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/access-control": "workspace:*",
     "@floway-dev/agent-setup": "workspace:*",
-    "@floway-dev/agent-setup-config": "workspace:*",
+    "@floway-dev/gateway-access-control": "workspace:*",
     "@floway-dev/gateway-catalog": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-dial": "workspace:*",
@@ -42,12 +45,10 @@
     "@floway-dev/upstream-vertex": "workspace:*",
     "@hono/zod-validator": "^0.8.0",
     "hono": "^4.13.20",
-    "http-dates": "1.2.0",
+    "nanoid": "^5.1.16",
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@floway-dev/test-utils": "workspace:*",
-    "@types/culori": "^4.0.1",
-    "culori": "^4.0.2"
+    "@floway-dev/test-utils": "workspace:*"
   }
 }

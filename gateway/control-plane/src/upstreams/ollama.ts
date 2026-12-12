@@ -9,10 +9,11 @@
 
 import { resolveControlPlaneFetcher } from './proxy-resolution.ts';
 import { upstreamErrorMessage as errorMessage } from './shared.ts';
+import { fullUpstreamActionError } from '../access-control/upstream-edit.ts';
+import type { CtxWithJson } from '../middleware/zod-validator.ts';
 import type { ollamaUsageBody } from '../schemas.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '@floway-dev/gateway-repo';
-import type { CtxWithJson } from '@floway-dev/gateway-runtime';
-import { fullUpstreamActionError, userFromContext, getRuntimeLocation } from '@floway-dev/gateway-runtime';
+import { userFromContext, getRuntimeLocation } from '@floway-dev/gateway-runtime';
 import type { Fetcher } from '@floway-dev/http';
 import {
   fetchOllamaAccount,

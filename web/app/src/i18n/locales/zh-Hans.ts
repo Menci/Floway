@@ -1,5 +1,5 @@
-import { chartsSeriesZhHans } from '@floway-dev/web-charts/locales/zh-Hans';
-import { uiCommonZhHans } from '@floway-dev/web-ui/locales/zh-Hans';
+import { chartsZhHans } from '@floway-dev/web-charts/locales/zh-Hans';
+import { uiZhHans } from '@floway-dev/web-ui/locales/zh-Hans';
 import { uiTextEditorZhHans } from '@floway-dev/web-ui-text-editor/locales/zh-Hans';
 
 const zhHansCN = {
@@ -22,10 +22,8 @@ const zhHansCN = {
       },
     },
     common: {
-      ...uiCommonZhHans,
       language: '语言',
       loading: '加载中…',
-      uiTextEditor: uiTextEditorZhHans,
       errors: {
         refresh: '刷新',
         back: '返回',
@@ -43,6 +41,9 @@ const zhHansCN = {
         usernamePattern: '用户名不能超过 64 个字符，且只能包含字母、数字、下划线、点或连字符。',
       },
     },
+    ui: uiZhHans,
+    charts: chartsZhHans,
+    uiTextEditor: uiTextEditorZhHans,
     auth: {
       adminKeyHint: '使用空用户名和 <adminKey>ADMIN_KEY</adminKey> 作为密码来登录默认管理员。',
       login: {
@@ -1513,7 +1514,6 @@ const zhHansCN = {
           foldSmallSeries: '将小占比项折叠为“其他”',
           saveFailed: '无法保存偏好设置：{{error}}',
         },
-        series: chartsSeriesZhHans,
       },
       usage: {
         title: '使用量',

@@ -4,10 +4,9 @@ import {
   type AccessPermission,
   type AccessScope,
   type AccessValues,
-} from '@floway-dev/access-control';
+} from '@floway-dev/gateway-access-control';
 import type { BadgeTone } from '@floway-dev/web-ui';
 
-export const ACCESS_PERMISSIONS: readonly AccessPermission[] = ['Model.Use', 'Upstream.Audit', 'Upstream.Edit', 'User.Audit', 'Permission.Audit'];
 export type PermissionState = 'on' | 'off' | 'models' | 'full';
 export const permissionState = (value: NonNullable<AccessValues[AccessPermission]>): PermissionState => typeof value === 'boolean' ? value ? 'on' : 'off' : value;
 export const permissionTone = (value: NonNullable<AccessValues[AccessPermission]>): BadgeTone => value === 'models'

@@ -19,7 +19,7 @@ import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-bi
 import { anthropicMessagesTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -40,9 +40,9 @@ import { openaiResponsesTarget } from '../openai-responses/target.ts';
 import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-export { anthropicMessagesCountTokensEntry } from './count-tokens/index.ts';
+export { anthropicMessagesCountTokensRoute } from './count-tokens/index.ts';
 
-export const anthropicMessagesEntry = defineHttpRouteEntry(
+export const anthropicMessagesRoute = defineHttpRoute(
   compose({
     name: 'gateway:anthropic-messages',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatStreamSpace, chatTranslationSpace],

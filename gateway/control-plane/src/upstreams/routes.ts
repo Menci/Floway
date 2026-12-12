@@ -4,26 +4,26 @@ import { loadCachedModelsForDashboard, modelsCacheStatus } from './models-cache-
 import { blueprintUpstreamRecord, upstreamRecordToFullJson, upstreamRecordToJson } from './serialize.ts';
 import { isValidUpstreamKind, upstreamErrorMessage as errorMessage } from './shared.ts';
 import type { FullSerializedUpstreamRecord, ModelsCacheStatus, RedactedSerializedUpstreamRecord } from './types.ts';
+import { checkMany, loadSubjectAccessResolver } from '../access-control/check.ts';
+import {
+  resolveUpstreamAccesses,
+  resolveUpstreamEditLevel,
+  type UpstreamAccess,
+} from '../access-control/upstream-edit.ts';
+import { type CtxWithJson, type CtxWithQuery } from '../middleware/zod-validator.ts';
 import type { createUpstreamBody, reorderUpstreamsBody, updateUpstreamBody, upstreamOptionsQuery } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { type ManualModelsUpstreamKind, validateManualModels } from '../shared/manual-models.ts';
 import { appendUpstream, saveUpstream } from '../shared/save-upstreams.ts';
 import { supportsManualModels } from '@floway-dev/gateway-catalog';
-import { shortId } from '@floway-dev/gateway-contracts';
 import { getRepo, isDirectFallbackId, normalizeProxyFallbackList } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamMeta, StoredUpstreamRecord } from '@floway-dev/gateway-repo';
+import { shortId } from '@floway-dev/gateway-runtime';
 import {
   type AuthedContext,
   backgroundSchedulerFromContext,
-  checkMany,
-  type CtxWithJson,
-  type CtxWithQuery,
   effectiveUpstreamIdsFromContext,
   getRuntimeLocation,
-  loadSubjectAccessResolver,
-  resolveUpstreamAccesses,
-  resolveUpstreamEditLevel,
-  type UpstreamAccess,
   userFromContext,
 } from '@floway-dev/gateway-runtime';
 import { normalizeModelPrefix, type ModelPrefixConfig } from '@floway-dev/protocols/common';

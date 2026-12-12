@@ -1,6 +1,6 @@
 // WinUI 3 ComboBox styling for Fluent v9's Dropdown, Combobox, Listbox and
 // Option. WinUI carries one ComboBox style and no variant beside it, and
-// ../../components/ui/fluent-form-controls.tsx withholds Fluent's appearance
+// web/ui/src/fluent-form-controls.tsx withholds Fluent's appearance
 // prop for that reason, so outline is the only fill either control renders and
 // every rule below addresses the field itself. The Dropdown button's root and
 // the Combobox root share border and fill, so they are addressed as one

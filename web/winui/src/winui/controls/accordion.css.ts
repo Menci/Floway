@@ -73,7 +73,7 @@ export const accordionCss = `
 
 /* Fluent computes the chevron's rotation itself, but only while it is the one
    creating the glyph, and the runtime chokepoint now supplies a 12px cut in
-   place of the 20px artwork Fluent scales down -- see ../index.ts. So the turn
+   place of the 20px artwork Fluent scales down -- see ../appearance.ts. So the turn
    is stated below, unconditionally and clamped under reduce, on the shared
    AnimatedIcon timing declared in ../motion.ts. */
 .fui-AccordionHeader__button[aria-expanded='true'] .fui-AccordionHeader__expandIcon.fui-AccordionHeader__expandIcon {

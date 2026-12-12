@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 
 import { decodeUpstreamFlagOverrides, decodeUpstreamManualModel, decodeUpstreamModel } from '../../src/upstream-codecs.ts';
-import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
+import { migrationSqlByFilename } from '../test-sqlite.ts';
 import { parseFlagOverridesWire } from '@floway-dev/upstream';
 
 const MIGRATION = '0104_drop_vendor_kimi_flag.sql';

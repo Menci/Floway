@@ -12,15 +12,18 @@ import {
 
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard';
+import { isDashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
+import { readRestoredScrollTop, saveScrollPosition } from './scroll-restoration';
 import type { AuthUser } from '../api/auth';
 import { FlowayLogo } from '../components/logo';
 import { usePageFrames } from '../components/page-frames';
 import { Sidebar } from '../components/sidebar/nav';
 import { useAuthStore } from '../stores/auth-store';
-import { isDashboardWorkspaceHandle, prefersReducedMotion, readRestoredScrollTop, saveScrollPosition } from '@floway-dev/web-lib';
-import { SCROLLPORT_FILL_CLASS, OutcomeToastProvider, ScrollArea } from '@floway-dev/web-ui';
+import { prefersReducedMotion } from '@floway-dev/web-lib';
+import { SCROLLPORT_FILL_CLASS, OutcomeToastProvider } from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents, PAGE_ENTER_EASING, PAGE_ENTER_MS, PAGE_ENTER_OFFSET_PX } from '@floway-dev/web-winui';
 
 const { Button, DrawerBody, OverlayDrawer } = fluentComponents;

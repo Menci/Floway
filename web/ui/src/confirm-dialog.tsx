@@ -82,7 +82,7 @@ export function ConfirmDialog({
             else onOpenChange(false);
           }}
         >
-          {cancelLabel ?? t('common.cancel')}
+          {cancelLabel ?? t('ui.cancel')}
         </Button>
         <Button
           appearance="primary"

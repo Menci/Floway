@@ -6,7 +6,7 @@ import {
   seedUpstreamModel,
   withStubResponses,
 } from './fixtures.ts';
-import { openaiResponsesEntry } from '../../../../src/pipelines/chat/openai-responses/index.ts';
+import { compileOpenAIResponsesRoute } from '../../../../src/pipelines/chat/openai-responses/index.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { ok } from '@floway-dev/pipeline';
 import type {
@@ -41,7 +41,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
         };
       },
     }, async () => {
-      const turn1 = await invokeHttpEntry(openaiResponsesEntry, env, {
+      const turn1 = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -54,7 +54,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       expect(turn1Json.id).toMatch(/^resp_/);
 
       // Verify turn 2 hydrates full turn 1 input + output from per-request repo.
-      const turn2 = await invokeHttpEntry(openaiResponsesEntry, env, {
+      const turn2 = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -82,7 +82,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     await seedUpstreamModel(env.repo);
 
     await withStubResponses({}, async () => {
-      const missingPrev = await invokeHttpEntry(openaiResponsesEntry, env, {
+      const missingPrev = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -99,7 +99,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
         },
       });
 
-      const missingItem = await invokeHttpEntry(openaiResponsesEntry, env, {
+      const missingItem = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -180,7 +180,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
           },
         };
       },
-    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, { body: encryptedRequest }));
+    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, { body: encryptedRequest }));
     expect(res.response.status, res.bodyText).toBe(200);
     expect(dialedUpstreams).toEqual(['up_native']);
     const parsed = JSON.parse(res.bodyText) as { output: { type: string; content?: { text: string }[] }[] };
@@ -197,7 +197,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       },
     });
 
-    const res = await withStubResponses({}, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+    const res = await withStubResponses({}, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
       body: {
         model: 'gpt-collab-only',
         stream: false,
@@ -294,7 +294,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
         ];
         return { response: { kind: 'events', events: events.map(e => ok(e)) } };
       },
-    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
       body: {
         model: 'gpt-collab-plain',
         stream: false,
@@ -364,7 +364,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
           },
         ];
       },
-    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
       body: {
         model: 'gpt-collab-chat-target',
         stream: false,

@@ -67,6 +67,7 @@ export default defineConfig({
     filesystem: [
       'src/**/*.{ts,tsx}',
       '../*/src/**/*.{ts,tsx}',
+      '!../app/**',
       '!src/**/*.css.ts',
       '!../*/src/**/*.css.ts',
     ],

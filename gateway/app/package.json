@@ -13,15 +13,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/gateway-catalog": "workspace:*",
-    "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-control-plane": "workspace:*",
     "@floway-dev/gateway-data-plane": "workspace:*",
-    "@floway-dev/gateway-dump": "workspace:*",
-    "@floway-dev/gateway-repo": "workspace:*",
-    "@floway-dev/gateway-runtime": "workspace:*",
-    "@floway-dev/gateway-scheduled": "workspace:*",
-    "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-azure": "workspace:*",
     "@floway-dev/upstream-chatgpt": "workspace:*",
     "@floway-dev/upstream-claude-code": "workspace:*",
@@ -32,8 +25,11 @@
     "@floway-dev/upstream-vertex": "workspace:*"
   },
   "devDependencies": {
+    "@floway-dev/gateway-catalog": "workspace:*",
+    "@floway-dev/gateway-repo": "workspace:*",
+    "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/platform": "workspace:*",
-    "@floway-dev/protocols": "workspace:*",
-    "@floway-dev/test-utils": "workspace:*"
+    "@floway-dev/test-utils": "workspace:*",
+    "@floway-dev/upstream": "workspace:*"
   }
 }

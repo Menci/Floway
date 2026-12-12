@@ -6,7 +6,7 @@ import {
 import {
   createEncodeJsonHttpStage,
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -82,7 +82,7 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
   },
 });
 
-export const anthropicMessagesCountTokensEntry = defineHttpRouteEntry(
+export const anthropicMessagesCountTokensRoute = defineHttpRoute(
   compose({
     name: 'gateway:anthropic-messages-count-tokens',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens, chatTranslationSpace],

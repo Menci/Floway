@@ -1,10 +1,9 @@
 import { parseOpenAIImagesGenerationsHttpStage } from './stages/parse-http.ts';
 import {
-  compileGatewayPipeline,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -49,10 +48,9 @@ const openaiImagesGenerationsCore = compose({
   ],
 });
 
-export const getOpenAIImagesGenerationsSubRequestEntry = () =>
-  compileGatewayPipeline(openaiImagesGenerationsCore);
+export const openaiImagesGenerationsSubRequestPipeline = openaiImagesGenerationsCore;
 
-export const openaiImagesGenerationsEntry = defineHttpRouteEntry(
+export const openaiImagesGenerationsRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-images-generations',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],

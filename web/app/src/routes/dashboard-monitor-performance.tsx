@@ -35,16 +35,28 @@ import {
 } from '../components/performance/overview';
 import { buildPerformanceChart } from '../components/performance/plot';
 import { PerformanceTable } from '../components/performance/table';
+import { dashboardChartBuckets, sameDashboardRange } from '../components/telemetry/dashboard-time';
 import { TelemetryFilterFields, TelemetryGroupByField, type TelemetryDimension } from '../components/telemetry/dimension-controls';
 import { TelemetryDisplayOptionsMenu } from '../components/telemetry/display-options-menu';
 import { changeTelemetryFilter, changeTelemetryGroupBy, scopeTelemetryIdentity } from '../components/telemetry/filter-state';
 import { TelemetryTimeRange } from '../components/telemetry/time-range';
 import { useTelemetryPolling } from '../components/telemetry/use-poll';
-import { useUserPreferences } from '../lib/use-preferences';
-import { dashboardChartBuckets, sameDashboardRange } from '@floway-dev/web-charts';
+import { useUserPreferences } from '../stores/use-preferences';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatCount, formatTokenRateFromTpot, useEntryRewrite } from '@floway-dev/web-lib';
-import { ChoiceGroup, DashboardPageHeader, EmptyStateLine, CONTROL_ROW_CLASS, PANEL_STACK_CLASS, OutcomeMessageBar, Panel, ResourceListActions, ScrollArea, useRefresh, useRefreshOnChange } from '@floway-dev/web-ui';
+import {
+  ChoiceGroup,
+  PageHeader,
+  EmptyStateLine,
+  CONTROL_ROW_CLASS,
+  PANEL_STACK_CLASS,
+  OutcomeMessageBar,
+  Panel,
+  ResourceListActions,
+  useRefresh,
+  useRefreshOnChange,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, Spinner, Tab, TabList, Text, Tooltip } = fluentComponents;
@@ -317,7 +329,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       foldSmallSeries,
       hidden: hiddenSeries,
       labels,
-      otherLabel: t('monitoring.charts.series.other'),
+      otherLabel: t('charts.series.other'),
     });
     return {
       chart: buildPerformanceChart(data.series, metric, percentile, loadedQuery.groupBy, labels, buckets, loadedQuery.range, data),
@@ -363,7 +375,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     ['speedP99', formatTokenRateFromTpot(summary?.tpotUsP99 ?? null)],
   ] as const;
   return <section className="dashboard-page">
-    <DashboardPageHeader
+    <PageHeader
       actions={<ResourceListActions appearance="subtle" onRefresh={() => void refresh()} refreshLabel={t('monitoring.performance.actions.refresh')} refreshing={refreshing} />}
       description={t('monitoring.performance.description')}
       title={t('monitoring.performance.title')}

@@ -16,7 +16,6 @@ import {
   jsonResponse,
   runPipeline,
   sseResponse,
-  stubUpstreamRuntimeRepo,
   withMockedFetch,
 } from '@floway-dev/test-utils';
 import {
@@ -33,6 +32,7 @@ import {
   type OperationStreamError,
   type ProtocolStreamEvent,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
 const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
   const { config: overrideConfig, ...rest } = overrides;

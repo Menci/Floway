@@ -1,4 +1,4 @@
-import { createControlPlaneApp, type ControlPlaneAppType } from '@floway-dev/gateway-control-plane';
+import { createControlPlaneApp } from '@floway-dev/gateway-control-plane';
 import { mountDataPlane } from '@floway-dev/gateway-data-plane';
 import './upstreams/registry.ts';
 
@@ -10,5 +10,3 @@ export const createApp = () => {
   mountDataPlane(honoApp);
   return honoApp;
 };
-
-export type AppType = ControlPlaneAppType;

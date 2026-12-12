@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-monitor-requests';
+import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
 import { api, callApi } from '../api/client';
 import type { ApiKey } from '../api/types';
@@ -13,8 +14,8 @@ import { RequestListPanel } from '../components/requests/list';
 import { collectKindFromTargetApi, collectStream, detectCollectKind, type CollectedStream } from '../components/requests/stream-render';
 import { useDumpSubscription } from '../components/requests/use-dump-subscription';
 import type { DumpMetadata, DumpRecord } from '@floway-dev/gateway-contracts';
-import { dashboardWorkspaceHandle, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
-import { DashboardPageHeader, EmptyState, EmptyStateLine, PANE_GAP_CLASS, OpenLinkLabel, OutcomeMessageBar, Panel, RouteLink, usePollWhileVisible, useRefresh } from '@floway-dev/web-ui';
+import { useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
+import { PageHeader, EmptyState, EmptyStateLine, PANE_GAP_CLASS, OpenLinkLabel, OutcomeMessageBar, Panel, RouteLink, usePollWhileVisible, useRefresh } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 export const handle = dashboardWorkspaceHandle;
@@ -155,7 +156,7 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
 
   return (
     <section className="h-full min-h-0 grid grid-rows-[auto_minmax(0,1fr)] gap-[18px] min-w-0">
-      <DashboardPageHeader description={t('requests.description')} title={t('requests.title')} />
+      <PageHeader description={t('requests.description')} title={t('requests.title')} />
       {keysError && (keys === null || keys.length === 0) ? (
         <OutcomeMessageBar onDismiss={() => setReplacement({ ...shown, keysError: null })}>{keysError}</OutcomeMessageBar>
       ) : keys === null ? (

@@ -3,7 +3,7 @@ import { StrictMode, useCallback, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { fluentComponents } from '../src/fluent';
-import { renderInApp } from '../src/testing/render';
+import { renderInApp } from './testing/render';
 import { NavSelectionIndicator } from '../src/winui/nav-selection-indicator';
 import { stubMatchMedia } from '@floway-dev/web-lib/testing';
 

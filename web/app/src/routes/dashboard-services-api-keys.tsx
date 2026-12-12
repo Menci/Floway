@@ -12,7 +12,7 @@ import { KeyDialog } from '../components/api-keys/editor';
 import { RotateKeyDialog } from '../components/api-keys/rotate-dialog';
 import { KeysTable } from '../components/api-keys/table';
 import { reachableModels } from '../components/models/reachability';
-import { ConfirmDialog, DashboardPageHeader, EmptyStateLine, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useCopyToClipboard, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import { ConfirmDialog, PageHeader, EmptyStateLine, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useCopyToClipboard, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 
 const selectedKeyStorageKey = 'floway-agent-setup-selected-key';
 
@@ -127,7 +127,7 @@ export default function DashboardServicesApiKeys({ loaderData }: Route.Component
 
   return (
     <section className="dashboard-page">
-      <DashboardPageHeader
+      <PageHeader
         actions={<ResourceListActions
           createDisabled={!loaded}
           createLabel={t('apiKeys.actions.create')}

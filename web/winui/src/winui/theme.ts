@@ -7,7 +7,7 @@ import { toLegacyCssColor } from '@floway-dev/web-lib';
 // per control in ./controls/*.css.ts instead.
 //
 // One table serves both themes only because the app picks its Fluent theme from
-// `prefers-color-scheme` and nothing else (../root.tsx), the same query the
+// `prefers-color-scheme` and nothing else (web/app/src/root.tsx), the same query the
 // `--winui-*` dictionaries in ./tokens.ts switch on.
 const palette = {
   // WinUI's SolidBackgroundFill ramp is ordered by role, not by lightness, so it
@@ -91,7 +91,7 @@ const palette = {
   // filled badge pair black on-accent text with Fluent's dark brand fill.
   //
   // The second ramp is the wash rather than the fill, so it lands on the derived
-  // accent tint in ../tokens.ts and not on the accent fills: mapping it onto
+  // accent tint in ./tokens.ts and not on the accent fills: mapping it onto
   // those turns a tinted badge into a solid pill, and leaving it unmapped keeps
   // Microsoft blue beside the accent the operator picked. Stroke2 is that
   // surface's own outline, so it takes the tint's heavier step rather than an

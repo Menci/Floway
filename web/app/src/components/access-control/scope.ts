@@ -1,18 +1,13 @@
 import type { ScopeExpressionData } from './scope-expression';
 import {
-  accessScopeDepth,
   accessScopeKey,
   accessScopeSchema,
   type AccessScope,
-} from '@floway-dev/access-control';
+} from '@floway-dev/gateway-access-control';
 
 export type ScopeKind = 'self' | 'upstream' | 'user' | 'group';
 
-export const scopeSchema = accessScopeSchema;
-export const scopeDepth = accessScopeDepth;
-export const scopeKey = accessScopeKey;
-
-export const parseScope = (value: string | null): AccessScope | null => value === null ? null : scopeSchema.parse(JSON.parse(value));
+export const parseScope = (value: string | null): AccessScope | null => value === null ? null : accessScopeSchema.parse(JSON.parse(value));
 export const scopeKind = (scope: AccessScope | null): ScopeKind | null => {
   if (scope === null) return null;
   switch (scope.kind) {
@@ -46,7 +41,7 @@ export const scopeResourceName = (scope: AccessScope, data: Pick<ScopeExpression
 };
 
 export const scopeCoversTarget = (outer: AccessScope, inner: AccessScope): boolean => {
-  if (scopeKey(outer) === scopeKey(inner)) return true;
+  if (accessScopeKey(outer) === accessScopeKey(inner)) return true;
   if (outer.kind === 'upstreams') return inner.kind === 'upstream' || inner.kind === 'upstreamModel';
   if (outer.kind === 'upstream') return inner.kind === 'upstreamModel' && outer.upstreamId === inner.upstreamId;
   if (outer.kind === 'upstreamModel') return outer.model.kind === 'regex' && inner.kind === 'upstreamModel'

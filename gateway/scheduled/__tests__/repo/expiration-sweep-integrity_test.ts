@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 
+import { sweepExpirations } from '../../src/expiration-sweeps.ts';
 import { initDumpStore } from '@floway-dev/gateway-dump';
 import { FileDumpStore, initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, wrapSqlJsDatabase } from '@floway-dev/gateway-repo/testing';
-import { sweepExpirations } from '@floway-dev/gateway-scheduled';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const integrityMigration = (): string => {

@@ -15,21 +15,18 @@ import { messageBarCss } from './controls/message-bar.css';
 import { navCss } from './controls/nav.css';
 import { popoverCss } from './controls/popover.css';
 import { progressCss } from './controls/progress.css';
-import { scopeExpressionCss } from './controls/scope-expression.css';
 import { scrollbarCss } from './controls/scrollbar.css';
 import { selectCss } from './controls/select.css';
 import { switchCss } from './controls/switch.css';
 import { tableCss } from './controls/table.css';
 import { tabsCss } from './controls/tabs.css';
 import { tagPickerCss } from './controls/tag-picker.css';
-import { telemetryRangeCss } from './controls/telemetry-range.css';
 import { textInputCss } from './controls/text-input.css';
 import { textTrimCss } from './controls/text-trim.css';
 import { textCss } from './controls/text.css';
 import { toastCss } from './controls/toast.css';
 import { toolbarCss } from './controls/toolbar.css';
 import { tooltipCss } from './controls/tooltip.css';
-import { uiTextEditorCss } from './controls/ui-text-editor.css';
 import { focusRectCss } from './focus-rect.css';
 import { pageTransitionCss } from './page-transition.css';
 import { winuiResetCss } from './reset.css';
@@ -48,7 +45,6 @@ export const winuiCss = [
   calendarRangeCss,
   choiceCss,
   colorPickerCss,
-  uiTextEditorCss,
   dialogCss,
   drawerCss,
   fieldCss,
@@ -59,7 +55,6 @@ export const winuiCss = [
   popoverCss,
   progressCss,
   scrollbarCss,
-  scopeExpressionCss,
   selectCss,
   switchCss,
   tableCss,
@@ -69,7 +64,6 @@ export const winuiCss = [
   textTrimCss,
   textCss,
   toastCss,
-  telemetryRangeCss,
   toolbarCss,
   tooltipCss,
 ].join('\n');

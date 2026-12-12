@@ -7,7 +7,7 @@ import { api, callApi, callApiNoContent } from '../api/client';
 import type { ProxyRecord, BackoffRow } from '../api/types';
 import { ProxyDialog } from '../components/proxy/dialog';
 import { ProxyList } from '../components/proxy/list';
-import { ConfirmDialog, DashboardPageHeader, EmptyStateLine, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import { ConfirmDialog, PageHeader, EmptyStateLine, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 
 // `null` is a fetch that failed, distinct from a deployment that genuinely has
 // no proxy: an empty list invites a second copy of a proxy that already exists.
@@ -99,7 +99,7 @@ export default function DashboardProvidersProxy({ loaderData }: Route.ComponentP
 
   return (
     <section className="dashboard-page">
-      <DashboardPageHeader
+      <PageHeader
         actions={<ResourceListActions
           createDisabled={!loaded}
           createLabel={t('proxies.actions.create')}

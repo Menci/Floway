@@ -6,7 +6,7 @@ import {
   type AccessPrincipal,
   type AccessResolution,
   type AccessScope,
-} from '@floway-dev/access-control';
+} from '@floway-dev/gateway-access-control';
 
 export const resolveAccess = ({ data, excludeRecordId, principal, records, scope }: {
   data: Pick<ScopeExpressionData, 'users'>;

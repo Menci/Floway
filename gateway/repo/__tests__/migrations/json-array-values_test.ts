@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { createSqlJsDatabase, migrationSqlByFilename } from '../repo/test-sqlite.ts';
+import { createSqlJsDatabase, migrationSqlByFilename } from '../test-sqlite.ts';
 
 type Fixture = {
   filename: string;

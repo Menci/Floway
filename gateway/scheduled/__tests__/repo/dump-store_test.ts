@@ -1,9 +1,9 @@
 import { expect, test, vi } from 'vitest';
 
+import { collectSpilledFiles } from '../../src/spilled-files.ts';
 import type { DumpWriteRecord } from '@floway-dev/gateway-contracts';
 import { FileDumpStore, initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, mapRunChangeCount } from '@floway-dev/gateway-repo/testing';
-import { collectSpilledFiles } from '@floway-dev/gateway-scheduled';
 import { initFileStore } from '@floway-dev/platform';
 import type { SqlDatabase } from '@floway-dev/platform';
 import { assertEquals, assertExists, MemoryFileStore } from '@floway-dev/test-utils';

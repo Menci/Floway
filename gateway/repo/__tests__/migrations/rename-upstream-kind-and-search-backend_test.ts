@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 
 import { decodeUpstreamModel } from '../../src/upstream-codecs.ts';
-import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
+import { migrationSqlByFilename } from '../test-sqlite.ts';
 
 const MIGRATION = '0103_rename_upstream_kind_and_search_backend.sql';
 

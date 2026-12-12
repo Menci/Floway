@@ -5,8 +5,24 @@ import type { ApiKey, UpstreamOption } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, relativeTime, shortDate, useMediaQuery, useNow } from '@floway-dev/web-lib';
-import { useDangerActionClasses, useDangerTextClass, useNarrowListItemClass, ResourceListEmptyState, RouteMenuItem, ScrollArea, sortDirectionProps, TABLE_ACTIONS_WITH_LEADING_WIDTH, TableActions, TableActionsHeader, stopRowSelection, tableActionsWidth, TableColumns, TooltipIconButton, TruncationTooltip } from '@floway-dev/web-ui';
+import {
+  useDangerActionClasses,
+  useDangerTextClass,
+  useNarrowListItemClass,
+  ResourceListEmptyState,
+  RouteMenuItem,
+  sortDirectionProps,
+  TABLE_ACTIONS_WITH_LEADING_WIDTH,
+  TableActions,
+  TableActionsHeader,
+  stopRowSelection,
+  tableActionsWidth,
+  TableColumns,
+  TooltipIconButton,
+  TruncationTooltip,
+} from '@floway-dev/web-ui';
 import { copyOutcomeIcon, useCopyLabel, type ClipboardCopy } from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {

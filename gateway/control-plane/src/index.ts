@@ -27,7 +27,3 @@ export const createControlPlaneApp = () =>
     .route('/', controlPlaneRoutes);
 
 export type ControlPlaneAppType = ReturnType<typeof createControlPlaneApp>;
-
-export { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes, controlPlaneRoutes };
-export { saveUpstream } from './shared/save-upstreams.ts';
-export type * from './upstreams/types.ts';

@@ -5,8 +5,14 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./testing": "./src/testing/index.ts"
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    },
+    "./testing": {
+      "import": "./__tests__/testing/index.ts",
+      "types": "./__tests__/testing/index.ts"
+    }
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
@@ -22,10 +28,8 @@
   "devDependencies": {
     "@testing-library/react": "^16.3.0",
     "@types/culori": "^4.0.1",
-    "@types/node": "^22",
     "@types/react": "^19.2.17",
     "happy-dom": "^20.11.1",
-    "vite": "^8.3.8",
-    "vitest": "4.1.10"
+    "vite": "^8.3.8"
   }
 }

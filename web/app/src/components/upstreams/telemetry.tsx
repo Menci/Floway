@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import type { ApiResult } from '../../api/client';
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { useUserPreferences } from '../../lib/use-preferences';
+import { useUserPreferences } from '../../stores/use-preferences';
 import { TelemetryFilterFields } from '../telemetry/dimension-controls';
 import { changeTelemetryFilter, changeTelemetryGroupBy } from '../telemetry/filter-state';
 import { TelemetryTimeRange } from '../telemetry/time-range';

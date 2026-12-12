@@ -3,8 +3,8 @@ import { describe, expect, test } from 'vitest';
 import type { CatalogModel, CodexCatalogCapabilities } from '../../src/codex/catalog.ts';
 import { synthesizeCatalogEntry } from '../../src/codex/synthesize.ts';
 import type { InternalModel } from '@floway-dev/gateway-catalog';
-import { stubUpstreamModel } from '@floway-dev/test-utils';
 import type { UpstreamModel } from '@floway-dev/upstream';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const base: InternalModel = {
   id: 'deepseek-v4-pro',

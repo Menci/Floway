@@ -15,7 +15,7 @@
 // egress restrictions. Refresh it whenever a newer Codex commit ships material
 // changes that clients need before the next release tag contains them:
 //   curl -sf https://raw.githubusercontent.com/openai/codex/<COMMIT>/codex-rs/models-manager/models.json \
-//     > packages/gateway/src/data-plane/codex/catalog/bundled.json
+//     > gateway/data-plane/src/codex/catalog/bundled.json
 // then bump the commit permalink in this comment and re-audit
 // `synthesized-base-instructions.ts` against the leading flagship model's
 // `instructions_template` in the refreshed snapshot.

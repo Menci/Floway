@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-playground';
+import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
 import { api, callApi } from '../api/client';
 import type { ApiKey, ControlPlaneModel } from '../api/types';
@@ -33,8 +34,22 @@ import {
   type PlaygroundMessage,
 } from '../components/playground/request';
 import { streamPlaygroundText } from '../components/playground/stream';
-import { dashboardWorkspaceHandle, errorMessage, isAbortError, prefersReducedMotion, useMediaQuery } from '@floway-dev/web-lib';
-import { DashboardPageHeader, EmptyState, EmptyStateLine, Combobox, Dropdown, Textarea, PANE_GAP_CLASS, OutcomeMessageBar, Panel, ScrollArea, SectionHeader, TooltipIconButton, useDialogInvocation } from '@floway-dev/web-ui';
+import { errorMessage, isAbortError, prefersReducedMotion, useMediaQuery } from '@floway-dev/web-lib';
+import {
+  PageHeader,
+  EmptyState,
+  EmptyStateLine,
+  Combobox,
+  Dropdown,
+  Textarea,
+  PANE_GAP_CLASS,
+  OutcomeMessageBar,
+  Panel,
+  SectionHeader,
+  TooltipIconButton,
+  useDialogInvocation,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 export const handle = dashboardWorkspaceHandle;
@@ -391,7 +406,7 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
     <>
       <section className={`h-full min-h-[560px] min-w-0 grid grid-cols-[minmax(0,1fr)_320px] ${PANE_GAP_CLASS} max-[1100px]:grid-cols-1`}>
         <div className="min-h-0 min-w-0 grid grid-rows-[auto_auto_minmax(0,1fr)_auto] gap-3">
-          <DashboardPageHeader
+          <PageHeader
             actions={narrow ? <Button appearance="subtle" aria-label={t('playground.settings.title')} icon={<SettingsRegular />} onClick={() => setSettingsOpen(true)} /> : undefined}
             className={`pb-3 ${s.toolbar}`}
             description={t('playground.description')}
@@ -447,7 +462,7 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
           </ScrollArea>
           <PlaygroundComposer
             canSend={sendTarget !== null}
-            cancelLabel={t('common.cancel')}
+            cancelLabel={t('ui.cancel')}
             draft={draft}
             imageEnabled={imageEnabled}
             imageLabel={t('playground.actions.image')}

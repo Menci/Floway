@@ -47,7 +47,4 @@ export * from './usage-probe.ts';
 export * from './detection.ts';
 export * from './headers.ts';
 export * from './log.ts';
-export * from '@floway-dev/upstream-claude-code-shared';
 export * from './pricing.ts';
-
-export { claudeCodeProbeMetrics } from '@floway-dev/upstream-claude-code-shared';

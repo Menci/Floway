@@ -2,7 +2,7 @@ import { OptionsRegular } from '@fluentui/react-icons';
 import { useMemo } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
-import { savePreferenceInBackground, useUserPreferences } from '../../lib/use-preferences';
+import { savePreferenceInBackground, useUserPreferences } from '../../stores/use-preferences';
 import { useOutcomeToasts } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

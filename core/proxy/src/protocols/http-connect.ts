@@ -11,9 +11,10 @@
 import { concat, copy, findDoubleCrlfFrom, formatHostForUri } from '../bytes.ts';
 import { ProxyDialError } from '../dial-error.ts';
 import { assertValidTargetHost, assertValidTargetPort, connectOrDialError } from '../dial-target.ts';
+import { base64EncodeBytes } from '../encoding.ts';
 import type { DialOptions, DialResult, DialTarget, DialedSocket } from '../types.ts';
 import { STATUS_LINE } from '@floway-dev/http';
-import { base64EncodeBytes, utf8Bytes } from '@floway-dev/proxy-config';
+import { utf8Bytes } from '@floway-dev/proxy-config';
 import type { HttpProxyConfig } from '@floway-dev/proxy-config';
 
 export const dialHttpConnect = async (

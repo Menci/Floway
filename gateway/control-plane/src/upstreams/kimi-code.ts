@@ -1,9 +1,10 @@
 import { resolveControlPlaneFetcher } from './proxy-resolution.ts';
 import { upstreamErrorMessage } from './shared.ts';
+import { fullUpstreamActionError } from '../access-control/upstream-edit.ts';
+import type { CtxWithJson } from '../middleware/zod-validator.ts';
 import type { kimiCodeUsageBody } from '../schemas.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '@floway-dev/gateway-repo';
-import type { CtxWithJson } from '@floway-dev/gateway-runtime';
-import { fullUpstreamActionError, userFromContext, getRuntimeLocation } from '@floway-dev/gateway-runtime';
+import { userFromContext, getRuntimeLocation } from '@floway-dev/gateway-runtime';
 import type { Fetcher } from '@floway-dev/http';
 import { parseKimiCodeUpstreamConfig, refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, type KimiCodeUpstreamConfig } from '@floway-dev/upstream-kimi-code';
 

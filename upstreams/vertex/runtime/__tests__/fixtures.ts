@@ -1,6 +1,6 @@
 import { isReplayableBody, readReplayableBody, type FetchInit } from '@floway-dev/http';
-import { stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
 import type { UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
 let counter = 0;
 

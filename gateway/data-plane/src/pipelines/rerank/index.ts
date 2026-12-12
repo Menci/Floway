@@ -12,7 +12,7 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
@@ -20,7 +20,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../common/index.ts';
-import type { UsageQuantities } from '@floway-dev/gateway-repo';
+import type { UsageQuantities } from '@floway-dev/gateway-contracts';
 import {
   compose,
   defineSpace,
@@ -73,7 +73,7 @@ const createRerankTarget = (sourceProtocol: RerankSourceProtocol) =>
     ],
   });
 
-const createRerankEntry = (sourceProtocol: RerankSourceProtocol) => defineHttpRouteEntry(
+const createRerankRoute = (sourceProtocol: RerankSourceProtocol) => defineHttpRoute(
   compose({
     name: `gateway:rerank:${sourceProtocol}`,
     spaces: [gatewaySpace, rerankRenderedSpace],
@@ -105,7 +105,7 @@ const createRerankEntry = (sourceProtocol: RerankSourceProtocol) => defineHttpRo
   rerankPanicResponse(sourceProtocol),
 );
 
-export const cohereV1RerankEntry = createRerankEntry('cohere-v1');
-export const cohereV2RerankEntry = createRerankEntry('cohere-v2');
-export const jinaV1RerankEntry = createRerankEntry('jina-v1');
-export const voyageV1RerankEntry = createRerankEntry('voyage-v1');
+export const cohereV1RerankRoute = createRerankRoute('cohere-v1');
+export const cohereV2RerankRoute = createRerankRoute('cohere-v2');
+export const jinaV1RerankRoute = createRerankRoute('jina-v1');
+export const voyageV1RerankRoute = createRerankRoute('voyage-v1');

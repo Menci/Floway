@@ -9,11 +9,9 @@ import {
   required,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import {
-  runPipeline,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import { protocolOpSpaces } from '@floway-dev/upstream';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const makeContext = (responsesLite: boolean): ChatGPTResponsesRequestContext => ({
   identity: {

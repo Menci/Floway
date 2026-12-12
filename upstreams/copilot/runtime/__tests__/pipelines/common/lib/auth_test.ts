@@ -9,8 +9,9 @@ import { resolveCopilotToken } from '../../../../src/pipelines/common/lib/auth.t
 import type { CopilotUpstreamState } from '../../../../src/state.ts';
 import { HttpTransportError } from '@floway-dev/http';
 import { getHeader } from '@floway-dev/pipeline';
-import { jsonResponse, stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
+import { jsonResponse } from '@floway-dev/test-utils';
 import type { OAuthDetach, UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
 const UPSTREAM_ID = 'up_copilot_test';
 const TOKEN_BASE_URL = 'https://api.individual.githubcopilot.com';

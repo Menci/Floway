@@ -1,7 +1,8 @@
 import { EditorSection } from './section';
 import { useTranslation } from '../../i18n/translation';
 import { OPTIONAL_FLAG_IDS, type FlagDefaults, type FlagId, type FlagOverrides } from '@floway-dev/upstream-shared';
-import { Dropdown, InlineMarkdown } from '@floway-dev/web-ui';
+import { Dropdown } from '@floway-dev/web-ui';
+import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Option, Text } = fluentComponents;
