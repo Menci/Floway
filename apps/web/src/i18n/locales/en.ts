@@ -2225,6 +2225,14 @@ const en = {
           title: 'OpenAI Responses SSE ping keep-alive',
           description: 'Send {"type":"ping"} events instead of SSE comments to reset client idle timers',
         },
+        anthropicMessagesCacheTtl: {
+          title: 'Override Anthropic Messages cache TTL',
+          description: 'Set TTL on existing Anthropic Messages cache breakpoints',
+          options: {
+            '5m': '5 minutes',
+            '1h': '1 hour',
+          },
+        },
         protocols: {
           openaiResponses: 'OpenAI Responses',
           openaiChatCompletions: 'OpenAI Chat Completions',

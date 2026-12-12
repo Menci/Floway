@@ -1,8 +1,13 @@
-import { ArrowShuffle24Regular, Database24Regular, Flash24Regular, Pulse24Regular } from '@fluentui/react-icons';
+import { ArrowShuffle24Regular, Database24Regular, Flash24Regular, Pulse24Regular, Timer24Regular } from '@fluentui/react-icons';
 import { useCallback, useId } from 'react';
 
 import type { ClientSettingsDraft, DraftOpenAIResponsesRetention } from './draft';
-import { formatInheritedLabel, OverridableBooleanCard, ProtocolOverridableBooleanCard } from './overridable-controls';
+import {
+  formatInheritedLabel,
+  OverridableBooleanCard,
+  OverridableSelectCard,
+  ProtocolOverridableBooleanCard,
+} from './overridable-controls';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { useDangerTextClass } from '../ui/danger';
@@ -16,6 +21,7 @@ import {
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
   STREAMING_HTTP_PROTOCOLS,
+  type AnthropicMessagesCacheTtl,
   type ClientSettingsOverrideScope,
   type ResolvedClientSettings,
   type ResolvedSettingValue,
@@ -205,6 +211,24 @@ export function ClientSettingsCards({
         }}
         parent={parent.openaiResponsesPingKeepAlive}
         value={value.openaiResponsesPingKeepAlive}
+      />
+
+      <OverridableSelectCard<AnthropicMessagesCacheTtl>
+        description={t('settings.client.anthropicMessagesCacheTtl.description')}
+        disabled={disabled}
+        header={t('settings.client.anthropicMessagesCacheTtl.title')}
+        icon={<Timer24Regular />}
+        onChange={next => {
+          const { anthropicMessagesCacheTtl: _prev, ...rest } = value;
+          onChange(next === undefined ? rest : { ...rest, anthropicMessagesCacheTtl: next });
+        }}
+        options={[
+          { value: 'off', label: t('common.off') },
+          { value: '5m', label: t('settings.client.anthropicMessagesCacheTtl.options.5m') },
+          { value: '1h', label: t('settings.client.anthropicMessagesCacheTtl.options.1h') },
+        ]}
+        parent={parent.anthropicMessagesCacheTtl}
+        value={value.anthropicMessagesCacheTtl}
       />
     </div>
   );

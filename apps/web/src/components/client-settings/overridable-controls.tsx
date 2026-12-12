@@ -111,6 +111,67 @@ export function OverridableBooleanCard({
   );
 }
 
+const INHERIT_OPTION_VALUE = '__inherit__';
+
+export interface OverridableSelectOption<T extends string> {
+  readonly label: string;
+  readonly value: T;
+}
+
+export function OverridableSelectCard<T extends string>({
+  description,
+  disabled = false,
+  header,
+  icon,
+  onChange,
+  options,
+  parent,
+  value,
+}: {
+  description: string;
+  disabled?: boolean | undefined;
+  header: string;
+  icon: ReactNode;
+  onChange: (next: T | undefined) => void;
+  options: readonly OverridableSelectOption<T>[];
+  parent: ResolvedSettingValue<T>;
+  value: T | undefined;
+}) {
+  const { t } = useTranslation();
+  const labelFor = (optionValue: T): string =>
+    options.find(option => option.value === optionValue)?.label ?? optionValue;
+  const inheritLabel = formatInheritedLabel(labelFor(parent.value), parent.source, t);
+  const selectedChoice = value ?? INHERIT_OPTION_VALUE;
+  const selectedLabel = value === undefined ? inheritLabel : labelFor(value);
+
+  return (
+    <SettingsCard
+      action={(
+        <Dropdown
+          aria-label={header}
+          disabled={disabled}
+          listWidth="content"
+          onOptionSelect={(_, data) => {
+            if (data.optionValue === undefined) return;
+            onChange(data.optionValue === INHERIT_OPTION_VALUE ? undefined : (data.optionValue as T));
+          }}
+          positioning={DROPDOWN_POSITIONING}
+          selectedOptions={[selectedChoice]}
+          value={selectedLabel}
+        >
+          <Option text={inheritLabel} value={INHERIT_OPTION_VALUE}>{inheritLabel}</Option>
+          {options.map(option => (
+            <Option key={option.value} text={option.label} value={option.value}>{option.label}</Option>
+          ))}
+        </Dropdown>
+      )}
+      description={description}
+      header={header}
+      icon={icon}
+    />
+  );
+}
+
 type ProtocolTopChoice = 'inherit' | 'on' | 'off' | 'per-protocol';
 
 const protocolTopChoiceFor = <P extends string>(

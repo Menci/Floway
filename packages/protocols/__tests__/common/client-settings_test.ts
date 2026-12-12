@@ -132,13 +132,27 @@ describe('client settings resolution', () => {
         randomizeUpstreams: true,
         openaiResponsesRetentionSeconds: 7 * 86_400,
         openaiResponsesPingKeepAlive: true,
+        anthropicMessagesCacheTtl: '1h',
       },
-      user: { openaiResponsesRetentionSeconds: 0 },
-      key: { openaiResponsesPingKeepAlive: false },
+      user: {
+        openaiResponsesRetentionSeconds: 0,
+        anthropicMessagesCacheTtl: 'off',
+      },
+      key: {
+        openaiResponsesPingKeepAlive: false,
+        anthropicMessagesCacheTtl: '5m',
+      },
     });
     expect(resolved.randomizeUpstreams).toEqual({ value: true, source: 'global' });
     expect(resolved.openaiResponsesRetentionSeconds).toEqual({ value: 0, source: 'user' });
     expect(resolved.openaiResponsesPingKeepAlive).toEqual({ value: false, source: 'key' });
+    expect(resolved.anthropicMessagesCacheTtl).toEqual({ value: '5m', source: 'key' });
+
+    expect(resolveClientSettings({
+      global: { anthropicMessagesCacheTtl: '1h' },
+      user: { anthropicMessagesCacheTtl: 'off' },
+    }).anthropicMessagesCacheTtl).toEqual({ value: 'off', source: 'user' });
+    expect(resolveClientSettings({}).anthropicMessagesCacheTtl).toEqual({ value: 'off', source: 'default' });
   });
 });
 
@@ -188,6 +202,7 @@ describe('client settings parsing and serialization', () => {
     expect(() => parseClientSettingsOverrides({ randomizeUpstreams: 'yes' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiResponsesRetentionSeconds: 3600 })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiResponsesPingKeepAlive: 'yes' })).toThrow(TypeError);
+    expect(() => parseClientSettingsOverrides({ anthropicMessagesCacheTtl: '30m' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ earlyStreamResponse: { mode: 'all', value: 'yes' } })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({
       earlyStreamResponse: { mode: 'per-protocol', protocols: { unknownProtocol: true } },

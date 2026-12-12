@@ -17,6 +17,13 @@ export const STREAMING_HTTP_PROTOCOLS = [
 
 export type StreamingHttpProtocol = (typeof STREAMING_HTTP_PROTOCOLS)[number];
 
+export const ANTHROPIC_MESSAGES_CACHE_TTL_VALUES = ['off', '5m', '1h'] as const;
+
+export type AnthropicMessagesCacheTtl = (typeof ANTHROPIC_MESSAGES_CACHE_TTL_VALUES)[number];
+
+export const isAnthropicMessagesCacheTtl = (value: unknown): value is AnthropicMessagesCacheTtl =>
+  typeof value === 'string' && (ANTHROPIC_MESSAGES_CACHE_TTL_VALUES as readonly string[]).includes(value);
+
 export const OPENAI_RESPONSES_RETENTION_STEP_SECONDS = 86_400;
 export const OPENAI_RESPONSES_RETENTION_MIN_SECONDS = OPENAI_RESPONSES_RETENTION_STEP_SECONDS;
 export const OPENAI_RESPONSES_RETENTION_MAX_SECONDS = 10 * 365 * OPENAI_RESPONSES_RETENTION_STEP_SECONDS;
@@ -62,6 +69,7 @@ export interface ClientSettingsOverrides {
   readonly openaiResponsesRetentionSeconds?: number;
   readonly earlyStreamResponse?: EarlyStreamResponseOverride;
   readonly openaiResponsesPingKeepAlive?: boolean;
+  readonly anthropicMessagesCacheTtl?: AnthropicMessagesCacheTtl;
 }
 
 export const EMPTY_CLIENT_SETTINGS_OVERRIDES: ClientSettingsOverrides = {};
@@ -71,6 +79,7 @@ export const DEFAULT_CLIENT_SETTINGS = {
   openaiResponsesRetentionSeconds: 0,
   earlyStreamResponse: false,
   openaiResponsesPingKeepAlive: false,
+  anthropicMessagesCacheTtl: 'off',
 } as const;
 
 export interface ResolvedClientSettings {
@@ -78,6 +87,7 @@ export interface ResolvedClientSettings {
   readonly openaiResponsesRetentionSeconds: ResolvedSettingValue<number>;
   readonly earlyStreamResponse: ResolvedProtocolOverridable<boolean, StreamingHttpProtocol>;
   readonly openaiResponsesPingKeepAlive: ResolvedSettingValue<boolean>;
+  readonly anthropicMessagesCacheTtl: ResolvedSettingValue<AnthropicMessagesCacheTtl>;
 }
 
 export interface ClientSettingsLayers {
@@ -96,6 +106,7 @@ const KNOWN_CLIENT_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   'openaiResponsesRetentionSeconds',
   'earlyStreamResponse',
   'openaiResponsesPingKeepAlive',
+  'anthropicMessagesCacheTtl',
 ]);
 
 export const resolveScalarOverridable = <T>(
@@ -184,6 +195,9 @@ export const normalizeClientSettingsOverrides = (
     ...(overrides.openaiResponsesPingKeepAlive !== undefined
       ? { openaiResponsesPingKeepAlive: overrides.openaiResponsesPingKeepAlive }
       : {}),
+    ...(overrides.anthropicMessagesCacheTtl !== undefined
+      ? { anthropicMessagesCacheTtl: overrides.anthropicMessagesCacheTtl }
+      : {}),
   };
 };
 
@@ -262,11 +276,21 @@ export const parseClientSettingsOverrides = (value: unknown): ClientSettingsOver
     }
     openaiResponsesPingKeepAlive = value.openaiResponsesPingKeepAlive;
   }
+  let anthropicMessagesCacheTtl: AnthropicMessagesCacheTtl | undefined;
+  if (value.anthropicMessagesCacheTtl !== undefined) {
+    if (!isAnthropicMessagesCacheTtl(value.anthropicMessagesCacheTtl)) {
+      throw new TypeError(
+        `clientSettings.anthropicMessagesCacheTtl must be one of ${ANTHROPIC_MESSAGES_CACHE_TTL_VALUES.join(', ')}`,
+      );
+    }
+    anthropicMessagesCacheTtl = value.anthropicMessagesCacheTtl;
+  }
   return normalizeClientSettingsOverrides({
     ...(randomizeUpstreams !== undefined ? { randomizeUpstreams } : {}),
     ...(openaiResponsesRetentionSeconds !== undefined ? { openaiResponsesRetentionSeconds } : {}),
     ...(earlyStreamResponse !== undefined ? { earlyStreamResponse } : {}),
     ...(openaiResponsesPingKeepAlive !== undefined ? { openaiResponsesPingKeepAlive } : {}),
+    ...(anthropicMessagesCacheTtl !== undefined ? { anthropicMessagesCacheTtl } : {}),
   });
 };
 
@@ -322,6 +346,14 @@ export const resolveClientSettings = (layers: ClientSettingsLayers): ResolvedCli
       { scope: 'global', override: layers.global?.openaiResponsesPingKeepAlive },
       { scope: 'user', override: layers.user?.openaiResponsesPingKeepAlive },
       { scope: 'key', override: layers.key?.openaiResponsesPingKeepAlive },
+    ],
+  ),
+  anthropicMessagesCacheTtl: resolveScalarOverridable(
+    DEFAULT_CLIENT_SETTINGS.anthropicMessagesCacheTtl,
+    [
+      { scope: 'global', override: layers.global?.anthropicMessagesCacheTtl },
+      { scope: 'user', override: layers.user?.anthropicMessagesCacheTtl },
+      { scope: 'key', override: layers.key?.anthropicMessagesCacheTtl },
     ],
   ),
 });

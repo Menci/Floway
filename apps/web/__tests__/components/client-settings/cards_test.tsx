@@ -63,7 +63,7 @@ const typeRetention = (input: HTMLInputElement, text: string) => {
 };
 
 describe('ClientSettingsCards', () => {
-  it('renders the four settings in the required order with inherited origin labels', async () => {
+  it('renders the client settings in the required order with inherited origin labels', async () => {
     const { view, getDraft } = renderCards({
       parentLayers: {
         global: {
@@ -82,6 +82,7 @@ describe('ClientSettingsCards', () => {
       i18n.t('settings.client.openaiResponsesRetention.title'),
       i18n.t('settings.client.earlyStreamResponse.title'),
       i18n.t('settings.client.openaiResponsesPingKeepAlive.title'),
+      i18n.t('settings.client.anthropicMessagesCacheTtl.title'),
     ]);
 
     expect(comboboxes[0]!.textContent).toContain('On (Global)');
@@ -89,6 +90,7 @@ describe('ClientSettingsCards', () => {
     expect((comboboxes[1] as HTMLInputElement).placeholder).toBe('7 days (Global)');
     expect(comboboxes[2]!.textContent).toContain('Off (User)');
     expect(comboboxes[3]!.textContent).toContain('On (Global)');
+    expect(comboboxes[4]!.textContent).toContain('Off (Default)');
 
     // Overriding ping keep-alive to Off writes an explicit boolean override; reverting to inherit clears it.
     fireEvent.click(comboboxes[3]!);
@@ -213,5 +215,31 @@ describe('ClientSettingsCards', () => {
     typeRetention(input, '12h');
     expect(getDraft().openaiResponsesRetentionSeconds).toBe('invalid');
     expect(screen.getByRole('alert').textContent).toBe(i18n.t('apiKeys.retention.invalid'));
+  });
+
+  it('shows inherited Anthropic Messages cache TTL origin and supports overriding or reverting to inherit', async () => {
+    const { getDraft } = renderCards({
+      parentLayers: {
+        global: { anthropicMessagesCacheTtl: '1h' },
+      },
+      scope: 'key',
+    });
+
+    const combo = screen.getByRole('combobox', {
+      name: i18n.t('settings.client.anthropicMessagesCacheTtl.title'),
+    });
+    expect(combo.textContent).toContain('1 hour (Global)');
+
+    fireEvent.click(combo);
+    fireEvent.click(await screen.findByRole('option', { name: '5 minutes' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ anthropicMessagesCacheTtl: '5m' });
+
+    fireEvent.click(combo);
+    fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ anthropicMessagesCacheTtl: 'off' });
+
+    fireEvent.click(combo);
+    fireEvent.click(await screen.findByRole('option', { name: '1 hour (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
   });
 });

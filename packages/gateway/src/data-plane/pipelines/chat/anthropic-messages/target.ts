@@ -3,6 +3,7 @@ import {
   anthropicMessagesUsageOptions,
   createAnthropicMessagesStreamCompletenessTracker,
 } from './lib/usage.ts';
+import { overrideAnthropicMessagesCacheTtlStage } from './stages/override-cache-ttl.ts';
 import { shapeAnthropicMessagesRequestStage } from './stages/shape-request.ts';
 import {
   createDispatchUpstreamStage,
@@ -35,6 +36,7 @@ export const anthropicMessagesTarget = compose({
       usage: anthropicMessagesUsageOptions,
     }),
     shapeAnthropicMessagesRequestStage,
+    overrideAnthropicMessagesCacheTtlStage,
     createEnforceStreamCompletenessStage('anthropicMessages', {
       missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
       createTracker: createAnthropicMessagesStreamCompletenessTracker,
@@ -60,6 +62,7 @@ export const anthropicMessagesCountTokensTarget = compose({
       operation: 'chat',
     }),
     shapeAnthropicMessagesRequestStage,
+    overrideAnthropicMessagesCacheTtlStage,
     createDispatchUpstreamStage('anthropicMessagesCountTokens', {
       unsupportedUpstreamError: upstreamKind =>
         anthropicMessagesGatewayError(
