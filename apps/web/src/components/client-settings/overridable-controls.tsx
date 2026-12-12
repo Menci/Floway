@@ -147,7 +147,10 @@ export function ProtocolOverridableBooleanCard<P extends string>({
   value: ProtocolOverridableOverride<boolean, P> | undefined;
 }) {
   const { t } = useTranslation();
-  const [openOnPerProtocolSelect, setOpenOnPerProtocolSelect] = useState(false);
+  const [explicitPerProtocol, setExplicitPerProtocol] = useState(() => value?.mode === 'per-protocol');
+  if (value === undefined && explicitPerProtocol) {
+    setExplicitPerProtocol(false);
+  }
 
   const topChoice = protocolTopChoiceFor(value);
   const inheritTopLabel = parent.mode === 'per-protocol'
@@ -163,14 +166,14 @@ export function ProtocolOverridableBooleanCard<P extends string>({
 
   const handleTopSelect = (selected: ProtocolTopChoice) => {
     if (selected === 'per-protocol') {
-      setOpenOnPerProtocolSelect(true);
+      setExplicitPerProtocol(true);
       onChange({
         mode: 'per-protocol',
         protocols: value?.mode === 'per-protocol' ? { ...value.protocols } : ({} as Partial<Record<P, boolean>>),
       });
       return;
     }
-    setOpenOnPerProtocolSelect(false);
+    setExplicitPerProtocol(false);
     if (selected === 'inherit') {
       onChange(undefined);
       return;
@@ -182,6 +185,10 @@ export function ProtocolOverridableBooleanCard<P extends string>({
     const existing: Partial<Record<P, boolean>> = value?.mode === 'per-protocol' ? { ...value.protocols } : {};
     if (nextValue === undefined) delete existing[protocol];
     else existing[protocol] = nextValue;
+    if (!explicitPerProtocol && parent.mode === 'per-protocol' && Object.keys(existing).length === 0) {
+      onChange(undefined);
+      return;
+    }
     onChange({ mode: 'per-protocol', protocols: existing });
   };
 
@@ -201,55 +208,53 @@ export function ProtocolOverridableBooleanCard<P extends string>({
       <Option text={topLabels.inherit} value="inherit">{topLabels.inherit}</Option>
       <Option text={topLabels.on} value="on">{topLabels.on}</Option>
       <Option text={topLabels.off} value="off">{topLabels.off}</Option>
-      <Option text={topLabels['per-protocol']} value="per-protocol">{topLabels['per-protocol']}</Option>
+      <Option
+        onClick={() => setExplicitPerProtocol(true)}
+        text={topLabels['per-protocol']}
+        value="per-protocol"
+      >
+        {topLabels['per-protocol']}
+      </Option>
     </Dropdown>
   );
 
   const expandable = value?.mode === 'per-protocol' || (value === undefined && parent.mode === 'per-protocol');
-  if (!expandable) {
-    return (
-      <SettingsCard
-        action={action}
-        description={description}
-        header={header}
-        icon={icon}
-      />
-    );
-  }
 
   return (
     <SettingsExpander
       action={action}
       contentFlush
-      defaultOpen={openOnPerProtocolSelect}
       description={description}
+      expandable={expandable}
       header={header}
       icon={icon}
-      revealOn={openOnPerProtocolSelect}
+      revealOn={value?.mode === 'per-protocol'}
     >
-      {protocols.map(protocol => {
-        const inherited = parent.byProtocol[protocol];
-        const rowLabel = protocolLabel(protocol);
-        const rowInheritLabel = formatInheritedLabel(
-          t(inherited.value ? 'common.on' : 'common.off'),
-          inherited.source,
-          t,
-        );
-        const rowValue = value?.mode === 'per-protocol' ? value.protocols[protocol] : undefined;
-        return (
-          <SettingsExpanderItem
-            key={protocol}
-            action={<TriStateBooleanDropdown
-              disabled={disabled}
-              inheritLabel={rowInheritLabel}
-              label={`${header}: ${rowLabel}`}
-              onChange={next => handleProtocolChange(protocol, next)}
-              value={rowValue}
-            />}
-            header={rowLabel}
-          />
-        );
-      })}
+      {expandable
+        ? protocols.map(protocol => {
+            const inherited = parent.byProtocol[protocol];
+            const rowLabel = protocolLabel(protocol);
+            const rowInheritLabel = formatInheritedLabel(
+              t(inherited.value ? 'common.on' : 'common.off'),
+              inherited.source,
+              t,
+            );
+            const rowValue = value?.mode === 'per-protocol' ? value.protocols[protocol] : undefined;
+            return (
+              <SettingsExpanderItem
+                key={protocol}
+                action={<TriStateBooleanDropdown
+                  disabled={disabled}
+                  inheritLabel={rowInheritLabel}
+                  label={`${header}: ${rowLabel}`}
+                  onChange={next => handleProtocolChange(protocol, next)}
+                  value={rowValue}
+                />}
+                header={rowLabel}
+              />
+            );
+          })
+        : null}
     </SettingsExpander>
   );
 }
