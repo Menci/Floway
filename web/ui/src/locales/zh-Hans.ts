@@ -36,4 +36,18 @@ export const uiZhHans = {
     copied: '已复制',
     failed: '复制失败',
   },
+  retention: {
+    durationPlaceholder: '例如 2、30m、3d',
+    units: {
+      second_one: '秒',
+      second_other: '秒',
+      minute_one: '分钟',
+      minute_other: '分钟',
+      hour_one: '小时',
+      hour_other: '小时',
+      day_one: '天',
+      day_other: '天',
+    },
+    invalid: '请输入有效的保留时长。',
+  },
 } as const;

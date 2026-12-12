@@ -1219,9 +1219,6 @@ importers:
       i18next:
         specifier: ^26.3.6
         version: 26.3.6(typescript@5.9.3)
-      imask:
-        specifier: ^7.6.1
-        version: 7.6.1
       isbot:
         specifier: ^5
         version: 5.2.1
@@ -1442,6 +1439,9 @@ importers:
       culori:
         specifier: ^4.0.2
         version: 4.0.2
+      imask:
+        specifier: ^7.6.1
+        version: 7.6.1
       monaco-editor:
         specifier: 0.54.0
         version: 0.54.0

@@ -64,6 +64,7 @@
     "@fluentui/react-components": "^9.74.4",
     "@fluentui/react-icons": "^2.0.334",
     "culori": "^4.0.2",
+    "imask": "^7.6.1",
     "monaco-editor": "0.54.0",
     "overlayscrollbars": "2.13.0",
     "prismjs": "^1.30.0",

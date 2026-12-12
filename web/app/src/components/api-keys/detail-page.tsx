@@ -15,7 +15,6 @@ import { z } from 'zod';
 import { AgentSetupCard } from './agent-setup-card';
 import { reloadApiKeys, useApiKeysDataStore } from './data-store';
 import { KeyIcon } from './key-icons';
-import { RetentionField, parsedRetention, type RetentionValue } from './retention-field';
 import { RotateKeyDialog } from './rotate-dialog';
 import { api, callApi } from '../../api/client';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
@@ -30,15 +29,18 @@ import {
   OutcomeMessageBar,
   PageHeader,
   Panel,
+  RetentionField,
   SETTINGS_PAGE_CLASS,
   SETTINGS_SECTION_HEADER_CLASS,
   SearchableMenuFlyout,
   SectionHeader,
   SettingsCard,
   SettingsSwitch,
+  parsedRetention,
   useCopyToClipboard,
   useDialogInvocation,
   useOutcomeToasts,
+  type RetentionValue,
 } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
@@ -85,7 +87,7 @@ const keyFormSchema = z
       if (value[field] === 'invalid') {
         ctx.addIssue({
           code: 'custom',
-          message: 'apiKeys.retention.invalid',
+          message: 'ui.retention.invalid',
           path: [field],
         });
       }

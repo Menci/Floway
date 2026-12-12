@@ -2,10 +2,12 @@ import { fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { RetentionField, type RetentionValue } from '../../../src/components/api-keys/retention-field';
-import { i18n } from '../../../src/i18n';
-import { RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '@floway-dev/gateway-contracts';
+import { uiEn } from '../src/locales/en';
+import { RetentionField, type RetentionValue } from '../src/retention-field';
 import { renderInApp } from '@floway-dev/web-winui/testing';
+
+const SECONDS_PER_DAY = 86_400;
+const RETENTION_MAX_SECONDS = 3650 * SECONDS_PER_DAY;
 
 const DUMP_PRESETS = [
   { seconds: 3600 },
@@ -87,7 +89,7 @@ describe('retention field', () => {
       expect(onChange).toHaveBeenLastCalledWith('invalid');
       expect(document.activeElement).toBe(input);
     }
-    expect(screen.getByRole('alert').textContent).toBe(i18n.t('apiKeys.retention.invalid'));
+    expect(screen.getByRole('alert').textContent).toBe(uiEn.retention.invalid);
   });
 
   it('enforces the configured range and whole-day granularity', () => {

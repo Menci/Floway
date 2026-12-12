@@ -35,7 +35,6 @@
     "@hookform/resolvers": "^5.5.7",
     "hono": "^4.13.20",
     "i18next": "^26.3.6",
-    "imask": "^7.6.1",
     "isbot": "^5",
     "monaco-editor": "0.54.0",
     "monaco-yaml": "^5.5.1",
