@@ -29,7 +29,7 @@ export const OPTIONAL_FLAG_IDS = [
   'openai-responses-compact-shim',
   'openai-responses-compact-decrypt',
   'openai-responses-collaboration-shim',
-  'openai-responses-custom-tool-shim',
+  'custom-tool-shim',
   'openai-responses-agent-message-shim',
   'openai-responses-standalone-tool-output-shim',
   'serialize-stream-items',
