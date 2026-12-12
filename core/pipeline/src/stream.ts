@@ -1,5 +1,7 @@
 import { isResource } from './core/resource.ts';
 import type { Resource } from './core/resource.ts';
+import { createScopedResource } from './core/runtime/host.ts';
+import type { ResourceChildScopeOf } from './core/runtime/host.ts';
 import type { Scope } from './core/scope.ts';
 import { isResult } from './result.ts';
 import type { Result } from './result.ts';
@@ -12,9 +14,9 @@ export interface StreamReader<out T, out E = never> extends AsyncIterableIterato
 
 // `Stream<T, E>` uses a single cancellation channel (`scope.signal`), starts
 // its producer lazily on the first pull, and disposes by completing
-// immediately without starting its producer when never pulled (still discarding
-// any moved source) or by draining an active producer to native `{ done: true }`
-// through its normal completion path.
+// immediately without starting its producer when never pulled (still cancelling
+// any moved calls and discarding any moved resources) or by draining an active
+// producer to native `{ done: true }` through its normal completion path.
 //
 // Why this design holds:
 // - Abandoning a live I/O-backed stream always cancels the owning call first
@@ -39,10 +41,14 @@ export interface Stream<out T, out E = never> extends Resource<StreamReader<T, E
   readonly [STREAM_BRAND]: () => readonly [T, E];
 }
 
+export interface CreateStreamOptions {
+  readonly moveResources?: readonly Resource<unknown>[];
+  readonly moveCalls?: readonly Promise<unknown>[];
+  readonly onDisposeUnopened?: () => void | Promise<void>;
+}
+
 type ResultOk<Item> = Item extends { readonly ok: true; readonly value: infer T } ? T : never;
 type ResultErr<Item> = Item extends { readonly ok: false; readonly error: infer E } ? E : never;
-type StreamProducerScope<TScope extends Scope> =
-  TScope extends { readonly close: () => void } ? Scope : TScope;
 
 const streamHandles = new WeakSet<object>();
 
@@ -50,21 +56,34 @@ export const isStream = (value: unknown): value is Stream<unknown, unknown> =>
   isResource(value) && streamHandles.has(value);
 
 const noop = (): void => {};
+const EMPTY_RESOURCES: readonly Resource<unknown>[] = [];
+const EMPTY_CALLS: readonly Promise<unknown>[] = [];
 
-const buildStream = <
-  Item extends Result<any, any>,
-  TScope extends Scope,
+// `factory` stays alive for the entire stream lifetime. Extract only the
+// scalars and moved resources/calls needed during streaming before calling
+// `createStream` so request payloads become eligible for GC on stage return.
+export const createStream = <
+  Item extends Result<any, any> = never,
+  TScope extends Scope = Scope,
 >(
   scope: TScope,
-  movedSource: Resource<unknown> | null,
-  makeIterable: (producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
-  onDisposeUnopened?: () => void | Promise<void>,
+  factory: (producer: ResourceChildScopeOf<TScope>) => AsyncIterable<Item>,
+  options?: CreateStreamOptions,
 ): Stream<ResultOk<Item>, ResultErr<Item>> => {
   type T = ResultOk<Item>;
   type E = ResultErr<Item>;
 
-  const resource = scope.createResource<StreamReader<T, E>>({
-    ...(movedSource === null ? {} : { move: [movedSource] }),
+  const movedResources = options?.moveResources !== undefined && options.moveResources.length > 0
+    ? [...options.moveResources]
+    : EMPTY_RESOURCES;
+  const movedCalls = options?.moveCalls !== undefined && options.moveCalls.length > 0
+    ? [...options.moveCalls]
+    : EMPTY_CALLS;
+  const onDisposeUnopened = options?.onDisposeUnopened;
+
+  const resource = createScopedResource<StreamReader<T, E>, TScope>(scope, {
+    moveResources: movedResources,
+    moveCalls: movedCalls,
     setup: ({ scope: childScope, control, assertValue }) => {
       let iterator: AsyncIterator<Item> | null = null;
       let pullRequested = false;
@@ -78,7 +97,7 @@ const buildStream = <
       let drainStarted = false;
 
       const ensureIterator = (): AsyncIterator<Item> => {
-        iterator ??= makeIterable(childScope as StreamProducerScope<TScope>)[Symbol.asyncIterator]();
+        iterator ??= factory(childScope)[Symbol.asyncIterator]();
         return iterator;
       };
 
@@ -160,7 +179,10 @@ const buildStream = <
           if (done) return;
           if (!pullRequested) {
             done = true;
-            if (movedSource !== null) childScope.discard(movedSource);
+            // Cancel moved calls before discarding unopened moved resources so moved
+            // call subtrees abort synchronously before any resource `dispose()` runs.
+            for (const movedCall of movedCalls) childScope.cancel(movedCall);
+            for (const movedResource of movedResources) childScope.discard(movedResource);
             if (onDisposeUnopened !== undefined) {
               try {
                 const cleanup = onDisposeUnopened();
@@ -210,33 +232,3 @@ const buildStream = <
   streamHandles.add(resource);
   return resource as Stream<T, E>;
 };
-
-// `factory` stays alive for the entire stream lifetime. Callers must extract
-// only the scalar values required during streaming before invoking
-// `createStream` so request payloads become eligible for GC as soon as the
-// owning stage returns.
-export const createStream = <
-  Item extends Result<any, any> = never,
-  TScope extends Scope = Scope,
->(
-  scope: TScope,
-  factory: (producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
-  options?: { readonly onDisposeUnopened?: () => void | Promise<void> },
-): Stream<ResultOk<Item>, ResultErr<Item>> =>
-  buildStream(scope, null, factory, options?.onDisposeUnopened);
-
-// `factory` stays alive for the entire stream lifetime. Callers must extract
-// only the scalar values required during streaming before invoking
-// `transformStream` so request payloads become eligible for GC as soon as the
-// owning stage returns.
-export const transformStream = <
-  TIn,
-  EIn,
-  Item extends Result<any, any> = never,
-  TScope extends Scope = Scope,
->(
-  scope: TScope,
-  source: Stream<TIn, EIn>,
-  factory: (reader: StreamReader<TIn, EIn>, producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
-): Stream<ResultOk<Item>, ResultErr<Item>> =>
-  buildStream(scope, source, producer => factory(producer.open(source), producer));

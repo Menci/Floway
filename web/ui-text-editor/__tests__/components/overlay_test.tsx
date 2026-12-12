@@ -1,10 +1,10 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import UiTextEditorOverlay from '../../src/components/overlay';
 import { defaultKeyMarkerChannel } from '../../src/core/markers';
 import { __testing as storeTesting, useUiTextEditorStore } from '../../src/store';
-import { setLanguage } from '@floway-dev/web-i18n';
+import { i18n, setLanguage } from '@floway-dev/web-i18n';
 import { renderInApp, stubLocalStorage } from '@floway-dev/web-winui/testing';
 
 const wrapWithKeyMarkers = defaultKeyMarkerChannel.wrap;
@@ -114,8 +114,10 @@ describe('UiTextEditorOverlay', () => {
 
     fireEvent.click(target, { altKey: true, button: 0, clientX: 60, clientY: 50 });
 
-    expect(await screen.findByRole('dialog', { name: 'Edit' })).toBeTruthy();
-    expect(screen.getByRole('listbox')).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit' });
+    const listbox = screen.getByRole('listbox');
+    expect(listbox.classList.contains('floway-scroll-area')).toBe(true);
+    expect(dialog.querySelector('.floway-scroll-area.floway-ui-text-editor-body-scroll')).not.toBeNull();
     expect(screen.getAllByRole('option')).toHaveLength(2);
 
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -363,5 +365,43 @@ describe('UiTextEditorOverlay', () => {
         Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: originalElementsFromPoint });
       }
     }
+  });
+
+  it('mounts ScrollArea hosts for the edits panel active and history lists', async () => {
+    renderInApp(<UiTextEditorOverlay />);
+    await waitFor(() => expect(useUiTextEditorStore.getState().initialized).toBe(true));
+
+    act(() => {
+      const store = useUiTextEditorStore.getState();
+      store.saveEntry({
+        key: 'common.cancel',
+        values: { en: 'Dismiss' },
+        note: '',
+      });
+      const snapshot = store.createExportSnapshot();
+      expect(snapshot).not.toBeNull();
+      store.commitExportSnapshot(snapshot!);
+      store.saveEntry({
+        key: 'common.cancel',
+        values: { en: 'Apply' },
+        note: '',
+      });
+    });
+
+    fireEvent.click(await screen.findByRole('button', {
+      name: i18n.t('common.uiTextEditor.editsCount', { count: 1 }),
+    }));
+    const panel = await screen.findByRole('dialog', {
+      name: i18n.t('common.uiTextEditor.panelTitle'),
+    });
+    expect(panel.querySelector('.floway-scroll-area.floway-ui-text-editor-body-scroll')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', {
+      name: i18n.t('common.uiTextEditor.historyTitle'),
+    }));
+    await waitFor(() => {
+      expect(panel.querySelector('.floway-scroll-area.floway-ui-text-editor-body-scroll')).not.toBeNull();
+      expect(screen.getByText(i18n.t('common.uiTextEditor.currentEdits'))).toBeTruthy();
+    });
   });
 });

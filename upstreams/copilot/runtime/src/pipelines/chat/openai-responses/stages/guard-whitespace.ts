@@ -1,9 +1,9 @@
 import { checkWhitespaceOverflow } from '../../common/lib/whitespace-overflow.ts';
 import {
+  createStream,
   defineStep,
   ok,
   required,
-  transformStream,
 } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
@@ -34,7 +34,8 @@ export const copilotOpenAIResponsesGuardWhitespaceStage = defineStep({
     if (!res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const guarded = transformStream(scope, body, (reader, producer) => (async function* () {
+    const guarded = createStream(scope, producer => (async function* () {
+      const reader = producer.open(body);
       const whitespaceByOutputIndex = new Map<number, number>();
       try {
         for await (const item of reader) {
@@ -59,7 +60,7 @@ export const copilotOpenAIResponsesGuardWhitespaceStage = defineStep({
       } finally {
         reader.discard();
       }
-    })());
+    })(), { moveResources: [body] });
 
     return {
       ...res,
