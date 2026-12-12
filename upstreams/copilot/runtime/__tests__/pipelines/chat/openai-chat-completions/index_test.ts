@@ -16,13 +16,15 @@ import {
   jsonResponse,
   runPipeline,
   sseResponse,
-  stubUpstreamModel,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamSnapshot,
   testFetcher,
   withMockedFetch,
 } from '@floway-dev/test-utils';
 import type { OperationStreamError } from '@floway-dev/upstream';
+import {
+  stubUpstreamModel,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamSnapshot,
+} from '@floway-dev/upstream/testing';
 
 const baseChunk = (overrides: Partial<OpenAIChatCompletionsStreamEvent>): OpenAIChatCompletionsStreamEvent => ({
   id: 'chatcmpl_1',

@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { aggregateUsageForDisplay } from '../../src/token-usage/aggregate.ts';
-import type { TokenUsage, UsageRecord } from '@floway-dev/gateway-repo';
+import type { TokenUsage, UsageRecord } from '@floway-dev/gateway-contracts';
 import { tokenUsageMetrics } from '@floway-dev/gateway-repo/testing';
 import type { PriceVector } from '@floway-dev/protocols/common';
 import { assertEquals } from '@floway-dev/test-utils';

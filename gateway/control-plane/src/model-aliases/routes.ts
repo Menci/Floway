@@ -7,9 +7,9 @@ import type { Context } from 'hono';
 import { recordToWire, wireToRecord } from './serialize.ts';
 import type { createAliasBody, updateAliasBody } from '../schemas.ts';
 import { nextSortOrder } from '../shared/sort-order.ts';
-import { shortId } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { type CtxWithJson } from '@floway-dev/gateway-runtime';
+import { shortId } from '@floway-dev/gateway-runtime';
+import type { CtxWithJson } from '@floway-dev/upstream-control-plane';
 
 // Both D1 and node:sqlite raise a UNIQUE-constraint error naming the column;
 // the repo layer's alias INSERT / UPDATE lets that bubble up so the route can

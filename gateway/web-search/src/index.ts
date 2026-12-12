@@ -1,10 +1,48 @@
-export * from './backend.ts';
-export * from './config.ts';
-export * from './domain-normalize.ts';
-export * from './fetch-page.ts';
-export * from './operations.ts';
-export * from './search.ts';
-export * from './service.ts';
-export * from './text.ts';
-export * from './types.ts';
-export * from './usage.ts';
+export { resolveConfiguredWebSearchBackend, testWebSearchConfigConnection } from './backend.ts';
+export {
+  DEFAULT_WEB_SEARCH_CONFIG,
+  loadWebSearchConfig,
+  parseWebSearchConfigDefault,
+  parseWebSearchConfigStrict,
+  saveWebSearchConfig,
+} from './config.ts';
+export { normalizeDomainEntry } from './domain-normalize.ts';
+export {
+  actionSearchQueries,
+  assertLocalWebSearchSupport,
+  CONTEXT_SIZE_TO_MAX_RESULTS,
+  DEFAULT_SEARCH_CONTEXT_SIZE,
+  executeOperationToIr,
+  executeOperationToText,
+  isSearchContextSize,
+  isSearchResponseLength,
+  maxResultsForContextSize,
+  parseWebSearchOperations,
+  renderWebSearchCallOutput,
+  runBackendSearchMulti,
+  schemaErrorIr,
+  startBatchFetch,
+  UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME,
+  UnsupportedLocalWebSearchFeatureError,
+  unsupportedLocalWebSearchFeatureIr,
+  type ParsedWebSearchOperations,
+  type SearchResponseLength,
+  type WebSearchCallIR,
+  type WebSearchExecutionSession,
+  type WebSearchFilters,
+  type WebSearchOperation,
+} from './operations.ts';
+export {
+  createLocalWebSearchService,
+  type LocalWebSearchService,
+} from './service.ts';
+export { truncatePreservingCodePoints } from './text.ts';
+export type {
+  WebSearchBackend,
+  WebSearchBackendName,
+  WebSearchBackendRequest,
+  WebSearchBackendResult,
+  WebSearchConfig,
+  WebSearchFetchPageRequest,
+  WebSearchFetchPageResult,
+} from './types.ts';

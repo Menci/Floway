@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useSourceMappedStack } from '../src/source-mapped-stack';
-import { settle } from '../src/testing/settle';
+import { settle } from './testing/settle';
 
 const SCRIPT = 'https://gateway.test/assets/chunk.js';
 const RAW = `Error: boom\n    at handler (${SCRIPT}:1:1)`;

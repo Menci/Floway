@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { test } from 'vitest';
 
-import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
+import { migrationSqlByFilename } from '../test-sqlite.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const MIGRATION = '0090_copilot_quota_unlimited.sql';

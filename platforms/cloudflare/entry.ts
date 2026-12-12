@@ -7,16 +7,15 @@ import {
 } from './src/bootstrap.ts';
 import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
 import { upgradeCloudflareWebSocket } from './src/websocket.ts';
+import { createApp } from '@floway-dev/gateway';
+import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
-  createApp,
   initBackgroundSchedulerResolver,
   initGatewayRuntimeBindingsResolver,
-  initRepo,
   initWebSocketUpgradeResolver,
-  runScheduledMaintenance,
-  SqlRepo,
   type GatewayRuntimeBindings,
-} from '@floway-dev/gateway';
+} from '@floway-dev/gateway-runtime';
+import { runScheduledMaintenance } from '@floway-dev/gateway-scheduled';
 
 // Re-exported here because the current binding and the rename migration's
 // target resolve the class by its Worker-module export name.

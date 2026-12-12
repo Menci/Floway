@@ -19,11 +19,7 @@ import {
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
   protocolOpSpaces,
@@ -33,6 +29,7 @@ import {
   type OperationStreamError,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('Copilot OpenAI Responses item-id-membrane stages', () => {
   test('copilotOpenAIResponsesItemIdMembraneStage restores input ids on request and normalizes output stream ids on response', async () => {

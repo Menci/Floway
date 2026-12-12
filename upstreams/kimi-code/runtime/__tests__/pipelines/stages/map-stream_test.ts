@@ -9,12 +9,7 @@ import { compose, createStream, defineTerminal, ok, required, type Result } from
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamServices,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
   OPERATION_RESPONSE,
@@ -25,6 +20,11 @@ import {
   type OperationStreamError,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
+import {
+  stubUpstreamModel,
+  stubUpstreamServices,
+  stubUpstreamSnapshot,
+} from '@floway-dev/upstream/testing';
 
 describe('Kimi Code map-stream stages', () => {
   test('kimiCodeMapOpenAIChatCompletionsStreamStage stamps selected tier on fast requests while preserving error events', async () => {

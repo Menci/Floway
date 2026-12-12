@@ -1,8 +1,7 @@
 import * as React from 'react';
 
 import { defaultKeyMarkerChannel, type KeyMarkerChannel } from '../core/markers';
-
-type PropCarrier = Record<string, unknown>;
+import { wrapFluent, type PropCarrier } from '@floway-dev/web-winui';
 
 interface OpenCarrier extends PropCarrier {
   open?: boolean;
@@ -33,23 +32,8 @@ export interface FreezableFluentNamespace {
 export interface FluentFreezeController {
   setFreezeActive: (next: boolean) => void;
   InternalContext: React.Context<boolean>;
-  wrapComponents: <T extends FreezableFluentNamespace>(components: T, enabled: boolean) => T;
+  wrapComponents: <T extends FreezableFluentNamespace>(components: T) => T;
 }
-
-const wrapComponent = <Component, Props extends object = PropCarrier>(
-  component: Component,
-  mapProps: (props: Props) => object,
-): Component => {
-  const elementType = component as React.ElementType;
-  const wrapped = (props: Props) => React.createElement(elementType, mapProps(props));
-  const meta = component as { displayName?: string; isFluentTriggerComponent?: boolean };
-  return Object.assign(wrapped, {
-    displayName: meta.displayName,
-    ...(meta.isFluentTriggerComponent !== undefined
-      ? { isFluentTriggerComponent: meta.isFluentTriggerComponent }
-      : {}),
-  }) as Component;
-};
 
 // Freezes Fluent UI v9 floating controls (tooltips, popovers, menus, dialogs,
 // drawers) while the editor holds them open, and strips zero-width markers
@@ -61,7 +45,7 @@ export const createFluentFreezeController = (
   const InternalContext = React.createContext(false);
 
   const wrapOpenSurface = <Component>(component: Component): Component =>
-    wrapComponent(component, (props: OpenCarrier) => {
+    wrapFluent(component, (props: OpenCarrier) => {
       const insideEditor = React.useContext(InternalContext);
       const controlled = props.open !== undefined;
       const [uncontrolledOpen, setUncontrolledOpen] = React.useState<boolean>(() => Boolean(props.defaultOpen));
@@ -80,7 +64,7 @@ export const createFluentFreezeController = (
     });
 
   const wrapTooltipSurface = <Component>(component: Component): Component =>
-    wrapComponent(component, (props: VisibleCarrier) => {
+    wrapFluent(component, (props: VisibleCarrier) => {
       const insideEditor = React.useContext(InternalContext);
       const controlled = props.visible !== undefined;
       const [uncontrolledVisible, setUncontrolledVisible] = React.useState(false);
@@ -98,7 +82,7 @@ export const createFluentFreezeController = (
     });
 
   const wrapOptionText = <Component>(component: Component): Component =>
-    wrapComponent(component, (props: OptionCarrier) => {
+    wrapFluent(component, (props: OptionCarrier) => {
       if (typeof props.text !== 'string' || !channel.mayContain(props.text)) return props;
       return { ...props, text: channel.strip(props.text) };
     });
@@ -108,8 +92,7 @@ export const createFluentFreezeController = (
       frozen = next;
     },
     InternalContext,
-    wrapComponents<T extends FreezableFluentNamespace>(components: T, enabled: boolean): T {
-      if (!enabled) return components;
+    wrapComponents<T extends FreezableFluentNamespace>(components: T): T {
       return {
         ...components,
         Tooltip: wrapTooltipSurface(components.Tooltip),

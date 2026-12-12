@@ -69,3 +69,5 @@ export function JsonEditor({ active, invalid, label, onChange, readOnly = false,
 
   return <div className="h-[240px] min-w-0 overflow-hidden border border-solid border-fui-divider rounded" data-json-editor="" hidden={!active} ref={containerRef} />;
 }
+
+export default JsonEditor;

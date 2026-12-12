@@ -1,8 +1,7 @@
 import { isEqual } from 'es-toolkit';
 
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
-import { serverSecretBytes } from '@floway-dev/gateway-contracts';
-import { getRepo } from '@floway-dev/gateway-repo';
+import { serverSecretBytes, getRepo } from '@floway-dev/gateway-repo';
 import type { Repo } from '@floway-dev/gateway-repo';
 import {
   appendOpaqueTrailer,

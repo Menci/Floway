@@ -1,9 +1,9 @@
+import { createControlPlaneApp } from '../../src/index.ts';
 import {
-  createControlPlaneApp,
   serializeUpstreamBlueprint,
   serializeUpstreamFull,
   serializeUpstreamRedacted,
-} from '../../src/index.ts';
+} from '../../src/upstreams/serialize.ts';
 import { refreshModels } from '@floway-dev/gateway-catalog';
 import { createAppTestHarness } from '@floway-dev/gateway-runtime/testing';
 import type { UpstreamKind, UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';

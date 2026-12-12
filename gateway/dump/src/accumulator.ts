@@ -6,11 +6,11 @@ import type { DumpBroker } from './broker.ts';
 import { createHttpCapture } from './http-capture.ts';
 import { getDumpBroker, getDumpStore, getDumpUpstreamLookup, type DumpUpstreamLookup } from './registry.ts';
 import type { DumpStore } from './store-contract.ts';
+import { ulid } from './ulid.ts';
 import { encodeBodyForWire } from './wire.ts';
 import {
   outputTokenQuantity,
   sumInputTokenQuantities,
-  ulid,
   type DumpBody,
   type DumpCapture,
   type DumpErrorMeta,

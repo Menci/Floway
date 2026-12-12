@@ -7,7 +7,7 @@ import { ChartSection, type ChartSectionOther, type ChartSeries } from '@floway-
 import { ChartCalloutTable, chartTickValues, formatAxisDate, formatCalloutTitle, useChartFrame, ChartHost, FluentChartPointMarkers, visibleSeriesData } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatTokenRate } from '@floway-dev/web-lib';
-import { ScrollArea } from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { makeStyles } = fluentComponents;

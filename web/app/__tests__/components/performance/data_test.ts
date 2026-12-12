@@ -11,9 +11,10 @@ import {
   type PerformanceQuery,
 } from '../../../src/components/performance/data';
 import type { PerformanceLabels } from '../../../src/components/performance/overview';
+import { dashboardChartBuckets } from '../../../src/components/telemetry/dashboard-time';
 import type { PerformanceSlice, PerformanceSlicesResponse } from '@floway-dev/gateway-contracts';
 import { percentileFromBuckets } from '@floway-dev/protocols/common';
-import { OTHER_SERIES_ID, dashboardChartBuckets } from '@floway-dev/web-charts';
+import { OTHER_SERIES_ID } from '@floway-dev/web-charts';
 
 afterEach(() => vi.unstubAllGlobals());
 

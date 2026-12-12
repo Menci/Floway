@@ -12,13 +12,9 @@ import { clearInProcessCopilotTokenCache } from '../src/index.ts';
 import type { CopilotUpstreamState } from '../src/state.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { getHeader, hasHeader, isSecret, unwrapSecret } from '@floway-dev/pipeline';
-import {
-  assertEquals,
-  jsonResponse,
-  stubUpstreamRuntimeRepo,
-  withMockedFetch,
-} from '@floway-dev/test-utils';
+import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
 const UPSTREAM_ID = 'up_copilot_test';
 const TOKEN_BASE_URL = 'https://api.individual.githubcopilot.com';

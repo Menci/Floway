@@ -5,13 +5,14 @@ import { buildClaudeCodeCatalog, type ClaudeCodeApiModel } from '../src/models.t
 import { directFetcher } from '@floway-dev/http';
 import type { HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
-import { readJsonRequest, runPipeline, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import { readJsonRequest, runPipeline, testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type FlagId,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 import type { ClaudeCodeAccessTokenEntry, ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code-shared';
 
 const upstreamId = 'up_cc_provider';

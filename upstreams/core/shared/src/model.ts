@@ -19,7 +19,7 @@ import type {
 // whole map — it means no non-chat family key is present, since each of those
 // short-circuits ahead of it. Every other value says only that its own key is
 // present; the map may carry any other endpoint alongside, and no producer
-// checks otherwise. `packages/gateway/src/data-plane/upstreams/catalog.ts`'s
+// checks otherwise. `gateway/catalog/src/upstreams/catalog.ts`'s
 // union merge manufactures exactly such mixed sets on purpose when several
 // upstreams contribute one public id, then recomputes `kind` from the union.
 export interface ModelMetadata {

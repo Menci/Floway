@@ -1,6 +1,7 @@
 import { BUILTIN_UPSTREAM_PLUGINS } from './upstreams/index.ts';
 import { createControlPlaneApp } from '@floway-dev/gateway-control-plane';
 import { mountDataPlane } from '@floway-dev/gateway-data-plane';
+import { controlPlaneAuthMiddleware } from '@floway-dev/gateway-runtime';
 
 // Builds the control-plane Hono instance bound to the built-in upstream
 // plugins so its inferred return type exposes every generic and vendor route
@@ -16,7 +17,8 @@ export type ControlPlaneAppType = ReturnType<typeof createBuiltinControlPlaneApp
 export const createApp = () => {
   const honoApp = createBuiltinControlPlaneApp();
   mountDataPlane(honoApp);
+  // Require credentials before reporting 404 on unmatched paths so
+  // unauthenticated probes cannot enumerate routes.
+  honoApp.all('*', controlPlaneAuthMiddleware, c => c.notFound());
   return honoApp;
 };
-
-export type AppType = ControlPlaneAppType;

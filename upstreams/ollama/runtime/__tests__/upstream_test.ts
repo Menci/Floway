@@ -11,8 +11,6 @@ import {
   jsonResponse,
   runPipeline,
   sseResponse,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
   testFetcher,
   withMockedFetch,
 } from '@floway-dev/test-utils';
@@ -24,6 +22,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const readBodyInit = async (body: FetchInit['body']): Promise<BodyInit | null> =>
   isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null);

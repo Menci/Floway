@@ -8,9 +8,9 @@ import { createSharpImageProcessor } from './sharp-image-processor.ts';
 import { nodeSocketDial } from './socket-dial.ts';
 import { SqliteImageCacheStore } from './sqlite-image-cache-store.ts';
 import { timingSafeEqual } from './timing-safe-equal.ts';
-import { FileDumpStore, initDumpBroker, initDumpStore } from '@floway-dev/gateway';
 import type { DumpMetadata } from '@floway-dev/gateway-contracts';
-import { dumpCodec } from '@floway-dev/gateway-dump';
+import { dumpCodec, initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
+import { FileDumpStore } from '@floway-dev/gateway-repo';
 import {
   getEnvOptional,
   IMAGE_CACHE_POLICY,

@@ -31,7 +31,7 @@ import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, useEntryRewrite } from '@floway-dev/web-lib';
 import {
   ConfirmDialog,
-  DashboardPageHeader,
+  PageHeader,
   moveItem,
   OutcomeMessageBar,
   ReorderHandle,
@@ -39,7 +39,6 @@ import {
   ResourceListEmptyState,
   ResourceListPanel,
   RouteMenuItem,
-  ScrollArea,
   TABLE_ACTIONS_WITH_LEADING_WIDTH,
   TableActions,
   TableActionsHeader,
@@ -54,6 +53,7 @@ import {
   useRefresh,
   useReorderList,
 } from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {
@@ -407,7 +407,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
 
   return (
     <section aria-busy={surfaceBusy} className="dashboard-page">
-      <DashboardPageHeader
+      <PageHeader
         actions={user.isAdmin ? <ResourceListActions
           createLabel={t('upstreams.actions.create')}
           createTrailingIcon={<ChevronDownRegular className="ml-1.5" />}
@@ -443,7 +443,6 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
           refreshLabel={t('upstreams.actions.refresh')}
           refreshing={refreshing}
         />}
-        description={t('upstreams.description')}
         title={t('upstreams.title')}
       />
 

@@ -12,23 +12,30 @@ import { parseImportData, type ImportedUpstream, type SerializedProxy } from './
 import { type exportQuery, type importBody } from '../schemas.ts';
 import { saveUpstreams } from '../shared/save-upstreams.ts';
 import { serializeUpstreamFull } from '../upstreams/serialize.ts';
-import type { AccessRecordInput } from '@floway-dev/access-control';
+import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
+import type {
+  UpstreamMetricRecord,
+  PerformanceTelemetryRecord,
+  UsageRecord,
+  WebSearchUsageRecord,
+} from '@floway-dev/gateway-contracts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import { groupNameKey, getRepo, DIRECT_FALLBACK_IDS } from '@floway-dev/gateway-repo';
-import type { ApiKey, Group, SiteSettings, UpstreamMetricRecord, PerformanceTelemetryRecord, UsageRecord, User, UserPreferencesRepo, WebSearchUsageRecord } from '@floway-dev/gateway-repo';
-import { type CtxWithJson, type CtxWithQuery } from '@floway-dev/gateway-runtime';
+import type { ApiKey, Group, SiteSettings, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
 import { backgroundSchedulerFromContext, getRuntimeLocation } from '@floway-dev/gateway-runtime';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigDefault, parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import type {
   AnyUpstreamControlPlanePlugin,
+  CtxWithJson,
+  CtxWithQuery,
   FullSerializedForPlugins,
   UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
 
 interface ExportPayload<SerializedUpstream> {
-  version: 28;
+  version: 29;
   exportedAt: string;
   data: {
     users: User[];
@@ -48,7 +55,7 @@ interface ExportPayload<SerializedUpstream> {
   };
 }
 
-const EXPORT_VERSION = 28;
+const EXPORT_VERSION = 29;
 
 const validateApiKeyIdentities = (records: readonly ApiKey[], existing: readonly ApiKey[], mode: 'merge' | 'replace'): string | null => {
   const ids = new Map<string, number>();

@@ -1,6 +1,3 @@
-import type { UpstreamServices } from '../../src/pipeline/space.ts';
-import type { UpstreamRuntimeRepo } from '../../src/repo.ts';
-import { directFetcher } from '@floway-dev/http';
 import {
   compile,
   compose,
@@ -13,40 +10,13 @@ import {
   type Space,
   type SpaceTail,
 } from '@floway-dev/pipeline';
-import type { UpstreamSnapshot, UpstreamModel } from '@floway-dev/upstream-shared';
 
-export const stubUpstreamRuntimeRepo = (overrides: Partial<UpstreamRuntimeRepo> = {}): UpstreamRuntimeRepo => ({
-  recordUpstreamMetric: overrides.recordUpstreamMetric ?? (async () => {}),
-  upstreams: overrides.upstreams ?? {
-    getById: async () => null,
-    saveState: async () => {},
-  },
-});
-
-export const stubUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}): UpstreamSnapshot => ({
-  id: 'test-upstream',
-  kind: 'custom',
-  version: 1,
-  config: {},
-  proxyFallbackList: [],
-  ...overrides,
-});
-
-export const stubUpstreamServices = (overrides: Partial<UpstreamServices> = {}): UpstreamServices => ({
-  http: overrides.http ?? { fetcher: () => directFetcher },
-  repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
-});
-
-export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): UpstreamModel => ({
-  id: 'test-model',
-  upstreamModelId: 'test-model',
-  limits: {},
-  kind: 'chat',
-  endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
-  opaqueBlobCompatibilityScope: { bindToUpstream: true },
-  enabledFlags: [],
-  ...overrides,
-});
+export {
+  stubUpstreamModel,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
+  stubUpstreamSnapshot,
+} from '../testing.ts';
 
 export interface RunPipelineOptions<Res> {
   readonly signal?: AbortSignal;

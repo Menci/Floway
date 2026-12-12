@@ -16,7 +16,6 @@
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/http": "workspace:*",
-    "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-control-plane": "workspace:*",
     "@floway-dev/upstream-kimi-code": "workspace:*",
     "hono": "^4.13.20",

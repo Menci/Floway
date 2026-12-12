@@ -1,7 +1,7 @@
 import type { IRInputAssistantItemWithCallIds, IRInputClientItemWithCallIds, IRInputToolResultItemWithCallId, IRInputTurnWithCallIds } from '../../../composition/request/call-ids.ts';
 import { requireStreaming } from '../../../ir/input/streaming.ts';
 import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputDocument, IRInputMedia, IRInputToolResultContentPart, IRInputClientItem } from '../../../ir/input/types.ts';
-import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
+import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
 import { isDataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
@@ -125,8 +125,7 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
       });
       break;
     case 'custom_tool_call':
-      // Freeform calls use the same function wrapper as their declarations; the response path restores the custom shape.
-      toolCalls.push({ id: item.call_id, type: 'function', function: { name: item.name, arguments: JSON.stringify({ input: item.input }) } });
+      toolCalls.push({ id: item.call_id, type: 'custom', custom: { name: item.name, input: item.input } });
       break;
     }
   }
@@ -204,17 +203,17 @@ const normalizeParameters = (schema: Readonly<Record<string, unknown>>): Record<
 
 const toolFromIR = (tool: IRInputTool): OpenAIChatCompletionsTool => {
   if (tool.type === 'custom') {
-    // Chat accepts a freeform declaration natively, but not every upstream that
-    // speaks the Chat wire accepts one, so a freeform tool is projected onto the
-    // function shape that states its single raw string. The caller records the
-    // name so returned function calls can be restored to freeform calls.
+    const format = requireKnownCustomToolFormat(tool.format);
     return {
-      type: 'function',
-      function: {
+      type: 'custom',
+      custom: {
         name: tool.name,
         ...(tool.description === undefined ? {} : { description: tool.description }),
-        parameters: buildCustomToolInputSchema(tool.format),
-        strict: false,
+        ...(format === undefined ? {} : {
+          format: format.type === 'grammar'
+            ? { type: 'grammar', grammar: { definition: format.definition, syntax: format.syntax } }
+            : { type: 'text' },
+        }),
       },
     };
   }
@@ -236,12 +235,14 @@ const toolChoiceFromIR = (choice: IRInputToolChoice): NonNullable<OpenAIChatComp
     type: 'allowed_tools',
     allowed_tools: {
       mode: choice.mode,
-      tools: choice.tools.map(tool => ({ type: 'function', function: { name: tool.name } })),
+      tools: choice.tools.map(tool => tool.type === 'custom'
+        ? { type: 'custom', custom: { name: tool.name } }
+        : { type: 'function', function: { name: tool.name } }),
     },
   };
-  // A freeform declaration is written as a function tool, so a selector naming
-  // it must name the same function.
-  return { type: 'function', function: { name: choice.name } };
+  return choice.type === 'custom'
+    ? { type: 'custom', custom: { name: choice.name } }
+    : { type: 'function', function: { name: choice.name } };
 };
 
 /**

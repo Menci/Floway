@@ -1,3 +1,3 @@
 export * from './quota.ts';
 export * from './state.ts';
-export * from './upstream-metrics.ts';
+export { claudeCodeProbeMetrics, claudeCodeQuotaMetrics, resolveUpstreamMetricDisplays } from './upstream-metrics.ts';

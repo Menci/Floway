@@ -9,11 +9,12 @@ import {
   type PerformanceRange,
 } from './overview';
 import { api, callApi, type ApiResult } from '../../api/client';
+import { dashboardFixedRangeQuery, type ChartBucket } from '../telemetry/dashboard-time';
+import { groupModelNames } from '../telemetry/model-grouping';
 import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot, sameTelemetryBucketGrid, sameTelemetryScope } from '../telemetry/snapshot';
 import type { PerformanceSlice, PerformanceSliceRow, PerformanceSlicesResponse } from '@floway-dev/gateway-contracts';
 import { percentileFromBuckets, type HistogramBucket } from '@floway-dev/protocols/common';
-import { type ChartBucket, type ChartSectionOther, dashboardFixedRangeQuery, groupModelNames, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, type SeriesLegendEntry, stableSeriesHues } from '@floway-dev/web-charts';
-import { OTHER_SERIES_COLOR } from '@floway-dev/web-charts';
+import { type ChartSectionOther, OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, type SeriesLegendEntry, stableSeriesHues } from '@floway-dev/web-charts';
 
 export type PerformanceQuery = { range: PerformanceRange; groupBy: PerformanceGroupBy; filters: PerformanceFilters };
 

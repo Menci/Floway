@@ -3,8 +3,8 @@ import { useState, type Dispatch, type SetStateAction } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 
+import type { DashboardRange } from '../../../src/components/telemetry/dashboard-time';
 import { TelemetryTimeRange } from '../../../src/components/telemetry/time-range';
-import type { DashboardRange } from '@floway-dev/web-charts';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const now = Date.UTC(2026, 9, 10, 14, 30);

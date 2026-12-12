@@ -53,7 +53,7 @@ export function ChatGPTConfig({
       <Button appearance="primary" disabledFocusable={refreshing} icon={refreshing ? <Spinner size="tiny" /> : <ArrowClockwiseRegular />} onClick={() => void refreshCredential()}>
         {t('upstreams.editor.oauth.refresh')}
       </Button>
-      <Button onClick={() => setOpen(value => !value)}>{open ? t('common.cancel') : t('upstreams.editor.oauth.reimport')}</Button>
+      <Button onClick={() => setOpen(value => !value)}>{open ? t('ui.cancel') : t('upstreams.editor.oauth.reimport')}</Button>
     </div>}
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
     {open && !readOnly && <ChatGPTImportForm

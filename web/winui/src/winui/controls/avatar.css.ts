@@ -53,22 +53,6 @@ export const avatarCss = `
   margin: 0;
 }
 
-/* Group pictures use Fluent's Medium square-Avatar radius, one step above
-   the native size-24 Small radius. Their painted surface is inset 2% on every
-   edge to balance circular user pictures without scaling the initials.
-   https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-avatar/library/src/components/Avatar/useAvatarStyles.styles.ts#L119-L122
-   https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-avatar/library/src/components/Avatar/useAvatarStyles.styles.ts#L513-L519 */
-.floway-group-avatar.fui-Avatar {
-  border-radius: var(--borderRadiusMedium);
-}
-
-.floway-group-avatar .fui-Avatar__initials,
-.floway-group-avatar .fui-Avatar__icon {
-  inset: 2%;
-  width: 96%;
-  height: 96%;
-}
-
 /* PersonPicture uses a neutral disc with a card stroke. Identity colors remain
    available through Fluent's explicit non-neutral color variants.
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/PersonPicture/PersonPicture_themeresources.xaml#L5-L13

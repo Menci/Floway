@@ -13,7 +13,8 @@ import type {
   VlessTcpTlsProxyConfig,
   VlessWsTlsProxyConfig,
 } from '@floway-dev/proxy-config';
-import { issuesFromErrors, useIssueText } from '@floway-dev/web-i18n';
+import { useIssueText } from '@floway-dev/web-i18n';
+import { issuesFromErrors } from '@floway-dev/web-lib';
 import { Dropdown, Input, Switch, SecretInput } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

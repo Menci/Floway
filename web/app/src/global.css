@@ -3,7 +3,7 @@
 
    Order is load-bearing: the utilities come after the font so a utility can
    override a face, and before the app's own rules so those can override a
-   utility. The WinUI layer arrives later still, as the stylesheet ../root.tsx
+   utility. The WinUI layer arrives later still, as the stylesheet ./root.tsx
    links by hand, and Griffel later than that at runtime. */
 
 /* Segoe UI Variable is the typeface Fluent's type ramp is drawn for.
@@ -187,7 +187,7 @@ samp {
 /* Inline code is never a boxed token: WinUI has no inline-code chip, and a
    background plus a border plus its own foreground turns a word in a sentence
    into a control. A `pre` states a surface only where it is a framed block --
-   ./components/ui/code-block.tsx -- not merely because it is preformatted.
+   web/ui/src/code-block.tsx -- not merely because it is preformatted.
 
    `:where()` contributes no specificity, so the size is marked important for the
    reason ./components/upstream-editor/mono-label.ts states -- inline code does

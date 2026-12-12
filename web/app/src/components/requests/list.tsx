@@ -21,7 +21,16 @@ import { UpstreamBadge } from '../upstreams/upstream-kind-badge';
 import type { DumpMetadata } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatBytes, formatCompactCount, dateTime, relativeTime, shortDate, NO_READING, useMediaQuery, useNow } from '@floway-dev/web-lib';
-import { EmptyState, Checkbox, Dropdown, OutcomeMessageBar, PANEL_INSET_CLASS, useRouteAddress, useScrollAreaHost, TruncationTooltip } from '@floway-dev/web-ui';
+import {
+  EmptyState,
+  Checkbox,
+  Dropdown,
+  OutcomeMessageBar,
+  PANEL_INSET_CLASS,
+  useRouteAddress,
+  TruncationTooltip,
+} from '@floway-dev/web-ui';
+import { useScrollAreaHost } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Option, Text, ToggleButton, Tooltip, makeStyles, mergeClasses } = fluentComponents;

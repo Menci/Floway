@@ -33,10 +33,10 @@ export const useDiscardGuard = <T,>({ onClose, values }: { onClose: () => void; 
   // Closing the guarded dialog in the same commit that closes this one would
   // unmount the surface mid-exit, so the discard is done from the exit.
   const discardConfirmation = prompt.invocation && <ConfirmDialog
-    actionLabel={t('common.discard.discard')}
-    cancelLabel={t('common.discard.keep')}
+    actionLabel={t('ui.discard.discard')}
+    cancelLabel={t('ui.discard.keep')}
     key={prompt.invocation.key}
-    message={t('common.discard.message')}
+    message={t('ui.discard.message')}
     onConfirm={() => { discarding.current = true; prompt.close(); }}
     onExited={() => {
       if (!discarding.current) return;
@@ -45,7 +45,7 @@ export const useDiscardGuard = <T,>({ onClose, values }: { onClose: () => void; 
     }}
     onOpenChange={open => { if (!open) prompt.close(); }}
     open={prompt.isOpen}
-    title={t('common.discard.title')}
+    title={t('ui.discard.title')}
   />;
 
   return { discardConfirmation, requestClose };

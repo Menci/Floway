@@ -34,7 +34,6 @@ export interface UpstreamRegistration {
 }
 
 export interface UpstreamRegistry {
-  readonly version: number;
   register(registration: UpstreamRegistration): void;
   get(kind: UpstreamKind): UpstreamRegistration;
   list(): readonly UpstreamRegistration[];
@@ -42,12 +41,8 @@ export interface UpstreamRegistry {
 }
 
 const registrations = new Map<UpstreamKind, UpstreamRegistration>();
-let registryVersion = 0;
 
 export const upstreamRegistry: UpstreamRegistry = {
-  get version() {
-    return registryVersion;
-  },
   register(registration) {
     const existing = registrations.get(registration.kind);
     if (existing === registration) return;
@@ -55,7 +50,6 @@ export const upstreamRegistry: UpstreamRegistry = {
       throw new Error(`Upstream kind "${registration.kind}" is already registered in upstreamRegistry`);
     }
     registrations.set(registration.kind, registration);
-    registryVersion += 1;
   },
   get(kind) {
     const registration = registrations.get(kind);
@@ -70,7 +64,6 @@ export const upstreamRegistry: UpstreamRegistry = {
   replaceAllForTesting(next) {
     const previous = [...registrations.values()];
     registrations.clear();
-    registryVersion += 1;
     for (const registration of next) {
       upstreamRegistry.register(registration);
     }

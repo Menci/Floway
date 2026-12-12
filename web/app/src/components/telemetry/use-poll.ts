@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 
-import { dashboardRangeIsCurrent, type DashboardRange } from '@floway-dev/web-charts';
+import { dashboardRangeIsCurrent, type DashboardRange } from './dashboard-time';
 import { usePollWhileVisible } from '@floway-dev/web-ui';
 import type { RefreshControl } from '@floway-dev/web-ui';
 

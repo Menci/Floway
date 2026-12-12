@@ -20,6 +20,10 @@ export interface UsageMetricRecord {
 
 export type UsageQuantities = Partial<Record<BillingMetric, DecimalString>>;
 
+// Disjoint protocol-level token counts. Absent keys mean zero for that
+// token category. No key's count overlaps another's. `tier` is only the normalized
+// upstream observation used in `PricingContext`; it is projected into the
+// generic `pricingSelector` at recording time and is not persisted directly.
 export interface TokenUsage {
   input?: number;
   input_cache_read?: number;
@@ -36,6 +40,9 @@ export interface UsageRecord {
   model: string;
   upstream: string | null;
   hour: string;
+  // Canonical, self-describing selector coordinate for this bucket. The SQL
+  // identity stores its sorted-key JSON form; repository reads expose the typed
+  // object. `{}` is the base coordinate.
   pricingSelector: PricingSelector;
   requests: number;
   metrics: UsageMetricRecord[];
@@ -236,6 +243,3 @@ export const mergeUsageQuantities = (entries: readonly UsageQuantities[]): Usage
   }
   return totals;
 };
-
-export const buildKeyToUserMap = (keys: readonly { readonly id: string; readonly userId: number }[]): Map<string, number> =>
-  new Map(keys.map(key => [key.id, key.userId]));

@@ -1,4 +1,4 @@
-export const uiCommonEn = {
+export const uiEn = {
   calendar: {
     previousMonth: 'Previous month',
     nextMonth: 'Next month',

@@ -1,5 +1,6 @@
 import type { WebSearchBackendErrorCode, WebSearchBackendResult } from '../types.ts';
-import { isJsonObject, sleep } from '@floway-dev/gateway-contracts';
+import { sleep } from '@floway-dev/platform';
+import { isJsonObject } from '@floway-dev/protocols/common';
 
 const discardResponseBody = async (response: Response): Promise<void> => {
   try {

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 
 import type { AccessRecord } from '../../../src/api/types';
 import { resolveAccess } from '../../../src/components/access-control/resolution';
-import type { AccessPrincipal, AccessScope } from '@floway-dev/access-control';
+import type { AccessPrincipal, AccessScope } from '@floway-dev/gateway-access-control';
 import { defaultUserPreferences } from '@floway-dev/protocols/common';
 
 const scope: AccessScope = { kind: 'upstream', upstreamId: 'up_a' };

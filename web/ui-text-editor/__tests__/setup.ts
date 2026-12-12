@@ -1,28 +1,22 @@
 import { uiTextEditorEn } from '../src/locales/en';
 import { uiTextEditorZhHans } from '../src/locales/zh-Hans';
-import { initTestI18n } from '@floway-dev/web-i18n';
+import { initTestI18n } from '@floway-dev/web-i18n/testing';
 import { installDomTestEnvironment } from '@floway-dev/web-lib/testing';
-import { uiCommonEn } from '@floway-dev/web-ui/locales/en';
-import { uiCommonZhHans } from '@floway-dev/web-ui/locales/zh-Hans';
+import { uiEn } from '@floway-dev/web-ui/locales/en';
+import { uiZhHans } from '@floway-dev/web-ui/locales/zh-Hans';
 
 installDomTestEnvironment();
 initTestI18n({
   'en': {
     translation: {
-      common: {
-        ...uiCommonEn,
-        save: 'Save',
-        uiTextEditor: uiTextEditorEn,
-      },
+      ui: uiEn,
+      uiTextEditor: uiTextEditorEn,
     },
   },
   'zh-Hans': {
     translation: {
-      common: {
-        ...uiCommonZhHans,
-        save: '保存',
-        uiTextEditor: uiTextEditorZhHans,
-      },
+      ui: uiZhHans,
+      uiTextEditor: uiTextEditorZhHans,
     },
   },
 });

@@ -3,12 +3,11 @@ import { useMemo } from 'react';
 import type { uiTextEditorEn } from '../locales/en';
 import { withoutUiTextEditorMarkers } from '../markers';
 import { createTypedTranslation, type CatalogTFunction, type FlattenCatalog } from '@floway-dev/web-i18n';
-import type { uiCommonEn } from '@floway-dev/web-ui/locales/en';
+import type { uiEn } from '@floway-dev/web-ui/locales/en';
 
 type EditorTexts = FlattenCatalog<{
-  common: typeof uiCommonEn & {
-    uiTextEditor: typeof uiTextEditorEn;
-  };
+  ui: typeof uiEn;
+  uiTextEditor: typeof uiTextEditorEn;
 }>;
 
 const { useTranslation } = createTypedTranslation<EditorTexts>();

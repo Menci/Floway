@@ -24,7 +24,8 @@ import {
 } from '../store';
 import { supportedLanguages } from '@floway-dev/web-i18n';
 import { dateTime, relativeTime, shortDate, useNow } from '@floway-dev/web-lib';
-import { copyToClipboard, ScrollArea, useCopyToClipboard } from '@floway-dev/web-ui';
+import { copyToClipboard, useCopyToClipboard } from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, Popover, PopoverSurface, PopoverTrigger, Text, Tooltip } = fluentComponents;
@@ -32,10 +33,10 @@ const { Button, Popover, PopoverSurface, PopoverTrigger, Text, Tooltip } = fluen
 const MAX_HISTORY_PREVIEW_ROWS = 2;
 
 const IMPORT_ERROR_KEYS = {
-  notInitialized: 'common.uiTextEditor.importNotReady',
-  invalidSyntax: 'common.uiTextEditor.importInvalidJson',
-  invalidFormat: 'common.uiTextEditor.importInvalidFormat',
-  unsupportedVersion: 'common.uiTextEditor.importUnsupportedVersion',
+  notInitialized: 'uiTextEditor.importNotReady',
+  invalidSyntax: 'uiTextEditor.importInvalidJson',
+  invalidFormat: 'uiTextEditor.importInvalidFormat',
+  unsupportedVersion: 'uiTextEditor.importUnsupportedVersion',
 } as const satisfies Record<UiTextImportErrorCode, string>;
 
 interface PreviewSegment {
@@ -329,7 +330,7 @@ export function EditsPanel({
     }
     if (outcome === 'failed') {
       setCopyState('failed');
-      setErrorNotice(t('common.copy.failed'));
+      setErrorNotice(t('ui.copy.failed'));
       copyTimerRef.current = window.setTimeout(() => setCopyState('idle'), 2000);
       return;
     }
@@ -364,18 +365,18 @@ export function EditsPanel({
   const handlePasteImport = async () => {
     clearNotices();
     if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
-      setErrorNotice(t('common.uiTextEditor.pasteReadError'));
+      setErrorNotice(t('uiTextEditor.pasteReadError'));
       return;
     }
     let rawText: string;
     try {
       rawText = await navigator.clipboard.readText();
     } catch {
-      setErrorNotice(t('common.uiTextEditor.pasteReadError'));
+      setErrorNotice(t('uiTextEditor.pasteReadError'));
       return;
     }
     if (rawText.trim().length === 0) {
-      setErrorNotice(t('common.uiTextEditor.pasteEmptyError'));
+      setErrorNotice(t('uiTextEditor.pasteEmptyError'));
       return;
     }
     try {
@@ -393,8 +394,8 @@ export function EditsPanel({
   };
 
   const headerTitle = viewingHistory
-    ? t('common.uiTextEditor.historyTitle')
-    : t('common.uiTextEditor.panelTitle');
+    ? t('uiTextEditor.historyTitle')
+    : t('uiTextEditor.panelTitle');
 
   return (
     <div
@@ -408,7 +409,7 @@ export function EditsPanel({
             <EditorIconButton
               className="floway-ui-text-editor-header-back"
               icon={<ArrowLeft16Regular />}
-              label={t('common.uiTextEditor.back')}
+              label={t('uiTextEditor.back')}
               onClick={() => setShowHistory(false)}
             />
           )}
@@ -418,7 +419,7 @@ export function EditsPanel({
           {!viewingHistory && historySessions.length > 0 && (
             <EditorIconButton
               icon={<History16Regular />}
-              label={t('common.uiTextEditor.historyTitle')}
+              label={t('uiTextEditor.historyTitle')}
               onClick={() => {
                 clearNotices();
                 setShowHistory(true);
@@ -427,17 +428,17 @@ export function EditsPanel({
           )}
           <EditorIconButton
             icon={<ClipboardPaste16Regular />}
-            label={t('common.uiTextEditor.pasteJson')}
+            label={t('uiTextEditor.pasteJson')}
             onClick={() => void handlePasteImport()}
           />
           {viewingHistory && historySessions.length > 0 && (
             <ConfirmDeleteIconFlyout
-              actionLabel={t('common.uiTextEditor.deleteAllHistoryAction')}
-              cancelLabel={t('common.cancel')}
-              message={t('common.uiTextEditor.deleteAllHistoryMessage')}
+              actionLabel={t('uiTextEditor.deleteAllHistoryAction')}
+              cancelLabel={t('ui.cancel')}
+              message={t('uiTextEditor.deleteAllHistoryMessage')}
               mountNode={mountNode}
-              title={t('common.uiTextEditor.deleteAllHistoryTitle')}
-              triggerLabel={t('common.uiTextEditor.deleteAllHistory')}
+              title={t('uiTextEditor.deleteAllHistoryTitle')}
+              triggerLabel={t('uiTextEditor.deleteAllHistory')}
               onConfirm={() => {
                 clearHistory();
                 setShowHistory(false);
@@ -446,7 +447,7 @@ export function EditsPanel({
           )}
           <EditorIconButton
             icon={<Dismiss16Regular />}
-            label={t('common.uiTextEditor.close')}
+            label={t('uiTextEditor.close')}
             onClick={onClose}
           />
         </div>
@@ -460,11 +461,11 @@ export function EditsPanel({
         >
           {!errorNotice && <CheckmarkCircle16Regular className="flex-none" />}
           <span className="min-w-0 flex-1">
-            {errorNotice ?? t('common.uiTextEditor.exportedNotice')}
+            {errorNotice ?? t('uiTextEditor.exportedNotice')}
           </span>
           <EditorIconButton
             icon={<Dismiss16Regular />}
-            label={t('common.uiTextEditor.close')}
+            label={t('uiTextEditor.close')}
             onClick={clearNotices}
           />
         </div>
@@ -481,7 +482,7 @@ export function EditsPanel({
           >
             {activeEntries.length === 0 ? (
               <div className="floway-ui-text-editor-empty">
-                {t('common.uiTextEditor.emptyHint', { key: getAltKeyLabel() })}
+                {t('uiTextEditor.emptyHint', { key: getAltKeyLabel() })}
               </div>
             ) : (
               activeEntries.map(entry => {
@@ -516,12 +517,12 @@ export function EditsPanel({
                         </span>
                         {!keyExists && (
                           <Tooltip
-                            content={t('common.uiTextEditor.missingKeyNotice')}
+                            content={t('uiTextEditor.missingKeyNotice')}
                             mountNode={mountNode}
                             relationship="label"
                           >
                             <span
-                              aria-label={t('common.uiTextEditor.missingKeyNotice')}
+                              aria-label={t('uiTextEditor.missingKeyNotice')}
                               className="floway-ui-text-editor-missing-icon"
                               role="img"
                             >
@@ -536,7 +537,7 @@ export function EditsPanel({
                       >
                         <EditorIconButton
                           icon={<Delete16Regular />}
-                          label={t('common.uiTextEditor.delete')}
+                          label={t('uiTextEditor.delete')}
                           onClick={() => revertEntry(entry.key)}
                         />
                       </div>
@@ -562,12 +563,12 @@ export function EditsPanel({
                                   <span className="floway-ui-text-editor-diff-before">{change.before}</span>
                                   {alreadyApplied && (
                                     <Tooltip
-                                      content={t('common.uiTextEditor.appliedNotice')}
+                                      content={t('uiTextEditor.appliedNotice')}
                                       mountNode={mountNode}
                                       relationship="label"
                                     >
                                       <span
-                                        aria-label={t('common.uiTextEditor.appliedNotice')}
+                                        aria-label={t('uiTextEditor.appliedNotice')}
                                         className="floway-ui-text-editor-applied-icon"
                                         role="img"
                                       >
@@ -580,7 +581,7 @@ export function EditsPanel({
                                       mountNode={mountNode}
                                       nextOriginal={currentOriginal}
                                       previousOriginal={change.before}
-                                      title={t('common.uiTextEditor.staleNotice')}
+                                      title={t('uiTextEditor.staleNotice')}
                                     />
                                   )}
                                 </span>
@@ -607,14 +608,14 @@ export function EditsPanel({
             <div className="floway-ui-text-editor-footer-start">
               {activeEntries.length > 0 && (
                 <ConfirmDeleteIconFlyout
-                  actionLabel={t('common.uiTextEditor.discardEdits')}
+                  actionLabel={t('uiTextEditor.discardEdits')}
                   align="start"
-                  cancelLabel={t('common.cancel')}
-                  message={t('common.uiTextEditor.discardEditsMessage')}
+                  cancelLabel={t('ui.cancel')}
+                  message={t('uiTextEditor.discardEditsMessage')}
                   mountNode={mountNode}
                   position="above"
-                  title={t('common.uiTextEditor.discardEditsTitle')}
-                  triggerLabel={t('common.uiTextEditor.discardEdits')}
+                  title={t('uiTextEditor.discardEditsTitle')}
+                  triggerLabel={t('uiTextEditor.discardEdits')}
                   onConfirm={clearActive}
                 />
               )}
@@ -626,10 +627,10 @@ export function EditsPanel({
               onClick={() => void handleExport()}
             >
               {copyState === 'copied'
-                ? t('common.copy.copied')
+                ? t('ui.copy.copied')
                 : copyState === 'failed'
-                  ? t('common.copy.failed')
-                  : t('common.uiTextEditor.export')}
+                  ? t('ui.copy.failed')
+                  : t('uiTextEditor.export')}
             </Button>
           </div>
         </>
@@ -657,7 +658,7 @@ export function EditsPanel({
             >
               <div className="floway-ui-text-editor-entry-head">
                 <span className="floway-ui-text-editor-session-time">
-                  {t('common.uiTextEditor.currentEdits')}
+                  {t('uiTextEditor.currentEdits')}
                 </span>
                 <div
                   className="floway-ui-text-editor-header-actions"
@@ -665,26 +666,26 @@ export function EditsPanel({
                 >
                   <EditorIconButton
                     icon={copyState === 'copied' ? <Checkmark16Regular /> : <Copy16Regular />}
-                    label={copyState === 'copied' ? t('common.copy.copied') : t('common.uiTextEditor.export')}
+                    label={copyState === 'copied' ? t('ui.copy.copied') : t('uiTextEditor.export')}
                     onClick={() => void handleExport()}
                   />
                   <ConfirmDeleteIconFlyout
-                    actionLabel={t('common.uiTextEditor.discardEdits')}
-                    cancelLabel={t('common.cancel')}
-                    message={t('common.uiTextEditor.discardEditsMessage')}
+                    actionLabel={t('uiTextEditor.discardEdits')}
+                    cancelLabel={t('ui.cancel')}
+                    message={t('uiTextEditor.discardEditsMessage')}
                     mountNode={mountNode}
-                    title={t('common.uiTextEditor.discardEditsTitle')}
-                    triggerLabel={t('common.uiTextEditor.discardEdits')}
+                    title={t('uiTextEditor.discardEditsTitle')}
+                    triggerLabel={t('uiTextEditor.discardEdits')}
                     onConfirm={clearActive}
                   />
                 </div>
               </div>
               <SessionPreviewLines
-                copiedLabel={t('common.copy.copied')}
+                copiedLabel={t('ui.copy.copied')}
                 copiedSegmentId={copiedSegmentId}
-                copyActionLabel={t('common.copy.action')}
+                copyActionLabel={t('ui.copy.action')}
                 entries={activeEntries}
-                moreLabel={count => t('common.uiTextEditor.moreEdits', { count })}
+                moreLabel={count => t('uiTextEditor.moreEdits', { count })}
                 scopeKey="current"
                 onCopySegment={handleCopySegment}
               />
@@ -727,22 +728,22 @@ export function EditsPanel({
                   >
                     <EditorIconButton
                       icon={sessionCopy.outcomeFor(session.id) === 'copied' ? <Checkmark16Regular /> : <Copy16Regular />}
-                      label={sessionCopy.outcomeFor(session.id) === 'copied' ? t('common.copy.copied') : t('common.uiTextEditor.export')}
+                      label={sessionCopy.outcomeFor(session.id) === 'copied' ? t('ui.copy.copied') : t('uiTextEditor.export')}
                       onClick={() => handleCopySession(session.id)}
                     />
                     <EditorIconButton
                       icon={<Delete16Regular />}
-                      label={t('common.uiTextEditor.deleteHistory')}
+                      label={t('uiTextEditor.deleteHistory')}
                       onClick={() => deleteHistorySession(session.id)}
                     />
                   </div>
                 </div>
                 <SessionPreviewLines
-                  copiedLabel={t('common.copy.copied')}
+                  copiedLabel={t('ui.copy.copied')}
                   copiedSegmentId={copiedSegmentId}
-                  copyActionLabel={t('common.copy.action')}
+                  copyActionLabel={t('ui.copy.action')}
                   entries={session.entries}
-                  moreLabel={count => t('common.uiTextEditor.moreEdits', { count })}
+                  moreLabel={count => t('uiTextEditor.moreEdits', { count })}
                   scopeKey={session.id}
                   onCopySegment={handleCopySegment}
                 />

@@ -100,8 +100,9 @@ export const allocateToolNames = <Restored>(
 };
 
 /**
- * Assigns names independently of tool choice. Both callable kinds become function
- * declarations on these targets, so even ungrouped names may need a suffix.
+ * Assigns names independently of tool choice. Both callable kinds share one flat
+ * tool namespace on these targets (and targets without native custom tools lower
+ * them to functions), so even ungrouped names may need a suffix.
  * Original bare names are reserved before allocation to keep aliases from
  * taking a later declaration's own name.
  *

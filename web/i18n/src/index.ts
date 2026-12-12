@@ -1,4 +1,4 @@
-export { issuesFromErrors, useIssueText } from './form-issues';
+export { useIssueText } from './form-issues';
 export {
   browserLanguage,
   defaultLanguage,
@@ -14,7 +14,6 @@ export {
   ensureLocaleLoaded,
   i18n,
   initI18n,
-  initTestI18n,
   loadLocaleResource,
   refreshTranslations,
   setLanguage,

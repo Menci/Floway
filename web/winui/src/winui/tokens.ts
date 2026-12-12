@@ -25,7 +25,7 @@
 // component restyling an element this layer paints has to escalate to
 // !important; there is none anywhere in this directory, and one outside it
 // should say at the declaration which rule here it is taking back, the way
-// ../components/ui/danger.ts does.
+// web/ui/src/danger.ts does.
 //
 // The rejected alternative was to scope each rule under an ancestor
 // `.fui-FluentProvider`. It reaches portalled surfaces only while Fluent's
@@ -60,7 +60,29 @@
 // narrower scope than the document root — which inherits into mount nodes under
 // either setting of that prop, portalled surfaces included.
 
-import { CHEVRON_TURN_EASING, CHEVRON_TURN_MS, COLLAPSE_ANIMATION_MS, CONTROL_FASTER_ANIMATION_MS, CONTROL_FAST_ANIMATION_MS, CONTROL_FAST_OUT_SLOW_IN_EASING, CONTROL_NORMAL_ANIMATION_MS, EXPAND_ANIMATION_MS, PAGE_ENTER_EASING, PAGE_ENTER_MS, PAGE_ENTER_OFFSET_PX, PAGE_LEAVE_EASING, PAGE_LEAVE_MS, REPOSITION_ANIMATION_MS, REPOSITION_EASING } from './motion';
+import {
+  CHEVRON_TURN_EASING,
+  CHEVRON_TURN_MS,
+  COLLAPSE_ANIMATION_MS,
+  CONTROL_FASTER_ANIMATION_MS,
+  CONTROL_FAST_ANIMATION_MS,
+  CONTROL_FAST_OUT_SLOW_IN_EASING,
+  CONTROL_NORMAL_ANIMATION_MS,
+  EXPAND_ANIMATION_MS,
+  PAGE_ENTER_EASING,
+  PAGE_ENTER_MS,
+  PAGE_ENTER_OFFSET_PX,
+  PAGE_LEAVE_EASING,
+  PAGE_LEAVE_MS,
+  REPOSITION_ANIMATION_MS,
+  REPOSITION_EASING,
+  SLIDE_ENTER_EASING,
+  SLIDE_ENTER_MS,
+  SLIDE_ENTER_OFFSET_PX,
+  SLIDE_EXIT_OFFSET_PX,
+  SLIDE_LEAVE_EASING,
+  SLIDE_LEAVE_MS,
+} from './motion';
 
 export const winuiTokenCss = `
 /* Control fills — the body of a button, combo box, or check box.
@@ -605,6 +627,12 @@ export const winuiTokenCss = `
   --winui-page-enter-duration: ${PAGE_ENTER_MS}ms;
   --winui-page-enter-easing: ${PAGE_ENTER_EASING};
   --winui-page-enter-offset: ${PAGE_ENTER_OFFSET_PX}px;
+  --winui-slide-leave-duration: ${SLIDE_LEAVE_MS}ms;
+  --winui-slide-leave-easing: ${SLIDE_LEAVE_EASING};
+  --winui-slide-enter-duration: ${SLIDE_ENTER_MS}ms;
+  --winui-slide-enter-easing: ${SLIDE_ENTER_EASING};
+  --winui-slide-exit-offset: ${SLIDE_EXIT_OFFSET_PX}px;
+  --winui-slide-enter-offset: ${SLIDE_ENTER_OFFSET_PX}px;
 }
 
 /* The duration every motion clamps to when the OS asks for reduced motion.
@@ -625,7 +653,7 @@ export const winuiTokenCss = `
 
 /* ComboBoxThemeMinWidth, which WinUI puts on the template's Background border so
    the field keeps a body no matter how short the selected value is. Spent by
-   ../components/ui/fluent-form-controls.tsx, where it is the floor a select
+   web/ui/src/fluent-form-controls.tsx, where it is the floor a select
    falls back to.
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L321
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L571 */

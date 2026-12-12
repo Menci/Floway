@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 
 import { applyMigrations } from '../src/migrate.ts';
 import { createNodeSqliteDatabase } from '../src/node-sqlite-database.ts';
-import { MODEL_CATALOG_REVISION, SqlRepo } from '@floway-dev/gateway';
+import { MODEL_CATALOG_REVISION, SqlRepo } from '@floway-dev/gateway-repo';
 import { assertEquals } from '@floway-dev/test-utils';
 
 // The repo layer's own suite runs against sql.js, which — like D1 — coerces a
@@ -28,6 +28,7 @@ const seedKey = (repo: SqlRepo): Promise<void> => repo.apiKeys.save({
   serverSecret: '00'.repeat(32),
   createdAt: '2026-07-26T00:00:00.000Z',
   upstreamIds: null,
+  enabled: true,
   randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,

@@ -4,8 +4,7 @@ import {
   type MeteringUsageOptions,
   type StreamUsageAccumulator,
 } from '../../../common/index.ts';
-import type { TelemetryModelIdentity } from '@floway-dev/gateway-contracts';
-import type { TokenUsage } from '@floway-dev/gateway-repo';
+import type { TelemetryModelIdentity, TokenUsage } from '@floway-dev/gateway-contracts';
 import {
   isOpenAIImagesCompletedEvent,
   type OpenAIImagesStreamItem,

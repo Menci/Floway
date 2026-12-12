@@ -11,7 +11,7 @@ import {
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
 } from '../types.ts';
-import { isJsonObject } from '@floway-dev/gateway-contracts';
+import { isJsonObject } from '@floway-dev/protocols/common';
 
 const TAVILY_SEARCH_URL = 'https://api.tavily.com/search';
 // Tavily Extract batches multiple URLs in one POST so the shim's

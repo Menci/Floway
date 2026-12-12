@@ -3,10 +3,9 @@ import { parseAlphaSearchHttpStage } from './stages/parse-http.ts';
 import { prepareAlphaSearchPassthroughStage } from './stages/prepare-passthrough.ts';
 import { routeAlphaSearchStage } from './stages/route-search.ts';
 import {
-  compileGatewayPipeline,
   createDispatchUpstreamStage,
   createEncodeBufferedHttpStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -14,7 +13,7 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../../common/lib/openai-errors.ts';
@@ -53,10 +52,9 @@ const alphaSearchLocalBranch = compose({
   stages: [executeLocalAlphaSearchStage],
 });
 
-export const getAlphaSearchSubRequestEntry = () =>
-  compileGatewayPipeline(alphaSearchPassthroughBranch);
+export const alphaSearchSubRequestPipeline = alphaSearchPassthroughBranch;
 
-export const alphaSearchEntry = defineHttpRouteEntry(
+export const alphaSearchRoute = defineHttpRoute(
   compose({
     name: 'gateway:alpha-search',
     spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
@@ -74,5 +72,5 @@ export const alphaSearchEntry = defineHttpRouteEntry(
       }),
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );

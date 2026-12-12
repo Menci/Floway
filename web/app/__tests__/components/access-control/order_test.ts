@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { orderedRecords, recordSegments, reorderModelRecords } from '../../../src/components/access-control/order';
-import type { AccessRecord, AccessScope } from '@floway-dev/access-control';
+import type { AccessRecord, AccessScope } from '@floway-dev/gateway-access-control';
 
 const record = (id: number, scope: AccessScope, sortOrder = 0): AccessRecord => ({
   id, scope, sortOrder, principal: { kind: 'user', id: 2 }, values: { 'Model.Use': true }, createdAt: '', updatedAt: '',

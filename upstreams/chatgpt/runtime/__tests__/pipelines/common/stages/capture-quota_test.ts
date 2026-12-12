@@ -16,10 +16,7 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   upstreamSpace,
@@ -28,6 +25,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const upstreamId = 'up_chatgpt_quota';
 

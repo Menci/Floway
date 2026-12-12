@@ -23,13 +23,7 @@ import type {
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  readJsonRequest,
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamServices,
-  testFetcher,
-} from '@floway-dev/test-utils';
+import { readJsonRequest, runPipeline, testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   UpstreamContractError,
@@ -41,6 +35,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 type ChatGPTOp = keyof typeof chatgptPipelines;
 

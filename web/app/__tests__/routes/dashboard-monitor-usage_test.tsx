@@ -2,13 +2,13 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { dashboardFixedBucketFrames } from '../../src/components/telemetry/dashboard-time';
 import { createUsageOverviewLoader } from '../../src/components/usage/data';
 import { i18n } from '../../src/i18n';
 import DashboardMonitorUsage, { clientLoader } from '../../src/routes/dashboard-monitor-usage';
 import { useAuthStore } from '../../src/stores/auth-store';
 import { primeDefaultSession } from '../test-session';
 import { defaultUserPreferences } from '@floway-dev/protocols/common';
-import { dashboardFixedBucketFrames } from '@floway-dev/web-charts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';

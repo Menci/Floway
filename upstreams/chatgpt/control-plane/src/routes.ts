@@ -5,11 +5,8 @@ import { getRepo } from '@floway-dev/gateway-repo';
 import {
   type AuthVars,
   backgroundSchedulerFromContext,
-  type CtxWithJson,
-  fullUpstreamActionError,
   getRuntimeLocation,
   userFromContext,
-  zValidator,
 } from '@floway-dev/gateway-runtime';
 import type { Fetcher } from '@floway-dev/http';
 import type { UpstreamRecord } from '@floway-dev/upstream';
@@ -41,6 +38,8 @@ import {
   resolveControlPlaneFetcher,
   upstreamErrorMessage as errorMessage,
   upstreamRecordEnvelope,
+  zValidator,
+  type CtxWithJson,
   type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
 
@@ -194,14 +193,14 @@ const actionFailure = (error: unknown): { status: 400 | 404 | 502; message: stri
     ? { status: error.status, message: error.message }
     : { status: 502, message: errorMessage(error) };
 
-export const createChatGPTControlPlaneRoutes = ({ saveUpstream }: UpstreamControlPlaneRouteDeps) => {
+export const createChatGPTControlPlaneRoutes = (deps: UpstreamControlPlaneRouteDeps) => {
   // ChatGPT credential import under the unified record-body contract. Create and
   // edit share one endpoint each: the caller posts the draft record; when
   // `record.id !== ''` the produced patch is targeted-persisted, otherwise it is
   // only returned for the front-end to merge into its draft.
   const chatgptOAuthAuthorizeUrl = async (c: CtxWithJson<typeof chatgptOAuthAuthorizeUrlBody>) => {
     const { record, challenge, state } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     return c.json({ authorize_url: buildChatGPTAuthorizeUrl({ state, codeChallenge: challenge }) });
   };
@@ -222,7 +221,7 @@ export const createChatGPTControlPlaneRoutes = ({ saveUpstream }: UpstreamContro
   const chatgptImportExchange = async (c: CtxWithJson<typeof chatgptImportExchangeBody>) => {
     const body = c.req.valid('json');
     const { record } = body;
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     if (record.kind !== 'chatgpt') return c.json({ error: 'Upstream is not a ChatGPT upstream' }, 400);
 
@@ -259,7 +258,7 @@ export const createChatGPTControlPlaneRoutes = ({ saveUpstream }: UpstreamContro
         state: ingestion.state,
         updatedAt: new Date().toISOString(),
       };
-      await saveUpstream({
+      await deps.saveUpstream({
         previous: dbRecord,
         next,
         refreshContext: {
@@ -279,7 +278,7 @@ export const createChatGPTControlPlaneRoutes = ({ saveUpstream }: UpstreamContro
 
   const chatgptOAuthRefresh = async (c: CtxWithJson<typeof chatgptOAuthRefreshBody>) => {
     const { record } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     if (record.kind !== 'chatgpt') return c.json({ error: 'Upstream is not a ChatGPT upstream' }, 400);
     // Refresh is a stateful action on a persisted row — it delegates to
@@ -343,7 +342,7 @@ export const createChatGPTControlPlaneRoutes = ({ saveUpstream }: UpstreamContro
 
   const chatgptRateLimitResetCredits = async (c: CtxWithJson<typeof chatgptRateLimitResetCreditsBody>) => {
     const { record } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     try {
       const access = await chatgptActionAccess({ record, request: c.req.raw });
@@ -366,7 +365,7 @@ export const createChatGPTControlPlaneRoutes = ({ saveUpstream }: UpstreamContro
 
   const chatgptRateLimitResetConsume = async (c: CtxWithJson<typeof chatgptRateLimitResetConsumeBody>) => {
     const { record, credit_id: creditId, idempotency_key: idempotencyKey } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     let access: Awaited<ReturnType<typeof chatgptActionAccess>>;
     try {

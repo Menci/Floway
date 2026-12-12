@@ -20,6 +20,7 @@
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
+    "@hono/zod-validator": "^0.8.0",
     "hono": "^4.13.20",
     "zod": "^4.4.3"
   }

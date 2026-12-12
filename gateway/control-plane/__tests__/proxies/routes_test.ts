@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, test } from 'vitest';
 
-import type { SerializedBackoffRow } from '../../src/proxies/serialize.ts';
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
+import type { SerializedBackoffRow } from '@floway-dev/gateway-contracts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { initSocketDial, resetSocketDialForTesting, type SocketDial } from '@floway-dev/platform';
 import { assertEquals, assertExists } from '@floway-dev/test-utils';

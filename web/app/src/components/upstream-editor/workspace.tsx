@@ -27,7 +27,34 @@ import { MODEL_ERROR_EDITOR_LENGTH, modelErrorExcerpt } from '../upstreams/model
 import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, relativeTime, useEntryRewrite, useMediaQuery, useNow } from '@floway-dev/web-lib';
-import { BackNavigationButton, ConfirmDialog, useDangerTextClass, EmptyStateLine, Input, Switch, PINNED_CARD_FILL_CLASS, ContentLoadingScreen, useNarrowListItemClass, OutcomeMessageBar, RowTitleButton, ScrollArea, SectionHeader, stopRowSelection, TABLE_ACTIONS_WIDTH, TableActions, TableActionsHeader, TableCentredCell, TableCentredHeader, TableColumns, TooltipIconButton, TruncationTooltip, copyOutcomeIcon, useCopyLabel, useCopyToClipboard, useDialogInvocation } from '@floway-dev/web-ui';
+import {
+  BackNavigationButton,
+  ConfirmDialog,
+  useDangerTextClass,
+  EmptyStateLine,
+  Input,
+  Switch,
+  PINNED_CARD_FILL_CLASS,
+  ContentLoadingScreen,
+  useNarrowListItemClass,
+  OutcomeMessageBar,
+  RowTitleButton,
+  SectionHeader,
+  stopRowSelection,
+  TABLE_ACTIONS_WIDTH,
+  TableActions,
+  TableActionsHeader,
+  TableCentredCell,
+  TableCentredHeader,
+  TableColumns,
+  TooltipIconButton,
+  TruncationTooltip,
+  copyOutcomeIcon,
+  useCopyLabel,
+  useCopyToClipboard,
+  useDialogInvocation,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {

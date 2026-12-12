@@ -25,7 +25,15 @@ export interface AccessEvaluation {
   subjectUserId?: number | undefined;
 }
 
-export type AccessPermission = 'Model.Use' | 'Upstream.Audit' | 'Upstream.Edit' | 'User.Audit' | 'Permission.Audit';
+export const ACCESS_PERMISSIONS = [
+  'Model.Use',
+  'Upstream.Audit',
+  'Upstream.Edit',
+  'User.Audit',
+  'Permission.Audit',
+] as const;
+
+export type AccessPermission = (typeof ACCESS_PERMISSIONS)[number];
 export type UpstreamEditLevel = 'off' | 'models' | 'full';
 export const upstreamEditLevelRank: Record<UpstreamEditLevel, number> = { off: 0, models: 1, full: 2 };
 

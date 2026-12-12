@@ -4,11 +4,8 @@ import { z } from 'zod';
 import { createUpstreamRuntimeRepo, getRepo } from '@floway-dev/gateway-repo';
 import {
   type AuthVars,
-  type CtxWithJson,
-  fullUpstreamActionError,
   getRuntimeLocation,
   userFromContext,
-  zValidator,
 } from '@floway-dev/gateway-runtime';
 import type { Fetcher } from '@floway-dev/http';
 import {
@@ -18,7 +15,10 @@ import {
   recordOnlyBody,
   resolveControlPlaneFetcher,
   upstreamErrorMessage,
+  zValidator,
+  type CtxWithJson,
   type DashboardUpstreamRecordBase,
+  type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
 import {
   assertKimiCodeUpstreamRecord,
@@ -50,30 +50,35 @@ export const kimiCodeConfigSchema = z.object({
 
 export const kimiCodeUsageBody = recordOnlyBody;
 
-const kimiCodeUsage = async (c: CtxWithJson<typeof kimiCodeUsageBody>) => {
-  const { record } = c.req.valid('json');
-  const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
-  if (accessError) return c.json({ error: accessError.error }, accessError.status);
-  if (record.kind !== 'kimi-code') return c.json({ error: 'Upstream is not a Kimi Code upstream' }, 400);
-  let config: StoredKimiCodeUpstreamConfig;
-  let fetcher: Fetcher;
-  try {
-    config = parseKimiCodeUpstreamConfig(record.config);
-    fetcher = await resolveControlPlaneFetcher({ override: record.proxy_fallback_list, upstreamId: record.id || undefined, runtimeLocation: getRuntimeLocation(c.req.raw) });
-  } catch (error) {
-    return c.json({ error: upstreamErrorMessage(error) }, 400);
-  }
-  const runtimeRepo = createUpstreamRuntimeRepo(getRepo());
-  const [usage, account] = await Promise.allSettled([
-    refreshKimiCodeUsageProbe(record.id, config, fetcher, runtimeRepo),
-    refreshKimiCodeAccountProbe(record.id, config, fetcher, runtimeRepo),
-  ]);
-  if (usage.status === 'rejected') return c.json({ error: upstreamErrorMessage(usage.reason) }, 502);
-  return c.json({
-    observation: usage.value,
-    account: account.status === 'fulfilled' ? account.value : null,
-    accountError: account.status === 'rejected' ? upstreamErrorMessage(account.reason).replaceAll(config.apiKey, '[redacted]') : null,
-  });
+const createKimiCodeControlPlaneRoutes = (deps: UpstreamControlPlaneRouteDeps) => {
+  const kimiCodeUsage = async (c: CtxWithJson<typeof kimiCodeUsageBody>) => {
+    const { record } = c.req.valid('json');
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
+    if (accessError) return c.json({ error: accessError.error }, accessError.status);
+    if (record.kind !== 'kimi-code') return c.json({ error: 'Upstream is not a Kimi Code upstream' }, 400);
+    let config: StoredKimiCodeUpstreamConfig;
+    let fetcher: Fetcher;
+    try {
+      config = parseKimiCodeUpstreamConfig(record.config);
+      fetcher = await resolveControlPlaneFetcher({ override: record.proxy_fallback_list, upstreamId: record.id || undefined, runtimeLocation: getRuntimeLocation(c.req.raw) });
+    } catch (error) {
+      return c.json({ error: upstreamErrorMessage(error) }, 400);
+    }
+    const runtimeRepo = createUpstreamRuntimeRepo(getRepo());
+    const [usage, account] = await Promise.allSettled([
+      refreshKimiCodeUsageProbe(record.id, config, fetcher, runtimeRepo),
+      refreshKimiCodeAccountProbe(record.id, config, fetcher, runtimeRepo),
+    ]);
+    if (usage.status === 'rejected') return c.json({ error: upstreamErrorMessage(usage.reason) }, 502);
+    return c.json({
+      observation: usage.value,
+      account: account.status === 'fulfilled' ? account.value : null,
+      accountError: account.status === 'rejected' ? upstreamErrorMessage(account.reason).replaceAll(config.apiKey, '[redacted]') : null,
+    });
+  };
+
+  return new Hono<{ Variables: AuthVars }>()
+    .post('/usage', zValidator('json', kimiCodeUsageBody), kimiCodeUsage);
 };
 
 export const kimiCodeControlPlanePlugin = defineUpstreamControlPlanePlugin<KimiCodeDashboardUpstreamRecord>()({
@@ -109,8 +114,7 @@ export const kimiCodeControlPlanePlugin = defineUpstreamControlPlanePlugin<KimiC
     config: { region: 'china', apiKey: '' } satisfies StoredKimiCodeUpstreamConfig,
     state: null,
   }),
-  createRoutes: () => new Hono<{ Variables: AuthVars }>()
-    .post('/usage', zValidator('json', kimiCodeUsageBody), kimiCodeUsage),
+  createRoutes: createKimiCodeControlPlaneRoutes,
 });
 
 export type KimiCodeControlPlaneRoutes = ReturnType<NonNullable<typeof kimiCodeControlPlanePlugin.createRoutes>>;

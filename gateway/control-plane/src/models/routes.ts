@@ -3,9 +3,9 @@ import { type AddressableIdEntry, type CatalogUpstreamMeta, type InternalModel, 
 import { toPublicModel, mergeAliasesIntoModels } from '@floway-dev/gateway-catalog';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { effectiveUpstreamIdsFromContext, userFromContext } from '@floway-dev/gateway-runtime';
-import type { CtxWithQuery } from '@floway-dev/gateway-runtime';
 import type { PublicModel, PublicModelsResponse } from '@floway-dev/protocols/common';
 import type { UpstreamKind } from '@floway-dev/upstream';
+import type { CtxWithQuery } from '@floway-dev/upstream-control-plane';
 
 interface ControlPlaneModel extends PublicModel {
   upstreams: { kind: UpstreamKind; id: string; name: string; hue: number }[];

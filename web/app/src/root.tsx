@@ -1,3 +1,4 @@
+import './boot';
 import { useSyncExternalStore } from 'react';
 import {
   isRouteErrorResponse,

@@ -4,14 +4,15 @@ import { defaultFlagsForCopilotModel } from '../src/defaults.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-// Minimal UpstreamModel stand-in — defaultFlagsForCopilotModel only reads `id`,
-// so `kind`/`endpoints`/`limits` can be blank shape-satisfiers.
-const model = (id: string): Omit<UpstreamModel, 'enabledFlags'> => ({
+const model = (
+  id: string,
+  endpoints: UpstreamModel['endpoints'] = {},
+): Omit<UpstreamModel, 'enabledFlags'> => ({
   id,
   upstreamModelId: id,
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
   kind: 'chat',
-  endpoints: {},
+  endpoints,
   limits: {},
 });
 
@@ -34,4 +35,19 @@ test('defaultFlagsForCopilotModel falls back to rewrite-on when a Claude id carr
   // tuple) narrows the overlay to invalid-placement rewriting.
   assertEquals(defaultFlagsForCopilotModel(model('claude-opus')), REWRITE_ALL);
   assertEquals(defaultFlagsForCopilotModel(model('claude-sonnet-4-5-20250929')), REWRITE_ALL);
+});
+
+test('defaultFlagsForCopilotModel enables custom-tool-shim for Chat-only models but not Responses models', () => {
+  assertEquals(
+    defaultFlagsForCopilotModel(model('gpt-4o', { openaiChatCompletions: {} })),
+    { 'custom-tool-shim': true },
+  );
+  assertEquals(
+    defaultFlagsForCopilotModel(model('gpt-5-codex', { openaiResponses: {} })),
+    {},
+  );
+  assertEquals(
+    defaultFlagsForCopilotModel(model('claude-opus-4-8', { openaiChatCompletions: {} })),
+    { ...DISALLOWED_ONLY, 'custom-tool-shim': true },
+  );
 });

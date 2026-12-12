@@ -4,8 +4,9 @@ import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remend from 'remend';
 
-import { MarkdownLink, markdownRemarkPlugins, markdownUrlTransform, ScrollArea } from '@floway-dev/web-ui';
+import { MarkdownLink, markdownRemarkPlugins, markdownUrlTransform } from '@floway-dev/web-ui/markdown';
 import { highlight, prismTokenStyles } from '@floway-dev/web-ui/prism';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { makeStyles, tokens } = fluentComponents;

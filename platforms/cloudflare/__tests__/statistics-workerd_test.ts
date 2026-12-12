@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { getPlatformProxy, type PlatformProxy, unstable_splitSqlQuery as splitSqlQuery } from 'wrangler';
 
-import { SqlRepo } from '@floway-dev/gateway';
+import { SqlRepo } from '@floway-dev/gateway-repo';
 import { migrationsDir } from '@floway-dev/gateway-repo/migrations-dir';
 import type { SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 
@@ -37,7 +37,7 @@ beforeAll(async () => {
   repo = new SqlRepo(db);
   await repo.apiKeys.save({
     id: 'statistics-key', userId: 1, name: 'Statistics', key: 'statistics-secret',
-    serverSecret: '01'.repeat(32), createdAt: '2026-11-01T00:00:00.000Z',
+    enabled: true, serverSecret: '01'.repeat(32), createdAt: '2026-11-01T00:00:00.000Z',
     upstreamIds: null, randomizeUpstreams: false, deletedAt: null,
     dumpRetentionSeconds: null, openaiResponsesRetentionSeconds: 0,
   });

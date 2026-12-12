@@ -1,6 +1,7 @@
 import { Hono, type Next } from 'hono';
 
 import { createAccessRecord, deleteAccessRecord, getPermissionsData, listAccessRecords, reorderAccessRecords, resolveAccess, updateAccessRecord } from './access-control/routes.ts';
+import { fullUpstreamActionError } from './access-control/upstream-edit.ts';
 import { AGENT_SETUP_ROUTE_PATH, agentSetupControlRoutes } from './agent-setup.ts';
 import { createKey, deleteKey, listKeys, rotateKey, updateKey } from './api-keys/routes.ts';
 import { authLogin, authLogout, authMe } from './auth/routes.ts';
@@ -22,11 +23,12 @@ import { upstreamMetrics } from './upstream-metrics/routes.ts';
 import { fetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
 import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
-import { type AuthedContext, type AuthVars, getRuntimeInfo, userFromContext, zValidator } from '@floway-dev/gateway-runtime';
+import { type AuthedContext, type AuthVars, controlPlaneAuthMiddleware, getRuntimeInfo, userFromContext } from '@floway-dev/gateway-runtime';
 import { upstreamRegistry } from '@floway-dev/upstream';
 import {
   buildCreateUpstreamBodySchema,
   createUpstreamControlPlaneRegistry,
+  zValidator,
   type AnyUpstreamControlPlanePlugin,
   type MergePluginRoutesSchema,
 } from '@floway-dev/upstream-control-plane';
@@ -66,7 +68,7 @@ export const createControlPlaneRoutes = <const Plugins extends readonly AnyUpstr
   const pluginRoutes = new Hono<{ Variables: AuthVars }>();
   for (const plugin of plugins) {
     if (plugin.createRoutes !== undefined) {
-      pluginRoutes.route(`/${plugin.kind}`, plugin.createRoutes({ saveUpstream }));
+      pluginRoutes.route(`/${plugin.kind}`, plugin.createRoutes({ saveUpstream, fullUpstreamActionError }));
     }
   }
   const typedPluginRoutes = pluginRoutes as Hono<
@@ -77,15 +79,18 @@ export const createControlPlaneRoutes = <const Plugins extends readonly AnyUpstr
 
   return new Hono<{ Variables: AuthVars }>()
     .get('/api/health', c => c.json({ status: 'ok', service: 'floway' }))
-    // Quiet 204 to suppress 404 noise from favicon probes; the path is
-    // already in PUBLIC_PATHS so auth lets it through.
     .get('/favicon.ico', () => new Response(null, { status: 204 }))
     .post('/auth/login', zValidator('json', authLoginBody), authLogin)
+    // Public read: the sign-in page renders the site name before authentication.
+    .get('/api/site-settings', getSiteSettings)
+    // Mount control-plane auth structurally after the public endpoints above so
+    // every remaining /api/* and /auth/* route requires a session or API key
+    // without leaking into the data plane.
+    .use('/api/*', controlPlaneAuthMiddleware)
+    .use('/auth/*', controlPlaneAuthMiddleware)
     .post('/auth/logout', authLogout)
     .get('/auth/me', authMe)
     .get('/api/runtime-info', c => c.json(getRuntimeInfo(c.req.raw)))
-    // Public read: the sign-in page renders the site name before authentication.
-    .get('/api/site-settings', getSiteSettings)
     .get('/api/keys', listKeys)
     .post('/api/keys', zValidator('json', createKeyBody), createKey)
     .post('/api/keys/:id/rotate', zValidator('json', rotateKeyBody), rotateKey)

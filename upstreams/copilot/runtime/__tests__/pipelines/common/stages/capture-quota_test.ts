@@ -4,16 +4,13 @@ import { copilotCaptureQuotaStage } from '../../../../src/pipelines/common/stage
 import { readCopilotUpstreamState } from '../../../../src/state.ts';
 import { stubCopilotServices } from '../../../helpers.ts';
 import { compose, defineTerminal, err, ok, required, type HttpHeaders, type Result } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   upstreamSpace,
   type HttpTransportFailure,
   type OutboundHttpFramedResponse,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 const quotaHeaders = (remaining: number): HttpHeaders => [
   ['x-quota-snapshot-premium_interactions', `ent=300&ov=0.0&ovPerm=false&rem=80.0&rst=2026-09-01T00%3A00%3A00Z&totRem=${remaining}`],

@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 
 import { RulePermissions } from '../../../src/components/access-control/permission-list';
 import type { ScopeExpressionData } from '../../../src/components/access-control/scope-expression';
-import type { AccessRecord } from '@floway-dev/access-control';
+import type { AccessRecord } from '@floway-dev/gateway-access-control';
 import { defaultUserPreferences } from '@floway-dev/protocols/common';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 

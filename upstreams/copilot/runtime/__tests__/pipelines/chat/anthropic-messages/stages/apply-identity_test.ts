@@ -11,16 +11,13 @@ import {
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   upstreamSpace,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('copilotAnthropicMessagesApplyIdentityStage', () => {
   test('switches eligible models to Claude Code proxy identity and threads deterministic x-interaction-id', async () => {

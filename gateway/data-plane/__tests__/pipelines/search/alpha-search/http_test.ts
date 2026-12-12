@@ -15,8 +15,26 @@ vi.mock('@floway-dev/gateway-web-search', async importOriginal => {
   const actual = await importOriginal<typeof import('@floway-dev/gateway-web-search')>();
   return {
     ...actual,
-    createLocalWebSearchService: (options: Parameters<typeof actual.createLocalWebSearchService>[0]) =>
-      actual.createLocalWebSearchService({ ...options, resolveBackend: mockResolveConfigured }),
+    createLocalWebSearchService: (options: Parameters<typeof actual.createLocalWebSearchService>[0]) => {
+      const service = actual.createLocalWebSearchService(options);
+      let backendPromise: ReturnType<typeof service.resolveBackend> | null = null;
+      const resolveBackend = (): ReturnType<typeof service.resolveBackend> => {
+        if (backendPromise !== null) return backendPromise;
+        backendPromise = service.loadConfig().then(mockResolveConfigured, error => {
+          backendPromise = null;
+          throw error;
+        });
+        return backendPromise;
+      };
+      return {
+        ...service,
+        resolveBackend,
+        createSession: (sessionOpts: Parameters<typeof service.createSession>[0]) => ({
+          ...service.createSession(sessionOpts),
+          getBackend: resolveBackend,
+        }),
+      };
+    },
   };
 });
 

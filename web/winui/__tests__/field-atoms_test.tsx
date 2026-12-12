@@ -2,7 +2,7 @@ import type { FieldProps } from '@fluentui/react-components';
 import { describe, expect, it } from 'vitest';
 
 import { fluentComponents } from '../src/fluent';
-import { renderInApp } from '../src/testing/render';
+import { renderInApp } from './testing/render';
 import { fieldHorizontalRootAtom, fieldSuccessIconAtom } from '../src/winui/controls/field.css';
 
 const { Field, Input } = fluentComponents;

@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-monitor-requests';
+import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
 import { api, callApi } from '../api/client';
 import type { ApiKey } from '../api/types';
@@ -13,8 +14,8 @@ import { RequestListPanel } from '../components/requests/list';
 import { collectKindFromTargetApi, collectStream, detectCollectKind, type CollectedStream } from '../components/requests/stream-render';
 import { useDumpSubscription } from '../components/requests/use-dump-subscription';
 import type { DumpMetadata, DumpRecord } from '@floway-dev/gateway-contracts';
-import { dashboardWorkspaceHandle, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
-import { DashboardPageHeader, EmptyState, EmptyStateLine, PANE_GAP_CLASS, OpenLinkLabel, OutcomeMessageBar, Panel, RouteLink, usePollWhileVisible, useRefresh } from '@floway-dev/web-ui';
+import { useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
+import { PageHeader, EmptyState, EmptyStateLine, PANE_GAP_CLASS, OpenLinkLabel, OutcomeMessageBar, Panel, RouteLink, usePollWhileVisible, useRefresh } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 export const handle = dashboardWorkspaceHandle;
@@ -154,8 +155,8 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
   };
 
   return (
-    <section className="h-full min-h-0 grid grid-rows-[auto_minmax(0,1fr)] gap-[18px] min-w-0">
-      <DashboardPageHeader description={t('requests.description')} title={t('requests.title')} />
+    <section className="flex flex-col h-full min-h-0 gap-[18px] min-w-0">
+      <PageHeader title={t('requests.title')} />
       {keysError && (keys === null || keys.length === 0) ? (
         <OutcomeMessageBar onDismiss={() => setReplacement({ ...shown, keysError: null })}>{keysError}</OutcomeMessageBar>
       ) : keys === null ? (
@@ -172,7 +173,7 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
           />
         </Panel>
       ) : selectedKeyId ? narrow ? <>
-        <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
+        <Panel className="!block flex-1 overflow-hidden min-w-0" padding="flush">
           <RequestListPanel
             key={selectedKeyId}
             q={q} failures={failures} onFilterChange={changeFilter}
@@ -208,7 +209,7 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
           </DrawerBody>
         </OverlayDrawer>
       </> : (
-        <div className={`h-full min-h-0 min-w-0 grid grid-cols-[minmax(0,1fr)_420px] ${PANE_GAP_CLASS}`}>
+        <div className={`flex-1 min-h-0 min-w-0 grid grid-cols-[minmax(0,1fr)_420px] ${PANE_GAP_CLASS}`}>
           <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
             <RequestDetailPanel collected={loaderData.collected} upstreamCollected={loaderData.upstreamCollected} error={loaderData.recordError} record={loaderData.record} recordId={selectedRecordId} retainLastRecord={false} />
           </Panel>

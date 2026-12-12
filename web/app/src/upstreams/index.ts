@@ -1,5 +1,5 @@
 import { authFetch } from '../api/auth-fetch';
-import { useUserPreferences } from '../lib/use-preferences';
+import { useUserPreferences } from '../stores/use-preferences';
 import { azureWebPlugin } from '@floway-dev/upstream-azure-web';
 import { chatgptWebPlugin } from '@floway-dev/upstream-chatgpt-web';
 import { claudeCodeWebPlugin } from '@floway-dev/upstream-claude-code-web';

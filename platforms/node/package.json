@@ -16,6 +16,8 @@
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-dump": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
+    "@floway-dev/gateway-runtime": "workspace:*",
+    "@floway-dev/gateway-scheduled": "workspace:*",
     "@floway-dev/http": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@hono/node-server": "^2.0.4",
@@ -26,9 +28,11 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@floway-dev/protocols": "workspace:*",
     "@floway-dev/test-utils": "workspace:*",
     "@peculiar/x509": "^1.14.3",
     "@types/node": "^22",
-    "@types/ws": "^8.18.1"
+    "@types/ws": "^8.18.1",
+    "jsonc-parser": "^3.3.1"
   }
 }

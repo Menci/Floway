@@ -1,9 +1,9 @@
 import { expect, test, vi } from 'vitest';
 
+import { collectSpilledFiles } from '../../src/spilled-files.ts';
 import type { DumpWriteRecord } from '@floway-dev/gateway-contracts';
 import { FileDumpStore, initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, mapRunChangeCount } from '@floway-dev/gateway-repo/testing';
-import { collectSpilledFiles } from '@floway-dev/gateway-scheduled';
 import { initFileStore } from '@floway-dev/platform';
 import type { SqlDatabase } from '@floway-dev/platform';
 import { assertEquals, assertExists, MemoryFileStore } from '@floway-dev/test-utils';
@@ -18,6 +18,7 @@ const openDb = async (): Promise<SqlDatabase> => {
     serverSecret: '44'.repeat(32),
     createdAt: '2026-01-01T00:00:00.000Z',
     upstreamIds: null,
+    enabled: true,
     randomizeUpstreams: false,
     deletedAt: null,
     dumpRetentionSeconds: 10 * 365 * 24 * 60 * 60,

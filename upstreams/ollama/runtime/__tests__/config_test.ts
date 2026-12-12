@@ -5,7 +5,8 @@ import {
   parseOllamaUpstreamConfig,
   validateOllamaManualModels,
 } from '../src/config.ts';
-import { assertThrows, stubUpstreamSnapshot } from '@floway-dev/test-utils';
+import { assertThrows } from '@floway-dev/test-utils';
+import { stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('Ollama config validation', () => {
   test('parseOllamaUpstreamConfig trims apiKey and normalizes whitespace-only apiKey to undefined', () => {

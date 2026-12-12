@@ -11,7 +11,7 @@ import { VITE_PROXIED_GATEWAY_PATHS } from '@floway-dev/gateway-contracts';
 import { SUPPORTED_LANGUAGES as supportedLanguages } from '@floway-dev/protocols/common';
 
 // Part of the app's CSS is authored in TypeScript, because its rules spend
-// values the running app spends too: the WinUI layer under src/winui
+// values the running app spends too: the WinUI layer under web/winui/src/winui
 // interpolates the token names and motion durations that the same modules hand
 // to Fluent, and the critical block interpolates the type stack the Fluent
 // theme object is built from. Rendered straight into a `<style>` element that
@@ -37,7 +37,7 @@ import { SUPPORTED_LANGUAGES as supportedLanguages } from '@floway-dev/protocols
 // since this runs in Node.
 const virtualStylesheets = {
   'virtual:floway-critical.css': { exportName: 'criticalCss', module: './src/critical.css.ts' },
-  'virtual:floway-winui.css': { exportName: 'winuiCss', module: '../winui/src/css.ts' },
+  'virtual:floway-winui.css': { exportName: 'winuiCss', module: './src/winui.css.ts' },
 } as const;
 
 // `?url` is a build-time contract: `vite:css` turns it into an emitted asset
@@ -250,31 +250,31 @@ export default defineConfig({
   // re-optimize and reload the already-mounted dashboard.
   optimizeDeps: {
     include: [
+      '@floway-dev/web-charts > d3-shape',
+      '@floway-dev/web-i18n > react-i18next',
+      '@floway-dev/web-ui > overlayscrollbars',
+      '@floway-dev/web-ui > prismjs/components/prism-core',
+      '@floway-dev/web-ui > remark-gfm',
       '@fluentui/react-charts',
       '@fluentui/react-components',
       '@fluentui/react-icons',
       '@hookform/resolvers/zod',
-      'd3-shape',
       'hono/client',
       'i18next',
       'monaco-editor',
       'monaco-yaml',
-      'overlayscrollbars',
-      'prismjs/components/prism-core',
       'react',
       'react-dom/client',
       'react-hook-form',
-      'react-i18next',
       'react-markdown',
       'react-router',
       'react-window',
-      'remark-gfm',
       'remend',
       'yaml',
       'zod',
       'zustand',
     ],
-    // The language scripts src/components/ui/prism.ts registers, which the
+    // The language scripts web/ui/src/prism.ts registers, which the
     // prism-components-esm plugin below rewrites into modules. The dependency
     // optimizer does not run plugin transforms, so pre-bundling them -- which
     // the scanner would do on its own for a bare specifier -- would hand the
@@ -355,7 +355,7 @@ export default defineConfig({
         ...legacyCssBuild,
         // The maps ship, and the chunks keep the trailing `sourceMappingURL`
         // comment that names them: the ErrorBoundary in src/root.tsx restores
-        // its trace through src/lib/source-mapped-stack.ts, and the same
+        // its trace through web/lib/src/source-mapped-stack.ts, and the same
         // comment is what lets devtools resolve a frame on a live instance.
         sourcemap: true,
         rolldownOptions: {
@@ -373,7 +373,7 @@ export default defineConfig({
                 // KiB raw, 492.8 -> 445.1 KiB brotli. The two chart routes pay
                 // 4.1 KiB brotli for the extra chunk boundary.
                 //
-                // Nothing else separates the same way while src/fluent.ts
+                // Nothing else separates the same way while web/winui/src/fluent.ts
                 // imports the component barrel as a namespace, because that
                 // makes every package behind the barrel reachable from the
                 // root route.

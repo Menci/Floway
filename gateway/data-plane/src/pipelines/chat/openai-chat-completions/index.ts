@@ -15,13 +15,13 @@ import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-af
 import { openaiChatCompletionsTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
-import { openaiPanicResponse } from '../../common/lib/openai-errors.ts';
+import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
@@ -39,7 +39,7 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 // Protocol-private request metadata for `stream_options.include_usage`.
 const openaiStreamUsageSpace = defineSpace<{ includeUsage: boolean }, Record<never, never>>();
 
-export const openaiChatCompletionsEntry = defineHttpRouteEntry(
+export const openaiChatCompletionsRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-chat-completions',
     spaces: [
@@ -78,5 +78,5 @@ export const openaiChatCompletionsEntry = defineHttpRouteEntry(
       }),
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );

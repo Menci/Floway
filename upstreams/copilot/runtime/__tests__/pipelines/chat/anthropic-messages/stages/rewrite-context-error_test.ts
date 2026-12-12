@@ -10,11 +10,7 @@ import {
   required,
 } from '@floway-dev/pipeline';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
@@ -22,6 +18,7 @@ import {
   upstreamSpace,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('copilotAnthropicMessagesRewriteContextErrorStage', () => {
   test('rewrites Copilot context-window errors to 400 prompt-too-long protocol error while preserving headers', async () => {

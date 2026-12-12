@@ -4,7 +4,7 @@ import type { UpstreamMetricLabels, UpstreamRecord } from '@floway-dev/upstream-
 // ChatGPT OAuth rotated tokens). Reached from the data plane as a request runs and
 // from operator-triggered control-plane actions alike, so every write goes
 // through the same read-modify-CAS. Structurally compatible with the full
-// UpstreamRepo in packages/gateway.
+// UpstreamRepo in gateway/repo.
 //
 // `saveState` takes the change as a function rather than a finished document
 // because the write is retried: a caller that computed its document from an

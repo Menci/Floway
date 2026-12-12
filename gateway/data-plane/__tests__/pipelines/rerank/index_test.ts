@@ -2,11 +2,12 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { servePipelineHttp } from '../../../src/hosts/http.ts';
+import { compileHttpRoute } from '../../../src/pipelines/common/index.ts';
 import {
-  cohereV1RerankEntry,
-  cohereV2RerankEntry,
-  jinaV1RerankEntry,
-  voyageV1RerankEntry,
+  cohereV1RerankRoute,
+  cohereV2RerankRoute,
+  jinaV1RerankRoute,
+  voyageV1RerankRoute,
 } from '../../../src/pipelines/rerank/index.ts';
 import {
   createTestPipelineEnv,
@@ -36,11 +37,11 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
-const RERANK_ENTRIES = {
-  'cohere-v1': cohereV1RerankEntry,
-  'cohere-v2': cohereV2RerankEntry,
-  'jina-v1': jinaV1RerankEntry,
-  'voyage-v1': voyageV1RerankEntry,
+const RERANK_ROUTES = {
+  'cohere-v1': cohereV1RerankRoute,
+  'cohere-v2': cohereV2RerankRoute,
+  'jina-v1': jinaV1RerankRoute,
+  'voyage-v1': voyageV1RerankRoute,
 } as const;
 
 const makeRerankUpstream = (id: string, sortOrder = 0): UpstreamRecord => ({
@@ -97,7 +98,7 @@ const mountRerankApp = (
   initEnv(() => undefined);
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
-  const rerank = RERANK_ENTRIES[sourceProtocol];
+  const rerank = compileHttpRoute(RERANK_ROUTES[sourceProtocol]);
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {

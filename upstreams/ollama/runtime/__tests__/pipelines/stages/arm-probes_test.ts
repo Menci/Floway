@@ -11,11 +11,7 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamServices,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   upstreamSpace,
   type HttpTransportFailure,
@@ -23,6 +19,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 const cloudUpstream = (overrides: { id?: string; config?: Record<string, unknown> } = {}) =>
   stubUpstreamSnapshot({

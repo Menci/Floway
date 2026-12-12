@@ -8,13 +8,13 @@ import type {
   GatewayServices,
   UsageEntry,
 } from '../space.ts';
-import type {
-  PerformanceOperation,
-  PerformanceTelemetryContext,
-  TelemetryModelIdentity,
+import {
+  mergeUsageQuantities,
+  type PerformanceOperation,
+  type PerformanceTelemetryContext,
+  type TelemetryModelIdentity,
+  type TokenUsage,
 } from '@floway-dev/gateway-contracts';
-import { mergeUsageQuantities } from '@floway-dev/gateway-repo';
-import type { TokenUsage } from '@floway-dev/gateway-repo';
 import {
   createStream,
   type Result,

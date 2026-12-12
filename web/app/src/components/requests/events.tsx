@@ -5,8 +5,17 @@ import { List, useDynamicRowHeight, type ListImperativeAPI, type RowComponentPro
 import { renderStreamEvents, streamEventsCopyText, type CollectKind, type RenderedStreamEvent } from './stream-render';
 import { useTranslation } from '../../i18n/translation';
 import type { DumpStreamEvent } from '@floway-dev/gateway-contracts';
-import { EmptyStateLine, Input, PANEL_BAND_CLASS, useScrollAreaHost, TooltipIconButton, copyOutcomeIcon, useCopyLabel, useCopyToClipboard } from '@floway-dev/web-ui';
+import {
+  EmptyStateLine,
+  Input,
+  PANEL_BAND_CLASS,
+  TooltipIconButton,
+  copyOutcomeIcon,
+  useCopyLabel,
+  useCopyToClipboard,
+} from '@floway-dev/web-ui';
 import { CodeBlock } from '@floway-dev/web-ui/code-block';
+import { useScrollAreaHost } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, Menu, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, Text, mergeClasses } = fluentComponents;
@@ -75,13 +84,13 @@ export function EventList({ events, kind, toolbarStart }: { events: DumpStreamEv
       <div className="min-w-0">{toolbarStart}</div>
       <div className="ml-auto flex items-center gap-2 shrink-0">
         <TooltipIconButton icon={<SearchRegular />} label={t('requests.findEvents')} onClick={() => { setSearchOpen(true); requestAnimationFrame(() => inputRef.current?.focus()); }} />
-        <TooltipIconButton icon={copyOutcomeIcon(outcomeFor())} label={copyLabel(outcomeFor(), t('common.copy.action'))} onClick={() => copy(streamEventsCopyText(kind, events))} />
+        <TooltipIconButton icon={copyOutcomeIcon(outcomeFor())} label={copyLabel(outcomeFor(), t('ui.copy.action'))} onClick={() => copy(streamEventsCopyText(kind, events))} />
         <Menu checkedValues={{ wrap: wrap ? ['on'] : [] }} onCheckedValueChange={(_, data) => setWrap(data.checkedItems.includes('on'))}>
           <MenuTrigger disableButtonEnhancement><Button appearance="subtle" size="small" icon={<MoreHorizontalRegular />} aria-label={t('requests.eventOptions')} /></MenuTrigger>
           <MenuPopover><MenuList>
             <MenuItem onClick={() => setCollapsed(new Set(rendered.map(event => event.index)))}>{t('requests.collapseEvents')}</MenuItem>
             <MenuItem onClick={() => setCollapsed(new Set())}>{t('requests.expandEvents')}</MenuItem>
-            <MenuItemCheckbox name="wrap" value="on">{t('common.bodyViewer.wrap')}</MenuItemCheckbox>
+            <MenuItemCheckbox name="wrap" value="on">{t('ui.bodyViewer.wrap')}</MenuItemCheckbox>
           </MenuList></MenuPopover>
         </Menu>
       </div>
@@ -89,7 +98,7 @@ export function EventList({ events, kind, toolbarStart }: { events: DumpStreamEv
     {searchOpen && <div className={`${PANEL_BAND_CLASS} flex items-center gap-2 shrink-0`}>
       <Input ref={inputRef} className="flex-1" aria-label={t('requests.findEvents')} placeholder={t('requests.findEvents')} value={query} onChange={(_, data) => changeQuery(data.value)} />
       <Text size={200} className="text-fui-fg3 tabular-nums">{filtered.length} / {events.length}</Text>
-      <TooltipIconButton icon={<DismissRegular />} label={t('common.dismiss')} onClick={() => { setSearchOpen(false); changeQuery(''); }} />
+      <TooltipIconButton icon={<DismissRegular />} label={t('ui.dismiss')} onClick={() => { setSearchOpen(false); changeQuery(''); }} />
     </div>}
     {filtered.length === 0 ? <EmptyStateLine className="p-4">{t('requests.noEventMatches')}</EmptyStateLine> : <div {...hostProps} className={mergeClasses(hostProps.className, 'flex-1 min-h-0')}>
       <List

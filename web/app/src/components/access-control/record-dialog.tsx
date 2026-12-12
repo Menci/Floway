@@ -9,18 +9,17 @@ import { PermissionFields } from './permission-fields';
 import { PrincipalPicker } from './principal';
 import { parsePrincipal, principalKey } from './principals';
 import { resolveAccess } from './resolution';
-import { scopeSchema } from './scope';
 import { ScopeEditor, type ScopeExpressionData } from './scope-expression';
 import { filterScopeValues, scopePermissions } from './values';
 import { api, callApi } from '../../api/client';
 import type { AccessRecord } from '../../api/types';
 import { useTranslation, type TFunction } from '../../i18n/translation';
-import type { AccessPrincipal, AccessScope, AccessValues } from '@floway-dev/access-control';
+import { accessScopeSchema, type AccessPrincipal, type AccessScope, type AccessValues } from '@floway-dev/gateway-access-control';
 import { DialogShell, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, DialogActions, DialogTitle, Field, Tab, TabList } = fluentComponents;
-const JsonEditor = lazy(() => import('@floway-dev/web-ui/json-editor').then(module => ({ default: module.JsonEditor })));
+const JsonEditor = lazy(() => import('@floway-dev/web-ui/json-editor'));
 
 interface FormValues { principal: string }
 
@@ -79,7 +78,7 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
   };
   const changeScopeJson = (next: string) => {
     setScopeJson(next);
-    const parsed = scopeSchema.nullable().safeParse(parseJson(next));
+    const parsed = accessScopeSchema.nullable().safeParse(parseJson(next));
     if (!parsed.success) return;
     applyScope(parsed.data);
     setScopeError(null);
@@ -87,7 +86,7 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
 
   const parseJsonScope = (): { scope: AccessScope | null } | null => {
     try {
-      const parsed = scopeSchema.nullable().parse(JSON.parse(scopeJson));
+      const parsed = accessScopeSchema.nullable().parse(JSON.parse(scopeJson));
       changeScope(parsed);
       setScopeError(null);
       return { scope: parsed };
@@ -153,7 +152,7 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
 
   return <>{discardConfirmation}<Suspense fallback={null}><DialogShell
     actions={<DialogActions>
-      <Button disabled={saving} onClick={requestClose}>{t('common.cancel')}</Button>
+      <Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button>
       <Button appearance="primary" disabledFocusable={saving} type="submit">{t('permissions.actions.save')}</Button>
     </DialogActions>}
     onOpenChange={(_, event) => !event.open && !saving && requestClose()}
@@ -199,7 +198,7 @@ const validateVisualScope = (scope: AccessScope | null, setError: (message: stri
     setError(t('permissions.validation.scopeRequired'));
     return null;
   }
-  const parsed = scopeSchema.safeParse(scope);
+  const parsed = accessScopeSchema.safeParse(scope);
   if (parsed.success) return parsed.data;
   setError(formatScopeValidationError(parsed.error, t));
   return null;

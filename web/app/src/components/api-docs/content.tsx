@@ -1,8 +1,20 @@
 import { apiDocsEndpoints, apiDocsGroups, authCurlExample } from './data';
 import { Trans, useTranslation } from '../../i18n/translation';
 import { useAuthStore } from '../../stores/auth-store';
-import { HttpMethodBadge, SECTION_STACK_CLASS, OpenLinkLabel, Panel, RouteLink, ScrollArea, SectionHeader, TableTrailingCell, TableTrailingHeader, TableColumns, useCopyToClipboard } from '@floway-dev/web-ui';
+import {
+  HttpMethodBadge,
+  SECTION_STACK_CLASS,
+  OpenLinkLabel,
+  Panel,
+  RouteLink,
+  SectionHeader,
+  TableTrailingCell,
+  TableTrailingHeader,
+  TableColumns,
+  useCopyToClipboard,
+} from '@floway-dev/web-ui';
 import { CodeBlock } from '@floway-dev/web-ui/code-block';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {

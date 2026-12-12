@@ -41,7 +41,6 @@ const traceTools = async (
   frames: ReturnType<typeof chunk>[],
   options: {
     prefix?: string;
-    customToolNames?: ReadonlySet<string>;
     envelopedFunctionToolNames?: ReadonlySet<string>;
     originalToolNames?: ReadonlyMap<string, { readonly namespace: string; readonly name: string }>;
   } = {},
@@ -59,7 +58,6 @@ const traceTools = async (
   };
   for await (const record of readOpenAIChatCompletionsEvents((async function* () { yield* frames; yield doneFrame(); })(), {
     roundTrip,
-    ...(options.customToolNames === undefined ? {} : { customToolNames: options.customToolNames }),
     ...(options.envelopedFunctionToolNames === undefined ? {} : { envelopedFunctionToolNames: options.envelopedFunctionToolNames }),
     ...(options.originalToolNames === undefined ? {} : { originalToolNames: options.originalToolNames }),
   })) {
@@ -108,13 +106,16 @@ test('tracks native custom input and legacy function arguments in their own inpu
   expect(legacy.fieldState).not.toHaveProperty('tool_calls');
 });
 
-test('keeps a transformed wrapped tool field literal', async () => {
+test('upgrades a native custom tool call when type and custom payload arrive after an id-only opening chunk', async () => {
   const result = await traceTools([
-    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, id: 'wrapped', type: 'function', function: { name: 'wrapped', arguments: '{"input":"hello"}' } }] }, finish_reason: 'tool_calls' }]),
-  ], { customToolNames: new Set(['wrapped']) });
-  expect(result.appends.map(record => ({ text: record.value, referencePieceIds: record.referencePieceIds }))).toEqual([{ text: 'hello', referencePieceIds: undefined }]);
-  expect(result.finalized.targetTurn).toEqual(result.turn);
-  expect(result.finalized).not.toHaveProperty('referencedContentHashes');
+    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, id: 'custom_late' }] }, finish_reason: null }]),
+    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, type: 'custom', custom: { name: 'freeform', input: 'he' } }] }, finish_reason: null }]),
+    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, custom: { input: 'llo' } }] }, finish_reason: 'tool_calls' }]),
+  ]);
+  expect(result.appends.map(record => [record.path.at(-1), record.value])).toEqual([['input', 'he'], ['input', 'llo']]);
+  expect(result.finalized.targetTurn).toMatchObject({
+    tool_calls: [{ id: 'custom_late', type: 'custom', custom: { name: 'freeform', input: 'hello' } }],
+  });
 });
 
 test('buffers and unwraps enveloped function tool arguments across chunks and late names', async () => {

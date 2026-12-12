@@ -1,32 +1,28 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { parse as parseYaml } from 'yaml';
+
 const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
-// Parses the top-level `packages:` sequence from `pnpm-workspace.yaml` without
-// external YAML runtime dependencies so root configs (`eslint.config.ts`,
-// `vitest.config.ts`) stay lightweight to load.
 const readWorkspacePatterns = (repoRoot: string): string[] => {
   const raw = readFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'utf8');
-  const lines = raw.split(/\r?\n/);
-  const patterns: string[] = [];
-  let inPackages = false;
+  const parsed = parseYaml(raw) as unknown;
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { packages?: unknown }).packages)) {
+    throw new Error('pnpm-workspace.yaml must declare a `packages` sequence.');
+  }
 
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed === '' || trimmed.startsWith('#')) continue;
-    if (!/^\s/.test(line)) {
-      if (trimmed === 'packages:') {
-        inPackages = true;
-        continue;
-      }
-      if (inPackages) break;
-      continue;
+  const patterns: string[] = [];
+  for (const entry of (parsed as { packages: unknown[] }).packages) {
+    if (typeof entry !== 'string' || entry.trim() === '') {
+      throw new Error(`Invalid workspace package entry in pnpm-workspace.yaml: ${JSON.stringify(entry)}`);
     }
-    if (!inPackages) continue;
-    const match = /^\s*-\s*['"]?([^'"#\s]+)['"]?/.exec(line);
-    if (match?.[1]) patterns.push(match[1].replace(/\/+$/, ''));
+    const normalized = entry.trim().replace(/\/+$/, '');
+    if (normalized.startsWith('!')) {
+      throw new Error(`Negated pnpm-workspace.yaml pattern is unsupported by workspace discovery: ${normalized}`);
+    }
+    patterns.push(normalized);
   }
 
   if (patterns.length === 0) {
@@ -35,45 +31,21 @@ const readWorkspacePatterns = (repoRoot: string): string[] => {
   return patterns;
 };
 
-const expandPattern = (repoRoot: string, segments: readonly string[], currentRel: string, out: Set<string>): void => {
-  if (segments.length === 0) {
-    const abs = join(repoRoot, currentRel);
-    if (existsSync(join(abs, 'package.json'))) out.add(currentRel);
-    return;
-  }
-
-  const [head, ...rest] = segments;
-  if (head === '*') {
-    const abs = join(repoRoot, currentRel);
-    if (!existsSync(abs)) return;
-    for (const entry of readdirSync(abs, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
-      expandPattern(repoRoot, rest, currentRel ? `${currentRel}/${entry.name}` : entry.name, out);
-    }
-    return;
-  }
-
-  const nextRel = currentRel ? `${currentRel}/${head}` : head!;
-  if (existsSync(join(repoRoot, nextRel))) {
-    expandPattern(repoRoot, rest, nextRel, out);
-  }
-};
-
 export const discoverWorkspacePackageDirs = (repoRoot: string = DEFAULT_REPO_ROOT): string[] => {
   const found = new Set<string>();
   for (const pattern of readWorkspacePatterns(repoRoot)) {
-    expandPattern(repoRoot, pattern.split('/'), '', found);
+    const matches = globSync(pattern, { cwd: repoRoot })
+      .map(match => match.replaceAll('\\', '/').replace(/\/+$/, ''))
+      .filter(rel => {
+        const abs = join(repoRoot, rel);
+        return statSync(abs).isDirectory() && existsSync(join(abs, 'package.json'));
+      });
+    if (matches.length === 0) {
+      throw new Error(`pnpm-workspace.yaml pattern "${pattern}" matched no workspace packages under ${repoRoot}`);
+    }
+    for (const rel of matches) found.add(rel);
   }
   return [...found].sort();
-};
-
-export const discoverWorkspaceRoots = (repoRoot: string = DEFAULT_REPO_ROOT): string[] => {
-  const roots = new Set<string>();
-  for (const pattern of readWorkspacePatterns(repoRoot)) {
-    const root = pattern.split('/')[0];
-    if (root && root !== '*') roots.add(root);
-  }
-  return [...roots].sort();
 };
 
 export const discoverWorkspaceTsconfigs = (repoRoot: string = DEFAULT_REPO_ROOT): string[] => {

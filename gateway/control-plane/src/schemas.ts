@@ -17,9 +17,8 @@
 
 import { z } from 'zod';
 
-import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema } from '@floway-dev/access-control';
-import { RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '@floway-dev/gateway-contracts';
-import { CUSTOM_API_KEY_MAX_LENGTH, KEY_SOURCES } from '@floway-dev/gateway-runtime';
+import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema } from '@floway-dev/gateway-access-control';
+import { CUSTOM_API_KEY_MAX_LENGTH, KEY_SOURCES, RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '@floway-dev/gateway-contracts';
 import { isTelemetryBucketGranularity, MODEL_KINDS, QUOTA_DISPLAYS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
 import { ALL_UPSTREAM_KINDS } from '@floway-dev/upstream';
 import {
@@ -144,6 +143,7 @@ const apiKeyUpstreamIdsSchema = z.array(z.string().min(1))
 
 export const createKeyBody = z.object({
   name: z.string().min(1),
+  enabled: z.boolean().exactOptional(),
   upstream_ids: apiKeyUpstreamIdsSchema,
   randomize_upstreams: z.boolean().exactOptional(),
   dump_retention_seconds: dumpRetentionSecondsSchema.exactOptional(),
@@ -155,6 +155,7 @@ export const rotateKeyBody = z.object(keySourceShape);
 
 export const updateKeyBody = z.object({
   name: z.string().min(1).exactOptional(),
+  enabled: z.boolean().exactOptional(),
   upstream_ids: apiKeyUpstreamIdsSchema,
   randomize_upstreams: z.boolean().exactOptional(),
   dump_retention_seconds: dumpRetentionSecondsSchema.exactOptional(),
@@ -416,7 +417,7 @@ export const siteSettingsBody = z.object({
 // --- data transfer ---
 
 export const importBody = z.object({
-  version: z.literal(28, { error: 'version must be 28 — older export formats are not supported; re-export from the current deployment' }),
+  version: z.literal(29, { error: 'version must be 29 — older export formats are not supported; re-export from the current deployment' }),
   mode: z.enum(['merge', 'replace'], { error: "mode must be 'merge' or 'replace'" }),
   data: z.unknown().exactOptional(),
 });

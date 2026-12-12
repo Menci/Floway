@@ -1,7 +1,8 @@
 import type { WebSearchBackendName } from './types.ts';
 import { currentHour } from '@floway-dev/gateway-contracts';
+import type { WebSearchUsageAction } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
-import type { Repo, WebSearchUsageAction } from '@floway-dev/gateway-repo';
+import type { Repo } from '@floway-dev/gateway-repo';
 
 // Records a single usage row. Hour is computed at write time; `requests`
 // defaults to 1. Throws if the repo write fails — callers wrap this in

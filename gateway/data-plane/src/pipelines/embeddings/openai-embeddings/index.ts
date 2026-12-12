@@ -5,7 +5,7 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -14,11 +14,11 @@ import {
 } from '../../common/index.ts';
 import {
   localApiError,
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../../common/lib/openai-errors.ts';
-import type { TokenUsage } from '@floway-dev/gateway-repo';
+import type { TokenUsage } from '@floway-dev/gateway-contracts';
 import { compose } from '@floway-dev/pipeline';
 import type { OpenAIEmbeddingsResultEx } from '@floway-dev/protocols/openai-embeddings';
 import { protocolOpSpaces } from '@floway-dev/upstream';
@@ -33,7 +33,7 @@ const encodeOpenAIEmbeddingsHttpStage = createEncodeJsonHttpStage({
   wrapNonJson: wrapNonJsonApiError,
 });
 
-export const openaiEmbeddingsEntry = defineHttpRouteEntry(
+export const openaiEmbeddingsRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-embeddings',
     spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
@@ -64,5 +64,5 @@ export const openaiEmbeddingsEntry = defineHttpRouteEntry(
       }),
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );

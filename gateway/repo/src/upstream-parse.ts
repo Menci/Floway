@@ -16,7 +16,7 @@ export const UPSTREAM_HUE_DEGREES = 360;
 // everything else throws, including a float, a wrappable angle, and a missing
 // value. Callers that want row-attributed error messages wrap this in a
 // try/catch and re-throw, mirroring the normalize*/parse* split used by every
-// other row hydrator in `packages/gateway/src/repo/sql.ts`.
+// other row hydrator in `gateway/repo/src/sql.ts`.
 export const normalizeUpstreamHue = (value: unknown): number => {
   if (typeof value !== 'number') throw new Error(`upstreamHue must be a number, got ${typeof value}`);
   if (!Number.isInteger(value) || value < 0 || value >= UPSTREAM_HUE_DEGREES) {

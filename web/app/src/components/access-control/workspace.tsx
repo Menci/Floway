@@ -14,8 +14,8 @@ import { ScopeEditor, type ScopeExpressionData } from './scope-expression';
 import { api, callApi } from '../../api/client';
 import type { AccessRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import type { AccessPrincipal, AccessScope } from '@floway-dev/access-control';
-import { DashboardPageHeader, EmptyState, Input, OutcomeMessageBar, useOutcomeToasts, ResourceListActions, ResourceListPanel, SwitchSetting, TooltipIconButton, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import type { AccessPrincipal, AccessScope } from '@floway-dev/gateway-access-control';
+import { PageHeader, EmptyState, Input, OutcomeMessageBar, useOutcomeToasts, ResourceListActions, ResourceListPanel, SwitchSetting, TooltipIconButton, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, Field, Text } = fluentComponents;
@@ -174,9 +174,8 @@ export function PermissionsWorkspace({ admin, initial }: { admin: boolean; initi
   };
 
   return <section aria-busy={loading || reordering || removing} className="dashboard-page">
-    <DashboardPageHeader
+    <PageHeader
       actions={<ResourceListActions disabled={reordering || removing} onRefresh={() => void refresh()} refreshLabel={t('permissions.actions.refresh')} refreshing={loading} />}
-      description={t('permissions.description')}
       title={t('permissions.title')}
     />
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}

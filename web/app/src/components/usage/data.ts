@@ -8,9 +8,9 @@ import type {
   UsageRange,
 } from './types';
 import { api, callApi, type ApiResult } from '../../api/client';
+import { dashboardFixedRangeQuery } from '../telemetry/dashboard-time';
 import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot, sameTelemetryBucketGrid, sameTelemetryScope } from '../telemetry/snapshot';
 import type { SearchUsageByKeyResponse, SearchUsageByUserResponse, TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
-import { dashboardFixedRangeQuery } from '@floway-dev/web-charts';
 
 const userBucketId = (userId: number) => `user-${userId}`;
 

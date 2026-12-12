@@ -5,11 +5,8 @@ import { createUpstreamRuntimeRepo, getRepo } from '@floway-dev/gateway-repo';
 import {
   type AuthVars,
   backgroundSchedulerFromContext,
-  type CtxWithJson,
-  fullUpstreamActionError,
   getRuntimeLocation,
   userFromContext,
-  zValidator,
 } from '@floway-dev/gateway-runtime';
 import type { Fetcher } from '@floway-dev/http';
 import type { UpstreamRecord } from '@floway-dev/upstream';
@@ -19,6 +16,8 @@ import {
   resolveControlPlaneFetcher,
   upstreamErrorMessage as errorMessage,
   upstreamRecordEnvelope,
+  zValidator,
+  type CtxWithJson,
   type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
 import {
@@ -60,10 +59,10 @@ const parseCopilotDraftConfig = (config: unknown): { config: Record<string, unkn
   return { config, githubHost: normalizeGitHubHost(config.githubHost) };
 };
 
-export const createCopilotControlPlaneRoutes = ({ saveUpstream }: UpstreamControlPlaneRouteDeps) => {
+export const createCopilotControlPlaneRoutes = (deps: UpstreamControlPlaneRouteDeps) => {
   const copilotOAuthDeviceLoginStart = async (c: CtxWithJson<typeof copilotOAuthDeviceLoginStartBody>) => {
     const { record } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     if (record.kind !== 'copilot') return c.json({ error: 'Upstream is not a Copilot upstream' }, 400);
 
@@ -95,7 +94,7 @@ export const createCopilotControlPlaneRoutes = ({ saveUpstream }: UpstreamContro
   // picks up the fresh credential immediately.
   const copilotOAuthDeviceLoginPoll = async (c: CtxWithJson<typeof copilotOAuthDeviceLoginPollBody>) => {
     const { record, deviceCode } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ status: 'error' as const, error: accessError.error }, accessError.status);
     if (record.kind !== 'copilot') return c.json({ status: 'error' as const, error: 'Upstream is not a Copilot upstream' }, 400);
 
@@ -176,7 +175,7 @@ export const createCopilotControlPlaneRoutes = ({ saveUpstream }: UpstreamContro
       const updatedAt = new Date(Math.max(Date.now(), previousUpdatedAt + 1)).toISOString();
       const next: UpstreamRecord = { ...dbRecord, config: configPatch, state: nextState, updatedAt };
       clearInProcessCopilotTokenCache();
-      await saveUpstream({
+      await deps.saveUpstream({
         previous: dbRecord,
         next,
         refreshContext: {
@@ -210,7 +209,7 @@ export const createCopilotControlPlaneRoutes = ({ saveUpstream }: UpstreamContro
   // snapshot rather than blanking the card.
   const copilotQuota = async (c: CtxWithJson<typeof copilotQuotaBody>) => {
     const { record } = c.req.valid('json');
-    const accessError = await fullUpstreamActionError(userFromContext(c), record.id);
+    const accessError = await deps.fullUpstreamActionError(userFromContext(c), record.id);
     if (accessError) return c.json({ error: accessError.error }, accessError.status);
     if (record.kind !== 'copilot') return c.json({ error: 'Upstream is not a Copilot upstream' }, 400);
 

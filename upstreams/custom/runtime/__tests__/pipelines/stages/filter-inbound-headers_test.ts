@@ -2,12 +2,9 @@ import { describe, expect, test } from 'vitest';
 
 import { customFilterInboundHeadersStage } from '../../../src/pipelines/stages/filter-inbound-headers.ts';
 import { compose, defineTerminal, getHeaders, required, type HttpHeaders } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamServices,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import { upstreamSpace, type UpstreamSnapshot } from '@floway-dev/upstream';
+import { stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('customFilterInboundHeadersStage', () => {
   test('emits repeated ingress header rules in declared order, drops unconfigured headers, and consumes inbound.http.headers', async () => {

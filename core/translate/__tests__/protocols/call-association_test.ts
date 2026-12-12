@@ -29,6 +29,19 @@ const chatFrames = (name: string, arguments_: string, legacy = false): ProtocolF
   doneFrame(),
 ];
 
+const chatCustomFrames = (name: string, input: string): ProtocolFrame<OpenAIChatCompletionsStreamEvent>[] => [
+  eventFrame({
+    id: 'chat', object: 'chat.completion.chunk', created: 1, model: 'm',
+    choices: [{
+      index: 0, delta: {
+        role: 'assistant', reasoning_content: 'native reasoning',
+        tool_calls: [{ index: 0, type: 'custom', id: 'native', custom: { name, input } }],
+      }, finish_reason: 'tool_calls',
+    }],
+  }),
+  doneFrame(),
+];
+
 const messagesFrames = (name: string, input: string | string[] | Record<string, unknown>): ProtocolFrame<AnthropicMessagesStreamEventEx>[] => [
   eventFrame({ type: 'message_start', message: { id: 'message', type: 'message', role: 'assistant', model: 'm', content: [], stop_reason: null, stop_sequence: null, stop_details: null, container: null, usage: createAnthropicMessagesUsage(1, 0) } }),
   eventFrame({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: 'native reasoning', signature: 'native signature' } }),
@@ -111,7 +124,7 @@ test.each<readonly ['chat' | 'messages', 'function' | 'custom']>([['chat', 'cust
   const source: CanonicalOpenAIResponsesPayload = { stream: true, input: [{ type: 'message', role: 'user', content: 'start' }], tools: [group(kind)] };
   const args = kind === 'function' ? '{}' : '{"input":"raw"}';
   const result = target === 'chat'
-    ? await collectOpenAIResponsesProtocolEventsToResult(expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(source, options)).events(iterate(chatFrames('web_run', args))))
+    ? await collectOpenAIResponsesProtocolEventsToResult(expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(source, options)).events(iterate(kind === 'custom' ? chatCustomFrames('web_run', 'raw') : chatFrames('web_run', args))))
     : await collectOpenAIResponsesProtocolEventsToResult(expectTrip(await routeOpenAIResponsesViaAnthropicMessages(source, options)).events(iterate(messagesFrames('web_run', args))));
   const call = result.output.find(item => item.type === 'function_call' || item.type === 'custom_tool_call');
   if (call === undefined) throw new Error('Expected the public callable and its replay sidecar.');
@@ -137,11 +150,17 @@ test.each<readonly ['chat' | 'messages', 'function' | 'custom']>([['chat', 'cust
     if (target === 'chat') {
       const trip = expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(request, options));
       expect(trip.target.tools?.map(tool => tool.type === 'function' ? tool.function.name : tool.custom.name)).toEqual(['web_run_2', 'web_run']);
-      expect(trip.target.tool_choice).toEqual({ type: 'allowed_tools', allowed_tools: { mode: 'required', tools: [{ type: 'function', function: { name: 'web_run_2' } }] } });
+      expect(trip.target.tool_choice).toEqual({
+        type: 'allowed_tools',
+        allowed_tools: {
+          mode: 'required',
+          tools: [kind === 'custom' ? { type: 'custom', custom: { name: 'web_run_2' } } : { type: 'function', function: { name: 'web_run_2' } }],
+        },
+      });
       const calls = trip.target.messages.flatMap(message => message.role === 'assistant' ? message.tool_calls ?? [] : []);
       expect(calls.map(item => item.type === 'function' ? item.function.name : item.custom.name)).toEqual(['web_run', 'web_run_2']);
       expect(trip.target.messages[0]).toMatchObject({ reasoning_content: 'native reasoning' });
-      const returned = await collectOpenAIResponsesProtocolEventsToResult(trip.events(iterate(chatFrames('web_run_2', args))));
+      const returned = await collectOpenAIResponsesProtocolEventsToResult(trip.events(iterate(kind === 'custom' ? chatCustomFrames('web_run_2', 'raw') : chatFrames('web_run_2', args))));
       expect(returned.output.find(item => item.type === 'function_call' || item.type === 'custom_tool_call')).toMatchObject({ type: kind === 'function' ? 'function_call' : 'custom_tool_call', name: 'run', namespace: 'web' });
     } else {
       const trip = expectTrip(await routeOpenAIResponsesViaAnthropicMessages(request, options));

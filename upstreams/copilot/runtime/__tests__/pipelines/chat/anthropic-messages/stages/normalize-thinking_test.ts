@@ -11,11 +11,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
   protocolOpSpaces,
@@ -25,6 +21,7 @@ import {
   type OperationStreamError,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
   test('promotes thinking display to summarized on request and omits thinking deltas while preserving signatures on response', async () => {

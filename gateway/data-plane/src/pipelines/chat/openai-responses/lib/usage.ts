@@ -8,7 +8,7 @@ import {
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
-import { readJsonNumber } from '@floway-dev/gateway-contracts';
+import { readJsonNumber } from '../../common/lib/json-number.ts';
 import {
   billableServiceTier,
   isJsonObject,

@@ -2,14 +2,14 @@ import type { Context } from 'hono';
 
 import { ANCHORS, isIpV4, isIpV6 } from './egress-probe.ts';
 import { backoffRowsToJson, proxyRecordToJson } from './serialize.ts';
+import { resolveUpstreamAccesses } from '../access-control/upstream-edit.ts';
 import type { createProxyBody, proxyOptionsQuery, resetBackoffBody, testProxyBody, updateProxyBody } from '../schemas.ts';
-import { shortId } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { resolveUpstreamAccesses, userFromContext } from '@floway-dev/gateway-runtime';
-import { type CtxWithJson, type CtxWithQuery } from '@floway-dev/gateway-runtime';
+import { shortId, userFromContext } from '@floway-dev/gateway-runtime';
 import { getHttpContentDecoders, getSocketDial } from '@floway-dev/platform';
 import { ProxyDialError, runProxiedRequest, type ProxyRequestTarget } from '@floway-dev/proxy';
 import { parseProxyUri, type ProxyConfig } from '@floway-dev/proxy-config';
+import type { CtxWithJson, CtxWithQuery } from '@floway-dev/upstream-control-plane';
 
 const proxyUriValidationError = (err: unknown): string => {
   const raw = err instanceof Error ? err.message : String(err);

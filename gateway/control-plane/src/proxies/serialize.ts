@@ -8,8 +8,6 @@ import type { SerializedBackoffRow, SerializedProxyRecord } from '@floway-dev/ga
 import type { BackoffRow, ProxyRecord } from '@floway-dev/gateway-repo';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 
-export type { SerializedBackoffRow, SerializedProxyRecord };
-
 export const proxyRecordToJson = (record: ProxyRecord): SerializedProxyRecord => ({
   id: record.id,
   name: record.name,

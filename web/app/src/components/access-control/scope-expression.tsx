@@ -8,7 +8,7 @@ import { type TFunction, useTranslation } from '../../i18n/translation';
 import { GroupIdentity } from '../groups/identity';
 import { UpstreamBadge } from '../upstreams/upstream-kind-badge';
 import { UserIdentity } from '../users/identity';
-import type { AccessScope } from '@floway-dev/access-control';
+import type { AccessScope } from '@floway-dev/gateway-access-control';
 import { FieldClearIcon, InlineCombobox, TooltipIconButton } from '@floway-dev/web-ui';
 import { highlight, prismTokenStyles } from '@floway-dev/web-ui/prism';
 import { fluentComponents } from '@floway-dev/web-winui';

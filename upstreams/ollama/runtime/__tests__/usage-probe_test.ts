@@ -10,18 +10,14 @@ import {
   refreshOllamaUsageProbe,
 } from '../src/usage-probe.ts';
 import { directFetcher, HttpTransportError, type Fetcher } from '@floway-dev/http';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamServices,
-  withMockedFetch,
-} from '@floway-dev/test-utils';
+import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type HttpCaptureRequest,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const UPSTREAM_ID = 'up_ollama_usage';
 

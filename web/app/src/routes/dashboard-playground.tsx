@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-playground';
+import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
 import { api, callApi } from '../api/client';
 import type { ApiKey, ControlPlaneModel } from '../api/types';
@@ -33,8 +34,22 @@ import {
   type PlaygroundMessage,
 } from '../components/playground/request';
 import { streamPlaygroundText } from '../components/playground/stream';
-import { dashboardWorkspaceHandle, errorMessage, isAbortError, prefersReducedMotion, useMediaQuery } from '@floway-dev/web-lib';
-import { DashboardPageHeader, EmptyState, EmptyStateLine, Combobox, Dropdown, Textarea, PANE_GAP_CLASS, OutcomeMessageBar, Panel, ScrollArea, SectionHeader, TooltipIconButton, useDialogInvocation } from '@floway-dev/web-ui';
+import { errorMessage, isAbortError, prefersReducedMotion, useMediaQuery } from '@floway-dev/web-lib';
+import {
+  PageHeader,
+  EmptyState,
+  EmptyStateLine,
+  Combobox,
+  Dropdown,
+  Textarea,
+  PANE_GAP_CLASS,
+  OutcomeMessageBar,
+  Panel,
+  SectionHeader,
+  TooltipIconButton,
+  useDialogInvocation,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 export const handle = dashboardWorkspaceHandle;
@@ -92,7 +107,6 @@ export async function clientLoader(): Promise<LoaderData> {
 }
 
 const useStyles = makeStyles({
-  toolbar: { borderBottom: `1px solid ${tokens.colorNeutralStroke3}` },
   // No third foreground step exists upstream, so the hover accent is held
   // through the press. Fluent clears forced-color-adjust on a reached button,
   // so the forced-colours Highlight pairing has to be restated here.
@@ -389,14 +403,12 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
 
   return (
     <>
+      <PageHeader
+        actions={narrow ? <Button appearance="subtle" aria-label={t('playground.settings.title')} icon={<SettingsRegular />} onClick={() => setSettingsOpen(true)} /> : undefined}
+        title={t('playground.title')}
+      />
       <section className={`h-full min-h-[560px] min-w-0 grid grid-cols-[minmax(0,1fr)_320px] ${PANE_GAP_CLASS} max-[1100px]:grid-cols-1`}>
-        <div className="min-h-0 min-w-0 grid grid-rows-[auto_auto_minmax(0,1fr)_auto] gap-3">
-          <DashboardPageHeader
-            actions={narrow ? <Button appearance="subtle" aria-label={t('playground.settings.title')} icon={<SettingsRegular />} onClick={() => setSettingsOpen(true)} /> : undefined}
-            className={`pb-3 ${s.toolbar}`}
-            description={t('playground.description')}
-            title={t('playground.title')}
-          />
+        <div className="min-h-0 min-w-0 grid grid-rows-[auto_minmax(0,1fr)_auto] gap-3">
           <div className="grid gap-2">
             <Button
               appearance="subtle"
@@ -447,7 +459,7 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
           </ScrollArea>
           <PlaygroundComposer
             canSend={sendTarget !== null}
-            cancelLabel={t('common.cancel')}
+            cancelLabel={t('ui.cancel')}
             draft={draft}
             imageEnabled={imageEnabled}
             imageLabel={t('playground.actions.image')}

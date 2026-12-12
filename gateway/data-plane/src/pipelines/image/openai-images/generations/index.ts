@@ -1,10 +1,9 @@
 import { parseOpenAIImagesGenerationsHttpStage } from './stages/parse-http.ts';
 import {
-  compileGatewayPipeline,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -14,7 +13,7 @@ import {
 } from '../../../common/index.ts';
 import {
   localApiError,
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../../common/lib/openai-errors.ts';
 import { openaiImagesUsageOptions } from '../lib/usage.ts';
@@ -49,10 +48,9 @@ const openaiImagesGenerationsCore = compose({
   ],
 });
 
-export const getOpenAIImagesGenerationsSubRequestEntry = () =>
-  compileGatewayPipeline(openaiImagesGenerationsCore);
+export const openaiImagesGenerationsSubRequestPipeline = openaiImagesGenerationsCore;
 
-export const openaiImagesGenerationsEntry = defineHttpRouteEntry(
+export const openaiImagesGenerationsRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-images-generations',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],
@@ -64,5 +62,5 @@ export const openaiImagesGenerationsEntry = defineHttpRouteEntry(
       openaiImagesGenerationsCore,
     ],
   }),
-  openaiPanicResponse,
+  renderOpenAIHostError,
 );

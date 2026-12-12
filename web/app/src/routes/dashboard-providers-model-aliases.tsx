@@ -11,7 +11,28 @@ import { AliasDialog } from '../components/model-alias/dialog';
 import { computeAliasWarnings, modelAliasWarningText } from '../components/model-alias/warnings';
 import { indexCatalog } from '../components/models/catalog-index';
 import type { ModelAlias } from '@floway-dev/protocols/common';
-import { ConfirmDialog, DashboardPageHeader, EmptyStateLine, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListEmptyState, ResourceListPanel, ScrollArea, TABLE_ACTIONS_WIDTH, TableActions, TableActionsHeader, TableCentredCell, TableCentredHeader, TableColumns, TooltipIconButton, TruncationTooltip, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import {
+  ConfirmDialog,
+  PageHeader,
+  EmptyStateLine,
+  OutcomeMessageBar,
+  useOutcomeToasts,
+  Panel,
+  ResourceListActions,
+  ResourceListEmptyState,
+  ResourceListPanel,
+  TABLE_ACTIONS_WIDTH,
+  TableActions,
+  TableActionsHeader,
+  TableCentredCell,
+  TableCentredHeader,
+  TableColumns,
+  TooltipIconButton,
+  TruncationTooltip,
+  useDialogInvocation,
+  useRefresh,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Table, TableBody, TableCell, TableCellLayout, TableHeader, TableHeaderCell, TableRow, Text, Tooltip } = fluentComponents;
@@ -93,7 +114,7 @@ export default function DashboardProvidersModelAliases({ loaderData }: Route.Com
   };
 
   return <section className="dashboard-page">
-    <DashboardPageHeader
+    <PageHeader
       actions={<ResourceListActions
         createDisabled={aliases === null}
         createLabel={t('models.aliases.actions.create')}
@@ -103,7 +124,6 @@ export default function DashboardProvidersModelAliases({ loaderData }: Route.Com
         refreshLabel={t('models.aliases.actions.refresh')}
         refreshing={refreshing}
       />}
-      description={t('models.aliases.description')}
       title={t('models.aliases.title')}
     />
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{t('models.aliases.errors.message', { message: error })}</OutcomeMessageBar>}

@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import en from '../../src/i18n/locales/en';
 import zhHans from '../../src/i18n/locales/zh-Hans';
-import { leafEntries } from '@floway-dev/web-i18n/keys';
-import { InlineMarkdown } from '@floway-dev/web-ui';
+import { leafEntries } from '@floway-dev/web-i18n/testing';
+import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const locales = { en, 'zh-Hans': zhHans };

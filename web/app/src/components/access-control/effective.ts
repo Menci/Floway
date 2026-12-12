@@ -1,12 +1,12 @@
 import { orderedRecords } from './order';
 import { filterPrincipalRecords, principalName } from './principals';
 import { resolveAccess } from './resolution';
-import { scopeContains, scopeKey, scopeKind, scopeResourceName } from './scope';
+import { scopeContains, scopeKind, scopeResourceName } from './scope';
 import type { ScopeExpressionData } from './scope-expression';
 import { permissionValueLabel } from './values';
 import type { AccessRecord } from '../../api/types';
 import type { TFunction } from '../../i18n/translation';
-import type { AccessPermission, AccessPrincipal, AccessScope, PermissionDecisions } from '@floway-dev/access-control';
+import { accessScopeKey, type AccessPermission, type AccessPrincipal, type AccessScope, type PermissionDecisions } from '@floway-dev/gateway-access-control';
 
 export const selectPermissionRules = ({ records, principal, scope, showEffective, data }: {
   records: readonly AccessRecord[];
@@ -32,7 +32,7 @@ export const permissionSearchText = (record: AccessRecord, data: ScopeExpression
   const scope = record.scope;
   const kind = scopeKind(scope)!;
   return [
-    principalName(record.principal, data), scope.kind, scopeKey(scope), scopeResourceName(scope, data) ?? '',
+    principalName(record.principal, data), scope.kind, accessScopeKey(scope), scopeResourceName(scope, data) ?? '',
     t(`permissions.scope.kinds.${kind}`),
     scope.kind === 'upstreamModel' ? scope.model.value : '',
     ...Object.keys(record.values).flatMap(key => {

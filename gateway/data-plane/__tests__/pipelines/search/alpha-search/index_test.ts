@@ -2,9 +2,10 @@ import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
+import { compileHttpRoute } from '../../../../src/pipelines/common/index.ts';
 import {
-  alphaSearchEntry,
-  getAlphaSearchSubRequestEntry,
+  alphaSearchRoute,
+  alphaSearchSubRequestPipeline,
 } from '../../../../src/pipelines/search/alpha-search/index.ts';
 import {
   createTestPipelineEnv,
@@ -25,6 +26,7 @@ import type {
   WebSearchConfig,
 } from '@floway-dev/gateway-web-search';
 import {
+  compile,
   createHostScope,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
@@ -40,8 +42,26 @@ vi.mock('@floway-dev/gateway-web-search', async importOriginal => {
   const actual = await importOriginal<typeof import('@floway-dev/gateway-web-search')>();
   return {
     ...actual,
-    createLocalWebSearchService: (options: Parameters<typeof actual.createLocalWebSearchService>[0]) =>
-      actual.createLocalWebSearchService({ ...options, resolveBackend: mockResolveConfigured }),
+    createLocalWebSearchService: (options: Parameters<typeof actual.createLocalWebSearchService>[0]) => {
+      const service = actual.createLocalWebSearchService(options);
+      let backendPromise: ReturnType<typeof service.resolveBackend> | null = null;
+      const resolveBackend = (): ReturnType<typeof service.resolveBackend> => {
+        if (backendPromise !== null) return backendPromise;
+        backendPromise = service.loadConfig().then(mockResolveConfigured, error => {
+          backendPromise = null;
+          throw error;
+        });
+        return backendPromise;
+      };
+      return {
+        ...service,
+        resolveBackend,
+        createSession: (sessionOpts: Parameters<typeof service.createSession>[0]) => ({
+          ...service.createSession(sessionOpts),
+          getBackend: resolveBackend,
+        }),
+      };
+    },
   };
 });
 
@@ -140,7 +160,7 @@ const mountAlphaSearchApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/alpha/search', c => servePipelineHttp(c, alphaSearchEntry));
+  app.post('/alpha/search', c => servePipelineHttp(c, compileHttpRoute(alphaSearchRoute)));
   return app;
 };
 
@@ -325,7 +345,7 @@ describe('pipelines/search/alpha-search', () => {
       // Sub-request entry runs cleanly with zero model usage rows.
       const subBg: Promise<unknown>[] = [];
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const call = host.run(getAlphaSearchSubRequestEntry(), {
+      const call = host.run(compile(alphaSearchSubRequestPipeline), {
         'inbound.http.headers': [],
         payload: { id: 'sub-1', commands: { search_query: [{ q: 'hosted' }] } },
       }, env.services.subRequestServices());
@@ -386,7 +406,7 @@ describe('pipelines/search/alpha-search', () => {
       // Sub-request entry preserves optional outbound.http.dialStartedAt as a transport fact.
       const subBg: Promise<unknown>[] = [];
       const subHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const subCall = subHost.run(getAlphaSearchSubRequestEntry(), {
+      const subCall = subHost.run(compile(alphaSearchSubRequestPipeline), {
         'inbound.http.headers': [],
         payload: { id: 'sub-dial', commands: { search_query: [{ q: 'dial timing' }] } },
       }, env.services.subRequestServices());
@@ -401,7 +421,7 @@ describe('pipelines/search/alpha-search', () => {
       // Compiled HTTP entry consumes outbound.http.dialStartedAt at route-search without leaking it.
       const entryBg: Promise<unknown>[] = [];
       const entryHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { entryBg.push(p); } });
-      const entryCall = entryHost.run(alphaSearchEntry.entry, {
+      const entryCall = entryHost.run(compileHttpRoute(alphaSearchRoute).entry, {
         'inbound.http.url': 'http://localhost/alpha/search',
         'inbound.http.method': 'POST',
         'inbound.http.headers': [['content-type', 'application/json']],
@@ -444,7 +464,7 @@ describe('pipelines/search/alpha-search', () => {
     }, async () => {
       const subBg: Promise<unknown>[] = [];
       const subHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const subCall = subHost.run(getAlphaSearchSubRequestEntry(), {
+      const subCall = subHost.run(compile(alphaSearchSubRequestPipeline), {
         'inbound.http.headers': [],
         payload: { id: 'sub-no-dial', commands: { search_query: [{ q: 'no dial' }] } },
       }, env.services.subRequestServices());

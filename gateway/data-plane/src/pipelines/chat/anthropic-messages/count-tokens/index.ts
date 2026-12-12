@@ -6,7 +6,7 @@ import {
 import {
   createEncodeJsonHttpStage,
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -25,8 +25,8 @@ import {
   unwrapAnthropicMessagesAffinity,
 } from '../lib/affinity.ts';
 import {
+  renderAnthropicMessagesHostError,
   anthropicMessagesMissingModelError,
-  anthropicMessagesPanicResponse,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
   wrapNonJsonAnthropicMessagesError,
@@ -82,7 +82,7 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
   },
 });
 
-export const anthropicMessagesCountTokensEntry = defineHttpRouteEntry(
+export const anthropicMessagesCountTokensRoute = defineHttpRoute(
   compose({
     name: 'gateway:anthropic-messages-count-tokens',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens, chatTranslationSpace],
@@ -114,5 +114,5 @@ export const anthropicMessagesCountTokensEntry = defineHttpRouteEntry(
       }),
     ],
   }),
-  anthropicMessagesPanicResponse,
+  renderAnthropicMessagesHostError,
 );

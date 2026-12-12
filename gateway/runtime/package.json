@@ -11,26 +11,38 @@
     "./testing": {
       "import": "./__tests__/testing.ts",
       "types": "./__tests__/testing.ts"
+    },
+    "./testing/setup": {
+      "import": "./__tests__/vitest.setup.ts",
+      "types": "./__tests__/vitest.setup.ts"
+    },
+    "./testing/setup-upstreams": {
+      "import": "./__tests__/vitest.upstreams.setup.ts",
+      "types": "./__tests__/vitest.upstreams.setup.ts"
     }
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/access-control": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-dump": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/platform": "workspace:*",
-    "@floway-dev/protocols": "workspace:*",
-    "@floway-dev/upstream": "workspace:*",
-    "@hono/zod-validator": "^0.8.0",
-    "hono": "^4.13.20",
-    "nanoid": "^5.1.16",
-    "zod": "^4.4.3"
+    "hono": "^4.13.20"
   },
   "devDependencies": {
     "@floway-dev/http": "workspace:*",
-    "@floway-dev/test-utils": "workspace:*"
+    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/test-utils": "workspace:*",
+    "@floway-dev/upstream": "workspace:*",
+    "@floway-dev/upstream-azure": "workspace:*",
+    "@floway-dev/upstream-chatgpt": "workspace:*",
+    "@floway-dev/upstream-claude-code": "workspace:*",
+    "@floway-dev/upstream-copilot": "workspace:*",
+    "@floway-dev/upstream-custom": "workspace:*",
+    "@floway-dev/upstream-kimi-code": "workspace:*",
+    "@floway-dev/upstream-ollama": "workspace:*",
+    "@floway-dev/upstream-vertex": "workspace:*"
   }
 }

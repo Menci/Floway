@@ -279,7 +279,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
         is not. */}
     {/* One column grows with its content and the page scrolls it: held to the
         viewport, the panes became two short windows each scrolling alone. */}
-    <div className="flex flex-col gap-[14px] h-full min-h-0 max-[1050px]:h-auto">
+    <div className="flex flex-col gap-[14px] h-full min-h-0 pt-[19px] max-[1050px]:h-auto max-[680px]:pt-[13px]">
       <header className="flex flex-wrap items-center gap-3 min-w-0">
         <BackNavigationButton to="/dashboard/providers/upstreams">{t('upstreams.editor.actions.back')}</BackNavigationButton>
         {!singleColumn && unsavedNote}

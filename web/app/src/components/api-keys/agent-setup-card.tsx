@@ -18,8 +18,8 @@ import codexIconUrl from '../../assets/codex.svg';
 import ompIconUrl from '../../assets/omp.svg';
 import piIconUrl from '../../assets/pi.svg';
 import { Trans, useTranslation } from '../../i18n/translation';
+import { filterModelOptions } from '../models/model-query';
 import { type PiThinkingLevel, piThinkingLevelMap, piThinkingLevels } from '@floway-dev/agent-setup-config';
-import { filterModelOptions } from '@floway-dev/web-lib';
 import { Combobox, Dropdown, Input, infoLabelSlot, PANE_GAP_CLASS, SECTION_STACK_CLASS, TWO_COLUMN_FORM_CLASS, OutcomeMessageBar, SectionHeader, SwitchSetting } from '@floway-dev/web-ui';
 import type { ClipboardCopy } from '@floway-dev/web-ui';
 import { CodeBlock } from '@floway-dev/web-ui/code-block';
@@ -33,7 +33,10 @@ type Platform = AgentSetupPlatform;
 // id.
 const MODEL_DEFAULT = '\u0000default';
 const FIELD_GRID_CLASS = `${TWO_COLUMN_FORM_CLASS} gap-3`;
-const CLAUDE_MODEL_GRID_CLASS = 'grid gap-3 grid-cols-[repeat(5,minmax(0,1fr))] max-[1680px]:grid-cols-[repeat(3,minmax(0,1fr))] max-[1180px]:grid-cols-[repeat(2,minmax(0,1fr))] max-[680px]:grid-cols-[minmax(0,1fr)]';
+// Sized for the 960px settings-card layout (about 680px beside the agent tab
+// column), so Claude model pickers step cleanly 3 -> 2 -> 1 instead of five
+// narrow columns designed for a full-bleed panel.
+const CLAUDE_MODEL_GRID_CLASS = 'grid gap-3 grid-cols-[repeat(3,minmax(0,1fr))] max-[960px]:grid-cols-[repeat(2,minmax(0,1fr))] max-[680px]:grid-cols-[minmax(0,1fr)]';
 // https://code.claude.com/docs/en/settings#available-settings
 const claudeCleanupPeriods = [180, 365, 99999] as const satisfies readonly NonNullable<AgentSetupConfiguration['claudeCode']['cleanupPeriodDays']>[];
 // Claude Code's effort is a closed setting rather than the open, upstream-owned
@@ -42,19 +45,26 @@ const claudeCleanupPeriods = [180, 365, 99999] as const satisfies readonly NonNu
 // https://docs.claude.com/en/docs/claude-code/settings
 const claudeEffortLevels = ['low', 'medium', 'high', 'xhigh'] as const satisfies readonly NonNullable<AgentSetupConfiguration['claudeCode']['effortLevel']>[];
 
-export function AgentSetupCard({ clipboard, initialApiKeyId, initialError, initialLease, models, selectedKey }: {
-  initialApiKeyId: string | null;
-  initialError: string | null;
-  initialLease: AgentSetupLease | null;
+export function AgentSetupCard({
+  clipboard,
+  initialApiKeyId = null,
+  initialError = null,
+  initialLease = null,
+  models,
+  selectedKey,
+}: {
+  initialApiKeyId?: string | null | undefined;
+  initialError?: string | null | undefined;
+  initialLease?: AgentSetupLease | null | undefined;
   models: ControlPlaneModel[];
   clipboard: ClipboardCopy;
-  selectedKey: ApiKey | null;
+  selectedKey: ApiKey;
 }) {
   const { t } = useTranslation();
   const [view, setView] = useState<'setup' | 'snippets'>('setup');
   const [agent, setAgent] = useState<Agent>('claude');
   const [platform, setPlatform] = useState<Platform>(() => detectAgentSetupPlatform(window.navigator.platform, window.navigator.userAgent));
-  const setup = useAgentSetup(selectedKey?.id ?? null, initialLease, initialError, initialApiKeyId);
+  const setup = useAgentSetup(selectedKey.id, initialLease, initialError, initialApiKeyId);
 
   const scripts = setup.lease?.scripts[agent];
   const scriptPath = platform === 'unix' ? scripts?.sh : scripts?.ps1;
@@ -88,7 +98,6 @@ export function AgentSetupCard({ clipboard, initialApiKeyId, initialError, initi
       </nav>
 
       <div className="grid gap-4 min-w-0 content-start grid-cols-[minmax(0,1fr)]">
-        {setup.noSelectableKey && <OutcomeMessageBar intent="info">{t('apiKeys.agentSetup.noKey')}</OutcomeMessageBar>}
         {setup.terminated && <OutcomeMessageBar intent="warning">{t('apiKeys.agentSetup.expired')}</OutcomeMessageBar>}
         {setup.createError && !setup.lease
           ? <OutcomeMessageBar
@@ -99,32 +108,22 @@ export function AgentSetupCard({ clipboard, initialApiKeyId, initialError, initi
 
         <AgentConfigurationFields agent={agent} configuration={setup.draft} models={models} onChange={setup.updateDraft} />
 
-        {selectedKey === null
-          ? <OutcomeMessageBar intent="info">{t('apiKeys.agentSetup.selectKey')}</OutcomeMessageBar>
-          : effectiveView === 'snippets'
-            ? <AgentConfigSnippets agent={agent} apiKey={selectedKey.key} configuration={setup.draft} clipboard={clipboard} onPlatformChange={setPlatform} platform={platform} />
-            : <div className="border-t border-t-solid border-fui-divider pt-4">
-                <CodeBlock
-                  code={command}
-                  copyOutcome={clipboard.outcomeFor(`agent-setup-${agent}-${platform}`)}
-                  disabled={!setup.canCopy}
-                  header={<PlatformTabs onChange={setPlatform} platform={platform} />}
-                  language={platform === 'unix' ? 'bash' : 'powershell'}
-                  onCopy={() => setup.canCopy && clipboard.copy(command, `agent-setup-${agent}-${platform}`)}
-                />
-              </div>}
-
-        {(selectedKey !== null || showLeaseLiveness) && (
-          <Text size={200} className="text-fui-fg2">
-            {selectedKey && <>
-              <Trans
-                components={{ strong: <strong className="font-fui-semibold" /> }}
-                i18nKey="apiKeys.configuration.usingKey"
-                values={{ name: selectedKey.name }}
+        {effectiveView === 'snippets'
+          ? <AgentConfigSnippets agent={agent} apiKey={selectedKey.key} configuration={setup.draft} clipboard={clipboard} onPlatformChange={setPlatform} platform={platform} />
+          : <div className="border-t border-t-solid border-fui-divider pt-4">
+              <CodeBlock
+                code={command}
+                copyOutcome={clipboard.outcomeFor(`agent-setup-${agent}-${platform}`)}
+                disabled={!setup.canCopy}
+                header={<PlatformTabs onChange={setPlatform} platform={platform} />}
+                language={platform === 'unix' ? 'bash' : 'powershell'}
+                onCopy={() => setup.canCopy && clipboard.copy(command, `agent-setup-${agent}-${platform}`)}
               />
-              {showLeaseLiveness && ' '}
-            </>}
-            {showLeaseLiveness && t('apiKeys.agentSetup.expires')}
+            </div>}
+
+        {showLeaseLiveness && (
+          <Text size={200} className="text-fui-fg2">
+            {t('apiKeys.agentSetup.expires')}
           </Text>
         )}
       </div>

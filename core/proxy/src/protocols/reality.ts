@@ -49,11 +49,12 @@ import { webcryptoCrypto } from '@reclaimprotocol/tls/webcrypto';
 import { copy, randomBytes } from '../bytes.ts';
 import { ProxyDialError } from '../dial-error.ts';
 import { assertValidTargetHost, assertValidTargetPort, connectOrDialError } from '../dial-target.ts';
+import { hexDecode } from '../encoding.ts';
 import type { DialOptions, DialResult, DialTarget, DialedSocket } from '../types.ts';
 import { vlessFrameOverStream } from './vless-core.ts';
 import { signalAbortReason } from '@floway-dev/http';
 import type { RealityProxyConfig } from '@floway-dev/proxy-config';
-import { base64UrlDecodeBytes, utf8Bytes, hexDecode } from '@floway-dev/proxy-config';
+import { base64UrlDecodeBytes, utf8Bytes } from '@floway-dev/proxy-config';
 
 let cryptoInstalled = false;
 const ensureCrypto = (): void => {

@@ -6,11 +6,13 @@ import { buildTokenChart, summarizeUsage, usageRecordMetricWeight } from './plot
 import { SummaryMetrics } from './summary-metrics';
 import type { DisplayUsageRecord, UsageGroupBy, UsageMetric, UsageOverviewResponse, UsageRange, UsageUpstream } from './types';
 import { useTranslation } from '../../i18n/translation';
-import { useUserPreferences } from '../../lib/use-preferences';
+import { useUserPreferences } from '../../stores/use-preferences';
+import { dashboardChartBuckets } from '../telemetry/dashboard-time';
 import type { TelemetryDimension } from '../telemetry/dimension-controls';
 import { TelemetryDisplayOptionsMenu } from '../telemetry/display-options-menu';
+import { groupModelNames } from '../telemetry/model-grouping';
 import { usageUpstreamDimensionValue } from '@floway-dev/protocols/common';
-import { dashboardChartBuckets, OTHER_SERIES_COLOR, groupModelNames, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, stableSeriesHues } from '@floway-dev/web-charts';
+import { OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, stableSeriesHues } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { EmptyStateLine } from '@floway-dev/web-ui';
 
@@ -101,7 +103,7 @@ export function TokenUsageCharts({ usage, dimensions, upstreams, groupBy, range,
     const orderedTop = groupedItems.filter(item => topSet.has(item.id));
     const plotOptions = [
       ...orderedTop.map(item => ({ value: item.id, label: item.label })),
-      ...(otherItems.length > 0 ? [{ value: OTHER_SERIES_ID, label: t('monitoring.charts.series.other') }] : []),
+      ...(otherItems.length > 0 ? [{ value: OTHER_SERIES_ID, label: t('charts.series.other') }] : []),
     ];
     const seriesMembers = new Map(orderedTop.flatMap(item => item.members === undefined ? [] : [[item.id, item.members] as const]));
     const seriesColors = otherItems.length > 0 ? new Map([[OTHER_SERIES_ID, OTHER_SERIES_COLOR]]) : undefined;

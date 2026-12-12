@@ -3,16 +3,13 @@ import { describe, expect, test } from 'vitest';
 import { copilotAnthropicMessagesNormalizeBetaStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/normalize-beta.ts';
 import { stubCopilotServices } from '../../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
-import {
-  runPipeline,
-  stubUpstreamModel,
-  stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   upstreamSpace,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('copilotAnthropicMessagesNormalizeBetaStage', () => {
   test('filters unsupported beta tokens and pairs required Copilot beta flags', async () => {

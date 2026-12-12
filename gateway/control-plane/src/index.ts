@@ -5,7 +5,7 @@ import { logger } from 'hono/logger';
 
 import { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes } from './agent-setup.ts';
 import { createControlPlaneRoutes } from './routes.ts';
-import { type AuthVars, authMiddleware, internalErrorResponse } from '@floway-dev/gateway-runtime';
+import { type AuthVars, internalErrorResponse } from '@floway-dev/gateway-runtime';
 import type { AnyUpstreamControlPlanePlugin } from '@floway-dev/upstream-control-plane';
 
 // Builds the control-plane Hono instance as a single chained expression so its
@@ -26,13 +26,4 @@ export const createControlPlaneApp = <const Plugins extends readonly AnyUpstream
     .route(AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes)
     .use('*', logger())
     .use('*', cors())
-    .use('*', authMiddleware)
     .route('/', createControlPlaneRoutes(plugins));
-
-export { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes, createControlPlaneRoutes };
-export { saveUpstream } from './shared/save-upstreams.ts';
-export {
-  serializeUpstreamBlueprint,
-  serializeUpstreamFull,
-  serializeUpstreamRedacted,
-} from './upstreams/serialize.ts';

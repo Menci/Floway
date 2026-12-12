@@ -2,15 +2,13 @@ import { describe, expect, test } from 'vitest';
 
 import { customPipelines } from '../../src/pipelines/index.ts';
 import { getHeader, getHeaders, isSecret, unwrapSecret } from '@floway-dev/pipeline';
+import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
+import type { HttpCaptureRequest } from '@floway-dev/upstream';
 import {
-  jsonResponse,
-  runPipeline,
-  sseResponse,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
-} from '@floway-dev/test-utils';
-import type { HttpCaptureRequest } from '@floway-dev/upstream';
+} from '@floway-dev/upstream/testing';
 
 const captureRecorder = (captured: HttpCaptureRequest[]) => (request: HttpCaptureRequest) => {
   captured.push(request);

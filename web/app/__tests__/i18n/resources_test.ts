@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import en from '../../src/i18n/locales/en';
 import { loadLocale } from '../../src/i18n/resources';
 import { numberFormats, supportedLanguages } from '@floway-dev/web-i18n';
-import { isPlural, leafEntries, leafKeys, pluralBase } from '@floway-dev/web-i18n/keys';
+import { isPlural, leafEntries, leafKeys, pluralBase } from '@floway-dev/web-i18n/testing';
 
 // The app fetches one locale per session, so the whole set is assembled here
 // through the same loader map rather than from a list this file keeps of its
@@ -35,6 +35,9 @@ describe('translation resources', () => {
     expect(Object.keys(en.translation)).toEqual([
       'app',
       'common',
+      'ui',
+      'charts',
+      'uiTextEditor',
       'auth',
       'upstreams',
       'models',

@@ -1,16 +1,6 @@
-const SENSITIVE_HEADERS = new Set([
-  'api-key',
-  'authorization',
-  'cookie',
-  'proxy-authorization',
-  'set-cookie',
-  'x-api-key',
-  'x-goog-api-key',
-]);
+import { isSensitiveHeader, REDACTED_HEADER_VALUE } from '@floway-dev/gateway-contracts';
 
-export const REDACTED_HEADER_VALUE = '[redacted]';
-
-export const isSensitiveHeader = (name: string) => SENSITIVE_HEADERS.has(name.toLowerCase());
+export { isSensitiveHeader, REDACTED_HEADER_VALUE };
 
 export const redactHeaderValue = (value: string): string => {
   if (value.length <= 16) return '•'.repeat(value.length);

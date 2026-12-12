@@ -4,8 +4,8 @@ import {
   unwrapGeminiGenerateContentAffinity,
 } from './lib/affinity.ts';
 import {
+  renderGeminiGenerateContentHostError,
   geminiGenerateContentMissingModelError,
-  geminiGenerateContentPanicResponse,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentUnsupportedModelError,
 } from './lib/encode-http.ts';
@@ -19,7 +19,7 @@ import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-af
 import { geminiGenerateContentTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
-  defineHttpRouteEntry,
+  defineHttpRoute,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -78,7 +78,7 @@ const geminiGenerateContentGeneratePipeline = compose({
   ],
 });
 
-export const geminiGenerateContentEntry = defineHttpRouteEntry(
+export const geminiGenerateContentRoute = defineHttpRoute(
   compose({
     name: 'gateway:gemini-generate-content:action',
     spaces: [gatewaySpace, chatStreamSpace],
@@ -91,5 +91,5 @@ export const geminiGenerateContentEntry = defineHttpRouteEntry(
       }),
     ],
   }),
-  geminiGenerateContentPanicResponse,
+  renderGeminiGenerateContentHostError,
 );

@@ -1,6 +1,6 @@
+import type { DashboardGranularity } from './dashboard-time';
 import type { TelemetryOverviewScope, TelemetryOverviewSnapshot } from '@floway-dev/gateway-contracts';
 import { parseTelemetryHour, TELEMETRY_HOUR_MS, telemetryBucketHours } from '@floway-dev/protocols/common';
-import type { DashboardGranularity } from '@floway-dev/web-charts';
 
 type Window = { start: string; end: string };
 type BucketGrid = { start: string; bucket: DashboardGranularity };

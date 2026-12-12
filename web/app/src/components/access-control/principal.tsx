@@ -9,7 +9,7 @@ import { useTranslation } from '../../i18n/translation';
 import { GroupAvatar, GroupIdentity } from '../groups/identity';
 import { UserAvatar } from '../users/avatar';
 import { UserIdentity } from '../users/identity';
-import type { AccessPrincipal } from '@floway-dev/access-control';
+import type { AccessPrincipal } from '@floway-dev/gateway-access-control';
 import { Combobox } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

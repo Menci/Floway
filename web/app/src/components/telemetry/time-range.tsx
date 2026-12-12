@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
+import { sameDashboardRange, type DashboardPreset, type DashboardRange } from './dashboard-time';
 import { useTranslation } from '../../i18n/translation';
-import { sameDashboardRange, type DashboardPreset, type DashboardRange } from '@floway-dev/web-charts';
 import { calendarDate, parseCalendarDate, numericDate } from '@floway-dev/web-lib';
 import { CalendarRange, type CalendarRangeSelection } from '@floway-dev/web-ui';
 import { ChoiceGroup } from '@floway-dev/web-ui';

@@ -5,7 +5,8 @@ import { UpstreamBadge } from './upstream-kind-badge';
 import type { UpstreamOption } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { moveItem, ReorderHandle, type ReorderList, useReorderList } from '@floway-dev/web-ui';
-import { ScrollArea, SettingsExpander, SettingsSwitch, TableColumns } from '@floway-dev/web-ui';
+import { SettingsExpander, SettingsSwitch, TableColumns } from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const {

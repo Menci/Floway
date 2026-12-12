@@ -2,14 +2,15 @@ import { describe, expect, test } from 'vitest';
 
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
 import { refreshModelsExplicit, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
-import { saveUpstream } from '@floway-dev/gateway-control-plane';
+import { saveUpstream } from '@floway-dev/gateway-control-plane/testing';
 import { initRepo, MODEL_CATALOG_REVISION, SqlRepo } from '@floway-dev/gateway-repo';
 import type { Repo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, wrapSqlJsDatabase, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import type { SqlDatabase } from '@floway-dev/platform';
-import { stubUpstreamModel, withMockedFetch } from '@floway-dev/test-utils';
+import { withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const baseUpstream = (overrides: Partial<UpstreamRecord> & Pick<UpstreamRecord, 'id' | 'kind'>): UpstreamRecord => ({
   name: overrides.id,
@@ -449,6 +450,7 @@ test('scoped non-admin /v1/models pre-prunes upstreams, honors model rules, pres
     deletedAt: null,
     dumpRetentionSeconds: null,
     openaiResponsesRetentionSeconds: 0,
+    enabled: true,
     randomizeUpstreams: false,
   });
 

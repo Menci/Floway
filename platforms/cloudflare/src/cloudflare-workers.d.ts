@@ -3,11 +3,11 @@
 // depend on the full `@cloudflare/workers-types` (sibling files follow the
 // same pattern for `cloudflare:sockets` and the WebSocket surface).
 //
-// Production code at `apps/platform-cloudflare/src/execution-do.ts`
+// Production code at `platforms/cloudflare/src/execution-do.ts`
 // does `import { DurableObject } from 'cloudflare:workers'` so the CF runtime
 // recognizes the subclass as a Durable Object; tests resolve
 // the same import through `__tests__/test-utils/cloudflare-workers-stub.ts`
-// via the alias in `apps/platform-cloudflare/vitest.config.ts`.
+// via the alias in `platforms/cloudflare/vitest.config.ts`.
 
 declare module 'cloudflare:workers' {
   // The runtime stores `(ctx, env)` on `this` for us; we

@@ -1,6 +1,6 @@
-import { scopeDepth, scopeKind, scopeResourceId, type ScopeKind } from './scope';
+import { scopeKind, scopeResourceId, type ScopeKind } from './scope';
 import type { AccessRecord } from '../../api/types';
-import type { AccessScope } from '@floway-dev/access-control';
+import { accessScopeDepth, type AccessScope } from '@floway-dev/gateway-access-control';
 
 const FAMILY_ORDER: Record<ScopeKind, number> = { upstream: 0, self: 1, user: 2, group: 3 };
 const family = (scope: AccessScope) => FAMILY_ORDER[scopeKind(scope)!];
@@ -8,7 +8,7 @@ const family = (scope: AccessScope) => FAMILY_ORDER[scopeKind(scope)!];
 // Model patterns share the resolver's depth and order group: exact matches do
 // not outrank regex matches. Other scopes never enter a draggable segment.
 export const orderedRecords = (records: readonly AccessRecord[]): AccessRecord[] => records.toSorted((left, right) =>
-  scopeDepth(left.scope) - scopeDepth(right.scope)
+  accessScopeDepth(left.scope) - accessScopeDepth(right.scope)
   || family(left.scope) - family(right.scope)
   || scopeResourceId(left.scope).localeCompare(scopeResourceId(right.scope), 'en', { numeric: true })
   || left.sortOrder - right.sortOrder || left.id - right.id);

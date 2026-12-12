@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import type { ChartBucket } from '../../../src/components/telemetry/dashboard-time';
 import { buildSearchChart, buildTokenChart, summarizeCounters } from '../../../src/components/usage/plot';
 import type { ChartPlot, DisplayUsageRecord } from '../../../src/components/usage/types';
-import type { ChartBucket } from '@floway-dev/web-charts';
 
 const areaPlot = (plot: ChartPlot) => {
   if (plot.form !== 'area') throw new Error(`expected an area plot, got ${plot.form}`);

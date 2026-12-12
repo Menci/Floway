@@ -6,7 +6,8 @@ import { useTranslation } from './translation';
 import type { VertexDashboardUpstreamRecord } from '@floway-dev/upstream-vertex-control-plane';
 import type { UpstreamConfigSectionProps, UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { errorMessage } from '@floway-dev/web-lib';
-import { InlineMarkdown, Input, OutcomeMessageBar, SecretInput, Textarea, infoLabelSlot } from '@floway-dev/web-ui';
+import { Input, OutcomeMessageBar, SecretInput, Textarea, infoLabelSlot } from '@floway-dev/web-ui';
+import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, Field } = fluentComponents;

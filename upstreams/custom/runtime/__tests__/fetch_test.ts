@@ -10,14 +10,7 @@ import {
 import { customUpstreamRegistration } from '../src/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import type { HostScope } from '@floway-dev/pipeline';
-import {
-  jsonResponse,
-  runPipeline,
-  sseResponse,
-  stubUpstreamModel,
-  stubUpstreamServices,
-  withMockedFetch,
-} from '@floway-dev/test-utils';
+import { jsonResponse, runPipeline, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type ProtocolOp,
@@ -25,6 +18,7 @@ import {
   type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const baseRecord: UpstreamRecord & { readonly version: number } = {
   id: 'up_test',
