@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { accessRecordInputSchema } from '../../access-control/schemas.ts';
 import type { AccessRecordInput } from '../../access-control/types.ts';
+import { parsePerformanceOperation } from '../../data-plane/shared/telemetry/types.ts';
 import { parseWebSearchConfigStrict } from '../../data-plane/tools/web-search/config.ts';
 import type { WebSearchConfig } from '../../data-plane/tools/web-search/types.ts';
 import { parseDisabledPublicModelIdsWire } from '../../repo/disabled-public-models.ts';
@@ -9,6 +10,7 @@ import { isOpenAIResponsesRetentionSeconds, OPENAI_RESPONSES_RETENTION_MAX_SECON
 import { isDirectFallbackId, normalizeProxyFallbackList } from '../../repo/proxy-fallback-list.ts';
 import { SEED_ADMIN_USER_ID } from '../../repo/seed-admin.ts';
 import type { ApiKey, Group, SiteSettings, UpstreamMetricRecord, PerformanceMetric, PerformanceTelemetryRecord, UsageRecord, User, WebSearchUsageRecord } from '../../repo/types.ts';
+import { normalizeUpstreamHue } from '../../repo/upstream-parse.ts';
 import { PASSWORD_HASH_SCHEME } from '../../shared/passwords.ts';
 import { RETENTION_MAX_SECONDS } from '../../shared/retention.ts';
 import { parseServerSecret } from '../../shared/server-secret.ts';
@@ -18,9 +20,9 @@ import { USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { validateManualModels } from '../shared/manual-models.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
-import { BILLING_METRICS, canonicalizePricingSelector, type BillingMetric, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
+import { BILLING_METRICS, canonicalizePricingSelector, normalizeModelPrefix, type BillingMetric, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { parseProxyUri } from '@floway-dev/proxy';
-import { ALL_UPSTREAM_KINDS, normalizeModelPrefix, normalizeUpstreamHue, normalizeUpstreamMetricIdentity, parseFlagOverridesWire, parsePerformanceOperation, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamKind, type UpstreamRecord } from '@floway-dev/upstream';
+import { ALL_UPSTREAM_KINDS, normalizeUpstreamMetricIdentity, parseFlagOverridesWire, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamKind, type UpstreamRecord } from '@floway-dev/upstream';
 import { assertAzureUpstreamRecord } from '@floway-dev/upstream-azure';
 import { assertChatGPTUpstreamRecord, assertChatGPTUpstreamState } from '@floway-dev/upstream-chatgpt';
 import { assertClaudeCodeUpstreamRecord, assertClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code';
@@ -28,6 +30,7 @@ import { parseCopilotUpstreamConfig } from '@floway-dev/upstream-copilot';
 import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
 import { assertKimiCodeUpstreamRecord } from '@floway-dev/upstream-kimi-code';
 import { assertOllamaUpstreamRecord } from '@floway-dev/upstream-ollama';
+import { assertVertexUpstreamRecord } from '@floway-dev/upstream-vertex';
 
 export interface SerializedProxy {
   id: string;
@@ -122,6 +125,7 @@ const normalizeUpstreamConfig = (record: UpstreamRecord): unknown => {
   switch (record.kind) {
   case 'custom': return assertCustomUpstreamRecord(record).config;
   case 'azure': return assertAzureUpstreamRecord(record).config;
+  case 'vertex': return assertVertexUpstreamRecord(record).config;
   case 'kimi-code': return assertKimiCodeUpstreamRecord(record).config;
   case 'ollama': return assertOllamaUpstreamRecord(record).config;
   case 'chatgpt':
@@ -348,7 +352,6 @@ const usageFieldsSchema = z.object({
   keyId: nonEmptyStringWithError(invalidUsageField),
   model: nonEmptyStringWithError(invalidUsageField),
   upstream: z.union([z.string(), z.null()], { error: invalidUsageField }),
-  modelKey: nonEmptyStringWithError(invalidUsageField),
   hour: z.string({ error: invalidUsageField }).regex(SEARCH_USAGE_HOUR_PATTERN, { error: invalidUsageField }),
   requests: nonNegativeSafeIntegerSchema(invalidUsageField),
 });

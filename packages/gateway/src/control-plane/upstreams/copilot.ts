@@ -9,7 +9,8 @@ import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { copilotOAuthDeviceLoginPollBody, copilotOAuthDeviceLoginStartBody, copilotQuotaBody } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { saveUpstream } from '../shared/save-upstreams.ts';
-import type { Fetcher, UpstreamRecord } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
+import type { UpstreamRecord } from '@floway-dev/upstream';
 import {
   assertCopilotUpstreamRecord,
   clearInProcessCopilotTokenCache,

@@ -2,8 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 import type { TokenUsageOverviewResponse } from '../../../src/control-plane/usage-types.ts';
 import type { ApiKey } from '../../../src/repo/types.ts';
-import { tokenUsageMetrics } from '../../../src/repo/usage-metrics.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
+import { tokenUsageMetrics } from '../../repo/usage-metrics.ts';
 import { buildCustomUpstreamRecord, requestApp, setupAppTest } from '../../test-utils/app.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -34,7 +34,6 @@ const seedUsage = async (
     keyId,
     model,
     upstream,
-    modelKey: model,
     hour,
     pricingSelector: {},
     requests,

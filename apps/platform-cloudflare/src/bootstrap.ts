@@ -17,14 +17,9 @@ import {
   initFetch,
   initFileStore,
   initImageCacheStore,
-  initImageProcessor,
   initRuntimeKind,
   initSocketDial,
   initTimingSafeEqual,
-  type ChannelBroker,
-  type FileStore,
-  type ImageCacheStore,
-  type ImageProcessor,
   type SqlDatabase,
 } from '@floway-dev/platform';
 
@@ -37,15 +32,6 @@ export interface CloudflareEnv {
   [key: string]: unknown;
 }
 
-export interface CloudflarePlatformRuntime {
-  readonly db: SqlDatabase;
-  readonly fileStore: FileStore;
-  readonly imageCacheStore: ImageCacheStore;
-  readonly imageProcessor: ImageProcessor;
-  readonly dumpStore: FileDumpStore;
-  readonly dumpBroker: ChannelBroker<DumpMetadata>;
-}
-
 // Every binding declared on `CloudflareEnv` is load-bearing — D1 holds all
 // config and telemetry, R2 stores file-backed response payloads and dump bodies,
 // Images re-encodes images, KV memoises the results, and EXECUTION_DO hosts
@@ -54,7 +40,17 @@ export interface CloudflarePlatformRuntime {
 // than 503 on first use of the absent binding.
 const REQUIRED_BINDINGS = ['DB', 'FILES', 'IMAGES', 'KV', 'EXECUTION_DO'] as const;
 
-export const bootstrapCloudflarePlatform = (env: CloudflareEnv): CloudflarePlatformRuntime => {
+const cloudflareExternalResourceFetcher = createCloudflareExternalResourceFetcher();
+
+export const initCloudflareStaticPlatform = (): void => {
+  initRuntimeKind('cloudflare');
+  initTimingSafeEqual(timingSafeEqual);
+  initExternalResourceFetcher(cloudflareExternalResourceFetcher);
+  initFetch(cloudflareFetch, cloudflareHttpContentDecoders);
+  initSocketDial(cloudflareSocketDial);
+};
+
+export const createCloudflareRequestRuntime = (env: CloudflareEnv) => {
   const missing = REQUIRED_BINDINGS.filter(name => env[name] === undefined);
   if (missing.length > 0) {
     throw new Error(
@@ -68,17 +64,11 @@ export const bootstrapCloudflarePlatform = (env: CloudflareEnv): CloudflarePlatf
     if (typeof value !== 'string') return undefined;
     return value;
   });
-  initRuntimeKind('cloudflare');
-  initTimingSafeEqual(timingSafeEqual);
-  initExternalResourceFetcher(createCloudflareExternalResourceFetcher());
-  initFetch(cloudflareFetch, cloudflareHttpContentDecoders);
   const fileStore = new R2FileStore(env.FILES);
   initFileStore(fileStore);
   const imageCacheStore = new KvImageCacheStore(env.KV, IMAGE_CACHE_POLICY);
   initImageCacheStore(imageCacheStore);
   const imageProcessor = createCloudflareImageProcessor(env.IMAGES, imageCacheStore);
-  initImageProcessor(imageProcessor);
-  initSocketDial(cloudflareSocketDial);
   const dumpStore = new FileDumpStore(env.DB, fileStore);
   initDumpStore(dumpStore);
   const dumpBroker = new DurableObjectChannelBroker<DumpMetadata>(env.EXECUTION_DO, dumpCodec);
@@ -86,8 +76,8 @@ export const bootstrapCloudflarePlatform = (env: CloudflareEnv): CloudflarePlatf
   return {
     db: env.DB,
     fileStore,
-    imageCacheStore,
     imageProcessor,
+    externalResourceFetcher: cloudflareExternalResourceFetcher,
     dumpStore,
     dumpBroker,
   };

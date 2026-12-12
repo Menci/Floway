@@ -78,8 +78,7 @@ const fixedTarget: ImageDimensions = { width: 50, height: 40 };
 test('compresses to WebP at the fixed quality, resizing to the resolved target, then caches', async () => {
   const { binding, transforms, outputs } = recordingImages(new Uint8Array([9, 9, 9]));
   const { store, calls, cacheStore } = createMemoryStore();
-  initImageCacheStore(cacheStore);
-  const processor = createCloudflareImageProcessor(binding);
+  const processor = createCloudflareImageProcessor(binding, cacheStore);
 
   const output = await processor.compressToWebp(PNG_1x1, fixedTarget);
 

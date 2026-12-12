@@ -20,7 +20,6 @@ import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import { jsonProtocolError, type ProtocolError } from '@floway-dev/upstream';
 
 interface OpenAIResponsesStatefulItemLookup {
   readonly apiKeyId: string;
@@ -42,7 +41,7 @@ interface LayeredOpenAIResponsesStatefulStoreOptions {
   readonly writes: readonly OpenAIResponsesStatefulBacking[];
 }
 
-export type OpenAIResponsesSnapshotMode = 'append' | 'replace';
+type OpenAIResponsesSnapshotMode = 'append' | 'replace';
 
 export interface OpenAIResponsesStatefulStore {
   readonly apiKeyId: string;
@@ -62,7 +61,7 @@ export interface OpenAIResponsesStatefulStore {
   ): Promise<void>;
 }
 
-export class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStore {
+class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStore {
   private readonly loadedItems = new Map<string, StoredOpenAIResponsesItem>();
   private readonly loadedByItemHash = new Map<string, StoredOpenAIResponsesItem>();
   private readonly stagedInputItemIds: string[] = [];
@@ -268,7 +267,7 @@ export class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesState
   }
 }
 
-export class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacking {
+class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacking {
   private readonly earliestVisibleCutoff: number;
 
   constructor(
@@ -306,7 +305,7 @@ export class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatef
   }
 }
 
-export class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacking {
+class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacking {
   private readonly items = new Map<string, StoredOpenAIResponsesItem>();
   private readonly snapshots = new Map<string, StoredOpenAIResponsesSnapshot>();
 
@@ -375,7 +374,7 @@ export class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStat
   }
 }
 
-export type OpenAIResponsesStatePolicy = Pick<ApiKey, 'id' | 'openaiResponsesRetentionSeconds'>;
+type OpenAIResponsesStatePolicy = Pick<ApiKey, 'id' | 'openaiResponsesRetentionSeconds'>;
 
 const createDurableBacking = (
   repo: Repo,
@@ -400,7 +399,7 @@ export const createOpenAIResponsesHttpStore = (
   });
 };
 
-export interface OpenAIResponsesWsSession {
+export interface OpenAIResponsesWebSocketSession {
   createStore(
     repo: Repo,
     apiKey: OpenAIResponsesStatePolicy,
@@ -408,15 +407,11 @@ export interface OpenAIResponsesWsSession {
     store: boolean | undefined,
   ): OpenAIResponsesStatefulStore;
   evictSnapshot(apiKeyId: string, id: string): void;
-  registerTurnCommit(responseId: string, commit: () => Promise<void>): void;
-  clearTurnCommit(responseId: string): void;
-  commitInterruptedTurn(responseId: string): Promise<void>;
 }
 
-export const createOpenAIResponsesWsSession = (): OpenAIResponsesWsSession => {
+export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocketSession => {
   // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L125
   const local = new MemoryOpenAIResponsesStatefulBacking();
-  const activeCommits = new Map<string, () => Promise<void>>();
   return {
     createStore(repo, apiKey, requestStartedAt, store) {
       const durable = createDurableBacking(repo, apiKey, requestStartedAt);
@@ -430,81 +425,10 @@ export const createOpenAIResponsesWsSession = (): OpenAIResponsesWsSession => {
     evictSnapshot(apiKeyId, id) {
       local.evictSnapshot(apiKeyId, id);
     },
-    registerTurnCommit(responseId, commit) {
-      activeCommits.set(responseId, commit);
-    },
-    clearTurnCommit(responseId) {
-      activeCommits.delete(responseId);
-    },
-    async commitInterruptedTurn(responseId) {
-      const commit = activeCommits.get(responseId);
-      activeCommits.delete(responseId);
-      if (commit !== undefined) await commit();
-    },
   };
 };
 
-// Connection-scoped registry keyed by scalar `ws.sessionId` so mutable
-// WebSocket connection caches never enter immutable fact dictionaries.
-const wsSessions = new Map<string, OpenAIResponsesWsSession>();
-
-export const registerOpenAIResponsesWsSession = (session: OpenAIResponsesWsSession): string => {
-  const sessionId = crypto.randomUUID();
-  wsSessions.set(sessionId, session);
-  return sessionId;
-};
-
-export const getOpenAIResponsesWsSession = (sessionId: string): OpenAIResponsesWsSession | undefined =>
-  wsSessions.get(sessionId);
-
-export const unregisterOpenAIResponsesWsSession = (sessionId: string): void => {
-  wsSessions.delete(sessionId);
-};
-
 // OpenAI's verbatim previous_response_not_found envelope. Codex compares this
-// body byte-for-byte against upstream.
-// - https://github.com/cline/cline/issues/9399
-// - https://github.com/microsoft/semantic-kernel/issues/13128
-// - https://github.com/router-for-me/CLIProxyAPI/issues/999
-// - https://github.com/openai/openai-agents-python/issues/2020
-export class PreviousResponseNotFoundError extends Error {
-  readonly previousResponseId: string;
-
-  constructor(previousResponseId: string) {
-    super(`Previous response with id '${previousResponseId}' not found.`);
-    this.name = 'PreviousResponseNotFoundError';
-    this.previousResponseId = previousResponseId;
-  }
-}
-
-export const previousResponseNotFoundProtocolError = (previousResponseId: string): ProtocolError =>
-  jsonProtocolError(
-    400,
-    {
-      error: {
-        message: `Previous response with id '${previousResponseId}' not found.`,
-        type: 'invalid_request_error',
-        param: 'previous_response_id',
-        code: 'previous_response_not_found',
-      },
-    },
-    'local',
-  );
-
-export const itemNotFoundProtocolError = (itemId: string): ProtocolError =>
-  jsonProtocolError(
-    404,
-    {
-      error: {
-        message: `Item with id '${itemId}' not found.`,
-        type: 'invalid_request_error',
-        param: 'input',
-        code: null,
-      },
-    },
-    'local',
-  );
-
 export const expandPreviousResponseId = async <
   TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id'>,
 >(

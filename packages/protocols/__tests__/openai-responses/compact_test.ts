@@ -19,7 +19,7 @@ test('toCompactPayloadShape preserves compact cache controls', () => {
 });
 
 test('toCompactPayloadShape accepts CanonicalOpenAIResponsesCompactPayload with nullable prompt_cache_options', () => {
-  const payload: Omit<CanonicalOpenAIResponsesCompactPayload, 'model'> = {
+  const payload: CanonicalOpenAIResponsesCompactPayload = {
     input: [{ type: 'message', role: 'user', content: 'compact me' }],
     prompt_cache_options: null,
     store: false,

@@ -1,5 +1,5 @@
 import { type FlagOverrides, validateFlagOverridesRecord } from './flags.ts';
-import { validateUpstreamPath } from './join.ts';
+import { validateUpstreamPath } from './url.ts';
 import { BILLING_METRICS, canonicalizePricingSelector, DECISION_PROTOCOLS, kindForEndpoints, MODEL_KINDS, parseNonNegativeDecimalString, RERANK_PROTOCOLS, type BillingMetric, type ChatModelInfo, type DecisionProtocol, type DecisionTarget, type ModelEndpointKey, type ModelEndpoints, type ModelKind, type Modality, type ModelPricing, type OpaqueBlobCompatibilityScope, type PriceVector, type PricingSelector, type PublicModelLimits, type RerankProtocol, type RerankTarget, validateModelPricing } from '@floway-dev/protocols/common';
 
 // The catalog-side name for the wire chat metadata. Shape lives in
@@ -12,7 +12,7 @@ export type UpstreamChatModelConfig = ChatModelInfo;
 //   • Manual — an entry of the upstream's persisted `config.models[]`. The
 //     operator authored it, PATCH persists it, and `modelsField` below is its
 //     validator.
-//   • Auto — the live projection of a provider's own emission, rendered by
+//   • Auto — the live projection of an upstream's own emission, rendered by
 //     the saved-refresh or draft-preview catalog operation. Read-only; it
 //     never persists as operator configuration.
 export interface UpstreamModelConfig {
@@ -33,7 +33,7 @@ export interface UpstreamModelConfig {
   // per-model override, applied on top of the upstream default +
   // operator upstream override. Absent / `{}` = no per-model override
   // (pure inherit). The auto-row counterpart is
-  // `UpstreamModel.flagOverrides`, sourced from the provider's per-model
+  // `UpstreamModel.flagOverrides`, sourced from the upstream's per-model
   // rule rather than an operator-authored config row.
   flagOverrides?: FlagOverrides;
 }

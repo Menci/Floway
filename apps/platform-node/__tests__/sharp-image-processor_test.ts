@@ -37,8 +37,7 @@ const createMemoryStore = (): { store: Map<string, Uint8Array>; cacheStore: Imag
 
 test('compressToWebp resizes to target dimensions', async () => {
   const { cacheStore } = createMemoryStore();
-  initImageCacheStore(cacheStore);
-  const processor = createSharpImageProcessor();
+  const processor = createSharpImageProcessor(cacheStore);
   const source = await generatePng(200, 100);
   const out = await processor.compressToWebp(source, { width: 50, height: 50 });
   const meta = await sharp(out).metadata();

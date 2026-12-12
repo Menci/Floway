@@ -2,7 +2,7 @@ import { test } from 'vitest';
 
 import { aggregateUsageForDisplay } from '../../../src/control-plane/token-usage/aggregate.ts';
 import type { TokenUsage, UsageRecord } from '../../../src/repo/types.ts';
-import { tokenUsageMetrics } from '../../../src/repo/usage-metrics.ts';
+import { tokenUsageMetrics } from '../../repo/usage-metrics.ts';
 import type { PriceVector } from '@floway-dev/protocols/common';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -15,7 +15,6 @@ const baseRecord = ({ tokens = { input: 100, output: 50 }, rates = opus47Pricing
   hour: '2026-05-01T00',
   model: 'claude-opus-4-7',
   upstream: 'up_copilot',
-  modelKey: 'claude-opus-4-7',
   pricingSelector: {},
   requests: 1,
   metrics: tokenUsageMetrics(tokens, rates),
@@ -40,11 +39,11 @@ const displayTokens = (record: ReturnType<typeof aggregateUsageForDisplay>[numbe
   }),
 ) as TokenUsage;
 
-test('aggregateUsageForDisplay groups variants that share public model id', () => {
+test('aggregateUsageForDisplay groups upstreams that share public model id', () => {
   const records: UsageRecord[] = [
-    baseRecord({ requests: 2, tokens: { input: 100, output: 50 } }),
-    baseRecord({ modelKey: 'claude-opus-4-7-xhigh', requests: 3, tokens: { input: 200, output: 50 } }),
-    baseRecord({ modelKey: 'claude-opus-4-7-1m-internal', requests: 1, tokens: { input: 50, output: 50 } }),
+    baseRecord({ upstream: 'up_copilot', requests: 2, tokens: { input: 100, output: 50 } }),
+    baseRecord({ upstream: 'up_claude_code', requests: 3, tokens: { input: 200, output: 50 } }),
+    baseRecord({ upstream: null, requests: 1, tokens: { input: 50, output: 50 } }),
   ];
 
   const out = aggregateUsageForDisplay(records);
@@ -53,7 +52,6 @@ test('aggregateUsageForDisplay groups variants that share public model id', () =
   assertEquals(out[0].requests, 6);
   assertEquals(displayTokens(out[0]).input, 350);
   assertEquals('upstream' in out[0], false);
-  assertEquals('modelKey' in out[0], false);
 });
 
 test('aggregateUsageForDisplay leaves cost unknown when no metrics are priced', () => {

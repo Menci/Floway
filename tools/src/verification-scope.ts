@@ -153,15 +153,11 @@ const findTrapTargets = (targets: readonly string[]): string[] =>
  * bodies themselves verifiable; a mixed list is the expansion this guard exists
  * to catch.
  */
-const describesExpansion = (targets: readonly string[]): string[] => {
+export const describesExpansion = (targets: readonly string[]): string[] => {
   const traps = findTrapTargets(targets);
   if (traps.length === 0 || traps.length === targets.length) return [];
   return traps;
 };
-
-/** True when the arguments show a pattern was expanded over the test tree. */
-export const isExpandedTrapList = (targets: readonly string[]): boolean =>
-  describesExpansion(targets).length > 0;
 
 /**
  * Refuses a Vitest run that does not name the test files it exercises. Vitest

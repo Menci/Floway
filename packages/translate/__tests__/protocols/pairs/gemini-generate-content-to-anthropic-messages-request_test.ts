@@ -11,9 +11,8 @@ const noOptions: { fallbackMaxOutputTokens?: number } = {};
 
 const buildWithTestSidecar = (
   payload: GeminiGenerateContentPayload,
-  model: string,
-  options: { fallbackMaxOutputTokens?: number },
-) => buildTargetPayloadFor(pairs.geminiToMessages[0], pairs.geminiToMessages[1], { ...payload, model }, { sidecarCodec: createTestSidecarCodec(), ...options });
+  options: { fallbackMaxOutputTokens?: number } = noOptions,
+) => buildTargetPayloadFor(pairs.geminiToMessages[0], pairs.geminiToMessages[1], payload, { sidecarCodec: createTestSidecarCodec(), ...options });
 
 test('function response media enters Messages tool results and tool results precede user text', async () => {
   const result = await buildWithTestSidecar({
@@ -27,7 +26,7 @@ test('function response media enters Messages tool results and tool results prec
         ],
       },
     ],
-  }, 'claude-test', noOptions);
+  }, noOptions);
   const user = result.messages[1];
   assertEquals(user, {
     role: 'user',
@@ -57,8 +56,7 @@ test('buildTargetPayload maps system, default max tokens, and multimodal user co
     ],
   };
 
-  assertEquals(await buildWithTestSidecar(payload, 'claude-test', noOptions), {
-    model: 'claude-test',
+  assertEquals(await buildWithTestSidecar(payload, noOptions), {
     stream: true,
     max_tokens: ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
     system: [{ type: 'text', text: 'Be precise.Use markdown.', cache_control: { type: 'ephemeral' } }],
@@ -92,7 +90,7 @@ test('buildTargetPayload maps system, default max tokens, and multimodal user co
 
 test.each(['audio/wav'])('buildTargetPayload rejects Gemini inline audio MIME type %s for Anthropic Messages', async mimeType => {
   await assertRejects(
-    () => buildWithTestSidecar({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: 'ZGF0YQ==' } }] }] }, 'claude-test', noOptions),
+    () => buildWithTestSidecar({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: 'ZGF0YQ==' } }] }] }, noOptions),
     TranslateInputException,
   );
 });
@@ -112,8 +110,7 @@ test('buildTargetPayload maps generation config and thinking controls', async ()
     },
   };
 
-  assertEquals(await buildWithTestSidecar(payload, 'claude-test', noOptions), {
-    model: 'claude-test',
+  assertEquals(await buildWithTestSidecar(payload, noOptions), {
     stream: true,
     messages: [],
     max_tokens: 512,
@@ -124,7 +121,7 @@ test('buildTargetPayload maps generation config and thinking controls', async ()
     output_config: { effort: 'high' },
   });
 
-  assertEquals((await buildWithTestSidecar({ contents: [], generationConfig: { thinkingConfig: { thinkingBudget: 0 } } }, 'claude-test', noOptions)).thinking, { type: 'disabled' });
+  assertEquals((await buildWithTestSidecar({ contents: [], generationConfig: { thinkingConfig: { thinkingBudget: 0 } } }, noOptions)).thinking, { type: 'disabled' });
 });
 
 test('buildTargetPayload refuses a stated budget beside a stated level', async () => {
@@ -132,7 +129,7 @@ test('buildTargetPayload refuses a stated budget beside a stated level', async (
     () => buildWithTestSidecar({
       contents: [],
       generationConfig: { thinkingConfig: { thinkingBudget: 2048, thinkingLevel: 'HIGH' } },
-    }, 'claude-test', noOptions),
+    }, noOptions),
     TranslateInputException,
   );
 });
@@ -162,7 +159,7 @@ test('buildTargetPayload keeps readable thinking and tool calls while dropping t
     ],
   };
 
-  assertEquals((await buildWithTestSidecar(payload, 'claude-test', noOptions)).messages, [
+  assertEquals((await buildWithTestSidecar(payload, noOptions)).messages, [
     {
       role: 'assistant',
       content: [
@@ -213,8 +210,7 @@ test('buildTargetPayload maps tool declarations and tool choice modes', async ()
     },
   };
 
-  assertEquals(await buildWithTestSidecar(payload, 'claude-test', noOptions), {
-    model: 'claude-test',
+  assertEquals(await buildWithTestSidecar(payload, noOptions), {
     stream: true,
     messages: [],
     max_tokens: ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
@@ -233,9 +229,9 @@ test('buildTargetPayload maps tool declarations and tool choice modes', async ()
     tool_choice: { type: 'tool', name: 'lookup' },
   });
 
-  assertEquals((await buildWithTestSidecar({ contents: [], toolConfig: { functionCallingConfig: { mode: 'NONE' } } }, 'claude-test', noOptions)).tool_choice, { type: 'none' });
-  assertEquals((await buildWithTestSidecar({ contents: [], toolConfig: { functionCallingConfig: { mode: 'AUTO' } } }, 'claude-test', noOptions)).tool_choice, { type: 'auto' });
-  assertEquals((await buildWithTestSidecar({ contents: [], toolConfig: { functionCallingConfig: { mode: 'VALIDATED' } } }, 'claude-test', noOptions)).tool_choice, { type: 'auto' });
+  assertEquals((await buildWithTestSidecar({ contents: [], toolConfig: { functionCallingConfig: { mode: 'NONE' } } }, noOptions)).tool_choice, { type: 'none' });
+  assertEquals((await buildWithTestSidecar({ contents: [], toolConfig: { functionCallingConfig: { mode: 'AUTO' } } }, noOptions)).tool_choice, { type: 'auto' });
+  assertEquals((await buildWithTestSidecar({ contents: [], toolConfig: { functionCallingConfig: { mode: 'VALIDATED' } } }, noOptions)).tool_choice, { type: 'auto' });
   // Without declarations there is no callable to require, so the target choice is omitted.
-  assertEquals((await buildWithTestSidecar({ contents: [], toolConfig: { functionCallingConfig: { mode: 'ANY' } } }, 'claude-test', noOptions)).tool_choice, undefined);
+  assertEquals((await buildWithTestSidecar({ contents: [], toolConfig: { functionCallingConfig: { mode: 'ANY' } } }, noOptions)).tool_choice, undefined);
 });

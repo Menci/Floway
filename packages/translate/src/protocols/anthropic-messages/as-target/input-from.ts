@@ -12,6 +12,7 @@ import type {
   AnthropicMessagesImageSource,
   AnthropicMessagesMessage,
   AnthropicMessagesPayload,
+  AnthropicMessagesSystemMessage,
   AnthropicMessagesTextBlockParam,
   AnthropicMessagesToolResultContentBlock,
   AnthropicMessagesUserContentBlock,
@@ -227,14 +228,19 @@ const toolChoiceForTools = (choice: IRInputToolChoice | undefined, tools: readon
 
 /**
  * Only the first conversation segment may hoist an instruction or leading
- * system/developer messages into top-level system blocks. Their text-part
- * boundaries are preserved; later system messages stay in place, including
- * after a restored assistant turn.
+ * system/developer messages into top-level `system` blocks. Their text-part
+ * boundaries are preserved; later system messages stay inline in `messages`
+ * (after any `tool_result` blocks in the same client turn), including after a
+ * restored assistant turn.
  */
 interface AnthropicMessagesConversation {
   readonly messages: AnthropicMessagesMessage[];
   readonly system: AnthropicMessagesTextBlockParam[];
 }
+
+type AnthropicMessagesClientTailSegment =
+  | { readonly role: 'user'; readonly blocks: AnthropicMessagesUserContentBlock[] }
+  | AnthropicMessagesSystemMessage;
 
 export const anthropicMessagesConversationFromIR = (
   turns: readonly IRInputTurnWithCallIds[],
@@ -248,10 +254,6 @@ export const anthropicMessagesConversationFromIR = (
     role: 'user',
     content: blocks.length === 1 && blocks[0].type === 'text' ? blocks[0].text : blocks,
   });
-  // Turn boundaries control user-message grouping; item kinds do not create new client turns.
-  const append = (blocks: AnthropicMessagesUserContentBlock[]): void => {
-    if (blocks.length > 0) messages.push(userMessage(blocks));
-  };
   for (const turn of turns) {
     if (turn.kind === 'assistant') {
       hoisting = false;
@@ -266,37 +268,48 @@ export const anthropicMessagesConversationFromIR = (
       continue;
     }
     const toolResultBlocks: AnthropicMessagesUserContentBlock[] = [];
-    const userBlocks: AnthropicMessagesUserContentBlock[] = [];
+    const tailSegments: AnthropicMessagesClientTailSegment[] = [];
     for (const item of turn.items) {
-      if (item.type === 'instruction') {
-        if (hoisting) {
-          system.push(...systemContent(item.content));
-          hoisting = false;
-          continue;
-        }
+      if (item.type === 'instruction' || (item.type === 'message' && item.role !== 'user')) {
         const blocks = systemContent(item.content);
-        messages.push({ role: 'system', content: blocks.length === 0 ? '' : blocks });
-        continue;
-      }
-      if (item.type === 'message' && item.role !== 'user') {
         if (hoisting) {
-          system.push(...systemContent(item.content));
-          continue;
+          system.push(...blocks);
+          if (item.type === 'instruction') hoisting = false;
+        } else {
+          // Messages states a system message's content as a non-empty block list
+          // or a bare string; an empty message is the empty string.
+          tailSegments.push({ role: 'system', content: blocks.length === 0 ? '' : blocks });
         }
-        // Messages states a system message's content as a non-empty block list
-        // or a bare string; an empty message is the empty string.
-        const blocks = systemContent(item.content);
-        messages.push({ role: 'system', content: blocks.length === 0 ? '' : blocks });
         continue;
       }
       hoisting = false;
       if (item.type === 'tool_result') {
-        toolResultBlocks.push({ type: 'tool_result', tool_use_id: item.call_id, content: toolResultContent(item.output), ...(item.is_error === true ? { is_error: true } : {}) });
+        toolResultBlocks.push({
+          type: 'tool_result',
+          tool_use_id: item.call_id,
+          content: toolResultContent(item.output),
+          ...(item.is_error === true ? { is_error: true } : {}),
+        });
       } else {
-        userBlocks.push(...userContent(item as Extract<IRInputClientItem, { type: 'message'; role: 'user' }>));
+        const blocks = userContent(item);
+        const previous = tailSegments.at(-1);
+        if (previous?.role === 'user') previous.blocks.push(...blocks);
+        else tailSegments.push({ role: 'user', blocks });
       }
     }
-    append([...toolResultBlocks, ...userBlocks]);
+    // Messages requires every `tool_result` answering the preceding assistant
+    // turn to appear first in the immediately following `user` message.
+    // https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
+    if (toolResultBlocks.length > 0) {
+      if (tailSegments[0]?.role === 'user') {
+        tailSegments[0].blocks.unshift(...toolResultBlocks);
+      } else {
+        tailSegments.unshift({ role: 'user', blocks: toolResultBlocks });
+      }
+    }
+    for (const segment of tailSegments) {
+      messages.push(segment.role === 'system' ? segment : userMessage(segment.blocks));
+    }
   }
   return { messages, system };
 };
@@ -321,7 +334,6 @@ export const anthropicMessagesHeaderFromIR = (
     : { ...(selected ?? { type: 'auto' as const }), disable_parallel_tool_use: !parallel };
   return {
     ...anthropicMessagesSettingsFromIR(request.settings),
-    model: request.settings.model,
     max_tokens: request.settings.max_output_tokens ?? request.settings.max_visible_output_tokens
       ?? options.fallbackMaxOutputTokens ?? ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
     // A trip guarantees a streaming request; a request that says otherwise
@@ -332,7 +344,7 @@ export const anthropicMessagesHeaderFromIR = (
   };
 };
 
-export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Omit<Partial<AnthropicMessagesPayload>, 'model'> => {
+export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Partial<AnthropicMessagesPayload> => {
   const ceiling = settings.max_output_tokens ?? settings.max_visible_output_tokens;
   const format = settings.output_format;
   const formatConfig = format?.type === 'json_schema' && format.schema !== undefined

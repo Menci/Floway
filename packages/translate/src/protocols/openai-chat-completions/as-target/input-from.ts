@@ -142,51 +142,50 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
   }];
 };
 
+// Chat Completions requires `tool` messages answering an assistant turn's
+// `tool_calls` to follow it contiguously, so every `tool_result` response
+// (`tool` or legacy `function`) is emitted before any lifted attachments or
+// interleaved user/system/developer messages.
+// https://github.com/openai/openai-cookbook/blob/0aaed0f1d32f83a43732c9cc23283a037a801782/examples/How_to_call_functions_with_chat_models.ipynb#L879
 const clientMessages = (
   items: readonly IRInputClientItemWithCallIds[],
   legacyCallNames: ReadonlyMap<IRInputToolResultItemWithCallId, string>,
 ): OpenAIChatCompletionsMessage[] => {
-  // Attachments lifted out of consecutive tool results gather into one user message
-  // after the run, so a tool-call group stays contiguous.
-  const messages: OpenAIChatCompletionsMessage[] = [];
-  let pendingAttachments: OpenAIChatCompletionsUserContentPart[] = [];
-  const flushAttachments = (): void => {
-    if (pendingAttachments.length === 0) return;
-    messages.push({ role: 'user', content: pendingAttachments });
-    pendingAttachments = [];
-  };
+  const toolMessages: OpenAIChatCompletionsMessage[] = [];
+  const liftedAttachments: OpenAIChatCompletionsUserContentPart[] = [];
+  const trailingMessages: OpenAIChatCompletionsMessage[] = [];
   for (const item of items) {
-    if (item.type !== 'tool_result') flushAttachments();
-    messages.push(...openaiChatCompletionsClientItem(item, lifted => pendingAttachments.push(...lifted), legacyCallNames));
+    if (item.type === 'tool_result') {
+      const projected = openaiChatCompletionsToolResultContent(item.call_id, item.output);
+      liftedAttachments.push(...projected.lifted);
+      // This wire pairs a legacy `function_call` with a `function` message by
+      // name, and a call that states an id with a `tool` message by that id.
+      // Answering a legacy call with a `tool` message would name an id no
+      // assistant turn ever stated.
+      const legacyCallName = legacyCallNames.get(item);
+      toolMessages.push(legacyCallName === undefined
+        ? { role: 'tool', tool_call_id: item.call_id, content: projected.content }
+        : { role: 'function', name: legacyCallName, content: projected.content });
+      continue;
+    }
+    if (item.type === 'message' && item.role === 'user') {
+      trailingMessages.push({ role: 'user', content: userContent(item) });
+      continue;
+    }
+    trailingMessages.push({
+      role: item.type === 'instruction' ? 'system' : item.role,
+      content: item.content.length === 1
+        ? item.content[0].text
+        : item.content.length === 0
+          ? ''
+          : item.content.map(part => ({ type: 'text' as const, text: part.text })),
+    });
   }
-  flushAttachments();
-  return messages;
-};
-
-const openaiChatCompletionsClientItem = (
-  item: IRInputClientItemWithCallIds,
-  lift: (parts: readonly OpenAIChatCompletionsUserContentPart[]) => void,
-  legacyCallNames: ReadonlyMap<IRInputToolResultItemWithCallId, string>,
-): OpenAIChatCompletionsMessage[] => {
-  switch (item.type) {
-  case 'message':
-  case 'instruction': {
-    if (item.type === 'message' && item.role === 'user') return [{ role: 'user', content: userContent(item) }];
-    return [{ role: item.type === 'instruction' ? 'system' : item.role, content: item.content.length === 1 ? item.content[0].text : item.content.length === 0 ? '' : item.content.map(part => ({ type: 'text' as const, text: part.text })) }];
-  }
-  case 'tool_result': {
-    const projected = openaiChatCompletionsToolResultContent(item.call_id, item.output);
-    lift(projected.lifted);
-    // This wire pairs a legacy `function_call` with a `function` message by
-    // name, and a call that states an id with a `tool` message by that id.
-    // Answering a legacy call with a `tool` message would name an id no
-    // assistant turn ever stated.
-    const legacyCallName = legacyCallNames.get(item);
-    return [legacyCallName === undefined
-      ? { role: 'tool', tool_call_id: item.call_id, content: projected.content }
-      : { role: 'function', name: legacyCallName, content: projected.content }];
-  }
-  }
+  return [
+    ...toolMessages,
+    ...(liftedAttachments.length === 0 ? [] : [{ role: 'user' as const, content: liftedAttachments }]),
+    ...trailingMessages,
+  ];
 };
 
 export const openaiChatCompletionsConversationFromIR = (
@@ -257,7 +256,6 @@ export const openaiChatCompletionsHeaderFromIR = (request: IRInputRequestHeader)
   const choice = tools === undefined || tools.length === 0 ? request.tool_choice === 'required' ? 'required' : undefined : request.tool_choice;
   return {
     ...openaiChatCompletionsSettingsFromIR(request.settings),
-    model: request.settings.model,
     // A trip guarantees a streaming request; a request that says otherwise
     // cannot be carried by this side at all.
     stream: requireStreaming(request.settings),

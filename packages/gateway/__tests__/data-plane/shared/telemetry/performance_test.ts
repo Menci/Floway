@@ -1,8 +1,18 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { persistPerformanceSample } from '../../../../src/data-plane/shared/telemetry/performance.ts';
+import { persistPerformanceSample, type PerformanceTelemetryContext } from '../../../../src/data-plane/shared/telemetry/performance.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import { mockPerfTelemetryContext } from '@floway-dev/test-utils';
+
+const mockPerfTelemetryContext = (
+  overrides: Partial<PerformanceTelemetryContext> = {},
+): PerformanceTelemetryContext => ({
+  keyId: 'test-key',
+  model: 'test-model',
+  upstream: 'test-upstream',
+  operation: 'chat',
+  runtimeLocation: 'SJC',
+  ...overrides,
+});
 
 const telemetry = mockPerfTelemetryContext({
   keyId: 'key_a',

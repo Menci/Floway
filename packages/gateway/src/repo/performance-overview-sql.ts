@@ -4,8 +4,8 @@ import type {
   PerformanceOverviewQueryOptions,
   PerformanceOverviewResult,
 } from './types.ts';
+import { parsePerformanceOperation } from '../data-plane/shared/telemetry/types.ts';
 import type { SqlBindValue, SqlDatabase } from '@floway-dev/platform';
-import { parsePerformanceOperation } from '@floway-dev/upstream';
 
 interface PerformanceOverviewSqlRow {
   row_kind: 'aggregate' | 'facet' | 'invalid_histogram' | 'missing_hour' | 'orphan';

@@ -20,7 +20,7 @@ const data: ScopeExpressionData = {
     { id: 2, username: 'alice', isAdmin: false, createdAt: '', preferences: { ...defaultUserPreferences }, groupIds: [3] },
   ],
   groups: [{ hue: 120, id: 3, name: 'operators', createdAt: '', deletedAt: null, memberIds: [2] }],
-  upstreams: [{ id: 'up_a', name: 'Copilot', kind: 'copilot', enabled: true, hue: 210, cachedModelCount: 0 }],
+  upstreams: [{ id: 'up_a', name: 'Copilot', kind: 'copilot', enabled: true, hue: 210, modelCount: 0 }],
   models: [],
 };
 const record: AccessRecord = {
@@ -84,7 +84,7 @@ test('an administrator target keeps its permission fields and saves normally', a
   });
 });
 
-test('opening and switching scope renders final inherited permission fields immediately without unknown flashes', async () => {
+test('opening and switching scope renders final inherited permission fields immediately', async () => {
   const records: AccessRecord[] = [
     { ...record, id: 1, principal: { kind: 'group', id: 3 }, scope: { kind: 'upstreams' }, values: { 'Model.Use': true } },
     { ...record, id: 2, principal: { kind: 'group', id: 3 }, scope: { kind: 'groups' }, values: { 'Permission.Audit': true } },
@@ -94,11 +94,11 @@ test('opening and switching scope renders final inherited permission fields imme
 
   const fields = () => [...document.querySelectorAll('[data-permission-field]')].map(field => field.getAttribute('data-permission-field'));
   expect(fields()).toEqual(['Model.Use', 'Upstream.Audit', 'Upstream.Edit']);
-  expect(document.querySelector('[data-inheritance-unknown]')).toBeNull();
+  expect(document.querySelector('[data-inherited-value-icon="branch"]')).not.toBeNull();
 
   const snapshots: string[] = [];
   const observer = new MutationObserver(() => {
-    snapshots.push(`${fields().join(',')}|${document.querySelector('[data-inheritance-unknown]') === null ? 'known' : 'unknown'}`);
+    snapshots.push(`${fields().join(',')}|${document.querySelector('[data-inherited-value-icon="branch"]') !== null ? 'known' : 'missing'}`);
   });
   observer.observe(screen.getByRole('dialog'), { childList: true, subtree: true, attributes: true });
 
@@ -110,6 +110,37 @@ test('opening and switching scope renders final inherited permission fields imme
   const audit = screen.getByRole('radiogroup', { name: i18n.t('permissions.permissions.Permission.Audit') });
   expect(within(audit).getByRole<HTMLInputElement>('radio', { name: i18n.t('permissions.states.on') }).checked).toBe(true);
   expect(snapshots.every(snapshot => snapshot.endsWith('|known'))).toBe(true);
+});
+
+test('maps invalid scope JSON, invalid scope objects, and invalid model regexes to localized errors', async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  await renderDialog({ record });
+
+  fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
+  const jsonInput = screen.getByRole('textbox', { name: 'JSON' });
+  const save = screen.getByRole('button', { name: i18n.t('permissions.actions.save') });
+
+  fireEvent.change(jsonInput, { target: { value: '{not json' } });
+  await act(async () => { fireEvent.click(save); });
+  expect(screen.getByText(i18n.t('permissions.validation.invalidJson'))).toBeTruthy();
+
+  fireEvent.change(jsonInput, { target: { value: JSON.stringify({ kind: 'unsupported' }) } });
+  await act(async () => { fireEvent.click(save); });
+  expect(screen.getByText(i18n.t('permissions.validation.invalidScope'))).toBeTruthy();
+
+  let regexError = '';
+  try {
+    new RegExp('[');
+  } catch (cause) {
+    regexError = cause instanceof Error ? cause.message : String(cause);
+  }
+  fireEvent.change(jsonInput, {
+    target: { value: JSON.stringify({ kind: 'upstreamModel', upstreamId: 'up_a', model: { kind: 'regex', value: '[' } }) },
+  });
+  await act(async () => { fireEvent.click(save); });
+  expect(screen.getByText(i18n.t('permissions.validation.invalidModelRegex', { error: regexError }))).toBeTruthy();
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test.each(['Visual', 'JSON'])('locks the complete %s form through a save and restores it on failure', async mode => {

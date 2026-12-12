@@ -218,7 +218,7 @@ function RequestRowContent({ compact, exportable, exportIds, onToggleExport, add
   const address = useRouteAddress(addressOfRecord(record.id), () => onSelect(record.id));
   const severity = requestSeverity(record.status, record.error);
   const tokens = totalTokens(record);
-  const rowError = errorLabel(record.error, record.status);
+  const rowError = errorLabel(record.error, t, record.status);
   const StatusIcon = severity === 'success' ? CheckmarkCircleRegular : DismissCircleRegular;
   const selected = selectedId === record.id;
 
@@ -273,7 +273,6 @@ function RequestRowContent({ compact, exportable, exportIds, onToggleExport, add
           {record.upstream && <span className={compact ? 'flex min-w-0 shrink' : 'contents'}><UpstreamBadge
             upstream={record.upstream}
             label={record.upstream.name}
-            title={`${record.upstream.kind}, ${record.upstream.id}`}
           /></span>}
         </div>
         <div className="flex items-center gap-3 min-w-0 text-fui-fg3">

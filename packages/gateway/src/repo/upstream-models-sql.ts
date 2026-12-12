@@ -15,6 +15,7 @@ import type {
   UpstreamCatalogFilter,
   UpstreamInsertInput,
   UpstreamModelEntry,
+  UpstreamModelSource,
   UpstreamModelsCacheAction,
   UpstreamModelsCacheState,
   UpstreamModelsRepo,
@@ -35,9 +36,14 @@ import {
 import { serializeStoredConfig, serializeStoredState } from './upstream-json.ts';
 import { parseUpstreamHue, parseUpstreamKind } from './upstream-parse.ts';
 import type { SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
-import type { ModelKind } from '@floway-dev/protocols/common';
-import type { AddressableForm, ModelPrefixConfig, UpstreamModel, UpstreamModelConfig, UpstreamModelSource, UpstreamRecord } from '@floway-dev/upstream';
-import { MODEL_PREFIX_MAX_LENGTH, normalizeModelPrefix, publicModelId, UpstreamGoneError } from '@floway-dev/upstream';
+import {
+  MODEL_PREFIX_MAX_LENGTH,
+  normalizeModelPrefix,
+  type AddressableForm,
+  type ModelKind,
+  type ModelPrefixConfig,
+} from '@floway-dev/protocols/common';
+import { publicModelId, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 // Losing once is ordinary on a row this contended, losing four times in a row
 // is not — and the attempts run back-to-back with no delay, so they observe
@@ -105,13 +111,6 @@ const parseModelPrefixColumns = (
   } catch (cause) {
     throw new Error(`Invalid upstream model_prefix columns for ${id}`, { cause });
   }
-};
-
-const listedMultiplier = (prefix: string | null, listed: string | null): number => {
-  if (prefix === null) return 1;
-  if (listed === 'both') return 2;
-  if (listed === 'none') return 0;
-  return 1;
 };
 
 const parseModelsCacheState = (row: {
@@ -510,22 +509,14 @@ export class SqlUpstreamRepo implements UpstreamRepo {
     const staleBefore = nowMs - AUTOMATIC_REFRESH_INTERVAL_MS;
     const { results } = await this.db
       .prepare(
-        `SELECT
-           id,
-           version,
-           proxy_fallback_list_json,
-           CASE
-             WHEN kind = 'azure' THEN 0
-             WHEN kind = 'custom' AND coalesce(json_extract(config_json, '$.modelsFetch.enabled'), 1) = 0 THEN 0
-             ELSE 1
-           END AS requires_network
+        `SELECT id, version
          FROM upstreams
          WHERE enabled = 1
            AND (
              models_cache_revision IS NOT ?
              OR models_cache_fetched_at IS NULL
              OR (
-               kind != 'azure'
+               kind NOT IN ('azure', 'vertex')
                AND NOT (kind = 'custom' AND coalesce(json_extract(config_json, '$.modelsFetch.enabled'), 1) = 0)
                AND models_cache_fetched_at <= ?
              )
@@ -540,14 +531,10 @@ export class SqlUpstreamRepo implements UpstreamRepo {
       .all<{
       id: string;
       version: number;
-      proxy_fallback_list_json: string;
-      requires_network: number;
     }>();
     return results.map(row => ({
       id: row.id,
       version: row.version,
-      proxyFallbackList: normalizeProxyFallbackList(decodeProxyFallbackList(row.proxy_fallback_list_json, row.id)),
-      requiresNetwork: row.requires_network !== 0,
     }));
   }
 
@@ -1022,6 +1009,7 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
 
   async listAddressableIdsForUpstreams(upstreamIds: readonly string[]): Promise<{
     readonly upstreamId: string;
+    readonly modelId: string;
     readonly addressableId: string;
   }[]> {
     const uniqueIds = [...new Set(upstreamIds)];
@@ -1047,23 +1035,23 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
       model_prefix_addressable: string | null;
     }>();
 
-    const out: { readonly upstreamId: string; readonly addressableId: string }[] = [];
+    const out: { readonly upstreamId: string; readonly modelId: string; readonly addressableId: string }[] = [];
     for (const row of results) {
       if (row.model_prefix === null) {
-        out.push({ upstreamId: row.upstream_id, addressableId: row.model_id });
+        out.push({ upstreamId: row.upstream_id, modelId: row.model_id, addressableId: row.model_id });
         continue;
       }
       if (row.model_prefix_addressable === 'unprefixed' || row.model_prefix_addressable === 'both') {
-        out.push({ upstreamId: row.upstream_id, addressableId: row.model_id });
+        out.push({ upstreamId: row.upstream_id, modelId: row.model_id, addressableId: row.model_id });
       }
       if (row.model_prefix_addressable === 'prefixed' || row.model_prefix_addressable === 'both') {
-        out.push({ upstreamId: row.upstream_id, addressableId: `${row.model_prefix}${row.model_id}` });
+        out.push({ upstreamId: row.upstream_id, modelId: row.model_id, addressableId: `${row.model_prefix}${row.model_id}` });
       }
     }
     return out;
   }
 
-  async countListedByUpstream(upstreamIds?: readonly string[]): Promise<Map<string, number | null>> {
+  async countActiveByUpstream(upstreamIds?: readonly string[]): Promise<Map<string, number | null>> {
     if (upstreamIds?.length === 0) return new Map();
     const whereSql = upstreamIds !== undefined
       ? ' WHERE u.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))'
@@ -1074,8 +1062,6 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
         `SELECT
            u.id,
            u.models_cache_fetched_at,
-           u.model_prefix,
-           u.model_prefix_listed,
            (
              SELECT COUNT(DISTINCT m.model_id)
              FROM upstream_models m
@@ -1088,8 +1074,6 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
       .all<{
       id: string;
       models_cache_fetched_at: number | null;
-      model_prefix: string | null;
-      model_prefix_listed: string | null;
       active_model_count: number;
     }>();
 
@@ -1097,9 +1081,9 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
     for (const row of results) {
       counts.set(
         row.id,
-        row.models_cache_fetched_at === null
+        row.models_cache_fetched_at === null && row.active_model_count === 0
           ? null
-          : row.active_model_count * listedMultiplier(row.model_prefix, row.model_prefix_listed),
+          : row.active_model_count,
       );
     }
     return counts;

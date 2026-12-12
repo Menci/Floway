@@ -36,12 +36,26 @@
 
 import type { AddressableIdEntry } from './addressable.ts';
 import type { ModelAliasRecord } from '../../../repo/types.ts';
-import { unionEndpoints } from '../../upstreams/endpoint-union.ts';
+import type { InternalAliasedFrom, InternalModel } from '../../upstreams/catalog.ts';
 import { composeAliasDisplayName } from '@floway-dev/protocols/common';
-import type { AliasTarget, AnnouncedMetadata, ChatModelInfo, OpaqueBlobCompatibilityScope, PublicModelLimits } from '@floway-dev/protocols/common';
-import type { InternalAliasedFrom, InternalModel } from '@floway-dev/upstream';
+import type { AliasTarget, AnnouncedMetadata, ChatModelInfo, ModelEndpointKey, ModelEndpoints, OpaqueBlobCompatibilityScope, PublicModelLimits } from '@floway-dev/protocols/common';
 
-export interface ListedAliasInputs {
+// Merge N endpoint maps. Repeated keys shallow-spread prior and incoming
+// sub-capabilities (last-wins); these objects are empty today, so this is a
+// union by key presence across an alias's available targets.
+const unionEndpoints = (endpointsList: readonly ModelEndpoints[]): ModelEndpoints => {
+  const result: ModelEndpoints = {};
+  for (const endpoints of endpointsList) {
+    for (const key of Object.keys(endpoints) as ModelEndpointKey[]) {
+      const incoming = endpoints[key];
+      if (incoming === undefined) continue;
+      result[key] = { ...result[key], ...incoming };
+    }
+  }
+  return result;
+};
+
+interface ListedAliasInputs {
   readonly aliases: readonly ModelAliasRecord[];
   // Gateway-wide addressable surface — used for the metadata + endpoints
   // + pricing computations that must be stable across callers. A target
@@ -266,7 +280,7 @@ const mergeWithOverride = (
 // Returns null when no target serves this alias on the gateway, OR when the
 // caller cannot reach any of the configured targets — the catalog should
 // never advertise an id the caller would 404 on. The alias itself stays
-// addressable through the request-time resolver in `providers/resolution.ts`,
+// addressable through the request-time resolver in `upstreams/resolution.ts`,
 // which walks the alias's targets in configured order and surfaces a
 // regular model-missing 404 when no target has any kind-matching binding.
 // Callers (`synthesizeListedAliases`) filter the nulls out.
@@ -336,7 +350,7 @@ const sortAliases = (aliases: readonly ModelAliasRecord[]): ModelAliasRecord[] =
 
 export const synthesizeListedAliases = (input: ListedAliasInputs): InternalModel[] => {
   // `visibleInModelsList` is a LISTING flag only — the request-time
-  // resolver in `providers/resolution.ts` does not consult it, so a hidden
+  // resolver in `upstreams/resolution.ts` does not consult it, so a hidden
   // alias stays reachable at dispatch. This lets an operator ship a
   // gateway id (e.g. a legacy client hardcodes it) without cluttering
   // the public catalog.

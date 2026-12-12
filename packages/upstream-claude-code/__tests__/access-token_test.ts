@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
   ensureClaudeCodeAccessToken,
+  invalidateClaudeCodeAccessToken,
   type ClaudeCodeAccessTokenEntry,
 } from '../src/access-token.ts';
 import { ClaudeCodeOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ClaudeCodeUpstreamConfig } from '../src/config.ts';
 import type { ClaudeCodeQuotaSnapshotEntry, ClaudeCodeUpstreamState } from '../src/state.ts';
-import { directFetcher, UpstreamGoneError, type OAuthDetach, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { directFetcher } from '@floway-dev/http';
+import { UpstreamGoneError, type OAuthDetach, type UpstreamRecord, type UpstreamStateRepo } from '@floway-dev/upstream';
 
 const accountUuid = 'acc-uuid-1';
 const upstreamId = 'up-claude-1';
@@ -64,7 +66,7 @@ let current: UpstreamRecord | null;
 let writes: ClaudeCodeUpstreamState[];
 let saveStateSpy: SaveStateSpy;
 let getByIdSpy: GetByIdSpy;
-let repo: UpstreamsRepoSlim;
+let repo: UpstreamStateRepo;
 
 beforeEach(() => {
   current = makeRecord({ accounts: [{ ...baseAccount }] });
@@ -304,5 +306,43 @@ describe('ensureClaudeCodeAccessToken (setup-token kind)', () => {
     const persisted = writes[0];
     expect(persisted.accounts[0].state).toBe('refresh_failed');
     expect(persisted.accounts[0].accessToken).toBeNull();
+  });
+});
+
+describe('invalidateClaudeCodeAccessToken (compare-and-clear)', () => {
+  test('clears a matching OAuth token and preserves a newer token or setup-token', async () => {
+    const oldToken: ClaudeCodeAccessTokenEntry = {
+      token: 'at_old',
+      expiresAt: farFutureMs,
+      refreshedAt: '2026-06-01T00:00:00.000Z',
+    };
+    const newerToken: ClaudeCodeAccessTokenEntry = {
+      token: 'at_newer',
+      expiresAt: farFutureMs,
+      refreshedAt: '2026-06-01T00:01:00.000Z',
+    };
+
+    current = makeRecord({ accounts: [{ ...baseAccount, accessToken: newerToken }] });
+    await invalidateClaudeCodeAccessToken({ upstreamId, repo, rejectedToken: 'at_old' });
+    expect(writes).toHaveLength(0);
+    expect((current.state as ClaudeCodeUpstreamState).accounts[0].accessToken).toEqual(newerToken);
+
+    await invalidateClaudeCodeAccessToken({ upstreamId, repo, rejectedToken: 'at_newer' });
+    expect(writes).toHaveLength(1);
+    expect((current.state as ClaudeCodeUpstreamState).accounts[0].accessToken).toBeNull();
+    expect((current.state as ClaudeCodeUpstreamState).accounts[0].refreshToken).toBe('rt_v1');
+
+    // A concurrent re-import to setup-token is never cleared even if token string matched.
+    current = makeRecord({
+      accounts: [{
+        ...baseAccount,
+        tokenKind: 'setup-token',
+        refreshToken: null,
+        accessToken: oldToken,
+      }],
+    });
+    await invalidateClaudeCodeAccessToken({ upstreamId, repo, rejectedToken: 'at_old' });
+    expect(writes).toHaveLength(1);
+    expect((current.state as ClaudeCodeUpstreamState).accounts[0].accessToken).toEqual(oldToken);
   });
 });

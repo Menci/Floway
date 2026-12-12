@@ -37,7 +37,7 @@ export class UpstreamModelsUnavailableError extends Error {
 }
 
 // Shared scaffold for "fetch the upstream's /models, decode JSON, validate
-// shape" — error envelope identical across providers (network / JSON-parse
+// shape" — error envelope identical across upstreams (network / JSON-parse
 // / shape-invalid ⇒ UpstreamModelsUnavailableError(null, cause); non-2xx
 // ⇒ status+headers+body).
 export const fetchUpstreamModels = async <T>(

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { Hono, type ExecutionContext } from 'hono';
 
-import { asEntry, createHostScope, defineFacts, required } from '@floway-dev/pipeline';
+import { compile, compose, createHostScope, defineSpace, defineTerminal, required, service } from '@floway-dev/pipeline';
 import { createOAuthFlightRegistry, OAuthRefreshTimeoutError } from '@floway-dev/upstream';
 
 interface UpstreamEnv {
@@ -76,27 +76,37 @@ interface FlightServices {
   readonly upstream: UpstreamEnv['UPSTREAM'];
 }
 
-const flightSpace = defineFacts<FlightRq, FlightRs, FlightServices>({});
+const flightSpace = defineSpace<FlightRq, FlightRs, FlightServices>();
 
-const flightEntry = asEntry(flightSpace.compose({
-  entry: { key: required, mode: required, useDetach: required },
-  exit: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
-  stages: [],
-  ending: flightSpace.defineStage({
+const flightEntry = compile(compose({
+  name: 'cloudflare:runtime-test',
+  spaces: [flightSpace],
+  request: { key: required, mode: required, useDetach: required },
+  response: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
+  stages: [defineTerminal({
     name: 'workerd:oauth-flight',
-    request: { needs: { key: required, mode: required, useDetach: required } },
-    return: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
-    execute: async (facts, scope) => {
+    services: service<FlightServices>(),
+    request: {
+      key: required<string>(),
+      mode: required<string>(),
+      useDetach: required<boolean>(),
+    },
+    response: {
+      accessToken: required<string>(),
+      refreshCalls: required<number>(),
+      inFlightDuringCall: required<number>(),
+    },
+    execute: async (req, scope) => {
       let inFlightDuringCall = -1;
       const minted = await registry.runSingleFlight({
-        key: facts.key,
+        key: req.key,
         signal: scope.signal,
-        ...(facts.useDetach ? { detach: fn => scope.detach(async () => { await fn(); }) } : {}),
+        ...(req.useDetach ? { detach: fn => scope.detach(async () => { await fn(); }) } : {}),
         timeoutMs: 120,
         execute: async flightSignal => {
           inFlightDuringCall = registry.inFlightSize();
           const res = await scope.services.upstream.fetch(
-            `https://upstream.internal/token?mode=${encodeURIComponent(facts.mode)}`,
+            `https://upstream.internal/token?mode=${encodeURIComponent(req.mode)}`,
             { signal: flightSignal },
           );
           return await res.json() as { accessToken: string; refreshCalls: number };
@@ -108,7 +118,7 @@ const flightEntry = asEntry(flightSpace.compose({
         inFlightDuringCall,
       };
     },
-  }),
+  })],
 }));
 
 const requestBindings = new WeakMap<Request, { readonly id: string }>();
@@ -148,18 +158,15 @@ export const subjectWorker = {
         signal: controller.signal,
         waitUntil: promise => ctx.waitUntil(promise),
       });
-      const call = host.run(flightEntry, { key, mode, useDetach }, {
-        services: { upstream: env.UPSTREAM },
-      });
+      const call = host.run(flightEntry, { key, mode, useDetach }, { upstream: env.UPSTREAM });
       try {
         const result = await call;
-        host.discard(call);
+        assert.equal(Object.isFrozen(result), true, 'expected assertions mode active inside workerd test');
         return Response.json({
           ...result,
           inFlightAfter: registry.inFlightSize(),
         });
       } catch (error) {
-        host.abort(call).discard();
         if (error instanceof OAuthRefreshTimeoutError) {
           return Response.json({
             error: 'timeout',
@@ -179,6 +186,7 @@ export const subjectWorker = {
           stack: error instanceof Error ? error.stack : undefined,
         }, { status: 500 });
       } finally {
+        host.cancel(call);
         host.close();
       }
     }

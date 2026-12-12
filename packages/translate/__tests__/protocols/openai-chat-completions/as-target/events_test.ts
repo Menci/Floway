@@ -8,7 +8,7 @@ import { appendEmittedField, collectEmittedFieldPlacements, createEmittedFieldSt
 import { referenceAssistantTurn } from '../../../../src/round-trip/reference/reference-selection.ts';
 import { restoreAssistantTurn } from '../../../../src/round-trip/reference/restore.ts';
 import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
-import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import type { OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 
 const chunk = (choices: OpenAIChatCompletionsStreamEvent['choices']) => eventFrame<OpenAIChatCompletionsStreamEvent>({
   id: 'chatcmpl', object: 'chat.completion.chunk', created: 1, model: 'model', choices,
@@ -37,7 +37,15 @@ test('finalizes each Chat choice independently while another choice has partial 
   expect(turns.get(1)).toMatchObject({ role: 'assistant', audio: { id: 'audio' } });
 });
 
-const traceTools = async (frames: ReturnType<typeof chunk>[], options: { prefix?: string; customToolNames?: ReadonlySet<string>; originalToolNames?: ReadonlyMap<string, { readonly namespace: string; readonly name: string }> } = {}) => {
+const traceTools = async (
+  frames: ReturnType<typeof chunk>[],
+  options: {
+    prefix?: string;
+    customToolNames?: ReadonlySet<string>;
+    envelopedFunctionToolNames?: ReadonlySet<string>;
+    originalToolNames?: ReadonlyMap<string, { readonly namespace: string; readonly name: string }>;
+  } = {},
+) => {
   const builder = createReferenceBuilder();
   const content = createEmittedFieldState(builder, 'text');
   let text = options.prefix ?? '';
@@ -52,6 +60,7 @@ const traceTools = async (frames: ReturnType<typeof chunk>[], options: { prefix?
   for await (const record of readOpenAIChatCompletionsEvents((async function* () { yield* frames; yield doneFrame(); })(), {
     roundTrip,
     ...(options.customToolNames === undefined ? {} : { customToolNames: options.customToolNames }),
+    ...(options.envelopedFunctionToolNames === undefined ? {} : { envelopedFunctionToolNames: options.envelopedFunctionToolNames }),
     ...(options.originalToolNames === undefined ? {} : { originalToolNames: options.originalToolNames }),
   })) {
     if (record.type === 'write' && record.kind === 'assign') assigns.push(record);
@@ -108,6 +117,18 @@ test('keeps a transformed wrapped tool field literal', async () => {
   expect(result.finalized).not.toHaveProperty('referencedContentHashes');
 });
 
+test('buffers and unwraps enveloped function tool arguments across chunks and late names', async () => {
+  const result = await traceTools([
+    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { arguments: '{"arguments":' } }] }, finish_reason: null }]),
+    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: 'submit', arguments: '{"a":' } }] }, finish_reason: null }]),
+    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"hello"}}' } }] }, finish_reason: 'tool_calls' }]),
+  ], { envelopedFunctionToolNames: new Set(['submit']) });
+
+  expect(result.appends.map(record => ({ text: record.value, referencePieceIds: record.referencePieceIds }))).toEqual([
+    { text: '{"a":"hello"}', referencePieceIds: undefined },
+  ]);
+});
+
 test('keeps the name of an open tool call when later fragments repeat an empty name', async () => {
   const result = await traceTools([
     chunk([{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_bash', type: 'function', function: { name: 'bash', arguments: '' } }] }, finish_reason: null }]),
@@ -154,7 +175,7 @@ test('keeps choices open across empty-string finish_reason chunks and rejects st
 });
 
 test('preserves string-valued SSE error messages and ignores empty or null error fields', async () => {
-  const collectRecords = async (streamFrames: ReturnType<typeof chunk>[]) => {
+  const collectRecords = async (streamFrames: ReturnType<typeof eventFrame<OpenAIChatCompletionsStreamEventEx>>[]) => {
     const records: IRRecord[] = [];
     const roundTrip: RoundTripReader<'openaiChatCompletions'> = {
       builder: createReferenceBuilder(),
@@ -167,7 +188,7 @@ test('preserves string-valued SSE error messages and ignores empty or null error
   };
 
   const errorRecords = await collectRecords([
-    eventFrame({ error: 'rate limit' } as unknown as OpenAIChatCompletionsStreamEvent),
+    eventFrame<OpenAIChatCompletionsStreamEventEx>({ error: 'rate limit' }),
   ]);
   expect(errorRecords).toEqual([{ type: 'error', error: { message: 'rate limit' } }]);
 

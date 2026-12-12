@@ -1,4 +1,4 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import type { Repo } from '../../../../src/repo/types.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
@@ -177,12 +177,15 @@ test('target-incompatible source controls return 400 without dispatch', async ()
         }),
       });
       assertEquals(response.status, 400);
+      assertEquals(await response.json(), {
+        detail: 'Model public-reranker does not support this rerank request: return_embeddings=true requires a Jina target.',
+      });
     },
   );
   assertEquals(fetchCalls, 0);
 });
 
-test('cross-protocol success still validates result items before rendering', async () => {
+test('malformed 2xx upstream rerank response fails decode below metering without billing usage', async () => {
   const { apiKey, repo } = await setupAppTest();
   await saveRerankUpstream(repo, { protocol: 'jina-v1' });
 
@@ -200,14 +203,103 @@ test('cross-protocol success still validates result items before rendering', asy
         body: JSON.stringify({ model: 'public-reranker', query: 'query', documents: ['one'] }),
       });
       assertEquals(response.status, 502);
-      await response.json();
+      expect(await response.json()).toMatchObject({
+        detail: 'results[0].index must be a non-negative integer',
+        provider_specific_fields: {
+          type: 'internal_error',
+          name: 'UpstreamContractError',
+          stack: expect.any(String),
+          cause: expect.objectContaining({
+            name: 'Error',
+            message: 'results[0].index must be a non-negative integer',
+          }),
+        },
+      });
+    },
+  );
+
+  await flushAsyncWork();
+  assertEquals(await repo.usage.listAll(), []);
+  const [performance] = await repo.performance.listAll();
+  assertEquals(performance.errorsNoOutput, 1);
+});
+
+test('cross-protocol render failure bills valid canonical 2xx usage and returns a protocol-native 502 error', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveRerankUpstream(repo, { protocol: 'jina-v1' });
+
+  await withMockedFetch(
+    () => jsonResponse({
+      model: 'raw-reranker',
+      object: 'list',
+      usage: { total_tokens: 7 },
+      results: [{ index: 5, relevance_score: 0.8 }],
+    }),
+    async () => {
+      const response = await requestAppWithWarmModels('/voyage/v1/rerank', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify({
+          model: 'public-reranker',
+          query: 'query',
+          documents: ['one'],
+          return_documents: true,
+        }),
+      });
+      assertEquals(response.status, 502);
+      expect(await response.json()).toMatchObject({
+        detail: expect.stringContaining('index 5 is outside the request documents array'),
+        provider_specific_fields: {
+          type: 'internal_error',
+          name: 'UpstreamContractError',
+          cause: expect.objectContaining({
+            name: 'Error',
+            message: expect.stringContaining('index 5 is outside the request documents array'),
+          }),
+        },
+      });
     },
   );
 
   await flushAsyncWork();
   const usage = await repo.usage.listAll();
+  assertEquals(usage.length, 1);
   assertEquals(usage[0].requests, 1);
   assertEquals(usage[0].metrics, [{ metric: 'input_tokens', quantity: '7', unitPrice: null }]);
   const [performance] = await repo.performance.listAll();
-  assertEquals(performance.errorsNoOutput, 1);
+  assertEquals(performance.requests, 1);
+  assertEquals(performance.errorsNoOutput, 0);
+});
+
+test.each([
+  { path: '/v1/rerank', messageField: 'message' },
+  { path: '/v2/rerank', messageField: 'message' },
+  { path: '/jina/v1/rerank', messageField: 'detail' },
+  { path: '/voyage/v1/rerank', messageField: 'detail' },
+] as const)('$path formats transport panic 502 using its protocol error envelope', async ({ path, messageField }) => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveRerankUpstream(repo, { protocol: 'jina-v1' });
+
+  await withMockedFetch(
+    () => {
+      throw new TypeError('connection refused');
+    },
+    async () => {
+      const response = await requestAppWithWarmModels(path, {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify({ model: 'public-reranker', query: 'query', documents: ['one'] }),
+      });
+      assertEquals(response.status, 502);
+      const body = await response.json() as Record<string, unknown>;
+      expect(body).toMatchObject({
+        [messageField]: expect.stringContaining('connection refused'),
+        provider_specific_fields: {
+          type: 'internal_error',
+          name: 'HttpTransportError',
+        },
+      });
+      assertEquals('error' in body, false);
+    },
+  );
 });

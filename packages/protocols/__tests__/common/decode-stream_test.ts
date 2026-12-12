@@ -6,7 +6,6 @@ import {
   decodeTargetStreamFrames,
   streamErr,
   streamOk,
-  type ProtocolStreamError,
   type StreamResult,
 } from '../../src/common/decode-stream.ts';
 import { type SseFrame, sseFrame, sseRawFrame } from '../../src/common/sse.ts';
@@ -40,7 +39,7 @@ test('decodeSSEFrames keeps pretty-printed bare JSON bodies as one raw frame acr
   }
 });
 
-test('decodeSSEFrames emits transport Err when not aborted and yields nothing after Err', async () => {
+test('decodeSSEFrames forwards transport Err unchanged and yields nothing after Err', async () => {
   const transportError = new Error('socket reset');
   let readAfterErr = false;
   const source = (async function* (): AsyncGenerator<StreamResult<Uint8Array, Error>> {
@@ -55,41 +54,50 @@ test('decodeSSEFrames emits transport Err when not aborted and yields nothing af
   assertEquals(readAfterErr, false);
   assertEquals(frames, [
     streamOk(sseFrame('first')),
-    streamErr<ProtocolStreamError<Error>>({ kind: 'transport', error: transportError }),
+    streamErr(transportError),
   ]);
 });
 
-test('decodeSSEFrames applies abort-first: pre-aborted, transport Err while aborted, and clean EOF while aborted', async () => {
+test('decodeTargetStreamFrames applies abort-first: pre-aborted, transport Err while aborted, and clean EOF while aborted', async () => {
   const preAborted = new AbortController();
   preAborted.abort('cancelled-before-start');
   assertEquals(
-    await collectAsync(decodeSSEFrames(hangingByteChunks('data: never\n\n'), { signal: preAborted.signal })),
+    await collectAsync(decodeTargetStreamFrames(decodeSSEFrames(hangingByteChunks('data: never\n\n')), {
+      protocol: 'Test',
+      signal: preAborted.signal,
+    })),
     [streamErr({ kind: 'aborted', reason: 'cancelled-before-start' })],
   );
 
   const midAbort = new AbortController();
   const sourceWithErr = (async function* (): AsyncGenerator<StreamResult<Uint8Array, string>> {
-    yield streamOk(new TextEncoder().encode('data: ok\n\n'));
+    yield streamOk(new TextEncoder().encode('data: {"ok":1}\n\n'));
     midAbort.abort('client-disconnected');
     yield streamErr('underlying-tcp-reset');
-    yield streamOk(new TextEncoder().encode('data: unreachable\n\n'));
+    yield streamOk(new TextEncoder().encode('data: {"ok":2}\n\n'));
   })();
   assertEquals(
-    await collectAsync(decodeSSEFrames(sourceWithErr, { signal: midAbort.signal })),
+    await collectAsync(decodeTargetStreamFrames(decodeSSEFrames(sourceWithErr), {
+      protocol: 'Test',
+      signal: midAbort.signal,
+    })),
     [
-      streamOk(sseFrame('ok')),
+      streamOk({ type: 'sse-json', data: { ok: 1 }, frame: sseFrame('{"ok":1}') }),
       streamErr({ kind: 'aborted', reason: 'client-disconnected' }),
     ],
   );
 
   const lateAbort = new AbortController();
   const cleanSource = (async function* (): AsyncGenerator<StreamResult<Uint8Array, string>> {
-    yield streamOk(new TextEncoder().encode('data: complete\n\n'));
+    yield streamOk(new TextEncoder().encode('data: {"ok":true}\n\n'));
     lateAbort.abort('late-teardown');
   })();
   assertEquals(
-    await collectAsync(decodeSSEFrames(cleanSource, { signal: lateAbort.signal })),
-    [streamOk(sseFrame('complete'))],
+    await collectAsync(decodeTargetStreamFrames(decodeSSEFrames(cleanSource), {
+      protocol: 'Test',
+      signal: lateAbort.signal,
+    })),
+    [streamOk({ type: 'sse-json', data: { ok: true }, frame: sseFrame('{"ok":true}') })],
   );
 });
 
@@ -173,7 +181,7 @@ test('decodeTargetStreamFrames rejects malformed and non-object JSON with termin
     yield streamOk(new TextEncoder().encode('data: {truncated'));
   })();
   assertEquals(
-    await collectAsync(decodeTargetStreamFrames(decodeSSEFrames(abortedParse, { signal: controller.signal }), {
+    await collectAsync(decodeTargetStreamFrames(decodeSSEFrames(abortedParse), {
       protocol: 'Test',
       signal: controller.signal,
     })),

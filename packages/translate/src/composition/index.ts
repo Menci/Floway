@@ -10,16 +10,9 @@ import type { SidecarRecognition } from '../round-trip/resolve.ts';
 import { roundTripAssistantTurn } from '../round-trip/resolve.ts';
 import type { SourceAssistantTurnFor } from '../round-trip/source-assistant-turn.ts';
 import type { RoundTripWriter } from '../round-trip/writer.ts';
-import { restateError } from '../shared/api-error.ts';
 import { TranslateInputException } from '../shared/input-error.ts';
 import type { TranslateOptions, Translator } from '../types.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
-
-export interface HttpErrorResponse {
-  readonly status: number;
-  readonly headers: Headers;
-  readonly body: Uint8Array;
-}
 
 export interface SourceProtocol<Name extends AssistantTurnProtocol, Payload, Event> {
   readonly name: Name;
@@ -60,13 +53,13 @@ export interface TargetProtocol<Name extends AssistantTurnProtocol, Payload, Eve
     context: Context,
     roundTripReader: RoundTripReader<Name>,
   ) => AsyncIterable<IRRecord>;
-  /** Parses an upstream non-2xx HTTP error response into `IRErrorPayload`, or returns `undefined` to preserve the raw response. */
-  readonly readError: (response: HttpErrorResponse) => IRErrorPayload | undefined;
+  /** Reads a parsed upstream error body into `IRErrorPayload`, or returns `undefined` to preserve the raw response. */
+  readonly readError: (body: unknown) => IRErrorPayload | undefined;
 }
 
 export const composeTranslation = <
   SrcName extends AssistantTurnProtocol, SrcPayload, SrcEvent,
-  TgtName extends AssistantTurnProtocol, TgtPayload extends { model: string }, TgtEvent, Context,
+  TgtName extends AssistantTurnProtocol, TgtPayload, TgtEvent, Context,
 >(
   source: SourceProtocol<SrcName, SrcPayload, SrcEvent>,
   target: TargetProtocol<TgtName, TgtPayload, TgtEvent, Context>,
@@ -81,11 +74,11 @@ export const composeTranslation = <
     return {
       type: 'trip',
       target: targetPayload,
-      error: (status, headers, body) => {
-        const error = target.readError({ status, headers, body });
+      error: (status, body) => {
+        const error = target.readError(body);
         if (error === undefined) return undefined;
         const restated = source.writeError(error, status);
-        return restateError(restated.status ?? status, headers, restated.body);
+        return { status: restated.status ?? status, body: restated.body };
       },
       events: frames => {
         const coordinator = createRoundTripCoordinator(source.name, target.name, options.sidecarCodec);

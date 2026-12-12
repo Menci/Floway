@@ -1,5 +1,5 @@
 import { isObject } from '../../../auth/guards.ts';
-import { assertChatGPTUpstreamConfig, type ChatGPTAccountIdentity } from '../../../config.ts';
+import { readChatGPTUpstreamSnapshotConfig, type ChatGPTAccountIdentity } from '../../../config.ts';
 import {
   CHATGPT_CLI_VERSION,
   CHATGPT_ORIGINATOR,
@@ -12,14 +12,22 @@ import {
   readChatGPTUpstreamState,
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
-import { getHeader, unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
+import {
+  getHeader,
+  type Err,
+  type HttpHeaderEntry,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
+import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 import {
-  jsonProtocolError,
-  type ProtocolError,
+  protocolError,
+  type OperationError,
   type UpstreamSnapshot,
-  type UpstreamsRepoSlim,
+  type UpstreamStateRepo,
 } from '@floway-dev/upstream';
+
+const utf8Decoder = new TextDecoder();
 
 export interface ChatGPTActiveAccount {
   readonly identity: ChatGPTAccountIdentity;
@@ -30,11 +38,10 @@ export interface ChatGPTActiveAccount {
 // refresh-token rotation, terminal-state transitions, and operator re-imports
 // must all be visible to the next in-flight request.
 export const readChatGPTActiveAccount = async (
-  repo: UpstreamsRepoSlim,
+  repo: UpstreamStateRepo,
   upstream: UpstreamSnapshot,
 ): Promise<ChatGPTActiveAccount> => {
-  assertChatGPTUpstreamConfig(upstream.config);
-  const identity = upstream.config.accounts[0];
+  const identity = readChatGPTUpstreamSnapshotConfig(upstream).accounts[0];
   const fresh = await repo.getById(upstream.id);
   if (!fresh) throw new Error(`ChatGPT upstream ${upstream.id} disappeared mid-request`);
   const state = readChatGPTUpstreamState(fresh.state);
@@ -52,6 +59,13 @@ export interface ChatGPTRequestIdentity {
   readonly clientRequestId: string;
   readonly turnId: string;
   readonly windowId: string;
+}
+
+export interface ChatGPTResponsesRequestContext {
+  readonly identity: ChatGPTRequestIdentity;
+  readonly clientMetadata: Record<string, unknown>;
+  readonly clientTurnMetadata: Record<string, unknown> | null;
+  readonly responsesLite: boolean;
 }
 
 export interface ChatGPTCompactionTurnMetadata {
@@ -81,7 +95,7 @@ export const CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA: ChatGPTTurnMe
 export const trimHeader = (headers: HttpHeaders, name: string): string | null => {
   const raw = getHeader(headers, name);
   if (raw === undefined) return null;
-  const trimmed = unwrapSecret(raw).trim();
+  const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : null;
 };
 
@@ -158,9 +172,11 @@ const seedUpToFirstUserMessage = (
   return null;
 };
 
-// Hash `instructions` + every item up to and including the first user message
-// so stateless callers that replay full conversation history receive a stable
-// session id for chatgpt.com prompt caching.
+// Hash caller `instructions` + every item up to and including the first user
+// message so stateless callers that replay full conversation history receive
+// a stable session id for chatgpt.com prompt caching. Runs BEFORE Standard
+// default instructions are injected so Standard and Lite models derive
+// identical session IDs for identical caller inputs.
 const deriveSessionIdFromInput = (
   input: readonly CanonicalOpenAIResponsesInputItem[],
   instructions: unknown,
@@ -204,7 +220,7 @@ export const buildChatGPTRequestIdentity = (args: {
   const windowId = stringField(clientMetadata, 'x-codex-window-id')
     ?? stringField(clientTurnMetadata, 'window_id')
     ?? trimHeader(headers, 'x-codex-window-id')
-    ?? `${sessionId}:0`;
+    ?? `${threadId}:0`;
   const turnId = stringField(clientMetadata, 'turn_id')
     ?? stringField(clientTurnMetadata, 'turn_id')
     ?? uuidV7();
@@ -232,16 +248,11 @@ const buildChatGPTTurnMetadata = (
   return base;
 };
 
-export interface ChatGPTTurnMetadataJson {
-  readonly body: string;
-  readonly header: string;
-}
-
 export const buildChatGPTTurnMetadataJson = (
   identity: ChatGPTRequestIdentity,
   options: ChatGPTTurnMetadataOptions,
   clientOverrides: Record<string, unknown> | null,
-): ChatGPTTurnMetadataJson => {
+) => {
   const turnMetadata = buildChatGPTTurnMetadata(identity, options, clientOverrides);
   return {
     body: JSON.stringify(turnMetadata),
@@ -269,7 +280,7 @@ export const buildCodexWireHeaders = (args: {
   readonly turnMetadataJson: string | null;
   readonly responsesLite: boolean;
 }): HttpHeaders => {
-  const headers: HttpHeaders = [
+  const headers: HttpHeaderEntry[] = [
     ['originator', CHATGPT_ORIGINATOR],
     ['user-agent', CHATGPT_USER_AGENT],
     ['version', CHATGPT_CLI_VERSION],
@@ -289,43 +300,53 @@ export const buildCodexWireHeaders = (args: {
   return headers;
 };
 
-const textDecoder = new TextDecoder();
-
-export const parseChatGPTUpstreamError = (
-  body: Uint8Array | null,
+const extractChatGPTErrorFromJson = (
+  value: unknown,
 ): { readonly code: string | null; readonly message: string } => {
-  const rawText = body === null ? '' : textDecoder.decode(body);
-  try {
-    const obj = JSON.parse(rawText) as { error?: { code?: unknown; message?: unknown }; detail?: unknown };
-    const code = obj.error && typeof obj.error === 'object' && typeof obj.error.code === 'string'
-      ? obj.error.code
-      : null;
-    const message = obj.error && typeof obj.error === 'object' && typeof obj.error.message === 'string'
-      ? obj.error.message
-      : typeof obj.detail === 'string'
-        ? obj.detail
-        : rawText.slice(0, 256);
-    return { code, message };
-  } catch {
-    return { code: null, message: rawText.slice(0, 256) };
+  const root = isObject(value) ? value : null;
+  let code: string | null = null;
+  let nestedMessage: string | null = null;
+  if (typeof root?.error === 'string') {
+    code = root.error;
+  } else if (isObject(root?.error)) {
+    if (typeof root.error.code === 'string') code = root.error.code;
+    if (typeof root.error.message === 'string') nestedMessage = root.error.message;
+  } else if (root?.type === 'error') {
+    if (typeof root.code === 'string') code = root.code;
+    if (typeof root.message === 'string') nestedMessage = root.message;
+  }
+  const detail = typeof root?.detail === 'string' ? root.detail : null;
+  const fallback = JSON.stringify(value) ?? '';
+  const message = nestedMessage ?? detail ?? code ?? fallback.slice(0, 256);
+  return { code, message };
+};
+
+// Parses both `{ error: "<code-string>" }` and `{ error: { code, message } }`
+// shapes (plus flat error objects, top-level `.detail`, and raw-text fallback)
+// from a decoded OperationError.
+export const parseChatGPTUpstreamError = (
+  error: OperationError<unknown>,
+): { readonly code: string | null; readonly message: string } => {
+  switch (error.kind) {
+  case 'protocol':
+    return extractChatGPTErrorFromJson(error.error);
+  case 'raw':
+    switch (error.body.kind) {
+    case 'none':
+      return { code: null, message: '' };
+    case 'text':
+      return { code: null, message: error.body.text.slice(0, 256) };
+    case 'bytes':
+      return { code: null, message: utf8Decoder.decode(error.body.bytes).slice(0, 256) };
+    case 'json':
+      return extractChatGPTErrorFromJson(error.body.value);
+    }
+  case 'transport':
+    return { code: null, message: error.error.message };
+  case 'aborted':
+    return { code: null, message: '' };
   }
 };
 
-export const chatgptSynthetic503 = (message: string): ProtocolError =>
-  jsonProtocolError(
-    503,
-    { error: { type: 'chatgpt_upstream_unavailable', message } },
-    'upstream',
-  );
-
-export const chatgptImageUnavailableError = (): ProtocolError =>
-  jsonProtocolError(
-    403,
-    {
-      error: {
-        type: 'image_tools_unavailable',
-        message: 'ChatGPT Free accounts do not provide Codex image tools.',
-      },
-    },
-    'upstream',
-  );
+export const chatgptSynthetic503 = (message: string): Err<OperationError<OpenAIErrorBodyEx>> =>
+  protocolError(503, { error: { type: 'chatgpt_upstream_unavailable', message } });

@@ -1,31 +1,39 @@
 import { describe, expect, test } from 'vitest';
 
-import { customUpstreamPlugin } from '../src/index.ts';
-import { asEntry, createHostScope, type HostScope } from '@floway-dev/pipeline';
+import { customUpstreamRegistration } from '../src/index.ts';
+import { directFetcher, isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
+import { isStream, type HostScope } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/protocols/common';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
-import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import {
-  directFetcher,
+  jsonResponse,
+  runPipeline,
+  sseResponse,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
+import {
   toUpstreamSnapshot,
-  type Fetcher,
   type UpstreamModelConfig,
-  type UpstreamOp,
-  type UpstreamPipelineEntryFacts,
-  type UpstreamPipelineExitFacts,
+  type ProtocolOp,
+  type UpstreamPipelineRequest,
+  type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
-const textDecoder = new TextDecoder();
+const readBodyJson = async (body: FetchInit['body']): Promise<unknown> =>
+  JSON.parse(await new Response(isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null)).text());
 
 interface BuildOptions {
   ingressHeadersRules?: { key: string; value: string | null }[];
   modelsFetchEnabled?: boolean;
 }
 
-const buildCustomUpstream = (options: BuildOptions = {}): UpstreamRecord => ({
+const buildCustomUpstream = (options: BuildOptions = {}): UpstreamRecord & { readonly version: number } => ({
   id: 'up_custom',
   kind: 'custom',
+  version: 1,
   name: 'Custom Provider',
   enabled: true,
   usageRefreshIntervalMinutes: 0,
@@ -47,45 +55,43 @@ const buildCustomUpstream = (options: BuildOptions = {}): UpstreamRecord => ({
   },
 });
 
-const runCustomPipeline = async <Op extends UpstreamOp>(
+const runCustomPipeline = async <Op extends ProtocolOp>(
   op: Op,
-  facts: UpstreamPipelineEntryFacts<Op>,
+  req: UpstreamPipelineRequest<Op>,
   fetcher: Fetcher,
-  onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineExitFacts<Op>> => {
-  const entry = asEntry(customUpstreamPlugin.pipelines[op]!);
-  const bgTasks: Promise<unknown>[] = [];
-  const host = createHostScope({
-    signal: new AbortController().signal,
-    waitUntil: promise => {
-      bgTasks.push(promise);
-    },
-  });
-  let call: Promise<UpstreamPipelineExitFacts<Op>> | null = null;
-  let answer!: UpstreamPipelineExitFacts<Op>;
-  let completed = false;
-  try {
-    call = host.run(entry, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
-    answer = await call;
-    if (onAnswer !== undefined) await onAnswer(answer, host);
-    completed = true;
-  } finally {
-    if (call !== null) host.abort(call).discard();
-    if (completed) host.close();
-    else {
-      try {
-        host.close();
-      } catch {
-        // Preserve original failure.
-      }
-    }
-  }
-  const background = await Promise.allSettled(bgTasks);
-  expect(background.every(item => item.status === 'fulfilled')).toBe(true);
-  return answer;
+  onResponse?: (res: OperationResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<OperationResponse<Op>> => {
+  const result = await runPipeline(
+    customUpstreamRegistration.pipelines[op]!,
+    req,
+    stubUpstreamServices({ http: { fetcher: () => fetcher } }),
+    onResponse === undefined ? {} : { onResponse },
+  );
+  expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
+  return result.response;
 };
 
-describe('customUpstreamPlugin', () => {
+describe('customUpstreamRegistration', () => {
+  test('exposes all 15 custom pipelines on customUpstreamRegistration.pipelines', () => {
+    expect(Object.keys(customUpstreamRegistration.pipelines).sort()).toEqual([
+      'alphaSearch',
+      'anthropicMessages',
+      'anthropicMessagesCountTokens',
+      'decision',
+      'geminiGenerateContent',
+      'geminiGenerateContentCountTokens',
+      'openaiAudioTranscriptions',
+      'openaiChatCompletions',
+      'openaiCompletions',
+      'openaiEmbeddings',
+      'openaiImagesEdits',
+      'openaiImagesGenerations',
+      'openaiResponses',
+      'openaiResponsesCompact',
+      'rerank',
+    ]);
+  });
+
   test('getModels returns only manual models and never fetches when modelsFetch is disabled', async () => {
     const manualModels: UpstreamModelConfig[] = [
       {
@@ -105,7 +111,7 @@ describe('customUpstreamPlugin', () => {
         return jsonResponse({ object: 'list', data: [{ id: 'should-not-appear' }] });
       },
       async () => {
-        const models = await customUpstreamPlugin.getModels(record, {
+        const models = await customUpstreamRegistration.getModels(record, {
           fetcher: directFetcher,
           repo: stubUpstreamRuntimeRepo(),
           manualModels,
@@ -143,7 +149,7 @@ describe('customUpstreamPlugin', () => {
         ],
       }),
       async () => {
-        const models = await customUpstreamPlugin.getModels(record, {
+        const models = await customUpstreamRegistration.getModels(record, {
           fetcher: directFetcher,
           repo: stubUpstreamRuntimeRepo(),
           manualModels,
@@ -165,7 +171,7 @@ describe('customUpstreamPlugin', () => {
         data: [{ id: 'shared-id', pricing: autoPricing }],
       }),
       async () => {
-        const models = await customUpstreamPlugin.getModels(buildCustomUpstream(), {
+        const models = await customUpstreamRegistration.getModels(buildCustomUpstream(), {
           fetcher: directFetcher,
           repo: stubUpstreamRuntimeRepo(),
           manualModels,
@@ -180,7 +186,7 @@ describe('customUpstreamPlugin', () => {
   test('auto-fetched rerank models stay out of the routable provider catalog', async () => {
     const models = await withMockedFetch(
       () => jsonResponse({ object: 'list', data: [{ id: 'auto-reranker', kind: 'rerank' }, { id: 'chat-model', kind: 'chat' }] }),
-      async () => await customUpstreamPlugin.getModels(buildCustomUpstream(), {
+      async () => await customUpstreamRegistration.getModels(buildCustomUpstream(), {
         fetcher: directFetcher,
         repo: stubUpstreamRuntimeRepo(),
       }),
@@ -188,9 +194,9 @@ describe('customUpstreamPlugin', () => {
     expect(models.map(model => model.id)).toEqual(['chat-model']);
   });
 
-  test('rerank pipeline uses model target protocol, raw model id, canonical path, and returns Uint8Array bytes', async () => {
+  test('rerank pipeline uses rerankTarget protocol, raw model id, canonical path, and decodes canonical rerank response', async () => {
     const record = buildCustomUpstream({ modelsFetchEnabled: false });
-    const [model] = await customUpstreamPlugin.getModels(record, {
+    const [model] = await customUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [{
@@ -204,28 +210,105 @@ describe('customUpstreamPlugin', () => {
     let requestUrl = '';
     let requestBody: unknown;
 
-    const answer = await runCustomPipeline(
+    const res = await runCustomPipeline(
       'rerank',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: parseRerankRequest('cohere-v1', { model: 'public-reranker', query: 'query', documents: ['one'], top_n: 1 }).request,
       },
       async (url, init) => {
         requestUrl = url;
-        requestBody = JSON.parse(await new Response(init.body).text());
+        requestBody = await readBodyJson(init.body);
         return jsonResponse({ results: [] });
       },
     );
 
     expect(requestUrl).toBe('https://custom.example.com/v2/rerank');
     expect(requestBody).toEqual({ model: 'raw-reranker', query: 'query', documents: ['one'], top_n: 1 });
-    expect(answer.outcome.kind).toBe('result');
-    if (answer.outcome.kind === 'result') {
-      expect(answer.outcome.value).toBeInstanceOf(Uint8Array);
-      expect(JSON.parse(textDecoder.decode(answer.outcome.value))).toEqual({ results: [] });
+    expect(res.response.ok).toBe(true);
+    if (res.response.ok) {
+      expect(res.response.value.head.status).toBe(200);
+      expect(res.response.value.body).toEqual({ raw: { results: [] }, results: [] });
     }
+  });
+
+  test('splits openaiResponses (stream-only) and openaiResponsesCompact (scalar-only projected via toCompactPayloadShape)', async () => {
+    const record = buildCustomUpstream({ modelsFetchEnabled: false });
+    const snapshot = toUpstreamSnapshot(record);
+    const [model] = await customUpstreamRegistration.getModels(record, {
+      fetcher: directFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: [{
+        upstreamModelId: 'gpt-5',
+        kind: 'chat',
+        endpoints: { openaiResponses: {} },
+      }],
+    });
+
+    const bodies: Record<string, Record<string, unknown>> = {};
+    const fetcher: Fetcher = async (url, init) => {
+      const path = new URL(url).pathname;
+      bodies[path] = await readBodyJson(init.body) as Record<string, unknown>;
+      if (path === '/v1/responses') {
+        return sseResponse('event: response.completed\ndata: {"type":"response.completed","sequence_number":0,"response":{"id":"r1","object":"response","created_at":1,"status":"completed","model":"gpt-5","output":[]}}\n\n');
+      }
+      if (path === '/v1/responses/compact') {
+        return jsonResponse({ id: 'cmp_1', object: 'response.compaction', output: [] });
+      }
+      throw new Error(`Unhandled fetch ${url}`);
+    };
+
+    const sharedPayload = {
+      input: [{ type: 'message' as const, role: 'user' as const, content: 'hello' }],
+      instructions: 'Be concise.',
+      temperature: 0.4,
+      store: true,
+      tools: [{ type: 'function' as const, name: 'lookup', parameters: { type: 'object', properties: {} } }],
+    };
+
+    const seenResponseEvents: string[] = [];
+    await runCustomPipeline(
+      'openaiResponses',
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload },
+      fetcher,
+      async (res, host) => {
+        expect(res.response.ok && isStream(res.response.value.body)).toBe(true);
+        if (!res.response.ok) return;
+        for await (const item of host.open(res.response.value.body)) {
+          expect(item.ok).toBe(true);
+          if (item.ok) seenResponseEvents.push(item.value.type);
+        }
+      },
+    );
+    expect(seenResponseEvents).toEqual(['response.created', 'response.in_progress', 'response.completed']);
+    expect(bodies['/v1/responses']).toMatchObject({
+      model: 'gpt-5',
+      stream: true,
+      instructions: 'Be concise.',
+      temperature: 0.4,
+      tools: sharedPayload.tools,
+    });
+
+    const compactRes = await runCustomPipeline(
+      'openaiResponsesCompact',
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload },
+      fetcher,
+    );
+    expect(compactRes.response.ok && !isStream(compactRes.response.value.body)).toBe(true);
+    if (compactRes.response.ok) {
+      expect(compactRes.response.value.body).toEqual({
+        id: 'cmp_1',
+        object: 'response.compaction',
+        output: [],
+      });
+    }
+    expect(bodies['/v1/responses/compact']).toEqual({
+      model: 'gpt-5',
+      instructions: 'Be concise.',
+      input: sharedPayload.input,
+    });
   });
 
   test('forces stream=true for streaming endpoints, leaves count_tokens/embeddings alone, and validates Chat Completions expectedChoices', async () => {
@@ -233,7 +316,7 @@ describe('customUpstreamPlugin', () => {
     const snapshot = toUpstreamSnapshot(record);
     const [model] = await withMockedFetch(
       () => jsonResponse({ object: 'list', data: [{ id: 'echo', object: 'model' }] }),
-      async () => await customUpstreamPlugin.getModels(record, {
+      async () => await customUpstreamRegistration.getModels(record, {
         fetcher: directFetcher,
         repo: stubUpstreamRuntimeRepo(),
       }),
@@ -243,7 +326,7 @@ describe('customUpstreamPlugin', () => {
     const betas: Record<string, string | null> = {};
     const fetcher: Fetcher = async (url, init) => {
       const path = new URL(url).pathname;
-      bodies[path] = JSON.parse(await new Response(init.body).text()) as Record<string, unknown>;
+      bodies[path] = await readBodyJson(init.body) as Record<string, unknown>;
       betas[path] = new Headers(init.headers).get('anthropic-beta');
       if (path === '/v1/chat/completions') {
         return sseResponse(
@@ -262,12 +345,12 @@ describe('customUpstreamPlugin', () => {
     const chatErrors: string[] = [];
     await runCustomPipeline(
       'openaiChatCompletions',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', messages: [{ role: 'user', content: 'hi' }], n: 2 } },
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { messages: [{ role: 'user', content: 'hi' }], n: 2 } },
       fetcher,
-      async (answer, host) => {
-        expect(answer.outcome.kind).toBe('stream');
-        if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.read(answer.outcome.stream)) {
+      async (res, host) => {
+        expect(res.response.ok).toBe(true);
+        if (!res.response.ok) return;
+        for await (const item of host.open(res.response.value.body)) {
           if (!item.ok) chatErrors.push(item.error.kind);
         }
       },
@@ -276,49 +359,45 @@ describe('customUpstreamPlugin', () => {
 
     await runCustomPipeline(
       'openaiResponses',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: [] } },
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { input: [] } },
       fetcher,
-      async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const item of host.read(answer.outcome.stream)) expect(item.ok).toBe(true);
+      async (res, host) => {
+        if (res.response.ok) {
+          for await (const item of host.open(res.response.value.body)) expect(item.ok).toBe(true);
         }
       },
     );
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: snapshot,
         model: model!,
-        payload: {
-          body: { model: 'echo', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
-          anthropicBeta: ['context-1m', 'advanced-tool-use'],
-        },
+        payload: { max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: ['context-1m', 'advanced-tool-use'],
       },
       fetcher,
-      async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const item of host.read(answer.outcome.stream)) expect(item.ok).toBe(true);
+      async (res, host) => {
+        if (res.response.ok) {
+          for await (const item of host.open(res.response.value.body)) expect(item.ok).toBe(true);
         }
       },
     );
-    const countAnswer = await runCustomPipeline(
+    const countRes = await runCustomPipeline(
       'anthropicMessagesCountTokens',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: snapshot,
         model: model!,
-        payload: {
-          body: { model: 'echo', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
-          anthropicBeta: ['context-1m', 'advanced-tool-use'],
-        },
+        payload: { max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: ['context-1m', 'advanced-tool-use'],
       },
       fetcher,
     );
-    expect('usageModelKey' in countAnswer).toBe(false);
+    expect(countRes.response.ok).toBe(true);
     await runCustomPipeline(
       'openaiEmbeddings',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: 'hi' } },
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { input: 'hi' } },
       fetcher,
     );
 

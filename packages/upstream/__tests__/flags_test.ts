@@ -1,7 +1,6 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { hasFlag, resolveEffectiveFlags, type FlagId, type FlagOverrides } from '../src/flags.ts';
-import { assertEquals } from '@floway-dev/test-utils';
 
 // Layer precedence is one rule applied consistently: later layers win, a `true`
 // adds, a `false` removes (including a flag an earlier layer added), and an
@@ -13,14 +12,14 @@ test.each<[string, readonly (FlagOverrides | undefined)[], readonly FlagId[]]>([
     { 'vendor-qwen': true, 'strip-billing-attribution': true },
     { 'vendor-qwen': true, 'empty-tools-tool-choice-none': true },
   ], ['empty-tools-tool-choice-none', 'strip-billing-attribution', 'vendor-qwen']],
-])('provider flags: resolveEffectiveFlags — %s', (_label, layers, expected) => {
-  assertEquals(resolveEffectiveFlags(layers), expected);
+])('upstream flags: resolveEffectiveFlags — %s', (_label, layers, expected) => {
+  expect(resolveEffectiveFlags(layers)).toEqual(expected);
 });
 
 test('hasFlag checks both flag lists and model-like objects', () => {
   const flags: readonly FlagId[] = ['strip-prompt-cache-key', 'vendor-deepseek'];
-  assertEquals(hasFlag(flags, 'vendor-deepseek'), true);
-  assertEquals(hasFlag(flags, 'vendor-qwen'), false);
-  assertEquals(hasFlag({ enabledFlags: flags }, 'strip-prompt-cache-key'), true);
-  assertEquals(hasFlag({ enabledFlags: flags }, 'vendor-mistral'), false);
+  expect(hasFlag(flags, 'vendor-deepseek')).toBe(true);
+  expect(hasFlag(flags, 'vendor-qwen')).toBe(false);
+  expect(hasFlag({ enabledFlags: flags }, 'strip-prompt-cache-key')).toBe(true);
+  expect(hasFlag({ enabledFlags: flags }, 'vendor-mistral')).toBe(false);
 });

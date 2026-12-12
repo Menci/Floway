@@ -1,88 +1,87 @@
-export {
-  createComputeUsageStage,
-  requestOnlyUsageEntry,
-  telemetryIdentityForCandidate,
-  usageEntryFromTokenUsage,
-  type ComputeUsageContext,
-  type ComputeUsageStageOptions,
-  type StreamUsageAccumulator,
-  type StreamUsageCompletionStatus,
-} from './compute-usage.ts';
-export {
-  buildUpstreamTargetsForOp,
-  createDispatchUpstreamStage,
-  type DispatchUpstreamStageOptions,
-} from './dispatch-upstream.ts';
+export { createAsyncMessageQueue } from './lib/async-queue.ts';
 export {
   filterResponseHeaders,
-  isJsonBytes,
-  openaiApiErrorBytes,
-  protocolErrorHeaders,
-  protocolErrorStatus,
-  renderUpstreamErrorResponse,
-  type FilterResponseHeadersOptions,
-  type OpenAIApiErrorExtra,
+  isAbortedOperationStreamError,
+  operationStreamErrorToError,
+  panicHttpStatus,
+  protocolError,
+  renderOperationErrorResponse,
   type RenderedHttpError,
-  type RenderUpstreamErrorOptions,
-} from './errors.ts';
+} from './lib/errors.ts';
 export {
-  defineGatewayOpFacts,
-  gatewayBaseFacts,
-  type AttemptTarget,
-  type GatewayAuth,
-  type GatewayBaseExtraRequestFacts,
-  type GatewayBaseExtraResponseFacts,
-  type GatewayBaseRequestFacts,
-  type GatewayBaseResponseFacts,
-  type GatewayOpFactSpace,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
-  type GatewayServices,
-  type HttpResponseStreamError,
-  type PipelineRuntimeBindings,
-  type UsageEntry,
-} from './facts.ts';
-export {
-  createFailoverStage,
-  type FailoverSource,
-  type FailoverStageOptions,
-} from './failover.ts';
-export {
-  abortedUpstreamStreamReason,
-  createEncodeScalarHttpStage,
-  HTTP_PIPELINE_ENTRY,
-  HTTP_PIPELINE_EXIT,
-  isAbortedUpstreamStreamError,
+  inboundHttpResponseValue,
+  jsonErrorHttpResponse,
+  jsonRenderedHttpError,
   jsonResponseHeaders,
-  localApiError,
+  serializeBufferedHttpResponseBody,
   sseResponseHeaders,
-  upstreamStreamErrorToError,
-  wrapNonJsonApiError,
-  wrapSseByteStream,
-  type CreateEncodeScalarHttpStageOptions,
-  type SseByteStreamHandlers,
-} from './http-encode.ts';
+  toOwnedBytes,
+} from './lib/http-response.ts';
 export {
-  allowsBody,
-  FLOWAY_AUTH_HEADERS,
-  servePipelineHttp,
-  stripFlowayAuthHeaders,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
-  type ServePipelineHttpOptions,
-} from './http-host.ts';
+  createStreamKeepAliveWaiter,
+  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+  type StreamKeepAliveWaiter,
+  type StreamStepOrKeepAlive,
+} from './lib/keepalive.ts';
 export {
-  createMeasurePerformanceStage,
-  type MeasurePerformanceStageOptions,
-} from './measure-performance.ts';
-export { recordUsageStage } from './record-usage.ts';
+  emitUsageEntries,
+  performanceTelemetry,
+  recordScalarMetering,
+  requestOnlyUsageEntry,
+  telemetryIdentity,
+  usageEntryFromTokenUsage,
+  wrapMeteredStream,
+  type MeteringUsageContext,
+  type MeteringUsageOptions,
+  type StreamUsageAccumulator,
+} from './lib/metering.ts';
 export {
-  createResolveCandidatesStage,
-  type ResolveCandidatesStageOptions,
-} from './resolve-candidates.ts';
+  wrapSseStream,
+  type SseStreamHandlers,
+} from './lib/sse-stream.ts';
+export { createGatewayServices } from './services.ts';
 export {
-  createGatewayServices,
-  resolveDefaultPipelineBindings,
-  type CreateGatewayServicesOptions,
-  type SubRequestServicesOverrides,
-} from './services.ts';
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  GATEWAY_TARGET_REQUEST,
+  gatewaySpace,
+  gatewayWebSocketSpace,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
+  INBOUND_WS_REQUEST,
+  INBOUND_WS_RESPONSE,
+  type GatewayAuth,
+  type GatewayCoreOutput,
+  type GatewayRequest,
+  type GatewayServices,
+  type GatewayWebSocketServices,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
+  type InboundHttpResponseValue,
+  type InboundWebSocketRequest,
+  type InboundWebSocketResponse,
+  type InboundWebSocketResponseValue,
+  type UsageEntry,
+  type WebSocketMessage,
+} from './space.ts';
+export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
+export {
+  bufferedScalarEncoder,
+  createEncodeBufferedHttpStage,
+  createEncodeDualModeHttpStage,
+  createEncodeJsonHttpStage,
+  createEncodeStreamOrScalarHttpStage,
+  jsonScalarEncoder,
+  type StreamCollector,
+} from './stages/encode-http.ts';
+export { createRecordMeteringStage } from './stages/record-metering.ts';
+export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';
+export { runFailoverStage } from './stages/run-failover.ts';
+export {
+  createWebSocketSessionStage,
+  webSocketMessageBytes,
+  webSocketMessageText,
+  wsBinaryMessage,
+  wsTextMessage,
+  type WebSocketSessionContext,
+} from './stages/websocket-session.ts';

@@ -1,180 +1,101 @@
-import { CONTEXT_1M_BETA, copilotModelSupportsFastVariant } from '../../../model-selection.ts';
-import { rawModelFor, type CopilotUpstreamData } from '../../../models.ts';
-import { composeCopilotBespokePipeline, defineCopilotOpFacts } from '../../dispatch.ts';
-import { applyTopLevelCacheControlStage } from './stages/apply-top-level-cache-control.ts';
-import { compressImagesStage } from './stages/compress-images.ts';
-import { handleSpeedFastStage } from './stages/handle-speed-fast.ts';
-import { normalizeAnthropicBetaStage } from './stages/normalize-anthropic-beta.ts';
-import { promoteThinkingDisplayStage } from './stages/promote-thinking-display.ts';
-import { rewriteContextWindowErrorStage } from './stages/rewrite-context-window-error.ts';
-import { setClaudeAgentHeadersStage } from './stages/set-claude-agent-headers.ts';
-import { setCompactHeadersStage } from './stages/set-compact-headers.ts';
-import { setInitiatorHeaderStage } from './stages/set-initiator-header.ts';
-import { setInteractionIdHeaderStage } from './stages/set-interaction-id-header.ts';
-import { setVisionHeaderStage } from './stages/set-vision-header.ts';
-import { stripCacheControlExtensionsStage } from './stages/strip-cache-control-extensions.ts';
-import { stripEagerInputStreamingStage } from './stages/strip-eager-input-streaming.ts';
-import { deleteHeader, required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
-import { decodeAnthropicMessagesStream, type AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { encodeJsonBody, jsonProtocolError } from '@floway-dev/upstream';
+import {
+  deriveAnthropicCountTokensWireHeaders,
+  deriveAnthropicMessagesWireHeaders,
+} from './lib/headers.ts';
+import {
+  applyTopLevelCacheControl,
+  compressAnthropicInlineImages,
+  stripCacheControlExtensions,
+  stripEagerInputStreaming,
+  stripKnownSpeed,
+} from './lib/payload.ts';
+import { copilotAnthropicMessagesApplyIdentityStage } from './stages/apply-identity.ts';
+import { copilotAnthropicMessagesHandleSpeedStage } from './stages/handle-speed.ts';
+import { copilotAnthropicMessagesNormalizeBetaStage } from './stages/normalize-beta.ts';
+import { copilotAnthropicMessagesNormalizeThinkingStage } from './stages/normalize-thinking.ts';
+import { copilotAnthropicMessagesRewriteContextErrorStage } from './stages/rewrite-context-error.ts';
+import {
+  copilotAnthropicMessagesCountTokensSelectVariantStage,
+  copilotAnthropicMessagesSelectVariantStage,
+} from './stages/select-variant.ts';
+import {
+  copilotAuthenticateRequestStage,
+  copilotAuthSpace,
+} from '../../common/stages/authenticate-request.ts';
+import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
+import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
+import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
+import { compose } from '@floway-dev/pipeline';
+import {
+  attachAnthropicBetaHeaderStage,
+  createDecodeProtocolResponseStage,
+  protocolOpSpaces,
+  readHttpResponseStage,
+  sendHttpStage,
+  UPSTREAM_ANTHROPIC_REQUEST,
+  PROTOCOL_OPS,
+  OPERATION_RESPONSE,
+  upstreamSpace,
+} from '@floway-dev/upstream';
 
-const anthropicMessagesReasoningEffort = (body: AnthropicMessagesPayload): string | undefined =>
-  body.output_config?.effort ?? undefined;
-
-const applyAnthropicBetaHeader = (headers: HttpHeaders, anthropicBeta: readonly string[]): HttpHeaders =>
-  anthropicBeta.length > 0
-    ? setHeader(headers, 'anthropic-beta', anthropicBeta.join(','))
-    : deleteHeader(headers, 'anthropic-beta');
-
-const messagesSpace = defineCopilotOpFacts<'anthropicMessages'>();
-
-const selectMessagesVariantStage = messagesSpace.defineStage({
-  name: 'copilot:anthropic-messages:select-variant',
-  through: {
-    request: {
-      needs: { model: required, payload: required },
-      provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
-    },
-  },
-  return: {
-    http: required,
-    outcome: required,
-  },
-  execute: async (facts, scope) => {
-    const { body, anthropicBeta } = facts.payload;
-    // Fast Mode is a hard contract on the request side: Anthropic returns HTTP
-    // 400 invalid_request_error when a model does not support it, with no
-    // silent fallback to standard speed. Copilot never echoes `usage.speed`,
-    // so validate before variant selection and dispatch.
-    // https://docs.claude.com/en/build-with-claude/fast-mode
-    // https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/ai/test/anthropic-fast-mode.test.ts
-    if (body.speed === 'fast') {
-      const upstreamData = facts.model.upstreamData as CopilotUpstreamData;
-      if (!copilotModelSupportsFastVariant(upstreamData.rawModels)) {
-        return {
-          http: null,
-          outcome: {
-            kind: 'error',
-            error: jsonProtocolError(
-              400,
-              {
-                type: 'error',
-                error: {
-                  type: 'invalid_request_error',
-                  message: `'${facts.model.id}' does not support the \`speed\` parameter.`,
-                },
-              },
-              'local',
-            ),
-          },
-        };
-      }
-    }
-
-    const rawModel = rawModelFor(facts.model, 'anthropicMessages', {
-      context1m: anthropicBeta.includes(CONTEXT_1M_BETA),
-      reasoningEffort: anthropicMessagesReasoningEffort(body),
-      fast: body.speed === 'fast',
-    });
-
-    return await scope.next({
-      ...facts,
-      'copilot.rawModelId': rawModel.id,
-      'copilot.headers': [],
-    });
-  },
+const copilotAnthropicMessagesCompressImagesStage = createCopilotCompressImagesStage({
+  name: `copilot:${PROTOCOL_OPS.anthropicMessages.slug}:compress-images`,
+  compress: compressAnthropicInlineImages,
 });
 
-const countTokensSpace = defineCopilotOpFacts<'anthropicMessagesCountTokens'>();
-
-const selectCountTokensVariantStage = countTokensSpace.defineStage({
-  name: 'copilot:anthropic-messages-count-tokens:select-variant',
-  through: {
-    request: {
-      needs: { model: required, payload: required },
-      provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
-    },
-  },
-  execute: async (facts, scope) => {
-    const { body, anthropicBeta } = facts.payload;
-    const rawModel = rawModelFor(facts.model, 'anthropicMessages', {
-      context1m: anthropicBeta.includes(CONTEXT_1M_BETA),
-      reasoningEffort: anthropicMessagesReasoningEffort(body),
-    });
-
-    return await scope.next({
-      ...facts,
-      'copilot.rawModelId': rawModel.id,
-      'copilot.headers': [],
-    });
-  },
-});
-
-// Order rationale, split into two lanes that run back-to-back:
-//
-// Lane 1 — source-shape header derivation (reads the pre-mutation payload):
-//   - rewriteContextWindowErrorStage wraps the whole chain so any upstream
-//     context-window failure is rewritten into an Anthropic-shaped
-//     invalid_request_error.
-//   - selectMessagesVariantStage validates Fast Mode and selects the raw
-//     Copilot variant using pre-mutation beta/speed/effort hints.
-//   - setCompactHeadersStage pins compact/auto-continue intent first.
-//   - setClaudeAgentHeadersStage overrides those intents (and user-agent /
-//     copilot-integration-id) for Claude Code SDK proxy traffic.
-//   - setInteractionIdHeaderStage sets `x-interaction-id` from parsed metadata.
-//
-// Lane 2 — wire-shape mutators followed by header-from-wire derivation:
-//   Payload mutators run first so header stages see the final outgoing
-//   payload; applyTopLevelCacheControlStage runs before
-//   stripCacheControlExtensionsStage so ported markers are cleaned in the
-//   same pass. setInitiatorHeaderStage re-derives x-initiator from the final
-//   last-message structure, and normalizeAnthropicBetaStage closes the lane.
-export const copilotAnthropicMessagesPipeline = composeCopilotBespokePipeline({
-  op: 'anthropicMessages',
-  name: 'copilot:anthropic-messages',
-  before: [
-    rewriteContextWindowErrorStage,
-    selectMessagesVariantStage,
-    setCompactHeadersStage,
-    setClaudeAgentHeadersStage,
-    setInteractionIdHeaderStage,
-    compressImagesStage,
-    handleSpeedFastStage,
-    promoteThinkingDisplayStage,
-    applyTopLevelCacheControlStage,
-    stripCacheControlExtensionsStage,
-    stripEagerInputStreamingStage,
-    setVisionHeaderStage,
-    setInitiatorHeaderStage,
-    normalizeAnthropicBetaStage,
+export const copilotAnthropicMessagesPipeline = compose({
+  name: `copilot:${PROTOCOL_OPS.anthropicMessages.slug}`,
+  spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages, copilotAuthSpace],
+  request: UPSTREAM_ANTHROPIC_REQUEST,
+  response: OPERATION_RESPONSE,
+  stages: [
+    copilotAnthropicMessagesHandleSpeedStage,
+    copilotAnthropicMessagesSelectVariantStage,
+    copilotAnthropicMessagesCompressImagesStage,
+    copilotAnthropicMessagesNormalizeThinkingStage,
+    copilotAnthropicMessagesNormalizeBetaStage,
+    copilotAuthenticateRequestStage,
+    createCopilotBuildHttpRequestStage('anthropicMessages', ({ model, payload }) => {
+      const wireBody = stripEagerInputStreaming(
+        stripCacheControlExtensions(applyTopLevelCacheControl(stripKnownSpeed(payload).body)),
+      );
+      return {
+        path: '/v1/messages',
+        method: 'POST',
+        headers: deriveAnthropicMessagesWireHeaders(payload, wireBody),
+        body: { kind: 'json', value: { ...wireBody, model: model.upstreamModelId, stream: true } },
+      };
+    }),
+    attachAnthropicBetaHeaderStage,
+    copilotAnthropicMessagesApplyIdentityStage,
+    copilotAnthropicMessagesRewriteContextErrorStage,
+    createDecodeProtocolResponseStage('anthropicMessages'),
+    copilotCaptureQuotaStage,
+    readHttpResponseStage,
+    sendHttpStage,
   ],
-  buildRequest: ({ payload, rawModelId, headers }) => ({
-    path: '/v1/messages',
-    contentType: 'application/json',
-    headers: applyAnthropicBetaHeader(headers, payload.anthropicBeta),
-    body: encodeJsonBody({ ...payload.body, model: rawModelId, stream: true }),
-  }),
-  response: {
-    mode: 'stream',
-    decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
-  },
 });
 
-export const copilotAnthropicMessagesCountTokensPipeline = composeCopilotBespokePipeline({
-  op: 'anthropicMessagesCountTokens',
-  name: 'copilot:anthropic-messages-count-tokens',
-  before: [
-    selectCountTokensVariantStage,
-    compressImagesStage,
-    setVisionHeaderStage,
-    setInitiatorHeaderStage,
-    normalizeAnthropicBetaStage,
+export const copilotAnthropicMessagesCountTokensPipeline = compose({
+  name: `copilot:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}`,
+  spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens, copilotAuthSpace],
+  request: UPSTREAM_ANTHROPIC_REQUEST,
+  response: OPERATION_RESPONSE,
+  stages: [
+    copilotAnthropicMessagesCountTokensSelectVariantStage,
+    copilotAnthropicMessagesCompressImagesStage,
+    copilotAnthropicMessagesNormalizeBetaStage,
+    copilotAuthenticateRequestStage,
+    createCopilotBuildHttpRequestStage('anthropicMessagesCountTokens', ({ model, payload }) => ({
+      path: '/v1/messages/count_tokens',
+      method: 'POST',
+      headers: deriveAnthropicCountTokensWireHeaders(payload),
+      body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+    })),
+    attachAnthropicBetaHeaderStage,
+    createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
+    copilotCaptureQuotaStage,
+    readHttpResponseStage,
+    sendHttpStage,
   ],
-  buildRequest: ({ payload, rawModelId, headers }) => ({
-    path: '/v1/messages/count_tokens',
-    contentType: 'application/json',
-    headers: applyAnthropicBetaHeader(headers, payload.anthropicBeta),
-    body: encodeJsonBody({ ...payload.body, model: rawModelId }),
-  }),
-  response: { mode: 'json' },
 });

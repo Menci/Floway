@@ -41,6 +41,8 @@ const copyableRecord = (source: UpstreamRecord, name: string, hue: number): Upst
     return { ...base, kind: 'custom', config: structuredClone(source.config), manual_models: structuredClone(source.manual_models), state: null };
   case 'azure':
     return { ...base, kind: 'azure', config: structuredClone(source.config), manual_models: structuredClone(source.manual_models), state: null };
+  case 'vertex':
+    return { ...base, kind: 'vertex', config: structuredClone(source.config), manual_models: structuredClone(source.manual_models), state: null };
   case 'ollama':
     return { ...base, kind: 'ollama', config: structuredClone(source.config), manual_models: structuredClone(source.manual_models), state: null };
   case 'kimi-code':

@@ -1,29 +1,56 @@
-import type { Secret } from './secret.ts';
+import { isSecret, type Secret } from './secret.ts';
 
+// Business-level HTTP header representation carrying `Secret<string>` entries.
+// Lives in `@floway-dev/pipeline` alongside `Secret` so `@floway-dev/http`
+// stays a wire-level transport layer; plain readers throw `TypeError` on
+// `Secret` entries so callers unwrap secrets explicitly at the wire boundary.
 export type HeaderValue = string | Secret<string>;
-export type HttpHeaderEntry = [string, HeaderValue];
-export type HttpHeaders = Array<[string, string | Secret<string>]>;
+export type HttpHeaderEntry = readonly [string, HeaderValue];
+export type HttpHeaders = readonly HttpHeaderEntry[];
 
-export type ReadonlyHttpHeaders = readonly (readonly [string, HeaderValue])[];
+const assertPlainHeaderValue = (name: string, value: HeaderValue): string => {
+  if (isSecret(value)) {
+    throw new TypeError(`Header "${name}" holds a Secret value and cannot be read as plain text`);
+  }
+  return value;
+};
 
-export const getHeader = (headers: ReadonlyHttpHeaders, name: string): HeaderValue | undefined => {
+export const getHeader = (headers: HttpHeaders, name: string): string | undefined => {
   const lower = name.toLowerCase();
   for (const [key, value] of headers) {
-    if (key.toLowerCase() === lower) return value;
+    if (key.toLowerCase() === lower) return assertPlainHeaderValue(key, value);
   }
   return undefined;
 };
 
-export const getHeaders = (headers: ReadonlyHttpHeaders, name: string): HeaderValue[] => {
+export const getHeaders = (headers: HttpHeaders, name: string): string[] => {
   const lower = name.toLowerCase();
-  const matched: HeaderValue[] = [];
+  const matched: string[] = [];
   for (const [key, value] of headers) {
-    if (key.toLowerCase() === lower) matched.push(value);
+    if (key.toLowerCase() === lower) matched.push(assertPlainHeaderValue(key, value));
   }
   return matched;
 };
 
-export const hasHeader = (headers: ReadonlyHttpHeaders, name: string): boolean => {
+export const headersToPlainEntries = (headers: HttpHeaders): [string, string][] =>
+  headers.map(([key, value]): [string, string] => [key, assertPlainHeaderValue(key, value)]);
+
+export const headersFromWebHeaders = (headers: Headers): HttpHeaders => {
+  const entries: HttpHeaderEntry[] = [];
+  const hasGetSetCookie = typeof headers.getSetCookie === 'function';
+  for (const [name, value] of headers) {
+    if (hasGetSetCookie && name.toLowerCase() === 'set-cookie') continue;
+    entries.push([name, value]);
+  }
+  if (hasGetSetCookie) {
+    for (const cookie of headers.getSetCookie()) {
+      entries.push(['set-cookie', cookie]);
+    }
+  }
+  return entries;
+};
+
+export const hasHeader = (headers: HttpHeaders, name: string): boolean => {
   const lower = name.toLowerCase();
   for (const [key] of headers) {
     if (key.toLowerCase() === lower) return true;
@@ -31,9 +58,9 @@ export const hasHeader = (headers: ReadonlyHttpHeaders, name: string): boolean =
   return false;
 };
 
-export const setHeader = (headers: ReadonlyHttpHeaders, name: string, value: HeaderValue): HttpHeaders => {
+export const setHeader = (headers: HttpHeaders, name: string, value: HeaderValue): HttpHeaders => {
   const lower = name.toLowerCase();
-  const next: HttpHeaders = [];
+  const next: HttpHeaderEntry[] = [];
   let replaced = false;
   for (const [key, existing] of headers) {
     if (key.toLowerCase() === lower) {
@@ -49,14 +76,9 @@ export const setHeader = (headers: ReadonlyHttpHeaders, name: string, value: Hea
   return next;
 };
 
-export const appendHeader = (headers: ReadonlyHttpHeaders, name: string, value: HeaderValue): HttpHeaders => [
-  ...headers.map(([key, existing]): HttpHeaderEntry => [key, existing]),
-  [name, value],
-];
-
-export const deleteHeader = (headers: ReadonlyHttpHeaders, name: string): HttpHeaders => {
+export const deleteHeader = (headers: HttpHeaders, name: string): HttpHeaders => {
   const lower = name.toLowerCase();
-  const next: HttpHeaders = [];
+  const next: HttpHeaderEntry[] = [];
   for (const [key, existing] of headers) {
     if (key.toLowerCase() !== lower) next.push([key, existing]);
   }
@@ -64,10 +86,10 @@ export const deleteHeader = (headers: ReadonlyHttpHeaders, name: string): HttpHe
 };
 
 export const filterHeaders = (
-  headers: ReadonlyHttpHeaders,
+  headers: HttpHeaders,
   predicate: (name: string, value: HeaderValue) => boolean,
 ): HttpHeaders => {
-  const next: HttpHeaders = [];
+  const next: HttpHeaderEntry[] = [];
   for (const [key, value] of headers) {
     if (predicate(key, value)) next.push([key, value]);
   }

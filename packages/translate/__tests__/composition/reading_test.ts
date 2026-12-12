@@ -8,7 +8,7 @@ import { readOpenAIResponsesRequest } from '../../src/protocols/openai-responses
 
 test('joins parallel server results and the next user message into one client turn', async () => {
   const reading = readAnthropicMessagesRequest({
-    model: 'model', max_tokens: 32, messages: [
+    max_tokens: 32, messages: [
       { role: 'user', content: 'Q' },
       {
         role: 'assistant', content: [
@@ -39,6 +39,68 @@ test('joins parallel server results and the next user message into one client tu
   ]);
 });
 
+test('collapses instruction, system/developer, user, and tool_result items between assistant turns into one ordered client turn', async () => {
+  const responses = readOpenAIResponsesRequest({
+    stream: true,
+    instructions: 'Top rule',
+    input: [
+      { type: 'message', role: 'developer', content: 'Dev prefix' },
+      { type: 'message', role: 'user', content: 'Run tools' },
+      { type: 'function_call', call_id: 'c1', name: 'view_image', arguments: '{}' },
+      { type: 'function_call', call_id: 'c2', name: 'stat', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'c1', output: 'img' },
+      { type: 'message', role: 'developer', content: '<image_resize_notice>resized</image_resize_notice>' },
+      { type: 'function_call_output', call_id: 'c2', output: 'ok' },
+    ],
+  });
+  expect(await resolveReading(responses, async () => undefined)).toEqual([
+    {
+      kind: 'client',
+      items: [
+        { type: 'instruction', content: [{ type: 'text', text: 'Top rule' }] },
+        { type: 'message', role: 'developer', content: [{ type: 'text', text: 'Dev prefix' }] },
+        { type: 'message', role: 'user', content: [{ type: 'text', text: 'Run tools' }] },
+      ],
+    },
+    {
+      kind: 'assistant',
+      items: [
+        { type: 'function_call', call_id: 'c1', name: 'view_image', arguments: '{}' },
+        { type: 'function_call', call_id: 'c2', name: 'stat', arguments: '{}' },
+      ],
+    },
+    {
+      kind: 'client',
+      items: [
+        { type: 'tool_result', call_id: 'c1', output: 'img', tool_kind: 'function' },
+        { type: 'message', role: 'developer', content: [{ type: 'text', text: '<image_resize_notice>resized</image_resize_notice>' }] },
+        { type: 'tool_result', call_id: 'c2', output: 'ok', tool_kind: 'function' },
+      ],
+    },
+  ]);
+
+  const messages = readAnthropicMessagesRequest({
+    max_tokens: 32,
+    system: 'Top',
+    messages: [
+      { role: 'user', content: 'U1' },
+      { role: 'system', content: 'Mid' },
+      { role: 'user', content: 'U2' },
+    ],
+  });
+  expect(await resolveReading(messages, async () => undefined)).toEqual([
+    {
+      kind: 'client',
+      items: [
+        { type: 'instruction', content: [{ type: 'text', text: 'Top' }] },
+        { type: 'message', role: 'user', content: [{ type: 'text', text: 'U1' }] },
+        { type: 'message', role: 'system', content: [{ type: 'text', text: 'Mid' }] },
+        { type: 'message', role: 'user', content: [{ type: 'text', text: 'U2' }] },
+      ],
+    },
+  ]);
+});
+
 test('attaches wire-ordered sourceCallIds on restored assistant turns across all four source protocols', async () => {
   const restored = 'restored-native-turn';
   const resolvedIds = async (reading: Parameters<typeof resolveReading>[0]) => {
@@ -49,7 +111,6 @@ test('attaches wire-ordered sourceCallIds on restored assistant turns across all
   };
 
   expect(await resolvedIds(readOpenAIChatCompletionsRequest({
-    model: 'model',
     stream: true,
     messages: [{
       role: 'assistant',
@@ -62,7 +123,6 @@ test('attaches wire-ordered sourceCallIds on restored assistant turns across all
   }))).toEqual([undefined, 'tc-1', 'tc-2']);
 
   expect(await resolvedIds(readAnthropicMessagesRequest({
-    model: 'model',
     max_tokens: 32,
     messages: [
       { role: 'assistant', content: 'plain' },
@@ -77,7 +137,6 @@ test('attaches wire-ordered sourceCallIds on restored assistant turns across all
   }))).toEqual(['tu-1', 'tu-2']);
 
   expect(await resolvedIds(readOpenAIResponsesRequest({
-    model: 'model',
     stream: true,
     input: [
       { type: 'message', role: 'assistant', content: 'hi' },
@@ -87,7 +146,6 @@ test('attaches wire-ordered sourceCallIds on restored assistant turns across all
   }))).toEqual(['ctc-1', 'fc-2']);
 
   expect(await resolvedIds(readGeminiGenerateContentRequest({
-    model: 'model',
     contents: [{
       role: 'model', parts: [
         { functionCall: { id: 'g-1', name: 'a', args: {} } },

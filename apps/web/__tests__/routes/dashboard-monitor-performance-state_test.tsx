@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { dashboardBucketFrames } from '../../src/components/charts/dashboard-time';
+import { dashboardFixedBucketFrames } from '../../src/components/charts/dashboard-time';
 import { buildPerformanceQuery, type PerformanceDataset } from '../../src/components/performance/data';
 import { parsePerformanceUrlState, type PerformanceDisplayRecord, type PerformanceOverviewView } from '../../src/components/performance/overview';
 import { OutcomeToastProvider } from '../../src/components/ui/outcome-toast';
@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 const loadedAt = Date.UTC(2026, 7, 5, 12);
-const bucket = dashboardBucketFrames('today', loadedAt).at(-2)!.key;
+const bucket = dashboardFixedBucketFrames('today', loadedAt).at(-2)!.key;
 
 const record = (group: string, values: Partial<PerformanceDisplayRecord> = {}): PerformanceDisplayRecord => ({
   bucket,
@@ -296,5 +296,17 @@ describe('Performance table state', () => {
     await act(async () => { fireEvent.click(screen.getByRole('radio', { name: 'p99' })); });
     expect(modelOrder()).toEqual(after);
     expect(screen.getByRole('columnheader', { name: sort === 'ttft' ? 'TTFT p99' : 'Worst 1% speed' }).getAttribute('aria-sort')).toBe('descending');
+  });
+
+  it('places filters, KPIs, chart controls, and chart inside one panel with the breakdown table in a separate panel below', () => {
+    const { container } = renderPage('');
+
+    const panels = [...container.querySelectorAll('.fui-Card')];
+    expect(panels).toHaveLength(2);
+    const [overviewPanel, tablePanel] = panels;
+    expect(overviewPanel!.contains(screen.getByRole('combobox', { name: i18n.t('monitoring.performance.groupBy.label') }))).toBe(true);
+    expect(overviewPanel!.contains(screen.getByRole('radio', { name: 'TTFT' }))).toBe(true);
+    expect(overviewPanel!.contains(screen.getByText(chartTitle({ ttft: 'p95' })))).toBe(true);
+    expect(tablePanel!.contains(screen.getByRole('table', { name: i18n.t('monitoring.performance.groupBy.model') }))).toBe(true);
   });
 });

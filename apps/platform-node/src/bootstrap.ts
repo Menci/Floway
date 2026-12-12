@@ -19,31 +19,17 @@ import {
   initFetch,
   initFileStore,
   initImageCacheStore,
-  initImageProcessor,
   initRuntimeKind,
   initSocketDial,
   initTimingSafeEqual,
-  type ChannelBroker,
-  type FileStore,
-  type ImageCacheStore,
-  type ImageProcessor,
-  type SqlDatabase,
 } from '@floway-dev/platform';
 
-export interface NodePlatformRuntime {
-  readonly db: SqlDatabase;
-  readonly fileStore: FileStore;
-  readonly imageCacheStore: ImageCacheStore;
-  readonly imageProcessor: ImageProcessor;
-  readonly dumpStore: FileDumpStore;
-  readonly dumpBroker: ChannelBroker<DumpMetadata>;
-}
-
-export const bootstrapNodePlatform = (): NodePlatformRuntime => {
+export const bootstrapNodePlatform = () => {
   initEnv(name => process.env[name]);
   initRuntimeKind('node');
   initTimingSafeEqual(timingSafeEqual);
-  initExternalResourceFetcher(createNodeExternalResourceFetcher());
+  const externalResourceFetcher = createNodeExternalResourceFetcher();
+  initExternalResourceFetcher(externalResourceFetcher);
   initFetch(nodeFetch, nodeHttpContentDecoders);
 
   const filesDir = getEnvOptional('FLOWAY_FILES_DIR', './data/files');
@@ -56,7 +42,6 @@ export const bootstrapNodePlatform = (): NodePlatformRuntime => {
   const imageCacheStore = new SqliteImageCacheStore(db, IMAGE_CACHE_POLICY);
   initImageCacheStore(imageCacheStore);
   const imageProcessor = createSharpImageProcessor(imageCacheStore);
-  initImageProcessor(imageProcessor);
   const dumpStore = new FileDumpStore(db, fileStore);
   initDumpStore(dumpStore);
   const dumpBroker = new EventTargetChannelBroker<DumpMetadata>(dumpCodec);
@@ -64,8 +49,8 @@ export const bootstrapNodePlatform = (): NodePlatformRuntime => {
   return {
     db,
     fileStore,
-    imageCacheStore,
     imageProcessor,
+    externalResourceFetcher,
     dumpStore,
     dumpBroker,
   };

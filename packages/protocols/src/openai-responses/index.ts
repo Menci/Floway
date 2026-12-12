@@ -1,5 +1,6 @@
 import type * as OfficialBeta from './sdk-beta.ts';
 import type * as Official from './sdk.ts';
+import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 
 // OpenAI Responses API type definitions
@@ -19,7 +20,7 @@ export interface OpenAIResponsesPromptCacheOptions {
 
 export type OpenAIResponsesPromptCacheRetention = 'in_memory' | '24h' | (string & {});
 
-export type OpenAIResponsesPayload = Official.ResponseCreateParamsBase & {
+export type OpenAIResponsesPayload = Omit<Official.ResponseCreateParamsBase, 'model'> & {
   presence_penalty?: number | null;
   frequency_penalty?: number | null;
   // WebSocket response.create only: false warms request state without generation.
@@ -28,8 +29,7 @@ export type OpenAIResponsesPayload = Official.ResponseCreateParamsBase & {
 };
 
 // Floway accepts OpenResponses and documented provider request extensions at its boundary.
-export interface OpenAIResponsesPayloadEx extends Omit<OpenAIResponsesPayload, 'model' | 'input' | 'access_programs' | 'context_management' | 'conversation' | 'moderation' | 'prompt' | 'stream_options' | 'user' | 'previous_response_id' | 'instructions' | 'temperature' | 'top_p' | 'max_output_tokens' | 'max_tool_calls' | 'tools' | 'tool_choice' | 'metadata' | 'stream' | 'store' | 'parallel_tool_calls' | 'reasoning' | 'include' | 'text' | 'prompt_cache_key' | 'prompt_cache_options' | 'prompt_cache_retention' | 'safety_identifier' | 'service_tier' | 'truncation' | 'background' | 'top_logprobs' | 'presence_penalty' | 'frequency_penalty'> {
-  model: string;
+export interface OpenAIResponsesPayloadEx extends Omit<OpenAIResponsesPayload, 'input' | 'access_programs' | 'context_management' | 'conversation' | 'moderation' | 'prompt' | 'stream_options' | 'user' | 'previous_response_id' | 'instructions' | 'temperature' | 'top_p' | 'max_output_tokens' | 'max_tool_calls' | 'tools' | 'tool_choice' | 'metadata' | 'stream' | 'store' | 'parallel_tool_calls' | 'reasoning' | 'include' | 'text' | 'prompt_cache_key' | 'prompt_cache_options' | 'prompt_cache_retention' | 'safety_identifier' | 'service_tier' | 'truncation' | 'background' | 'top_logprobs' | 'presence_penalty' | 'frequency_penalty'> {
   input: string | CanonicalOpenAIResponsesInputItem[];
   access_programs?: { cyber?: string };
   context_management?: { type: string; compact_threshold?: number | null }[] | null;
@@ -109,7 +109,7 @@ export type CanonicalOpenAIResponsesInputItem =
   | OpenAIResponsesFunctionCallOutputItem
   | OpenAIResponsesCustomToolCallItem
   | OpenAIResponsesCustomToolCallOutputItem
-  | OpenAIResponsesInputReasoning
+  | OpenAIResponsesInputReasoningEx
   | OpenAIResponsesConfigurationUpdate
   | OpenAIResponsesItemReference
   | OpenAIResponsesInputWebSearchCall
@@ -119,12 +119,12 @@ export type CanonicalOpenAIResponsesInputItem =
   | OpenAIResponsesToolSearchCallItem
   | OpenAIResponsesToolSearchOutputItem
   | OpenAIResponsesInputAdditionalToolsItem
-  | OpenAIResponsesProgramItem
-  | OpenAIResponsesProgramOutputItem
-  | OpenAIResponsesInputAgentMessageItem
+  | OpenAIResponsesProgramItemEx
+  | OpenAIResponsesProgramOutputItemEx
+  | OpenAIResponsesInputAgentMessageItemEx
   | OpenAIResponsesInputMultiAgentCallItem
   | OpenAIResponsesInputMultiAgentCallOutputItem
-  | OpenAIResponsesCompactionItem
+  | OpenAIResponsesInputCompactionItemEx
   | OpenAIResponsesCompactionTriggerItem
   | OpenAIResponsesInputImageGenerationCall
   | OpenAIResponsesCodeInterpreterCallItem
@@ -176,7 +176,7 @@ export type OpenAIResponsesRequestInputItem =
   | OpenAIResponsesEasyInputMessage
   | CanonicalOpenAIResponsesInputItem;
 
-export type OpenAIResponsesRequestPayloadEx = Omit<OpenAIResponsesPayloadEx, 'model' | 'input'> & {
+export type OpenAIResponsesRequestPayloadEx = Omit<OpenAIResponsesPayloadEx, 'input'> & {
   model?: string;
   input?: string | OpenAIResponsesRequestInputItem[];
 };
@@ -224,6 +224,8 @@ export type OpenAIResponsesReasoningText = OpenWire<Official.ResponseReasoningIt
 export type OpenAIResponsesInputReasoning = Omit<OpenWire<Official.ResponseReasoningItem>, 'id'> & CodexInternalChatMessageMetadata & {
   id?: string | null;
 };
+
+export type OpenAIResponsesInputReasoningEx = OpenAIResponsesInputReasoning & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 export type OpenAIResponsesToolCaller = OpenWire<Official.ResponseFunctionToolCall.Direct | Official.ResponseFunctionToolCall.Program>;
 
@@ -346,7 +348,9 @@ export type OpenAIResponsesInputAdditionalToolsItem = Omit<OpenWire<Official.Res
 };
 
 export type OpenAIResponsesProgramItem = OpenWire<Official.ResponseInputItem.Program>;
+export type OpenAIResponsesProgramItemEx = OpenAIResponsesProgramItem & WithOpaqueBlobAffinity<'encrypted_content' | 'fingerprint'>;
 export type OpenAIResponsesProgramOutputItem = OpenWire<Official.ResponseInputItem.ProgramOutput>;
+export type OpenAIResponsesProgramOutputItemEx = OpenAIResponsesProgramOutputItem & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 // Multi-agent items are official beta contracts. History replays an output agent
 // message as input, so input content admits both directions' parts. Codex also
@@ -355,14 +359,24 @@ type OpenAIResponsesOfficialAgentMessageContent = OpenWire<
   | OfficialBeta.BetaResponseInputItem.AgentMessage['content'][number]
   | OfficialBeta.BetaResponseOutputItem.AgentMessage['content'][number]
 >;
+type AnnotateOpenAIResponsesAgentMessageContent<TContent> =
+  TContent extends { type: 'encrypted_content' }
+    ? TContent & WithOpaqueBlobAffinity<'encrypted_content'>
+    : TContent;
 type OpenAIResponsesOfficialAgentMessageScreenshot = Extract<OpenAIResponsesOfficialAgentMessageContent, { type: 'computer_screenshot' }>;
 export type OpenAIResponsesAgentMessageContent =
   | Exclude<OpenAIResponsesOfficialAgentMessageContent, { type: 'computer_screenshot' }>
   | (Omit<OpenAIResponsesOfficialAgentMessageScreenshot, 'detail'> & { detail?: OpenAIResponsesOfficialAgentMessageScreenshot['detail'] })
   | OpenAIResponsesInputAudio;
 
+export type OpenAIResponsesAgentMessageContentEx = AnnotateOpenAIResponsesAgentMessageContent<OpenAIResponsesAgentMessageContent>;
+
 export type OpenAIResponsesInputAgentMessageItem = Omit<OpenWire<OfficialBeta.BetaResponseInputItem.AgentMessage>, 'content'> & CodexInternalChatMessageMetadata & {
   content: OpenAIResponsesAgentMessageContent[];
+};
+
+export type OpenAIResponsesInputAgentMessageItemEx = Omit<OpenAIResponsesInputAgentMessageItem, 'content'> & {
+  content: OpenAIResponsesAgentMessageContentEx[];
 };
 export type OpenAIResponsesInputMultiAgentCallItem = OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCall>;
 export type OpenAIResponsesInputMultiAgentCallOutputItem = OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCallOutput>;
@@ -380,6 +394,8 @@ export type OpenAIResponsesCompactionItem = Omit<OpenWire<Official.ResponseCompa
 export interface OpenAIResponsesCompactionItemEx extends OpenAIResponsesCompactionItem {
   metadata?: Record<string, unknown>;
 }
+
+export type OpenAIResponsesInputCompactionItemEx = OpenAIResponsesCompactionItemEx & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 export type OpenAIResponsesCompactionTriggerItem = OpenWire<Official.ResponseInputItem.CompactionTrigger>;
 
@@ -969,6 +985,7 @@ type OpenAIResponsesStreamEventVariant =
     code?: string | null;
     param?: string | null;
     provider_specific_fields?: NonNullable<OpenAIResponsesErrorEx['provider_specific_fields']>;
+    error?: Partial<OpenAIResponsesErrorPayload> & { message: string; provider_specific_fields?: NonNullable<OpenAIResponsesErrorEx['provider_specific_fields']> };
   }
   | { type: 'error'; error: Partial<OpenAIResponsesErrorPayload> & { message: string; provider_specific_fields?: NonNullable<OpenAIResponsesErrorEx['provider_specific_fields']> } };
 
@@ -979,7 +996,13 @@ export type OpenAIResponsesReasoningItem = OpenAIResponsesInputReasoning | OpenA
 
 export { isOpenAIResponsesTerminalEvent, isOpenAIResponsesErrorEvent, openaiResponsesResultFromStreamEvent } from './terminal-event.ts';
 export { isOpenAIResponsesAssistantInputItem } from './assistant-items.ts';
-export { WEB_SEARCH_HOSTED_TYPE_NAMES, collectOpenAIResponsesToolEntries, collectOpenAIResponsesTools, mapOpenAIResponsesTools } from './tools.ts';
+export {
+  WEB_SEARCH_HOSTED_TYPE_NAMES,
+  collectOpenAIResponsesToolEntries,
+  collectOpenAIResponsesTools,
+  fillEmptyNamespaceDescriptions,
+  mapOpenAIResponsesTools,
+} from './tools.ts';
 
 export { type CanonicalOpenAIResponsesCompactPayload, type OpenAIResponsesCompactionResultEx, type OpenAIResponsesStoredItem, type OpenAIResponsesCompactPayloadEx, toCompactPayloadShape, isOpenAIResponsesCompactionItem } from './compact.ts';
 export { openaiResponsesResultToEvents } from './from-result.ts';
@@ -987,9 +1010,7 @@ export { imageGenerationCallLifecycleEvents } from './image-generation-lifecycle
 export { webSearchCallLifecycleEvents } from './web-search-lifecycle.ts';
 export {
   decodeOpenAIResponsesStream,
-  parseOpenAIResponsesStream,
   type DecodeOpenAIResponsesStreamOptions,
-  type ParseOpenAIResponsesStreamOptions,
 } from './stream.ts';
 
 export type {
@@ -1007,4 +1028,10 @@ export { reassembleOpenAIResponsesEvents } from './reassemble.ts';
 export { openaiResponsesProtocolFrameToSSEFrame } from './to-sse.ts';
 
 export { canonicalizeOpenAIResponsesPayload, isCodexAudioReference } from './canonicalize-payload.ts';
-export { toOpenAIResponsesInputItem, toOpenAIResponsesInputItems } from './history.ts';
+export { toOpenAIResponsesInputItem } from './history.ts';
+export {
+  decodeOpenAIResponsesError,
+  type OpenAIResponsesErrorBody,
+  type OpenAIResponsesErrorBodyEx,
+  type OpenAIResponsesFlatErrorBody,
+} from './error.ts';

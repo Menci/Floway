@@ -1,9 +1,9 @@
-import { toRequestInit, type Fetcher } from '@floway-dev/upstream';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 
 type FetchInput = Parameters<typeof fetch>[0];
 type FetchInit = Parameters<typeof fetch>[1];
 
-export const testFetcher: Fetcher = (url, init) => fetch(url, toRequestInit(init));
+export const testFetcher: Fetcher = directFetcher;
 
 export const readJsonRequest = async (init: RequestInit): Promise<unknown> =>
   await new Response(init.body).json();
@@ -44,10 +44,10 @@ export function jsonResponse(body: unknown, status = 200): Response {
 
 // Minimal SSE 200 response for stubbing streaming endpoints in tests. The
 // default body is the OpenAI-style `[DONE]` sentinel; pass arbitrary SSE
-// text when a test cares about the upstream's emitted frames. The provider
+// text when a test cares about the upstream's emitted frames. The upstream
 // rejects 200 responses that are not text/event-stream as a contract
 // violation, so streaming-endpoint stubs must use this helper. `extraHeaders`
-// carries the response metadata a provider reads alongside the stream, such as
+// carries the response metadata an upstream reads alongside the stream, such as
 // Copilot's `x-quota-snapshot-*`.
 export function sseResponse(body = 'data: [DONE]\n\n', status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(body, {

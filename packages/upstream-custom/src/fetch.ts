@@ -1,5 +1,6 @@
-import type { CustomAuthStyle, CustomPathOverrideKey, CustomUpstreamConfig } from './config.ts';
-import { type FetchInit, type UpstreamFetchOptions, joinBaseAndPath } from '@floway-dev/upstream';
+import type { CustomPathOverrideKey, CustomUpstreamConfig } from './config.ts';
+import type { Fetcher, FetchInit } from '@floway-dev/http';
+import { joinBaseAndPath } from '@floway-dev/upstream';
 
 // https://docs.anthropic.com/en/api/versioning
 export const ANTHROPIC_VERSION = '2023-06-01';
@@ -30,6 +31,27 @@ const DEFAULT_CUSTOM_PATHS: Readonly<Record<CustomPathOverrideKey, string>> = {
 export const pathOverrideFor = (config: CustomUpstreamConfig, key: CustomPathOverrideKey): string =>
   config.pathOverrides?.[key] ?? DEFAULT_CUSTOM_PATHS[key];
 
+const trimTrailingSlashes = (path: string): string => path.replace(/\/+$/, '');
+
+export const derivedPathFor = (
+  config: CustomUpstreamConfig,
+  key: CustomPathOverrideKey,
+  suffix: string,
+): string => `${trimTrailingSlashes(pathOverrideFor(config, key))}${suffix}`;
+
+// A catalog may name a model `models/{id}`, as Google's does; the action path
+// takes the bare id. Strip a single leading `models/` and reject empty ids so
+// malformed model configs fail loudly before sending a broken URL.
+export const geminiModelIdOf = (upstreamModelId: string): string => {
+  const stripped = upstreamModelId.startsWith('models/')
+    ? upstreamModelId.slice('models/'.length)
+    : upstreamModelId;
+  if (stripped.trim() === '') {
+    throw new Error(`Invalid Gemini upstream model id: ${JSON.stringify(upstreamModelId)}`);
+  }
+  return stripped;
+};
+
 // Gemini's native surface puts the model id and the action in the path and
 // selects SSE with a query parameter; the body carries neither. `modelId`
 // arrives already stripped of any `models/` prefix.
@@ -40,7 +62,8 @@ export const geminiGenerateContentPath = (
   action: 'streamGenerateContent' | 'countTokens',
 ): string => {
   const query = action === 'streamGenerateContent' ? '?alt=sse' : '';
-  return `${pathOverrideFor(config, '/v1beta/models')}/${encodeURIComponent(modelId)}:${action}${query}`;
+  const basePath = trimTrailingSlashes(pathOverrideFor(config, '/v1beta/models'));
+  return `${basePath}/${encodeURIComponent(modelId)}:${action}${query}`;
 };
 
 const hasHeaderLine = (lines: readonly (readonly [string, string])[], name: string): boolean =>
@@ -52,14 +75,22 @@ const replaceHeaderLine = (lines: [string, string][], name: string, value: strin
   lines.push(...kept, [name, value]);
 };
 
-const fetchWithAuthStyle = async (
+// /models lives on its own fetch toggle (see config.modelsFetch), not in
+// pathOverrides. It uses the fetch-specific auth style because the endpoint
+// itself carries no protocol identity.
+// `pageToken` continues a paginated catalog; only Gemini's listing pages.
+export const customFetchModels = async (
   config: CustomUpstreamConfig,
-  authStyle: CustomAuthStyle,
-  path: string,
   init: FetchInit,
-  options: UpstreamFetchOptions,
+  fetcher: Fetcher,
+  pageToken?: string,
 ): Promise<Response> => {
+  const basePath = config.modelsFetch.endpoint ?? '/v1/models';
+  const path = pageToken === undefined
+    ? basePath
+    : `${basePath}${basePath.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`;
   const headers: [string, string][] = init.headers ? [...new Headers(init.headers)] : [];
+  const { authStyle } = config.modelsFetch;
   if (config.apiKey !== '' && authStyle === 'x-api-key') {
     replaceHeaderLine(headers, 'x-api-key', config.apiKey);
     if (!hasHeaderLine(headers, 'anthropic-version')) headers.push(['anthropic-version', ANTHROPIC_VERSION]);
@@ -68,34 +99,5 @@ const fetchWithAuthStyle = async (
   } else if (config.apiKey !== '' && authStyle === 'x-goog-api-key') {
     replaceHeaderLine(headers, 'x-goog-api-key', config.apiKey);
   }
-  if (init.body && !hasHeaderLine(headers, 'content-type') && !(init.body instanceof FormData)) {
-    headers.push(['Content-Type', 'application/json']);
-  }
-  if (options.extraHeaders) {
-    const supplied = new Set(options.extraHeaders.map(([name]) => name.toLowerCase()));
-    const kept = headers.filter(([name]) => !supplied.has(name.toLowerCase()));
-    headers.length = 0;
-    headers.push(...kept, ...options.extraHeaders.map(([name, value]): [string, string] => [name, value]));
-  }
-  return await options.wrapUpstreamCall(() => options.fetcher(joinBaseAndPath(config.baseUrl, path), { ...init, headers }));
-};
-
-// /models lives on its own fetch toggle (see config.modelsFetch), not in
-// pathOverrides. It uses the fetch-specific auth style because the endpoint
-// itself carries no protocol identity.
-// `pageToken` continues a paginated catalog; only Gemini's listing pages.
-export const customFetchModels = (
-  config: CustomUpstreamConfig,
-  init: FetchInit,
-  options: UpstreamFetchOptions,
-  pageToken?: string,
-): Promise<Response> => {
-  const path = config.modelsFetch.endpoint ?? '/v1/models';
-  return fetchWithAuthStyle(
-    config,
-    config.modelsFetch.authStyle,
-    pageToken === undefined ? path : `${path}${path.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`,
-    init,
-    options,
-  );
+  return await fetcher(joinBaseAndPath(config.baseUrl, path), { ...init, headers });
 };

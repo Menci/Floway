@@ -1,62 +1,61 @@
-import { decodeClaudeCodeAnthropicMessagesStream } from './chat/anthropic-messages/lib/stream-diagnostics.ts';
-import { claudeCodeAuthAndRetryStage } from './chat/anthropic-messages/stages/auth-retry.ts';
-import { claudeCodeObserveResponseStage } from './chat/anthropic-messages/stages/observe-response.ts';
-import { claudeCodePrepareStage } from './chat/anthropic-messages/stages/prepare.ts';
 import {
-  createHeaderFilterStage,
-  createParseResponseStage,
-  defineUpstreamOpFacts,
-  httpTerminal,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
-  type UpstreamPipeline,
+  ALLOWED_PASSTHROUGH_HEADER_NAMES,
+  ALLOWED_STAINLESS_HEADER_RE,
+} from '../headers.ts';
+import type { ClaudeCodeAccountCredential } from '../state.ts';
+import { decodeClaudeCodeAnthropicMessagesStream } from './lib/decode-stream.ts';
+import { claudeCodeAuthenticateRequestStage } from './stages/authenticate-request.ts';
+import { claudeCodeAnthropicMessagesBuildHttpRequestStage } from './stages/build-http-request.ts';
+import { claudeCodeCaptureQuotaStage } from './stages/capture-quota.ts';
+import { claudeCodeLoadAccountStage } from './stages/load-account.ts';
+import { claudeCodeObserveTerminalSentinelStage } from './stages/observe-terminal-sentinel.ts';
+import { compose, defineSpace, required } from '@floway-dev/pipeline';
+import {
+  attachAnthropicBetaHeaderStage,
+  createDecodeProtocolResponseStage,
+  createFilterInboundHeadersStage,
+  protocolOpSpaces,
+  readHttpResponseStage,
+  sendHttpStage,
+  UPSTREAM_ANTHROPIC_REQUEST,
+  PROTOCOL_OPS,
+  OPERATION_RESPONSE,
+  upstreamSpace,
   type UpstreamPipelineMap,
-  type UpstreamServices,
 } from '@floway-dev/upstream';
 
-// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L421-L444
-export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST = [
-  'accept',
-  /^x-stainless-(?:retry-count|timeout|lang|package-version|os|arch|runtime|runtime-version|helper-method)$/,
-  'anthropic-dangerous-direct-browser-access',
-  'anthropic-version',
-  'x-app',
-  'accept-language',
-  'sec-fetch-mode',
-  'user-agent',
-  'content-type',
-  'accept-encoding',
-  'x-claude-code-session-id',
-  'x-client-request-id',
-] as const;
-
-const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages', UpstreamServices> => {
-  const space = defineUpstreamOpFacts<'anthropicMessages'>();
-  return space.compose({
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    stages: [
-      createHeaderFilterStage(
-        CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST,
-        'claude-code:anthropicMessages:filter-headers',
-      ),
-      claudeCodePrepareStage,
-      claudeCodeAuthAndRetryStage,
-      claudeCodeObserveResponseStage,
-      createParseResponseStage(
-        'anthropicMessages',
-        {
-          mode: 'stream',
-          decode: decodeClaudeCodeAnthropicMessagesStream,
-        },
-        'claude-code:anthropicMessages:parse-response',
-      ),
-    ],
-    ending: httpTerminal,
-  });
-};
+export const claudeCodeAccountSpace = defineSpace<{
+  'claudeCode.account': ClaudeCodeAccountCredential;
+}>();
 
 // Claude Code exposes only `/v1/messages` in the catalog and data plane.
-export const claudeCodePipelines: UpstreamPipelineMap = {
-  anthropicMessages: createAnthropicMessagesPipeline(),
-};
+export const claudeCodePipelines = {
+  anthropicMessages: compose({
+    name: `claude-code:${PROTOCOL_OPS.anthropicMessages.slug}`,
+    spaces: [
+      upstreamSpace,
+      protocolOpSpaces.anthropicMessages,
+      claudeCodeAccountSpace,
+    ],
+    request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
+    response: OPERATION_RESPONSE,
+    stages: [
+      createFilterInboundHeadersStage({
+        name: 'claude-code:filter-inbound-headers',
+        allow: [...ALLOWED_PASSTHROUGH_HEADER_NAMES, ALLOWED_STAINLESS_HEADER_RE],
+      }),
+      attachAnthropicBetaHeaderStage,
+      claudeCodeLoadAccountStage,
+      claudeCodeAnthropicMessagesBuildHttpRequestStage,
+      claudeCodeAuthenticateRequestStage,
+      claudeCodeObserveTerminalSentinelStage,
+      createDecodeProtocolResponseStage('anthropicMessages', {
+        name: `claude-code:${PROTOCOL_OPS.anthropicMessages.slug}:decode-protocol-response`,
+        stream: decodeClaudeCodeAnthropicMessagesStream,
+      }),
+      claudeCodeCaptureQuotaStage,
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+} satisfies UpstreamPipelineMap;

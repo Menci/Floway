@@ -15,7 +15,7 @@ import { filterScopeValues, scopePermissions } from './values';
 import { api, callApi } from '../../api/client';
 import type { AccessRecord } from '../../api/types';
 import { fluentComponents } from '../../fluent';
-import { useTranslation } from '../../i18n/translation';
+import { useTranslation, type TFunction } from '../../i18n/translation';
 import { DialogShell } from '../ui/dialog-shell';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { useOutcomeToasts } from '../ui/outcome-toast';
@@ -95,8 +95,15 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
       setScopeError(null);
       return { scope: parsed };
     } catch (cause) {
-      setScopeError(cause instanceof Error ? cause.message : String(cause));
-      return null;
+      if (cause instanceof SyntaxError) {
+        setScopeError(t('permissions.validation.invalidJson'));
+        return null;
+      }
+      if (cause instanceof z.ZodError) {
+        setScopeError(formatScopeValidationError(cause, t));
+        return null;
+      }
+      throw cause;
     }
   };
   const selectMode = (mode: 'visual' | 'json') => {
@@ -109,7 +116,7 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
     if (saving) return;
     const parsed = scopeMode === 'json' ? parseJsonScope() : { scope };
     if (parsed === null) return;
-    const finalScope = validateVisualScope(parsed.scope, setScopeError, t('permissions.validation.scopeRequired'));
+    const finalScope = validateVisualScope(parsed.scope, setScopeError, t);
     if (finalScope === null) return;
     const finalValues = filterScopeValues(finalScope, values);
     if (Object.keys(finalValues).length === 0) {
@@ -184,14 +191,20 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
   </DialogShell></Suspense></>;
 }
 
-const validateVisualScope = (scope: AccessScope | null, setError: (message: string) => void, requiredMessage: string): AccessScope | null => {
+const formatScopeValidationError = (error: z.ZodError, t: TFunction): string => {
+  const regexIssue = error.issues.find(issue => issue.code === 'custom' && issue.path.length === 1 && issue.path[0] === 'model');
+  if (regexIssue) return t('permissions.validation.invalidModelRegex', { error: regexIssue.message });
+  return t('permissions.validation.invalidScope');
+};
+
+const validateVisualScope = (scope: AccessScope | null, setError: (message: string) => void, t: TFunction): AccessScope | null => {
   if (scope === null) {
-    setError(requiredMessage);
+    setError(t('permissions.validation.scopeRequired'));
     return null;
   }
   const parsed = scopeSchema.safeParse(scope);
   if (parsed.success) return parsed.data;
-  setError(parsed.error.message);
+  setError(formatScopeValidationError(parsed.error, t));
   return null;
 };
 

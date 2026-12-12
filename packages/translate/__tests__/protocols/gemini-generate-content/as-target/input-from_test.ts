@@ -7,11 +7,12 @@ import { TranslateInputException } from '../../../../src/shared/input-error.ts';
 import { createTestSidecarCodec } from '../../../round-trip/sidecar-codec.ts';
 import { iterate } from '../../../shared/iterables.ts';
 import { expectTrip } from '../../../trip.ts';
+import { toOpenAIResponsesInputItems } from '../../helpers.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { doneFrame, eventFrame, FAST_SERVICE_TIER, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayload } from '@floway-dev/protocols/openai-chat-completions';
-import { collectOpenAIResponsesProtocolEventsToResult, toOpenAIResponsesInputItems, type OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import { collectOpenAIResponsesProtocolEventsToResult, type CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   routeAnthropicMessagesViaGeminiGenerateContent,
   routeOpenAIChatCompletionsViaGeminiGenerateContent,
@@ -22,7 +23,6 @@ const options = () => ({ sidecarCodec: createTestSidecarCodec('gemini-target-inp
 
 test('translates Anthropic Messages system, documents, tool results, thinking budget, and tool choices to GenerateContent', async () => {
   const payload: AnthropicMessagesPayload = {
-    model: 'gemini-2.5-pro',
     max_tokens: 4096,
     stream: true,
     temperature: 0.2,
@@ -75,7 +75,6 @@ test('translates Anthropic Messages system, documents, tool results, thinking bu
 
   const trip = expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent(payload, options()));
   expect(trip.target).toEqual({
-    model: 'gemini-2.5-pro',
     serviceTier: FAST_SERVICE_TIER,
     systemInstruction: { parts: [{ text: 'System rule 1.' }, { text: 'System rule 2.' }] },
     tools: [{
@@ -128,8 +127,7 @@ test('translates Anthropic Messages system, documents, tool results, thinking bu
 });
 
 test('translates OpenAI Responses namespaces, custom tools, allowed_tools subsets, effort xhigh, and reasoning_summary to GenerateContent', async () => {
-  const source: OpenAIResponsesRequestPayloadEx = {
-    model: 'gemini-2.5-pro',
+  const source: CanonicalOpenAIResponsesPayload = {
     stream: true,
     instructions: 'Top-level instructions',
     reasoning: { effort: 'xhigh', summary: 'detailed' },
@@ -201,20 +199,18 @@ test('translates OpenAI Responses namespaces, custom tools, allowed_tools subset
   ]);
 
   const summaryOmittedWithEffort = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     stream: true,
     reasoning: { effort: 'high', summary: 'omitted' },
-    input: 'Hi',
+    input: [{ type: 'message', role: 'user', content: 'Hi' }],
   }, options()));
   expect(summaryOmittedWithEffort.target.generationConfig).toEqual({
     thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: false },
   });
 
   const summaryOnly = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     stream: true,
     reasoning: { summary: 'omitted' },
-    input: 'Hi',
+    input: [{ type: 'message', role: 'user', content: 'Hi' }],
   }, options()));
   expect(summaryOnly.target.generationConfig).toEqual({
     thinkingConfig: { includeThoughts: false },
@@ -223,7 +219,6 @@ test('translates OpenAI Responses namespaces, custom tools, allowed_tools subset
 
 test('hoists leading developer messages, handles logprobs/json_object/adaptive thinking, and preserves model boundaries across dropped or empty assistant turns', async () => {
   const chat: OpenAIChatCompletionsPayload = {
-    model: 'gemini-2.5-pro',
     stream: true,
     reasoning_effort: 'none',
     logprobs: true,
@@ -263,7 +258,6 @@ test('hoists leading developer messages, handles logprobs/json_object/adaptive t
 
   // Responses `include` omitting logprobs sets `logprobs: false` in IR; GenerateContent must omit both fields.
   const withoutLogprobs = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     stream: true,
     include: ['reasoning.encrypted_content'],
     top_logprobs: 3,
@@ -282,7 +276,6 @@ test('hoists leading developer messages, handles logprobs/json_object/adaptive t
   ]);
 
   const adaptiveOnly = expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     max_tokens: 1024,
     stream: true,
     thinking: { type: 'adaptive' },
@@ -294,7 +287,6 @@ test('hoists leading developer messages, handles logprobs/json_object/adaptive t
   });
 
   const adaptiveWithEffort = expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     max_tokens: 1024,
     stream: true,
     thinking: { type: 'adaptive' },
@@ -329,8 +321,7 @@ test('round-trips parallel id-less GenerateContent functionCalls answered out of
     doneFrame(),
   ];
 
-  const respTurn1: OpenAIResponsesRequestPayloadEx = {
-    model: 'gemini-2.5-pro',
+  const respTurn1: CanonicalOpenAIResponsesPayload = {
     stream: true,
     tools: [
       {
@@ -341,7 +332,7 @@ test('round-trips parallel id-less GenerateContent functionCalls answered out of
       },
       { type: 'function', name: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } },
     ],
-    input: 'Edit file',
+    input: [{ type: 'message', role: 'user', content: 'Edit file' }],
   };
   const respTrip1 = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent(respTurn1, { sidecarCodec: codec }));
   const respResult1 = await collectOpenAIResponsesProtocolEventsToResult(respTrip1.events(iterate(generateContentFrames)));
@@ -350,7 +341,7 @@ test('round-trips parallel id-less GenerateContent functionCalls answered out of
   if (respPatch === undefined || respRead === undefined) throw new Error('Expected translated tool calls');
   expect(respPatch).toMatchObject({ type: 'custom_tool_call', namespace: 'code', name: 'patch', input: '*** Patch' });
 
-  const respTurn2: OpenAIResponsesRequestPayloadEx = {
+  const respTurn2: CanonicalOpenAIResponsesPayload = {
     ...respTurn1,
     input: [
       { type: 'message', role: 'user', content: 'Edit file' },
@@ -384,11 +375,10 @@ test('round-trips parallel id-less GenerateContent functionCalls answered out of
 
 test('omits empty systemInstruction, non-forcing toolConfig without tools, and auto serviceTier', async () => {
   const withoutTools = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     stream: true,
     service_tier: 'auto',
     tool_choice: 'auto',
-    input: 'Hello',
+    input: [{ type: 'message', role: 'user', content: 'Hello' }],
   }, options()));
   expect(withoutTools.target).not.toHaveProperty('systemInstruction');
   expect(withoutTools.target).not.toHaveProperty('toolConfig');
@@ -396,7 +386,6 @@ test('omits empty systemInstruction, non-forcing toolConfig without tools, and a
   expect(withoutTools.target).not.toHaveProperty('generationConfig');
 
   const emptySystem = expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     max_tokens: 100,
     stream: true,
     system: [{ type: 'text', text: '' }],
@@ -406,17 +395,16 @@ test('omits empty systemInstruction, non-forcing toolConfig without tools, and a
 });
 
 test('maps toolConfig variants (none, required, allowed_tools empty/all/undeclared/required) and keeps forcing choices without tools', async () => {
-  const twoTools: OpenAIResponsesRequestPayloadEx['tools'] = [
+  const twoTools: CanonicalOpenAIResponsesPayload['tools'] = [
     { type: 'function', name: 'a', parameters: { type: 'object', properties: {} } },
     { type: 'function', name: 'b', parameters: { type: 'object', properties: {} } },
   ];
-  const runChoice = async (tool_choice: NonNullable<OpenAIResponsesRequestPayloadEx['tool_choice']>, tools = twoTools) =>
+  const runChoice = async (tool_choice: NonNullable<CanonicalOpenAIResponsesPayload['tool_choice']>, tools = twoTools) =>
     await routeOpenAIResponsesViaGeminiGenerateContent({
-      model: 'gemini-2.5-pro',
       stream: true,
       ...(tools === undefined ? {} : { tools }),
       tool_choice,
-      input: 'Go',
+      input: [{ type: 'message', role: 'user', content: 'Go' }],
     }, options());
 
   expect(expectTrip(await runChoice('none')).target.toolConfig).toEqual({ functionCallingConfig: { mode: 'NONE' } });
@@ -424,7 +412,6 @@ test('maps toolConfig variants (none, required, allowed_tools empty/all/undeclar
   expect(expectTrip(await runChoice('required', undefined)).target.toolConfig).toEqual({ functionCallingConfig: { mode: 'ANY' } });
   expect(expectTrip(await runChoice({ type: 'allowed_tools', mode: 'auto', tools: [] })).target.toolConfig).toEqual({ functionCallingConfig: { mode: 'NONE' } });
   expect(await routeOpenAIChatCompletionsViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     stream: true,
     tools: [{ type: 'function', function: { name: 'a', parameters: { type: 'object', properties: {} } } }],
     tool_choice: { type: 'allowed_tools', allowed_tools: { mode: 'required', tools: [] } },
@@ -443,7 +430,7 @@ test('maps toolConfig variants (none, required, allowed_tools empty/all/undeclar
     tools: [{ type: 'function', name: 'a' }],
   })).target.toolConfig).toEqual({ functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['a'] } });
   expect(geminiGenerateContentTargetProtocol.write({
-    settings: { model: 'gemini-2.5-pro', stream: true },
+    settings: { stream: true },
     tools: [{ type: 'function', name: 'a' }, { type: 'function', name: 'b' }],
     tool_choice: {
       type: 'allowed_tools',
@@ -457,7 +444,6 @@ test('maps toolConfig variants (none, required, allowed_tools empty/all/undeclar
 
 test('wraps rawJSON scalar numbers and malformed JSON as object args/responses, and handles error-object pass-through', async () => {
   const trip = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     stream: true,
     tools: [
       { type: 'function', name: 'f1', parameters: { type: 'object', properties: {} } },
@@ -499,7 +485,6 @@ test('wraps rawJSON scalar numbers and malformed JSON as object args/responses, 
   });
 
   const errTrip = expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     max_tokens: 128,
     stream: true,
     tools: [{ name: 't', input_schema: { type: 'object', properties: {} } }],
@@ -535,7 +520,7 @@ test('wraps rawJSON scalar numbers and malformed JSON as object args/responses, 
 
 test('tags synthetic functionCalls after signed non-call restored parts, merges consecutive model turns, and guards empty restored turns and mismatched sourceCallIds', () => {
   const codec = createTestSidecarCodec('gemini-target-direct');
-  const header = { settings: { model: 'gemini-2.5-pro', stream: true } };
+  const header = { settings: { stream: true } };
   const write = (turns: Parameters<typeof geminiGenerateContentTargetProtocol.write>[1]) =>
     geminiGenerateContentTargetProtocol.write(header, turns, { sidecarCodec: codec }).payload.contents;
 
@@ -596,7 +581,6 @@ test('tags synthetic functionCalls after signed non-call restored parts, merges 
 
 test('keeps tool_result documents and URL attachments intact after contiguous functionResponses and defaults untyped binary media', async () => {
   const trip = expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     max_tokens: 1024,
     stream: true,
     tools: [
@@ -679,7 +663,6 @@ test('keeps tool_result documents and URL attachments intact after contiguous fu
   ]);
 
   const untypedMedia = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     stream: true,
     input: [{
       type: 'message',
@@ -708,7 +691,6 @@ test('covers assistant custom_tool_call/refusal, empty boundaries, single-kind l
 
   const conversation = write({
     settings: {
-      model: 'gemini-2.5-pro',
       stream: true,
       max_visible_output_tokens: 512,
       top_p: 0.9,
@@ -796,7 +778,7 @@ test('covers assistant custom_tool_call/refusal, empty boundaries, single-kind l
   ]);
 
   const singleKindLifts = write({
-    settings: { model: 'gemini-2.5-pro', stream: true, reasoning_budget: 0 },
+    settings: { stream: true, reasoning_budget: 0 },
   }, [
     {
       kind: 'assistant',
@@ -836,15 +818,15 @@ test('covers assistant custom_tool_call/refusal, empty boundaries, single-kind l
   ]);
 
   const openEffort = write({
-    settings: { model: 'gemini-2.5-pro', stream: true, reasoning_effort: 'custom_level' as never },
+    settings: { stream: true, reasoning_effort: 'custom_level' as never },
   }, [{ kind: 'client', items: [{ type: 'message', role: 'user', content: [{ type: 'text', text: 'hi' }] }] }]);
   expect(openEffort.generationConfig).toEqual({
     thinkingConfig: { thinkingLevel: 'custom_level', includeThoughts: true },
   });
 
-  expect(() => write({ settings: { model: 'gemini-2.5-pro', stream: false } }, [])).toThrow(Error);
+  expect(() => write({ settings: { stream: false } }, [])).toThrow(Error);
 
-  const crossSegmentBoundaries = write({ settings: { model: 'gemini-2.5-pro', stream: true } }, [
+  const crossSegmentBoundaries = write({ settings: { stream: true } }, [
     { kind: 'client', items: [{ type: 'message', role: 'user', content: [{ type: 'text', text: 'A' }] }] },
     { kind: 'assistant', items: [{ type: 'reasoning', id: 'r1', summary: ['dropped'] }] },
     { kind: 'restored', turn: [{ role: 'model', parts: [{ text: 'Restored reply' }] }], sourceCallIds: [] },
@@ -859,7 +841,7 @@ test('covers assistant custom_tool_call/refusal, empty boundaries, single-kind l
     { role: 'model', parts: [{ text: 'IR reply' }] },
   ]);
 
-  const duplicateIdsWithNamedResult = write({ settings: { model: 'gemini-2.5-pro', stream: true } }, [
+  const duplicateIdsWithNamedResult = write({ settings: { stream: true } }, [
     {
       kind: 'assistant',
       items: [
@@ -884,14 +866,13 @@ test('covers assistant custom_tool_call/refusal, empty boundaries, single-kind l
   });
 
   expect(() => write({
-    settings: { model: 'gemini-2.5-pro', stream: true, output_format: { type: 'json_schema' } },
+    settings: { stream: true, output_format: { type: 'json_schema' } },
   }, [{ kind: 'client', items: [{ type: 'message', role: 'user', content: [{ type: 'text', text: 'hi' }] }] }]))
     .toThrow(TranslateInputException);
 });
 
 test('carries application/pdf mimeType from Anthropic URL PDF documents onto GenerateContent fileData', async () => {
   const trip = expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent({
-    model: 'gemini-2.5-pro',
     max_tokens: 256,
     stream: true,
     messages: [{
@@ -925,10 +906,9 @@ test('envelopes root combinator tool schemas on GenerateContent, unwraps calls, 
   }];
 
   const trip1 = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-3-flash-preview',
     stream: true,
     tools,
-    input: 'Search for floway.',
+    input: [{ type: 'message', role: 'user', content: 'Search for floway.' }],
   }, { sidecarCodec: codec }));
   expect(trip1.target.tools).toEqual([{
     functionDeclarations: [{
@@ -937,7 +917,7 @@ test('envelopes root combinator tool schemas on GenerateContent, unwraps calls, 
       parametersJsonSchema: {
         type: 'object',
         properties: {
-          arguments: tools[0].parameters,
+          arguments: { anyOf: tools[0].parameters.anyOf },
         },
         required: ['arguments'],
         additionalProperties: false,
@@ -970,7 +950,6 @@ test('envelopes root combinator tool schemas on GenerateContent, unwraps calls, 
   expect(sidecar?.referencedContentHashes).toHaveLength(1);
 
   const trip2Restored = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-3-flash-preview',
     stream: true,
     tools,
     input: [
@@ -988,7 +967,6 @@ test('envelopes root combinator tool schemas on GenerateContent, unwraps calls, 
   });
 
   const trip2Synthetic = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-3-flash-preview',
     stream: true,
     tools,
     input: [
@@ -1008,13 +986,12 @@ test('envelopes root combinator tool schemas on GenerateContent, unwraps calls, 
 
 test('restores wrapped GenerateContent custom tool calls from nested text references and keeps malformed wrappers freeform', async () => {
   const codec = createTestSidecarCodec('generate-content-custom-tool-ref');
-  const tools: OpenAIResponsesRequestPayloadEx['tools'] = [{ type: 'custom', name: 'update', format: { type: 'text' } }];
+  const tools: CanonicalOpenAIResponsesPayload['tools'] = [{ type: 'custom', name: 'update', format: { type: 'text' } }];
   const input = '\\"\n😀'.repeat(64);
   const trip1 = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-3-flash-preview',
     stream: true,
     tools,
-    input: 'Apply update.',
+    input: [{ type: 'message', role: 'user', content: 'Apply update.' }],
   }, { sidecarCodec: codec }));
 
   const result1 = await collectOpenAIResponsesProtocolEventsToResult(trip1.events(iterate([
@@ -1050,7 +1027,6 @@ test('restores wrapped GenerateContent custom tool calls from nested text refere
   }]);
 
   const trip2 = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
-    model: 'gemini-3-flash-preview',
     stream: true,
     tools,
     input: [
@@ -1102,4 +1078,26 @@ test('restores wrapped GenerateContent custom tool calls from nested text refere
   } finally {
     warn.mockRestore();
   }
+});
+
+test('forwards TranslateOptions.fallbackModel into Gemini target event reading when modelVersion is omitted', async () => {
+  const frames: ProtocolFrame<GeminiGenerateContentStreamEvent>[] = [
+    eventFrame({
+      candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'hello' }] }, finishReason: 'STOP' }],
+    }),
+    doneFrame(),
+  ];
+
+  const withFallback = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent(
+    { stream: true, input: [{ type: 'message', role: 'user', content: 'hi' }] },
+    { ...options(), fallbackModel: 'gemini-2.5-flash' },
+  ));
+  const result = await collectOpenAIResponsesProtocolEventsToResult(withFallback.events(iterate(frames)));
+  expect(result.model).toBe('gemini-2.5-flash');
+
+  const withoutFallback = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent(
+    { stream: true, input: [{ type: 'message', role: 'user', content: 'hi' }] },
+    options(),
+  ));
+  await expect(collectOpenAIResponsesProtocolEventsToResult(withoutFallback.events(iterate(frames)))).rejects.toThrow(TypeError);
 });

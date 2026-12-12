@@ -3,6 +3,7 @@ import type { MouseEvent, ReactNode } from 'react';
 
 import { useRouteAddress } from './route-link';
 import { fluentComponents } from '../../fluent';
+import { backNavigation } from '../../lib/page-navigation';
 
 const { Button, makeStyles, mergeClasses } = fluentComponents;
 
@@ -40,7 +41,7 @@ export function BackNavigationButton(props: { children: ReactNode } & (
 }
 
 function AddressedBackButton({ children, to }: { children: ReactNode; to: string }) {
-  const address = useRouteAddress(to);
+  const address = useRouteAddress(to, undefined, backNavigation);
   return <BackButton {...address}>{children}</BackButton>;
 }
 

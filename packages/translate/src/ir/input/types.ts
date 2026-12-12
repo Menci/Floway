@@ -2,7 +2,6 @@
 // Coverage comments name the source protocols that can populate each type or field.
 // All
 export interface IRInputSettings {
-  readonly model: string; // All
   readonly stream: boolean; // All
   readonly temperature?: number | null; // All
   readonly top_p?: number | null; // All

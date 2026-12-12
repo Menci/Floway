@@ -1,62 +1,177 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  appendHeader,
-  asEntry,
+  carryResources,
+  compile,
+  compose,
   createHostScope,
-  defineFacts,
+  createStream,
+  defineSpace,
+  defineTerminal,
   deleteHeader,
   err,
   filterHeaders,
   getHeader,
   getHeaders,
   hasHeader,
+  headersFromWebHeaders,
+  headersToPlainEntries,
+  isResult,
   isSecret,
   ok,
-  optional,
   required,
   secret,
   setHeader,
   unwrapSecret,
 } from '../src/index.ts';
-import type { HandleExtractors, HttpHeaders, LogEntry, ManagedStream, Result } from '../src/index.ts';
-import { deepFreeze, TEST_MODE } from '../src/mode.ts';
+import type { Err, HttpHeaders, LogEntry, Ok, Result, Secret, Stream } from '../src/index.ts';
 
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
 
-describe('Floway pipeline primitives', () => {
-  it('constructs and narrows ok and err Result values', () => {
-    const good: Result<number, string> = ok(42);
-    const bad: Result<number, string> = err('failed');
+describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)', () => {
+  it('constructs and distinguishes ok and err Result values', () => {
+    const a = ok(42);
+    const b = err('boom');
+    expect(a).toEqual({ ok: true, value: 42 });
+    expect(b).toEqual({ ok: false, error: 'boom' });
+    expect(isResult(a)).toBe(true);
+    expect(isResult(b)).toBe(true);
+    expect(isResult({ ok: true })).toBe(false);
+    expect(isResult(null)).toBe(false);
 
-    expect(good.ok).toBe(true);
-    if (good.ok) expect(good.value).toBe(42);
+    type IsExact<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+    const _infallibleCollapses: IsExact<Result<string, never>, Ok<string>> = true;
+    const _falliblePreservesBoth: IsExact<Result<string, Error>, Ok<string> | Err<Error>> = true;
+    void _infallibleCollapses;
+    void _falliblePreservesBoth;
 
-    expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.error).toBe('failed');
+    const infallible: Result<string, never> = ok('always-ok');
+    expect(infallible.value).toBe('always-ok');
+
+    const _checkFallibleNarrowing = (fallible: Result<string, Error>): string => {
+      // @ts-expect-error Result<string, Error> still includes Err<Error> and requires narrowing before reading .value
+      const _unguarded: string = fallible.value;
+      void _unguarded;
+      return fallible.ok ? fallible.value : fallible.error.message;
+    };
+    void _checkFallibleNarrowing;
   });
 
-  it('preserves secrecy through Secret.map and redacts across string, JSON, and inspect', () => {
+  it('keeps ok() pure and requires explicit carryResources when wrapping a Stream inside Result', async () => {
+    const space = defineSpace<
+      Record<never, never>,
+      {
+        direct: Result<Stream<string, never>, string>;
+        nested: Result<{ readonly stream: Stream<string, never> }, string>;
+      }
+    >();
+
+    const uncarried = compile(compose({
+      name: 'ok-uncarried-rejects',
+      spaces: [space],
+      request: {},
+      response: { direct: required, nested: required },
+      stages: [defineTerminal({
+        name: 'emit-uncarried',
+        response: {
+          direct: required<Result<Stream<string, never>, string>>(),
+          nested: required<Result<{ readonly stream: Stream<string, never> }, string>>(),
+        },
+        execute: async (_req, scope) => {
+          const directStream = createStream(scope, async function* () {
+            yield ok('direct-item');
+          });
+          const nestedStream = createStream(scope, async function* () {
+            yield ok('nested-item');
+          });
+          return {
+            direct: ok(directStream),
+            nested: ok({ stream: nestedStream }),
+          };
+        },
+      })],
+    }));
+
+    const uncarriedBg: Promise<unknown>[] = [];
+    const uncarriedHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { uncarriedBg.push(p); } });
+    const uncarriedCall = uncarriedHost.run(uncarried, {}, {});
+    await expect(uncarriedCall).rejects.toThrow(/Undeclared resource discovered inside value/);
+    uncarriedHost.cancel(uncarriedCall);
+    uncarriedHost.close();
+    await Promise.allSettled(uncarriedBg);
+
+    const compiled = compile(compose({
+      name: 'ok-resource-carry',
+      spaces: [space],
+      request: {},
+      response: { direct: required, nested: required },
+      stages: [defineTerminal({
+        name: 'emit-streams',
+        response: {
+          direct: required<Result<Stream<string, never>, string>>(),
+          nested: required<Result<{ readonly stream: Stream<string, never> }, string>>(),
+        },
+        execute: async (_req, scope) => {
+          const directStream = createStream(scope, async function* () {
+            yield ok('direct-item');
+          });
+          const nestedStream = createStream(scope, async function* () {
+            yield ok('nested-item');
+          });
+          return {
+            direct: carryResources(ok(directStream), directStream),
+            nested: carryResources(ok({ stream: nestedStream }), nestedStream),
+          };
+        },
+      })],
+    }));
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const call = host.run(compiled, {}, {});
+    const res = await call;
+
+    const directItems: string[] = [];
+    expect(res.direct.ok).toBe(true);
+    if (res.direct.ok) {
+      for await (const item of host.open(res.direct.value)) {
+        directItems.push(item.value);
+      }
+    }
+
+    const nestedItems: string[] = [];
+    expect(res.nested.ok).toBe(true);
+    if (res.nested.ok) {
+      for await (const item of host.open(res.nested.value.stream)) {
+        nestedItems.push(item.value);
+      }
+    }
+
+    host.cancel(call);
+    host.close();
+    expect(directItems).toEqual(['direct-item']);
+    expect(nestedItems).toEqual(['nested-item']);
+  });
+
+  it('redacts Secret across string, JSON, and inspect while confining unwrapping strictly to unwrapSecret', () => {
     const token = secret('sk-live-secret-123');
-    const bearer = token.map(value => `Bearer ${value}`);
 
     expect(isSecret(token)).toBe(true);
-    expect(isSecret(bearer)).toBe(true);
     expect(isSecret('plain')).toBe(false);
     expect(isSecret({ toString: () => '[REDACTED]' })).toBe(false);
+    expect('unwrap' in token.constructor).toBe(false);
+    expect('map' in token).toBe(false);
 
     expect(unwrapSecret(token)).toBe('sk-live-secret-123');
-    expect(unwrapSecret(bearer)).toBe('Bearer sk-live-secret-123');
     expect(unwrapSecret('plain')).toBe('plain');
 
     expect(token.toString()).toBe('[REDACTED]');
-    expect(`${bearer}`).toBe('[REDACTED]');
-    expect(JSON.stringify({ auth: bearer })).toBe('{"auth":"[REDACTED]"}');
-    expect((bearer as unknown as Record<symbol, () => string>)[INSPECT_CUSTOM]!()).toBe('[REDACTED]');
-    expect(Object.keys(bearer)).toEqual([]);
+    expect(`${token}`).toBe('[REDACTED]');
+    expect(JSON.stringify({ auth: token })).toBe('{"auth":"[REDACTED]"}');
+    expect((token as unknown as Record<symbol, () => string>)[INSPECT_CUSTOM]!()).toBe('[REDACTED]');
+    expect(Object.keys(token)).toEqual([]);
   });
 
-  it('manipulates HttpHeaders immutably, case-insensitively, and preserving multiplicity and secrecy', () => {
+  it('manipulates HttpHeaders immutably, case-insensitively, and rejects Secret reads on plain accessors', () => {
     const auth = secret('Bearer secret-token');
     const initial: HttpHeaders = [
       ['Authorization', auth],
@@ -67,18 +182,15 @@ describe('Floway pipeline primitives', () => {
 
     expect(hasHeader(initial, 'authorization')).toBe(true);
     expect(hasHeader(initial, 'missing')).toBe(false);
-    expect(getHeader(initial, 'AUTHORIZATION')).toBe(auth);
+    expect(() => getHeader(initial, 'AUTHORIZATION')).toThrow(TypeError);
+    expect(() => getHeaders(initial, 'authorization')).toThrow(TypeError);
+    expect(() => headersToPlainEntries(initial)).toThrow(TypeError);
     expect(getHeader(initial, 'x-custom')).toBe('plain-value');
-    expect(isSecret(getHeader(initial, 'x-custom'))).toBe(false);
     expect(getHeaders(initial, 'SET-COOKIE')).toEqual(['a=1', 'b=2']);
 
-    const appended = appendHeader(initial, 'Set-Cookie', 'c=3');
-    expect(getHeaders(appended, 'set-cookie')).toEqual(['a=1', 'b=2', 'c=3']);
-    expect(getHeaders(initial, 'set-cookie')).toEqual(['a=1', 'b=2']);
-
-    const replaced = setHeader(appended, 'set-cookie', 'only=1');
+    const replaced = setHeader(initial, 'set-cookie', 'only=1');
     expect(getHeaders(replaced, 'set-cookie')).toEqual(['only=1']);
-    expect(getHeader(replaced, 'authorization')).toBe(auth);
+    expect(replaced.find(([name]) => name.toLowerCase() === 'authorization')?.[1]).toBe(auth);
 
     const added = setHeader(initial, 'Content-Type', 'application/json');
     expect(getHeader(added, 'content-type')).toBe('application/json');
@@ -90,237 +202,90 @@ describe('Floway pipeline primitives', () => {
     const filtered = filterHeaders(initial, name => name.toLowerCase() !== 'authorization');
     expect(hasHeader(filtered, 'authorization')).toBe(false);
     expect(getHeaders(filtered, 'set-cookie')).toEqual(['a=1', 'b=2']);
+    expect(headersToPlainEntries(filtered)).toEqual([
+      ['X-Custom', 'plain-value'],
+      ['Set-Cookie', 'a=1'],
+      ['set-cookie', 'b=2'],
+    ]);
+
+    const webHeaders = new Headers();
+    webHeaders.set('content-type', 'application/json');
+    webHeaders.append('set-cookie', 'a=1; Path=/');
+    webHeaders.append('set-cookie', 'b=2; Path=/');
+    const converted = headersFromWebHeaders(webHeaders);
+    expect(getHeader(converted, 'content-type')).toBe('application/json');
+    expect(getHeaders(converted, 'set-cookie')).toEqual(['a=1; Path=/', 'b=2; Path=/']);
   });
 
-  it('redacts Secret values in structured logs, keeps thrown plain objects in error, and distinguishes shared DAG objects from true cycles', async () => {
-    const space = defineFacts<{ token: ReturnType<typeof secret<string>> }, { ok: boolean }>();
+  it('redacts Secret values in scope.log entries, preserves error identity, distinguishes DAG from cycles, and routes background errors through createHostScope', async () => {
+    const space = defineSpace<{ token: ReturnType<typeof secret<string>> }, { ok: boolean }>();
     const cause = new Error('root-cause');
     const boom = new Error('outer-error', { cause });
+    const bgBoom = new Error('detached-boom');
     const thrownPlainObject = { code: 'E_UPSTREAM', status: 502 };
     const sharedDagNode = { id: 1, tag: 'shared' };
     const cyclicNode: Record<string, unknown> = { label: 'loop' };
     cyclicNode.self = cyclicNode;
 
-    const terminal = space.defineStage({
+    const tail = defineTerminal({
       name: 'logger-stage',
-      request: { needs: { token: required } },
-      return: { ok: required },
-      execute: async (facts, scope) => {
+      request: { token: required<Secret<string>>() },
+      response: { ok: required<boolean>() },
+      execute: async (req, scope) => {
         scope.log.info('handling request', {
-          token: facts.token,
-          nested: { auth: facts.token, items: [facts.token, 'visible'] },
+          token: req.token,
+          nested: { auth: req.token, items: [req.token, 'visible'] },
           dag: { first: sharedDagNode, second: sharedDagNode },
           cycle: cyclicNode,
         });
-        scope.log.error('reported error', boom, { credential: facts.token });
+        scope.log.error('reported error', boom, { credential: req.token });
         scope.log.error('reported plain object error', thrownPlainObject);
+        scope.detach(() => { throw bgBoom; });
         return { ok: true };
       },
     });
 
-    const entry = asEntry(space.compose({
-      entry: { token: required },
-      exit: { ok: required },
-      ending: terminal,
+    const compiled = compile(compose({
+      name: 'logger-demo',
+      spaces: [space],
+      request: { token: required },
+      response: { ok: required },
+      stages: [tail],
     }));
 
     const logs: LogEntry[] = [];
+    const bg: Promise<unknown>[] = [];
     const host = createHostScope({
       signal: new AbortController().signal,
-      waitUntil: () => {},
-      log: entryLog => { logs.push(entryLog); },
+      waitUntil: p => { bg.push(p); },
+      onLog: entryLog => { logs.push(entryLog); },
     });
 
-    const call = host.run(entry, { token: secret('top-secret') }, { services: {} });
+    const call = host.run(compiled, { token: secret('top-secret') }, {});
     await call;
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
+    await Promise.allSettled(bg);
 
-    expect(logs).toHaveLength(3);
+    expect(logs).toHaveLength(4);
+    expect(logs[0]?.stage).toBe('logger-stage');
     expect(logs[0]?.fields).toEqual({
-      stage: 'logger-stage',
       token: '[REDACTED]',
       nested: { auth: '[REDACTED]', items: ['[REDACTED]', 'visible'] },
       dag: { first: { id: 1, tag: 'shared' }, second: { id: 1, tag: 'shared' } },
       cycle: { label: 'loop', self: '[Circular]' },
     });
+    expect(logs[1]?.stage).toBe('logger-stage');
     expect(logs[1]?.error).toBe(boom);
     expect((logs[1]?.error as Error).cause).toBe(cause);
     expect(logs[1]?.fields).toEqual({
-      stage: 'logger-stage',
       credential: '[REDACTED]',
     });
+    expect(logs[2]?.stage).toBe('logger-stage');
     expect(logs[2]?.error).toBe(thrownPlainObject);
-    expect(logs[2]?.fields).toEqual({ stage: 'logger-stage' });
-  });
-
-  it('deep-freezes in TEST_MODE while skipping visited handle-free subtrees, preserving Proxy order and rawJSON across handoffs, rejecting undeclared handles and silent optional-provides drops, and tolerating Object.prototype fact keys', async () => {
-    expect(TEST_MODE).toBe(true);
-
-    let ownKeysCalls = 0;
-    const orderedTarget = { b: 1, a: 2 };
-    const orderedProxy = new Proxy(orderedTarget, {
-      ownKeys(target) {
-        ownKeysCalls += 1;
-        return ['b', 'a', ...Reflect.ownKeys(target).filter(k => k !== 'b' && k !== 'a')];
-      },
-    });
-
-    const bytes = new Uint8Array([1, 2, 3]);
-    const emptyBytes = new Uint8Array(0);
-    const raw = (JSON as unknown as { rawJSON: (source: string) => object }).rawJSON('9007199254740993');
-    const sharedSubtree = { proxy: orderedProxy, bytes, emptyBytes, raw };
-
-    deepFreeze(sharedSubtree);
-    expect(Object.isFrozen(sharedSubtree)).toBe(true);
-    expect(Object.isFrozen(orderedProxy)).toBe(true);
-    expect(Object.isFrozen(bytes)).toBe(false);
-    expect(Object.isFrozen(emptyBytes)).toBe(true);
-    expect(Reflect.ownKeys(orderedProxy)).toEqual(['b', 'a']);
-
-    const callsAfterFirstFreeze = ownKeysCalls;
-    deepFreeze({ wrapper: sharedSubtree });
-    expect(ownKeysCalls).toBe(callsAfterFirstFreeze);
-
-    // Real pipeline handoff preserves JSON.rawJSON and Proxy ownKeys order by identity, and handles Object.prototype key names cleanly.
-    interface ProtoRq {
-      readonly payload: { proxy: object; raw: object };
-      readonly toString: string;
-      readonly valueOf: string;
-      readonly constructor: { s: ManagedStream<number, never> } | null;
-    }
-    const protoExtractorSpace = defineFacts<
-      ProtoRq,
-      { echoed: { proxy: object; raw: object }; toString: string }
-    >({
-      request: Object.assign(Object.create(null) as object, {
-        constructor: (v: { s: ManagedStream<number, never> }) => v.s,
-      }) as unknown as HandleExtractors<ProtoRq>,
-    });
-
-    const passthrough = protoExtractorSpace.defineStage({
-      name: 'pass-identity',
-      through: {
-        request: { needs: { payload: required, toString: required, valueOf: required, constructor: required } },
-        response: { needs: { echoed: required, toString: required } },
-      },
-      execute: async (facts, scope) => await scope.next(facts),
-    });
-
-    const echoEnd = protoExtractorSpace.defineStage({
-      name: 'echo-end',
-      request: { needs: { payload: required, toString: required, valueOf: required, constructor: required } },
-      return: { echoed: required, toString: required },
-      execute: async (facts, scope) => {
-        if (facts.constructor !== null) {
-          scope.discard(facts.constructor.s);
-        }
-        return { echoed: facts.payload, toString: `${facts.toString}:${facts.valueOf}` };
-      },
-    });
-
-    const handoffEntry = asEntry(protoExtractorSpace.compose({
-      entry: { payload: required, toString: required, valueOf: required, constructor: required },
-      exit: { echoed: required, toString: required },
-      stages: [passthrough],
-      ending: echoEnd,
-    }));
-
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
-    const hCall = host.run(
-      handoffEntry,
-      { payload: { proxy: orderedProxy, raw }, toString: 'plain-key', valueOf: 'val-key', constructor: null },
-      { services: {} },
-    );
-    const hRes = await hCall;
-    expect(hRes.echoed.proxy).toBe(orderedProxy);
-    expect(hRes.echoed.raw).toBe(raw);
-    expect(Reflect.ownKeys(hRes.echoed.proxy)).toEqual(['b', 'a']);
-    expect(hRes.toString).toBe('plain-key:val-key');
-    host.abort(hCall).discard();
-
-    // Exercise live ManagedStream custody transfer under the `'constructor'` fact key via Map-backed HandleExtractors.
-    let ctorStreamDrained = false;
-    const ctorDriverSpace = defineFacts<Record<never, never>, { tag: string }>();
-    const ctorDriverEntry = asEntry(ctorDriverSpace.compose({
-      entry: {},
-      exit: { tag: required },
-      ending: ctorDriverSpace.defineStage({
-        name: 'ctor-driver',
-        return: { tag: required },
-        execute: async (_facts, scope) => {
-          const s = scope.createStream(async function* () {
-            try { yield ok(7); } finally { ctorStreamDrained = true; }
-          });
-          const sub = scope.run(
-            handoffEntry,
-            { payload: { proxy: orderedProxy, raw }, toString: 'k', valueOf: 'v', constructor: { s } },
-            { services: {} },
-          );
-          const r = await sub;
-          scope.abort(sub).discard();
-          return { tag: r.toString };
-        },
-      }),
-    }));
-    const ctorBg: Promise<unknown>[] = [];
-    const ctorHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { ctorBg.push(p); }, log: () => {} });
-    const ctorCall = ctorHost.run(ctorDriverEntry, {}, { services: {} });
-    expect(await ctorCall).toEqual({ tag: 'k:v' });
-    ctorHost.abort(ctorCall).discard();
-    ctorHost.close();
-    await Promise.allSettled(ctorBg);
-    expect(ctorStreamDrained).toBe(true);
-
-    // checkHandoff rejects silent deletion of an already-present key declared optional in provides (not consumed).
-    const dropSpace = defineFacts<{ keep: string }, { ok: boolean }>();
-    const badDropStage = dropSpace.defineStage({
-      name: 'bad-drop-optional-provides',
-      through: {
-        request: { needs: { keep: required }, provides: { keep: optional } },
-      },
-      execute: async (_facts, scope) => await scope.next({} as { keep: string }),
-    });
-    const dropEntry = asEntry(dropSpace.compose({
-      entry: { keep: required },
-      exit: { ok: required },
-      stages: [badDropStage],
-      ending: dropSpace.defineStage({
-        name: 'drop-end',
-        request: { needs: { keep: required } },
-        return: { ok: required },
-        execute: async () => ({ ok: true }),
-      }),
-    }));
-    const dropCall = host.run(dropEntry, { keep: 'must-stay' }, { services: {} });
-    await expect(dropCall).rejects.toThrow(/Non-consumed key "keep" was dropped/);
-    host.abort(dropCall).discard();
-    host.close();
-
-    // Undeclared handle inside fact value fails loudly in TEST_MODE.
-    const sneakySpace = defineFacts<Record<never, never>, { sneaky: { hidden: ManagedStream<number, never> } }>();
-    const sneakyEntry = asEntry(sneakySpace.compose({
-      entry: {},
-      exit: { sneaky: required },
-      ending: sneakySpace.defineStage({
-        name: 'sneaky',
-        return: { sneaky: required },
-        execute: async (_facts, scope) => ({
-          sneaky: { hidden: scope.createStream(async function* () { yield ok(1); }) },
-        }),
-      }),
-    }));
-
-    const bg: Promise<unknown>[] = [];
-    const sneakyHost = createHostScope({
-      signal: new AbortController().signal,
-      waitUntil: p => { bg.push(p); },
-      log: () => {},
-    });
-    const sCall = sneakyHost.run(sneakyEntry, {}, { services: {} });
-    await expect(sCall).rejects.toThrow(/Undeclared handle/);
-    sneakyHost.abort(sCall).discard();
-    sneakyHost.close();
-    await Promise.allSettled(bg);
+    expect(logs[2]?.fields).toBeUndefined();
+    expect(logs[3]?.stage).toBe('pipeline:host');
+    expect(logs[3]?.error).toBe(bgBoom);
+    expect(logs[3]?.message).toBe('Background detached worker failed');
   });
 });

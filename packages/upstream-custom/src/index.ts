@@ -1,11 +1,11 @@
 import { assertCustomUpstreamRecord } from './config.ts';
 import { CUSTOM_DEFAULT_FLAGS } from './defaults.ts';
 import { fetchCustomModels } from './fetch-models.ts';
-import { projectCustomModels } from './models.ts';
+import { projectCustomManualModels, projectCustomModels } from './models.ts';
 import { customPipelines } from './pipelines/index.ts';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
 
-export const customUpstreamPlugin: UpstreamPlugin = {
+export const customUpstreamRegistration: UpstreamRegistration = {
   kind: 'custom',
   defaultFlags: CUSTOM_DEFAULT_FLAGS,
   pipelines: customPipelines,
@@ -15,12 +15,13 @@ export const customUpstreamPlugin: UpstreamPlugin = {
     const response = await fetchCustomModels(config, fetcher);
     return projectCustomModels(record, manualModels, response);
   },
-  runScheduledTask: async () => {},
+  projectManualModels: projectCustomManualModels,
 };
+
+upstreamRegistry.register(customUpstreamRegistration);
 
 export {
   assertCustomUpstreamRecord,
-  parseCustomUpstreamConfig,
   validateCustomManualModels,
   type CustomAuthStyle,
   type CustomIngressHeaderRule,
@@ -28,6 +29,5 @@ export {
   type CustomUpstreamConfig,
   type CustomUpstreamRecord,
 } from './config.ts';
-export { CUSTOM_DEFAULT_FLAGS } from './defaults.ts';
 export { fetchCustomModels, type CustomModelsResponse, type CustomRawModel } from './fetch-models.ts';
 export { projectCustomManualModels, projectCustomModels } from './models.ts';

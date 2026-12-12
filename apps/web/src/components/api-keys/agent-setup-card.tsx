@@ -63,13 +63,14 @@ export function AgentSetupCard({ clipboard, initialApiKeyId, initialError, initi
 
   const scripts = setup.lease?.scripts[agent];
   const scriptPath = platform === 'unix' ? scripts?.sh : scripts?.ps1;
-  // Both shells comment with `#`, so an unavailable command says why inside the block it will occupy.
+  // Both shells comment with `#`, so a pending command holds its shape while a lease is acquired.
   const command = scriptPath
     ? agentSetupCommand(window.location.origin, scriptPath, platform)
-    : `# ${t(selectedKey ? 'apiKeys.agentSetup.commandPending' : 'apiKeys.agentSetup.selectKey')}`;
+    : `# ${t('apiKeys.agentSetup.commandPending')}`;
 
   const usesExtension = agent === 'pi' || agent === 'omp';
   const effectiveView = usesExtension ? 'setup' : view;
+  const showLeaseLiveness = effectiveView === 'setup' && setup.lease !== null && !setup.terminated;
 
   return <div className="grid gap-[14px] min-w-0">
     <SectionHeader level={2} title={t('apiKeys.configuration.title')} actions={
@@ -101,15 +102,12 @@ export function AgentSetupCard({ clipboard, initialApiKeyId, initialError, initi
             >{setup.createError}</OutcomeMessageBar>
           : setup.error && <OutcomeMessageBar onDismiss={setup.dismissError}>{setup.error}</OutcomeMessageBar>}
 
-        <section className={SECTION_STACK_CLASS}>
-          <SectionHeader level={3} title={t('apiKeys.agentSetup.modelSelection')} />
-          <AgentConfigurationFields agent={agent} configuration={setup.draft} models={models} onChange={setup.updateDraft} />
-        </section>
+        <AgentConfigurationFields agent={agent} configuration={setup.draft} models={models} onChange={setup.updateDraft} />
 
-        {effectiveView === 'snippets' && selectedKey
-          ? <AgentConfigSnippets agent={agent} apiKey={selectedKey.key} configuration={setup.draft} clipboard={clipboard} onPlatformChange={setPlatform} platform={platform} />
+        {selectedKey === null
+          ? <OutcomeMessageBar intent="info">{t('apiKeys.agentSetup.selectKey')}</OutcomeMessageBar>
           : effectiveView === 'snippets'
-            ? <OutcomeMessageBar intent="info">{t('apiKeys.agentSetup.selectKey')}</OutcomeMessageBar>
+            ? <AgentConfigSnippets agent={agent} apiKey={selectedKey.key} configuration={setup.draft} clipboard={clipboard} onPlatformChange={setPlatform} platform={platform} />
             : <div className="border-t border-t-solid border-fui-divider pt-4">
                 <CodeBlock
                   code={command}
@@ -121,7 +119,7 @@ export function AgentSetupCard({ clipboard, initialApiKeyId, initialError, initi
                 />
               </div>}
 
-        {(selectedKey !== null || effectiveView === 'setup') && (
+        {(selectedKey !== null || showLeaseLiveness) && (
           <Text size={200} className="text-fui-fg2">
             {selectedKey && <>
               <Trans
@@ -129,9 +127,9 @@ export function AgentSetupCard({ clipboard, initialApiKeyId, initialError, initi
                 i18nKey="apiKeys.configuration.usingKey"
                 values={{ name: selectedKey.name }}
               />
-              {effectiveView === 'setup' && ' '}
+              {showLeaseLiveness && ' '}
             </>}
-            {effectiveView === 'setup' && t('apiKeys.agentSetup.expires')}
+            {showLeaseLiveness && t('apiKeys.agentSetup.expires')}
           </Text>
         )}
       </div>
@@ -240,35 +238,37 @@ function AgentConfigurationFields({ agent, configuration, models, onChange }: {
   }
 
   if (agent === 'claude') return <div className="grid gap-5">
-    <div className={CLAUDE_MODEL_GRID_CLASS}>
-      <ModelSelect label={t('apiKeys.agentSetup.defaultModel')} models={models} family="claude" picker="default" value={configuration.claudeCode.model} onChange={model => patchClaude({ model })} />
-      <ModelSelect label={t('apiKeys.agentSetup.fableModel')} models={models} family="claude" picker="fable" value={configuration.claudeCode.defaultFableModel} onChange={model => patchClaude({ defaultFableModel: model })} />
-      <ModelSelect label={t('apiKeys.agentSetup.opusModel')} models={models} family="claude" picker="opus" value={configuration.claudeCode.defaultOpusModel} onChange={model => patchClaude({ defaultOpusModel: model })} />
-      <ModelSelect label={t('apiKeys.agentSetup.sonnetModel')} models={models} family="claude" picker="sonnet" value={configuration.claudeCode.defaultSonnetModel} onChange={model => patchClaude({ defaultSonnetModel: model })} />
-      <ModelSelect label={t('apiKeys.agentSetup.haikuModel')} models={models} family="claude" picker="haiku" value={configuration.claudeCode.defaultHaikuModel} onChange={model => patchClaude({ defaultHaikuModel: model })} />
-      <Field label={t('apiKeys.agentSetup.reasoningEffort')}>
-        <Dropdown
-          selectedOptions={[configuration.claudeCode.effortLevel ?? MODEL_DEFAULT]}
-          value={configuration.claudeCode.effortLevel ?? t('apiKeys.agentSetup.modelDefault')}
-          onOptionSelect={(_, data) => {
-            if (data.optionValue === MODEL_DEFAULT) {
-              patchClaude({ effortLevel: null });
-              return;
-            }
-            const level = claudeEffortLevels.find(candidate => candidate === data.optionValue);
-            if (level !== undefined) patchClaude({ effortLevel: level });
-          }}
-        >
-          <Option value={MODEL_DEFAULT}>{t('apiKeys.agentSetup.modelDefault')}</Option>
-          {claudeEffortLevels.map(effort => <Option key={effort} value={effort}>{effort}</Option>)}
-        </Dropdown>
-      </Field>
-    </div>
     <section className={SECTION_STACK_CLASS}>
-      <SectionHeader level={4} title={t('apiKeys.agentSetup.miscSettings')} />
+      <SectionHeader level={3} title={t('apiKeys.agentSetup.modelSelection')} />
+      <div className={CLAUDE_MODEL_GRID_CLASS}>
+        <ModelSelect label={t('apiKeys.agentSetup.defaultModel')} models={models} family="claude" picker="default" value={configuration.claudeCode.model} onChange={model => patchClaude({ model })} />
+        <ModelSelect label={t('apiKeys.agentSetup.fableModel')} models={models} family="claude" picker="fable" value={configuration.claudeCode.defaultFableModel} onChange={model => patchClaude({ defaultFableModel: model })} />
+        <ModelSelect label={t('apiKeys.agentSetup.opusModel')} models={models} family="claude" picker="opus" value={configuration.claudeCode.defaultOpusModel} onChange={model => patchClaude({ defaultOpusModel: model })} />
+        <ModelSelect label={t('apiKeys.agentSetup.sonnetModel')} models={models} family="claude" picker="sonnet" value={configuration.claudeCode.defaultSonnetModel} onChange={model => patchClaude({ defaultSonnetModel: model })} />
+        <ModelSelect label={t('apiKeys.agentSetup.haikuModel')} models={models} family="claude" picker="haiku" value={configuration.claudeCode.defaultHaikuModel} onChange={model => patchClaude({ defaultHaikuModel: model })} />
+        <Field label={t('apiKeys.agentSetup.reasoningEffort')}>
+          <Dropdown
+            selectedOptions={[configuration.claudeCode.effortLevel ?? MODEL_DEFAULT]}
+            value={configuration.claudeCode.effortLevel ?? t('apiKeys.agentSetup.modelDefault')}
+            onOptionSelect={(_, data) => {
+              if (data.optionValue === MODEL_DEFAULT) {
+                patchClaude({ effortLevel: null });
+                return;
+              }
+              const level = claudeEffortLevels.find(candidate => candidate === data.optionValue);
+              if (level !== undefined) patchClaude({ effortLevel: level });
+            }}
+          >
+            <Option value={MODEL_DEFAULT}>{t('apiKeys.agentSetup.modelDefault')}</Option>
+            {claudeEffortLevels.map(effort => <Option key={effort} value={effort}>{effort}</Option>)}
+          </Dropdown>
+        </Field>
+      </div>
+    </section>
+    <section className={SECTION_STACK_CLASS}>
+      <SectionHeader level={3} title={t('apiKeys.agentSetup.miscSettings')} />
       <SwitchSetting
         checked={configuration.claudeCode.modelDiscovery}
-        description={t('apiKeys.agentSetup.modelDiscoveryHint')}
         label={t('apiKeys.agentSetup.modelDiscovery')}
         onChange={checked => patchClaude({ modelDiscovery: checked })}
       />
@@ -280,7 +280,6 @@ function AgentConfigurationFields({ agent, configuration, models, onChange }: {
       />
       <SwitchSetting
         checked={configuration.claudeCode.disableAutoMemory}
-        description={t('apiKeys.agentSetup.disableAutoMemoryHint')}
         label={t('apiKeys.agentSetup.disableAutoMemory')}
         onChange={checked => patchClaude({ disableAutoMemory: checked })}
       />
@@ -297,7 +296,7 @@ function AgentConfigurationFields({ agent, configuration, models, onChange }: {
         onChange={checked => patchClaude({ disableArtifact: checked })}
       />
       <div className={FIELD_GRID_CLASS}>
-        <Field label={{ children: infoLabelSlot(t('apiKeys.agentSetup.cleanupRetention'), t('apiKeys.agentSetup.cleanupRetentionHint')) }}>
+        <Field label={t('apiKeys.agentSetup.cleanupRetention')}>
           <Dropdown
             selectedOptions={[configuration.claudeCode.cleanupPeriodDays?.toString() ?? MODEL_DEFAULT]}
             value={configuration.claudeCode.cleanupPeriodDays === null ? t('apiKeys.agentSetup.modelDefault') : t('apiKeys.agentSetup.cleanupDays', { count: configuration.claudeCode.cleanupPeriodDays })}
@@ -320,14 +319,17 @@ function AgentConfigurationFields({ agent, configuration, models, onChange }: {
     </section>
   </div>;
 
-  return <div className={FIELD_GRID_CLASS}>
-    <ModelSelect label={t('apiKeys.agentSetup.defaultModel')} models={models} family="codex" picker="default" value={configuration.codex.model} onChange={model => patchCodex({ model })} />
-    <Field label={t('apiKeys.agentSetup.reasoningEffort')}>
-      <Combobox freeform value={configuration.codex.reasoningEffort ?? ''} onChange={event => patchCodex({ reasoningEffort: event.target.value === '' ? null : event.target.value })} onOptionSelect={(_, data) => patchCodex({ reasoningEffort: data.optionText === '' || data.optionText === undefined ? null : data.optionText })}>
-        {effortOptions.map(effort => <Option key={effort}>{effort}</Option>)}
-      </Combobox>
-    </Field>
-  </div>;
+  return <section className={SECTION_STACK_CLASS}>
+    <SectionHeader level={3} title={t('apiKeys.agentSetup.modelSelection')} />
+    <div className={FIELD_GRID_CLASS}>
+      <ModelSelect label={t('apiKeys.agentSetup.defaultModel')} models={models} family="codex" picker="default" value={configuration.codex.model} onChange={model => patchCodex({ model })} />
+      <Field label={t('apiKeys.agentSetup.reasoningEffort')}>
+        <Combobox freeform value={configuration.codex.reasoningEffort ?? ''} onChange={event => patchCodex({ reasoningEffort: event.target.value === '' ? null : event.target.value })} onOptionSelect={(_, data) => patchCodex({ reasoningEffort: data.optionText === '' || data.optionText === undefined ? null : data.optionText })}>
+          {effortOptions.map(effort => <Option key={effort}>{effort}</Option>)}
+        </Combobox>
+      </Field>
+    </div>
+  </section>;
 }
 
 function AgentRetryField({ agent, retry, onChange }: {

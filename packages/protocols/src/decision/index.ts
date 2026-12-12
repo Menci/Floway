@@ -162,6 +162,17 @@ export interface CanonicalDecisionResponse {
   // weights behind a stable alias.
   model?: string;
   answers: readonly DecisionAnswer[];
+  readonly usage: DecisionUsage;
+}
+
+// On OpenAI Decisions, `cachedTokens` and `cacheWriteTokens` are subsets of
+// `inputTokens`.
+// https://developers.openai.com/api/reference/resources/decisions/methods/create
+export interface DecisionUsage {
+  inputTokens?: number;
+  cachedTokens?: number;
+  cacheWriteTokens?: number;
+  outputTokens?: number;
 }
 
 export interface ParsedDecisionRequest {
@@ -171,6 +182,7 @@ export interface ParsedDecisionRequest {
 
 export { DEFAULT_DECISION_PATHS } from './default-paths.ts';
 export {
+  decisionRequestIncompatibility,
   parseDecisionRequest,
   parseDecisionResponse,
   parseDecisionUsage,

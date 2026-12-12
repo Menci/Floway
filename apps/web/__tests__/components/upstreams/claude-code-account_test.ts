@@ -99,6 +99,15 @@ describe('account status', () => {
   it('treats a rejected plan window as exhausted while its limit is still running', () => {
     expect(accountStatus(rejectedAt('2026-07-28T15:00:00.000Z'), [], NOW)).toMatchObject({ tone: 'danger', reason: 'exhausted' });
   });
+
+  it('returns null for healthy or unobserved accounts and warns on heavy usage', () => {
+    const active = findCredential(record({ accounts: [credential()] }));
+    expect(accountStatus(active, [], NOW)).toBeNull();
+    expect(accountStatus(active, [{ key: 'fiveHour', percent: 40, resetAt: null, status: 'allowed', source: 'header', fetchedAt: 1 }], NOW)).toBeNull();
+    expect(accountStatus(active, [{ key: 'fiveHour', percent: 85, resetAt: null, status: 'allowed_warning', source: 'header', fetchedAt: 1 }], NOW)).toEqual({
+      tone: 'warning', reason: 'heavy', percent: 85,
+    });
+  });
 });
 
 describe('overage disabled reason', () => {

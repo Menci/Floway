@@ -130,10 +130,12 @@ function Section({ children, id, title }: { children: React.ReactNode; id: strin
 
 function Row({ children, label }: { children: React.ReactNode; label: string }) {
   return <div className="grid gap-2">
-    <Text size={200} weight="semibold" className="text-fui-fg2 uppercase tracking-wide">{label}</Text>
+    <Text size={200} weight="semibold" className="text-fui-fg2">{label}</Text>
     <div className="flex flex-wrap items-center gap-3">{children}</div>
   </div>;
 }
+
+const sentenceCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function Hint({ children }: { children: React.ReactNode }) {
   return <Text italic size={200} className="text-fui-fg2">{children}</Text>;
@@ -150,8 +152,7 @@ const buttonAppearances = ['secondary', 'primary', 'outline', 'subtle', 'transpa
 
 function ButtonSection() {
   return <Section id="button" title="Button">
-    <Hint>Hover, press and tab through each row to reach the hover, pressed and focus-visible states.</Hint>
-    {buttonAppearances.map(appearance => <Row key={appearance} label={appearance}>
+    {buttonAppearances.map(appearance => <Row key={appearance} label={sentenceCase(appearance)}>
       <StateLabel state="rest">
         <Button appearance={appearance}>Save upstream</Button>
       </StateLabel>
@@ -168,14 +169,14 @@ function ButtonSection() {
         <Button appearance={appearance} disabledFocusable>Save upstream</Button>
       </StateLabel>
     </Row>)}
-    <Row label="toggle button - checked and unchecked">
+    <Row label="Toggle button - checked and unchecked">
       <StateLabel state="unchecked"><ToggleButton checked={false}>Streaming</ToggleButton></StateLabel>
       <StateLabel state="checked"><ToggleButton checked>Streaming</ToggleButton></StateLabel>
       <StateLabel state="checked, primary"><ToggleButton appearance="primary" checked>Streaming</ToggleButton></StateLabel>
       <StateLabel state="checked, subtle"><ToggleButton appearance="subtle" checked>Streaming</ToggleButton></StateLabel>
       <StateLabel state="checked, disabled"><ToggleButton checked disabled>Streaming</ToggleButton></StateLabel>
     </Row>
-    <Row label="sizes">
+    <Row label="Sizes">
       <StateLabel state="small"><Button size="small">Retry</Button></StateLabel>
       <StateLabel state="medium"><Button size="medium">Retry</Button></StateLabel>
       <StateLabel state="large"><Button size="large">Retry</Button></StateLabel>
@@ -185,13 +186,12 @@ function ButtonSection() {
 
 function TextInputSection() {
   return <Section id="text-input" title="Text input">
-    <Hint>Hover, click into and tab through each field to reach hover, focus-visible and the focused underline.</Hint>
-    <Row label="input - appearances">
+    <Row label="Input - appearances">
       <StateLabel state="outline (rest)"><Input defaultValue="https://api.example.com" /></StateLabel>
       <StateLabel state="filled-darker"><Input appearance="filled-darker" defaultValue="gpt-5-codex" /></StateLabel>
       <StateLabel state="filled-lighter"><Input appearance="filled-lighter" defaultValue="gpt-5-codex" /></StateLabel>
     </Row>
-    <Row label="input - states">
+    <Row label="Input - states">
       <StateLabel state="placeholder"><Input placeholder="Upstream display name" /></StateLabel>
       <StateLabel state="disabled"><Input defaultValue="gpt-5-codex" disabled /></StateLabel>
       <StateLabel state="read-only"><Input defaultValue="gpt-5-codex" readOnly /></StateLabel>
@@ -202,12 +202,12 @@ function TextInputSection() {
       </StateLabel>
       <StateLabel state="with contentBefore"><Input contentBefore={<KeyRegular />} defaultValue="sk-floway-…" /></StateLabel>
     </Row>
-    <Row label="input - sizes">
+    <Row label="Input - sizes">
       <StateLabel state="small"><Input defaultValue="1024" size="small" /></StateLabel>
       <StateLabel state="medium"><Input defaultValue="1024" size="medium" /></StateLabel>
       <StateLabel state="large"><Input defaultValue="1024" size="large" /></StateLabel>
     </Row>
-    <Row label="textarea">
+    <Row label="Textarea">
       <StateLabel state="rest"><Textarea defaultValue="You are a helpful assistant for the Floway gateway." /></StateLabel>
       <StateLabel state="filled-darker"><Textarea appearance="filled-darker" defaultValue="You are a helpful assistant." /></StateLabel>
       <StateLabel state="disabled"><Textarea defaultValue="You are a helpful assistant." disabled /></StateLabel>
@@ -222,8 +222,7 @@ function TextInputSection() {
 
 function ChoiceSection() {
   return <Section id="choice" title="Checkbox and radio">
-    <Hint>Hover, press and tab through the controls to reach hover, pressed and focus-visible.</Hint>
-    <Row label="checkbox - circular and square">
+    <Row label="Checkbox - circular and square">
       <Checkbox defaultChecked={false} label="Unchecked" />
       <Checkbox defaultChecked label="Checked" />
       <Checkbox checked="mixed" label="Mixed" />
@@ -231,22 +230,22 @@ function ChoiceSection() {
       <Checkbox checked disabled label="Disabled, checked" />
       <Checkbox checked="mixed" disabled label="Disabled, mixed" />
     </Row>
-    <Row label="checkbox - label position">
+    <Row label="Checkbox - label position">
       <Checkbox defaultChecked label="Label before" labelPosition="before" />
     </Row>
-    <Row label="checkbox - invalid">
+    <Row label="Checkbox - invalid">
       <Field validationMessage="Accept the key rotation policy to continue." validationState="error">
         <Checkbox label="Rotate this API key every 90 days" />
       </Field>
     </Row>
-    <Row label="radio group - vertical">
+    <Row label="Radio group - vertical">
       <RadioGroup defaultValue="custom">
         <Radio label="Custom HTTP" value="custom" />
         <Radio label="Azure AI Foundry" value="azure" />
         <Radio disabled label="Ollama (disabled)" value="ollama" />
       </RadioGroup>
     </Row>
-    <Row label="radio group - horizontal, and disabled while checked">
+    <Row label="Radio group - horizontal, and disabled while checked">
       <RadioGroup defaultValue="stream" layout="horizontal">
         <Radio label="Stream" value="stream" />
         <Radio label="Buffer" value="buffer" />
@@ -255,7 +254,7 @@ function ChoiceSection() {
         <Radio checked disabled label="Disabled, checked" value="checked" />
       </RadioGroup>
     </Row>
-    <Row label="radio group - invalid">
+    <Row label="Radio group - invalid">
       <Field validationMessage="Pick the protocol this upstream speaks." validationState="error">
         <RadioGroup layout="horizontal">
           <Radio label="OpenAI Chat Completions" value="chat" />
@@ -268,16 +267,15 @@ function ChoiceSection() {
 
 function SwitchSection() {
   return <Section id="switch" title="Switch">
-    <Hint>Hover, press and tab across the switches to reach hover, pressed and focus-visible in both positions.</Hint>
-    <Row label="unchecked and checked">
+    <Row label="Unchecked and checked">
       <Switch checked={false} label="Enable streaming" onChange={() => {}} />
       <Switch checked label="Enable streaming" onChange={() => {}} />
     </Row>
-    <Row label="disabled">
+    <Row label="Disabled">
       <Switch checked={false} disabled label="Disabled, off" />
       <Switch checked disabled label="Disabled, on" />
     </Row>
-    <Row label="label position">
+    <Row label="Label position">
       <Switch defaultChecked label="Above" labelPosition="above" />
       <Switch defaultChecked label="Before" labelPosition="before" />
       <Switch defaultChecked label="After" labelPosition="after" />
@@ -287,8 +285,7 @@ function SwitchSection() {
 
 function SelectSection() {
   return <Section id="select" title="Dropdown and combobox">
-    <Hint>Open a list to see the option hover, pressed and selected states; tab into a closed control for focus-visible.</Hint>
-    <Row label="dropdown">
+    <Row label="Dropdown">
       <StateLabel state="rest">
         <Dropdown placeholder="Pick an upstream">
           <Option text="Custom HTTP" value="custom">Custom HTTP</Option>
@@ -315,14 +312,14 @@ function SelectSection() {
         </Field>
       </StateLabel>
     </Row>
-    <Row label="dropdown - multiselect">
+    <Row label="Dropdown - multiselect">
       <Dropdown multiselect defaultSelectedOptions={['openaiChatCompletions', 'openaiResponses']} placeholder="Endpoints">
         <Option text="OpenAI Chat Completions" value="openaiChatCompletions">OpenAI Chat Completions</Option>
         <Option text="OpenAI Responses" value="openaiResponses">OpenAI Responses</Option>
         <Option text="OpenAI Embeddings" value="openaiEmbeddings">OpenAI Embeddings</Option>
       </Dropdown>
     </Row>
-    <Row label="combobox">
+    <Row label="Combobox">
       <StateLabel state="rest"><Combobox placeholder="Filter models">
         <Option text="claude-sonnet-4.5" value="claude-sonnet-4.5">claude-sonnet-4.5</Option>
         <Option text="gpt-5-codex" value="gpt-5-codex">gpt-5-codex</Option>
@@ -340,7 +337,7 @@ function SelectSection() {
 function FieldSection() {
   return <Section id="field" title="Field">
     <Hint>Tab into each wrapped control to see the field label keep its colour while the control takes focus.</Hint>
-    <Row label="validation states">
+    <Row label="Validation states">
       <StateLabel state="rest">
         <Field hint="Shown in the upstream list." label="Display name">
           <Input defaultValue="Work upstream" />
@@ -362,7 +359,7 @@ function FieldSection() {
         </Field>
       </StateLabel>
     </Row>
-    <Row label="disabled and sizes">
+    <Row label="Disabled and sizes">
       <Field label="Small" size="small"><Input defaultValue="4096" /></Field>
       <Field label="Medium" size="medium"><Input defaultValue="4096" /></Field>
       <Field label="Large" size="large"><Input defaultValue="4096" /></Field>
@@ -370,7 +367,7 @@ function FieldSection() {
         <Input defaultValue="4096" disabled />
       </Field>
     </Row>
-    <Row label="hint carrying a link">
+    <Row label="Hint carrying a link">
       <Field hint={<>See <Link href="#nav">the proxy documentation</Link> for the accepted schemes.</>} label="Proxy URI">
         <Input defaultValue="socks5://127.0.0.1:1080" />
       </Field>
@@ -382,8 +379,7 @@ const cardAppearances = ['filled', 'filled-alternative', 'outline', 'subtle'] as
 
 function CardSection() {
   return <Section id="card" title="Card">
-    <Hint>Hover and press a card, and tab to a selectable one, to reach hover, pressed and focus-visible.</Hint>
-    <Row label="appearances">
+    <Row label="Appearances">
       {cardAppearances.map(appearance => <StateLabel key={appearance} state={appearance}>
         <Card appearance={appearance} className="w-[220px]">
           <CardHeader
@@ -394,7 +390,7 @@ function CardSection() {
         </Card>
       </StateLabel>)}
     </Row>
-    <Row label="sizes and orientation">
+    <Row label="Sizes and orientation">
       <Card className="w-[200px]" size="small"><Text>Small</Text></Card>
       <Card className="w-[200px]" size="medium"><Text>Medium</Text></Card>
       <Card className="w-[200px]" size="large"><Text>Large</Text></Card>
@@ -408,8 +404,7 @@ function CardSection() {
 
 function DialogSection() {
   return <Section id="dialog" title="Dialog">
-    <Hint>Open a dialog to judge the surface, its title row and the action strip; hover and tab inside it for the button states.</Hint>
-    <Row label="modal, non-modal and alert">
+    <Row label="Modal, non-modal and alert">
       <Dialog>
         <DialogTrigger disableButtonEnhancement>
           <Button>Delete upstream (modal)</Button>
@@ -473,8 +468,7 @@ function DialogSection() {
 
 function PopoverSection() {
   return <Section id="popover" title="Popover">
-    <Hint>Open each popover; the trigger's own pressed and focus-visible states come from the button underneath it.</Hint>
-    <Row label="sizes and appearances">
+    <Row label="Sizes and appearances">
       <Popover>
         <PopoverTrigger disableButtonEnhancement>
           <Button>Small</Button>
@@ -523,8 +517,7 @@ function PopoverSection() {
 
 function MenuSection() {
   return <Section id="menu" title="Menu">
-    <Hint>Open a menu and move the pointer or arrow keys through it for the item hover, pressed and focus states.</Hint>
-    <Row label="items, icons, dividers and a submenu">
+    <Row label="Items, icons, dividers and a submenu">
       <Menu>
         <MenuTrigger disableButtonEnhancement>
           <Button appearance="subtle" aria-label="Upstream actions" icon={<MoreHorizontalRegular />} />
@@ -589,7 +582,7 @@ function MenuSection() {
 function TooltipSection() {
   return <Section id="tooltip" title="Tooltip">
     <Hint>Hover or tab onto each trigger and wait for the tooltip; it cannot be pinned open from props.</Hint>
-    <Row label="positions and relationships">
+    <Row label="Positions and relationships">
       <Tooltip content="Refresh the model catalog" relationship="label">
         <Button aria-label="Refresh models" icon={<ArrowClockwiseRegular />} />
       </Tooltip>
@@ -617,7 +610,7 @@ function DrawerSection() {
 
   return <Section id="drawer" title="Drawer">
     <Hint>The overlay drawer opens over a scrim; the inline drawer below shares the same surface without one.</Hint>
-    <Row label="overlay drawer - both sides">
+    <Row label="Overlay drawer - both sides">
       <Button onClick={() => setOpen(true)}>Open overlay drawer</Button>
       <OverlayDrawer open={open} position="end" onOpenChange={(_, data) => setOpen(data.open)}>
         <DrawerHeader>
@@ -630,7 +623,7 @@ function DrawerSection() {
         </DrawerBody>
       </OverlayDrawer>
     </Row>
-    <Row label="inline drawer - open and closed">
+    <Row label="Inline drawer - open and closed">
       <div className="relative flex h-[180px] w-full overflow-hidden rounded-lg border border-solid border-[var(--colorNeutralStroke2)]">
         <InlineDrawer open position="start" separator>
           <DrawerHeader><DrawerHeaderTitle>Filters</DrawerHeaderTitle></DrawerHeader>
@@ -649,8 +642,7 @@ function DrawerSection() {
 
 function NavSection() {
   return <Section id="nav" title="Navigation">
-    <Hint>Hover and tab through the items; “Requests” is the selected one, and the category can be collapsed and expanded.</Hint>
-    <Row label="inline nav drawer">
+    <Row label="Inline nav drawer">
       <NavDrawer defaultSelectedValue="requests" defaultSelectedCategoryValue="monitor" open type="inline" className="!h-[380px]">
         <NavDrawerBody>
           <NavSectionHeader>Providers</NavSectionHeader>
@@ -674,8 +666,7 @@ function NavSection() {
 
 function TabsSection() {
   return <Section id="tabs" title="Tabs">
-    <Hint>Hover and tab across each list; the selected tab carries the WinUI indicator, and one tab is disabled.</Hint>
-    <Row label="horizontal - sizes">
+    <Row label="Horizontal - sizes">
       <TabList aria-label="Small tabs" defaultSelectedValue="request" size="small">
         <Tab value="request">Request</Tab>
         <Tab value="response">Response</Tab>
@@ -692,7 +683,7 @@ function TabsSection() {
         <Tab disabled value="trace">Trace</Tab>
       </TabList>
     </Row>
-    <Row label="subtle-circular appearance, icons, and vertical">
+    <Row label="Subtle-circular appearance, icons, and vertical">
       <TabList appearance="subtle-circular" aria-label="Subtle circular tabs with icons" defaultSelectedValue="request">
         <Tab icon={<DocumentRegular />} value="request">Request</Tab>
         <Tab icon={<ServerRegular />} value="response">Response</Tab>
@@ -712,8 +703,7 @@ function TabsSection() {
 
 function AccordionSection() {
   return <Section id="accordion" title="Accordion">
-    <Hint>Click a header to collapse or expand it; hover and tab across the headers for their own states.</Hint>
-    <Row label="collapsed, expanded, disabled">
+    <Row label="Collapsed, expanded, disabled">
       <Accordion collapsible defaultOpenItems="credentials" className="!w-full">
         <AccordionItem value="credentials">
           <AccordionHeader>Credentials</AccordionHeader>
@@ -733,7 +723,7 @@ function AccordionSection() {
         </AccordionItem>
       </Accordion>
     </Row>
-    <Row label="multiple open">
+    <Row label="Multiple open">
       <Accordion multiple defaultOpenItems={['a', 'b']} className="!w-full">
         <AccordionItem value="a">
           <AccordionHeader>Upstream health</AccordionHeader>
@@ -752,8 +742,7 @@ const messageBarIntents = ['info', 'success', 'warning', 'error'] as const;
 
 function MessageBarSection() {
   return <Section id="message-bar" title="Message bar">
-    <Hint>Hover and tab onto the actions inside each bar for their button states.</Hint>
-    {messageBarIntents.map(intent => <Row key={intent} label={intent}>
+    {messageBarIntents.map(intent => <Row key={intent} label={sentenceCase(intent)}>
       <MessageBar intent={intent} className="!w-full">
         <MessageBarBody>
           <MessageBarTitle>Model catalog</MessageBarTitle>
@@ -766,7 +755,7 @@ function MessageBarSection() {
         </MessageBarActions>
       </MessageBar>
     </Row>)}
-    <Row label="layouts">
+    <Row label="Layouts">
       <MessageBar intent="warning" layout="singleline" className="!w-full">
         <MessageBarBody>Usage rows older than 90 days are pruned nightly.</MessageBarBody>
       </MessageBar>
@@ -778,7 +767,7 @@ function MessageBarSection() {
         <MessageBarActions><Button size="small">Re-authenticate</Button></MessageBarActions>
       </MessageBar>
     </Row>
-    <Row label="several messages">
+    <Row label="Several messages">
       <OutcomeMessageBar className="!w-full" intent="warning">
         <Text>No pricing rule matches gpt-5-codex, so its requests are recorded without a cost.</Text>
         <Text>Two rules select the same coordinate; the later one never applies.</Text>
@@ -789,8 +778,7 @@ function MessageBarSection() {
 
 function ProgressSection() {
   return <Section id="progress" title="Progress">
-    <Hint>The indeterminate bar and the spinners animate on their own; no state here needs the pointer.</Hint>
-    <Row label="progress bar - determinate values">
+    <Row label="Progress bar - determinate values">
       <div className="grid w-[240px] gap-3">
         <ProgressBar value={0} />
         <ProgressBar value={0.35} />
@@ -799,7 +787,7 @@ function ProgressSection() {
       </div>
       <Text size={200} className="text-fui-fg2">0 %, 35 %, 100 %, indeterminate</Text>
     </Row>
-    <Row label="progress bar - thickness and intent">
+    <Row label="Progress bar - thickness and intent">
       <div className="grid w-[240px] gap-3">
         <ProgressBar thickness="medium" value={0.6} />
         <ProgressBar thickness="large" value={0.6} />
@@ -808,7 +796,7 @@ function ProgressSection() {
         <ProgressBar color="error" value={0.6} />
       </div>
     </Row>
-    <Row label="spinner - sizes">
+    <Row label="Spinner - sizes">
       <Spinner size="tiny" />
       <Spinner size="extra-small" />
       <Spinner size="small" />
@@ -816,7 +804,7 @@ function ProgressSection() {
       <Spinner size="large" />
       <Spinner size="huge" />
     </Row>
-    <Row label="spinner - appearance and label">
+    <Row label="Spinner - appearance and label">
       <Spinner label="Refreshing the model catalog…" />
       <Spinner labelPosition="after" label="Saving" />
       <div className="rounded-md p-3" style={{ background: 'var(--colorNeutralBackgroundInverted)' }}>
@@ -878,11 +866,11 @@ function ToastSection() {
 
   return <Section id="toast" title="Toast">
     <Hint>Toasts are transient, so each case is fired on demand. This toaster holds {TOAST_LIMIT} at once and queues the rest, and each toast runs for {TOAST_TIMEOUT_MS / 1000} seconds - hover one to hold its bar where it is, and leave it to carry on from there rather than start again.</Hint>
-    <Toaster limit={TOAST_LIMIT} position="top-end" toasterId={toasterId} />
-    <Row label="intents">
+    <Toaster limit={TOAST_LIMIT} pauseOnHover position="top-end" toasterId={toasterId} />
+    <Row label="Intents">
       {toastIntents.map(intent => <Button key={intent} onClick={() => fire(saved, intent)}>Fire {intent}</Button>)}
     </Row>
-    <Row label="layouts">
+    <Row label="Layouts">
       <Button onClick={() => fire(<Toast><ToastTitle>Model catalog refreshed</ToastTitle></Toast>, 'success')}>
         Title only
       </Button>
@@ -907,11 +895,11 @@ function ToastSection() {
         'error',
       )}>Unbroken token</Button>
     </Row>
-    <Hint>The wrapped title is the case the severity mark&apos;s margin exists for: the glyph pins to the first line instead of centring in the row it shares with the title. The body has a grid row of its own below that one, so it cannot move the mark however far it wraps.</Hint>
-    <Row label="pending settling into a result">
+    <Hint>Check that the severity glyph stays aligned to the first line when the title wraps.</Hint>
+    <Row label="Pending settling into a result">
       <Button onClick={firePending}>Save an upstream</Button>
     </Row>
-    <Row label="a stack, and what leaves it">
+    <Row label="A stack, and what leaves it">
       <Button onClick={fireStack}>Fire three</Button>
       <Button onClick={() => dismissToast(stacked.current[1])}>Dismiss the middle one</Button>
       <Button onClick={() => Array.from({ length: TOAST_LIMIT + 2 }, (_, index) => fire(
@@ -930,8 +918,7 @@ const requestRows = [
 
 function TableSection() {
   return <Section id="table" title="Table">
-    <Hint>Hover a row and tab through the selection cells; the second row is selected and the last one is disabled.</Hint>
-    <Row label="selectable rows, sortable header">
+    <Row label="Selectable rows, sortable header">
       <Table sortable>
         <TableHeader>
           <TableRow>
@@ -956,7 +943,7 @@ function TableSection() {
         </TableBody>
       </Table>
     </Row>
-    <Row label="row appearances and sizes">
+    <Row label="Row appearances and sizes">
       <Table size="extra-small">
         <TableBody>
           <TableRow appearance="none"><TableCell>none</TableCell><TableCell>extra-small row height</TableCell></TableRow>
@@ -970,8 +957,7 @@ function TableSection() {
 
 function ListSection() {
   return <Section id="list" title="List">
-    <Hint>Hover and arrow through the navigable list; selection is driven by the checkboxes in the selectable one.</Hint>
-    <Row label="selectable list">
+    <Row label="Selectable list">
       <List className="!w-full" selectionMode="multiselect" defaultSelectedItems={['custom']}>
         <ListItem value="custom" aria-label="Work upstream">
           <div className="flex w-full items-center gap-3">
@@ -996,7 +982,7 @@ function ListSection() {
         </ListItem>
       </List>
     </Row>
-    <Row label="navigable list, and a plain static list">
+    <Row label="Navigable list, and a plain static list">
       <List className="w-[280px]" navigationMode="items">
         <ListItem value="requests" onAction={() => {}}>Requests</ListItem>
         <ListItem value="usage" onAction={() => {}}>Usage</ListItem>
@@ -1016,11 +1002,10 @@ const badgeAppearances = ['filled', 'ghost', 'outline', 'tint'] as const;
 
 function BadgeTagSection() {
   return <Section id="badge-tag" title="Badge and tag">
-    <Hint>Badges are static; hover, press and tab across the interaction tags for their own states.</Hint>
-    {badgeAppearances.map(appearance => <Row key={appearance} label={`badge - ${appearance}`}>
+    {badgeAppearances.map(appearance => <Row key={appearance} label={`Badge - ${appearance}`}>
       {badgeColors.map(color => <Badge key={color} appearance={appearance} color={color}>{color}</Badge>)}
     </Row>)}
-    <Row label="badge - sizes and shapes">
+    <Row label="Badge - sizes and shapes">
       <Badge size="tiny">tiny</Badge>
       <Badge size="small">small</Badge>
       <Badge size="medium">medium</Badge>
@@ -1031,7 +1016,7 @@ function BadgeTagSection() {
       <CounterBadge count={0} showZero />
       <CounterBadge dot />
     </Row>
-    <Row label="tag - rest, dismissible and disabled">
+    <Row label="Tag - rest, dismissible and disabled">
       <Tag>custom</Tag>
       <Tag appearance="brand">openaiResponses</Tag>
       <Tag appearance="outline">openaiEmbeddings</Tag>
@@ -1041,7 +1026,7 @@ function BadgeTagSection() {
       <Tag shape="circular" icon={<ServerRegular />}>Work upstream</Tag>
       <Tag size="extra-small">small</Tag>
     </Row>
-    <Row label="interaction tag - selectable primary with a secondary dismiss">
+    <Row label="Interaction tag - selectable primary with a secondary dismiss">
       <InteractionTag>
         <InteractionTagPrimary hasSecondaryAction>gpt-5-codex</InteractionTagPrimary>
         <InteractionTagSecondary aria-label="Remove gpt-5-codex" />
@@ -1065,13 +1050,12 @@ const textSizes = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] as const;
 
 function TextSection() {
   return <Section id="text" title="Text and divider">
-    <Hint>Hover and tab onto the links for their hover, pressed and focus-visible states.</Hint>
-    <Row label="ramp">
+    <Row label="Ramp">
       <div className="grid gap-1">
         {textSizes.map(size => <Text key={size} size={size}>{size} - Requests routed through Floway</Text>)}
       </div>
     </Row>
-    <Row label="weights, italic, strikethrough, underline">
+    <Row label="Weights, italic, strikethrough, underline">
       <Text weight="regular">Regular</Text>
       <Text weight="medium">Medium</Text>
       <Text weight="semibold">Semibold</Text>
@@ -1082,13 +1066,13 @@ function TextSection() {
       <Text className="font-mono" font="monospace">gpt-5-codex</Text>
       <Text font="numeric">1 842 tokens</Text>
     </Row>
-    <Row label="link">
+    <Row label="Link">
       <Link href="#button">Link</Link>
       <Link appearance="subtle" href="#card">Subtle link</Link>
       <Link disabled>Disabled link</Link>
       <Link disabled disabledFocusable>Disabled, focusable link</Link>
     </Row>
-    <Row label="divider">
+    <Row label="Divider">
       <div className="grid w-full gap-4">
         <Divider />
         <Divider>Advanced</Divider>
@@ -1106,8 +1090,7 @@ function TextSection() {
 
 function ToolbarSection() {
   return <Section id="toolbar" title="Toolbar">
-    <Hint>Hover, press and arrow through the toolbar; “Wrap lines” is the checked toggle and one button is disabled.</Hint>
-    <Row label="sizes, groups and orientation">
+    <Row label="Sizes, groups and orientation">
       <Toolbar aria-label="Request actions" checkedValues={{ view: ['wrap'] }} onCheckedValueChange={() => {}}>
         <ToolbarButton appearance="primary" icon={<AddRegular />}>New upstream</ToolbarButton>
         <ToolbarButton icon={<ArrowClockwiseRegular />}>Refresh</ToolbarButton>
@@ -1139,15 +1122,14 @@ function ColorPickerSection() {
   const [color, setColor] = useState('#0F6CBD');
 
   return <Section id="color-picker" title="Color picker">
-    <Hint>Drag the area and the sliders, and tab onto the swatches, to reach their hover, pressed and focus-visible states.</Hint>
-    <Row label="picker - area, hue slider and alpha slider">
+    <Row label="Picker - area, hue slider and alpha slider">
       <ColorPicker color={{ h: 206, s: 0.87, v: 0.74 }} onColorChange={() => {}}>
         <ColorArea inputX={{ 'aria-label': 'Saturation' }} inputY={{ 'aria-label': 'Brightness' }} />
         <ColorSlider aria-label="Hue" />
         <AlphaSlider aria-label="Alpha" />
       </ColorPicker>
     </Row>
-    <Row label="swatch picker - unselected, selected, disabled">
+    <Row label="Swatch picker - unselected, selected, disabled">
       <SwatchPicker selectedValue={color} onSelectionChange={(_, data) => setColor(data.selectedValue)}>
         <ColorSwatch color="#0F6CBD" value="#0F6CBD" aria-label="Floway blue" />
         <ColorSwatch color="#107C10" value="#107C10" aria-label="Success green" />
@@ -1163,7 +1145,7 @@ function ColorPickerSection() {
 export default function DashboardWinuiGallery() {
   return <section className="grid gap-7 min-w-0">
     <DashboardPageHeader
-      description="Every control the WinUI override layer restyles, with each appearance variant and the states that props can force. This page follows the operating system colour scheme like the rest of Floway does, so switch light and dark in your OS or browser appearance settings to review the other theme - there is no in-app toggle to build against."
+      description="Every control the WinUI override layer restyles, with each appearance variant and the states that props can force. Hover, press, or press Tab across controls to inspect hover, pressed, and focus-visible states. This page follows the operating system colour scheme like the rest of Floway does, so switch light and dark in your OS or browser appearance settings to review the other theme."
       title="WinUI gallery"
     />
     <ButtonSection />

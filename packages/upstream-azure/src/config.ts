@@ -1,5 +1,5 @@
 import { azureEndpointField } from './endpoint.ts';
-import { type UpstreamModelConfig, type UpstreamRecord, isRecord, modelsField, nonEmptyStringField } from '@floway-dev/upstream';
+import { createSnapshotConfigReader, isRecord, modelsField, nonEmptyStringField, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 export interface AzureUpstreamConfig {
   endpoint: string;
@@ -42,3 +42,5 @@ export const assertAzureUpstreamRecord = (record: UpstreamRecord): AzureUpstream
     config: parseAzureUpstreamConfig(record.config),
   };
 };
+
+export const parseAzureConfigFromSnapshot = createSnapshotConfigReader('azure', parseAzureUpstreamConfig);

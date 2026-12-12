@@ -161,6 +161,12 @@ const copilotModelEndpoints = (rawModels: readonly CopilotRawModel[]): ModelEndp
   return rawModels.some(model => rawModelSupportsEndpoint(model, 'decision')) ? { decision: {} } : {};
 };
 
+export const rawModelsForEndpoint = (
+  model: UpstreamModel,
+  endpoint: ModelEndpointKey,
+): CopilotRawModel[] =>
+  (model.upstreamData as CopilotUpstreamData).rawModels.filter(rawModel => rawModelSupportsEndpoint(rawModel, endpoint));
+
 export const rawModelFor = (
   model: UpstreamModel,
   endpoint: ModelEndpointKey,
@@ -169,11 +175,11 @@ export const rawModelFor = (
   // Copilot exposes one canonical public Claude model id per family. Raw
   // variant selection is derived from request body fields and parsed Anthropic Messages
   // beta intent, not from the client's original model alias string.
-  const rawModels = (model.upstreamData as CopilotUpstreamData).rawModels.filter(rawModel => rawModelSupportsEndpoint(rawModel, endpoint));
+  const rawModels = rawModelsForEndpoint(model, endpoint);
   if (rawModels.length === 0) {
     throw new Error(`Copilot upstream exposed ${endpoint} for ${model.id}, but no raw variant supports that endpoint`);
   }
-  return resolveCopilotRawModel({ object: 'list', data: rawModels }, model.id, hints) ?? rawModels[0];
+  return resolveCopilotRawModel({ object: 'list', data: rawModels }, model.upstreamModelId, hints) ?? rawModels[0];
 };
 
 const finalizeCopilotModels = (
@@ -228,13 +234,14 @@ export const getCopilotModels = async (
   { fetcher, repo }: UpstreamGetModelsOptions,
 ): Promise<UpstreamModel[]> => {
   const copilot = assertCopilotUpstreamRecord(record);
+  const fresh = await repo.upstreams.getById(copilot.id);
+  if (!fresh) throw new Error(`Copilot upstream ${copilot.id} disappeared mid-request`);
   const upstreamConfig = {
     id: copilot.id,
+    version: fresh.version,
     githubHost: copilot.config.githubHost,
     githubToken: copilot.config.githubToken,
   };
-  const fresh = await repo.upstreams.getById(copilot.id);
-  if (!fresh) throw new Error(`Copilot upstream ${copilot.id} disappeared mid-request`);
   const known = readCopilotUpstreamState(fresh.state).knownModels ?? emptyKnownModels();
   const response = await fetchCopilotModels(upstreamConfig, fetcher, repo);
   const now = Date.now();

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  buildTestResponsesEntries,
-  createStubResponsesPlugin,
   invokeHttpEntry,
   makeSimpleResponseEvents,
   seedUpstreamModel,
+  withStubResponses,
 } from './fixtures.ts';
+import { openaiResponsesEntry } from '../../../../../src/data-plane/pipelines/chat/openai-responses/index.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { ok } from '@floway-dev/pipeline';
 import type {
@@ -20,18 +20,17 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
   it('persists store:true turns into per-request gatewayRepo and hydrates previous_response_id on turn 2', async () => {
     const env = createTestPipelineEnv({
       auth: { apiKey: { ...createTestPipelineEnv().services.auth.apiKey, openaiResponsesRetentionSeconds: 86400 } },
-      runDirectFetch: async () => new Response('ok'),
     });
     await env.repo.apiKeys.save(env.services.auth.apiKey);
     await seedUpstreamModel(env.repo);
 
     const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    const plugin = createStubResponsesPlugin({
+    await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenPayloads.push(payload);
         const replyText = seenPayloads.length === 1 ? 'First turn answer' : 'Second turn answer';
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({
               text: replyText,
@@ -41,88 +40,85 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
           },
         };
       },
-    });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    }, async () => {
+      const turn1 = await invokeHttpEntry(openaiResponsesEntry, env, {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          input: 'Remember secret code 42',
+        },
+      });
+      expect(turn1.response.status, turn1.bodyText).toBe(200);
+      const turn1Json = JSON.parse(turn1.bodyText) as { id: string };
+      expect(turn1Json.id).toMatch(/^resp_/);
 
-    const turn1 = await invokeHttpEntry(entries.httpEntry, env, {
-      body: {
-        model: 'gpt-test',
-        stream: false,
-        store: true,
-        input: 'Remember secret code 42',
-      },
+      // Verify turn 2 hydrates full turn 1 input + output from per-request repo.
+      const turn2 = await invokeHttpEntry(openaiResponsesEntry, env, {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: turn1Json.id,
+          input: 'What was the code?',
+        },
+      });
+      expect(turn2.response.status, turn2.bodyText).toBe(200);
+      expect(seenPayloads).toHaveLength(2);
+      const turn2Payload = seenPayloads[1]!;
+      expect(turn2Payload.previous_response_id).toBeUndefined();
+      const serializedInput = JSON.stringify(turn2Payload.input);
+      expect(serializedInput).toContain('Remember secret code 42');
+      expect(serializedInput).toContain('First turn answer');
+      expect(serializedInput).toContain('What was the code?');
     });
-    expect(turn1.response.status, turn1.bodyText).toBe(200);
-    const turn1Json = JSON.parse(turn1.bodyText) as { id: string };
-    expect(turn1Json.id).toMatch(/^resp_/);
-
-    // Verify turn 2 hydrates full turn 1 input + output from per-request repo.
-    const turn2 = await invokeHttpEntry(entries.httpEntry, env, {
-      body: {
-        model: 'gpt-test',
-        stream: false,
-        store: true,
-        previous_response_id: turn1Json.id,
-        input: 'What was the code?',
-      },
-    });
-    expect(turn2.response.status, turn2.bodyText).toBe(200);
-    expect(seenPayloads).toHaveLength(2);
-    const turn2Payload = seenPayloads[1]!;
-    expect(turn2Payload.previous_response_id).toBeUndefined();
-    const serializedInput = JSON.stringify(turn2Payload.input);
-    expect(serializedInput).toContain('Remember secret code 42');
-    expect(serializedInput).toContain('First turn answer');
-    expect(serializedInput).toContain('What was the code?');
   });
 
   it('returns verbatim 400 previous_response_not_found and 404 item_not_found errors from consolidated session', async () => {
     const env = createTestPipelineEnv({
       auth: { apiKey: { ...createTestPipelineEnv().services.auth.apiKey, openaiResponsesRetentionSeconds: 86400 } },
-      runDirectFetch: async () => new Response('ok'),
     });
     await env.repo.apiKeys.save(env.services.auth.apiKey);
     await seedUpstreamModel(env.repo);
-    const entries = buildTestResponsesEntries();
 
-    const missingPrev = await invokeHttpEntry(entries.httpEntry, env, {
-      body: {
-        model: 'gpt-test',
-        stream: false,
-        previous_response_id: 'resp_does_not_exist',
-        input: 'follow up',
-      },
-    });
-    expect(missingPrev.response.status).toBe(400);
-    expect(JSON.parse(missingPrev.bodyText)).toMatchObject({
-      error: {
-        type: 'invalid_request_error',
-        param: 'previous_response_id',
-        code: 'previous_response_not_found',
-      },
-    });
+    await withStubResponses({}, async () => {
+      const missingPrev = await invokeHttpEntry(openaiResponsesEntry, env, {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          previous_response_id: 'resp_does_not_exist',
+          input: 'follow up',
+        },
+      });
+      expect(missingPrev.response.status).toBe(400);
+      expect(JSON.parse(missingPrev.bodyText)).toMatchObject({
+        error: {
+          type: 'invalid_request_error',
+          param: 'previous_response_id',
+          code: 'previous_response_not_found',
+        },
+      });
 
-    const missingItem = await invokeHttpEntry(entries.httpEntry, env, {
-      body: {
-        model: 'gpt-test',
-        stream: false,
-        input: [{ type: 'item_reference', id: 'item_missing_123' }],
-      },
-    });
-    expect(missingItem.response.status).toBe(404);
-    expect(JSON.parse(missingItem.bodyText)).toMatchObject({
-      error: {
-        type: 'invalid_request_error',
-        code: null,
-        message: "Item with id 'item_missing_123' not found.",
-      },
+      const missingItem = await invokeHttpEntry(openaiResponsesEntry, env, {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [{ type: 'item_reference', id: 'item_missing_123' }],
+        },
+      });
+      expect(missingItem.response.status).toBe(404);
+      expect(JSON.parse(missingItem.bodyText)).toMatchObject({
+        error: {
+          type: 'invalid_request_error',
+          code: null,
+          message: "Item with id 'item_missing_123' not found.",
+        },
+      });
     });
   });
 
   it('fails closed on encrypted collaboration history with failover-eligible 400 so failover succeeds on non-shimmed candidate', async () => {
-    const env = createTestPipelineEnv({
-      runDirectFetch: async () => new Response('ok'),
-    });
+    const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       upstreamId: 'up_shimmed',
       model: {
@@ -139,19 +135,6 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     });
 
     const dialedUpstreams: string[] = [];
-    const plugin = createStubResponsesPlugin({
-      onGenerate: async ({ upstreamId }) => {
-        dialedUpstreams.push(upstreamId);
-        return {
-          outcome: {
-            kind: 'events',
-            events: makeSimpleResponseEvents({ model: 'gpt-collab', text: `Served by ${upstreamId}` }).map(e => ok(e)),
-          },
-        };
-      },
-    });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
-
     const encryptedRequest = {
       model: 'gpt-collab',
       stream: false,
@@ -187,7 +170,17 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       ],
     };
 
-    const res = await invokeHttpEntry(entries.httpEntry, env, { body: encryptedRequest });
+    const res = await withStubResponses({
+      onGenerate: async ({ upstreamId }) => {
+        dialedUpstreams.push(upstreamId);
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-collab', text: `Served by ${upstreamId}` }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, { body: encryptedRequest }));
     expect(res.response.status, res.bodyText).toBe(200);
     expect(dialedUpstreams).toEqual(['up_native']);
     const parsed = JSON.parse(res.bodyText) as { output: { type: string; content?: { text: string }[] }[] };
@@ -195,9 +188,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
   });
 
   it('returns HTTP 400 (not 502 panic) when all candidates have collaboration-shim and history has encrypted collaboration args', async () => {
-    const env = createTestPipelineEnv({
-      runDirectFetch: async () => new Response('ok'),
-    });
+    const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       upstreamId: 'up_shimmed_only',
       model: {
@@ -206,8 +197,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       },
     });
 
-    const entries = buildTestResponsesEntries();
-    const res = await invokeHttpEntry(entries.httpEntry, env, {
+    const res = await withStubResponses({}, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
       body: {
         model: 'gpt-collab-only',
         stream: false,
@@ -234,7 +224,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
           },
         ],
       },
-    });
+    }));
     expect(res.response.status).toBe(400);
     expect(JSON.parse(res.bodyText)).toMatchObject({
       error: {
@@ -245,9 +235,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
   });
 
   it('rewrites plaintext collaboration namespace on ingress and restores client namespace and empty encrypted_function_args on egress', async () => {
-    const env = createTestPipelineEnv({
-      runDirectFetch: async () => new Response('ok'),
-    });
+    const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-collab-plain',
@@ -256,7 +244,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     });
 
     const capturedPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    const plugin = createStubResponsesPlugin({
+    const res = await withStubResponses({
       onGenerate: async ({ payload }) => {
         capturedPayloads.push(payload);
         const fnItem: OpenAIResponsesOutputItemEx = {
@@ -304,12 +292,9 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
             response: { ...base, status: 'completed', output: [fnItem], usage: { input_tokens: 5, output_tokens: 5, total_tokens: 10 } },
           },
         ];
-        return { outcome: { kind: 'events', events: events.map(e => ok(e)) } };
+        return { response: { kind: 'events', events: events.map(e => ok(e)) } };
       },
-    });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
-
-    const res = await invokeHttpEntry(entries.httpEntry, env, {
+    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
       body: {
         model: 'gpt-collab-plain',
         stream: false,
@@ -329,7 +314,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
         }],
         input: 'Tell peer hello',
       },
-    });
+    }));
 
     expect(res.response.status, res.bodyText).toBe(200);
     expect(capturedPayloads).toHaveLength(1);
@@ -345,5 +330,65 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       name: 'send_message',
       encrypted_function_args: [],
     });
+  });
+
+  it('does not rewrite the collaboration namespace when translating to a non-Responses target', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstreamModel(env.repo, {
+      model: {
+        id: 'gpt-collab-chat-target',
+        endpoints: { openaiChatCompletions: {} },
+        enabledFlags: ['openai-responses-collaboration-shim'],
+      },
+    });
+
+    const capturedTools: unknown[] = [];
+    const res = await withStubResponses({
+      onChatCompletions: async ({ payload }) => {
+        capturedTools.push(payload.tools);
+        return [
+          {
+            id: 'chatcmpl_collab_1',
+            object: 'chat.completion.chunk' as const,
+            created: 1,
+            model: 'gpt-collab-chat-target',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          },
+          {
+            id: 'chatcmpl_collab_1',
+            object: 'chat.completion.chunk' as const,
+            created: 1,
+            model: 'gpt-collab-chat-target',
+            choices: [],
+            usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+          },
+        ];
+      },
+    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+      body: {
+        model: 'gpt-collab-chat-target',
+        stream: false,
+        tools: [{
+          type: 'namespace',
+          name: 'collaboration',
+          description: 'Agent collaboration',
+          tools: [{
+            type: 'function',
+            name: 'send_message',
+            description: 'Send a message',
+            parameters: {
+              type: 'object',
+              properties: { message: { type: 'string' } },
+            },
+          }],
+        }],
+        input: 'Tell peer hello',
+      },
+    }));
+
+    expect(res.response.status, res.bodyText).toBe(200);
+    expect(capturedTools).toHaveLength(1);
+    expect(JSON.stringify(capturedTools[0])).toContain('collaboration');
+    expect(JSON.stringify(capturedTools[0])).not.toContain('collaboration-optimize');
   });
 });

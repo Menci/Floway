@@ -73,14 +73,14 @@ const permissionUpstreamOptions = async (visibleRecords: readonly AccessRecord[]
   const all = admin || visibleRecords.some(record => record.scope.kind === 'upstreams');
   const ids = new Set(visibleRecords.flatMap(record => record.scope.kind === 'upstream' || record.scope.kind === 'upstreamModel' ? [record.scope.upstreamId] : []));
   const visible = items.filter(item => all || ids.has(item.id));
-  const counts = await repo.upstreamModels.countListedByUpstream(visible.map(item => item.id));
+  const counts = await repo.upstreamModels.countActiveByUpstream(visible.map(item => item.id));
   return visible.map(item => ({
     id: item.id,
     name: item.name,
     kind: item.kind,
     enabled: item.enabled,
     hue: item.hue,
-    cachedModelCount: counts.get(item.id) ?? null,
+    modelCount: counts.get(item.id) ?? null,
   }));
 };
 

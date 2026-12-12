@@ -5,30 +5,32 @@ import { TIGHT_STACK_CLASS } from '../ui/layout';
 
 const { Text, makeStyles, mergeClasses } = fluentComponents;
 
-// WinUI ships no file drop target, so this is ../ui/code-block.tsx's bounded
-// panel region instead: page-canvas step of the solid ramp, framed in
-// ControlStrokeColorDefault at the control radius. Not the Card brushes -- they
-// are washes for Mica, and on a panel the fill disappears in light while the
-// stroke disappears in dark.
-// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L68
-// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L39
-// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/CornerRadius_themeresources.xaml#L5
+// Full-bleed interactive secondary dropzone band seated directly inside an
+// OperationSurface: shares the secondary card fill and 1px top card stroke
+// with no nested inner border box, and takes SubtleButtonStyle's pointer wash.
+// WinUI wires brush transitions only while UISettings.AnimationsEnabled is on,
+// stated here as prefers-reduced-motion.
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/Expander/Expander_themeresources.xaml#L25-L26
+// https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsExpander/SettingsExpander.xaml#L17
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Button_themeresources.xaml#L297-L303
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Button_themeresources.xaml#L17-L28
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/core/core/elements/panel.cpp#L68-L76
 const useStyles = makeStyles({
-  region: {
-    backgroundColor: 'var(--winui-solid-background-fill-tertiary)',
-    border: '1px solid var(--winui-control-stroke-default)',
-    borderRadius: 'var(--winui-control-corner-radius)',
-    boxSizing: 'border-box',
-    padding: '16px',
-  },
-  // Empty, the region is the picker, so it takes SubtleButtonStyle's ramp. WinUI
-  // wires its brush transitions only while UISettings.AnimationsEnabled is on,
-  // which the web states as prefers-reduced-motion.
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Button_themeresources.xaml#L297-L303
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Button_themeresources.xaml#L17-L28
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/core/core/elements/panel.cpp#L68-L76
   picker: {
     alignItems: 'center',
+    appearance: 'none',
+    backgroundColor: 'var(--winui-card-background-fill-secondary)',
+    borderBottomStyle: 'none',
+    borderBottomWidth: 0,
+    borderLeftStyle: 'none',
+    borderLeftWidth: 0,
+    borderRadius: 0,
+    borderRightStyle: 'none',
+    borderRightWidth: 0,
+    borderTopColor: 'var(--winui-card-stroke-default)',
+    borderTopStyle: 'solid',
+    borderTopWidth: '1px',
+    boxSizing: 'border-box',
     color: 'var(--winui-text-fill-primary)',
     cursor: 'pointer',
     display: 'flex',
@@ -37,6 +39,7 @@ const useStyles = makeStyles({
     gap: '8px',
     justifyContent: 'center',
     minHeight: '108px',
+    padding: '16px',
     textAlign: 'center',
     transitionDuration: 'var(--winui-control-faster-animation-duration)',
     transitionProperty: 'background-color, color',
@@ -47,17 +50,6 @@ const useStyles = makeStyles({
     ':active': {
       backgroundColor: 'var(--winui-subtle-fill-tertiary)',
       color: 'var(--winui-text-fill-secondary)',
-    },
-    // The system focus visual is two rings: the outline carries the 2px
-    // FocusStrokeColorOuter one, a 1px spread shadow the inner one.
-    // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L258-L259
-    // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L54-L55
-    ':focus-visible': {
-      boxShadow: '0 0 0 1px var(--winui-focus-stroke-inner)',
-      outlineColor: 'var(--winui-focus-stroke-outer)',
-      outlineOffset: '1px',
-      outlineStyle: 'solid',
-      outlineWidth: '2px',
     },
   },
   // During a drag the user agent matches :hover on nothing at all, so the
@@ -74,14 +66,14 @@ export interface FileDropHandlers {
 
 export function BackupFilePicker({ accepting, drop, glyph, onClick, prompt }: {
   accepting: boolean;
-  drop: FileDropHandlers;
+  drop?: FileDropHandlers | undefined;
   glyph: ReactNode;
   onClick: () => void;
   prompt: string;
 }) {
   const styles = useStyles();
   return <button
-    className={mergeClasses(styles.region, styles.picker, accepting && styles.accepting)}
+    className={mergeClasses('winui-focus-rect', styles.picker, accepting && styles.accepting)}
     onClick={onClick}
     type="button"
     {...drop}
@@ -91,18 +83,16 @@ export function BackupFilePicker({ accepting, drop, glyph, onClick, prompt }: {
   </button>;
 }
 
-export function BackupFileSummary({ accepting, action, drop, name }: {
-  accepting: boolean;
+export function BackupFileSummary({ action, exportedAt, name }: {
   action: ReactNode;
-  drop: FileDropHandlers;
+  exportedAt?: string | undefined;
   name: string;
 }) {
-  const styles = useStyles();
-  return <div
-    className={mergeClasses(styles.region, accepting && styles.accepting, 'flex items-center gap-3 flex-wrap')}
-    {...drop}
-  >
-    <Text className="min-w-0 flex-1">{name}</Text>
+  return <div className="flex items-center gap-3 flex-wrap min-w-0">
+    <div className="min-w-0 flex-1 grid">
+      <Text block>{name}</Text>
+      {exportedAt !== undefined && <Text block size={200} className="text-fui-fg2 tabular-nums">{exportedAt}</Text>}
+    </div>
     {action}
   </div>;
 }
@@ -129,7 +119,7 @@ export function BackupFileSummary({ accepting, action, drop, name }: {
 export function BackupFileStats({ items }: {
   items: { key: string; label: string; value: string }[];
 }) {
-  return <dl className="m-0 grid gap-2 grid-cols-7 max-[900px]:grid-cols-4 max-[560px]:grid-cols-2">
+  return <dl className="m-0 py-1 grid gap-2 grid-cols-4 max-[560px]:grid-cols-2">
     {items.map(item => <div className={mergeClasses(TIGHT_STACK_CLASS, 'min-w-0')} key={item.key}>
       <dt><Text size={200} className="text-fui-fg2">{item.label}</Text></dt>
       <dd className="m-0"><Text size={300} weight="semibold" className="tabular-nums">{item.value}</Text></dd>

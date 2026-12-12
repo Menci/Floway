@@ -19,8 +19,8 @@
 // A manual `models[]` entry wins over an auto-fetched row carrying the same
 // upstream id.
 
-import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
-import { modelsField } from '@floway-dev/upstream';
+import { kindForEndpoints } from '@floway-dev/protocols/common';
+import { createSnapshotConfigReader, modelsField, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 export interface OllamaUpstreamConfig {
   baseUrl: string;
@@ -64,19 +64,20 @@ const baseUrlField = (value: unknown): string => {
 };
 
 const apiKeyField = (value: unknown): string | undefined => {
-  if (value === undefined || value === null || value === '') return undefined;
+  if (value === undefined || value === null) return undefined;
   if (typeof value !== 'string') throw new Error('Malformed ollama upstream config: apiKey must be a string');
-  return value;
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
 };
 
 export const validateOllamaManualModels = (value: unknown): UpstreamModelConfig[] => {
   const models = modelsField(value ?? [], 'ollama');
-  if (models.some(model => model.kind === 'rerank')) {
+  if (models.some(model => model.kind === 'rerank' || kindForEndpoints(model.endpoints) === 'rerank')) {
     throw new Error('Malformed ollama upstream config: rerank models require a custom upstream');
   }
   // Ollama serves decision models over System One, a fixed dialect, so an
   // operator-supplied target could only contradict the provider.
-  if (models.some(model => model.kind === 'decision' && model.decisionTarget !== undefined)) {
+  if (models.some(model => model.decisionTarget !== undefined)) {
     throw new Error('Malformed ollama upstream config: decision target is not configurable on this upstream');
   }
   return models;
@@ -113,3 +114,5 @@ export const assertOllamaUpstreamRecord = (record: UpstreamRecord): OllamaUpstre
   if (record.kind !== 'ollama') throw new Error(`Expected ollama upstream record, got ${record.kind}`);
   return { ...record, kind: 'ollama', config: parseOllamaUpstreamConfig(record.config) };
 };
+
+export const parseOllamaConfigFromSnapshot = createSnapshotConfigReader('ollama', parseOllamaUpstreamConfig);

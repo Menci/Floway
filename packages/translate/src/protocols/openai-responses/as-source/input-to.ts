@@ -22,13 +22,11 @@ import type {
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
-import { canonicalizeOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesInputContent,
   OpenAIResponsesInputMessage,
-  OpenAIResponsesRequestPayloadEx,
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
@@ -341,7 +339,6 @@ const openaiResponsesSettingsToIR = (payload: CanonicalOpenAIResponsesPayload): 
       : { type: format.type };
 
   return {
-    model: payload.model,
     stream: payload.stream === true,
     ...(payload.temperature === undefined ? {} : { temperature: payload.temperature }),
     ...(payload.top_p === undefined ? {} : { top_p: payload.top_p }),
@@ -379,9 +376,7 @@ const openaiResponsesCallIds = (turn: OpenAIResponsesSourceAssistantTurn): reado
   return callIds;
 };
 
-export const readOpenAIResponsesRequest = (source: OpenAIResponsesRequestPayloadEx): SourceReading<OpenAIResponsesSourceAssistantTurn> => {
-  const canonical = canonicalizeOpenAIResponsesPayload(source);
-  if (!('input' in canonical)) throw new TranslateInputException(canonical.error.message, canonical.error);
+export const readOpenAIResponsesRequest = (canonical: CanonicalOpenAIResponsesPayload): SourceReading<OpenAIResponsesSourceAssistantTurn> => {
   rejectProgrammaticOpenAIResponsesPayload(canonical);
 
   const instruction = openaiResponsesInstructionsToIR(canonical.instructions);

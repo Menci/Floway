@@ -30,6 +30,7 @@ const record = upstreamRecord('up_chatgpt', {
 let consumeBodies: Array<{ idempotency_key: string }>;
 let consumeAttempts: number;
 let failFirstConsume: boolean;
+let listedCredits: Array<typeof card>;
 
 beforeEach(() => { primeDefaultSession(); });
 
@@ -37,11 +38,12 @@ beforeEach(() => {
   consumeAttempts = 0;
   consumeBodies = [];
   failFirstConsume = true;
+  listedCredits = [card];
   vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000001');
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), 'http://localhost').pathname;
     if (path === '/api/upstreams/chatgpt/reset-credits') {
-      return Response.json({ reset_credits: { available_count: 1, credits: [card] } });
+      return Response.json({ reset_credits: { available_count: listedCredits.length, credits: listedCredits } });
     }
     if (path === '/api/upstreams/chatgpt/reset-credits/consume') {
       consumeAttempts += 1;
@@ -106,5 +108,16 @@ describe('ChatGPT reset cards', () => {
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Use reset card', hidden: true }));
     await waitFor(() => expect(consumeBodies).toHaveLength(2));
     expect(consumeBodies[0].idempotency_key).toBe(consumeBodies[1].idempotency_key);
+  });
+
+  it('labels non-Codex available credits as not applicable in a flat list', async () => {
+    listedCredits = [{ ...card, id: 'credit-other', reset_type: 'other_reset_type', title: 'Other reset' }];
+    renderInApp(<ChatGPTResetCards record={record} onQuotaReset={vi.fn()} />);
+
+    const item = (await screen.findByText('Other reset')).closest('li');
+    expect(item).not.toBeNull();
+    const button = within(item!).getByRole('button', { name: i18n.t('upstreams.editor.chatgpt.resetCards.status.notApplicable') }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(within(item!).queryByRole('button', { name: 'Available' })).toBeNull();
   });
 });

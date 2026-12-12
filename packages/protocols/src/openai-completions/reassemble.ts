@@ -35,6 +35,7 @@ export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<Op
   let model = '';
   let created = 0;
   let systemFingerprint: string | undefined;
+  let serviceTier: string | null | undefined;
   let lastUsage: OpenAICompletionsUsage | undefined;
 
   interface ChoiceAccumulator {
@@ -55,6 +56,9 @@ export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<Op
     }
     if (systemFingerprint === undefined && chunk.system_fingerprint !== undefined) {
       systemFingerprint = chunk.system_fingerprint;
+    }
+    if (chunk.service_tier !== undefined) {
+      serviceTier = chunk.service_tier;
     }
     if (chunk.usage) {
       lastUsage = chunk.usage;
@@ -90,5 +94,6 @@ export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<Op
   };
   if (lastUsage) result.usage = lastUsage;
   if (systemFingerprint !== undefined) result.system_fingerprint = systemFingerprint;
+  if (serviceTier !== undefined) result.service_tier = serviceTier;
   return result;
 };

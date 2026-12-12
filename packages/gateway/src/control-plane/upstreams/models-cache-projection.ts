@@ -1,6 +1,7 @@
 import type { ListedUpstreamModel, ModelsCacheStatus } from './types.ts';
 import { getRepo } from '../../repo/index.ts';
 import type { StoredUpstreamRecord } from '../../repo/types.ts';
+import { hasLocalManualCatalog } from '../../upstreams/models-refresh.ts';
 import type { UpstreamModel, UpstreamModelConfig } from '@floway-dev/upstream';
 
 export const reshapeModelForDashboard = (model: UpstreamModel): ListedUpstreamModel => ({
@@ -18,7 +19,7 @@ export const reshapeModelForDashboard = (model: UpstreamModel): ListedUpstreamMo
 
 export const loadCachedModelsForDashboard = async (record: StoredUpstreamRecord): Promise<UpstreamModelConfig[] | null> => {
   if (record.modelsCache.fetchedAt === null) return null;
-  if (record.kind === 'azure') return [];
+  if (hasLocalManualCatalog(record.kind)) return [];
   const rows = await getRepo().upstreamModels.listByUpstream(record.id, { source: 'auto' });
   return rows.map(({ model }) => reshapeModelForDashboard(model));
 };
@@ -31,5 +32,5 @@ export const modelsCacheStatus = (
   lastError: record.modelsCache.lastError
     ? { message: record.modelsCache.lastError.message, at: record.modelsCache.lastError.at }
     : null,
-  modelCount: record.modelsCache.fetchedAt !== null ? modelCount : null,
+  modelCount,
 });

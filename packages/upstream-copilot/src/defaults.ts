@@ -15,6 +15,7 @@ export const COPILOT_DEFAULT_FLAGS: FlagDefaults = {
   // Copilot reserves collaboration's encrypted schema; use an ordinary namespace.
   // https://github.com/Menci/Floway/pull/273
   'openai-responses-collaboration-shim': true,
+  'openai-responses-custom-tool-shim': false,
   'openai-responses-agent-message-shim': false,
   'openai-responses-standalone-tool-output-shim': false,
   'serialize-stream-items': false,

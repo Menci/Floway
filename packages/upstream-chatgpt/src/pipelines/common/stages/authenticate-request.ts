@@ -1,0 +1,264 @@
+import {
+  acquireChatGPTAccessTokenLease,
+  ChatGPTAccessOnlyCredentialError,
+  chatgptPlanObservation,
+  mintChatGPTAccessToken,
+  type ChatGPTAccessTokenLease,
+  type ChatGPTPlanObservation,
+} from '../../../access-token.ts';
+import { ChatGPTOAuthSessionTerminatedError } from '../../../auth/oauth.ts';
+import {
+  persistChatGPTRefreshTokenRotation,
+  persistChatGPTTerminalState,
+  type ChatGPTAccessTokenEntry,
+} from '../../../state.ts';
+import {
+  chatgptSynthetic503,
+  parseChatGPTUpstreamError,
+  type ChatGPTActiveAccount,
+} from '../lib/codex-request.ts';
+import { isFailoverTransportError } from '@floway-dev/http';
+import {
+  defineStep,
+  ok,
+  required,
+  secret,
+  service,
+  setHeader,
+  type Err,
+  type HttpHeaders,
+  type Result,
+  type Secret,
+} from '@floway-dev/pipeline';
+import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
+import {
+  abortedError,
+  isOAuthTokenRateLimitError,
+  isUnauthorizedOperationResponse,
+  rawError,
+  transportError,
+  type OAuthDetach,
+  type OperationError,
+  type UpstreamServices,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
+
+const mergeRetryPlan = (
+  entry: ChatGPTAccessTokenEntry,
+  fallback: ChatGPTPlanObservation | undefined,
+): ChatGPTAccessTokenEntry => {
+  if (entry.planType !== undefined || fallback === undefined || fallback.planType === '') return entry;
+  return {
+    ...entry,
+    planType: fallback.planType,
+    ...(fallback.observedAt === undefined ? {} : { planObservedAt: fallback.observedAt }),
+  };
+};
+
+// Acquires proxy-routed OAuth token leases, attaches sealed `Authorization`
+// plus `chatgpt-account-id`, exposes `chatgpt.planType` to downstream stages
+// on both initial and retry attempts, and executes 3-way 401 recovery
+// (access-only passthrough, `token_invalidated` terminal 503, and single
+// refresh retry reusing prepared request bytes).
+export const chatgptAuthenticateRequestStage = defineStep({
+  name: 'chatgpt:authenticate-request',
+  services: service<UpstreamServices>(),
+  request: {
+    needs: {
+      upstream: required<UpstreamSnapshot>(),
+      'outbound.http.headers': required<HttpHeaders>(),
+      'chatgpt.account': required<ChatGPTActiveAccount>(),
+    },
+    consumes: ['chatgpt.account'],
+    provides: {
+      'outbound.http.headers': required<HttpHeaders>(),
+      'chatgpt.planType': required<string>(),
+    },
+  },
+  response: {
+    needs: {
+      response: required<Result<unknown, OperationError<unknown>>>(),
+    },
+  },
+  shortCircuit: {
+    response: required<Err<OperationError<OpenAIErrorBodyEx>>>(),
+  },
+  execute: async (req, scope) => {
+    const { 'chatgpt.account': activeAccount, ...nextReq } = req;
+
+    if (scope.signal.aborted) {
+      return { response: abortedError(scope.signal) };
+    }
+
+    const { identity, account } = activeAccount;
+    const accountId = identity.chatgptAccountId;
+    const fallbackPlanType = identity.planType ?? undefined;
+    const upstreamsRepo = scope.services.repo.upstreams;
+    const baseHeaders = nextReq['outbound.http.headers'];
+
+    // Call the raw proxy-routed fetcher directly so `/oauth/token` stays
+    // isolated from HTTP capture dumps and inference TTFT.
+    const rawFetcher = scope.services.http.fetcher(req.upstream);
+    const persistRotation = (newRefreshToken: string): Promise<void> =>
+      persistChatGPTRefreshTokenRotation(upstreamsRepo, req.upstream.id, accountId, newRefreshToken, { onMissing: 'throw' });
+    const persistTerminal = (newState: 'session_terminated' | 'refresh_failed', message: string): Promise<void> =>
+      persistChatGPTTerminalState(upstreamsRepo, req.upstream.id, accountId, newState, message, { onMissing: 'throw' });
+    const detach: OAuthDetach = worker => {
+      scope.detach(() => worker());
+    };
+
+    const classifyAuthError = async (
+      error: unknown,
+    ): Promise<Err<OperationError<OpenAIErrorBodyEx>> | null> => {
+      if (scope.signal.aborted) {
+        return abortedError(scope.signal, error);
+      }
+      if (isOAuthTokenRateLimitError(error)) {
+        return rawError(
+          { status: error.status, headers: error.headers },
+          error.body,
+        );
+      }
+      if (error instanceof ChatGPTOAuthSessionTerminatedError) {
+        await persistTerminal('refresh_failed', error.upstreamMessage);
+        return chatgptSynthetic503(`ChatGPT refresh failed: ${error.upstreamMessage}`);
+      }
+      if (error instanceof ChatGPTAccessOnlyCredentialError) {
+        return chatgptSynthetic503(error.message);
+      }
+      if (isFailoverTransportError(error)) {
+        return transportError(error);
+      }
+      return null;
+    };
+
+    let initialLease: ChatGPTAccessTokenLease;
+    try {
+      initialLease = await acquireChatGPTAccessTokenLease(
+        upstreamsRepo,
+        req.upstream.id,
+        accountId,
+        (refreshToken, flightSignal) => mintChatGPTAccessToken(refreshToken, rawFetcher, persistRotation, flightSignal),
+        false,
+        { signal: scope.signal, detach, initialAccount: account },
+      );
+    } catch (error) {
+      const authError = await classifyAuthError(error);
+      if (authError !== null) return { response: authError };
+      throw error;
+    }
+
+    // Accounts with an unknown plan use a fail-open sentinel so downstream plan
+    // checks restrict access strictly when the observed plan is `free`.
+    const effectivePlan: ChatGPTPlanObservation = chatgptPlanObservation(initialLease.entry)
+      ?? (fallbackPlanType === undefined ? { planType: '' } : { planType: fallbackPlanType });
+
+    const withAuthHeaders = (headers: HttpHeaders, authorizationHeader: Secret<string>): HttpHeaders => {
+      let next = setHeader(headers, 'authorization', authorizationHeader);
+      // A null account id leaves `chatgpt-account-id` absent so upstream
+      // resolves whichever account owns the bearer token.
+      if (accountId !== null) {
+        next = setHeader(next, 'chatgpt-account-id', accountId);
+      }
+      return next;
+    };
+
+    const firstCall = scope.next({
+      ...nextReq,
+      'outbound.http.headers': withAuthHeaders(baseHeaders, initialLease.authorizationHeader),
+      'chatgpt.planType': effectivePlan.planType,
+    });
+    const firstRes = await firstCall;
+
+    if (!isUnauthorizedOperationResponse(firstRes.response)) {
+      return firstRes;
+    }
+
+    const firstErr = parseChatGPTUpstreamError(firstRes.response.error);
+    if (account.refresh_token === null) {
+      // Access-only credentials mark terminal state on a best-effort basis
+      // so the upstream 401 status, headers, and body remain authoritative.
+      try {
+        await persistTerminal('session_terminated', firstErr.message);
+      } catch {
+        // Preserve the upstream 401 response even when persistence throws.
+      }
+      return firstRes;
+    }
+
+    if (firstErr.code === 'token_invalidated') {
+      scope.cancel(firstCall);
+      await persistTerminal('session_terminated', firstErr.message);
+      return { response: chatgptSynthetic503(`ChatGPT session terminated: ${firstErr.message}`) };
+    }
+
+    if (initialLease.freshlyMinted) {
+      return firstRes;
+    }
+
+    scope.cancel(firstCall);
+    if (scope.signal.aborted) {
+      return { response: abortedError(scope.signal) };
+    }
+
+    const resolveRetryToken = async (): Promise<Result<{
+      readonly entry: ChatGPTAccessTokenEntry;
+      readonly authorizationHeader: Secret<string>;
+    }, OperationError<OpenAIErrorBodyEx>>> => {
+      try {
+        const sibling = await initialLease.invalidateAndCheckSibling();
+        if (scope.signal.aborted) {
+          return abortedError(scope.signal);
+        }
+        if (sibling !== null) {
+          return ok({ entry: sibling, authorizationHeader: secret(`Bearer ${sibling.token}`) });
+        }
+        const fallback = effectivePlan.planType !== '' ? effectivePlan : undefined;
+        const retryLease = await acquireChatGPTAccessTokenLease(
+          upstreamsRepo,
+          req.upstream.id,
+          accountId,
+          async (refreshToken, flightSignal) => {
+            const minted = await mintChatGPTAccessToken(refreshToken, rawFetcher, persistRotation, flightSignal);
+            return mergeRetryPlan(minted, fallback);
+          },
+          true,
+          { signal: scope.signal, detach },
+        );
+        if (scope.signal.aborted) {
+          return abortedError(scope.signal);
+        }
+        return ok({ entry: retryLease.entry, authorizationHeader: retryLease.authorizationHeader });
+      } catch (error) {
+        const authError = await classifyAuthError(error);
+        if (authError !== null) return authError;
+        throw error;
+      }
+    };
+
+    const retryToken = await resolveRetryToken();
+    if (!retryToken.ok) {
+      return { response: retryToken };
+    }
+
+    const refreshedPlan = chatgptPlanObservation(retryToken.value.entry) ?? effectivePlan;
+
+    const retryCall = scope.next({
+      ...nextReq,
+      'outbound.http.headers': withAuthHeaders(baseHeaders, retryToken.value.authorizationHeader),
+      'chatgpt.planType': refreshedPlan.planType,
+    });
+    const retryRes = await retryCall;
+
+    if (isUnauthorizedOperationResponse(retryRes.response)) {
+      const retryErr = parseChatGPTUpstreamError(retryRes.response.error);
+      if (retryErr.code === 'token_invalidated') {
+        scope.cancel(retryCall);
+        await persistTerminal('session_terminated', retryErr.message);
+        return { response: chatgptSynthetic503(`ChatGPT session terminated: ${retryErr.message}`) };
+      }
+    }
+
+    return retryRes;
+  },
+});

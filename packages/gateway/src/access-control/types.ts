@@ -169,9 +169,6 @@ export const accessValueSatisfied = (
     : value === true;
 };
 
-export const accessRequirementSatisfied = (values: AccessValues, requirement: AccessRequirement): boolean =>
-  accessValueSatisfied(values[requirement.permission], requirement);
-
 export const validateAccessRecordInput = (input: AccessRecordInput): void => {
   if (!Number.isInteger(input.sortOrder) || input.sortOrder < 0) {
     throw new Error('Access record sortOrder must be a nonnegative integer');

@@ -17,9 +17,9 @@ import type { SourceAssistantTurnFor } from '../../src/round-trip/source-assista
 import type { TranslateOptions } from '../../src/types.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
+import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
 export const pairs = {
   messagesToChat: [anthropicMessagesSourceProtocol, openaiChatCompletionsTargetProtocol],
@@ -37,10 +37,10 @@ export const pairs = {
 } as const;
 
 export const emptyPayload = {
-  messages: { model: 'm', max_tokens: 16, stream: true, messages: [] } as AnthropicMessagesPayload,
-  chat: { model: 'm', stream: true, messages: [] } as OpenAIChatCompletionsPayloadEx,
-  responses: { model: 'm', stream: true, input: [] } as OpenAIResponsesRequestPayloadEx,
-  gemini: { model: 'model', contents: [] } as GeminiGenerateContentRequest,
+  messages: { max_tokens: 16, stream: true, messages: [] } as AnthropicMessagesPayload,
+  chat: { stream: true, messages: [] } as OpenAIChatCompletionsPayloadEx,
+  responses: { stream: true, input: [] } as CanonicalOpenAIResponsesPayload,
+  gemini: { contents: [] } as GeminiGenerateContentPayload,
 };
 
 /**

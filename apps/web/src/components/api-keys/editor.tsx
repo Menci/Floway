@@ -8,15 +8,13 @@ import { RetentionField, parsedRetention, type RetentionValue } from './retentio
 import { keySourceFields, keyWriteBody, refineKeySource, type KeySource } from './source';
 import { KeySourceControl } from './source-field';
 import { api, callApi } from '../../api/client';
-import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
+import type { ApiKey, UpstreamOption } from '../../api/types';
 import { fluentComponents } from '../../fluent';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { DialogShell } from '../ui/dialog-shell';
 import { Input } from '../ui/fluent-form-controls';
-import { OpenLinkLabel } from '../ui/open-link-label';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { useOutcomeToasts } from '../ui/outcome-toast';
-import { RouteLink } from '../ui/route-link';
 import { SettingsCard, SettingsSwitch } from '../ui/settings-card';
 import { useDiscardGuard } from '../ui/use-discard-guard';
 import { UpstreamAccessControl } from '../upstreams/access-control';
@@ -43,7 +41,6 @@ interface KeyDialogCommonProps {
   onOpenChange: (open: boolean) => void;
   open: boolean;
   onSaved: (key: ApiKey) => Promise<void>;
-  models: ControlPlaneModel[];
   upstreams: UpstreamOption[];
 }
 
@@ -53,7 +50,7 @@ type KeyDialogProps = KeyDialogCommonProps & (
 );
 
 export function KeyDialog(props: KeyDialogProps) {
-  const { mode, models, onOpenChange, onSaved, upstreams } = props;
+  const { mode, onOpenChange, onSaved, upstreams } = props;
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
   const isCreate = mode === 'create';
@@ -194,7 +191,6 @@ export function KeyDialog(props: KeyDialogProps) {
         available={upstreams}
         disabled={saving}
         ids={values.upstreamIds}
-        models={models}
         override={values.upstreamOverride}
         onChange={next => {
           setValue('upstreamOverride', next.override);
@@ -240,15 +236,7 @@ export function KeyDialog(props: KeyDialogProps) {
               presets={DUMP_RETENTION_PRESETS}
               value={field.value}
               onChange={field.onChange}
-            >
-              {apiKey !== null && field.value !== null && field.value !== 'invalid'
-                ? <RouteLink to={`/dashboard/monitor/requests?key=${encodeURIComponent(apiKey.id)}`}>
-                    <OpenLinkLabel>{t('apiKeys.form.viewCapturedRequests')}</OpenLinkLabel>
-                  </RouteLink>
-                : undefined}
-            </RetentionField>
-            {/* Outside the row: a consequence of saving that the operator has
-                not opened the row to read is one they will not read at all. */}
+            />
             {retentionWarning !== null && (
               <OutcomeMessageBar intent="warning">{retentionWarning}</OutcomeMessageBar>
             )}

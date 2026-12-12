@@ -1,5 +1,22 @@
 import type { TokenUsage, UsageMetricRecord, UsageQuantities, UsageRecord } from './types.ts';
-import { BILLING_METRICS, decimalStringToNumber, parseDecimalString, parseNonNegativeDecimalString, type BillingMetric, type PriceVector } from '@floway-dev/protocols/common';
+import {
+  addDecimalStrings,
+  BILLING_METRICS,
+  decimalStringToNumber,
+  parseDecimalString,
+  parseNonNegativeDecimalString,
+  type BillingMetric,
+  type PriceVector,
+} from '@floway-dev/protocols/common';
+
+const INPUT_TOKEN_METRICS = [
+  'input_tokens',
+  'input_cache_read_tokens',
+  'input_cache_write_tokens',
+  'input_cache_write_1h_tokens',
+  'input_image_tokens',
+  'input_audio_tokens',
+] as const satisfies readonly BillingMetric[];
 
 const TOKEN_METRIC_BY_USAGE_KEY = {
   input: 'input_tokens',
@@ -41,18 +58,33 @@ export const tokenUsageQuantities = (tokens: TokenUsage): UsageQuantities => {
   }
   return quantities;
 };
+// Sum present disjoint input-token metrics onto a single number; returns null
+// when no input-token metric was measured (such as duration-only audio or
+// search-unit-only rerank).
+export const sumInputTokenQuantities = (quantities: UsageQuantities): number | null => {
+  let sawAny = false;
+  let total = 0;
+  for (const metric of INPUT_TOKEN_METRICS) {
+    const raw = quantities[metric];
+    if (raw === undefined) continue;
+    sawAny = true;
+    total += decimalStringToNumber(raw);
+  }
+  return sawAny ? total : null;
+};
 
-export const tokenUsageMetrics = (tokens: TokenUsage, rates: PriceVector | null): UsageMetricRecord[] =>
-  usageMetrics(tokenUsageQuantities(tokens), rates);
+export const outputTokenQuantity = (quantities: UsageQuantities): number | null =>
+  quantities.output_tokens === undefined ? null : decimalStringToNumber(quantities.output_tokens);
 
-export const tokenCountsFromUsage = (record: UsageRecord): TokenUsage => Object.fromEntries(
-  Object.entries(TOKEN_METRIC_BY_USAGE_KEY).flatMap(([key, metric]) => {
-    const row = record.metrics.find(candidate => candidate.metric === metric);
-    return row ? [[key, decimalStringToNumber(row.quantity)]] : [];
-  }),
-) as TokenUsage;
-
-export const tokenRatesFromUsage = (record: UsageRecord): PriceVector | null => {
-  const priced = record.metrics.filter(row => row.metric.endsWith('_tokens') && row.unitPrice !== null);
-  return priced.length > 0 ? Object.fromEntries(priced.map(row => [row.metric, row.unitPrice])) as PriceVector : null;
+export const mergeUsageQuantities = (entries: readonly UsageQuantities[]): UsageQuantities => {
+  const totals: UsageQuantities = {};
+  for (const quantities of entries) {
+    for (const metric of BILLING_METRICS) {
+      const value = quantities[metric];
+      if (value === undefined) continue;
+      const existing = totals[metric];
+      totals[metric] = existing === undefined ? value : addDecimalStrings(existing, value);
+    }
+  }
+  return totals;
 };

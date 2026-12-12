@@ -1,23 +1,29 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { config, profile, recentState, record, usage } from './fixtures.ts';
-import { detachKimiCodeProbes, refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
+import { refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
-import type { Logger, WorkerScope } from '@floway-dev/pipeline';
-import { stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
-import { toUpstreamSnapshot, type Fetcher, type UpstreamRuntimeRepo, type UpstreamServices } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
+import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
-const setupRepo = (initial: unknown = null) => {
+const setupRepo = (initial: unknown = null, version = 1) => {
   let state = initial;
+  let currentVersion = version;
   const metrics: Array<{ name: string; value: number }> = [];
   const repo: UpstreamRuntimeRepo = {
     recordUpstreamMetric: async (_id, name, _labels, value) => { metrics.push({ name, value }); },
     upstreams: {
-      getById: async () => ({ ...record({ state }), version: 1 }),
-      saveState: async (_id, update) => { state = update(state, 1); },
+      getById: async () => ({ ...record({ state }), version: currentVersion }),
+      saveState: async (_id, update) => { state = update(state, currentVersion); },
     },
   };
-  return { repo, read: () => readKimiCodeUpstreamState(state), metrics };
+  return {
+    repo,
+    read: () => readKimiCodeUpstreamState(state),
+    metrics,
+    bumpVersion: (next: number) => { currentVersion = next; },
+  };
 };
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -78,58 +84,29 @@ test('scheduled quota refresh succeeds even when the optional account endpoint f
   expect(repo.read().accountProbe?.error).toContain('profile unavailable');
 });
 
-const noopLogger: Logger = {
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => noopLogger,
-};
-
-test('request-time debounce, opt-out, forced usage refresh and scheduled intervals issue only due reads', async () => {
-  const recentRepo = setupRepo(recentState());
+test('mid-flight version bump discards CAS write and scheduled opt-out/intervals issue only valid due reads', async () => {
   const emptyRepo = setupRepo(null);
   const calls: string[] = [];
-  const captureFlags: Array<boolean | undefined> = [];
   const fetcher: Fetcher = async url => { calls.push(url); return Response.json(url.endsWith('/usages') ? usage() : profile); };
 
-  const runDetached = async (repo: UpstreamRuntimeRepo, forceUsage: boolean): Promise<void> => {
-    const tasks: Promise<unknown>[] = [];
-    const workerScope: WorkerScope<UpstreamServices> = {
-      log: noopLogger,
-      services: stubUpstreamServices({
-        fetcher: (_upstream, options) => {
-          captureFlags.push(options?.capture);
-          return fetcher;
-        },
-        repo,
-      }),
-    };
-    detachKimiCodeProbes(
-      toUpstreamSnapshot(record()),
-      config,
-      { detach: worker => { tasks.push(Promise.resolve().then(() => worker(workerScope))); } },
-      forceUsage,
-    );
-    await Promise.all(tasks);
-  };
+  // Mid-flight version bump discards CAS write and emits zero metrics.
+  const midFlightRepo = setupRepo(null, 1);
+  await refreshKimiCodeUsageProbe(
+    'up_kimi_code',
+    config,
+    async () => {
+      midFlightRepo.bumpVersion(2);
+      return Response.json(usage());
+    },
+    midFlightRepo.repo,
+    1,
+  );
+  expect(midFlightRepo.read().usageProbe).toBeNull();
+  expect(midFlightRepo.metrics).toHaveLength(0);
 
-  await runDetached(recentRepo.repo, false);
-  expect(calls).toHaveLength(0);
-
-  await runDetached(recentRepo.repo, true);
-  expect(calls.map(url => new URL(url).pathname)).toEqual(['/coding/v1/usages']);
-
-  calls.length = 0;
-  await runDetached(emptyRepo.repo, false);
-  expect(calls.map(url => new URL(url).pathname).sort()).toEqual(['/coding/v1/me', '/coding/v1/usages']);
-  expect(captureFlags.every(flag => flag !== true)).toBe(true);
-
-  calls.length = 0;
   await runKimiCodeScheduledTask(record({ state: null, usageRefreshIntervalMinutes: 0 }), { fetcher: async () => fetcher, repo: emptyRepo.repo });
   await runKimiCodeScheduledTask(record({ enabled: false, state: null, usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher, repo: emptyRepo.repo });
   await runKimiCodeScheduledTask(record({ usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher, repo: emptyRepo.repo });
-  await runKimiCodeScheduledTask(record({ state: null, usageRefreshIntervalMinutes: 5 }), { fetcher: async () => null, repo: emptyRepo.repo });
   expect(calls).toHaveLength(0);
 });
 

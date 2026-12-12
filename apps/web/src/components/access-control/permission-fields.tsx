@@ -62,7 +62,11 @@ function PermissionField({ disabled, inherited, levelColumns, onChange, permissi
   const sourceId = `${id}-source`;
   const inheritedId = `${id}-inherited`;
   const source = t(`permissions.inheritance.${inheriting ? 'currentlyInherited' : 'explicitAssignment'}`);
-  const description = inherited === undefined ? null : t('permissions.inheritance.inheritedValue', { value: permissionValueLabel(inherited, t) });
+  const inheritedLabel = inherited === undefined ? null : permissionValueLabel(inherited, t);
+  const description = inheritedLabel === null ? null : t('permissions.inheritance.inheritedValue', { value: inheritedLabel });
+  const tooltip = inheritedLabel === null
+    ? null
+    : t(`permissions.inheritance.${inheriting ? 'tooltipActive' : 'tooltipOverridden'}`, { value: inheritedLabel });
   const choose = (choice: string) => {
     if (choice === 'on') onChange(true);
     else if (choice === 'off') onChange(permission === 'Upstream.Edit' ? 'off' : false);
@@ -103,9 +107,8 @@ function PermissionField({ disabled, inherited, levelColumns, onChange, permissi
         // so Tooltip also covers the label and the full option surface.
         // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-radio/library/src/components/Radio/useRadio.tsx#L56-L83
         // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-radio/library/src/components/Radio/renderRadio.tsx#L14-L20
-        return choice === inheritedChoice && description !== null ? <Tooltip content={t('permissions.inheritance.tooltip', { description, source })} key={choice} relationship="description">{triggerProps => radio({ ...triggerProps, ref: triggerProps.ref as Ref<HTMLSpanElement> })}</Tooltip> : radio();
+        return choice === inheritedChoice && tooltip !== null ? <Tooltip content={tooltip} key={choice} relationship="description">{triggerProps => radio({ ...triggerProps, ref: triggerProps.ref as Ref<HTMLSpanElement> })}</Tooltip> : radio();
       })}
-      {inheriting && inheritedChoice === undefined && <span className="col-span-full text-[12px] leading-4 text-fui-fg2" data-inheritance-unknown="">{t('permissions.inheritance.unknown')}</span>}
     </RadioGroup>
   </div>;
 }

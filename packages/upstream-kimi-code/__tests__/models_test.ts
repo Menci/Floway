@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { config, rawModel, record, speedCatalog } from './fixtures.ts';
-import { kimiCodeUpstreamPlugin } from '../src/index.ts';
+import { kimiCodeUpstreamRegistration } from '../src/index.ts';
 import { priceRequest } from '@floway-dev/protocols/common';
 import { stubUpstreamRuntimeRepo, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import { hasFlag, UpstreamModelsUnavailableError } from '@floway-dev/upstream';
@@ -14,7 +14,7 @@ test('the live catalog owns model capabilities, context, thinking requirement an
     expect(request.headers.get('authorization')).toBe(`Bearer ${config.apiKey}`);
     return Response.json({ data: [rawModel(), rawModel({ id: 'optional-thinking', supports_thinking_type: 'enabled', supports_image_in: false, think_efforts: undefined }), rawModel({ id: 'no-reasoning', supports_reasoning: false })] });
   }, async () => {
-    const models = await kimiCodeUpstreamPlugin.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
+    const models = await kimiCodeUpstreamRegistration.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     expect(models).toHaveLength(3);
     expect(models[0]).toMatchObject({
       id: 'kimi-arbitrary-model', display_name: 'Kimi A catalog model', upstreamModelId: 'arbitrary-model', kind: 'chat',
@@ -23,6 +23,7 @@ test('the live catalog owns model capabilities, context, thinking requirement an
       chat: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { mandatory: true, effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
     });
     expect(hasFlag(models[0], 'openai-responses-agent-message-shim')).toBe(true);
+    expect(hasFlag(models[0], 'openai-responses-custom-tool-shim')).toBe(true);
     expect(models[1].chat?.reasoning).toEqual({ mandatory: false });
     expect(models[1].chat?.modalities?.input).toEqual(['text']);
     expect(models[2].chat?.reasoning).toBeUndefined();
@@ -32,7 +33,7 @@ test('the live catalog owns model capabilities, context, thinking requirement an
 test('catalog failures preserve their HTTP evidence and do not synthesize models', async () => {
   await withMockedFetch(() => new Response('invalid key', { status: 401, headers: { 'x-upstream': 'kimi' } }), async () => {
     try {
-      await kimiCodeUpstreamPlugin.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
+      await kimiCodeUpstreamRegistration.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
       throw new Error('Expected catalog failure');
     } catch (error) {
       expect(error).toBeInstanceOf(UpstreamModelsUnavailableError);
@@ -46,7 +47,7 @@ test('overseas region uses the overseas coding service and operator flag overrid
   await withMockedFetch(request => {
     expect(request.url).toBe('https://api.kimi.ai/coding/v1/models');
     return Response.json({ data: [rawModel()] });
-  }, async () => expect(hasFlag((await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }))[0], 'openai-responses-agent-message-shim')).toBe(false));
+  }, async () => expect(hasFlag((await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }))[0], 'openai-responses-agent-message-shim')).toBe(false));
 });
 
 test.each([false, true])('the published catalog labels grouped families while preserving raw identities (reversed: %s)', async reversed => {
@@ -58,7 +59,7 @@ test.each([false, true])('the published catalog labels grouped families while pr
   ];
   const catalog = speedCatalog();
   await withMockedFetch(() => Response.json({ data: reversed ? catalog.toReversed() : catalog }), async () => {
-    const models = await kimiCodeUpstreamPlugin.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
+    const models = await kimiCodeUpstreamRegistration.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     expect(models).toHaveLength(expected.length);
     expect(models.map(model => [model.upstreamModelId, model.display_name, model.id])).toEqual(expect.arrayContaining(expected));
     expect(models.map(model => model.upstreamData)).toEqual(expect.arrayContaining([{ standardModelId: 'kimi-for-coding' }, { fastModelId: 'kimi-for-coding-highspeed' }, { standardModelId: 'k3' }, { standardModelId: 'k3.1-pro', fastModelId: 'k3.1-pro-highspeed' }]));
@@ -79,7 +80,7 @@ test('a same-version lane inherits its base presentation and intersects context 
       rawModel({ id: 'kimi-for-coding', display_name: 'K9.9 Code' }),
     ],
   }), async () => {
-    const models = await kimiCodeUpstreamPlugin.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
+    const models = await kimiCodeUpstreamRegistration.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     expect(models).toHaveLength(1);
     expect(models[0]).toMatchObject({
       id: 'kimi-k9.9-code', display_name: 'Kimi K9.9 Code', upstreamModelId: 'kimi-for-coding',
@@ -92,13 +93,13 @@ test('a same-version lane inherits its base presentation and intersects context 
 test('an unparseable coding alias is skipped without hiding other catalog rows', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   await withMockedFetch(() => Response.json({ data: [rawModel({ id: 'kimi-for-coding', display_name: 'a name with no version' }), rawModel({ id: 'unrelated', display_name: 'another name without a version' })] }), async () => {
-    const models = await kimiCodeUpstreamPlugin.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
+    const models = await kimiCodeUpstreamRegistration.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     expect(models.map(model => [model.id, model.upstreamModelId])).toEqual([['kimi-unrelated', 'unrelated']]);
   });
 });
 
 test('unrecognized identity cannot merge conflicting raw rows into one public family', async () => {
   await withMockedFetch(() => Response.json({ data: [rawModel({ id: 'unknown', display_name: 'Unknown' }), rawModel({ id: 'unknown-highspeed', display_name: 'Unknown Highspeed' })] }), async () => {
-    await expect(kimiCodeUpstreamPlugin.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).rejects.toMatchObject({ name: 'UpstreamModelsUnavailableError', cause: new TypeError('Kimi Code catalog contains conflicting model families: kimi-unknown') });
+    await expect(kimiCodeUpstreamRegistration.getModels(record(), { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).rejects.toMatchObject({ name: 'UpstreamModelsUnavailableError', cause: new TypeError('Kimi Code catalog contains conflicting model families: kimi-unknown') });
   });
 });

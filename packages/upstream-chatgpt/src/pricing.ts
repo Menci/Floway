@@ -34,6 +34,25 @@ export const GPT_IMAGE_2_PRICING = modelPricing(
 );
 
 const CHATGPT_MODEL_PRICING: readonly (readonly [key: string | RegExp, pricing: ModelPricing])[] = [
+  // GPT-6.3 Astra launched on 2026-12-11 in Codex and the API; ChatGPT's
+  // `/codex/models` catalog was not probed before pricing it. OpenAI matches
+  // GPT-6.2 Astra's Standard and Fast (`priority`) rates across both context
+  // bands (repricing the whole request above 272k input tokens), and explicitly
+  // omits both Flex and Ultrafast for this model, so those selectors fall back
+  // to Base. Audio inputs bill at the Standard input / cached-input rates
+  // (OpenAI counts 20 input tokens/sec inclusive of the 2x audio multiplier)
+  // within the normal input token counters. Cache writes use the 30-minute
+  // retention rate; the 12-hour write has no billing metric.
+  // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  // https://developers.openai.com/api/docs/pricing
+  // https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/models-manager/models.json
+  // https://github.com/anomalyco/models.dev/blob/b73d94632480f2819a9c61cf9e62751a1480e369/providers/openai/models/gpt-6.3-astra.toml
+  ['gpt-6.3-astra', modelPricing(
+    tokenPricingEntry({ input_tokens: '8', input_cache_read_tokens: '0.4', input_cache_write_tokens: '10', output_tokens: '40' }),
+    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '0.8', input_cache_write_tokens: '20', output_tokens: '60' }, { inputTokens: { operator: 'gt', value: 272000 } }),
+    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '0.8', input_cache_write_tokens: '20', output_tokens: '80' }, { serviceTier: 'priority' }),
+    tokenPricingEntry({ input_tokens: '32', input_cache_read_tokens: '1.6', input_cache_write_tokens: '40', output_tokens: '120' }, { serviceTier: 'priority', inputTokens: { operator: 'gt', value: 272000 } }),
+  )],
   // GPT-6.2 Astra and Sol launched on 2026-11-17 in Codex and the API; this
   // account's `/codex/models` catalog was not probed before they were priced.
   // OpenAI's cards fix every lane a Codex request can name: Standard, Fast
@@ -227,9 +246,9 @@ const CHATGPT_MODEL_PRICING: readonly (readonly [key: string | RegExp, pricing: 
   ['codex-auto-review', GPT_5_4_PRICING],
 ];
 
-export const pricingForChatGPTModelKey = (modelKey: string): ModelPricing | null => {
+export const pricingForChatGPTPublicModelId = (modelId: string): ModelPricing | null => {
   for (const [key, pricing] of CHATGPT_MODEL_PRICING) {
-    if (typeof key === 'string' ? modelKey === key : key.test(modelKey)) return pricing;
+    if (typeof key === 'string' ? modelId === key : key.test(modelId)) return pricing;
   }
   return null;
 };

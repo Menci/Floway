@@ -31,8 +31,9 @@ import { githubApiOrigin } from './github-host.ts';
 import { resolveCopilotQuotaUnlimited } from './quota-entitlement.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
 import { copilotMetrics } from './upstream-metrics.ts';
-import { unwrapSecret, type HeaderValue, type ProducerScope } from '@floway-dev/pipeline';
-import { recordUpstreamMetrics, type Fetcher, type UpstreamRuntimeRepo, type UpstreamServices } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
+import { headersToPlainEntries, type HttpHeaders } from '@floway-dev/pipeline';
+import { recordUpstreamMetrics, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // One quota bucket. A seat reports three kinds of bucket and both sources spell
 // them differently, so nothing but the pair below is safe to read:
@@ -117,7 +118,7 @@ const parseQuotaDetail = (fields: URLSearchParams): CopilotQuotaDetail | null =>
   };
 };
 
-export type QuotaHeaderSource = Headers | readonly (readonly [string, HeaderValue])[];
+export type QuotaHeaderSource = Headers | HttpHeaders;
 
 // Returns null when the response carries no quota headers at all — the shape of
 // every 4xx we have observed, and of `/models`. Callers use that to leave a
@@ -141,8 +142,8 @@ export const parseCopilotQuotaHeaders = (headers: QuotaHeaderSource, now: Date):
   if (headers instanceof Headers) {
     headers.forEach((value, name) => visit(name, value));
   } else {
-    for (const [name, value] of headers) {
-      visit(name, unwrapSecret(value));
+    for (const [name, value] of headersToPlainEntries(headers)) {
+      visit(name, value);
     }
   }
 
@@ -319,29 +320,4 @@ export const putCopilotQuota = async (
     quotaSnapshot: { fetchedAt, data: snapshot },
   } satisfies CopilotUpstreamState));
   await recordUpstreamMetrics(repo, upstreamId, metrics, fetchedAt);
-};
-
-// Best-effort passive quota harvest from response headers via scope.detach.
-// A response with no quota headers leaves any persisted snapshot untouched,
-// and malformed headers or storage blips never fail the caller's response.
-export const detachCopilotQuotaCapture = (
-  upstreamId: string,
-  headers: QuotaHeaderSource,
-  scope: Pick<ProducerScope<UpstreamServices>, 'detach' | 'log'>,
-): void => {
-  let snapshot: CopilotQuotaSnapshot | null;
-  try {
-    snapshot = parseCopilotQuotaHeaders(headers, new Date());
-  } catch (error) {
-    scope.log.warn(`Failed to parse Copilot quota snapshot for ${upstreamId}`, { error });
-    return;
-  }
-  if (snapshot === null) return;
-  scope.detach(async workerScope => {
-    try {
-      await putCopilotQuota(upstreamId, snapshot, workerScope.services.repo);
-    } catch (error) {
-      workerScope.log.warn(`Failed to persist Copilot quota snapshot for ${upstreamId}`, { error });
-    }
-  });
 };

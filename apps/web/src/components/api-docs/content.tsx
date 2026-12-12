@@ -1,6 +1,7 @@
 import { apiDocsEndpoints, apiDocsGroups, authCurlExample } from './data';
 import { fluentComponents } from '../../fluent';
 import { Trans, useTranslation } from '../../i18n/translation';
+import { useAuthStore } from '../../stores/auth-store';
 import { CodeBlock } from '../ui/code-block';
 import { HttpMethodBadge } from '../ui/http-badge';
 import { SECTION_STACK_CLASS } from '../ui/layout';
@@ -15,8 +16,6 @@ import { useCopyToClipboard } from '../ui/use-copy-to-clipboard';
 
 const {
   Link,
-  MessageBar,
-  MessageBarBody,
   Table,
   TableBody,
   TableCell,
@@ -39,23 +38,27 @@ const ENDPOINT_GROUP_GAP = 'grid gap-[34px]';
 
 export function ApiDocsContent() {
   const { t } = useTranslation();
+  const isAdmin = useAuthStore(state => state.session?.user.isAdmin === true);
   const { copy, outcomeFor } = useCopyToClipboard();
   const authExample = authCurlExample(window.location.origin);
 
   return <>
     <Panel className={PANEL_SECTION_STACK_CLASS}>
       <SectionHeader
-        description={<Trans
-          components={[<RouteLink key="api-keys" to="/dashboard/services/api-keys" />]}
-          i18nKey="apiDocs.authentication.description"
-        />}
+        description={<>
+          <Trans
+            components={[<RouteLink key="api-keys" to="/dashboard/services/api-keys" />]}
+            i18nKey="apiDocs.authentication.description"
+          />
+          {' '}
+          {t(isAdmin ? 'apiDocs.authentication.noteWithAdminKey' : 'apiDocs.authentication.noteStandard')}
+        </>}
         level={2}
         title={t('apiDocs.authentication.title')}
       />
       <div className="grid gap-2 text-sm">
         <Text><strong>{t('apiDocs.authentication.baseUrl')}:</strong> <code>{window.location.origin}</code></Text>
       </div>
-      <MessageBar intent="warning"><MessageBarBody>{t('apiDocs.authentication.warning')}</MessageBarBody></MessageBar>
       <CodeBlock code={authExample} copyOutcome={outcomeFor('auth')} language="bash" onCopy={() => copy(authExample, 'auth')} />
     </Panel>
 

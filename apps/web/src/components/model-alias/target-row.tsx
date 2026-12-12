@@ -5,7 +5,6 @@ import {
   computeModelWarning,
   computeRuleWarnings,
   modelAliasWarningText,
-  type RuleWarning,
   type RuleWarningField,
 } from './warnings';
 import { fluentComponents } from '../../fluent';
@@ -20,7 +19,7 @@ import { ReorderHandle, type ReorderHandleProps } from '../ui/reorder-list';
 import { TooltipIconButton } from '../ui/tooltip-icon-button';
 import type { AliasTarget, ModelKind } from '@floway-dev/protocols/browser';
 
-const { Button, Field, MessageBar, MessageBarBody, Option, Text, Tooltip, mergeClasses } = fluentComponents;
+const { Button, Field, Option, Text, Tooltip, mergeClasses } = fluentComponents;
 
 const suggestions = {
   effort: ['none', 'low', 'medium', 'high', 'xhigh'],
@@ -58,7 +57,12 @@ export function AliasTargetRow({
     const reasoning = applyFieldPatch(target.rules.reasoning ?? {}, patch);
     patchRules({ reasoning: Object.keys(reasoning).length ? reasoning : undefined });
   };
-  const warningFor = (field: RuleWarningField) => ruleWarnings.find(warning => warning.field === field);
+  const warningFor = (field: RuleWarningField): string | undefined => {
+    const messages = ruleWarnings
+      .filter(warning => warning.field === field)
+      .map(warning => modelAliasWarningText(warning, t));
+    return messages.length > 0 ? messages.join(' ') : undefined;
+  };
   const budgetWarning = warningFor('reasoning.budget_tokens');
   const adaptiveWarning = warningFor('reasoning.adaptive');
   const adaptive = target.rules.reasoning?.adaptive === true ? 'on' : target.rules.reasoning?.adaptive === false ? 'off' : 'auto';
@@ -110,10 +114,10 @@ export function AliasTargetRow({
       {expanded && kind === 'chat' && (
         <div className={`${TWO_COLUMN_FORM_CLASS} gap-3 ml-10 py-3`}>
           <RuleCombobox label={t('models.aliases.rules.effort')} value={target.rules.reasoning?.effort ?? ''} items={suggestions.effort} disabled={disabled} warning={warningFor('reasoning.effort')} onChange={value => patchReasoning({ effort: value || undefined })} />
-          <Field label={t('models.aliases.rules.budget')} validationMessage={budgetWarning ? modelAliasWarningText(budgetWarning, t) : undefined} validationState={budgetWarning ? 'warning' : 'none'}>
+          <Field label={t('models.aliases.rules.budget')} validationMessage={budgetWarning} validationState={budgetWarning ? 'warning' : 'none'}>
             <Input disabled={disabled} inputMode="numeric" min={0} type="number" value={target.rules.reasoning?.budget_tokens?.toString() ?? ''} onChange={(_, data) => patchReasoning({ budget_tokens: data.value === '' ? undefined : Number(data.value) })} />
           </Field>
-          <Field label={t('models.aliases.rules.adaptive')} validationMessage={adaptiveWarning ? modelAliasWarningText(adaptiveWarning, t) : undefined} validationState={adaptiveWarning ? 'warning' : 'none'}>
+          <Field label={t('models.aliases.rules.adaptive')} validationMessage={adaptiveWarning} validationState={adaptiveWarning ? 'warning' : 'none'}>
             <Dropdown
               disabled={disabled}
               selectedOptions={[adaptive]}
@@ -126,14 +130,12 @@ export function AliasTargetRow({
           <RuleCombobox label={t('models.aliases.rules.summary')} value={target.rules.reasoning?.summary ?? ''} items={suggestions.summary} disabled={disabled} onChange={value => patchReasoning({ summary: value || undefined })} />
           <RuleCombobox label={t('models.aliases.rules.verbosity')} value={target.rules.verbosity ?? ''} items={suggestions.verbosity} disabled={disabled} onChange={value => patchRules({ verbosity: value || undefined })} />
           <RuleCombobox label={t('models.aliases.rules.serviceTier')} value={target.rules.serviceTier ?? ''} items={suggestions.tier} disabled={disabled} onChange={value => patchRules({ serviceTier: value || undefined })} />
-          {ruleWarnings.length > 0 && <MessageBar className="col-span-2 max-[680px]:col-span-1" intent="warning"><MessageBarBody>{t('models.aliases.warnings.ruleAdvisory')}</MessageBarBody></MessageBar>}
         </div>
       )}
     </div>
   );
 }
 
-function RuleCombobox({ disabled, items, label, onChange, value, warning }: { disabled: boolean; items: readonly string[]; label: string; onChange: (value: string) => void; value: string; warning?: RuleWarning | undefined }) {
-  const { t } = useTranslation();
-  return <Field label={label} validationMessage={warning ? modelAliasWarningText(warning, t) : undefined} validationState={warning ? 'warning' : 'none'}><Combobox disabled={disabled} freeform value={value} onChange={event => onChange(event.target.value)} onOptionSelect={(_, data) => onChange(data.optionText ?? '')}>{items.map(item => <Option key={item}>{item}</Option>)}</Combobox></Field>;
+function RuleCombobox({ disabled, items, label, onChange, value, warning }: { disabled: boolean; items: readonly string[]; label: string; onChange: (value: string) => void; value: string; warning?: string | undefined }) {
+  return <Field label={label} validationMessage={warning} validationState={warning ? 'warning' : 'none'}><Combobox disabled={disabled} freeform value={value} onChange={event => onChange(event.target.value)} onOptionSelect={(_, data) => onChange(data.optionText ?? '')}>{items.map(item => <Option key={item}>{item}</Option>)}</Combobox></Field>;
 }

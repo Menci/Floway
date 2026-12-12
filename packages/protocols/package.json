@@ -15,12 +15,14 @@
     "./openai-audio": { "import": "./src/openai-audio/index.ts", "types": "./src/openai-audio/index.ts" },
     "./rerank": { "import": "./src/rerank/index.ts", "types": "./src/rerank/index.ts" },
     "./decision": { "import": "./src/decision/index.ts", "types": "./src/decision/index.ts" },
+    "./openai-alpha-search": { "import": "./src/openai-alpha-search/index.ts", "types": "./src/openai-alpha-search/index.ts" },
     "./browser": { "import": "./src/browser.ts", "types": "./src/browser.ts" }
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@discoveryjs/json-ext": "1.1.0",
     "@scure/base": "^2.2.0",
     "big.js": "^7.0.1",
     "content-type": "^2.0.0",

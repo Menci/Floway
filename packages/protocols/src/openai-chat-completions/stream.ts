@@ -1,9 +1,8 @@
-import { isOpenAIChatCompletionsErrorEvent, openaiChatCompletionsErrorPayloadMessage } from './errors.ts';
-import type { OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsStreamEventEx } from './index.ts';
+import { isOpenAIChatCompletionsErrorEvent } from './errors.ts';
+import type { OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsStreamEventEx } from './index.ts';
 import { isOpenAIChatCompletionsTerminalFinishReason } from './reassemble.ts';
 import {
   abortedProtocolStreamError,
-  decodeSSEFrames,
   decodeTargetStreamFrames,
   type ProtocolStreamError,
   streamErr,
@@ -11,33 +10,7 @@ import {
   type StreamResult,
 } from '../common/decode-stream.ts';
 import { isJsonObject } from '../common/json.ts';
-import { parseTargetStreamFrames } from '../common/parse-events.ts';
-import { parseSSEStream } from '../common/parse-sse.ts';
-import { doneFrame, eventFrame, type ProtocolFrame } from '../common/sse.ts';
-
-export interface ParseOpenAIChatCompletionsStreamOptions {
-  signal?: AbortSignal | undefined;
-}
-
-export const parseOpenAIChatCompletionsStream = (
-  body: ReadableStream<Uint8Array>,
-  options: ParseOpenAIChatCompletionsStreamOptions = {},
-): AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEvent>> => (async function* () {
-  for await (const frame of parseTargetStreamFrames<OpenAIChatCompletionsStreamEvent>(parseSSEStream(body, options), {
-    protocol: 'OpenAI Chat Completions',
-  })) {
-    if (frame.type === 'done') {
-      yield doneFrame();
-      return;
-    }
-    // Some upstreams report mid-stream failures via `{error: {message, type}}`
-    // instead of an HTTP failure; bubble as a thrown Error so the target
-    // boundary 502s.
-    const errorMessage = openaiChatCompletionsErrorPayloadMessage(frame.data);
-    if (errorMessage !== null) throw new Error(`Upstream OpenAI Chat Completions SSE error: ${errorMessage}`);
-    yield eventFrame(frame.data);
-  }
-})();
+import type { SseReadableFrame } from '../common/sse.ts';
 
 export interface DecodeOpenAIChatCompletionsStreamOptions {
   signal?: AbortSignal | undefined;
@@ -45,14 +18,14 @@ export interface DecodeOpenAIChatCompletionsStreamOptions {
 }
 
 export const decodeOpenAIChatCompletionsStream = async function* <TTransport = unknown>(
-  bytes: AsyncIterable<StreamResult<Uint8Array, TTransport>>,
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
   options: DecodeOpenAIChatCompletionsStreamOptions = {},
 ): AsyncGenerator<StreamResult<OpenAIChatCompletionsStreamEventEx, ProtocolStreamError<TTransport>>, void, void> {
   const { signal, expectedChoices = 1 } = options;
   const finishedChoices = new Set<number>();
 
   for await (const frame of decodeTargetStreamFrames<OpenAIChatCompletionsStreamEventEx, TTransport>(
-    decodeSSEFrames(bytes, { signal }),
+    frames,
     {
       protocol: 'OpenAI Chat Completions',
       signal,

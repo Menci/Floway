@@ -66,35 +66,3 @@ export const fitWithin = ({ width, height }: ImageDimensions, caps: SizeCaps): I
   if (scale >= 1) return { width, height };
   return { width: Math.round(width * scale), height: Math.round(height * scale) };
 };
-
-let _imageProcessor: ImageProcessor | null = null;
-
-export const initImageProcessor = (processor: ImageProcessor): void => {
-  _imageProcessor = processor;
-};
-
-export const getImageProcessor = (): ImageProcessor => {
-  if (!_imageProcessor) throw new Error('Image processor not initialized — call initImageProcessor() first');
-  return _imageProcessor;
-};
-
-// Caller-side convenience that owns the "read source dims → run calculator →
-// hand resolved target to the processor" responsibility chain.
-export const compressBytesToWebp = async (
-  bytes: Uint8Array,
-  calculator: ImageSizeCalculator,
-): Promise<Uint8Array> => {
-  const source = dimensionsFromBytes(bytes);
-  const target = source ? calculator(source) : null;
-  return await getImageProcessor().compressToWebp(bytes, target);
-};
-
-// In-memory passthrough used by tests. There is no WebP codec available under
-// the test runtime, so this stub returns the input bytes unchanged; it exists
-// only to satisfy the ImageProcessor contract so the egress interceptors run
-// end-to-end. Interceptor behaviour (which images are rewritten, what target
-// is computed) is asserted against dedicated spy processors in the
-// interceptor tests, not against this stub.
-export const createInMemoryImageProcessor = (): ImageProcessor => ({
-  compressToWebp: input => Promise.resolve(input),
-});

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ApiKey, ControlPlaneModel } from '../../../src/api/types';
 import type { AgentSetupConfiguration, AgentSetupLease } from '../../../src/components/api-keys/agent-setup';
 import { AgentSetupCard } from '../../../src/components/api-keys/agent-setup-card';
+import { i18n } from '../../../src/i18n';
 import { catalogModel } from '../../api/model-fixture';
 import { renderInApp } from '../../render';
 
@@ -119,5 +120,48 @@ describe('Agent Setup card fields', () => {
     act(() => { screen.getByRole('button', { name: PICK_SECOND_KEY }).click(); });
     expect(shownSettings()).toEqual({ effort: 'high', modelDiscovery: false, attributionOptOut: true, autoMemoryOptOut: true, agentViewOptOut: true, artifactOptOut: true });
     vi.unstubAllGlobals();
+  });
+
+  it('uses per-agent section headings at level 3 and omits model selection for Pi and OMP', () => {
+    renderInApp(<Host />);
+    expect(screen.getByRole('heading', { level: 3, name: i18n.t('apiKeys.agentSetup.modelSelection') })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 3, name: i18n.t('apiKeys.agentSetup.miscSettings') })).toBeTruthy();
+
+    act(() => { screen.getByRole('tab', { name: i18n.t('apiKeys.configuration.codex') }).click(); });
+    expect(screen.getByRole('heading', { level: 3, name: i18n.t('apiKeys.agentSetup.modelSelection') })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: i18n.t('apiKeys.agentSetup.miscSettings') })).toBeNull();
+
+    for (const tabName of [i18n.t('apiKeys.configuration.pi'), i18n.t('apiKeys.configuration.omp')]) {
+      act(() => { screen.getByRole('tab', { name: tabName }).click(); });
+      expect(screen.queryByRole('heading', { name: i18n.t('apiKeys.agentSetup.modelSelection') })).toBeNull();
+    }
+  });
+
+  it('shows the select-key banner on both tabs and hides lease liveness without an active lease', () => {
+    renderInApp(
+      <AgentSetupCard
+        clipboard={clipboard}
+        initialApiKeyId={null}
+        initialError={null}
+        initialLease={null}
+        models={[]}
+        selectedKey={null}
+      />,
+    );
+
+    expect(screen.getByText(i18n.t('apiKeys.agentSetup.selectKey'))).toBeTruthy();
+    expect(screen.queryByText(i18n.t('apiKeys.agentSetup.expires'))).toBeNull();
+
+    act(() => { screen.getByRole('tab', { name: i18n.t('apiKeys.agentSetup.snippetsTab') }).click(); });
+    expect(screen.getByText(i18n.t('apiKeys.agentSetup.selectKey'))).toBeTruthy();
+    expect(screen.queryByText(i18n.t('apiKeys.agentSetup.expires'))).toBeNull();
+  });
+
+  it('shows lease liveness only on the setup tab when a live lease exists', () => {
+    renderInApp(<Host />);
+    expect(screen.getByText(text => text.includes(i18n.t('apiKeys.agentSetup.expires')))).toBeTruthy();
+
+    act(() => { screen.getByRole('tab', { name: i18n.t('apiKeys.agentSetup.snippetsTab') }).click(); });
+    expect(screen.queryByText(text => text.includes(i18n.t('apiKeys.agentSetup.expires')))).toBeNull();
   });
 });

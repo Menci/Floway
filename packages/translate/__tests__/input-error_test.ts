@@ -7,7 +7,7 @@ import * as translate from '@floway-dev/translate';
 
 const options = { sidecarCodec: createTestSidecarCodec() };
 const messages = {
-  model: 'm', stream: true, max_tokens: 32,
+  stream: true, max_tokens: 32,
   messages: [{
     role: 'user' as const,
     content: [{
@@ -20,16 +20,16 @@ const messages = {
   }],
 };
 const chat = {
-  model: 'm', stream: true,
+  stream: true,
   messages: [{ role: 'user' as const, content: [{ type: 'input_audio' as const, input_audio: { format: 'wav' as const, data: 'AAAA' } }] }],
 };
 const chatFileId = {
-  model: 'm', stream: true,
+  stream: true,
   messages: [{ role: 'user' as const, content: [{ type: 'file' as const, file: { file_id: 'file_123' } }] }],
 };
-const responses = { model: 'm', stream: true, input: [{ type: 'item_reference' as const, id: 'opaque' }] };
+const responses = { stream: true, input: [{ type: 'item_reference' as const, id: 'opaque' }] };
 const gemini = {
-  model: 'm', contents: [{ role: 'user' as const, parts: [{ fileData: { mimeType: 'application/pdf', fileUri: 'https://example.com/a.pdf' } }] }],
+  contents: [{ role: 'user' as const, parts: [{ fileData: { mimeType: 'application/pdf', fileUri: 'https://example.com/a.pdf' } }] }],
 };
 
 const routes = [
@@ -50,7 +50,7 @@ const routes = [
 test('cross-protocol routing rejects native audio references instead of silently losing them', async () => {
   const content = [{ type: 'input_audio' as const, file_id: 'audio-file' }];
   for (const item of [{ type: 'message' as const, role: 'user' as const, content }, { type: 'function_call_output' as const, call_id: 'call', output: content }]) {
-    const result = await translate.routeOpenAIResponsesViaAnthropicMessages({ model: 'm', input: [item] }, options);
+    const result = await translate.routeOpenAIResponsesViaAnthropicMessages({ input: [item] }, options);
     expect(result).toMatchObject({ type: 'input-error' });
   }
 });
@@ -71,12 +71,12 @@ test('an unexpected codec failure retains its original error and cause', async (
   const turn: OpenAIChatCompletionsAssistantMessageEx = {
     role: 'assistant', content: 'history', reasoning_details: createOpenAIChatCompletionsSidecarDetails('sidecar'),
   };
-  await expect(translate.routeOpenAIChatCompletionsViaAnthropicMessages({ model: 'm', stream: true, messages: [turn] }, { sidecarCodec: codec })).rejects.toBe(failure);
+  await expect(translate.routeOpenAIChatCompletionsViaAnthropicMessages({ stream: true, messages: [turn] }, { sidecarCodec: codec })).rejects.toBe(failure);
 });
 
 test('a target that cannot express document image transformations returns an input error', async () => {
   const result = await translate.routeAnthropicMessagesViaOpenAIChatCompletions({
-    model: 'm', max_tokens: 32, stream: true, messages: [{
+    max_tokens: 32, stream: true, messages: [{
       role: 'user', content: [{
         type: 'document',
         source: {

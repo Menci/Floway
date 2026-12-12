@@ -2,8 +2,9 @@ import { describe, expect, test } from 'vitest';
 
 import type { CatalogModel, CodexCatalogCapabilities } from '../../../src/data-plane/codex/catalog.ts';
 import { synthesizeCatalogEntry } from '../../../src/data-plane/codex/synthesize.ts';
+import type { InternalModel } from '../../../src/data-plane/upstreams/catalog.ts';
 import { stubUpstreamModel } from '@floway-dev/test-utils';
-import type { InternalModel, UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 const base: InternalModel = {
   id: 'deepseek-v4-pro',
@@ -29,7 +30,7 @@ const bundledBase: CatalogModel = {
   context_window: 272_000,
   max_context_window: 272_000,
   service_tiers: [{ id: 'priority', name: 'Fast', description: '1.5x speed, increased usage' }],
-  base_instructions: 'BUNDLED PROMPT',
+  model_messages: { instructions_template: 'BUNDLED PROMPT' },
   truncation_policy: { mode: 'tokens', limit: 20000 },
 };
 
@@ -47,17 +48,53 @@ describe('synthesizeCatalogEntry', () => {
     expect(entry.input_modalities).toEqual(['text']);
     expect(entry.supports_image_detail_original).toBe(false);
     expect(entry.web_search_tool_type).toBe('text');
+    expect(entry.tool_mode).toBe('code_mode_only');
+    expect(entry.apply_patch_tool_type).toBe('freeform');
+    expect(entry.supports_search_tool).toBe(false);
+    expect(entry.include_skills_usage_instructions).toBe(false);
+    expect(entry.include_plugin_usage_instructions).toBe(false);
+    expect(entry.include_apps_usage_instructions).toBe(false);
     expect(entry.multi_agent_version).toBe('v2');
     expect(entry.supported_reasoning_levels).toEqual([]);
     expect(entry.service_tiers).toEqual([]);
-    // Synthesized models get a vendored Codex-CLI agent prompt (adapted from
-    // openai/codex's gpt-5.5 entry) — see synthesized-base-instructions.ts.
-    // The opening paragraph names the routed model so an introspection
-    // question resolves against it rather than the "Codex" persona's
-    // trained-in GPT lineage association.
-    expect(entry.base_instructions as string).toContain('DeepSeek V4 Pro');
-    expect(entry.base_instructions as string).toContain('deepseek-v4-pro');
-    expect(entry.model_messages?.instructions_template).toBe(entry.base_instructions);
+    // Synthesized models derive their Codex-CLI agent prompt from the bundled
+    // flagship entry (`gpt-6.3-astra`) — see synthesized-base-instructions.ts.
+    expect(Object.hasOwn(entry, 'base_instructions')).toBe(false);
+    expect(entry.model_messages?.instructions_template).toContain('DeepSeek V4 Pro');
+    expect(entry.model_messages?.instructions_template).toContain('deepseek-v4-pro');
+  });
+
+  test('rewrites synthesized instructions for single-channel models and code mode', () => {
+    const named = synthesizeCatalogEntry(base).model_messages?.instructions_template ?? '';
+    expect(named).toMatch(/^You are Codex, an agent running in the Codex CLI\. You are powered by the model named "DeepSeek V4 Pro"\. The exact model ID is "deepseek-v4-pro"\./);
+    expect(named).toContain('Any assistant message emitted without a tool call immediately ends your turn');
+    expect(named).toContain('write_stdin');
+    expect(named).toContain('::browser-complete{...}');
+    expect(named).toContain('cua_repl');
+    expect(named).toContain('ALL_TOOLS');
+
+    const lowered = named.toLowerCase();
+    for (const forbidden of [
+      'based on gpt-',
+      'commentary',
+      'channel',
+      'send_message_to_user_async',
+      'request_user_input_async',
+    ]) {
+      expect(lowered).not.toContain(forbidden);
+    }
+
+    const bare = synthesizeCatalogEntry({ ...base, display_name: 'deepseek-v4-pro' }).model_messages?.instructions_template ?? '';
+    expect(bare).toMatch(/^You are Codex, an agent running in the Codex CLI\. You are powered by the model "deepseek-v4-pro"\./);
+  });
+
+  test('strips legacy base_instructions from matched catalog entries', () => {
+    const entry = synthesizeCatalogEntry(base, {
+      ...bundledBase,
+      base_instructions: 'LEGACY PROMPT',
+    });
+    expect(Object.hasOwn(entry, 'base_instructions')).toBe(false);
+    expect(entry.model_messages?.instructions_template).toBe('BUNDLED PROMPT');
   });
 
   test('uses the provider input cap for both windows', () => {

@@ -1,19 +1,27 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { claudeCodePipelines } from '../../src/pipelines/index.ts';
+import * as mimicry from '../../src/pipelines/lib/mimicry.ts';
 import type {
   ClaudeCodeAccessTokenEntry,
   ClaudeCodeAccountCredential,
   ClaudeCodeQuotaSnapshotEntry,
   ClaudeCodeUpstreamState,
 } from '../../src/state.ts';
-import { asEntry, createHostScope, getHeader, unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
+import { getHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { readJsonRequest, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import {
+  readJsonRequest,
+  runPipeline,
+  stubUpstreamModel,
+  stubUpstreamServices,
+  testFetcher,
+} from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
+  type HttpCaptureRequest,
   type UpstreamModel,
-  type UpstreamPipelineExitFacts,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -45,7 +53,7 @@ const activeAccount: ClaudeCodeAccountCredential = {
   usageProbeSnapshot: null,
 };
 
-const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord => ({
+const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version: number } => ({
   id: upstreamId,
   kind: 'claude-code',
   name: 'CC',
@@ -61,9 +69,11 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord => ({
   proxyFallbackList: [],
   modelPrefix: null,
   hue: 210,
+  version: 1,
 });
 
-let currentRecord: UpstreamRecord;
+let currentRecord: UpstreamRecord & { version: number };
+let getByIdSpy: ReturnType<typeof vi.fn<UpstreamRuntimeRepo['upstreams']['getById']>>;
 let runtimeRepo: UpstreamRuntimeRepo;
 
 const currentState = (): ClaudeCodeUpstreamState => currentRecord.state as ClaudeCodeUpstreamState;
@@ -77,12 +87,13 @@ const seedAccount = (overrides: Partial<ClaudeCodeAccountCredential> = {}): void
 beforeEach(() => {
   vi.useRealTimers();
   seedAccount();
+  getByIdSpy = vi.fn(async () => ({ ...currentRecord }));
   runtimeRepo = {
     recordUpstreamMetric: async () => {},
     upstreams: {
-      getById: async () => ({ ...currentRecord, version: 1 }),
+      getById: getByIdSpy,
       saveState: async (_id, mutate) => {
-        currentRecord = { ...currentRecord, state: mutate(currentRecord.state, 1) };
+        currentRecord = { ...currentRecord, state: mutate(currentRecord.state, currentRecord.version) };
       },
     },
   };
@@ -119,60 +130,73 @@ const runMessages = async (args: {
   readonly headers?: HttpHeaders;
   readonly body?: Partial<AnthropicMessagesPayload>;
   readonly anthropicBeta?: readonly string[];
+  readonly capturedRequests?: HttpCaptureRequest[];
 } = {}): Promise<{
-  readonly answer: UpstreamPipelineExitFacts<'anthropicMessages'>;
+  readonly response: OperationResponse<'anthropicMessages'>;
   readonly events: AnthropicMessagesStreamEventEx[];
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {
-  const entry = asEntry(claudeCodePipelines.anthropicMessages!);
-  const bg: Promise<unknown>[] = [];
-  const host = createHostScope({
-    signal: new AbortController().signal,
-    waitUntil: p => { bg.push(p); },
-  });
   const model = args.model ?? sonnetModel;
-  const body: AnthropicMessagesPayload = {
-    model: model.id,
+  const payload: AnthropicMessagesPayload = {
     max_tokens: 16,
     messages: [{ role: 'user', content: 'hi' }],
     ...args.body,
   };
-
   const events: AnthropicMessagesStreamEventEx[] = [];
-  const call = host.run(entry, {
-    'http.headers': args.headers ?? [],
-    upstream: toUpstreamSnapshot(currentRecord),
-    model,
-    payload: { body, anthropicBeta: args.anthropicBeta ?? [] },
-  }, { services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }) });
+  const capture = args.capturedRequests === undefined
+    ? undefined
+    : (request: HttpCaptureRequest) => {
+        args.capturedRequests!.push(request);
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      };
 
-  let answer!: UpstreamPipelineExitFacts<'anthropicMessages'>;
-  try {
-    answer = await call;
-    if (answer.outcome.kind === 'stream') {
-      for await (const item of host.read(answer.outcome.stream)) {
-        if (!item.ok) throw new Error(`Stream error: ${JSON.stringify(item.error)}`);
-        events.push(item.value);
-      }
-    }
-  } finally {
-    host.abort(call).discard();
-    host.close();
-  }
-  const background = await Promise.allSettled(bg);
-  return { answer, events, background };
+  const result = await runPipeline(
+    claudeCodePipelines.anthropicMessages,
+    {
+      'inbound.http.headers': args.headers ?? [],
+      upstream: toUpstreamSnapshot(currentRecord),
+      model,
+      payload,
+      anthropicBeta: args.anthropicBeta ?? [],
+    },
+    stubUpstreamServices({
+      http: {
+        fetcher: () => testFetcher,
+        ...(capture === undefined ? {} : { capture }),
+      },
+      repo: runtimeRepo,
+    }),
+    {
+      onResponse: async (res, host) => {
+        if (res.response.ok) {
+          for await (const item of host.open(res.response.value.body)) {
+            if (!item.ok) throw new Error(`Stream error: ${JSON.stringify(item.error)}`);
+            events.push(item.value);
+          }
+        }
+      },
+    },
+  );
+
+  return { response: result.response, events, background: result.background };
 };
 
 describe('Claude Code composed anthropicMessages pipeline', () => {
   test('forces stream:true and stamps dated upstreamModelId on the wire', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
-    const { answer, events } = await runMessages({ body: { stream: false } });
+    const { response, events } = await runMessages({ body: { stream: false } });
 
-    expect(answer.outcome.kind).toBe('stream');
+    expect(response.response.ok).toBe(true);
     expect(events.map(e => e.type)).toEqual(['message_start', 'message_stop']);
     const [url, init] = fetchSpy.mock.calls[0]!;
     expect(url).toBe('https://api.anthropic.com/v1/messages?beta=true');
-    const wireBody = await readJsonRequest(init as RequestInit) as AnthropicMessagesPayload;
+    const wireBody = await readJsonRequest(init as RequestInit) as Record<string, unknown>;
     expect(wireBody.stream).toBe(true);
     expect(wireBody.model).toBe('claude-sonnet-4-5-20250929');
     expect(readQuotaEntry()?.data.status).toBe('allowed');
@@ -214,6 +238,30 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     expect(wireHeaders.get('x-custom-drop')).toBeNull();
   });
 
+  test('Haiku probe checks wire req.model.upstreamModelId even when public alias omits haiku', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
+    const aliasedHaiku = stubUpstreamModel({
+      id: 'fast-alias',
+      upstreamModelId: 'claude-haiku-4-5-20251001',
+      endpoints: { anthropicMessages: {} },
+    });
+
+    await runMessages({
+      model: aliasedHaiku,
+      headers: [
+        ['user-agent', 'claude-cli/2.1.280 (external, cli)'],
+        ['x-app', 'cli'],
+        ['anthropic-version', '2023-06-01'],
+      ],
+      anthropicBeta: ['oauth-2025-04-20'],
+      body: { max_tokens: 1, messages: [{ role: 'user', content: 'quota' }] },
+    });
+
+    const wireBody = await readJsonRequest(fetchSpy.mock.calls[0]![1] as RequestInit) as Record<string, unknown>;
+    expect(wireBody.model).toBe('claude-haiku-4-5-20251001');
+    expect(wireBody.system).toBeUndefined();
+  });
+
   test('Fable per-model 429 blocks only Fable while sibling models keep dispatching', async () => {
     const resetSeconds = Math.floor(Date.now() / 1000) + 6 * 24 * 60 * 60;
     const quotaHeaders = {
@@ -240,11 +288,14 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, upstreamBody, quotaHeaders));
 
     const first = await runMessages({ model: fableModel });
-    expect(first.answer.http?.status).toBe(429);
-    expect(first.answer.outcome.kind).toBe('error');
-    if (first.answer.outcome.kind === 'error') {
-      expect(unwrapSecret(getHeader(first.answer.outcome.error.headers ?? [], 'retry-after')!)).toBe(quotaHeaders['retry-after']);
-      expect(JSON.parse(new TextDecoder().decode(first.answer.outcome.error.body!))).toEqual(upstreamBody);
+    expect(first.response.response.ok).toBe(false);
+    if (!first.response.response.ok) {
+      expect(first.response.response.error.kind).toBe('raw');
+      if (first.response.response.error.kind === 'raw') {
+        expect(first.response.response.error.head.status).toBe(429);
+        expect(getHeader(first.response.response.error.head.headers, 'retry-after')).toBe(quotaHeaders['retry-after']);
+        expect(first.response.response.error.body).toEqual({ kind: 'json', value: upstreamBody });
+      }
     }
     expect(readQuotaEntry()).toMatchObject({
       modelId: 'claude-fable-5-1',
@@ -252,9 +303,14 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     });
 
     const again = await runMessages({ model: fableModel });
-    expect(again.answer.http).toBeNull();
-    expect(again.answer.outcome.kind).toBe('error');
-    if (again.answer.outcome.kind === 'error') expect(again.answer.outcome.error.status).toBe(429);
+    expect(again.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(again.response.response.ok).toBe(false);
+    if (!again.response.response.ok) {
+      expect(again.response.response.error.kind).toBe('protocol');
+      if (again.response.response.error.kind === 'protocol') {
+        expect(again.response.response.error.head.status).toBe(429);
+      }
+    }
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     for (const modelId of ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5']) {
@@ -266,14 +322,14 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
         upstreamData: { upstreamModelId: modelId },
       });
       const res = await runMessages({ model: sibling });
-      expect(res.answer.outcome.kind).toBe('stream');
-      const wireBody = await readJsonRequest(fetchSpy.mock.calls.at(-1)![1] as RequestInit) as AnthropicMessagesPayload;
+      expect(res.response.response.ok).toBe(true);
+      const wireBody = await readJsonRequest(fetchSpy.mock.calls.at(-1)![1] as RequestInit) as Record<string, unknown>;
       expect(wireBody.model).toBe(modelId);
     }
     expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 
-  test('cached-token 401 refreshes token and retries end-to-end', async () => {
+  test('cached-token 401 refreshes via raw fetcher (zero dump capture of /v1/oauth/token) and retries end-to-end', async () => {
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(errorJson(401, { error: { type: 'authentication_error', message: 'expired' } }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -284,21 +340,30 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
       }), { status: 200, headers: { 'content-type': 'application/json' } }))
       .mockResolvedValueOnce(sseResponse());
 
-    const { answer } = await runMessages();
-    expect(answer.outcome.kind).toBe('stream');
+    const capturedRequests: HttpCaptureRequest[] = [];
+    const { response } = await runMessages({ capturedRequests });
+    expect(response.response.ok).toBe(true);
     expect(currentState().accounts[0].accessToken?.token).toBe('at_new');
     expect(currentState().accounts[0].refreshToken).toBe('rt_v2');
+    // Only the two `/v1/messages` calls enter HTTP capture; `/v1/oauth/token` never does.
+    expect(capturedRequests.map(r => r.url)).toEqual([
+      'https://api.anthropic.com/v1/messages?beta=true',
+      'https://api.anthropic.com/v1/messages?beta=true',
+    ]);
   });
 
   test('400 organization disabled sentinel surfaces verbatim AND flips state via detach', async () => {
     const upstreamBody = { error: { type: 'invalid_request_error', message: 'organization has been disabled' } };
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(400, upstreamBody));
 
-    const { answer } = await runMessages();
-    expect(answer.http?.status).toBe(400);
-    expect(answer.outcome.kind).toBe('error');
-    if (answer.outcome.kind === 'error') {
-      expect(JSON.parse(new TextDecoder().decode(answer.outcome.error.body!))).toEqual(upstreamBody);
+    const { response } = await runMessages();
+    expect(response.response.ok).toBe(false);
+    if (!response.response.ok) {
+      expect(response.response.error.kind).toBe('raw');
+      if (response.response.error.kind === 'raw') {
+        expect(response.response.error.head.status).toBe(400);
+        expect(response.response.error.body).toEqual({ kind: 'json', value: upstreamBody });
+      }
     }
     const account = currentState().accounts[0];
     expect(account.state).toBe('refresh_failed');
@@ -306,17 +371,20 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     expect(account.accessToken).toBeNull();
   });
 
-  test('OAuth /v1/oauth/token 429 + Retry-After returns failover-eligible ProtocolError end-to-end', async () => {
+  test('OAuth /v1/oauth/token 429 + Retry-After returns failover-eligible raw OperationError end-to-end', async () => {
     seedAccount({ accessToken: null });
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, { error: 'rate_limit_error' }, { 'retry-after': '120' }));
 
-    const { answer } = await runMessages();
-    expect(answer.http).toBeNull();
-    expect(answer.outcome.kind).toBe('error');
-    if (answer.outcome.kind === 'error') {
-      expect(answer.outcome.error.status).toBe(429);
-      expect(answer.outcome.error.source).toBe('upstream');
-      expect(unwrapSecret(getHeader(answer.outcome.error.headers ?? [], 'retry-after')!)).toBe('120');
+    const { response } = await runMessages();
+    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(response.response.ok).toBe(false);
+    if (!response.response.ok) {
+      expect(response.response.error.kind).toBe('raw');
+      if (response.response.error.kind === 'raw') {
+        expect(response.response.error.head.status).toBe(429);
+        expect(getHeader(response.response.error.head.headers, 'retry-after')).toBe('120');
+        expect(response.response.error.body).toEqual({ kind: 'json', value: { error: 'rate_limit_error' } });
+      }
     }
     expect(currentState().accounts[0].state).toBe('active');
   });
@@ -334,8 +402,8 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
       },
     }));
 
-    const { answer, events } = await runMessages();
-    expect(answer.outcome.kind).toBe('stream');
+    const { response, events } = await runMessages();
+    expect(response.response.ok).toBe(true);
     expect(events.map(event => event.type)).toEqual(['message_start']);
 
     const incompleteLog = warnSpy.mock.calls
@@ -345,5 +413,73 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     expect(incompleteLog).toContain('request_id=req_diag_123');
     expect(incompleteLog).toContain('cf_ray=8abc123-SJC');
     expect(incompleteLog).toContain('trace_response=00-traceid-spanid-01');
+  });
+
+  test('performs strictly 1 DB read on hot path and runs mimicry once across 401 retry with identical body', async () => {
+    const mimicrySpy = vi.spyOn(mimicry, 'applyClaudeCodeMimicry');
+    const bodies: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('/v1/oauth/token')) {
+        return new Response(JSON.stringify({
+          access_token: 'at_new',
+          refresh_token: 'rt_v2',
+          expires_in: 600,
+          scope: 'user:inference',
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      bodies.push(await new Response(init?.body).text());
+      if (bodies.length === 1) {
+        return errorJson(401, { error: { type: 'authentication_error', message: 'expired' } });
+      }
+      return sseResponse();
+    });
+
+    const { response } = await runMessages();
+    expect(response.response.ok).toBe(true);
+    expect(mimicrySpy).toHaveBeenCalledTimes(1);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toBe(bodies[0]);
+
+    getByIdSpy.mockClear();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
+    const hot = await runMessages();
+    expect(hot.response.response.ok).toBe(true);
+    expect(getByIdSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('preflight 503 and cached-quota 429 gates short-circuit before mimicry', async () => {
+    const mimicrySpy = vi.spyOn(mimicry, 'applyClaudeCodeMimicry');
+    seedAccount({ state: 'session_terminated', stateMessage: 'revoked' });
+
+    const inactive = await runMessages();
+    expect(mimicrySpy).not.toHaveBeenCalled();
+    expect(inactive.response.response.ok).toBe(false);
+    if (!inactive.response.response.ok && inactive.response.response.error.kind === 'protocol') {
+      expect(inactive.response.response.error.head.status).toBe(503);
+    }
+
+    const resetIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    seedAccount({
+      quotaSnapshot: {
+        fetchedAt: Date.now(),
+        data: {
+          status: 'rejected',
+          reset: resetIso,
+          fallbackAvailable: null,
+          fallbackPercentage: null,
+          representativeClaim: 'five_hour',
+          overage: null,
+          fiveHour: null,
+          sevenDay: null,
+          raw: {},
+        },
+      },
+    });
+    const limited = await runMessages();
+    expect(mimicrySpy).not.toHaveBeenCalled();
+    expect(limited.response.response.ok).toBe(false);
+    if (!limited.response.response.ok && limited.response.response.error.kind === 'protocol') {
+      expect(limited.response.response.error.head.status).toBe(429);
+    }
   });
 });

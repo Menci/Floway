@@ -23,3 +23,12 @@ export const isCompleteJSONObject = (text: string): boolean => {
     throw error;
   }
 };
+
+export const sameJSONValue = (left: unknown, right: unknown): boolean => {
+  if (left === right) return true;
+  if (rawJSON.isRawJSON(left) || rawJSON.isRawJSON(right)) return JSON.stringify(left) === JSON.stringify(right);
+  if (Array.isArray(left)) return Array.isArray(right) && left.length === right.length && left.every((value, index) => sameJSONValue(value, right[index]));
+  if (!isPlainJSONObject(left) || !isPlainJSONObject(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) && sameJSONValue(left[key], right[key]));
+};

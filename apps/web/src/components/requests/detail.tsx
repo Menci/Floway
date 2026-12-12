@@ -15,6 +15,7 @@ import { DialogShell } from '../ui/dialog-shell';
 import { EmptyStateLine } from '../ui/empty-state';
 import { Dropdown } from '../ui/fluent-form-controls';
 import { HttpMethodBadge, HttpStatusBadge } from '../ui/http-badge';
+import { TIGHT_STACK_CLASS, TWO_COLUMN_FORM_CLASS } from '../ui/layout';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { PANEL_BAND_CLASS } from '../ui/panel';
 import { TooltipIconButton } from '../ui/tooltip-icon-button';
@@ -101,7 +102,7 @@ function RecordDetail({ record, collected, upstreamCollected }: { record: DumpRe
     return { text: result?.result == null ? '' : JSON.stringify(result.result, null, 2), isJson: true, decodeError: null };
   }, [body, headers, raw, result, view]);
   const diagnostics = [...new Set([
-    errorLabel(record.meta.error), exchange?.error, raw?.error, result?.error,
+    errorLabel(record.meta.error, t), exchange?.error, raw?.error, result?.error,
     raw && !raw.complete ? t('requests.partialCapture') : null,
     result?.truncated && !result.error ? t('requests.truncatedStream') : null,
     displayed.decodeError ? t('requests.decodeError', { error: displayed.decodeError }) : null,
@@ -167,6 +168,23 @@ function RecordDetail({ record, collected, upstreamCollected }: { record: DumpRe
     <DialogShell width="editor" open={detailsOpen} onOpenChange={(_, data) => setDetailsOpen(data.open)} title={<DialogTitle>{labels[source]}</DialogTitle>} actions={<DialogActions><Button onClick={() => setDetailsOpen(false)}>{t('common.dismiss')}</Button></DialogActions>}>
       <div className="flex items-center gap-2"><HttpMethodBadge method={method ?? record.request.method} /><Text className="font-mono break-all">{endpoint ?? record.request.path}</Text><CopyButton text={endpoint ?? record.request.path} /></div>
       {diagnostics.map((message, i) => <OutcomeMessageBar key={i} intent="warning">{message}</OutcomeMessageBar>)}
+      {record.meta.upstream && (
+        <dl className={`m-0 ${TWO_COLUMN_FORM_CLASS} gap-x-6 gap-y-2`}>
+          <div className={`${TIGHT_STACK_CLASS} content-start min-w-0`}>
+            <dt><Text size={200} className="text-fui-fg3">{t('requests.upstreamKind')}</Text></dt>
+            <dd className="m-0 min-h-6 flex items-center">
+              <Text size={300}>{t(`upstreams.kinds.${record.meta.upstream.kind}.label`)}</Text>
+            </dd>
+          </div>
+          <div className={`${TIGHT_STACK_CLASS} content-start min-w-0`}>
+            <dt><Text size={200} className="text-fui-fg3">{t('requests.upstreamId')}</Text></dt>
+            <dd className="m-0 min-h-6 flex items-center gap-1 min-w-0">
+              <Text size={300} className="font-mono break-all">{record.meta.upstream.id}</Text>
+              <CopyButton text={record.meta.upstream.id} />
+            </dd>
+          </div>
+        </dl>
+      )}
       {upstream && !exchange && !legacy && <EmptyStateLine>{t('requests.noUpstreamCapture')}</EmptyStateLine>}
       <div className="flex items-center justify-between gap-2"><Text weight="semibold">{t('requests.headers', { count: String(headers.length) })}</Text><CopyButton text={redactHeaderPairs(headers).map(([name, value]) => `${name}: ${value}`).join('\n')} /></div>
       <HeaderTable key={`${source}-${index}`} headers={headers} revealable={!upstream} />

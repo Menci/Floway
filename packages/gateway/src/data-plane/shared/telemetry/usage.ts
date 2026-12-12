@@ -1,12 +1,10 @@
-import { currentHour } from './hour.ts';
+import { currentHour, type TelemetryModelIdentity } from './types.ts';
 import { getRepo } from '../../../repo/index.ts';
 import type { Repo, TokenUsage, UsageQuantities } from '../../../repo/types.ts';
-import { tokenUsageQuantities, usageMetrics } from '../../../repo/usage-metrics.ts';
-import { priceRequest, type BillableUsage, type PricingRuntimeFacts } from '@floway-dev/protocols/common';
-import type { TelemetryModelIdentity } from '@floway-dev/upstream';
+import { sumInputTokenQuantities, tokenUsageQuantities, usageMetrics } from '../../../repo/usage-metrics.ts';
+import { priceRequest, type BillableUsage, type PricingContext } from '@floway-dev/protocols/common';
 
 const TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image', 'output', 'output_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
-const INPUT_TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
 
 // Drop zero / undefined token categories so a usage map only carries the metrics
 // actually billed. `tier` (a non-numeric service-tier marker) survives the
@@ -23,8 +21,8 @@ export const tokenUsage = (counts: TokenUsage): TokenUsage => {
 
 // Cache-read / cache-write token counts pulled from an OpenAI-shaped `usage`
 // block. The field name and nesting depth vary by upstream; this helper
-// hides the variants so the per-API extractors (openai-chat-completions, openai-completions)
-// see a single normalized pair regardless of which provider answered.
+// hides the variants so the per-API extractor (openai-completions)
+// sees a single normalized pair regardless of which provider answered.
 //
 // Cache-read candidates, in order of preference:
 //   - `prompt_tokens_details.cached_tokens` — OpenAI canonical (vLLM, llama.cpp,
@@ -47,11 +45,6 @@ export const tokenUsage = (counts: TokenUsage): TokenUsage => {
 // no cache fields at all (Together, Perplexity, SiliconFlow, TGI, Ollama-
 // compat, plus most providers without a cache layer) fall through to zero,
 // leaving the whole prompt count on the bare input bucket.
-export interface OpenAICacheTokens {
-  readonly cacheRead: number;
-  readonly cacheWrite: number;
-}
-
 interface OpenAIUsageWithCacheVariants {
   prompt_tokens_details?: {
     cached_tokens?: unknown;
@@ -62,7 +55,10 @@ interface OpenAIUsageWithCacheVariants {
   cached_tokens?: unknown;
 }
 
-export const openAICacheTokensFromUsage = (usage: unknown): OpenAICacheTokens => {
+export const openAICacheTokensFromUsage = (usage: unknown): {
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+} => {
   if (!usage || typeof usage !== 'object') return { cacheRead: 0, cacheWrite: 0 };
   const u = usage as OpenAIUsageWithCacheVariants;
   return {
@@ -93,15 +89,13 @@ const firstNumber = (candidates: readonly unknown[]): number => {
 // This is a statement about one response, not a classification of the
 // upstream. That is enough, because the two conventions agree on every
 // response where the verdict is unavailable.
-export type CachedTokenConvention = 'inclusive' | 'exclusive';
-
 export const cachedTokenConventionFromTotals = (counts: {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly totalTokens: number | undefined;
   readonly cacheRead: number;
   readonly cacheWrite: number;
-}): CachedTokenConvention | null => {
+}): 'inclusive' | 'exclusive' | null => {
   const { inputTokens, outputTokens, totalTokens, cacheRead, cacheWrite } = counts;
   const cached = cacheRead + cacheWrite;
   if (totalTokens === undefined || cached === 0) return null;
@@ -113,7 +107,7 @@ export const cachedTokenConventionFromTotals = (counts: {
   return inclusive ? 'inclusive' : 'exclusive';
 };
 
-export interface CachedTokenCounts {
+interface CachedTokenCounts {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly totalTokens: number | undefined;
@@ -167,96 +161,42 @@ export const foldsExclusiveCacheTokens = (
 
 export interface UsageMeasurement {
   readonly quantities: UsageQuantities;
-  readonly pricingFacts: PricingRuntimeFacts;
-  // Dump frames only expose token measurements; duration counts would be
-  // mislabeled as tokens in the dump UI.
-  readonly dumpTokenUsage: TokenUsage | null;
+  readonly serviceTier?: string | null;
 }
 
 export const requestOnlyUsageMeasurement = (): UsageMeasurement => ({
   quantities: {},
-  pricingFacts: {},
-  dumpTokenUsage: null,
 });
 
 export const tokenUsageMeasurement = (usage: TokenUsage | null): UsageMeasurement => {
   const { tier, ...tokens } = usage ?? {};
-  const inputTokens = INPUT_TOKEN_USAGE_KEYS.reduce((sum, key) => sum + (tokens[key] ?? 0), 0);
   return {
     quantities: tokenUsageQuantities(tokens),
-    pricingFacts: { serviceTier: tier, inputTokens },
-    dumpTokenUsage: usage,
+    ...(tier !== undefined ? { serviceTier: tier } : {}),
   };
 };
 
-// OpenAI Images responses report usage as
-// `{input_tokens, output_tokens, total_tokens, input_tokens_details, output_tokens_details}`,
-// where the details objects split each total into `text_tokens` and
-// `image_tokens`. We map that split onto the billing metrics: bare
-// input/output for the text modality, input_image/output_image for the image
-// modality. The details splits are disjoint and sum to their respective total.
-//
-// When a details object is missing but its total is present, the whole total is
-// charged on the bare metric rather than inventing a split. A present field
-// that is a non-number is treated as a malformed upstream payload (return
-// null) rather than silently coerced.
-export const tokenUsageFromOpenAIImagesBody = (body: unknown): TokenUsage | null => {
-  if (!body || typeof body !== 'object') return null;
-  const { usage } = body as { usage?: unknown };
-  if (!usage || typeof usage !== 'object') return null;
-  const { input_tokens: inputTotal, output_tokens: outputTotal, input_tokens_details: inputDetails, output_tokens_details: outputDetails } = usage as ImagesUsageShape;
-
-  if (inputTotal !== undefined && typeof inputTotal !== 'number') return null;
-  if (outputTotal !== undefined && typeof outputTotal !== 'number') return null;
-  if (inputTotal === undefined && outputTotal === undefined) return null;
-
-  const input = splitModalityCounts('input', 'input_image', inputTotal, inputDetails);
-  if (input === null) return null;
-  const output = splitModalityCounts('output', 'output_image', outputTotal, outputDetails);
-  if (output === null) return null;
-
-  return tokenUsage({ ...input, ...output });
-};
-
-interface ImagesUsageShape {
-  input_tokens?: unknown;
-  output_tokens?: unknown;
-  input_tokens_details?: unknown;
-  output_tokens_details?: unknown;
-}
-
-const splitModalityCounts = (
-  textUsageKey: Exclude<keyof TokenUsage, 'tier'>,
-  imageUsageKey: Exclude<keyof TokenUsage, 'tier'>,
-  total: number | undefined,
-  details: unknown,
-): TokenUsage | null => {
-  if (total === undefined) return {};
-  if (details === undefined) return { [textUsageKey]: total };
-  if (!details || typeof details !== 'object') return null;
-  const { text_tokens: text, image_tokens: image } = details as { text_tokens?: unknown; image_tokens?: unknown };
-  if (text !== undefined && typeof text !== 'number') return null;
-  if (image !== undefined && typeof image !== 'number') return null;
-  // A details object that carries neither split is as good as absent.
-  if (text === undefined && image === undefined) return { [textUsageKey]: total };
-  return { [textUsageKey]: text ?? 0, [imageUsageKey]: image ?? 0 };
+const pricingContextFromUsage = (measurement: UsageMeasurement): PricingContext => {
+  const inputTokens = sumInputTokenQuantities(measurement.quantities);
+  return {
+    ...(measurement.serviceTier !== undefined ? { serviceTier: measurement.serviceTier } : {}),
+    ...(inputTokens !== null ? { inputTokens } : {}),
+  };
 };
 
 export const recordUsage = async (
   keyId: string,
   modelIdentity: TelemetryModelIdentity,
-  quantities: UsageQuantities,
-  pricingFacts: PricingRuntimeFacts,
+  measurement: UsageMeasurement,
   repo: Repo = getRepo(),
 ): Promise<void> => {
-  const priced = priceRequest(modelIdentity.pricing, pricingFacts);
-  const metrics = usageMetrics(quantities, priced.rates);
+  const priced = priceRequest(modelIdentity.pricing, pricingContextFromUsage(measurement));
+  const metrics = usageMetrics(measurement.quantities, priced.rates);
   await Promise.all([
     repo.usage.record({
       keyId,
       model: modelIdentity.model,
       upstream: modelIdentity.upstream,
-      modelKey: modelIdentity.modelKey,
       hour: currentHour(),
       pricingSelector: priced.selector,
       requests: 1,
@@ -264,16 +204,6 @@ export const recordUsage = async (
     }),
     repo.apiKeys.setLastUsedAt(keyId, new Date().toISOString()),
   ]);
-};
-
-export const recordTokenUsage = async (
-  keyId: string,
-  modelIdentity: TelemetryModelIdentity,
-  usage: TokenUsage | null,
-  repo: Repo = getRepo(),
-): Promise<void> => {
-  const measurement = tokenUsageMeasurement(usage);
-  await recordUsage(keyId, modelIdentity, measurement.quantities, measurement.pricingFacts, repo);
 };
 
 // `BillableUsage` is already the canonical exclusive/split shape, so pricing is

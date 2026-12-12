@@ -4,13 +4,13 @@ import { usageToIR } from './usage.ts';
 import type { ToolNameContext } from '../../../composition/request/tool-names.ts';
 import { IRAbsent } from '../../../ir/output/absent.ts';
 import { createIRBuilder, type IRItemHandle, type IRPartHandle, type IRWriteHandle, type IRRelativePath } from '../../../ir/output/builder.ts';
-import type { IRErrorPayload } from '../../../ir/output/error.ts';
 import type { IRRecord } from '../../../ir/output/records.ts';
 import type { IROutputSourceCitation } from '../../../ir/output/types.ts';
 import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, type ReadFieldStates, type ReadFieldState, type TextFragmentId } from '../../../round-trip/reference/reference-builder.ts';
 import { unwrapCustomToolInput } from '../../../shared/custom-tool.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
+import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIChatCompletionsEventAccumulator,
@@ -19,6 +19,7 @@ import {
   type OpenAIChatCompletionsAssistantDeltaEx,
   type OpenAIChatCompletionsLogprobs,
   type OpenAIChatCompletionsStreamEvent,
+  type OpenAIChatCompletionsStreamEventEx,
   type OpenAIChatCompletionsToolCallDeltaEx,
   type OpenAIChatCompletionsUsageEx,
 } from '@floway-dev/protocols/openai-chat-completions';
@@ -32,8 +33,7 @@ interface ChatToolState {
   pendingInput: string;
   pendingTextFragmentIds: TextFragmentId[];
   fieldState?: ChatToolFieldState;
-  custom: boolean;
-  wrapped: boolean;
+  kind: 'custom' | 'wrapped_custom' | 'enveloped' | 'function';
   callIdAssigned: boolean;
   emittedName?: string;
 }
@@ -47,7 +47,6 @@ type ChatChoiceEvent = Omit<NativeChatChoice, 'delta'> & {
 };
 type ChatChunk = Omit<OpenAIChatCompletionsStreamEvent, keyof { choices: unknown }> & {
   choices: ChatChoiceEvent[];
-  error?: IRErrorPayload | string | null;
 };
 
 const isDelta = (value: unknown): value is ChatDelta => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -121,8 +120,9 @@ interface ChatChoiceState {
 }
 
 export const readOpenAIChatCompletionsEvents = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>,
+  frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEventEx>>,
   options: Partial<ToolNameContext> & {
+    envelopedFunctionToolNames?: ReadonlySet<string>;
     roundTrip: RoundTripReader<'openaiChatCompletions'>;
   },
 ): AsyncGenerator<IRRecord> {
@@ -279,10 +279,11 @@ export const readOpenAIChatCompletionsEvents = async function* (
   const closeTool = (tool: ChatToolState, status: 'completed' | 'incomplete' = 'completed'): void => {
     if (tool.item === undefined) throw new TypeError('Completed tool calls require a name');
     if (!tool.item.isOpen) return;
-    if (tool.wrapped) {
+    if (tool.kind === 'wrapped_custom') {
       const input = unwrapCustomToolInput(tool.pendingInput);
       if (input !== '') tool.item.append('input', input);
-      tool.pendingTextFragmentIds = [];
+    } else if (tool.kind === 'enveloped' && tool.pendingInput !== '') {
+      tool.item.append('arguments', unwrapToolArguments(tool.pendingInput).json);
     }
     tool.item.end(status);
   };
@@ -374,15 +375,14 @@ export const readOpenAIChatCompletionsEvents = async function* (
       // https://github.com/openai/openai-node/blob/2b12eabd29733c8de495bb183b41632e091b4994/src/lib/ChatCompletionStream.ts#L1457-L1475
       // https://github.com/openai/openai-node/blob/2b12eabd29733c8de495bb183b41632e091b4994/src/lib/ChatCompletionStream.ts#L1564-L1575
       // https://github.com/openai/openai-node/issues/265
-      if (choice.currentTool !== undefined && !choice.currentTool.custom) closeTool(choice.currentTool);
+      if (choice.currentTool !== undefined && choice.currentTool.kind !== 'custom') closeTool(choice.currentTool);
       closeMessage(choice);
       closeReasoning(choice);
       tool = {
         name: '',
         pendingInput: '',
         pendingTextFragmentIds: [],
-        custom: call.type === 'custom' || call.custom !== undefined,
-        wrapped: false,
+        kind: call.type === 'custom' || call.custom !== undefined ? 'custom' : 'function',
         callIdAssigned: false,
       };
       choice.tools.set(call.index, tool);
@@ -417,7 +417,12 @@ export const readOpenAIChatCompletionsEvents = async function* (
       }
       textFragmentId = appendReadField(options.roundTrip.builder, field, fragment);
     }
-    tool.wrapped = !tool.custom && options.customToolNames?.has(tool.name) === true;
+    if (tool.kind !== 'custom') {
+      tool.kind = options.customToolNames?.has(tool.name) === true ? 'wrapped_custom'
+        : options.envelopedFunctionToolNames?.has(tool.name) === true ? 'enveloped'
+          : 'function';
+    }
+    const buffersInput = tool.kind === 'wrapped_custom' || tool.kind === 'enveloped';
     if (tool.item === undefined && fragment !== undefined) {
       tool.pendingInput += fragment;
       if (textFragmentId !== undefined) tool.pendingTextFragmentIds.push(textFragmentId);
@@ -430,19 +435,19 @@ export const readOpenAIChatCompletionsEvents = async function* (
       // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/lib/ChatCompletionStream.ts#L2059-L2107
       // Clients such as the Vercel AI SDK reject a first tool delta without one:
       // https://github.com/vercel/ai/blob/ba05943b69ad070558bb5bc912da99ec66d7d263/packages/provider-utils/src/streaming-tool-call-tracker.ts#L356-L395
-      const custom = tool.custom || tool.wrapped;
+      const custom = tool.kind === 'custom' || tool.kind === 'wrapped_custom';
       const callId = call.index === -1 ? IRAbsent : tool.id;
       tool.item = createItem(index, choice, custom
         ? { type: 'custom_tool_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), input: '' }
         : { type: 'function_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), arguments: '' });
       tool.callIdAssigned = callId !== undefined;
       tool.emittedName = tool.name;
-      if (!tool.wrapped && tool.pendingInput !== '') {
+      if (!buffersInput && tool.pendingInput !== '') {
         const textFragmentIds = tool.pendingTextFragmentIds;
-        tool.item.append(custom ? 'input' : 'arguments', tool.pendingInput, textFragmentIds.length > 0 ? textFragmentIds : undefined);
+        tool.item.append(tool.kind === 'custom' ? 'input' : 'arguments', tool.pendingInput, textFragmentIds.length > 0 ? textFragmentIds : undefined);
         tool.pendingInput = '';
-        tool.pendingTextFragmentIds = [];
       }
+      tool.pendingTextFragmentIds = [];
     } else if (tool.item !== undefined) {
       if (tool.name !== tool.emittedName) {
         // A rename updates both parts of the identity; null clears an earlier namespace.
@@ -455,8 +460,8 @@ export const readOpenAIChatCompletionsEvents = async function* (
         tool.item.assign('call_id', tool.id);
         tool.callIdAssigned = true;
       }
-      if (fragment !== undefined && fragment !== '' && !tool.wrapped) tool.item.append(tool.custom ? 'input' : 'arguments', fragment, textFragmentId === undefined ? undefined : [textFragmentId]);
-      if (fragment !== undefined && tool.wrapped) tool.pendingInput += fragment;
+      if (fragment !== undefined && fragment !== '' && !buffersInput) tool.item.append(tool.kind === 'custom' ? 'input' : 'arguments', fragment, textFragmentId === undefined ? undefined : [textFragmentId]);
+      if (fragment !== undefined && buffersInput) tool.pendingInput += fragment;
     }
   };
 
@@ -515,8 +520,13 @@ export const readOpenAIChatCompletionsEvents = async function* (
 
   for await (const frame of frames) {
     if (frame.type === 'done') { yield* finish(); return; }
+    if ('error' in frame.event && frame.event.error != null && frame.event.error !== '') {
+      ir.event({ type: 'error', error: openaiChatCompletionsErrorFromEvent(frame.event.error) });
+      yield* ir.drain();
+      return;
+    }
+    if (!('choices' in frame.event)) continue;
     const chunk: ChatChunk = frame.event;
-    if (chunk.error != null && chunk.error !== '') { ir.event({ type: 'error', error: openaiChatCompletionsErrorFromEvent(chunk.error) }); yield* ir.drain(); return; }
     const model = typeof chunk.model === 'string' && chunk.model !== '' ? chunk.model : undefined;
     if (model !== undefined) {
       ir.assign(['model'], model);

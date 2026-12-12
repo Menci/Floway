@@ -20,8 +20,11 @@
 //   'inner-tls'        — TLS handshake to the upstream over the proxy's
 //                        post-handshake stream failed.
 
+import { HTTP_TRANSPORT_FAILURE } from '@floway-dev/http';
+
 export class ProxyDialError extends Error {
   override readonly name = 'ProxyDialError';
+  readonly [HTTP_TRANSPORT_FAILURE]: boolean;
 
   constructor(
     message: string,
@@ -35,5 +38,6 @@ export class ProxyDialError extends Error {
     options?: { cause?: unknown },
   ) {
     super(message, options);
+    this[HTTP_TRANSPORT_FAILURE] = stage !== 'config';
   }
 }

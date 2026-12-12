@@ -11,7 +11,7 @@ const buildWithTestSidecar = (payload: AnthropicMessagesPayload) =>
 
 test('content-backed document tool output is lifted with its document tags', async () => {
   const result = await buildWithTestSidecar({
-    model: 'm', max_tokens: 32, messages: [
+    max_tokens: 32, messages: [
       { role: 'assistant', content: [{ type: 'tool_use', id: 'c', name: 'read', input: {} }] },
       {
         role: 'user',
@@ -42,7 +42,6 @@ test('content-backed document tool output is lifted with its document tags', asy
 
 test('buildTargetPayload maps thinking.disabled to reasoning_effort none', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     max_tokens: 256,
     thinking: { type: 'disabled' },
     messages: [{ role: 'user', content: 'hi' }],
@@ -56,7 +55,6 @@ test.each([
 ])('buildTargetPayload rejects named tool_choice for an undeclared tool', async ({ tools, name }) => {
   await assertRejects(
     () => buildWithTestSidecar({
-      model: 'gpt-test',
       max_tokens: 256,
       messages: [{ role: 'user', content: 'hello' }],
       tools,
@@ -68,7 +66,6 @@ test.each([
 
 test('buildTargetPayload drops filtered-native tool_choice and rewrites assistant native web-search history as tool-call history', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     max_tokens: 256,
     tool_choice: { type: 'any' },
     tools: [{ type: 'web_search_20260209', name: 'NativeSearch' }],
@@ -125,9 +122,8 @@ test('buildTargetPayload drops filtered-native tool_choice and rewrites assistan
   ]);
 });
 
-test('buildTargetPayload preserves mixed user/tool_result chronology', async () => {
+test('buildTargetPayload groups contiguous tool results before interleaved user messages', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     max_tokens: 256,
     messages: [
       {
@@ -157,10 +153,10 @@ test('buildTargetPayload preserves mixed user/tool_result chronology', async () 
         { id: 'toolu_2', type: 'function', function: { name: 'second_lookup', arguments: '{}' } },
       ],
     },
-    { role: 'user', content: 'First question.' },
     { role: 'tool', tool_call_id: 'toolu_1', content: 'first' },
-    { role: 'user', content: 'Follow-up.' },
     { role: 'tool', tool_call_id: 'toolu_2', content: 'second' },
+    { role: 'user', content: 'First question.' },
+    { role: 'user', content: 'Follow-up.' },
   ]);
 });
 
@@ -172,7 +168,6 @@ test('buildTargetPayload wraps output_config.format json_schema as response_form
     additionalProperties: false,
   };
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     max_tokens: 256,
     messages: [{ role: 'user', content: 'Hi' }],
     output_config: { format: { type: 'json_schema', schema } },
@@ -186,7 +181,6 @@ test('buildTargetPayload wraps output_config.format json_schema as response_form
 
 test('buildTargetPayload maps speed:fast to service_tier:fast on the outbound OpenAI Chat Completions payload', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     max_tokens: 256,
     speed: 'fast',
     messages: [{ role: 'user', content: 'hi' }],
@@ -197,7 +191,7 @@ test('buildTargetPayload maps speed:fast to service_tier:fast on the outbound Op
 
 test.each([true])('maps disable_parallel_tool_use %s without changing declarations', async disabled => {
   const result = await buildWithTestSidecar({
-    model: 'm', max_tokens: 32, messages: [],
+    max_tokens: 32, messages: [],
     tools: [{ name: 'f', input_schema: { type: 'object', properties: {} } }],
     tool_choice: { type: 'auto', disable_parallel_tool_use: disabled },
   });

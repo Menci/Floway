@@ -8,20 +8,14 @@ import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
 import {
   createApp,
   initBackgroundSchedulerResolver,
-  initOpenAIResponsesWebSocketUpgradeResolver,
+  initGatewayRuntimeBindingsResolver,
   initRepo,
+  initWebSocketUpgradeResolver,
   runScheduledMaintenance,
   SqlRepo,
-  type PipelineRuntimeBindings,
+  type GatewayRuntimeBindings,
 } from '@floway-dev/gateway';
 import { getEnvOptional } from '@floway-dev/platform';
-import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
-import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
-import { claudeCodeUpstreamPlugin } from '@floway-dev/upstream-claude-code';
-import { copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
-import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
-import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
-import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
 
 // In Node we don't have Workers' executionCtx.waitUntil — there's no request
 // lifecycle to attach background work to — so the resolver fire-and-forgets
@@ -31,8 +25,12 @@ initBackgroundSchedulerResolver(_c => promise => {
   promise.catch(err => console.error('[background]', err));
 });
 
-initOpenAIResponsesWebSocketUpgradeResolver((c, events) =>
-  upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) }));
+initWebSocketUpgradeResolver((c, events, upgradeHeaders) => {
+  for (const [name, value] of upgradeHeaders ?? []) {
+    c.header(name, value, { append: true });
+  }
+  return upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) });
+});
 
 const platform = bootstrapNodePlatform();
 const port = Number(getEnvOptional('PORT', '8788'));
@@ -53,27 +51,16 @@ await applyMigrations(platform.db);
 const repo = new SqlRepo(platform.db, platform.fileStore);
 initRepo(repo);
 
-const pipelineBindings: PipelineRuntimeBindings = {
+const runtimeBindings: GatewayRuntimeBindings = {
   repo,
   imageProcessor: platform.imageProcessor,
-  imageCacheStore: platform.imageCacheStore,
+  externalResourceFetcher: platform.externalResourceFetcher,
   dumpStore: platform.dumpStore,
   dumpBroker: platform.dumpBroker,
-  fileStore: platform.fileStore,
 };
+initGatewayRuntimeBindingsResolver(() => runtimeBindings);
 
-const app = createApp({
-  plugins: [
-    azureUpstreamPlugin,
-    chatgptUpstreamPlugin,
-    claudeCodeUpstreamPlugin,
-    copilotUpstreamPlugin,
-    customUpstreamPlugin,
-    kimiCodeUpstreamPlugin,
-    ollamaUpstreamPlugin,
-  ],
-  resolvePipelineBindings: () => pipelineBindings,
-});
+const app = createApp();
 
 const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 

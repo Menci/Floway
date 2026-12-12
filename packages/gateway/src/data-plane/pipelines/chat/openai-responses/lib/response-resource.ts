@@ -63,8 +63,19 @@ const completeUsageOrNull = (
 ): ClientOpenAIResponsesUsage | null =>
   usage === null ? null : completeUsage(usage);
 
+// Request defaults retained across streaming responses, excluding `input` so
+// multi-megabyte conversation histories become eligible for GC immediately.
+export type ResponseResourceRequestDefaults = Omit<CanonicalOpenAIResponsesPayload, 'input'>;
+
+export const extractResponseResourceRequestDefaults = (
+  request: CanonicalOpenAIResponsesPayload,
+): ResponseResourceRequestDefaults => {
+  const { input: _input, ...defaults } = request;
+  return defaults;
+};
+
 export interface ResponseResourceSources {
-  readonly request: CanonicalOpenAIResponsesPayload;
+  readonly request: ResponseResourceRequestDefaults;
   readonly createdAt: number;
   readonly stored: boolean;
 }

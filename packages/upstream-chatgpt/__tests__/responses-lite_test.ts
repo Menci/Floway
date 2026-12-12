@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'vitest';
 
-import { encodeChatGPTResponsesLiteRequest, type ChatGPTResponsesBody } from '../src/responses-lite.ts';
-import type { OpenAIResponsesInputAdditionalToolsItem, CanonicalOpenAIResponsesInputItem, OpenAIResponsesTool } from '@floway-dev/protocols/openai-responses';
+import { encodeChatGPTResponsesLiteRequest } from '../src/responses-lite.ts';
+import type {
+  CanonicalOpenAIResponsesInputItem,
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesInputAdditionalToolsItem,
+  OpenAIResponsesTool,
+} from '@floway-dev/protocols/openai-responses';
 
-const requestBody = (overrides: Partial<ChatGPTResponsesBody> = {}): ChatGPTResponsesBody => ({
+const requestBody = (overrides: Partial<CanonicalOpenAIResponsesPayload> = {}): CanonicalOpenAIResponsesPayload => ({
   input: [{ type: 'message', role: 'user', content: 'hello' }],
   ...overrides,
 });
@@ -86,5 +91,31 @@ describe('Codex Responses Lite request encoding', () => {
     expect(encoded.body.input[2]).toMatchObject({ output: [{ type: 'input_image', image_url: image.image_url }] });
     expect(encoded.body.input[0]).toMatchObject({ tools: [{ tools: [{ parameters: { examples: [schemaImage] } }] }] });
     expect(image.detail).toBe('high');
+  });
+
+  test('skips prepending a redundant empty additional_tools item when input already has one and body.tools is absent (Q8)', () => {
+    const existingCarrier = additionalTools('at_existing', [customTool('shell')]);
+    const userTurn = { type: 'message' as const, role: 'user' as const, content: 'hi' };
+
+    const withInstructions = encodeChatGPTResponsesLiteRequest(requestBody({
+      instructions: 'Base instructions',
+      input: [existingCarrier, userTurn],
+    }), 'thread');
+    expect(withInstructions.body.input).toHaveLength(3);
+    expect(withInstructions.body.input[0]).toMatchObject({
+      type: 'message',
+      role: 'developer',
+      content: [{ type: 'input_text', text: 'Base instructions' }],
+      internal_chat_message_metadata_passthrough: { content_item_kinds: ['model.base_instructions'] },
+    });
+    expect(withInstructions.body.input[1]).toBe(existingCarrier);
+    expect(withInstructions.body.input[2]).toEqual(userTurn);
+    expect(withInstructions.movedFields).toEqual({ instructions: 'Base instructions' });
+
+    const withoutInstructions = encodeChatGPTResponsesLiteRequest(requestBody({
+      input: [existingCarrier, userTurn],
+    }), 'thread');
+    expect(withoutInstructions.body.input).toEqual([existingCarrier, userTurn]);
+    expect(withoutInstructions.movedFields).toEqual({});
   });
 });

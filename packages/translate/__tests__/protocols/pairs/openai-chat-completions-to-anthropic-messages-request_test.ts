@@ -15,7 +15,7 @@ function mkPayload(
     messages: OpenAIChatCompletionsPayloadEx['messages'];
   },
 ): OpenAIChatCompletionsPayloadEx {
-  return { model: 'claude-sonnet-4', stream: true, ...overrides };
+  return { stream: true, ...overrides };
 }
 
 function assistantBlocks(result: AnthropicMessagesPayload, msgIndex = 0): AnthropicMessagesAssistantContentBlock[] {

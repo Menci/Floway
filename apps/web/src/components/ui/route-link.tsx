@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode } from 'react';
-import { useHref, useLinkClickHandler } from 'react-router';
+import { useHref, useLinkClickHandler, type NavigateOptions } from 'react-router';
 
 import { fluentComponents } from '../../fluent';
 import { pageNavigation } from '../../lib/page-navigation';
@@ -20,9 +20,13 @@ export interface RouteAddress {
 // in state and writing the URL after it; the address then only has to say where
 // that view lives. Without it the plain click is the router's, and a page change
 // carries the mark ../../lib/page-navigation.ts describes.
-export function useRouteAddress(to: string, onActivate?: () => void): RouteAddress {
+export function useRouteAddress(
+  to: string,
+  onActivate?: () => void,
+  navigationOptions: NavigateOptions = pageNavigation,
+): RouteAddress {
   const href = useHref(to);
-  const routerClick = useLinkClickHandler<HTMLElement>(to, pageNavigation);
+  const routerClick = useLinkClickHandler<HTMLElement>(to, navigationOptions);
   return {
     href,
     onClick: event => {

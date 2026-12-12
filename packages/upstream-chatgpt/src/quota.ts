@@ -1,7 +1,7 @@
 import { isUnsafeObjectKey } from './auth/guards.ts';
 import { findChatGPTAccountIndex, readChatGPTUpstreamState, replaceChatGPTAccount, type ChatGPTQuotaSnapshot, type ChatGPTQuotaSnapshotMap } from './state.ts';
 import { chatgptMetrics } from './upstream-metrics.ts';
-import { recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamStateRepo } from '@floway-dev/upstream';
 
 export const CHATGPT_QUOTA_UNKNOWN_ACTIVE_LIMIT = 'unknown';
 
@@ -41,30 +41,30 @@ interface ParseChatGPTQuotaOptions {
 
 export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPTQuotaOptions): ChatGPTQuotaSnapshot => {
   const snapshot: ChatGPTQuotaSnapshot = { observed_at: options.now.toISOString() };
-  const assign = snapshot as unknown as Record<string, unknown>;
 
-  const setString = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
+  const readString = (header: string): string | undefined => {
     const v = headers.get(header);
-    if (v === null) return;
+    if (v === null) return undefined;
     const trimmed = v.trim();
-    if (trimmed !== '') assign[key] = trimmed;
+    return trimmed === '' ? undefined : trimmed;
   };
-  const setNumber = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
+  const readNumber = (header: string): number | undefined => {
     const v = headers.get(header);
-    if (v === null) return;
+    if (v === null) return undefined;
     // Blank rather than absent is how this backend reports a field that does
     // not apply -- a plan with no secondary window, an account with no credit
     // balance -- and `Number('')` is 0, which would render as a confident zero.
-    if (v.trim() === '') return;
+    if (v.trim() === '') return undefined;
     const n = Number(v);
-    if (Number.isFinite(n)) assign[key] = n;
+    return Number.isFinite(n) ? n : undefined;
   };
-  const setBool = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
+  const readBool = (header: string): boolean | undefined => {
     const v = headers.get(header);
-    if (v === null) return;
+    if (v === null) return undefined;
     const lower = v.toLowerCase();
-    if (lower === 'true') assign[key] = true;
-    else if (lower === 'false') assign[key] = false;
+    if (lower === 'true') return true;
+    if (lower === 'false') return false;
+    return undefined;
   };
   // Upstream renamed this reading on 2025-10-17: `-reset-at` states the instant
   // outright, where `-reset-after-seconds` states the offset from receipt. Both
@@ -94,21 +94,26 @@ export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPT
     return new Date(options.now.getTime() + seconds * 1000).toISOString();
   };
 
-  const setReset = (key: keyof ChatGPTQuotaSnapshot, prefix: string): void => {
-    const instant = resetInstant(prefix);
-    if (instant !== undefined) assign[key] = instant;
-  };
-
-  setString('active_limit', 'x-codex-active-limit');
-  setString('plan_type', 'x-codex-plan-type');
-  setNumber('primary_used_percent', 'x-codex-primary-used-percent');
-  setNumber('primary_window_minutes', 'x-codex-primary-window-minutes');
-  setReset('primary_reset_after_at', 'x-codex-primary');
-  setNumber('secondary_used_percent', 'x-codex-secondary-used-percent');
-  setNumber('secondary_window_minutes', 'x-codex-secondary-window-minutes');
-  setReset('secondary_reset_after_at', 'x-codex-secondary');
-  setBool('credits_has_credits', 'x-codex-credits-has-credits');
-  setNumber('credits_balance', 'x-codex-credits-balance');
+  const activeLimit = readString('x-codex-active-limit');
+  if (activeLimit !== undefined) snapshot.active_limit = activeLimit;
+  const planType = readString('x-codex-plan-type');
+  if (planType !== undefined) snapshot.plan_type = planType;
+  const primaryUsedPercent = readNumber('x-codex-primary-used-percent');
+  if (primaryUsedPercent !== undefined) snapshot.primary_used_percent = primaryUsedPercent;
+  const primaryWindowMinutes = readNumber('x-codex-primary-window-minutes');
+  if (primaryWindowMinutes !== undefined) snapshot.primary_window_minutes = primaryWindowMinutes;
+  const primaryResetAfterAt = resetInstant('x-codex-primary');
+  if (primaryResetAfterAt !== undefined) snapshot.primary_reset_after_at = primaryResetAfterAt;
+  const secondaryUsedPercent = readNumber('x-codex-secondary-used-percent');
+  if (secondaryUsedPercent !== undefined) snapshot.secondary_used_percent = secondaryUsedPercent;
+  const secondaryWindowMinutes = readNumber('x-codex-secondary-window-minutes');
+  if (secondaryWindowMinutes !== undefined) snapshot.secondary_window_minutes = secondaryWindowMinutes;
+  const secondaryResetAfterAt = resetInstant('x-codex-secondary');
+  if (secondaryResetAfterAt !== undefined) snapshot.secondary_reset_after_at = secondaryResetAfterAt;
+  const creditsHasCredits = readBool('x-codex-credits-has-credits');
+  if (creditsHasCredits !== undefined) snapshot.credits_has_credits = creditsHasCredits;
+  const creditsBalance = readNumber('x-codex-credits-balance');
+  if (creditsBalance !== undefined) snapshot.credits_balance = creditsBalance;
 
   if (options.isRateLimited) {
     const until = chatgptQuotaRestrictionUntil(snapshot);
@@ -131,7 +136,7 @@ export const hasChatGPTQuotaReading = (snapshot: ChatGPTQuotaSnapshot): boolean 
 // dashboard reads this -- the data plane routes without consulting it -- so
 // withholding a reading buys nothing and costs the page the only answer it has.
 export const getChatGPTQuota = async (
-  repo: UpstreamsRepoSlim,
+  repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
 ): Promise<ChatGPTQuotaSnapshotMap | null> => {
@@ -168,7 +173,7 @@ export const putChatGPTQuota = async (
 // redemption, and the next ChatGPT response will repopulate the same slot.
 // https://github.com/openai/codex/blob/ac7634b9f73ec1bf96466be7a5869f0949d20b30/codex-rs/app-server/README.md#8-earned-rate-limit-resets-chatgpt
 export const clearChatGPTQuota = async (
-  repo: UpstreamsRepoSlim,
+  repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
 ): Promise<void> => {

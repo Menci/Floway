@@ -491,7 +491,7 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
   const hoverTarget = hoverState?.target ?? null;
 
   const highlightTagKey = hoverTarget
-    ? `${hoverTarget.primaryKey}|${hoverTarget.primaryInvisible ? 'invisible' : ''}|${hoverTarget.candidates.length}`
+    ? `${i18n.language}|${hoverTarget.primaryKey}|${hoverTarget.primaryInvisible ? 'invisible' : ''}|${hoverTarget.candidates.length}`
     : '';
   const canAnchorHighlight = Boolean(
     altPressed && hoverTarget && supportsCssAnchorPositioning() && canAttachCssAnchor(hoverTarget.element),
@@ -534,7 +534,7 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
 
   const highlightMetaParts: string[] = [];
   if (hoverTarget?.primaryInvisible) {
-    highlightMetaParts.push('invisible');
+    highlightMetaParts.push(t('common.uiTextEditor.hiddenLabel'));
   }
   if (hoverTarget && hoverTarget.candidates.length > 1) {
     highlightMetaParts.push(`+${hoverTarget.candidates.length - 1}`);

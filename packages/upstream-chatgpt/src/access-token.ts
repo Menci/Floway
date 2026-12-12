@@ -7,14 +7,15 @@ import {
   type ChatGPTAccessTokenEntry,
   type ChatGPTAccountCredential,
 } from './state.ts';
+import type { Fetcher } from '@floway-dev/http';
+import { secret, type Secret } from '@floway-dev/pipeline';
 import {
   resolveOAuthAccessToken,
   UpstreamGoneError,
-  type Fetcher,
   type OAuthAccountState,
   type OAuthDetach,
   type OAuthTokenResolution,
-  type UpstreamsRepoSlim,
+  type UpstreamStateRepo,
 } from '@floway-dev/upstream';
 
 export type { ChatGPTAccessTokenEntry };
@@ -41,7 +42,7 @@ const REFRESH_SKEW_MS = 5 * 60 * 1000;
 // expiry signal such a credential has. For a renewable credential the same
 // unknown expiry reads as unusable instead: it can just mint a new one, and a
 // token of unknown remaining life is not worth a request.
-const isAccessTokenUsable = (entry: ChatGPTAccessTokenEntry, renewable: boolean): boolean => {
+export const isChatGPTAccessTokenUsable = (entry: ChatGPTAccessTokenEntry, renewable: boolean): boolean => {
   if (entry.expiresAt === null) return !renewable;
   return entry.expiresAt > Date.now() + (renewable ? REFRESH_SKEW_MS : 0);
 };
@@ -95,10 +96,10 @@ const mergeChatGPTAccessTokenEntry = (
 };
 
 interface PersistChatGPTAccessTokenOptions {
-  repo: UpstreamsRepoSlim;
+  repo: UpstreamStateRepo;
   upstreamId: string;
   accountId: string | null;
-  entry: ChatGPTAccessTokenEntry | null;
+  entry: ChatGPTAccessTokenEntry;
   where: string;
   fallbackPlan?: ChatGPTPlanObservation | undefined;
 }
@@ -107,7 +108,7 @@ interface PersistChatGPTAccessTokenOptions {
 // write that loses its race is simply replayed against the winner's document
 // and both changes survive. Storage failures propagate so the request path
 // surfaces them rather than silently running on a stale cached token.
-const persistAccessToken = async (opts: PersistChatGPTAccessTokenOptions): Promise<ChatGPTAccessTokenEntry | null> => {
+const persistAccessToken = async (opts: PersistChatGPTAccessTokenOptions): Promise<ChatGPTAccessTokenEntry> => {
   // The mutator is replayed on a lost race, so the diagnostic is recorded and
   // emitted once afterwards rather than logged from inside it.
   let accountMissing = false;
@@ -121,12 +122,7 @@ const persistAccessToken = async (opts: PersistChatGPTAccessTokenOptions): Promi
         return current;
       }
       accountMissing = false;
-      // Invalidating an already-null slot has nothing to write — the case where
-      // a 401 retry races a concurrent refresh that already cleared the token.
-      if (opts.entry === null && state.accounts[idx].accessToken === null) return current;
-      effectiveEntry = opts.entry === null
-        ? null
-        : mergeChatGPTAccessTokenEntry(opts.entry, state.accounts[idx].accessToken, opts.fallbackPlan);
+      effectiveEntry = mergeChatGPTAccessTokenEntry(opts.entry, state.accounts[idx].accessToken, opts.fallbackPlan);
       if (JSON.stringify(effectiveEntry) === JSON.stringify(state.accounts[idx].accessToken)) return current;
       return replaceChatGPTAccount(state, idx, account => ({ ...account, accessToken: effectiveEntry }));
     });
@@ -144,24 +140,12 @@ const persistAccessToken = async (opts: PersistChatGPTAccessTokenOptions): Promi
   return effectiveEntry;
 };
 
-export const putChatGPTAccessToken = async (
-  repo: UpstreamsRepoSlim,
-  upstreamId: string,
-  accountId: string | null,
-  entry: ChatGPTAccessTokenEntry,
-  fallbackPlan?: ChatGPTPlanObservation,
-): Promise<ChatGPTAccessTokenEntry> =>
-  (await persistAccessToken({ repo, upstreamId, accountId, entry, where: 'putChatGPTAccessToken', fallbackPlan })) ?? entry;
-
 export const invalidateChatGPTAccessToken = async (
-  repo: UpstreamsRepoSlim,
+  repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
-  expectedToken?: string,
+  expectedToken: string,
 ): Promise<ChatGPTAccessTokenEntry | null> => {
-  if (expectedToken === undefined) {
-    return await persistAccessToken({ repo, upstreamId, accountId, entry: null, where: 'invalidateChatGPTAccessToken' });
-  }
   let retained: ChatGPTAccessTokenEntry | null = null;
   await repo.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
@@ -182,6 +166,21 @@ export interface EnsureChatGPTAccessTokenOptions {
   readonly signal?: AbortSignal;
   readonly detach?: OAuthDetach;
   readonly timeoutMs?: number;
+  // Optional pre-loaded account snapshot from the caller's single fresh DB
+  // read. Consumed once on the initial resolution attempt so the hot path
+  // issues only one `getById`; race recovery and recursive retries still read
+  // fresh state from storage.
+  readonly initialAccount?: ChatGPTAccountCredential;
+}
+
+export interface ChatGPTAccessTokenLease {
+  readonly entry: ChatGPTAccessTokenEntry;
+  readonly freshlyMinted: boolean;
+  readonly authorizationHeader: Secret<string>;
+  // Compare-and-clears `entry.token` on 401 retry. Returns a sibling's winning
+  // token ONLY when it passes the renewable usability gate; otherwise returns
+  // `null` so the caller force-mints a fresh token.
+  readonly invalidateAndCheckSibling: () => Promise<ChatGPTAccessTokenEntry | null>;
 }
 
 const toOAuthAccountState = (
@@ -193,7 +192,7 @@ const toOAuthAccountState = (
     active: account.state === 'active',
     refreshToken: account.refresh_token,
     accessToken: account.accessToken,
-    accessTokenUsable: account.accessToken !== null && isAccessTokenUsable(account.accessToken, renewable),
+    accessTokenUsable: account.accessToken !== null && isChatGPTAccessTokenUsable(account.accessToken, renewable),
   };
 };
 
@@ -207,8 +206,8 @@ const toOAuthAccountState = (
 // `invalid_refresh_token`, `invalid_client`, `unauthorized_client`,
 // `access_denied`) signal credential death under any race scenario and skip
 // recovery.
-export const resolveChatGPTAccessToken = async (
-  repo: UpstreamsRepoSlim,
+const resolveChatGPTAccessToken = async (
+  repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
   mint: (refreshToken: string, signal: AbortSignal) => Promise<ChatGPTAccessTokenEntry>,
@@ -218,6 +217,7 @@ export const resolveChatGPTAccessToken = async (
   // `null` is a legitimate account id, so JSON serialization keeps it distinct
   // from the literal string "null".
   const key = JSON.stringify(['chatgpt', upstreamId, accountId]);
+  let preloadedAccount = options.initialAccount;
 
   return await resolveOAuthAccessToken<ChatGPTAccessTokenEntry, ChatGPTAccessTokenEntry, ChatGPTAccountCredential>({
     key,
@@ -226,6 +226,11 @@ export const resolveChatGPTAccessToken = async (
     ...(options.detach === undefined ? {} : { detach: options.detach }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     loadAccount: async () => {
+      if (preloadedAccount !== undefined) {
+        const account = preloadedAccount;
+        preloadedAccount = undefined;
+        return toOAuthAccountState(account);
+      }
       const fresh = await repo.getById(upstreamId);
       if (!fresh) throw new Error(`ChatGPT upstream ${upstreamId} not found`);
       const state = readChatGPTUpstreamState(fresh.state);
@@ -255,14 +260,14 @@ export const resolveChatGPTAccessToken = async (
     },
     mint: async (refreshToken, _state, flightSignal) => await mint(refreshToken, flightSignal),
     persist: async (minted, state) =>
-      (await persistAccessToken({
+      await persistAccessToken({
         repo,
         upstreamId,
         accountId,
         entry: minted,
         where: 'ensureChatGPTAccessToken',
         fallbackPlan: chatgptPlanObservation(state.account.accessToken) ?? undefined,
-      })) ?? minted,
+      }),
     isRefreshRaceError: error =>
       error instanceof ChatGPTOAuthSessionTerminatedError && error.code === 'invalid_grant',
     onRefreshRaceRecovered: () => {
@@ -273,8 +278,31 @@ export const resolveChatGPTAccessToken = async (
   });
 };
 
+export const acquireChatGPTAccessTokenLease = async (
+  repo: UpstreamStateRepo,
+  upstreamId: string,
+  accountId: string | null,
+  mint: (refreshToken: string, signal: AbortSignal) => Promise<ChatGPTAccessTokenEntry>,
+  force = false,
+  options: EnsureChatGPTAccessTokenOptions = {},
+): Promise<ChatGPTAccessTokenLease> => {
+  const resolution = await resolveChatGPTAccessToken(repo, upstreamId, accountId, mint, force, options);
+  return {
+    entry: resolution.entry,
+    freshlyMinted: resolution.freshlyMinted,
+    authorizationHeader: secret(`Bearer ${resolution.entry.token}`),
+    invalidateAndCheckSibling: async () => {
+      const retained = await invalidateChatGPTAccessToken(repo, upstreamId, accountId, resolution.entry.token);
+      if (retained !== null && isChatGPTAccessTokenUsable(retained, true)) {
+        return retained;
+      }
+      return null;
+    },
+  };
+};
+
 export const ensureChatGPTAccessToken = async (
-  repo: UpstreamsRepoSlim,
+  repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
   mint: (refreshToken: string, signal: AbortSignal) => Promise<ChatGPTAccessTokenEntry>,

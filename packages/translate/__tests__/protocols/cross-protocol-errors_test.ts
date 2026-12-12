@@ -5,6 +5,7 @@ import type { IRErrorPayload } from '../../src/ir/output/error.ts';
 import { readAnthropicMessagesEvents } from '../../src/protocols/anthropic-messages/as-target/events.ts';
 import { readOpenAIChatCompletionsEvents } from '../../src/protocols/openai-chat-completions/as-target/events.ts';
 import { readOpenAIResponsesEvents } from '../../src/protocols/openai-responses/as-target/events.ts';
+import { rawJSON } from '../../src/shared/json/raw-json.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { createRoundTripReaderCapture } from '../round-trip/test-helpers.ts';
 import { collect, iterate } from '../shared/iterables.ts';
@@ -24,10 +25,10 @@ import {
 } from '@floway-dev/translate';
 
 const options = () => ({ sidecarCodec: createTestSidecarCodec('error-routes') });
-const chat = { stream: true, model: 'm', messages: [{ role: 'user' as const, content: 'hello' }] };
-const responses = { stream: true, model: 'm', input: 'hello' };
-const messages = { stream: true, model: 'm', max_tokens: 16, messages: [{ role: 'user' as const, content: 'hello' }] };
-const gemini = { model: 'm', contents: [{ role: 'user' as const, parts: [{ text: 'hello' }] }] };
+const chat = { stream: true, messages: [{ role: 'user' as const, content: 'hello' }] };
+const responses = { stream: true, input: [{ type: 'message' as const, role: 'user' as const, content: 'hello' }] };
+const messages = { stream: true, max_tokens: 16, messages: [{ role: 'user' as const, content: 'hello' }] };
+const gemini = { contents: [{ role: 'user' as const, parts: [{ text: 'hello' }] }] };
 
 const failure = {
   message: 'bad field', type: 'invalid_request_error', code: 'invalid_prompt', param: 'temperature',
@@ -73,19 +74,8 @@ const verifyPhases = async <Payload, Source, Target>(
   expected: unknown,
 ) => {
   const trip = await requireTrip(pending);
-  const headers = new Headers({
-    'content-type': 'text/plain', 'content-length': '123', 'content-encoding': 'gzip',
-    'retry-after': '5', 'x-request-id': 'req_1',
-  });
-  const http = trip.error(400, headers, new TextEncoder().encode(JSON.stringify({ error: failure })));
-  expect(http?.status).toBe(400);
-  expect(http?.body).toEqual(expected);
-  expect(http?.headers.get('retry-after')).toBe('5');
-  expect(http?.headers.get('x-request-id')).toBe('req_1');
-  expect(http?.headers.get('content-type')).toBe('application/json');
-  expect(http?.headers.has('content-length')).toBe(false);
-  expect(http?.headers.has('content-encoding')).toBe(false);
-  expect(headers.get('content-type')).toBe('text/plain');
+  const http = trip.error(400, { error: failure });
+  expect(http).toEqual({ status: 400, body: expected });
   const frames = await collect(trip.events(iterate([eventFrame(event)])));
   expect(frames).toHaveLength(1);
   const [frame] = frames;
@@ -112,15 +102,14 @@ test.each([
 ])('OpenAI errors preserve absent and nullable fields independently: %j', async error => {
   const chatTrip = await requireTrip(routeOpenAIChatCompletionsViaOpenAIResponses(chat, options()));
   const responsesTrip = await requireTrip(routeOpenAIResponsesViaOpenAIChatCompletions(responses, options()));
-  const encoded = new TextEncoder().encode(JSON.stringify({ error }));
-  expect(chatTrip.error(502, new Headers(), encoded)?.body).toEqual({ error });
+  expect(chatTrip.error(502, { error })?.body).toEqual({ error });
   const expected = {
     type: 'error', message: error.message,
     ...('code' in error ? { code: error.code } : {}),
     ...('param' in error ? { param: error.param } : {}),
     ...('type' in error ? { provider_specific_fields: { type: error.type } } : {}),
   };
-  expect(responsesTrip.error(502, new Headers(), encoded)?.body).toEqual(expected);
+  expect(responsesTrip.error(502, { error })?.body).toEqual(expected);
   expect(await collect(chatTrip.events(iterate([eventFrame({ type: 'error', error } as const)])))).toEqual([eventFrame({ error })]);
   expect(await collect(responsesTrip.events(iterate([eventFrame(chatEvent(error))])))).toEqual([eventFrame({ ...expected, sequence_number: 0 })]);
 });
@@ -137,7 +126,7 @@ test('Anthropic error envelopes drop the transport discriminant and keep outer r
     message: 'Overloaded',
     provider_specific_fields: { type: 'overloaded_error', request_id: 'req_anth_1' },
   };
-  expect(trip.error(529, new Headers(), new TextEncoder().encode(JSON.stringify(envelope)))?.body).toEqual(expected);
+  expect(trip.error(529, envelope)?.body).toEqual(expected);
   const frames = await collect(trip.events(iterate([eventFrame(envelope)])));
   expect(frames).toEqual([eventFrame({ ...expected, sequence_number: 0 })]);
 });
@@ -146,7 +135,7 @@ test('Responses flat errors remove transport discriminants before restatement', 
   const trip = await requireTrip(routeOpenAIChatCompletionsViaOpenAIResponses(chat, options()));
   const error = { type: 'error' as const, sequence_number: 17, message: 'failed', code: null, param: null };
   const frames = await collect(trip.events(iterate([eventFrame(error)])));
-  expect(trip.error(502, new Headers(), new TextEncoder().encode(JSON.stringify(error)))?.body).toEqual({
+  expect(trip.error(502, error)?.body).toEqual({
     error: { message: 'failed', code: null, param: null },
   });
   expect(frames).toEqual([eventFrame({ error: { message: 'failed', code: null, param: null } })]);
@@ -177,10 +166,8 @@ test('maps Google RPC status errors across HTTP and stream phases onto client pr
       details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '5s' }],
     },
   };
-  const encoded = new TextEncoder().encode(JSON.stringify(googleError));
-
   const messagesTrip = await requireTrip(routeAnthropicMessagesViaGeminiGenerateContent(messages, options()));
-  const messagesHttp = messagesTrip.error(429, new Headers(), encoded);
+  const messagesHttp = messagesTrip.error(429, googleError);
   expect(messagesHttp?.status).toBe(429);
   expect(messagesHttp?.body).toEqual({
     type: 'error',
@@ -205,7 +192,7 @@ test.each([
   const trip = await create();
   if (trip.type === 'input-error') throw new Error(trip.message);
   const error = { message: 'too long', code: 'context_length_exceeded' };
-  const http = trip.error(502, new Headers(), new TextEncoder().encode(JSON.stringify({ error })));
+  const http = trip.error(502, { error });
   expect(http?.status).toBe(400);
   const frames: ProtocolFrame<unknown>[] = [];
   for await (const frame of trip.events(iterate([eventFrame({ type: 'error', error } as const)]))) frames.push(frame);
@@ -213,4 +200,19 @@ test.each([
   expect(http?.body).toMatchObject(protocol === 'Messages'
     ? { error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE } }
     : { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'too long' } });
+});
+
+test('preserves JSON.rawJSON values inside translated error payloads', async () => {
+  const trip = await requireTrip(routeOpenAIChatCompletionsViaOpenAIResponses(chat, options()));
+  const limit = rawJSON.rawJSON('9007199254740993');
+  const fraction = rawJSON.rawJSON('1.0');
+  const translated = trip.error(502, { error: { message: 'failed', limit, fraction } });
+  expect(translated?.status).toBe(502);
+  expect(translated?.body).toEqual({
+    error: { message: 'failed', provider_specific_fields: { limit, fraction } },
+  });
+  const details = (translated?.body as { error: { provider_specific_fields: { limit: unknown; fraction: unknown } } }).error.provider_specific_fields;
+  expect(details.limit).toBe(limit);
+  expect(details.fraction).toBe(fraction);
+  expect(JSON.stringify(translated?.body)).toBe('{"error":{"message":"failed","provider_specific_fields":{"limit":9007199254740993,"fraction":1.0}}}');
 });

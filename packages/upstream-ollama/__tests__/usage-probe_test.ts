@@ -2,16 +2,26 @@ import { describe, expect, test } from 'vitest';
 
 import { CREDIT_BALANCE as BALANCE_BODY, USAGE_TOTALS as USAGE_BODY } from './usage-fixture.ts';
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
-import { ollamaUpstreamPlugin } from '../src/index.ts';
+import { ollamaPipelines } from '../src/pipelines/index.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
 import {
   OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS,
   isOllamaUsageEnabled,
   refreshOllamaUsageProbe,
 } from '../src/usage-probe.ts';
-import { asEntry, createHostScope } from '@floway-dev/pipeline';
-import { stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, toUpstreamSnapshot, type Fetcher, type UpstreamPipelineExitFacts, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { directFetcher, HttpTransportError, type Fetcher } from '@floway-dev/http';
+import {
+  runPipeline,
+  stubUpstreamModel,
+  stubUpstreamServices,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
+import {
+  toUpstreamSnapshot,
+  type HttpCaptureRequest,
+  type UpstreamRecord,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_ollama_usage';
 
@@ -34,8 +44,9 @@ const cloudRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord =>
   ...overrides,
 });
 
-const withStateRepo = (state: unknown = null) => {
+const withStateRepo = (state: unknown = null, version = 1) => {
   let current = state;
+  let currentVersion = version;
   const writes: unknown[] = [];
   const metrics: Array<{ name: string; labels: Record<string, string | number | boolean | null>; value: number; timestamp: number }> = [];
   const repo: UpstreamRuntimeRepo = {
@@ -43,30 +54,37 @@ const withStateRepo = (state: unknown = null) => {
       metrics.push({ name, labels: { ...labels }, value, timestamp });
     },
     upstreams: {
-      getById: async () => ({ ...cloudRecord(), state: current, version: 1 }),
+      getById: async () => ({ ...cloudRecord(), state: current, version: currentVersion }),
       saveState: async (_id, mutate) => {
-        current = mutate(current, 1);
-        writes.push(current);
+        const next = mutate(current, currentVersion);
+        if (next !== current) {
+          current = next;
+          writes.push(current);
+        }
       },
     },
   };
-  return { repo, read: () => readOllamaUpstreamState(current), writes, metrics };
+  return {
+    repo,
+    read: () => readOllamaUpstreamState(current),
+    writes,
+    metrics,
+    bumpVersion: (next: number) => { currentVersion = next; },
+  };
 };
 
 const callChat = async (
   record: UpstreamRecord,
   repo: UpstreamRuntimeRepo,
   onUsageProbe: (path: string) => void,
-  chatStatus = 200,
-): Promise<void> => {
-  const entry = asEntry(ollamaUpstreamPlugin.pipelines.openaiChatCompletions!);
-  const pending: Promise<unknown>[] = [];
-  const host = createHostScope({
-    signal: new AbortController().signal,
-    waitUntil: promise => {
-      pending.push(promise);
-    },
-  });
+  options: {
+    readonly chatStatus?: number;
+    readonly transportError?: Error;
+    readonly version?: number;
+    readonly capture?: (request: HttpCaptureRequest) => void;
+  } = {},
+) => {
+  const chatStatus = options.chatStatus ?? 200;
   const fetcher: Fetcher = async url => {
     const path = new URL(url).pathname;
     if (path === '/api/usage' || path === '/api/balance') {
@@ -76,34 +94,52 @@ const callChat = async (
     if (path === '/api/me') {
       return Response.json({ Plan: 'pro', Name: 'op', Email: 'op@example.com' });
     }
+    if (options.transportError !== undefined) {
+      throw options.transportError;
+    }
     if (chatStatus !== 200) {
-      return new Response('{"error":"rate limited"}', { status: chatStatus, headers: { 'content-type': 'application/json' } });
+      return new Response('{"error":"upstream"}', { status: chatStatus, headers: { 'content-type': 'application/json' } });
     }
     return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
   };
 
-  let call: Promise<UpstreamPipelineExitFacts<'openaiChatCompletions'>> | null = null;
-  try {
-    call = host.run(
-      entry,
-      {
-        'http.headers': [],
-        upstream: toUpstreamSnapshot(record),
-        model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b' }),
-        payload: { model: 'gpt-oss:120b', messages: [] },
+  const result = await runPipeline(
+    ollamaPipelines.openaiChatCompletions,
+    {
+      upstream: toUpstreamSnapshot({ ...record, version: options.version ?? 1 }),
+      model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b' }),
+      payload: { messages: [] },
+    },
+    stubUpstreamServices({
+      http: {
+        fetcher: () => fetcher,
+        ...(options.capture === undefined
+          ? {}
+          : {
+              capture: req => {
+                options.capture!(req);
+                return {
+                  recordResponse: () => {},
+                  recordChunk: () => {},
+                  finish: () => {},
+                  cancel: () => {},
+                  fail: () => {},
+                };
+              },
+            }),
       },
-      { services: stubUpstreamServices({ fetcher: () => fetcher, repo }) },
-    );
-    const answer = await call;
-    if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.read(answer.outcome.stream)) { /* drain */ }
-    }
-  } finally {
-    if (call !== null) host.abort(call).discard();
-    host.close();
-  }
-  const settled = await Promise.allSettled(pending);
-  expect(settled.every(item => item.status === 'fulfilled')).toBe(true);
+      repo,
+    }),
+    {
+      onResponse: async (res, host) => {
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+        }
+      },
+    },
+  );
+  expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
+  return result;
 };
 
 describe('Ollama usage probe', () => {
@@ -148,64 +184,92 @@ describe('Ollama usage probe', () => {
     expect(enabled({ baseUrl: 'https://ollama.com', apiKey: 'k', cloudUsage: true })).toBe(true);
     expect(enabled({ baseUrl: 'https://ollama.example.com', apiKey: 'k', cloudUsage: true })).toBe(true);
     expect(enabled({ baseUrl: 'https://ollama.com', cloudUsage: true })).toBe(false);
+    expect(enabled({ baseUrl: 'https://ollama.com', apiKey: '   ', cloudUsage: true })).toBe(false);
     expect(enabled({ baseUrl: 'https://ollama.com', apiKey: 'k' })).toBe(false);
   });
 
-  test('an inference call arms the probe via detach (including 429), and stored attempt time debounces the next one', async () => {
+  test('an inference call arms the probe via detach on 2xx and 429, debounces on attemptedAt, and isolates probes from HTTP capture', async () => {
     const probes: string[] = [];
-    await callChat(cloudRecord(), withStateRepo(null).repo, path => { probes.push(path); });
+    const capturedUrls: string[] = [];
+    await callChat(cloudRecord(), withStateRepo(null).repo, path => { probes.push(path); }, {
+      capture: req => { capturedUrls.push(req.url); },
+    });
     expect(probes).toEqual(['/api/usage', '/api/balance']);
+    expect(capturedUrls).toEqual(['https://ollama.com/v1/chat/completions']);
 
     const justProbed = { usageProbe: { attemptedAt: Date.now(), observation: null, error: null } };
     await callChat(cloudRecord(), withStateRepo(justProbed).repo, path => { probes.push(path); });
     expect(probes).toHaveLength(2);
 
     const stale = { usageProbe: { attemptedAt: Date.now() - OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS, observation: null, error: null } };
-    await callChat(cloudRecord(), withStateRepo(stale).repo, path => { probes.push(path); }, 429);
+    await callChat(cloudRecord(), withStateRepo(stale).repo, path => { probes.push(path); }, { chatStatus: 429 });
     expect(probes).toEqual(['/api/usage', '/api/balance', '/api/usage', '/api/balance']);
   });
 
-  test('anthropicMessagesCountTokens does not arm active probes', async () => {
-    const entry = asEntry(ollamaUpstreamPlugin.pipelines.anthropicMessagesCountTokens!);
-    const pending: Promise<unknown>[] = [];
-    const seenPaths: string[] = [];
-    const host = createHostScope({
-      signal: new AbortController().signal,
-      waitUntil: promise => {
-        pending.push(promise);
-      },
+  test.each([400, 401, 404, 500])('non-429 error status %i does not arm cloud probes', async status => {
+    const probes: string[] = [];
+    const run = await callChat(cloudRecord(), withStateRepo(null).repo, path => { probes.push(path); }, { chatStatus: status });
+    expect(probes).toEqual([]);
+    expect(run.background).toHaveLength(0);
+  });
+
+  test('transport errors do not arm cloud probes', async () => {
+    const probes: string[] = [];
+    const run = await callChat(cloudRecord(), withStateRepo(null).repo, path => { probes.push(path); }, {
+      transportError: new HttpTransportError(new Error('dial reset')),
     });
-    const call = host.run(
-      entry,
+    expect(run.response.response.ok).toBe(false);
+    if (!run.response.response.ok) {
+      expect(run.response.response.error.kind).toBe('transport');
+      if (run.response.response.error.kind === 'transport') {
+        expect(run.response.response.error.head).toBeUndefined();
+      }
+    }
+    expect(probes).toEqual([]);
+    expect(run.background).toHaveLength(0);
+  });
+
+  test('CAS version fencing discards stale in-flight usage probe writes and metrics after reconfiguration', async () => {
+    const { config } = assertOllamaUpstreamRecord(cloudRecord());
+    const stateRepo = withStateRepo(null, 1);
+    const fetcher: Fetcher = async url => {
+      // Simulate operator reconfiguring the upstream while the probe is in flight.
+      stateRepo.bumpVersion(2);
+      return Response.json(new URL(url).pathname === '/api/usage' ? USAGE_BODY : BALANCE_BODY);
+    };
+
+    await refreshOllamaUsageProbe(UPSTREAM_ID, config, fetcher, stateRepo.repo, 1);
+    expect(stateRepo.writes).toHaveLength(0);
+    expect(stateRepo.read().usageProbe).toBeNull();
+    expect(stateRepo.metrics).toHaveLength(0);
+  });
+
+  test('anthropicMessagesCountTokens does not arm active probes', async () => {
+    const seenPaths: string[] = [];
+    const run = await runPipeline(
+      ollamaPipelines.anthropicMessagesCountTokens,
       {
-        'http.headers': [],
-        upstream: toUpstreamSnapshot(cloudRecord()),
+        upstream: toUpstreamSnapshot({ ...cloudRecord(), version: 1 }),
         model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b' }),
-        payload: {
-          body: { model: 'gpt-oss:120b', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
-          anthropicBeta: [],
-        },
+        payload: { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
       },
-      {
-        services: stubUpstreamServices({
-          repo: withStateRepo(null).repo,
+      stubUpstreamServices({
+        repo: withStateRepo(null).repo,
+        http: {
           fetcher: () => async url => {
             seenPaths.push(new URL(url).pathname);
             return Response.json({ input_tokens: 5 });
           },
-        }),
-      },
+        },
+      }),
     );
-    try {
-      const answer = await call;
-      expect(answer.outcome).toEqual({ kind: 'result', value: { input_tokens: 5 } });
-      expect('usageModelKey' in answer).toBe(false);
-    } finally {
-      host.abort(call).discard();
-      host.close();
+
+    expect(run.response.response.ok).toBe(true);
+    if (run.response.response.ok) {
+      expect(run.response.response.value.body).toEqual({ input_tokens: 5 });
     }
-    await Promise.allSettled(pending);
     expect(seenPaths).toEqual(['/v1/messages/count_tokens']);
-    expect(pending).toHaveLength(0);
+    expect(run.background).toHaveLength(0);
   });
 });

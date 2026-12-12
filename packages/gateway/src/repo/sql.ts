@@ -78,13 +78,13 @@ import {
   type AccessValues,
   validateAccessRecordInput,
 } from '../access-control/types.ts';
+import { parsePerformanceOperation } from '../data-plane/shared/telemetry/types.ts';
 import { bucketForTtftMs, bucketForTpotUs } from '../shared/performance-histogram.ts';
 import { parseServerSecret } from '../shared/server-secret.ts';
 import { assertWebSearchBackendName, type WebSearchConfig } from '../shared/web-search-backends.ts';
 import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
 import type { FileStore, SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 import { addDecimalStrings, canonicalPricingSelectorKey, defaultUserPreferences, parseBillingMetric, parseModelKind, parseNonNegativeDecimalString, parsePricingSelectorKey, parseStoredUserPreferences, serializeUserPreferences, type AliasSelection, type AnnouncedMetadata, type UserPreferences } from '@floway-dev/protocols/common';
-import { parsePerformanceOperation } from '@floway-dev/upstream';
 
 interface ApiKeyRow {
   id: string;
@@ -795,11 +795,11 @@ class SqlUsageRepo implements UsageRepo {
     const identity = [...recordIdentity, row.metric];
     for (let attempt = 0; attempt < 100; attempt++) {
       const current = await this.db.prepare(
-        "SELECT quantity FROM usage WHERE key_id = ? AND model = ? AND COALESCE(upstream, '') = COALESCE(?, '') AND model_key = ? AND hour = ? AND pricing_selector = ? AND metric = ?",
+        "SELECT quantity FROM usage WHERE key_id = ? AND model = ? AND COALESCE(upstream, '') = COALESCE(?, '') AND hour = ? AND pricing_selector = ? AND metric = ?",
       ).bind(...identity).first<{ quantity: string }>();
       if (!current) {
         const inserted = await this.db.prepare(
-          'INSERT OR IGNORE INTO usage (key_id, model, upstream, model_key, hour, pricing_selector, metric, quantity, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'INSERT OR IGNORE INTO usage (key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         ).bind(...identity, row.quantity, row.unitPrice).run();
         if (inserted.meta.changes === undefined) throw new Error('SQL runtime did not report inserted usage row count');
         if (inserted.meta.changes > 0) return;
@@ -808,7 +808,7 @@ class SqlUsageRepo implements UsageRepo {
 
       const quantity = addDecimalStrings(current.quantity, row.quantity);
       const updated = await this.db.prepare(
-        "UPDATE usage SET quantity = ? WHERE key_id = ? AND model = ? AND COALESCE(upstream, '') = COALESCE(?, '') AND model_key = ? AND hour = ? AND pricing_selector = ? AND metric = ? AND quantity = ?",
+        "UPDATE usage SET quantity = ? WHERE key_id = ? AND model = ? AND COALESCE(upstream, '') = COALESCE(?, '') AND hour = ? AND pricing_selector = ? AND metric = ? AND quantity = ?",
       ).bind(quantity, ...identity, current.quantity).run();
       if (updated.meta.changes === undefined) throw new Error('SQL runtime did not report updated usage row count');
       if (updated.meta.changes > 0) return;
@@ -819,9 +819,9 @@ class SqlUsageRepo implements UsageRepo {
   async record(record: UsageRecord): Promise<void> {
     const upstream = record.upstream ?? null;
     const selector = canonicalPricingSelectorKey(record.pricingSelector);
-    const identity = [record.keyId, record.model, upstream, record.modelKey, record.hour, selector] as const;
+    const identity = [record.keyId, record.model, upstream, record.hour, selector] as const;
     const request = this.db.prepare(
-      `INSERT INTO usage_requests (key_id, model, upstream, model_key, hour, pricing_selector, requests) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO usage_requests (key_id, model, upstream, hour, pricing_selector, requests) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT DO UPDATE SET requests = requests + excluded.requests`,
     ).bind(...identity, record.requests);
 
@@ -837,7 +837,7 @@ class SqlUsageRepo implements UsageRepo {
     // SQLite from promoting overflowing integer addition to REAL.
     // https://sqlite.org/lang_expr.html
     const increments = metrics.map(row => this.db.prepare(
-      `INSERT INTO usage (key_id, model, upstream, model_key, hour, pricing_selector, metric, quantity, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO usage (key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT DO UPDATE SET quantity = CAST(CAST(usage.quantity AS INTEGER) + CAST(excluded.quantity AS INTEGER) AS TEXT)
        WHERE usage.quantity = CAST(CAST(usage.quantity AS INTEGER) AS TEXT)
          AND excluded.quantity = CAST(CAST(excluded.quantity AS INTEGER) AS TEXT)
@@ -861,8 +861,8 @@ class SqlUsageRepo implements UsageRepo {
       ? [opts.start, opts.end]
       : [JSON.stringify(keyIds), opts.start, opts.end];
     const [{ results: metrics }, { results: requests }] = await Promise.all([
-      this.db.prepare(`SELECT key_id, model, upstream, model_key, hour, pricing_selector, metric, quantity, unit_price FROM usage WHERE ${where} ORDER BY rowid`).bind(...binds).all<UsageMetricRow>(),
-      this.db.prepare(`SELECT key_id, model, upstream, model_key, hour, pricing_selector, requests FROM usage_requests WHERE ${where}`).bind(...binds).all<UsageRequestRow>(),
+      this.db.prepare(`SELECT key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price FROM usage WHERE ${where} ORDER BY rowid`).bind(...binds).all<UsageMetricRow>(),
+      this.db.prepare(`SELECT key_id, model, upstream, hour, pricing_selector, requests FROM usage_requests WHERE ${where}`).bind(...binds).all<UsageRequestRow>(),
     ]);
     return assembleUsageRecords(metrics, requests);
   }
@@ -873,8 +873,8 @@ class SqlUsageRepo implements UsageRepo {
 
   async listAll(): Promise<UsageRecord[]> {
     const [{ results: metrics }, { results: requests }] = await Promise.all([
-      this.db.prepare('SELECT key_id, model, upstream, model_key, hour, pricing_selector, metric, quantity, unit_price FROM usage ORDER BY rowid').all<UsageMetricRow>(),
-      this.db.prepare('SELECT key_id, model, upstream, model_key, hour, pricing_selector, requests FROM usage_requests').all<UsageRequestRow>(),
+      this.db.prepare('SELECT key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price FROM usage ORDER BY rowid').all<UsageMetricRow>(),
+      this.db.prepare('SELECT key_id, model, upstream, hour, pricing_selector, requests FROM usage_requests').all<UsageRequestRow>(),
     ]);
     return assembleUsageRecords(metrics, requests);
   }
@@ -883,16 +883,16 @@ class SqlUsageRepo implements UsageRepo {
     const upstream = record.upstream ?? null;
     const selector = canonicalPricingSelectorKey(record.pricingSelector);
     const statements: SqlPreparedStatement[] = [
-      this.db.prepare("DELETE FROM usage WHERE key_id = ? AND model = ? AND COALESCE(upstream, '') = COALESCE(?, '') AND model_key = ? AND hour = ? AND pricing_selector = ?")
-        .bind(record.keyId, record.model, upstream, record.modelKey, record.hour, selector),
+      this.db.prepare("DELETE FROM usage WHERE key_id = ? AND model = ? AND COALESCE(upstream, '') = COALESCE(?, '') AND hour = ? AND pricing_selector = ?")
+        .bind(record.keyId, record.model, upstream, record.hour, selector),
       ...usageMetricRows(record).map(row => this.db.prepare(
-        'INSERT INTO usage (key_id, model, upstream, model_key, hour, pricing_selector, metric, quantity, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      ).bind(record.keyId, record.model, upstream, record.modelKey, record.hour, selector, row.metric, row.quantity, row.unitPrice)),
+        'INSERT INTO usage (key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).bind(record.keyId, record.model, upstream, record.hour, selector, row.metric, row.quantity, row.unitPrice)),
     ];
     statements.push(this.db.prepare(
-      `INSERT INTO usage_requests (key_id, model, upstream, model_key, hour, pricing_selector, requests) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO usage_requests (key_id, model, upstream, hour, pricing_selector, requests) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT DO UPDATE SET requests = excluded.requests`,
-    ).bind(record.keyId, record.model, upstream, record.modelKey, record.hour, selector, record.requests));
+    ).bind(record.keyId, record.model, upstream, record.hour, selector, record.requests));
     await runStatements(this.db, statements);
   }
 
@@ -902,17 +902,17 @@ class SqlUsageRepo implements UsageRepo {
 }
 
 interface UsageMetricRow {
-  key_id: string; model: string; upstream: string | null; model_key: string; hour: string;
+  key_id: string; model: string; upstream: string | null; hour: string;
   pricing_selector: string; metric: string; quantity: string; unit_price: string | null;
 }
 interface UsageRequestRow {
-  key_id: string; model: string; upstream: string | null; model_key: string; hour: string;
+  key_id: string; model: string; upstream: string | null; hour: string;
   pricing_selector: string; requests: number;
 }
 
-type UsageIdentityRow = Pick<UsageMetricRow, 'key_id' | 'model' | 'upstream' | 'model_key' | 'hour' | 'pricing_selector'>;
+type UsageIdentityRow = Pick<UsageMetricRow, 'key_id' | 'model' | 'upstream' | 'hour' | 'pricing_selector'>;
 const usageBucketKey = (row: UsageIdentityRow): string =>
-  [row.key_id, row.model, row.upstream ?? '', row.model_key, row.hour, row.pricing_selector].join('\0');
+  [row.key_id, row.model, row.upstream ?? '', row.hour, row.pricing_selector].join('\0');
 
 const assembleUsageRecords = (metrics: readonly UsageMetricRow[], requests: readonly UsageRequestRow[]): UsageRecord[] => {
   const byBucket = new Map<string, UsageRecord>();
@@ -920,7 +920,7 @@ const assembleUsageRecords = (metrics: readonly UsageMetricRow[], requests: read
     const key = usageBucketKey(row);
     let record = byBucket.get(key);
     if (!record) {
-      record = { keyId: row.key_id, model: row.model, upstream: row.upstream, modelKey: row.model_key, hour: row.hour, pricingSelector: parsePricingSelectorKey(row.pricing_selector), requests: 0, metrics: [] };
+      record = { keyId: row.key_id, model: row.model, upstream: row.upstream, hour: row.hour, pricingSelector: parsePricingSelectorKey(row.pricing_selector), requests: 0, metrics: [] };
       byBucket.set(key, record);
     }
     return record;

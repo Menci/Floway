@@ -24,7 +24,7 @@ Database options:
   --database d1 --config <wrangler.jsonc> --binding <binding> --local --persist-to <dir>
 
 Selection options:
-  --upstream <id> --model <public id> --model-key <wire id>
+  --upstream <id> --model <public id>
   --start-hour <YYYY-MM-DDTHH> --end-hour <YYYY-MM-DDTHH> --timezone <IANA name>
   --mode <fill|overwrite> --metric <billing metric> [--metric <billing metric> ...]
 `;
@@ -44,7 +44,6 @@ const parseDatabaseArgs = (args: readonly string[]): {
   selection: {
     upstream?: string;
     model?: string;
-    modelKey?: string;
     startHour?: string;
     endHour?: string;
     timezone?: string;
@@ -67,7 +66,6 @@ const parseDatabaseArgs = (args: readonly string[]): {
       'persist-to': { type: 'string' },
       upstream: { type: 'string' },
       model: { type: 'string' },
-      'model-key': { type: 'string' },
       'start-hour': { type: 'string' },
       'end-hour': { type: 'string' },
       timezone: { type: 'string' },
@@ -80,7 +78,6 @@ const parseDatabaseArgs = (args: readonly string[]): {
   const selection = {
     ...(parsed.values.upstream !== undefined ? { upstream: parsed.values.upstream } : {}),
     ...(parsed.values.model !== undefined ? { model: parsed.values.model } : {}),
-    ...(parsed.values['model-key'] !== undefined ? { modelKey: parsed.values['model-key'] } : {}),
     ...(parsed.values['start-hour'] !== undefined ? { startHour: parsed.values['start-hour'] } : {}),
     ...(parsed.values['end-hour'] !== undefined ? { endHour: parsed.values['end-hour'] } : {}),
     ...(parsed.values.timezone !== undefined ? { timezone: parsed.values.timezone } : {}),
@@ -165,7 +162,6 @@ const parseIntent = (selection: ReturnType<typeof parseDatabaseArgs>['selection'
   const intent = normalizeIntent({
     upstream: requiredString(selection.upstream, 'upstream'),
     model: requiredString(selection.model, 'model'),
-    modelKey: requiredString(selection.modelKey, 'model-key'),
     startHour: requiredString(selection.startHour, 'start-hour'),
     endHour: requiredString(selection.endHour, 'end-hour'),
     timezone: requiredString(selection.timezone, 'timezone'),

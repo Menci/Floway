@@ -1,9 +1,10 @@
 import type { OverviewBucket, OverviewBucketId } from './telemetry-bucket-sql.ts';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '../access-control/types.ts';
+import type { PerformanceTelemetryContext } from '../data-plane/shared/telemetry/types.ts';
 import type { WebSearchConfig, WebSearchBackendName } from '../shared/web-search-backends.ts';
 import type { AgentSetupRepository } from '@floway-dev/agent-setup';
-import type { AliasSelection, AliasTarget, AnnouncedMetadata, BillingMetric, DecimalString, ModelKind, PricingSelector, UserPreferences } from '@floway-dev/protocols/common';
-import type { PerformanceTelemetryContext, UpstreamModel, ProxyFallbackEntry, ModelPrefixConfig, UpstreamMetricIdentity, UpstreamModelConfig, UpstreamModelSource, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
+import type { AliasSelection, AliasTarget, AnnouncedMetadata, BillingMetric, DecimalString, ModelKind, ModelPrefixConfig, PricingSelector, UserPreferences } from '@floway-dev/protocols/common';
+import type { UpstreamModel, UpstreamMetricIdentity, UpstreamModelConfig, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
 
 export interface UpstreamModelsCacheError {
   message: string;
@@ -88,7 +89,6 @@ export interface UsageRecord {
   keyId: string;
   model: string;
   upstream: string | null;
-  modelKey: string;
   hour: string;
   // Canonical, self-describing selector coordinate for this bucket. The SQL
   // identity stores its sorted-key JSON form; repository reads expose the typed
@@ -150,7 +150,7 @@ export type UsageQuantities = Partial<Record<BillingMetric, DecimalString>>;
 
 // Disjoint protocol-level token counts. Absent keys mean zero for that
 // token category. No key's count overlaps another's. `tier` is only the normalized
-// upstream observation used as a runtime pricing fact; it is projected into the
+// upstream observation used in `PricingContext`; it is projected into the
 // generic `pricingSelector` at recording time and is not persisted directly.
 export interface TokenUsage {
   input?: number;
@@ -177,9 +177,9 @@ export interface WebSearchUsageRecord {
 // output token in microseconds.
 export type PerformanceMetric = 'ttft_ms' | 'tpot_us';
 
-// A performance-summary row is a `PerformanceTelemetryContext` (the provider-
-// facing telemetry identity the recorder threads through the request) plus
-// the aggregation bucket. Keeping the shape a strict extension guarantees a
+// A performance-summary row is a `PerformanceTelemetryContext` (the gateway
+// metering identity the recorder threads through the request) plus the
+// aggregation bucket. Keeping the shape a strict extension guarantees a
 // context can be spread into a dimensions object without repeating field
 // names or drifting them out of sync.
 export interface PerformanceDimensions extends PerformanceTelemetryContext {
@@ -408,10 +408,10 @@ export interface SessionsRepo {
 }
 
 export interface UsageRepo {
-  // Additive upsert: on (keyId, model, upstream, modelKey, hour,
-  // pricingSelector, metric) conflict, quantities are summed exactly. The
-  // first write establishes the unit-price snapshot, including an unpriced
-  // snapshot; later writes that share the row keep it unchanged.
+  // Additive upsert: on (keyId, model, upstream, hour, pricingSelector,
+  // metric) conflict, quantities are summed exactly. The first write
+  // establishes the unit-price snapshot, including an unpriced snapshot;
+  // later writes that share the row keep it unchanged.
   record(record: UsageRecord): Promise<void>;
   query(opts: { keyIds?: readonly string[]; start: string; end: string }): Promise<UsageRecord[]>;
   queryOverview(opts: UsageOverviewQueryOptions): Promise<UsageOverviewResult[]>;
@@ -470,6 +470,8 @@ export interface WebSearchConfigRepo {
   save(config: WebSearchConfig): Promise<void>;
 }
 
+export type UpstreamModelSource = 'manual' | 'auto';
+
 export interface UpstreamModelEntry {
   readonly source: UpstreamModelSource;
   readonly model: UpstreamModel;
@@ -490,8 +492,6 @@ export interface UpstreamModelsWritePayload {
 export interface DueModelsRefreshCandidate {
   readonly id: string;
   readonly version: number;
-  readonly proxyFallbackList: ProxyFallbackEntry[];
-  readonly requiresNetwork: boolean;
 }
 
 export interface UpstreamInsertInput {
@@ -579,9 +579,10 @@ export interface UpstreamModelsRepo {
   }>;
   listAddressableIdsForUpstreams(upstreamIds: readonly string[]): Promise<{
     readonly upstreamId: string;
+    readonly modelId: string;
     readonly addressableId: string;
   }[]>;
-  countListedByUpstream(upstreamIds?: readonly string[]): Promise<Map<string, number | null>>;
+  countActiveByUpstream(upstreamIds?: readonly string[]): Promise<Map<string, number | null>>;
   listByUpstream(upstreamId: string, options?: { readonly source?: UpstreamModelSource }): Promise<UpstreamModelEntry[]>;
   getByKey(upstreamId: string, modelId: string, kind: ModelKind): Promise<UpstreamModel | null>;
   listManualModels(upstreamId: string): Promise<UpstreamModelConfig[]>;

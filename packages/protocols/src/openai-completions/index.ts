@@ -1,15 +1,9 @@
 // OpenAI text-completion protocol (POST /v1/completions). Floway runs
-// this endpoint as a passthrough, so this module declares the
-// protocol's wire shape rather than a read-time DTO: the gateway's
-// /completions handler parses the inbound body through its own local
-// shape and reads `model` / `stream` / `stream_options` directly. Only
-// `model` is read structurally by downstream code (the provider
-// interface accepts `Omit<OpenAICompletionsPayload, 'model'>` and forwards
-// the rest unchanged); every other field flows through via the index
-// signature.
+// this endpoint as a passthrough: the gateway extracts `model` at the HTTP
+// boundary and carries the remaining body through an open index signature so
+// upstreams attach the resolved upstream model id at serialization time.
 
 export interface OpenAICompletionsPayload {
-  model: string;
   [key: string]: unknown;
 }
 
@@ -53,6 +47,7 @@ export interface OpenAICompletionsStreamEvent {
   choices: OpenAICompletionsChoiceStreaming[];
   usage?: OpenAICompletionsUsage;
   system_fingerprint?: string;
+  service_tier?: string | null;
 }
 
 export interface OpenAICompletionsErrorPayload {
@@ -87,6 +82,7 @@ export interface OpenAICompletionsResult {
   choices: OpenAICompletionsChoice[];
   usage?: OpenAICompletionsUsage;
   system_fingerprint?: string;
+  service_tier?: string | null;
 }
 
 export {

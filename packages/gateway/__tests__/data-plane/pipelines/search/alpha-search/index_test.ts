@@ -1,47 +1,43 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { servePipelineHttp } from '../../../../../src/data-plane/pipelines/common/http-host.ts';
+import { servePipelineHttp } from '../../../../../src/data-plane/hosts/http.ts';
 import {
-  createAlphaSearchEntry,
-  createAlphaSearchSubRequestEntry,
+  alphaSearchEntry,
+  alphaSearchSubRequestEntry,
 } from '../../../../../src/data-plane/pipelines/search/alpha-search/index.ts';
-import type { LocalWebSearchService } from '../../../../../src/data-plane/tools/web-search/service.ts';
+import { resolveConfiguredWebSearchBackend } from '../../../../../src/data-plane/tools/web-search/backend.ts';
 import type {
-  ConfiguredWebSearchBackend,
   WebSearchBackend,
   WebSearchBackendRequest,
   WebSearchConfig,
 } from '../../../../../src/data-plane/tools/web-search/types.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
+import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
+import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/bindings.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
+import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
+  withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import {
   createHostScope,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
+import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import {
-  defineUpstreamOpFacts,
-  encodeJsonBody,
-  OPTIONAL_FLAG_IDS,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
-  type FlagDefaults,
-  type UpstreamOutcome,
-  type UpstreamPlugin,
+  operationOk,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
-const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
-  OPTIONAL_FLAG_IDS.map(id => [id, false]),
-) as FlagDefaults;
+vi.mock('../../../../../src/data-plane/tools/web-search/backend.ts');
+const mockResolveConfigured = vi.mocked(resolveConfiguredWebSearchBackend);
 
 const LOCAL_CONFIG: WebSearchConfig = {
   backend: 'tavily',
@@ -98,180 +94,147 @@ const seedSearchModel = async (
   });
 };
 
-const createStubLocalWebSearch = (
-  env: ReturnType<typeof createTestPipelineEnv>,
-  config: WebSearchConfig,
-  searchCalls: WebSearchBackendRequest[] = [],
-): LocalWebSearchService => {
-  const backend: WebSearchBackend = {
-    search: async request => {
-      searchCalls.push(request);
-      return {
-        type: 'ok',
-        results: [{
-          source: 'https://example.com/doc',
-          title: 'Example Doc',
-          content: [{ type: 'text', text: 'Snippet body' }],
-        }],
-      };
-    },
-    fetchPage: async request => ({
+const createStubBackend = (searchCalls: WebSearchBackendRequest[] = []): WebSearchBackend => ({
+  search: async request => {
+    searchCalls.push(request);
+    return {
       type: 'ok',
-      pages: request.urls.map(url => ({
-        url,
-        title: 'Fetched Page',
-        content: `content of ${url}`,
-        truncated: false,
-        fullContentBytes: 18,
-      })),
-      failures: [],
-    }),
-  };
-
-  const configured: ConfiguredWebSearchBackend = { type: 'enabled', backend: 'tavily', impl: backend };
-
-  return {
-    loadConfig: async () => config,
-    resolveBackend: async () => configured,
-    search: async () => ({ type: 'ok', results: [] }),
-    fetchPage: async () => ({ type: 'ok', pages: [], failures: [] }),
-    createSession: opts => ({
-      apiKeyId: opts.apiKeyId,
-      filters: opts.filters,
-      includeSearchActionSources: opts.includeSearchActionSources,
-      ...(opts.responseLength !== undefined ? { responseLength: opts.responseLength } : {}),
-      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-      pageCache: new Map(),
-      getBackend: async () => configured,
-      repo: env.repo,
-    }),
-  };
-};
-
-const createMockAlphaSearchPlugin = (
-  handler: (input: {
-    headers: HttpHeaders;
-    payload: Record<string, unknown>;
-  }) => {
-    http: { status: number; statusText: string; headers: [string, string][] } | null;
-    outcome: UpstreamOutcome<'alphaSearch'>;
-    usageModelKey?: string;
+      results: [{
+        source: 'https://example.com/doc',
+        title: 'Example Doc',
+        content: [{ type: 'text', text: 'Snippet body' }],
+      }],
+    };
   },
-): UpstreamPlugin => {
-  const space = defineUpstreamOpFacts<'alphaSearch'>();
-  const pipeline = space.compose({
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    ending: space.defineStage({
-      name: 'mock:alphaSearch',
-      request: { needs: UPSTREAM_PIPELINE_ENTRY },
-      return: UPSTREAM_PIPELINE_EXIT,
-      execute: async facts => handler({
-        headers: facts['http.headers'],
-        payload: facts.payload,
-      }),
-    }),
-  });
-  return {
-    kind: 'custom',
-    defaultFlags: EMPTY_FLAG_DEFAULTS,
-    pipelines: { alphaSearch: pipeline },
-    getModels: async () => [],
-    runScheduledTask: async () => {},
-  };
-};
+  fetchPage: async request => ({
+    type: 'ok',
+    pages: request.urls.map(url => ({
+      url,
+      title: 'Fetched Page',
+      content: `content of ${url}`,
+      truncated: false,
+      fullContentBytes: 18,
+    })),
+    failures: [],
+  }),
+});
 
 const mountAlphaSearchApp = (
   env: ReturnType<typeof createTestPipelineEnv>,
-  plugins: readonly UpstreamPlugin[],
-  localWebSearch: LocalWebSearchService,
   bg: Promise<unknown>[],
   apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 }),
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
-  const entry = createAlphaSearchEntry(plugins);
+  initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+  initGatewayRuntimeBindingsResolver(() => env.bindings);
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
     c.set('apiKey', apiKey);
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/alpha/search', c => servePipelineHttp(c, {
-    entry,
-    resolveBindings: () => env.bindings,
-    waitUntil: () => p => { bg.push(p); },
-    serviceOverrides: () => ({
-      localWebSearch,
-      externalResourceFetcher: async () => new Response(null, { status: 404 }),
-    }),
-  }));
+  app.post('/alpha/search', c => servePipelineHttp(c, alphaSearchEntry));
   return app;
 };
+
+beforeEach(() => {
+  mockResolveConfigured.mockReset();
+});
+
+afterEach(() => {
+  initBackgroundSchedulerResolver(_c => trackBackground);
+});
 
 describe('pipelines/search/alpha-search', () => {
   it('executes local mode via services.localWebSearch, preserves Zod/unsupported/empty-command contracts, and bills zero model usage', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
+    await env.repo.webSearchConfig.save(LOCAL_CONFIG);
     const searchCalls: WebSearchBackendRequest[] = [];
-    const localWebSearch = createStubLocalWebSearch(env, LOCAL_CONFIG, searchCalls);
-    const app = mountAlphaSearchApp(env, [], localWebSearch, bg);
+    mockResolveConfigured.mockReturnValue({
+      type: 'enabled',
+      backend: 'tavily',
+      impl: createStubBackend(searchCalls),
+    });
+    const app = mountAlphaSearchApp(env, bg);
 
-    // 1. Standard local search with response_length & domain intersection.
-    const okRes = await app.request('http://localhost/alpha/search', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        settings: { filters: { allowed_domains: ['example.com', 'other.com'] } },
-        commands: {
-          search_query: [{ q: 'floway pipeline', domains: ['example.com', 'blocked.com'], recency: 7 }],
-          response_length: 'short',
+    await withUpstreamHandlers({}, async () => {
+      // 1. Standard local search with response_length & domain intersection.
+      const okRes = await app.request('http://localhost/alpha/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          settings: { filters: { allowed_domains: ['example.com', 'other.com'] } },
+          commands: {
+            search_query: [{ q: 'floway pipeline', domains: ['example.com', 'blocked.com'], recency: 7 }],
+            response_length: 'short',
+          },
+        }),
+      });
+      expect(okRes.status).toBe(200);
+      const okJson = await okRes.json() as { encrypted_output: null; output: string };
+      expect(okJson.encrypted_output).toBeNull();
+      expect(okJson.output).toContain('Search results for "floway pipeline"');
+      expect(okJson.output).toContain('Example Doc');
+      expect(searchCalls[0]).toMatchObject({
+        query: 'floway pipeline',
+        maxResults: 10,
+        allowedDomains: ['example.com'],
+        recencyDays: 7,
+      });
+
+      // 2. Unsupported local feature returns 200 with error message in output.
+      const unsupportedRes = await app.request('http://localhost/alpha/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commands: { click: [{ ref_id: 'turn0' }] } }),
+      });
+      expect(unsupportedRes.status).toBe(200);
+      expect(await unsupportedRes.json()).toEqual({
+        encrypted_output: null,
+        output: 'The configured web search backend does not implement OpenAI search feature `commands.click`.',
+      });
+
+      // 3. Empty commands returns exact guidance output.
+      const emptyRes = await app.request('http://localhost/alpha/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commands: {} }),
+      });
+      expect(emptyRes.status).toBe(200);
+      expect(await emptyRes.json()).toEqual({
+        encrypted_output: null,
+        output: 'No web search commands were provided. Populate at least one of `search_query`, `open`, or `find`.',
+      });
+
+      // 4. Invalid JSON and Zod payloads return 400 in OpenAI invalid_request_error envelope.
+      const badJson = await app.request('http://localhost/alpha/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{bad',
+      });
+      expect(badJson.status).toBe(400);
+      expect(await badJson.json()).toEqual({
+        error: {
+          message: 'Malformed JSON in request body',
+          type: 'invalid_request_error',
         },
-      }),
-    });
-    expect(okRes.status).toBe(200);
-    const okJson = await okRes.json() as { encrypted_output: null; output: string };
-    expect(okJson.encrypted_output).toBeNull();
-    expect(okJson.output).toContain('Search results for "floway pipeline"');
-    expect(okJson.output).toContain('Example Doc');
-    expect(searchCalls[0]).toMatchObject({
-      query: 'floway pipeline',
-      maxResults: 10,
-      allowedDomains: ['example.com'],
-      recencyDays: 7,
-    });
+      });
 
-    // 2. Unsupported local feature returns 200 with error message in output.
-    const unsupportedRes = await app.request('http://localhost/alpha/search', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ commands: { click: [{ ref_id: 'turn0' }] } }),
+      const badZod = await app.request('http://localhost/alpha/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ settings: { search_context_size: 'gigantic' } }),
+      });
+      expect(badZod.status).toBe(400);
+      expect(await badZod.json()).toEqual({
+        error: {
+          message: expect.any(String),
+          type: 'invalid_request_error',
+        },
+      });
     });
-    expect(unsupportedRes.status).toBe(200);
-    expect(await unsupportedRes.json()).toEqual({
-      encrypted_output: null,
-      output: 'The configured web search backend does not implement OpenAI search feature `commands.click`.',
-    });
-
-    // 3. Empty commands returns exact guidance output.
-    const emptyRes = await app.request('http://localhost/alpha/search', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ commands: {} }),
-    });
-    expect(emptyRes.status).toBe(200);
-    expect(await emptyRes.json()).toEqual({
-      encrypted_output: null,
-      output: 'No web search commands were provided. Populate at least one of `search_query`, `open`, or `find`.',
-    });
-
-    // 4. Invalid Zod payload returns 400.
-    const badZod = await app.request('http://localhost/alpha/search', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ settings: { search_context_size: 'gigantic' } }),
-    });
-    expect(badZod.status).toBe(400);
 
     await Promise.all(bg);
     expect(await env.repo.usage.listAll()).toHaveLength(0);
@@ -286,89 +249,208 @@ describe('pipelines/search/alpha-search', () => {
     await env.repo.webSearchConfig.save(PASSTHROUGH_CONFIG);
 
     let capturedHeaders: HttpHeaders | undefined;
-    let capturedPayload: Record<string, unknown> | undefined;
-    const plugin = createMockAlphaSearchPlugin(({ headers, payload }) => {
-      capturedHeaders = headers;
-      capturedPayload = payload;
-      return {
-        http: {
-          status: 200,
-          statusText: 'OK',
-          headers: [
-            ['content-type', 'application/json'],
-            ['x-codex-trace', 'alpha-1'],
-            ['content-encoding', 'gzip'],
-            ['set-cookie', 'session=drop-me'],
-          ],
-        },
-        outcome: {
-          kind: 'result',
-          value: encodeJsonBody({ encrypted_output: 'opaque', output: 'passthrough result' }),
-        },
-        // Non-billable dispatch must strip any emitted usageModelKey.
-        usageModelKey: 'should-not-bill',
-      };
-    });
+    let capturedPayload: OpenAIAlphaSearchPayload | undefined;
+    const app = mountAlphaSearchApp(env, bg);
 
-    const localWebSearch = createStubLocalWebSearch(env, PASSTHROUGH_CONFIG);
-    const app = mountAlphaSearchApp(env, [plugin], localWebSearch, bg);
-
-    const res = await app.request('http://localhost/alpha/search', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-codex-turn-metadata': '{"turn":1}',
-        'x-unrelated-header': 'ignore-me',
+    await withUpstreamHandlers({
+      custom: {
+        alphaSearch: async req => {
+          capturedHeaders = req['inbound.http.headers'];
+          capturedPayload = req.payload;
+          return {
+            'outbound.http.dialStartedAt': performance.now(),
+            response: operationOk(
+              {
+                status: 200,
+                headers: [
+                  ['content-type', 'application/json'],
+                  ['x-codex-trace', 'alpha-1'],
+                  ['content-encoding', 'gzip'],
+                  ['set-cookie', 'session=drop-me'],
+                ],
+              },
+              {
+                kind: 'json',
+                value: { encrypted_output: 'opaque', output: 'passthrough result' },
+              },
+            ),
+          };
+        },
       },
-      body: JSON.stringify({
-        id: 'sess-1',
-        model: 'caller-model',
-        commands: { search_query: [{ q: 'Floway' }] },
-      }),
+    }, async () => {
+      const res = await app.request('http://localhost/alpha/search', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-codex-turn-metadata': '{"turn":1}',
+          'x-unrelated-header': 'ignore-me',
+        },
+        body: JSON.stringify({
+          id: 'sess-1',
+          model: 'caller-model',
+          commands: { search_query: [{ q: 'Floway' }] },
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('x-codex-trace')).toBe('alpha-1');
+      expect(res.headers.get('content-encoding')).toBeNull();
+      expect(res.headers.get('set-cookie')).toBeNull();
+      expect(await res.json()).toEqual({ encrypted_output: 'opaque', output: 'passthrough result' });
+
+      expect(capturedHeaders).toEqual([['x-codex-turn-metadata', '{"turn":1}']]);
+      expect(capturedPayload).toEqual({ id: 'sess-1', commands: { search_query: [{ q: 'Floway' }] } });
+      expect('model' in capturedPayload!).toBe(false);
+
+      // Excluded upstream via apiKey.upstreamIds returns 404 Search model not found.
+      const restrictedApp = mountAlphaSearchApp(
+        env,
+        bg,
+        makeTestApiKey({ upstreamIds: [], dumpRetentionSeconds: null }),
+      );
+      const deniedRes = await restrictedApp.request('http://localhost/alpha/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commands: { search_query: [{ q: 'Floway' }] } }),
+      });
+      expect(deniedRes.status).toBe(404);
+      expect(await deniedRes.json()).toEqual({ error: { message: 'Search model not found.', type: 'invalid_request_error' } });
+
+      // Sub-request entry runs cleanly with zero model usage rows.
+      const subBg: Promise<unknown>[] = [];
+      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
+      const call = host.run(alphaSearchSubRequestEntry, {
+        'inbound.http.headers': [],
+        payload: { id: 'sub-1', commands: { search_query: [{ q: 'hosted' }] } },
+      }, env.services.subRequestServices());
+      const subRes = await call;
+      host.cancel(call);
+      host.close();
+
+      await Promise.all([...bg, ...subBg]);
+      expect(subRes.response.ok).toBe(true);
+      expect(await env.repo.usage.listAll()).toHaveLength(0);
+      expect(await env.repo.performance.listAll()).toHaveLength(0);
     });
 
-    expect(res.status).toBe(200);
-    expect(res.headers.get('x-codex-trace')).toBe('alpha-1');
-    expect(res.headers.get('content-encoding')).toBeNull();
-    expect(res.headers.get('set-cookie')).toBeNull();
-    expect(await res.json()).toEqual({ encrypted_output: 'opaque', output: 'passthrough result' });
-
-    expect(capturedHeaders).toEqual([['x-codex-turn-metadata', '{"turn":1}']]);
-    expect(capturedPayload).toEqual({ id: 'sess-1', commands: { search_query: [{ q: 'Floway' }] } });
-    expect('model' in capturedPayload!).toBe(false);
-
-    // Excluded upstream via apiKey.upstreamIds returns 404 Search model not found.
-    const restrictedApp = mountAlphaSearchApp(
-      env,
-      [plugin],
-      localWebSearch,
-      bg,
-      makeTestApiKey({ upstreamIds: [], dumpRetentionSeconds: null }),
-    );
-    const deniedRes = await restrictedApp.request('http://localhost/alpha/search', {
+    // Unhandled local panic returns HTTP 500 with the OpenAI internal error envelope.
+    const panicRes = await withUpstreamHandlers({
+      custom: {
+        alphaSearch: async () => {
+          throw new Error('alpha search panic');
+        },
+      },
+    }, () => app.request('http://localhost/alpha/search', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ commands: { search_query: [{ q: 'Floway' }] } }),
+    }));
+    expect(panicRes.status).toBe(500);
+    expect(await panicRes.json()).toMatchObject({
+      error: {
+        type: 'internal_error',
+        message: 'alpha search panic',
+        provider_specific_fields: {
+          name: 'Error',
+        },
+      },
     });
-    expect(deniedRes.status).toBe(404);
-    expect(await deniedRes.json()).toEqual({ error: { message: 'Search model not found.', type: 'api_error' } });
+    await Promise.all(bg);
+  });
 
-    // Sub-request entry runs cleanly with zero model usage rows.
-    const subEntry = createAlphaSearchSubRequestEntry([plugin]);
-    const subBg: Promise<unknown>[] = [];
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-    const call = host.run(subEntry, {
-      'http.headers': [],
-      payload: { id: 'sub-1', commands: { search_query: [{ q: 'hosted' }] } },
-    }, { services: env.services.subRequestServices() });
-    const answer = await call;
-    host.abort(call).discard();
-    host.close();
+  it('forwards outbound.http.dialStartedAt on alphaSearchSubRequestEntry while consuming it cleanly in alphaSearchEntry', async () => {
+    const env = createTestPipelineEnv();
+    const bg: Promise<unknown>[] = [];
+    await seedSearchModel(env);
+    await env.repo.webSearchConfig.save(PASSTHROUGH_CONFIG);
+    const app = mountAlphaSearchApp(env, bg);
 
-    await Promise.all([...bg, ...subBg]);
-    expect(answer.outcome.kind).toBe('result');
-    expect('usageModelKey' in answer).toBe(false);
-    expect(await env.repo.usage.listAll()).toHaveLength(0);
-    expect(await env.repo.performance.listAll()).toHaveLength(0);
+    const dialStartedAt = 12_345.5;
+    await withUpstreamHandlers({
+      custom: {
+        alphaSearch: async () => ({
+          'outbound.http.dialStartedAt': dialStartedAt,
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'application/json'], ['x-codex-trace', 'dial-ok']] },
+            { kind: 'json', value: { encrypted_output: null, output: 'dial timing ok' } },
+          ),
+        }),
+      },
+    }, async () => {
+      // Sub-request entry preserves optional outbound.http.dialStartedAt as a transport fact.
+      const subBg: Promise<unknown>[] = [];
+      const subHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
+      const subCall = subHost.run(alphaSearchSubRequestEntry, {
+        'inbound.http.headers': [],
+        payload: { id: 'sub-dial', commands: { search_query: [{ q: 'dial timing' }] } },
+      }, env.services.subRequestServices());
+      const subRes = await subCall;
+      subHost.cancel(subCall);
+      subHost.close();
+      await Promise.all(subBg);
+
+      expect(subRes.response.ok).toBe(true);
+      expect(subRes['outbound.http.dialStartedAt']).toBe(dialStartedAt);
+
+      // Compiled HTTP entry consumes outbound.http.dialStartedAt at route-search without leaking it.
+      const entryBg: Promise<unknown>[] = [];
+      const entryHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { entryBg.push(p); } });
+      const entryCall = entryHost.run(alphaSearchEntry.entry, {
+        'inbound.http.url': 'http://localhost/alpha/search',
+        'inbound.http.method': 'POST',
+        'inbound.http.headers': [['content-type', 'application/json']],
+        'inbound.http.body': {
+          kind: 'json',
+          value: { commands: { search_query: [{ q: 'dial timing' }] } },
+        },
+      }, env.services);
+      const entryRes = await entryCall;
+      entryHost.cancel(entryCall);
+      entryHost.close();
+      await Promise.all(entryBg);
+
+      expect(Object.keys(entryRes)).toEqual(['inbound.http.response']);
+      expect('outbound.http.dialStartedAt' in entryRes).toBe(false);
+      expect(entryRes['inbound.http.response'].head.status).toBe(200);
+
+      // Full HTTP host renders the response cleanly without leaking the internal transport fact.
+      const httpRes = await app.request('http://localhost/alpha/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commands: { search_query: [{ q: 'dial timing' }] } }),
+      });
+      expect(httpRes.status).toBe(200);
+      expect(httpRes.headers.get('x-codex-trace')).toBe('dial-ok');
+      expect(httpRes.headers.get('outbound.http.dialstartedat')).toBeNull();
+      expect(await httpRes.json()).toEqual({ encrypted_output: null, output: 'dial timing ok' });
+    });
+
+    // Omitting outbound.http.dialStartedAt leaves it undefined on alphaSearchSubRequestEntry.
+    await withUpstreamHandlers({
+      custom: {
+        alphaSearch: async () => ({
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'application/json']] },
+            { kind: 'json', value: { encrypted_output: null, output: 'no dial timestamp' } },
+          ),
+        }),
+      },
+    }, async () => {
+      const subBg: Promise<unknown>[] = [];
+      const subHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
+      const subCall = subHost.run(alphaSearchSubRequestEntry, {
+        'inbound.http.headers': [],
+        payload: { id: 'sub-no-dial', commands: { search_query: [{ q: 'no dial' }] } },
+      }, env.services.subRequestServices());
+      const subRes = await subCall;
+      subHost.cancel(subCall);
+      subHost.close();
+      await Promise.all(subBg);
+
+      expect(subRes.response.ok).toBe(true);
+      expect(subRes['outbound.http.dialStartedAt']).toBeUndefined();
+    });
+
+    await Promise.all(bg);
   });
 });

@@ -3,11 +3,10 @@ import { test } from 'vitest';
 import { TranslateInputException } from '../../../src/shared/input-error.ts';
 import { buildTargetPayloadFor, pairs } from '../../composition/helpers.ts';
 import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
-import type { OpenAIResponsesTool, OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesTool } from '@floway-dev/protocols/openai-responses';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 const minimalPayload = {
-  model: 'claude-test',
   input: [{ type: 'message' as const, role: 'user' as const, content: 'hi' }],
   instructions: null,
   temperature: null,
@@ -22,7 +21,7 @@ const minimalPayload = {
 };
 
 const buildWithTestSidecar = async (
-  payload: OpenAIResponsesRequestPayloadEx,
+  payload: CanonicalOpenAIResponsesPayload,
   options: { fallbackMaxOutputTokens?: number } = {},
 ) => {
   const streamed = { ...payload, stream: true };
@@ -94,7 +93,6 @@ test('buildTargetPayload passes file_id-only images through in function_call_out
 test('buildTargetPayload uses fallbackMaxOutputTokens over the gateway const when the source omitted max_output_tokens', async () => {
   const result = await buildWithTestSidecar(
     {
-      model: 'claude-test',
       input: [{ type: 'message', role: 'user', content: 'hi' }],
       instructions: null,
       temperature: null,
@@ -115,8 +113,7 @@ test('buildTargetPayload uses fallbackMaxOutputTokens over the gateway const whe
 
 test('buildTargetPayload wraps custom tools as single-string function tools and records their names', async () => {
   const result = await buildWithTestSidecar({
-    model: 'claude-test',
-    input: 'hi',
+    input: [{ type: 'message', role: 'user', content: 'hi' }],
     instructions: null,
     temperature: null,
     top_p: null,
@@ -165,7 +162,6 @@ test.each([
   { name: 'empty array', output: [], expected: '' },
 ])('buildTargetPayload projects custom_tool_call history with $name output into wrapped tool_use shape', async ({ output, expected }) => {
   const result = await buildWithTestSidecar({
-    model: 'claude-test',
     input: [
       { type: 'message', role: 'user', content: 'apply this patch' },
       {
@@ -231,7 +227,7 @@ test('buildTargetPayload flattens namespace functions collision-safely and maps 
       strict: false,
     }],
   };
-  const payload: OpenAIResponsesRequestPayloadEx = {
+  const payload: CanonicalOpenAIResponsesPayload = {
     ...minimalPayload,
     input: [
       { type: 'message', role: 'user', content: 'search' },
@@ -296,7 +292,7 @@ test('buildTargetPayload envelopes root unions after name allocation and wraps r
     type: 'custom', name: 'app_update', strict: true,
     input_schema: {
       type: 'object',
-      properties: { arguments: { ...schema, oneOf: [{ $ref: '#/properties/arguments/$defs/view' }, { $ref: '#/properties/arguments/$defs/delete' }] } },
+      properties: { arguments: { $defs: schema.$defs, oneOf: [{ $ref: '#/properties/arguments/$defs/view' }, { $ref: '#/properties/arguments/$defs/delete' }] } },
       required: ['arguments'],
       additionalProperties: false,
     },
@@ -344,7 +340,6 @@ test('keeps an empty assistant message as the turn that separates two client run
   // Dropping it would leave two adjacent user messages, which this wire merges
   // into one turn, losing the boundary the client stated.
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     input: [
       { type: 'message', role: 'user', content: 'one' },
       { type: 'message', role: 'assistant', content: [] },
@@ -352,4 +347,71 @@ test('keeps an empty assistant message as the turn that separates two client run
     ],
   });
   assertEquals(result.target.messages.map(message => message.role), ['user', 'assistant', 'user']);
+});
+
+test('keeps parallel tool results in the immediately following user message when developer and user messages interleave', async () => {
+  const interleavedDeveloper = await buildWithTestSidecar({
+    ...minimalPayload,
+    input: [
+      { type: 'message', role: 'user', content: 'Inspect' },
+      { type: 'function_call', call_id: 'call_1', name: 'view_image', arguments: '{}' },
+      { type: 'function_call', call_id: 'call_2', name: 'stat', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call_1', output: [{ type: 'input_image', image_url: 'data:image/png;base64,AAAA' }] },
+      { type: 'message', role: 'developer', content: '<image_resize_notice>resized</image_resize_notice>' },
+      { type: 'function_call_output', call_id: 'call_2', output: 'ok' },
+    ],
+  });
+  assertEquals(interleavedDeveloper.target.messages, [
+    { role: 'user', content: 'Inspect' },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool_use', id: 'call_1', name: 'view_image', input: {} },
+        { type: 'tool_use', id: 'call_2', name: 'stat', input: {} },
+      ],
+    },
+    {
+      role: 'user',
+      content: [
+        { type: 'tool_result', tool_use_id: 'call_1', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] },
+        { type: 'tool_result', tool_use_id: 'call_2', content: 'ok' },
+      ],
+    },
+    {
+      role: 'system',
+      content: [{ type: 'text', text: '<image_resize_notice>resized</image_resize_notice>', cache_control: { type: 'ephemeral' } }],
+    },
+  ]);
+
+  const mixedUserAndDeveloper = await buildWithTestSidecar({
+    ...minimalPayload,
+    input: [
+      { type: 'function_call', call_id: 'c1', name: 'f1', arguments: '{}' },
+      { type: 'function_call', call_id: 'c2', name: 'f2', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'c1', output: 'r1' },
+      { type: 'message', role: 'user', content: 'A' },
+      { type: 'message', role: 'developer', content: 'note' },
+      { type: 'function_call_output', call_id: 'c2', output: 'r2' },
+      { type: 'message', role: 'user', content: 'B' },
+    ],
+  });
+  assertEquals(mixedUserAndDeveloper.target.messages, [
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool_use', id: 'c1', name: 'f1', input: {} },
+        { type: 'tool_use', id: 'c2', name: 'f2', input: {} },
+      ],
+    },
+    {
+      role: 'user',
+      content: [
+        { type: 'tool_result', tool_use_id: 'c1', content: 'r1' },
+        { type: 'tool_result', tool_use_id: 'c2', content: 'r2' },
+        { type: 'text', text: 'A' },
+      ],
+    },
+    { role: 'system', content: [{ type: 'text', text: 'note' }] },
+    { role: 'user', content: [{ type: 'text', text: 'B', cache_control: { type: 'ephemeral' } }] },
+  ]);
 });

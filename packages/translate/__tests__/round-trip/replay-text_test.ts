@@ -4,6 +4,7 @@ import { computeAnthropicMessagesTurnDigest, verifyAnthropicMessagesTurnDigest, 
 import { computeGeminiGenerateContentTurnDigest, verifyGeminiGenerateContentTurnDigest, type GeminiGenerateContentSourceAssistantTurn } from '../../src/protocols/gemini-generate-content/as-source/round-trip.ts';
 import { computeOpenAIChatCompletionsTurnDigest, verifyOpenAIChatCompletionsTurnDigest, type OpenAIChatCompletionsSourceAssistantTurn } from '../../src/protocols/openai-chat-completions/as-source/round-trip.ts';
 import { computeOpenAIResponsesTurnDigest, verifyOpenAIResponsesTurnDigest, type OpenAIResponsesSourceAssistantTurn } from '../../src/protocols/openai-responses/as-source/round-trip.ts';
+import { ROUND_TRIP_SIDECAR_VERSION } from '../../src/round-trip/sidecar.ts';
 
 describe('semantic replay text channels', () => {
   it('merges Chat text across ignored metadata while keeping refusal separate', async () => {
@@ -33,13 +34,13 @@ describe('semantic replay text channels', () => {
   it('merges Responses text by channel while retaining item boundaries', async () => {
     const split: OpenAIResponsesSourceAssistantTurn = [{ type: 'message', id: 'message-split', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'hel', annotations: [], logprobs: [] }, { type: 'output_text', text: 'lo', annotations: [] }] }];
     const merged: OpenAIResponsesSourceAssistantTurn = [{ type: 'message', id: 'message-merged', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'hello' }] }];
-    expect(await verifyOpenAIResponsesTurnDigest(merged, await computeOpenAIResponsesTurnDigest(split), 1)).toBe(true);
-    expect(await verifyOpenAIResponsesTurnDigest(split, await computeOpenAIResponsesTurnDigest(merged), 1)).toBe(true);
+    expect(await verifyOpenAIResponsesTurnDigest(merged, await computeOpenAIResponsesTurnDigest(split), ROUND_TRIP_SIDECAR_VERSION)).toBe(true);
+    expect(await verifyOpenAIResponsesTurnDigest(split, await computeOpenAIResponsesTurnDigest(merged), ROUND_TRIP_SIDECAR_VERSION)).toBe(true);
     const interrupted: OpenAIResponsesSourceAssistantTurn = [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'hel' }, { type: 'refusal', refusal: 'no' }, { type: 'output_text', text: 'lo' }] }];
-    expect(await verifyOpenAIResponsesTurnDigest([{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'hello' }, { type: 'refusal', refusal: 'no' }] }], await computeOpenAIResponsesTurnDigest(interrupted), 1)).toBe(true);
-    expect(await verifyOpenAIResponsesTurnDigest([{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'hellono' }] }], await computeOpenAIResponsesTurnDigest(interrupted), 1)).toBe(false);
+    expect(await verifyOpenAIResponsesTurnDigest([{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'hello' }, { type: 'refusal', refusal: 'no' }] }], await computeOpenAIResponsesTurnDigest(interrupted), ROUND_TRIP_SIDECAR_VERSION)).toBe(true);
+    expect(await verifyOpenAIResponsesTurnDigest([{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'hellono' }] }], await computeOpenAIResponsesTurnDigest(interrupted), ROUND_TRIP_SIDECAR_VERSION)).toBe(false);
     const separate: OpenAIResponsesSourceAssistantTurn = [{ type: 'message', id: 'message-hel', role: 'assistant', status: 'completed', content: 'hel' }, { type: 'message', id: 'message-lo', role: 'assistant', status: 'completed', content: 'lo' }];
-    expect(await verifyOpenAIResponsesTurnDigest(merged, await computeOpenAIResponsesTurnDigest(separate), 1)).toBe(false);
+    expect(await verifyOpenAIResponsesTurnDigest(merged, await computeOpenAIResponsesTurnDigest(separate), ROUND_TRIP_SIDECAR_VERSION)).toBe(false);
   });
 
   it('merges visible Gemini text across ignored metadata and nontext parts within one Content', async () => {

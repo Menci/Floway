@@ -147,7 +147,7 @@ describe('/alpha/search data plane', () => {
           }
           const response = await postSearch(buildAlphaSearchApp(), apiKey.key, request, path);
           expect(response.status).toBe(404);
-          expect(await response.json()).toEqual({ error: { message: 'Search model not found.', type: 'api_error' } });
+          expect(await response.json()).toEqual({ error: { message: 'Search model not found.', type: 'invalid_request_error' } });
           expect(upstreamCalls).toBe(0);
         },
       );

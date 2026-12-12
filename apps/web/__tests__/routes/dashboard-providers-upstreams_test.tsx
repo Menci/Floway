@@ -30,14 +30,13 @@ const toListed = (
   ...record,
   audit: access.audit,
   editLevel: access.edit,
-  modelUse: true,
   reorderGroup: access.edit === 'full' ? 'default-full-segment' : null,
   ...overrides,
 } as ListedUpstreamRecord);
 const listedRecords = (source: readonly UpstreamRecord[]): ListedUpstreamRecord[] => source.map(record => toListed(record));
 const loaderData = {
   upstreams: listedRecords(records),
-  models: [], loadError: null, modelsError: null,
+  loadError: null,
 };
 const withAccess = (audit: boolean, edit: 'off' | 'models' | 'full'): typeof loaderData => ({
   ...loaderData,
@@ -82,7 +81,6 @@ const stubGateway = (
 ) => vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
   if (url.pathname === '/api/upstreams') return Response.json(pageData.upstreams);
-  if (url.pathname === '/api/models') return Response.json({ data: [] });
   return await handler(url, init?.signal as AbortSignal | undefined);
 }));
 
@@ -121,7 +119,7 @@ it('blocks the surface until both readings load, then opens a single row with Us
 it('opens telemetry and the read-only editor for an audit-only row while keeping mutations unavailable', async () => {
   const pageData = {
     ...withAccess(true, 'off'),
-    upstreams: withAccess(true, 'off').upstreams.map((record, index) => index === 0 ? { ...record, modelUse: false, modelsCache: { ...record.modelsCache, modelCount: 7 } } : record),
+    upstreams: withAccess(true, 'off').upstreams.map((record, index) => index === 0 ? { ...record, modelsCache: { ...record.modelsCache, modelCount: 7 } } : record),
   };
   stubGateway(async url => {
     if (url.pathname === '/api/token-usage/overview') return Response.json(overview(url));
@@ -156,7 +154,6 @@ it('lets only a contiguous full segment move and leaves its locked neighbours in
       return Response.json({ ok: true });
     }
     if (url.pathname === '/api/upstreams') return Response.json(segmented);
-    if (url.pathname === '/api/models') return Response.json({ data: [] });
     throw new Error(`Unexpected request: ${url.pathname}`);
   }));
   renderPage(user, { ...loaderData, upstreams: segmented });
@@ -168,4 +165,43 @@ it('lets only a contiguous full segment move and leaves its locked neighbours in
   const ranks = [...document.querySelectorAll('[data-reorder-item]')].map(row => row.textContent);
   expect(ranks[0]).toContain('1');
   expect(ranks[3]).toContain('4');
+});
+
+it('formats Vertex and ChatGPT summaries cleanly and labels zero-model fetched upstreams as unavailable', async () => {
+  const vertex = toListed(upstreamRecord('v1', {
+    name: 'Vertex',
+    kind: 'vertex',
+    enabled: true,
+    sort_order: 0,
+    config: { projectId: 'proj-1', location: 'us-central1', credentials: '' },
+    manual_models: [],
+    state: null,
+    modelsCache: { fetchedAt: Date.parse('2026-10-01T00:00:00Z'), lastError: null, modelCount: 1 },
+  }));
+  const chatgpt = toListed(upstreamRecord('c1', {
+    name: 'ChatGPT',
+    kind: 'chatgpt',
+    enabled: true,
+    sort_order: 1,
+    config: { accounts: [{ email: 'alice@example.com', chatgptAccountId: 'acct_1234', chatgptUserId: 'u1', planType: 'plus' }] },
+    state: { accounts: [{ chatgptAccountId: 'acct_1234', state: 'active', state_updated_at: '2026-10-01T00:00:00Z' }] },
+    modelsCache: { fetchedAt: Date.parse('2026-10-01T00:00:00Z'), lastError: null, modelCount: 0 },
+  }));
+  const pageData = {
+    upstreams: [vertex, chatgpt],
+    loadError: null,
+  };
+  renderPage(user, pageData);
+
+  const vertexRow = await screen.findByRole('row', { name: 'Usage and metrics for Vertex' });
+  expect(within(vertexRow).getByText('proj-1/us-central1')).toBeTruthy();
+  expect(within(vertexRow).getByText(i18n.t('upstreams.models.count', { count: 1 }))).toBeTruthy();
+  expect(within(vertexRow).getByLabelText(i18n.t('upstreams.cache.ready'))).toBeTruthy();
+
+  const chatgptRow = screen.getByRole('row', { name: 'Usage and metrics for ChatGPT' });
+  expect(within(chatgptRow).getByText('alice@example.com')).toBeTruthy();
+  expect(within(chatgptRow).getByText(i18n.t('upstreams.models.count', { count: 0 }))).toBeTruthy();
+  expect(within(chatgptRow).queryByText('alice@example.com - ChatGPT Plus')).toBeNull();
+  expect(within(chatgptRow).getByLabelText(i18n.t('upstreams.models.unavailable'))).toBeTruthy();
+  expect(within(chatgptRow).queryByLabelText(i18n.t('upstreams.cache.ready'))).toBeNull();
 });

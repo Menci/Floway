@@ -1,7 +1,7 @@
 // Stable identities for every admin-toggleable per-upstream behavior flag.
 // Pipeline stages reference a flag by id; the dependency goes stage → flag,
 // never the other way. The dashboard owns presentation and translated
-// copy, while this package owns the ids shared by providers and persisted
+// copy, while this package owns the ids shared by upstreams and persisted
 // overrides.
 //
 // Vendor-style flags (`vendor-deepseek`, `vendor-qwen`, `vendor-mistral`) are
@@ -10,13 +10,13 @@
 // wire dialect; with no vendor flag set, behavior defaults to the OpenAI
 // standard and no vendor rewrite runs.
 //
-// Defaults are NOT declared in this catalog. Each provider owns the
-// decision of which flags default on for its own upstream (and, when
+// Defaults are NOT declared in this catalog. Each upstream owns the
+// decision of which flags default on for its own kind (and, when
 // per-model differentiation matters, per model). Vendor-specific
-// knowledge lives inside the provider package that talks to that vendor. See
-// `UpstreamPlugin.defaultFlags` for the plugin surface, and each provider
+// knowledge lives inside the upstream package that talks to that vendor. See
+// `UpstreamRegistration.defaultFlags` for the registration surface, and each upstream
 // package's `defaults.ts` for the per-kind constants themselves. Per-model
-// deltas are computed by each provider and stored in
+// deltas are computed by each upstream and stored in
 // `UpstreamModel.enabledFlags`.
 
 export const OPTIONAL_FLAG_IDS = [
@@ -29,6 +29,7 @@ export const OPTIONAL_FLAG_IDS = [
   'openai-responses-compact-shim',
   'openai-responses-compact-decrypt',
   'openai-responses-collaboration-shim',
+  'openai-responses-custom-tool-shim',
   'openai-responses-agent-message-shim',
   'openai-responses-standalone-tool-output-shim',
   'serialize-stream-items',
@@ -51,10 +52,10 @@ const KNOWN_IDS = new Set<string>(OPTIONAL_FLAG_IDS);
 
 export const isKnownFlagId = (id: string): id is FlagId => KNOWN_IDS.has(id);
 
-// A provider's full opinion on every flag: `true` = default on for this
+// An upstream's full opinion on every flag: `true` = default on for this
 // upstream, `false` = default off. The Record shape enforces exhaustiveness
 // at compile time — adding a new flag to the catalog is a type error until
-// every provider decides its default.
+// every upstream decides its default.
 export type FlagDefaults = Readonly<Record<FlagId, boolean>>;
 
 // Tri-state override or partial-default layer. Absent key = inherit from the
@@ -65,7 +66,7 @@ export type FlagDefaults = Readonly<Record<FlagId, boolean>>;
 // Used by operator override storage (upstream-level
 // `UpstreamRecord.flagOverrides`, per-model
 // `UpstreamModelConfig.flagOverrides`) and by the per-model default
-// deltas a provider computes inside its `create`.
+// deltas an upstream computes inside `getModels`.
 export type FlagOverrides = Partial<Record<FlagId, boolean>>;
 
 // Shape validator + canonicalizer shared by every entry point that
@@ -115,16 +116,16 @@ export const parseFlagOverridesWire = (value: unknown): FlagOverrides =>
 // earlier `true`, and an absent key inherits the previous layer's decision.
 // `undefined` layers are skipped.
 //
-// Canonical layer order across every provider:
-//   1. Provider upstream default (per-kind constant)
+// Canonical layer order across every upstream:
+//   1. Upstream default (per-kind constant)
 //   2. Operator upstream override (`UpstreamRecord.flagOverrides`)
-//   3. Per-model layer — the provider's per-model default for an auto row,
+//   3. Per-model layer — the upstream's per-model default for an auto row,
 //      or the operator's `UpstreamModelConfig.flagOverrides` for a manual row.
 //      The row kinds are defined on `UpstreamModelConfig` in `model-config.ts`.
 //
-// Placing per-model last lets provider-declared technical necessities
+// Placing per-model last lets upstream-declared technical necessities
 // survive an upstream-wide operator override. Operators who genuinely
-// want to opt out of a provider's per-model call switch the row to
+// want to opt out of an upstream's per-model call switch the row to
 // Manual and override there — explicit and visible in the dashboard.
 export const resolveEffectiveFlags = (
   layers: readonly (FlagOverrides | undefined)[],

@@ -9,24 +9,15 @@ export {
 } from './assert.ts';
 export { jsonResponse, readJsonRequest, sseResponse, testFetcher, withMockedFetch } from './mock-fetch.ts';
 export {
-  runIntoStageContract,
-  runTerminalStageContract,
-  runThroughStageContract,
+  runBranchStageContract,
+  runPipeline,
+  runStepStageContract,
 } from './pipeline.ts';
-export type {
-  IntoStageContractOptions,
-  IntoTargetContractSpec,
-  StageContractResult,
-  TerminalStageContractOptions,
-  ThroughStageContractOptions,
-} from './pipeline.ts';
+export type { RunPipelineOptions, StageContractResult } from './pipeline.ts';
+export { createInMemoryImageProcessor, MemoryFileStore } from './platform.ts';
 export {
-  mockPerfTelemetryContext,
-  stubInternalModel,
   stubUpstreamModel,
-  stubUpstreamPlugin,
   stubUpstreamRuntimeRepo,
   stubUpstreamServices,
   stubUpstreamSnapshot,
-  testTelemetryModelIdentity,
 } from './stubs.ts';

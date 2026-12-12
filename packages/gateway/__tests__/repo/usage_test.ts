@@ -3,9 +3,9 @@ import { expect, test } from 'vitest';
 import { InMemoryRepo } from './memory.ts';
 import { type CompletedStatement, recordCompletedStatements } from './recording-sql.ts';
 import { assertD1CompoundSelectLimit, createSqliteTestDb } from './test-sqlite.ts';
+import { tokenRatesFromUsage, tokenUsageMetrics } from './usage-metrics.ts';
 import { SqlRepo } from '../../src/repo/sql.ts';
 import type { ApiKey, Repo, UsageOverviewQueryOptions, UsageRecord } from '../../src/repo/types.ts';
-import { tokenRatesFromUsage, tokenUsageMetrics } from '../../src/repo/usage-metrics.ts';
 import type { PriceVector } from '@floway-dev/protocols/common';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
@@ -24,7 +24,6 @@ const record = (overrides: Partial<UsageRecord>): UsageRecord => ({
   keyId: 'key-1',
   model: 'gpt-5.6-sol',
   upstream: 'up_chatgpt',
-  modelKey: 'gpt-5.6-sol',
   hour: '2026-07-12T00',
   pricingSelector: {},
   requests: 1,
@@ -88,10 +87,10 @@ for (const backend of backends) {
 test('SQL usage hydration rejects vocabulary unknown to the current application', async () => {
   const db = await createSqliteTestDb();
   await db.prepare(`INSERT INTO usage (
-    key_id, model, upstream, model_key, hour, pricing_selector,
+    key_id, model, upstream, hour, pricing_selector,
     metric, quantity, unit_price
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
-    'key-1', 'model', null, 'model', '2026-07-12T00', '{}',
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+    'key-1', 'model', null, '2026-07-12T00', '{}',
     'reasoning', '1', null,
   ).run();
   await assertRejects(() => new SqlRepo(db).usage.listAll(), TypeError);
@@ -137,12 +136,12 @@ test('SQL usage overview matches the in-memory oracle across filters, facets, ax
     await repo.apiKeys.save(apiKey('key-2', 2));
     await Promise.all([
       repo.usage.set(record({
-        keyId: 'key-1', model: 'model-a', modelKey: 'storage-a', upstream: null,
+        keyId: 'key-1', model: 'model-a', upstream: null,
         hour: '2026-11-01T05', requests: 1,
         metrics: [{ metric: 'input_tokens', quantity: '9007199254740992', unitPrice: '0.0000001' }],
       })),
       repo.usage.set(record({
-        keyId: 'key-1', model: 'model-a', modelKey: 'storage-b', upstream: null,
+        keyId: 'key-1', model: 'model-a', upstream: null,
         hour: '2026-11-01T06', requests: 2,
         pricingSelector: { serviceTier: 'priority' },
         metrics: [{ metric: 'input_tokens', quantity: '0.1', unitPrice: '0.2' }],
@@ -223,7 +222,6 @@ test('SQL usage overview stays within the D1 compound-select limit and returns g
   await seedRepo.apiKeys.save(apiKey('key-1', 1));
   await Promise.all(Array.from({ length: 80 }, (_, index) => seedRepo.usage.set(record({
     model: 'shared-model',
-    modelKey: `storage-${index}`,
     pricingSelector: { serviceTier: `tier-${index}` },
     metrics: [{ metric: 'input_tokens', quantity: String(index + 1) as `${number}`, unitPrice: '0.5' }],
   }))));

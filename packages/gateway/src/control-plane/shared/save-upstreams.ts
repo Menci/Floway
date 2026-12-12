@@ -1,16 +1,15 @@
 import { HTTPException } from 'hono/http-exception';
 
-import { flagDefaultsForKind } from '../../data-plane/upstreams/registry.ts';
 import { getRepo } from '../../repo/index.ts';
 import { isModelsCacheDue, MODEL_CATALOG_REVISION } from '../../repo/models-cache-contract.ts';
 import type { StoredUpstreamRecord, UpstreamModelEntry, UpstreamModelsWritePayload } from '../../repo/types.ts';
 import { serializeStoredConfig, serializeStoredState } from '../../repo/upstream-json.ts';
 import { scheduleUpstreamModelsRefresh, supportsManualModels, upstreamRequiresNetworkForModels } from '../../upstreams/models-refresh.ts';
+import { flagDefaultsForKind, getUpstreamRegistration } from '../../upstreams/registry.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import { resolveEffectiveFlags, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
-import { projectAzureModels } from '@floway-dev/upstream-azure';
-import { assertCustomUpstreamRecord, projectCustomManualModels } from '@floway-dev/upstream-custom';
-import { assertOllamaUpstreamRecord, projectOllamaManualModels } from '@floway-dev/upstream-ollama';
+import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
+import { assertOllamaUpstreamRecord } from '@floway-dev/upstream-ollama';
 
 export interface SaveRefreshContext {
   readonly runtimeLocation: string | null;
@@ -45,18 +44,9 @@ const sameRemoteConnection = (previous: UpstreamRecord, next: UpstreamRecord): b
 const projectManualEntries = (
   record: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[],
-): UpstreamModelEntry[] => {
-  if (record.kind === 'azure') {
-    return projectAzureModels(record, manualModels).map(model => ({ source: 'manual', model }));
-  }
-  if (record.kind === 'custom') {
-    return projectCustomManualModels(record, manualModels).map(model => ({ source: 'manual', model }));
-  }
-  if (record.kind === 'ollama') {
-    return projectOllamaManualModels(record, manualModels).map(model => ({ source: 'manual', model }));
-  }
-  return [];
-};
+): UpstreamModelEntry[] =>
+  (getUpstreamRegistration(record.kind).projectManualModels?.(record, manualModels) ?? [])
+    .map(model => ({ source: 'manual', model }));
 
 const planInsertModelsWrite = (
   next: UpstreamRecord,
@@ -141,7 +131,7 @@ const planReplaceModelsWrite = async (
     };
   }
 
-  // Purely local catalogs (Azure, Custom with modelsFetch.enabled = false)
+  // Purely local catalogs (Azure, Vertex, Custom with modelsFetch.enabled = false)
   // materialize synchronously inside the save transaction — zero 404 window.
   if (!upstreamRequiresNetworkForModels(next)) {
     return {

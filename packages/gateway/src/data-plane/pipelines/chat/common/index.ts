@@ -1,92 +1,53 @@
 export {
+  ACCEPT_ALL_AFFINITY_ANALYSIS,
   AffinityCodec,
-  affinityIdentityForCandidate,
-  affinityIdentityOf,
-  candidateSatisfiesAffinityIdentity,
-  compatibilityIdentityForCandidate,
-  createLegacyAffinityIdentityResolver,
-  defineAffinityRequest,
+  affinityIdentity,
+  defineAffinityAnalysis,
   incompatibleReasoningParts,
   isIncompatibleAffinityProjection,
+  projectOpaqueBlobForTarget,
   projectOptionalAffinityBlob,
-  projectRequiredAffinityBlob,
-  selectAffinityCandidates,
-  type AffinityCandidateSelection,
+  targetCompatibilityIdentity,
+  toOpaqueBlobAffinity,
   type AffinityEgressOptions,
-  type AffinityIdentity,
-  type AffinityRequestAnalysis,
-  type AffinitySelectionFailure,
-  type AffinityTarget,
-  type CandidateAffinityEvaluation,
+  type AffinityUnwrapResult,
   type DecodedAffinityBlob,
-  type LegacyAffinityIdentityResolver,
-  type OpaqueBlobCompatibilityIdentity,
-  type OptionalAffinityBlobProjection,
-  type RequiredAffinityBlobProjection,
-  type SelectedAffinityEntry,
-} from './affinity.ts';
+  type OpaqueBlobIngressAction,
+} from './lib/affinity.ts';
 export {
   applyRulesToAnthropicMessages,
   applyRulesToGeminiGenerateContent,
   applyRulesToOpenAIChatCompletions,
   applyRulesToOpenAIResponses,
-} from './alias-rules.ts';
+} from './lib/alias-rules.ts';
 export {
-  collectManagedStream,
-  type CollectStep,
-  type StreamCollector,
-} from './collect.ts';
-export {
-  CHAT_BODY_ENTRY,
-  CHAT_BODY_EXIT,
-  defineChatOpFacts,
-  type ChatBodyEntryFacts,
-  type ChatBodyExitFacts,
-  type ChatBodyPipeline,
-  type ChatOpFactSpace,
-  type ChatOpRequestFacts,
-  type ChatOpResponseFacts,
-  type ChatPeerBodies,
-  type ChatTargetApi,
-} from './facts.ts';
+  affinityCodecFor,
+  sidecarCodecFactoryFor,
+} from './lib/codecs.ts';
 export {
   isAnthropicMessagesFirstOutputToken,
-  isFirstOutputTokenEvent,
   isGeminiGenerateContentFirstOutputToken,
   isOpenAIChatCompletionsFirstOutputToken,
   isOpenAIResponsesFirstOutputToken,
-} from './first-output-token.ts';
+} from './lib/first-output-token.ts';
+export { SidecarDomain } from './lib/sidecar-codec.ts';
+export { shouldSerializeStreamItems } from './lib/stream-compatibility.ts';
+export { executePairwiseTranslation } from './lib/translate.ts';
+export { reshapeTranslatedCountTokens } from './lib/translated-count-tokens.ts';
+export { applyChatTranslationDumpStage } from './stages/apply-translation-dump.ts';
 export {
-  createResolveAffinityStage,
-  type AffinityResolveScope,
-  type ResolveAffinityStageOptions,
-} from './resolve-affinity.ts';
-export {
-  createSidecarCodecFactory,
-  encodeCBORValue,
-  SidecarDomain,
-  type SidecarCodecFactory,
-} from './sidecar-codec.ts';
-export {
-  serializeAnthropicMessagesStream,
-  serializeOpenAIResponsesStream,
-  shouldSerializeStreamItems,
-} from './stream-compatibility.ts';
-export {
-  createStreamCompletenessStage,
-  type StreamCompletenessStageOptions,
+  createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,
-} from './stream-completeness.ts';
-export { chatTargetPicker } from './target-picker.ts';
+} from './stages/enforce-stream-completeness.ts';
+export { createProjectAffinityIngressStage } from './stages/project-affinity-ingress.ts';
+export { createSerializeStreamItemsStage } from './stages/serialize-stream-items.ts';
+export { createUnwrapAffinityStage } from './stages/unwrap-affinity.ts';
 export {
-  createTranslateEdge,
-  executePairwiseTranslation,
-  type PairwiseTranslationOptions,
-  type PairwiseTranslationResult,
-  type TranslationTargetAnswer,
-} from './translate.ts';
-export {
-  reshapeTranslatedCountTokens,
-  type CountTokensUpstreamOp,
-  type ReshapeTranslatedCountTokensOptions,
-} from './translated-count-tokens.ts';
+  CHAT_ANTHROPIC_TARGET_REQUEST,
+  CHAT_TARGET_REQUEST,
+  chatStreamSpace,
+  chatTargetPicker,
+  chatTranslatedResponseEdge,
+  chatTranslationSpace,
+  type UpstreamTranslationMeta,
+} from './target.ts';

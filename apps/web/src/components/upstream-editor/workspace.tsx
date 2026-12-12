@@ -14,7 +14,7 @@ import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-
 import { useSearchParams } from 'react-router';
 
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
-import { canFetchModelCatalog, manualModelsSupported, modelsEditable, publicModelId } from './data';
+import { canFetchModelCatalog, hasLocalManualCatalog, manualModelsSupported, modelsEditable, publicModelId } from './data';
 import { shapeForKind } from './endpoints';
 import { FeatureFlagsEditor } from './feature-flags';
 import { ModelDetail } from './model-detail';
@@ -223,7 +223,7 @@ export function UpstreamWorkspace({
   const leaveModel = () => {
     if (selectedManualIndex !== null && selectedManualIndex >= 0) {
       const model = getValues('manualModels')[selectedManualIndex];
-      if (model && modelValidationIssues(model).length > 0) {
+      if (model && modelValidationIssues(model, record.kind).length > 0) {
         setModelValidationAttempted(true);
         return;
       }
@@ -428,7 +428,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
     // A failed apply keeps the text as the draft, so the message stays attached
     // to the buffer that produced it.
     const applyAndLeave = () => {
-      const parsed = parseModels(text, { allowRerank: record.kind === 'custom' });
+      const parsed = parseModels(text, record.kind);
       if (!parsed.ok) { onYamlDraftChange({ baseline, text, error: parsed.message }); return; }
       replace(parsed.models);
       onYamlDraftChange(null);
@@ -470,7 +470,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
       actions={<>
         {editableModels && !readOnly && <Button appearance="primary" icon={<AddRegular />} onClick={addModel}>{t('models.editor.add')}</Button>}
         {editableModels && !readOnly && <Button className="!min-w-[160px]" icon={<CodeRegular />} onClick={() => onViewChange('yaml')}>{t('models.editor.editAsYaml')}</Button>}
-        {record.kind !== 'azure' && <>
+        {!hasLocalManualCatalog(record) && <>
           <ModelsCacheStatus cache={record.modelsCache} />
           <Button disabled={!canFetch || !editableModels} disabledFocusable={modelsLoading} icon={modelsLoading ? <Spinner size="tiny" /> : <ArrowClockwiseRegular />} onClick={onRefreshModels}>{t('models.editor.refresh')}</Button>
         </>}
@@ -512,7 +512,10 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
                     <code className="block min-w-0 truncate leading-[var(--lineHeightBase300)]">{id}</code>
                     <TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} />
                   </span>
-                  <Text size={200} className="text-fui-fg3">{t(`models.editor.kindValue.${row.config.kind}`)} · {sourceLabel(row)}</Text>
+                  <div className="flex flex-wrap gap-x-3 text-fui-fg3">
+                    <Text size={200}>{t(`models.editor.kindValue.${row.config.kind}`)}</Text>
+                    <Text size={200}>{sourceLabel(row)}</Text>
+                  </div>
                 </div>
                 <span className="flex flex-none items-center gap-1" {...stopRowSelection}>{deleteButton(row, id)}</span>
                 <ChevronRightRegular aria-hidden="true" className="flex-none text-fui-fg3" fontSize={16} />
@@ -565,7 +568,7 @@ function ModelsCacheStatus({ cache }: { cache: UpstreamRecord['modelsCache'] }) 
   return <span className="inline-flex items-center gap-1">
     <Tooltip content={detail} relationship="description">
       <span className="winui-focus-rect inline-flex items-center gap-1 text-fui-fg2" tabIndex={0}>
-        {lastError ? <WarningRegular /> : <CheckmarkCircleRegular />}
+        {lastError && <WarningRegular />}
         <Text size={200}>{lastError ? t('models.editor.cacheFailed') : label}</Text>
       </span>
     </Tooltip>

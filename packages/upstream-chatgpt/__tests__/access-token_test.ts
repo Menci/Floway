@@ -2,14 +2,16 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import {
+  acquireChatGPTAccessTokenLease,
   ensureChatGPTAccessToken,
+  isChatGPTAccessTokenUsable,
   mintChatGPTAccessToken,
-  putChatGPTAccessToken,
   type ChatGPTAccessTokenEntry,
 } from '../src/access-token.ts';
 import { ChatGPTOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ChatGPTUpstreamState } from '../src/state.ts';
-import { directFetcher, type OAuthDetach, type UpstreamRecord } from '@floway-dev/upstream';
+import { directFetcher } from '@floway-dev/http';
+import type { OAuthDetach, UpstreamRecord } from '@floway-dev/upstream';
 
 const accountId = 'acc_1';
 const upstreamId = 'up_a';
@@ -59,7 +61,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const storedState = (): ChatGPTUpstreamState => current!.state as ChatGPTUpstreamState;
 
-describe('putChatGPTAccessToken', () => {
+describe('access token persistence merge semantics (via ensureChatGPTAccessToken)', () => {
   test('an older explicit plan observation cannot replace a newer one', async () => {
     const newer: ChatGPTAccessTokenEntry = {
       token: 'at_newer',
@@ -74,7 +76,7 @@ describe('putChatGPTAccessToken', () => {
       refreshedAt: '2026-08-10T00:00:01.000Z',
       planType: 'team',
     };
-    const effective = await putChatGPTAccessToken(repo, upstreamId, accountId, older);
+    const effective = await ensureChatGPTAccessToken(repo, upstreamId, accountId, async () => older, true);
     const expected = { ...newer, planObservedAt: newer.refreshedAt };
     expect(effective).toEqual(expected);
     expect(storedState().accounts[0].accessToken).toEqual(expected);
@@ -86,21 +88,21 @@ describe('putChatGPTAccessToken', () => {
       expiresAt: farFutureMs,
       refreshedAt: '2026-08-10T00:00:03.000Z',
     };
-    await putChatGPTAccessToken(repo, upstreamId, accountId, tokenOnly);
-    await putChatGPTAccessToken(repo, upstreamId, accountId, {
+    await ensureChatGPTAccessToken(repo, upstreamId, accountId, async () => tokenOnly, true);
+    await ensureChatGPTAccessToken(repo, upstreamId, accountId, async () => ({
       token: 'at_t1',
       expiresAt: farFutureMs,
       refreshedAt: '2026-08-10T00:00:01.000Z',
       planType: 'free',
       planObservedAt: '2026-08-10T00:00:01.000Z',
-    });
-    const effective = await putChatGPTAccessToken(repo, upstreamId, accountId, {
+    }), true);
+    const effective = await ensureChatGPTAccessToken(repo, upstreamId, accountId, async () => ({
       token: 'at_t2',
       expiresAt: farFutureMs,
       refreshedAt: '2026-08-10T00:00:02.000Z',
       planType: 'plus',
       planObservedAt: '2026-08-10T00:00:02.000Z',
-    });
+    }), true);
     expect(effective).toEqual({
       ...tokenOnly,
       planType: 'plus',
@@ -112,9 +114,8 @@ describe('putChatGPTAccessToken', () => {
   test('propagates storage failures so the request path surfaces them', async () => {
     repo.saveState.mockRejectedValueOnce(new Error('D1 boom'));
     const entry: ChatGPTAccessTokenEntry = { token: 'at_new', expiresAt: farFutureMs, refreshedAt: 'now' };
-    await expect(putChatGPTAccessToken(repo, upstreamId, accountId, entry)).rejects.toThrow('D1 boom');
+    await expect(ensureChatGPTAccessToken(repo, upstreamId, accountId, async () => entry, true)).rejects.toThrow('D1 boom');
   });
-
 });
 
 describe('ensureChatGPTAccessToken', () => {
@@ -192,11 +193,6 @@ describe('ensureChatGPTAccessToken', () => {
   });
 
   test('invalid_grant with a sibling rotation in flight → returns the sibling-minted access token, no persist', async () => {
-    // Simulate the race: between our pre-mint read and the upstream rejecting
-    // our refresh_token, a sibling worker won the rotation and wrote rt_v2 +
-    // at_sibling. Re-read on recovery observes the new pair scoped to the same
-    // accountId; we should return it instead of destroying a working
-    // credential.
     const siblingEntry: ChatGPTAccessTokenEntry = { token: 'at_sibling', expiresAt: farFutureMs, refreshedAt: 'sibling' };
     repo.getById.mockImplementationOnce(async () => current === null ? null : { ...current, version: 1 }).mockImplementationOnce(async () => {
       current = makeRecord({ accounts: [{ ...baseAccount, refresh_token: 'rt_v2', accessToken: siblingEntry }] });
@@ -206,17 +202,41 @@ describe('ensureChatGPTAccessToken', () => {
 
     const out = await ensureChatGPTAccessToken(repo, upstreamId, accountId, mint);
     expect(out).toEqual(siblingEntry);
-    // Recovery returns the sibling's cached token; no fresh persist from us.
     expect(repo.writes).toEqual([]);
   });
 
   test('invalid_grant with stored RT unchanged → rethrows for the caller to flip to terminal', async () => {
-    // Same RT on re-read means no sibling rotated; the refresh_token really
-    // is dead. The cache surfaces the original error; the data-plane / control-
-    // plane caller is responsible for the terminal-state flip.
     const mint = vi.fn().mockRejectedValue(new ChatGPTOAuthSessionTerminatedError({ code: 'invalid_grant', message: 'revoked' }));
     await expect(ensureChatGPTAccessToken(repo, upstreamId, accountId, mint)).rejects.toBeInstanceOf(ChatGPTOAuthSessionTerminatedError);
     expect(repo.writes).toEqual([]);
+  });
+});
+
+describe('acquireChatGPTAccessTokenLease', () => {
+  test('invalidateAndCheckSibling rejects unusable sibling tokens (Q15)', async () => {
+    const initial: ChatGPTAccessTokenEntry = { token: 'at_initial', expiresAt: farFutureMs, refreshedAt: 'now' };
+    current = makeRecord({ accounts: [{ ...baseAccount, accessToken: initial }] });
+
+    const lease = await acquireChatGPTAccessTokenLease(repo, upstreamId, accountId, vi.fn());
+    expect(isChatGPTAccessTokenUsable(lease.entry, true)).toBe(true);
+
+    // Sibling writes a different token that is within the 5-minute renewable skew window.
+    const nearExpirySibling: ChatGPTAccessTokenEntry = {
+      token: 'at_sibling_expiring',
+      expiresAt: Date.now() + 60_000,
+      refreshedAt: new Date().toISOString(),
+    };
+    current = makeRecord({ accounts: [{ ...baseAccount, accessToken: nearExpirySibling }] });
+    expect(await lease.invalidateAndCheckSibling()).toBeNull();
+
+    // Sibling writes a genuinely usable token -> returned directly.
+    const freshSibling: ChatGPTAccessTokenEntry = {
+      token: 'at_sibling_fresh',
+      expiresAt: farFutureMs,
+      refreshedAt: new Date().toISOString(),
+    };
+    current = makeRecord({ accounts: [{ ...baseAccount, accessToken: freshSibling }] });
+    expect(await lease.invalidateAndCheckSibling()).toEqual(freshSibling);
   });
 });
 

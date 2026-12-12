@@ -24,13 +24,15 @@ const baseUpstream = (overrides: Partial<UpstreamRecord> & Pick<UpstreamRecord, 
   updatedAt: '2026-09-01T00:00:00.000Z',
   config: overrides.kind === 'azure'
     ? { endpoint: 'https://example.openai.azure.com', apiKey: 'az-key' }
-    : {
-        baseUrl: 'https://custom.example.com',
-        apiKey: 'sk-test',
-        endpoints: { openaiChatCompletions: {} },
-        ingressHeadersRules: [],
-        modelsFetch: { enabled: true, authStyle: 'bearer' },
-      },
+    : overrides.kind === 'vertex'
+      ? { projectId: 'my-project', location: 'global', credentials: '{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r"}' }
+      : {
+          baseUrl: 'https://custom.example.com',
+          apiKey: 'sk-test',
+          endpoints: { openaiChatCompletions: {} },
+          ingressHeadersRules: [],
+          modelsFetch: { enabled: true, authStyle: 'bearer' },
+        },
   state: null,
   flagOverrides: {},
   disabledPublicModelIds: [],
@@ -209,8 +211,8 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
 
     expect(await repo.upstreamModels.resolve({ modelIds: ['blocked', 'p/blocked'], upstreamIds: null })).toEqual([]);
 
-    const counts = await repo.upstreamModels.countListedByUpstream(['up_dual_kind']);
-    expect(counts.get('up_dual_kind')).toBe(2);
+    const counts = await repo.upstreamModels.countActiveByUpstream(['up_dual_kind']);
+    expect(counts.get('up_dual_kind')).toBe(1);
 
     const stored = (await repo.upstreams.getById('up_dual_kind'))!;
     await repo.upstreams.replace({
@@ -219,7 +221,7 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
     });
     expect(await repo.upstreamModels.resolve({ modelIds: ['shared-id'], upstreamIds: null })).toEqual([]);
     expect((await repo.upstreamModels.resolve({ modelIds: ['blocked'], upstreamIds: null })).map(h => h.model.id)).toEqual(['blocked']);
-    expect((await repo.upstreamModels.countListedByUpstream(['up_dual_kind'])).get('up_dual_kind')).toBe(2);
+    expect((await repo.upstreamModels.countActiveByUpstream(['up_dual_kind'])).get('up_dual_kind')).toBe(1);
 
     expect((await repo.upstreamModels.getByKey('up_dual_kind', 'shared-id', 'chat'))?.kind).toBe('chat');
     expect((await repo.upstreamModels.getByKey('up_dual_kind', 'shared-id', 'embedding'))?.kind).toBe('embedding');
@@ -229,6 +231,56 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
       { id: 'up_dual_kind', kind: 'custom', name: 'up_dual_kind', enabled: true, sortOrder: 1, hue: 210 },
     ]);
     expect(await repo.upstreams.getMetaByIds(['up_dual_kind', 'missing'])).toHaveLength(1);
+  });
+
+  test('countActiveByUpstream ignores prefix listing forms and counts materialized manual models before first fetch', async () => {
+    const repo = await createRepo();
+    await saveUpstreamForTest(repo.upstreams, baseUpstream({
+      id: 'up_unlisted_prefix',
+      kind: 'custom',
+      sortOrder: 0,
+      modelPrefix: { prefix: 'runa/', addressable: ['unprefixed', 'prefixed'], listed: [] },
+    }));
+    const unlisted = (await repo.upstreams.getById('up_unlisted_prefix'))!;
+    await repo.upstreams.publishModelsRefresh({
+      id: 'up_unlisted_prefix',
+      version: unlisted.version,
+      revision: MODEL_CATALOG_REVISION,
+      fetchedAt: 1000,
+      models: [
+        { source: 'manual', model: stubUpstreamModel({ id: 'm1' }) },
+        { source: 'manual', model: stubUpstreamModel({ id: 'm2' }) },
+      ],
+    });
+
+    await saveUpstreamForTest(repo.upstreams, baseUpstream({
+      id: 'up_cold_empty',
+      kind: 'custom',
+      sortOrder: 1,
+    }));
+
+    await repo.upstreams.insert({
+      upstream: baseUpstream({
+        id: 'up_cold_manual',
+        kind: 'custom',
+        sortOrder: 2,
+      }),
+      modelsWrite: {
+        models: [
+          { source: 'manual', model: stubUpstreamModel({ id: 'manual-only' }) },
+        ],
+        cacheAction: { kind: 'preserve' },
+      },
+    });
+
+    const counts = await repo.upstreamModels.countActiveByUpstream([
+      'up_unlisted_prefix',
+      'up_cold_empty',
+      'up_cold_manual',
+    ]);
+    expect(counts.get('up_unlisted_prefix')).toBe(2);
+    expect(counts.get('up_cold_empty')).toBeNull();
+    expect(counts.get('up_cold_manual')).toBe(1);
   });
 
   test('listDueModelsRefresh skips fresh local-only upstreams even past the 10-minute interval', async () => {
@@ -242,9 +294,10 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
     }));
     await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_net_custom', kind: 'custom', sortOrder: 2 }));
     await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_disabled', kind: 'custom', enabled: false, sortOrder: 3 }));
+    await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_vertex', kind: 'vertex', sortOrder: 4 }));
 
     const t0 = 1_800_000_000_000;
-    for (const id of ['up_azure', 'up_local_custom', 'up_net_custom']) {
+    for (const id of ['up_azure', 'up_local_custom', 'up_net_custom', 'up_vertex']) {
       const stored = (await repo.upstreams.getById(id))!;
       await repo.upstreams.publishModelsRefresh({
         id,
@@ -256,13 +309,14 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
     }
 
     const dueAfterHour = await repo.upstreams.listDueModelsRefresh(MODEL_CATALOG_REVISION, t0 + 60 * 60_000);
-    expect(dueAfterHour.map(c => [c.id, c.requiresNetwork])).toEqual([['up_net_custom', true]]);
+    expect(dueAfterHour.map(c => c.id)).toEqual(['up_net_custom']);
 
     const dueOnBump = await repo.upstreams.listDueModelsRefresh(MODEL_CATALOG_REVISION + 1, t0 + 1_000);
-    expect(dueOnBump.map(c => [c.id, c.requiresNetwork])).toEqual([
-      ['up_azure', false],
-      ['up_local_custom', false],
-      ['up_net_custom', true],
+    expect(dueOnBump.map(c => c.id)).toEqual([
+      'up_azure',
+      'up_local_custom',
+      'up_net_custom',
+      'up_vertex',
     ]);
   });
 });

@@ -1,3 +1,6 @@
+import { ensureChatGPTAccessToken, mintChatGPTAccessToken } from './access-token.ts';
+import { ChatGPTOAuthSessionTerminatedError } from './auth/oauth.ts';
+import { assertChatGPTUpstreamRecord } from './config.ts';
 import {
   CHATGPT_BACKEND_BASE,
   CHATGPT_CLI_VERSION,
@@ -6,8 +9,23 @@ import {
   CHATGPT_ORIGINATOR,
   CHATGPT_USER_AGENT,
 } from './constants.ts';
-import { GPT_IMAGE_2_PRICING, pricingForChatGPTModelKey } from './pricing.ts';
-import { UpstreamModelsUnavailableError, type Fetcher, type FlagId, type UpstreamModel, type UpstreamChatModelConfig } from '@floway-dev/upstream';
+import { CHATGPT_DEFAULT_FLAGS } from './defaults.ts';
+import { GPT_IMAGE_2_PRICING, pricingForChatGPTPublicModelId } from './pricing.ts';
+import {
+  assertChatGPTUpstreamState,
+  persistChatGPTRefreshTokenRotation,
+  persistChatGPTTerminalState,
+} from './state.ts';
+import type { Fetcher } from '@floway-dev/http';
+import {
+  resolveEffectiveFlags,
+  UpstreamModelsUnavailableError,
+  type FlagId,
+  type UpstreamChatModelConfig,
+  type UpstreamGetModelsOptions,
+  type UpstreamModel,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
 interface ChatGPTUpstreamData {
   contextWindow: number;
@@ -234,7 +252,7 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, enabledFlags: re
   if (raw.use_responses_lite !== undefined && typeof raw.use_responses_lite !== 'boolean') {
     throw new TypeError(`ChatGPT model entry ${raw.id} use_responses_lite not a boolean`);
   }
-  const pricing = pricingForChatGPTModelKey(raw.id);
+  const pricing = pricingForChatGPTPublicModelId(raw.id);
   const chat: UpstreamChatModelConfig = {};
   const input = raw.input_modalities?.filter(modality => modality === 'text' || modality === 'image' || modality === 'audio');
   if (input !== undefined) {
@@ -302,3 +320,66 @@ export const chatgptImageUpstreamModel = (enabledFlags: readonly FlagId[]): Upst
   opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' },
   pricing: GPT_IMAGE_2_PRICING,
 });
+
+export const getChatGPTModels = async (
+  record: UpstreamRecord,
+  options: UpstreamGetModelsOptions,
+): Promise<readonly UpstreamModel[]> => {
+  assertChatGPTUpstreamRecord(record);
+  assertChatGPTUpstreamState(record.state);
+  const accountIdentity = record.config.accounts[0];
+  const enabledFlags = resolveEffectiveFlags([CHATGPT_DEFAULT_FLAGS, record.flagOverrides]);
+  const { fetcher, repo } = options;
+
+  // A model-list refresh is the first thing a brand-new ChatGPT upstream does,
+  // and it is the only place outside the data plane that mints an access token.
+  // If the refresh_token has been revoked upstream, flip the row to
+  // `refresh_failed` so the dashboard stops claiming the credential is active,
+  // then rethrow so the caller's models-cache records the failure.
+  let access;
+  try {
+    access = await ensureChatGPTAccessToken(
+      repo.upstreams,
+      record.id,
+      accountIdentity.chatgptAccountId,
+      (refreshToken, signal) => mintChatGPTAccessToken(
+        refreshToken,
+        fetcher,
+        newRefreshToken => persistChatGPTRefreshTokenRotation(
+          repo.upstreams,
+          record.id,
+          accountIdentity.chatgptAccountId,
+          newRefreshToken,
+          { onMissing: 'throw' },
+        ),
+        signal,
+      ),
+    );
+  } catch (err) {
+    if (err instanceof ChatGPTOAuthSessionTerminatedError) {
+      await persistChatGPTTerminalState(
+        repo.upstreams,
+        record.id,
+        accountIdentity.chatgptAccountId,
+        'refresh_failed',
+        err.upstreamMessage,
+        { onMissing: 'throw' },
+      );
+    }
+    throw err;
+  }
+
+  const raw = await fetchChatGPTCatalog({
+    accessToken: access.token,
+    accountId: accountIdentity.chatgptAccountId,
+    fetcher,
+  });
+  // Surface every model the upstream returns, including ones whose ChatGPT-side
+  // `visibility` is `hide` (e.g. codex-auto-review). Operators can still
+  // dispatch to them through Floway and toggle them per-upstream as needed.
+  const models = raw.map(r => chatgptRawToUpstreamModel(r, enabledFlags));
+  if (chatgptPlanSupportsImages(access.planType ?? accountIdentity.planType ?? undefined)) {
+    models.push(chatgptImageUpstreamModel(enabledFlags));
+  }
+  return models;
+};

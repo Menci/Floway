@@ -1,10 +1,12 @@
 import {
-  decodeSSEFrames,
   decodeTargetStreamFrames,
-  openaiErrorPayloadMessage,
   type ProtocolStreamError,
-  type SseFrame,
   type StreamResult,
+} from '../common/decode-stream.ts';
+import {
+  openaiErrorPayloadMessage,
+  type SseFrame,
+  type SseReadableFrame,
 } from '../common/index.ts';
 
 // JSON payload accepted by POST /v1/images/generations. Field set follows
@@ -15,7 +17,6 @@ import {
 // types when accessed directly — the `T & Record<string, unknown>`
 // intersection form would widen every typed field to `unknown` on read.
 export interface OpenAIImagesGenerationsPayload {
-  model: string;
   prompt: string;
   n?: number;
   size?: string;
@@ -35,9 +36,74 @@ export interface OpenAIImagesGenerationsPayload {
 // or an uploaded file.
 // https://github.com/openai/openai-openapi/blob/a3276900e58b8b2a92e0cb087cd2e6e005f58458/openapi.yaml#L12558-L12620
 // https://github.com/openai/openai-openapi/blob/a3276900e58b8b2a92e0cb087cd2e6e005f58458/openapi.yaml#L47542-L47673
+export {
+  serializeOpenAIImagesEditsJsonPayload,
+  serializeOpenAIImagesEditsRequest,
+  type OpenAIImagesEditsRequest,
+  type OpenAIImagesEditsSource,
+} from './edits-request.ts';
+
 export type OpenAIImageEditReference =
   | { image_url: string; file_id?: never; [key: string]: unknown }
   | { file_id: string; image_url?: never; [key: string]: unknown };
+
+// Official scalar response from POST /v1/images/generations and /v1/images/edits.
+// https://github.com/openai/openai-openapi/blob/a3276900e58b8b2a92e0cb087cd2e6e005f58458/openapi.yaml
+export interface OpenAIImage {
+  b64_json?: string;
+  url?: string;
+  revised_prompt?: string;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesUsageTokensDetails {
+  text_tokens: number;
+  image_tokens: number;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesUsage {
+  total_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  input_tokens_details: OpenAIImagesUsageTokensDetails;
+  output_tokens_details?: OpenAIImagesUsageTokensDetails;
+  [key: string]: unknown;
+}
+
+interface OpenAIImagesResultBase {
+  created: number;
+  data?: OpenAIImage[];
+  background?: 'transparent' | 'opaque' | (string & {});
+  output_format?: 'png' | 'webp' | 'jpeg' | (string & {});
+  size?: string;
+  quality?: string;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesResult extends OpenAIImagesResultBase {
+  usage?: OpenAIImagesUsage;
+}
+
+// Sparse image usage reported by compatible providers and partial envelopes.
+export interface OpenAIImagesUsageTokensDetailsEx {
+  text_tokens?: number;
+  image_tokens?: number;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesUsageEx {
+  total_tokens?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  input_tokens_details?: OpenAIImagesUsageTokensDetailsEx;
+  output_tokens_details?: OpenAIImagesUsageTokensDetailsEx;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesResultEx extends OpenAIImagesResultBase {
+  usage?: OpenAIImagesUsageEx;
+}
 
 // Streaming SSE events emitted by POST /v1/images/generations and
 // POST /v1/images/edits when `stream: true`. Generations and edits use
@@ -79,12 +145,12 @@ export interface DecodeOpenAIImagesStreamOptions {
 }
 
 export const decodeOpenAIImagesStream = async function* <TTransportError>(
-  bytes: AsyncIterable<StreamResult<Uint8Array, TTransportError>>,
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransportError>>,
   options: DecodeOpenAIImagesStreamOptions = {},
 ): AsyncGenerator<StreamResult<OpenAIImagesStreamItem, ProtocolStreamError<TTransportError>>, void, void> {
   const { signal } = options;
   for await (const frame of decodeTargetStreamFrames<OpenAIImagesStreamEvent, TTransportError>(
-    decodeSSEFrames(bytes, signal === undefined ? {} : { signal }),
+    frames,
     {
       protocol: 'OpenAI Images',
       ...(signal === undefined ? {} : { signal }),

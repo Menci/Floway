@@ -1,16 +1,24 @@
 const REDACTED = '[REDACTED]';
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
 
-export class Secret<out T> {
-  readonly #value: T;
+declare const SECRET_BRAND: unique symbol;
 
-  constructor(value: T) {
-    this.#value = value;
+// Explicit type-level secret marker. Wrap credentials with `secret(...)` at
+// minting sites and redact strictly via `isSecret` in `log.ts` so
+// exact-fidelity proxying preserves arbitrary caller headers and fields
+// untouched.
+export interface Secret<out T> {
+  readonly [SECRET_BRAND]: () => T;
+  toString(): string;
+  toJSON(): string;
+  [Symbol.toPrimitive](): string;
+}
+
+class SecretHandle<out T> implements Secret<T> {
+  declare readonly [SECRET_BRAND]: () => T;
+
+  constructor() {
     Object.freeze(this);
-  }
-
-  map<U>(fn: (value: T) => U): Secret<U> {
-    return new Secret(fn(this.#value));
   }
 
   toString(): string {
@@ -28,22 +36,23 @@ export class Secret<out T> {
   [INSPECT_CUSTOM](): string {
     return REDACTED;
   }
-
-  static isSecret(value: unknown): value is Secret<unknown> {
-    return typeof value === 'object' && value !== null && #value in value;
-  }
-
-  static unwrap<T>(value: Secret<T>): T {
-    return value.#value;
-  }
 }
 
-export const secret = <T>(value: T): Secret<T> => new Secret(value);
+const secretValues = new WeakMap<object, unknown>();
 
-export const isSecret = (value: unknown): value is Secret<unknown> => Secret.isSecret(value);
+export const secret = <T>(value: T): Secret<T> => {
+  const handle = new SecretHandle<T>();
+  secretValues.set(handle, value);
+  return handle;
+};
+
+export const isSecret = (value: unknown): value is Secret<unknown> =>
+  typeof value === 'object' && value !== null && secretValues.has(value);
 
 export function unwrapSecret<T>(value: Secret<T>): T;
 export function unwrapSecret<T>(value: T | Secret<T>): T;
-export function unwrapSecret<T>(value: T | Secret<T>): T {
-  return Secret.isSecret(value) ? Secret.unwrap(value as Secret<T>) : value;
+export function unwrapSecret(value: unknown): unknown {
+  return typeof value === 'object' && value !== null && secretValues.has(value)
+    ? secretValues.get(value)
+    : value;
 }

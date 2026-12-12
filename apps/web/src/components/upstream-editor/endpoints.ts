@@ -1,5 +1,6 @@
 import type { DecisionTarget, ModelEndpoints, ModelKind, RerankTarget } from '@floway-dev/protocols/browser';
 import type { UpstreamKind } from '@floway-dev/upstream/browser';
+import { VERTEX_CHAT_ENDPOINT_KEYS } from '@floway-dev/upstream-vertex/browser';
 
 // Every override the custom provider accepts, in the order the editor lists it:
 // the key the config stores it under, the protocol name shown beside it, and
@@ -20,6 +21,17 @@ export const PATH_OVERRIDE_OPTIONS = [
 
 export const CHAT_ENDPOINT_KEYS = ['openaiCompletions', 'openaiChatCompletions', 'openaiResponses', 'anthropicMessages', 'geminiGenerateContent'] as const satisfies readonly (keyof ModelEndpoints)[];
 export const IMAGE_ENDPOINT_KEYS = ['openaiImagesGenerations', 'openaiImagesEdits'] as const satisfies readonly (keyof ModelEndpoints)[];
+
+export const chatEndpointKeysFor = (upstreamKind: UpstreamKind): readonly (typeof CHAT_ENDPOINT_KEYS)[number][] =>
+  upstreamKind === 'vertex' ? VERTEX_CHAT_ENDPOINT_KEYS : CHAT_ENDPOINT_KEYS;
+
+// The model kinds an upstream can save. Rerank needs a target only a custom
+// upstream accepts; Vertex serves chat alone.
+export const modelKindsFor = (upstreamKind: UpstreamKind): readonly ModelKind[] => {
+  if (upstreamKind === 'vertex') return ['chat'];
+  if (upstreamKind === 'custom') return ['chat', 'embedding', 'image', 'transcription', 'rerank', 'decision'];
+  return ['chat', 'embedding', 'image', 'transcription', 'decision'];
+};
 
 // The endpoints the editor lets an operator pick. Rerank and decision rows
 // carry their wire on the target instead, and embeddings and audio
@@ -73,9 +85,10 @@ export const configuredEndpoints = (configured: ModelEndpoints): ModelEndpoints 
 // conversion. Chat and image models may be served by more than one endpoint, so
 // a selection already made inside the family is kept and only an empty one
 // falls back to the family default.
-// `providerKind` decides which per-model targets the operator may author: only a
-// custom upstream leaves the wire dialect open, so Azure, Ollama, and Copilot
-// rows never carry one.
+// `upstreamKind` decides both the chat endpoint family kept for chat models
+// (Vertex restricts chat models to `VERTEX_CHAT_ENDPOINT_KEYS`) and whether a
+// `decision` row carries a `decisionTarget` (only a custom upstream leaves the
+// wire dialect open).
 export const shapeForKind = (
   kind: ModelKind,
   current: { endpoints: ModelEndpoints; rerankTarget?: RerankTarget; decisionTarget?: DecisionTarget },
@@ -87,7 +100,7 @@ export const shapeForKind = (
   if (kind === 'decision') return upstreamKind === 'custom'
     ? { endpoints: { decision: {} }, decisionTarget: current.decisionTarget ?? INITIAL_DECISION_TARGET }
     : { endpoints: { decision: {} } };
-  const family = kind === 'image' ? IMAGE_ENDPOINT_KEYS : CHAT_ENDPOINT_KEYS;
+  const family = kind === 'image' ? IMAGE_ENDPOINT_KEYS : chatEndpointKeysFor(upstreamKind);
   const kept: ModelEndpoints = {};
   for (const key of family) if (current.endpoints[key]) kept[key] = current.endpoints[key];
   if (Object.keys(kept).length) return { endpoints: kept };

@@ -1,311 +1,255 @@
 import {
-  asEntry,
+  compile,
+  compose,
   createHostScope,
+  defineSpace,
+  defineTerminal,
   optional,
   required,
+  service,
 } from '@floway-dev/pipeline';
 import type {
-  FactSpace,
-  FactsFromSpec,
+  AnyTypedSlot,
+  ExactKeySpec,
   HostScope,
   KeySpec,
   LogEntry,
   LogSink,
+  PickSpec,
   Pipeline,
-  Stage,
-  StageKind,
+  Space,
+  SpaceBranch,
+  SpaceStep,
+  SpaceTail,
   StageScope,
 } from '@floway-dev/pipeline';
 
-const CANARY_KEY = '__floway_stage_contract_canary__';
+const CANARY_KEY = '__floway_stage_contract_canary__' as const;
+type DynamicRecord = Record<string, unknown>;
 
-interface CanaryResponse {
-  readonly [CANARY_KEY]: symbol;
+const toStageSlots = (spec: KeySpec<any>): Record<string, AnyTypedSlot> => {
+  const slots: Record<string, AnyTypedSlot> = {};
+  for (const [key, presence] of Object.entries(spec)) {
+    if (presence === required) {
+      slots[key] = required<any>();
+    } else if (presence === optional) {
+      slots[key] = optional<any>();
+    } else {
+      throw new Error(`Invalid presence marker for key "${key}"`);
+    }
+  }
+  return slots;
+};
+
+export interface RunPipelineOptions<Res> {
+  readonly signal?: AbortSignal;
+  readonly onLog?: LogSink;
+  readonly onResponse?: (response: Res, host: HostScope) => void | Promise<void>;
 }
 
-type DynamicRecord = Record<string, unknown>;
-type AnySpace<S> = FactSpace<DynamicRecord, DynamicRecord, S>;
-
-export interface StageContractResult<O> {
-  readonly answer: O;
+export interface StageContractResult<Res> {
+  readonly response: Res;
   readonly logs: readonly LogEntry[];
   readonly background: readonly PromiseSettledResult<unknown>[];
 }
 
-const stripCanary = <O>(raw: DynamicRecord): O => {
-  const { [CANARY_KEY]: _canary, ...clean } = raw;
-  return clean as O;
-};
-
-const runContractEntry = async <I, O, S>(
-  pipeline: Pipeline<I, DynamicRecord, S>,
-  facts: I,
+export const runPipeline = async <Req, Res, S>(
+  pipeline: Pipeline<Req, Res, S>,
+  request: Req,
   services: S,
-  options: {
-    readonly signal?: AbortSignal;
-    readonly log?: LogSink;
-    readonly onAnswer?: (answer: O, host: HostScope) => void | Promise<void>;
-  },
-): Promise<StageContractResult<O>> => {
-  const entry = asEntry(pipeline);
+  options: RunPipelineOptions<Res> = {},
+): Promise<StageContractResult<Res>> => {
+  const compiled = compile(pipeline);
   const logs: LogEntry[] = [];
   const bgTasks: Promise<unknown>[] = [];
-  const controller = new AbortController();
-  const signal = options.signal ?? controller.signal;
-
   const host = createHostScope({
-    signal,
-    waitUntil: promise => {
-      bgTasks.push(promise);
-    },
-    log: entryLog => {
+    signal: options.signal ?? new AbortController().signal,
+    waitUntil: promise => { bgTasks.push(promise); },
+    onLog: entryLog => {
       logs.push(entryLog);
-      options.log?.(entryLog);
+      options.onLog?.(entryLog);
     },
   });
 
-  let call: Promise<DynamicRecord> | null = null;
-  let cleanAnswer!: O;
+  let call: Promise<Res> | null = null;
+  let response!: Res;
   let completed = false;
-
   try {
-    call = host.run(entry, facts, { services });
-    const rawAnswer = await call;
-    cleanAnswer = stripCanary<O>(rawAnswer);
-    if (options.onAnswer !== undefined) {
-      await options.onAnswer(cleanAnswer, host);
-    }
+    call = host.run(compiled, request, services);
+    response = await call;
+    if (options.onResponse !== undefined) await options.onResponse(response, host);
     completed = true;
   } finally {
-    if (call !== null) {
-      host.abort(call).discard();
-    }
+    if (call !== null) host.cancel(call);
     if (completed) {
       host.close();
     } else {
       try {
         host.close();
       } catch {
-        // Preserve the original failure from the stage run or onAnswer callback.
+        // Preserve the original failure from the stage run or onResponse callback.
       }
     }
   }
 
-  const background = await Promise.allSettled(bgTasks);
-  return { answer: cleanAnswer, logs, background };
+  return { response, logs, background: await Promise.allSettled(bgTasks) };
 };
 
-export interface ThroughStageContractOptions<
-  Rq,
-  Rs,
-  S,
-  EntrySpec extends KeySpec<Rq>,
-  ExitSpec extends KeySpec<Rs>,
-  ChildNeeds extends KeySpec<Rq>,
-  ChildReturns extends KeySpec<Rs>,
-> {
-  readonly space: FactSpace<Rq, Rs, S>;
-  readonly stage: Stage<Rq, Rs, S, 'through'>;
-  readonly entry: EntrySpec;
-  readonly exit: ExitSpec;
-  readonly childNeeds: ChildNeeds;
-  readonly childReturns: ChildReturns;
-  readonly facts: FactsFromSpec<Rq, EntrySpec>;
+const runContractWithCanaryStrip = async <Req, Res, S>(
+  pipeline: Pipeline<any, any, S>,
+  request: Req,
+  services: S,
+  options: RunPipelineOptions<Res>,
+): Promise<StageContractResult<Res>> => {
+  let cleanResponse!: Res;
+  const result = await runPipeline(pipeline, request, services, {
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.onLog === undefined ? {} : { onLog: options.onLog }),
+    onResponse: async (raw, host) => {
+      const { [CANARY_KEY]: _canary, ...clean } = raw as DynamicRecord;
+      cleanResponse = clean as Res;
+      if (options.onResponse !== undefined) await options.onResponse(cleanResponse, host);
+    },
+  });
+  return { response: cleanResponse, logs: result.logs, background: result.background };
+};
+
+interface BaseContractOptions<Req, Res, S, ReqSpec extends KeySpec<Req>, ResSpec extends KeySpec<Res>> {
+  readonly space: Space<Req, Res, S>;
+  readonly requestSpec: ReqSpec;
+  readonly responseSpec: ResSpec;
+  readonly request: PickSpec<Req, ReqSpec>;
   readonly services: S;
-  readonly next: (
-    facts: FactsFromSpec<Rq, ChildNeeds>,
-    scope: StageScope<S, never, never>,
-  ) => Promise<FactsFromSpec<Rs, ChildReturns>>;
-  readonly allowInPlaceReturn?: boolean;
   readonly signal?: AbortSignal;
-  readonly log?: LogSink;
-  readonly onAnswer?: (answer: FactsFromSpec<Rs, ExitSpec>, host: HostScope) => void | Promise<void>;
+  readonly onLog?: LogSink;
+  readonly onResponse?: (response: PickSpec<Res, ResSpec>, host: HostScope) => void | Promise<void>;
+}
+
+interface StepStageContractOptions<
+  Req, Res, S,
+  ReqSpec extends KeySpec<Req>,
+  ResSpec extends KeySpec<Res>,
+  ChildReqSpec extends KeySpec<Req>,
+  ChildResSpec extends KeySpec<Res>,
+> extends BaseContractOptions<Req, Res, S, ReqSpec, ResSpec> {
+  readonly stage: SpaceStep<Req, Res, S>;
+  readonly childRequestSpec: ChildReqSpec;
+  readonly childResponseSpec: ChildResSpec;
+  readonly next: (
+    req: PickSpec<Req, ChildReqSpec>,
+    scope: StageScope<S>,
+  ) => Promise<PickSpec<Res, ChildResSpec>>;
+  readonly allowShortCircuit?: boolean;
 }
 
 // Injects a fresh undeclared canary key into every child response so single-call
 // continuation handoffs are verified even when the runtime open remainder is empty.
-export const runThroughStageContract = async <
-  Rq,
-  Rs,
-  S,
-  const EntrySpec extends KeySpec<Rq>,
-  const ExitSpec extends KeySpec<Rs>,
-  const ChildNeeds extends KeySpec<Rq>,
-  const ChildReturns extends KeySpec<Rs>,
+export const runStepStageContract = async <
+  Req, Res, S,
+  const ReqSpec extends ExactKeySpec<Req, ReqSpec>,
+  const ResSpec extends ExactKeySpec<Res, ResSpec>,
+  const ChildReqSpec extends ExactKeySpec<Req, ChildReqSpec>,
+  const ChildResSpec extends ExactKeySpec<Res, ChildResSpec>,
 >(
-  options: ThroughStageContractOptions<Rq, Rs, S, EntrySpec, ExitSpec, ChildNeeds, ChildReturns>,
-): Promise<StageContractResult<FactsFromSpec<Rs, ExitSpec>>> => {
-  const canarySpace = options.space.extend<Record<never, never>, CanaryResponse>() as unknown as AnySpace<S>;
-
-  const canaryChild = canarySpace.defineStage({
+  options: StepStageContractOptions<Req, Res, S, ReqSpec, ResSpec, ChildReqSpec, ChildResSpec>,
+): Promise<StageContractResult<PickSpec<Res, ResSpec>>> => {
+  const canarySpace = defineSpace<any, any, S>();
+  const childResponse: Record<string, AnyTypedSlot> = {
+    ...toStageSlots(options.childResponseSpec as KeySpec<any>),
+    [CANARY_KEY]: required<symbol>(),
+  };
+  const canaryChild = defineTerminal({
     name: 'floway:test-canary-child',
-    request: { needs: options.childNeeds as KeySpec<DynamicRecord> },
-    return: {
-      ...(options.childReturns as KeySpec<DynamicRecord>),
-      [CANARY_KEY]: required,
-    },
-    execute: async (childFacts, childScope) => {
-      const answer = await options.next(childFacts as FactsFromSpec<Rq, ChildNeeds>, childScope);
-      return {
-        ...(answer as DynamicRecord),
-        [CANARY_KEY]: Symbol('floway.stage.canary'),
-      };
-    },
+    services: service<S>(),
+    request: toStageSlots(options.childRequestSpec as KeySpec<any>),
+    response: childResponse,
+    execute: async (childReq, childScope) => ({
+      ...(await options.next(childReq as PickSpec<Req, ChildReqSpec>, childScope) as DynamicRecord),
+      [CANARY_KEY]: Symbol('floway.stage.canary'),
+    }),
   });
 
-  const pipeline = canarySpace.compose({
-    entry: options.entry as KeySpec<DynamicRecord>,
-    exit: {
-      ...(options.exit as KeySpec<DynamicRecord>),
-      [CANARY_KEY]: options.allowInPlaceReturn === true ? optional : required,
-    },
-    stages: [options.stage as unknown as Stage<DynamicRecord, DynamicRecord, S, 'through'>],
-    ending: canaryChild,
-  }) as unknown as Pipeline<FactsFromSpec<Rq, EntrySpec>, DynamicRecord, S>;
+  const pipelineResponse: KeySpec<any> = {
+    ...(options.responseSpec as KeySpec<any>),
+    [CANARY_KEY]: options.allowShortCircuit === true ? optional : required,
+  };
+  const pipeline = compose({
+    name: 'floway:test-canary-step',
+    spaces: [canarySpace],
+    request: options.requestSpec as KeySpec<any>,
+    response: pipelineResponse,
+    stages: [
+      options.stage as SpaceStep<any, any, S>,
+      canaryChild,
+    ],
+  });
 
-  return await runContractEntry<FactsFromSpec<Rq, EntrySpec>, FactsFromSpec<Rs, ExitSpec>, S>(
-    pipeline,
-    options.facts,
-    options.services,
-    options,
-  );
+  return await runContractWithCanaryStrip(pipeline, options.request, options.services, options);
 };
 
-export interface IntoTargetContractSpec<TargetRq, TargetRs, S> {
-  readonly space?: FactSpace<TargetRq, TargetRs, S>;
-  readonly entry: KeySpec<TargetRq>;
-  readonly exit: KeySpec<TargetRs>;
-  readonly execute: (
-    facts: DynamicRecord,
-    scope: StageScope<S, never, never>,
-  ) => Promise<DynamicRecord>;
+interface BranchTargetContractSpec<S> {
+  readonly requestSpec: KeySpec<DynamicRecord>;
+  readonly responseSpec: KeySpec<DynamicRecord>;
+  readonly execute: (req: DynamicRecord, scope: StageScope<S>) => Promise<DynamicRecord>;
 }
 
-export interface IntoStageContractOptions<
-  Rq,
-  Rs,
-  S,
-  EntrySpec extends KeySpec<Rq>,
-  ExitSpec extends KeySpec<Rs>,
-  Kind extends Exclude<StageKind, 'through' | 'terminal'>,
-> {
-  readonly space: FactSpace<Rq, Rs, S>;
-  readonly stage: Stage<Rq, Rs, S, Kind>;
-  readonly entry: EntrySpec;
-  readonly exit: ExitSpec;
-  readonly facts: FactsFromSpec<Rq, EntrySpec>;
-  readonly services: S;
-  readonly targets: Readonly<Record<string, IntoTargetContractSpec<any, any, S>>>;
-  readonly allowInPlaceReturn?: boolean;
-  readonly signal?: AbortSignal;
-  readonly log?: LogSink;
-  readonly onAnswer?: (answer: FactsFromSpec<Rs, ExitSpec>, host: HostScope) => void | Promise<void>;
+interface BranchStageContractOptions<
+  Req, Res, S,
+  ReqSpec extends KeySpec<Req>,
+  ResSpec extends KeySpec<Res>,
+> extends BaseContractOptions<Req, Res, S, ReqSpec, ResSpec> {
+  readonly stage: SpaceBranch<Req, Res, S>;
+  readonly targets: Readonly<Record<string, BranchTargetContractSpec<S>>>;
+  readonly allowShortCircuit?: boolean;
 }
 
-export const runIntoStageContract = async <
-  Rq,
-  Rs,
-  S,
-  const EntrySpec extends KeySpec<Rq>,
-  const ExitSpec extends KeySpec<Rs>,
-  Kind extends Exclude<StageKind, 'through' | 'terminal'>,
+export const runBranchStageContract = async <
+  Req, Res, S,
+  const ReqSpec extends ExactKeySpec<Req, ReqSpec>,
+  const ResSpec extends ExactKeySpec<Res, ResSpec>,
 >(
-  options: IntoStageContractOptions<Rq, Rs, S, EntrySpec, ExitSpec, Kind>,
-): Promise<StageContractResult<FactsFromSpec<Rs, ExitSpec>>> => {
-  const canarySpace = options.space.extend<Record<never, never>, CanaryResponse>() as unknown as AnySpace<S>;
-  const targetPipelines: Record<string, Pipeline<DynamicRecord, DynamicRecord, S>> = {};
+  options: BranchStageContractOptions<Req, Res, S, ReqSpec, ResSpec>,
+): Promise<StageContractResult<PickSpec<Res, ResSpec>>> => {
+  const canarySpace = defineSpace<any, any, S>();
+  const targetPipelines: Record<string, Pipeline<any, any, S>> = {};
 
   for (const [key, spec] of Object.entries(options.targets)) {
-    const baseTargetSpace = (spec.space ?? options.space) as unknown as AnySpace<S>;
-    const targetCanarySpace = baseTargetSpace.extend<Record<never, never>, CanaryResponse>() as unknown as AnySpace<S>;
-    const targetTerminal = targetCanarySpace.defineStage({
+    const response: KeySpec<any> = {
+      ...(spec.responseSpec as KeySpec<any>),
+      [CANARY_KEY]: required,
+    };
+    targetPipelines[key] = compose({
       name: `floway:test-canary-target:${key}`,
-      request: { needs: spec.entry as KeySpec<DynamicRecord> },
-      return: {
-        ...(spec.exit as KeySpec<DynamicRecord>),
-        [CANARY_KEY]: required,
-      },
-      execute: async (targetFacts, targetScope) => {
-        const answer = await spec.execute(targetFacts, targetScope);
-        return {
-          ...answer,
-          [CANARY_KEY]: Symbol(`floway.into.canary:${key}`),
-        };
-      },
-    });
-
-    targetPipelines[key] = targetCanarySpace.compose({
-      entry: spec.entry as KeySpec<DynamicRecord>,
-      exit: {
-        ...(spec.exit as KeySpec<DynamicRecord>),
-        [CANARY_KEY]: required,
-      },
-      ending: targetTerminal,
+      spaces: [canarySpace],
+      request: spec.requestSpec as KeySpec<any>,
+      response,
+      stages: [defineTerminal({
+        name: `floway:test-canary-target:${key}`,
+        services: service<S>(),
+        request: toStageSlots(spec.requestSpec as KeySpec<any>),
+        response: toStageSlots(response),
+        execute: async (targetReq, targetScope) => ({
+          ...(await spec.execute(targetReq as DynamicRecord, targetScope)),
+          [CANARY_KEY]: Symbol(`floway.branch.canary:${key}`),
+        }),
+      })],
     });
   }
 
-  const composeAny = canarySpace.compose as unknown as (
-    spec: DynamicRecord,
-  ) => Pipeline<FactsFromSpec<Rq, EntrySpec>, DynamicRecord, S>;
-
-  const pipeline = composeAny({
-    entry: options.entry,
-    exit: {
-      ...(options.exit as KeySpec<DynamicRecord>),
-      [CANARY_KEY]: options.allowInPlaceReturn === true || Object.keys(options.targets).length === 0
-        ? optional
-        : required,
-    },
-    ending: options.stage,
-    targets: targetPipelines,
+  const boundTail = (options.stage.to as (targets: Record<string, Pipeline<any, any, S>>) => SpaceTail<any, any, S>)(
+    targetPipelines,
+  );
+  const pipelineResponse: KeySpec<any> = {
+    ...(options.responseSpec as KeySpec<any>),
+    [CANARY_KEY]: options.allowShortCircuit === true || Object.keys(options.targets).length === 0 ? optional : required,
+  };
+  const pipeline = compose({
+    name: 'floway:test-canary-branch',
+    spaces: [canarySpace],
+    request: options.requestSpec as KeySpec<any>,
+    response: pipelineResponse,
+    stages: [boundTail],
   });
 
-  return await runContractEntry<FactsFromSpec<Rq, EntrySpec>, FactsFromSpec<Rs, ExitSpec>, S>(
-    pipeline,
-    options.facts,
-    options.services,
-    options,
-  );
-};
-
-export interface TerminalStageContractOptions<
-  Rq,
-  Rs,
-  S,
-  EntrySpec extends KeySpec<Rq>,
-  ExitSpec extends KeySpec<Rs>,
-> {
-  readonly space: FactSpace<Rq, Rs, S>;
-  readonly stage: Stage<Rq, Rs, S, 'terminal'>;
-  readonly entry: EntrySpec;
-  readonly exit: ExitSpec;
-  readonly facts: FactsFromSpec<Rq, EntrySpec>;
-  readonly services: S;
-  readonly signal?: AbortSignal;
-  readonly log?: LogSink;
-  readonly onAnswer?: (answer: FactsFromSpec<Rs, ExitSpec>, host: HostScope) => void | Promise<void>;
-}
-
-export const runTerminalStageContract = async <
-  Rq,
-  Rs,
-  S,
-  const EntrySpec extends KeySpec<Rq>,
-  const ExitSpec extends KeySpec<Rs>,
->(
-  options: TerminalStageContractOptions<Rq, Rs, S, EntrySpec, ExitSpec>,
-): Promise<StageContractResult<FactsFromSpec<Rs, ExitSpec>>> => {
-  const anySpace = options.space as unknown as AnySpace<S>;
-  const pipeline = anySpace.compose({
-    entry: options.entry as KeySpec<DynamicRecord>,
-    exit: options.exit as KeySpec<DynamicRecord>,
-    ending: options.stage as unknown as Stage<DynamicRecord, DynamicRecord, S, 'terminal'>,
-  }) as unknown as Pipeline<FactsFromSpec<Rq, EntrySpec>, DynamicRecord, S>;
-
-  return await runContractEntry<FactsFromSpec<Rq, EntrySpec>, FactsFromSpec<Rs, ExitSpec>, S>(
-    pipeline,
-    options.facts,
-    options.services,
-    options,
-  );
+  return await runContractWithCanaryStrip(pipeline, options.request, options.services, options);
 };

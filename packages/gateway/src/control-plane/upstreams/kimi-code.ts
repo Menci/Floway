@@ -6,7 +6,7 @@ import type { CtxWithJson } from '../../middleware/zod-validator.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '../../repo/index.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { kimiCodeUsageBody } from '../schemas.ts';
-import type { Fetcher } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
 import { parseKimiCodeUpstreamConfig, refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, type KimiCodeUpstreamConfig } from '@floway-dev/upstream-kimi-code';
 
 export const kimiCodeUsage = async (c: CtxWithJson<typeof kimiCodeUsageBody>) => {

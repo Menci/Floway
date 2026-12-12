@@ -43,4 +43,34 @@ describe('pricing editor model', () => {
     });
     expect(pricingIsValid(next, undefined)).toBe(true);
   });
+
+  it('exposes input and prompt-caching fields for decision models without output', () => {
+    expect(PRICING_FIELDS_BY_KIND.decision.map(field => field.metric)).toEqual([
+      'input_tokens',
+      'input_cache_read_tokens',
+      'input_cache_write_tokens',
+    ]);
+
+    const [baseField, cacheReadField, cacheWriteField] = PRICING_FIELDS_BY_KIND.decision;
+    const [base, override] = pricingEntryDraftsFor({
+      entries: [
+        { rates: {} },
+        { selector: { inputTokens: { operator: 'gt', value: 272_000 } }, rates: {} },
+      ],
+    });
+    const next = [
+      withRate(withRate(withRate(base!, baseField!, '0.1'), cacheReadField!, '0.01'), cacheWriteField!, '0.125'),
+      withRate(withRate(withRate(override!, baseField!, '0.2'), cacheReadField!, '0.02'), cacheWriteField!, '0.25'),
+    ];
+    expect(pricingFromDrafts(next)).toEqual({
+      entries: [
+        { rates: { input_tokens: '0.0000001', input_cache_read_tokens: '0.00000001', input_cache_write_tokens: '0.000000125' } },
+        {
+          selector: { inputTokens: { operator: 'gt', value: 272_000 } },
+          rates: { input_tokens: '0.0000002', input_cache_read_tokens: '0.00000002', input_cache_write_tokens: '0.00000025' },
+        },
+      ],
+    });
+    expect(pricingIsValid(next, undefined)).toBe(true);
+  });
 });

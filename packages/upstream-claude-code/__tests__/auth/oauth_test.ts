@@ -5,8 +5,9 @@ import {
   exchangeClaudeCodeAuthorizationCode,
   refreshClaudeCodeAccessToken,
 } from '../../src/auth/oauth.ts';
-import { getHeader, unwrapSecret } from '@floway-dev/pipeline';
-import { directFetcher, isOAuthTokenRateLimitError, OAuthTokenRateLimitError } from '@floway-dev/upstream';
+import { directFetcher } from '@floway-dev/http';
+import { getHeader } from '@floway-dev/pipeline';
+import { isOAuthTokenRateLimitError, OAuthTokenRateLimitError } from '@floway-dev/upstream';
 
 const errorResponse = (
   status: number,
@@ -36,7 +37,7 @@ describe('exchangeClaudeCodeAuthorizationCode', () => {
 });
 
 describe('refreshClaudeCodeAccessToken', () => {
-  test('429 JSON response → OAuthTokenRateLimitError preserving status, body, and Retry-After', async () => {
+  test('429 JSON response → OAuthTokenRateLimitError preserving status, parsed JSON body, and Retry-After', async () => {
     const rawBody = { error: 'rate_limit_error', error_description: 'Rate limit exceeded' };
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(errorResponse(429, rawBody, { 'retry-after': '90' }));
 
@@ -52,15 +53,12 @@ describe('refreshClaudeCodeAccessToken', () => {
     const rateLimit = caught as OAuthTokenRateLimitError;
     expect(rateLimit.status).toBe(429);
     expect(rateLimit.retryAfter).toBe('90');
-    expect(JSON.parse(new TextDecoder().decode(rateLimit.body!))).toEqual(rawBody);
-
-    const protocolError = rateLimit.toProtocolError();
-    expect(protocolError.status).toBe(429);
-    expect(protocolError.source).toBe('upstream');
-    expect(unwrapSecret(getHeader(protocolError.headers ?? [], 'retry-after')!)).toBe('90');
+    expect(getHeader(rateLimit.headers, 'retry-after')).toBe('90');
+    expect(getHeader(rateLimit.headers, 'content-type')).toBe('application/json');
+    expect(rateLimit.body).toEqual({ kind: 'json', value: rawBody });
   });
 
-  test('429 non-JSON response → OAuthTokenRateLimitError preserving raw text body and Retry-After', async () => {
+  test('429 non-JSON response → OAuthTokenRateLimitError preserving parsed text body and Retry-After', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Too Many Requests', {
       status: 429,
       headers: { 'content-type': 'text/plain', 'retry-after': '15' },
@@ -76,6 +74,6 @@ describe('refreshClaudeCodeAccessToken', () => {
     expect(caught).toBeInstanceOf(OAuthTokenRateLimitError);
     const rateLimit = caught as OAuthTokenRateLimitError;
     expect(rateLimit.retryAfter).toBe('15');
-    expect(new TextDecoder().decode(rateLimit.body!)).toBe('Too Many Requests');
+    expect(rateLimit.body).toEqual({ kind: 'text', text: 'Too Many Requests' });
   });
 });

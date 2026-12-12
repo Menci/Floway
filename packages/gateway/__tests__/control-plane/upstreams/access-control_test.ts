@@ -108,7 +108,7 @@ test('Upstream.Audit exposes a redacted record in the listing, detail, and metri
   const listed = (await list.json() as Array<Record<string, any>>)[0]!;
   assertEquals(listed.editLevel, 'off');
   assertEquals(listed.audit, true);
-  assertEquals(listed.modelUse, false);
+  assertEquals(listed.modelsCache.modelCount, null);
   assertEquals(listed.config.baseUrl, 'https://secret.example.com');
   assertEquals(listed.config.apiKey, undefined);
 
@@ -273,4 +273,61 @@ test('upstream options apply key, audit, and all view predicates', async () => {
   });
   const auditAfter = await requestApp('/api/upstream-options?view=audit', { headers: { 'x-api-key': apiKey.key } });
   assertEquals((await auditAfter.json()).map((item: { id: string }) => item.id), [upstream.id]);
+});
+
+test('upstream model counts deduplicate prefix forms on upstreams and key-view upstream options', async () => {
+  const { repo, apiKey, adminSession } = await setupAppTest();
+  await repo.upstreams.deleteAll();
+  const manualModels: UpstreamModelConfig[] = [
+    { upstreamModelId: 'gpt-5', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
+    { upstreamModelId: 'gpt-4.1', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
+  ];
+  const upstream = buildCustomUpstreamRecord({
+    id: 'up_prefixed',
+    name: 'RUNA',
+    modelPrefix: { prefix: 'runa/', addressable: ['unprefixed', 'prefixed'], listed: ['unprefixed'] },
+  });
+  await saveUpstreamForTest(repo.upstreams, upstream, { manualModels });
+  const stored = (await repo.upstreams.getById(upstream.id))!;
+  await seedModelsCache(repo.upstreams, upstream.id, {
+    version: stored.version,
+    revision: MODEL_CATALOG_REVISION,
+    fetchedAt: 1,
+    models: projectCustomModels(stored, manualModels),
+  });
+
+  const adminList = await requestApp('/api/upstreams', { headers: { 'x-floway-session': adminSession } });
+  const adminListed = (await adminList.json() as Array<{ id: string; modelsCache: { modelCount: number | null } }>)[0]!;
+  assertEquals(adminListed.modelsCache.modelCount, 2);
+
+  const adminOptions = await requestApp('/api/upstream-options?view=all', { headers: { 'x-floway-session': adminSession } });
+  assertEquals((await adminOptions.json() as Array<{ id: string; modelCount: number | null }>)[0]!.modelCount, 2);
+
+  await repo.accessRecords.deleteByPrincipal({ kind: 'user', id: apiKey.userId });
+  await repo.accessRecords.save({
+    principal: { kind: 'user', id: apiKey.userId },
+    scope: { kind: 'upstreamModel', upstreamId: upstream.id, model: { kind: 'regex', value: '^(?:runa/)?gpt-5$' } },
+    sortOrder: 0,
+    values: { 'Model.Use': true },
+  });
+
+  const narrowedOptions = await requestApp('/api/upstream-options?view=key', { headers: { 'x-api-key': apiKey.key } });
+  assertEquals((await narrowedOptions.json() as Array<{ id: string; modelCount: number | null }>)[0]!.modelCount, 1);
+
+  await repo.accessRecords.deleteByPrincipal({ kind: 'user', id: apiKey.userId });
+  await repo.accessRecords.save({
+    principal: { kind: 'user', id: apiKey.userId },
+    scope: { kind: 'upstream', upstreamId: upstream.id },
+    sortOrder: 0,
+    values: { 'Model.Use': true },
+  });
+  await repo.accessRecords.save({
+    principal: { kind: 'user', id: apiKey.userId },
+    scope: { kind: 'upstreamModel', upstreamId: upstream.id, model: { kind: 'regex', value: '^(?:runa/)?gpt-4\\.1$' } },
+    sortOrder: 0,
+    values: { 'Model.Use': false },
+  });
+
+  const deniedOneOptions = await requestApp('/api/upstream-options?view=key', { headers: { 'x-api-key': apiKey.key } });
+  assertEquals((await deniedOneOptions.json() as Array<{ id: string; modelCount: number | null }>)[0]!.modelCount, 1);
 });

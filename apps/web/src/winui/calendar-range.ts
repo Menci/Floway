@@ -8,21 +8,20 @@ export const RANGE_COLUMNS = 7;
 export const RANGE_ROWS = 6;
 export const RANGE_LARGE_COLUMNS = 4;
 export const RANGE_CONTENT_SIZE = RANGE_COLUMNS * RANGE_CELL_SIZE;
-export const RANGE_HEADER_FADE_MS = 167;
-export const RANGE_DRILL_OUT_MS = 233;
-export const RANGE_DRILL_MS = 733;
-export const RANGE_DRILL_EASING = 'cubic-bezier(0.1, 0.9, 0.2, 1)';
-
-// NavigatorState.AnimateNavigation uses ExponentialEase(10), whose mode defaults
-// to EaseOut. Its unset DoubleAnimation duration is the native one second.
-// https://www.nuget.org/packages/Syncfusion.Calendar.WinUI/35.1.39
-// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/core/inc/animation.h#L25
-// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/core/inc/EasingFunctions.h#L56
-// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/components/animation/EasingFunctions.cpp#L139-L146
-export const RANGE_NAVIGATION_MS = 1000;
-export const RANGE_SNAPSHOT_MS = 500;
-export const rangeNavigationFrames = (distance: number, entering: boolean): Keyframe[] => Array.from({ length: RANGE_NAVIGATION_MS + 1 }, (_, ms) => {
-  const offset = ms / RANGE_NAVIGATION_MS;
-  const eased = 1 - (Math.exp(10 * (1 - offset)) - 1) / (Math.exp(10) - 1);
-  return { offset, transform: `translateX(${distance * (entering ? 1 - eased : -eased)}px)` };
-});
+// WinUI 3 CalendarView display-mode transitions (DisplayModeStates) cross-zoom
+// around the view center: the outgoing view fades to 0 and scales to 0.84
+// (drilling up) or 1.29 (drilling down) over 150ms on
+// ControlFastOutSlowInKeySpline, while the incoming view stays hidden for 150ms
+// and then fades in and scales from 1.29 (up) or 0.84 (down) to 1 over 350ms
+// (keyframe at 500ms) on the same spline. HeaderButtonStates fades HeaderButton
+// opacity from 0 to 1 over 167ms (CONTROL_FAST_ANIMATION_MS, linear) on
+// display-mode changes only, not on pagination.
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/CalendarView_themeresources.xaml#L459-L466
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/CalendarView_themeresources.xaml#L495-L666
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/dxaml/lib/CalendarView_Partial.cpp#L886-L892
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/dxaml/lib/CalendarView_Partial.cpp#L1253-L1268
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/dxaml/lib/CalendarView_Partial.cpp#L2041
+export const CALENDAR_DRILL_OUT_MS = 150;
+export const CALENDAR_DRILL_IN_MS = 350;
+export const CALENDAR_DRILL_SCALE_DOWN = 0.84;
+export const CALENDAR_DRILL_SCALE_UP = 1.29;

@@ -157,6 +157,7 @@ function Invoke-SetupCodexAppServerBatchWrite {
 function Write-SetupCodexConfig {
   param([string]$Exe)
   $codexBase = ($SetupEndpoint.TrimEnd('/')) + '/azure-api.codex'
+  $codexCatalog = $codexBase + '/models'
   $runningOnWindows = Test-SetupIsWindows
   $auth = if ($runningOnWindows) {
     [ordered]@{
@@ -169,9 +170,12 @@ function Write-SetupCodexConfig {
       args = @('-c', 'cat "${CODEX_HOME:-$HOME/.codex}/floway-token"')
     }
   }
-  # Command auth opts a provider into online model refresh. The actor marker
-  # enables Codex's client-owned search and image extensions for this provider.
+  # Command auth opts a provider into online model refresh. Explicit
+  # model_catalog_url lifts Codex's 1 MiB implicit gateway discovery cap while
+  # preserving same-origin catalog replacement. The actor marker enables Codex's
+  # client-owned search and image extensions for this provider.
   # https://github.com/openai/codex/blob/1bbdb32789e1f79932df44941236ea3658f6e965/codex-rs/models-manager/src/manager.rs#L413-L415
+  # https://github.com/openai/codex/blob/07963a34f282dfa1aec2380e675b9e5204bea7e1/codex-rs/model-provider/src/models_endpoint.rs#L251-L257
   # https://github.com/openai/codex/blob/1bbdb32789e1f79932df44941236ea3658f6e965/codex-rs/model-provider-info/src/lib.rs#L396-L408
   # standalone_web_search is under development, so its explicit opt-in is
   # paired with the top-level warning suppression instead of warning every run.
@@ -182,6 +186,7 @@ function Write-SetupCodexConfig {
     @{ keyPath = 'suppress_unstable_features_warning'; mergeStrategy = 'replace'; value = $true },
     @{ keyPath = 'model_providers.floway.name'; mergeStrategy = 'replace'; value = 'Floway' },
     @{ keyPath = 'model_providers.floway.base_url'; mergeStrategy = 'replace'; value = $codexBase },
+    @{ keyPath = 'model_providers.floway.model_catalog_url'; mergeStrategy = 'replace'; value = $codexCatalog },
     @{ keyPath = 'model_providers.floway.auth'; mergeStrategy = 'replace'; value = $auth },
     @{ keyPath = 'model_providers.floway.wire_api'; mergeStrategy = 'replace'; value = 'responses' },
     @{ keyPath = 'model_providers.floway.supports_websockets'; mergeStrategy = 'replace'; value = $true },

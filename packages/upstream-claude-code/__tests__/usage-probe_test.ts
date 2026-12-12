@@ -1,8 +1,8 @@
 import { describe, expect, test, vi } from 'vitest';
 
 import { fetchClaudeCodeUsageProbe } from '../src/usage-probe.ts';
+import type { Fetcher } from '@floway-dev/http';
 import { jsonResponse } from '@floway-dev/test-utils';
-import type { Fetcher } from '@floway-dev/upstream';
 
 describe('fetchClaudeCodeUsageProbe', () => {
   test('passes the OAuth bearer plus the anthropic-beta header the upstream requires', async () => {

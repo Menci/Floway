@@ -18,6 +18,7 @@ import {
   type OpenAIChatCompletionsAnnotation,
   type OpenAIChatCompletionsAssistantDeltaEx,
   type OpenAIChatCompletionsStreamEvent,
+  type OpenAIChatCompletionsStreamEventEx,
   type OpenAIChatCompletionsTokenLogprob,
   type OpenAIChatCompletionsUsageEx,
   createOpenAIChatCompletionsEventAccumulator,
@@ -75,7 +76,7 @@ type ChatTextField = 'content' | 'refusal' | 'reasoning_text';
 export const writeOpenAIChatCompletionsEvents = async function* (
   records: AsyncIterable<IRRecord>,
   options: OpenAIChatCompletionsEventWriterOptions,
-): AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEvent>> {
+): AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEventEx>> {
   let metadata = { id: '', model: '', created: 0 };
   let started = false;
   const startedChoices = new Set<number>();
@@ -168,7 +169,7 @@ export const writeOpenAIChatCompletionsEvents = async function* (
   for await (const { record, collector } of consumeIRRecords(records)) {
     const { state } = collector;
     if (record.type === 'error') {
-      yield eventFrame({ error: openaiChatCompletionsErrorFromIR(record.error) } as unknown as OpenAIChatCompletionsStreamEvent);
+      yield eventFrame({ error: openaiChatCompletionsErrorFromIR(record.error) });
       return;
     }
     if (record.type === 'write' && record.path[0] === 'model' && typeof record.value === 'string') metadata.model = record.value;

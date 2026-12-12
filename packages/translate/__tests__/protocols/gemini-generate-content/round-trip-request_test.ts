@@ -19,7 +19,7 @@ test.each(['lookup', '__proto__'])('Gemini via Chat uses restored call IDs for i
   const codec = createTestSidecarCodec();
   const native = { role: 'assistant' as const, tool_calls: [{ id: 'native-chat-call', type: 'function' as const, function: { name, arguments: '{"query":"docs"}' } }] };
   const carrier = await encodeRoundTripSidecar(codec, { v: 1, source: 'geminiGenerateContent', target: 'openaiChatCompletions', targetTurn: native, sourceTurnDigest: await computeGeminiGenerateContentTurnDigest(targetTurn(name)) });
-  const { target: request } = expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions({ model: 'model', contents: replayedContents(name, carrier) }, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }));
+  const { target: request } = expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions({ contents: replayedContents(name, carrier) }, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }));
   expect(request.messages).toEqual([
     { role: 'user', content: 'question' },
     native,

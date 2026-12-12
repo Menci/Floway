@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { findRunnerViolations, isExpandedTrapList, parseTargets, trapToken, type RunnerFacts } from '../src/verification-scope.ts';
+import { describesExpansion, findRunnerViolations, parseTargets, trapToken, type RunnerFacts } from '../src/verification-scope.ts';
 
 const runnerEnv = {
   GITHUB_ACTIONS: 'true',
@@ -88,10 +88,10 @@ describe('the trap that detects an expanded glob', () => {
   });
 
   it('recognizes a glob that expanded to traps and real files together', () => {
-    expect(isExpandedTrapList([real, trap])).toBe(true);
+    expect(describesExpansion([real, trap])).toEqual([trap]);
   });
 
   it('allows a list of traps alone, which runs nothing worth hiding', () => {
-    expect(isExpandedTrapList([trap, otherTrap])).toBe(false);
+    expect(describesExpansion([trap, otherTrap])).toEqual([]);
   });
 });

@@ -17,22 +17,6 @@ export const usageUpstreamFromDimensionValue = (value: string): string | null =>
 // https://developers.openai.com/api/docs/guides/priority-processing
 // https://docs.claude.com/en/api/service-tiers
 // https://docs.claude.com/en/build-with-claude/fast-mode
-// A response can span several upstream turns — the server-tool shim's ReAct
-// loop, a compaction round trip — and we are billed for every one.
-export const sumBillableUsage = (a: BillableUsage | undefined, b: BillableUsage | undefined): BillableUsage | undefined => {
-  if (a === undefined) return b;
-  if (b === undefined) return a;
-  return {
-    input: a.input + b.input,
-    cacheRead: a.cacheRead + b.cacheRead,
-    cacheWrite: a.cacheWrite + b.cacheWrite,
-    cacheWrite1h: a.cacheWrite1h + b.cacheWrite1h,
-    output: a.output + b.output,
-    // A tier cannot be summed; the latest turn's is the one served.
-    ...(b.tier ?? a.tier ? { tier: b.tier ?? a.tier } : {}),
-  };
-};
-
 export const billableServiceTier = (tier: string | null | undefined): string | null => {
   if (tier == null) return null;
   const normalized = tier.trim().toLowerCase();
@@ -57,26 +41,6 @@ export interface BillableUsage {
   output: number;
   tier?: string;
 }
-
-export const splitCacheWriteTokens = (
-  totalCacheWriteTokens: number | undefined,
-  cacheWrite1h: number,
-): { cacheWrite: number; cacheWrite1h: number } => {
-  if (!Number.isSafeInteger(cacheWrite1h) || cacheWrite1h < 0) {
-    throw new RangeError(`1-hour cache-write tokens must be a non-negative safe integer: ${cacheWrite1h}`);
-  }
-  if (totalCacheWriteTokens === undefined) {
-    if (cacheWrite1h > 0) throw new RangeError('1-hour cache-write tokens require a total cache-write count');
-    return { cacheWrite: 0, cacheWrite1h: 0 };
-  }
-  if (!Number.isSafeInteger(totalCacheWriteTokens) || totalCacheWriteTokens < 0) {
-    throw new RangeError(`total cache-write tokens must be a non-negative safe integer: ${totalCacheWriteTokens}`);
-  }
-  if (cacheWrite1h > totalCacheWriteTokens) {
-    throw new RangeError('1-hour cache-write tokens exceed total cache-write tokens');
-  }
-  return { cacheWrite: totalCacheWriteTokens - cacheWrite1h, cacheWrite1h };
-};
 
 export const splitInclusiveInputTokens = (
   inputTokens: number,

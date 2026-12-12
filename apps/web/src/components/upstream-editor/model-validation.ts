@@ -1,6 +1,7 @@
 import { pricingEntryDraftsFor, pricingIsValid } from './pricing-model';
 import { kindForEndpoints } from '@floway-dev/protocols/browser';
-import { validateUpstreamPath, modelsField, type UpstreamModelConfig } from '@floway-dev/upstream/browser';
+import { validateUpstreamPath, modelsField, type UpstreamKind, type UpstreamModelConfig } from '@floway-dev/upstream/browser';
+import { isAnthropicVertexModelId, isValidVertexModelId, isVertexEndpointKey } from '@floway-dev/upstream-vertex/browser';
 
 export type ModelValidationField = 'configuration' | 'endpoints' | 'pricing' | 'reasoning' | 'rerankTarget' | 'decisionTarget' | 'upstreamModelId';
 
@@ -9,13 +10,28 @@ export interface ModelValidationIssue {
   message: string;
 }
 
-export const modelValidationIssues = (model: UpstreamModelConfig): ModelValidationIssue[] => {
+export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind: UpstreamKind): ModelValidationIssue[] => {
   const issues: ModelValidationIssue[] = [];
-  if (model.upstreamModelId.trim() === '') {
+  const hasUpstreamModelId = model.upstreamModelId.trim() !== '';
+  if (!hasUpstreamModelId) {
     issues.push({ field: 'upstreamModelId', message: 'models.editor.upstreamIdRequired' });
   }
   if (Object.keys(model.endpoints).length === 0) {
     issues.push({ field: 'endpoints', message: 'models.editor.endpointsRequired' });
+  }
+
+  if (upstreamKind === 'vertex') {
+    const validVertexId = hasUpstreamModelId && isValidVertexModelId(model.upstreamModelId);
+    if (hasUpstreamModelId && !validVertexId) {
+      issues.push({ field: 'upstreamModelId', message: 'models.editor.vertexModelIdInvalid' });
+    }
+    if (model.kind !== 'chat') {
+      issues.push({ field: 'configuration', message: 'models.editor.vertexChatOnly' });
+    } else if (Object.keys(model.endpoints).some(key => !isVertexEndpointKey(key))) {
+      issues.push({ field: 'endpoints', message: 'models.editor.vertexEndpointsInvalid' });
+    } else if (model.endpoints.anthropicMessages !== undefined && validVertexId && !isAnthropicVertexModelId(model.upstreamModelId)) {
+      issues.push({ field: 'endpoints', message: 'models.editor.vertexAnthropicPublisher' });
+    }
   }
 
   const effectiveKind = Object.keys(model.endpoints).length === 0 ? null : kindForEndpoints(model.endpoints);
@@ -53,5 +69,5 @@ export const modelValidationIssues = (model: UpstreamModelConfig): ModelValidati
   return issues;
 };
 
-export const modelsAreValid = (models: readonly UpstreamModelConfig[]) =>
-  models.every(model => modelValidationIssues(model).length === 0);
+export const modelsAreValid = (models: readonly UpstreamModelConfig[], upstreamKind: UpstreamKind) =>
+  models.every(model => modelValidationIssues(model, upstreamKind).length === 0);

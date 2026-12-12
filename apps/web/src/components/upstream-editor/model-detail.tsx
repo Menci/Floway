@@ -4,7 +4,7 @@ import { useEffect, useId, useRef } from 'react';
 import type { ModelRow } from './data';
 import { publicModelId } from './data';
 import { DecisionTargetEditor } from './decision-target-editor';
-import { CHAT_ENDPOINT_KEYS, endpointOptionsFor, IMAGE_ENDPOINT_KEYS, shapeForKind } from './endpoints';
+import { chatEndpointKeysFor, endpointOptionsFor, IMAGE_ENDPOINT_KEYS, modelKindsFor, shapeForKind } from './endpoints';
 import { FeatureFlagsEditor } from './feature-flags';
 import { type ModelValidationField, modelValidationIssues } from './model-validation';
 import { PricingEditor } from './pricing-editor';
@@ -20,6 +20,7 @@ import { ModelLimitsFields } from '../models/limits-editor';
 import { ChoiceGroup } from '../ui/choice-group';
 import { Checkbox, Dropdown, Input, Switch } from '../ui/fluent-form-controls';
 import { CHECKBOX_LIST_CLASS, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS } from '../ui/layout';
+import { InlineMarkdown } from '../ui/markdown';
 import { MultiselectCombobox, valuesAsOptions } from '../ui/multiselect-combobox';
 import { SectionHeader } from '../ui/section-header';
 import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream/browser';
@@ -91,12 +92,13 @@ export function ModelDetail({
     updateChat({ reasoning: Object.keys(reasoning).length ? reasoning : undefined });
   };
 
-  const validationIssues = revealValidation ? modelValidationIssues(row.config) : [];
+  const validationIssues = revealValidation ? modelValidationIssues(row.config, record.kind) : [];
   const validationMessage = (field: ModelValidationField) => {
     const issue = validationIssues.find(candidate => candidate.field === field);
-    return issue ? t(issue.message) : undefined;
+    return issue ? <InlineMarkdown>{t(issue.message)}</InlineMarkdown> : undefined;
   };
-  const upstreamIdError = validationMessage('upstreamModelId');
+  const upstreamIdErrorKey = validationIssues.find(candidate => candidate.field === 'upstreamModelId')?.message;
+  const upstreamIdError = upstreamIdErrorKey ? <InlineMarkdown>{t(upstreamIdErrorKey)}</InlineMarkdown> : undefined;
   const summaryError = validationIssues.find(issue => issue.field === 'configuration' || issue.field === 'pricing' || issue.field === 'reasoning');
   const effort = row.config.chat?.reasoning?.effort;
   const budget = row.config.chat?.reasoning?.budget_tokens;
@@ -112,8 +114,8 @@ export function ModelDetail({
   });
 
   useEffect(() => {
-    if (revealValidation && upstreamIdError) upstreamIdRef.current?.focus();
-  }, [revealValidation, upstreamIdError]);
+    if (revealValidation && upstreamIdErrorKey) upstreamIdRef.current?.focus();
+  }, [revealValidation, upstreamIdErrorKey]);
 
   return (
     <div className="grid gap-3 min-w-0">
@@ -136,7 +138,7 @@ export function ModelDetail({
         value={row.config.flagOverrides ?? {}}
         onChange={flagOverrides => patch({ flagOverrides: Object.keys(flagOverrides).length === 0 ? undefined : flagOverrides })}
       /> : <>
-        {summaryError && <MessageBar intent="error"><MessageBarBody>{t(summaryError.message)}</MessageBarBody></MessageBar>}
+        {summaryError && <MessageBar intent="error"><MessageBarBody><InlineMarkdown>{t(summaryError.message)}</InlineMarkdown></MessageBarBody></MessageBar>}
 
         <EditorSection level={3} title={t('models.editor.identity')}>
           {/* This sits beside a 380px sidebar, so the available width and the
@@ -147,19 +149,14 @@ export function ModelDetail({
             </Field>
             <Field className="min-w-0" label={t('models.editor.kind')}>
               <Dropdown readOnly={fieldsReadOnly} selectedOptions={[row.config.kind]} value={modelKindLabel(row.config.kind)} onOptionSelect={(_, data) => data.optionValue !== undefined && setKind(data.optionValue as UpstreamModelConfig['kind'])}>
-                <Option value="chat">Chat</Option><Option value="embedding">Embedding</Option><Option value="image">Image</Option><Option value="transcription">Transcription</Option>
-                {/* The gateway only accepts a rerank target on a custom upstream, so the kind is offered only where it can be saved. */}
-                {record.kind === 'custom' && <Option value="rerank">Rerank</Option>}
-                {/* Decision models are first-class on custom, Azure, Ollama, Copilot, and
-                    every other upstream that serves a decision dialect. */}
-                <Option value="decision">Decision</Option>
+                {modelKindsFor(record.kind).map(kind => <Option key={kind} value={kind}>{modelKindLabel(kind)}</Option>)}
               </Dropdown>
             </Field>
             {record.kind !== 'kimi-code' && <Field className="min-w-0" label={record.kind === 'azure' ? t('models.editor.deployment') : t('models.editor.upstreamId')} validationMessage={upstreamIdError} validationState={upstreamIdError ? 'error' : 'none'}>
-              <Input className="!w-full font-mono" placeholder={record.kind === 'azure' ? t('models.editor.deploymentPlaceholder') : t('models.editor.upstreamIdPlaceholder')} readOnly={fieldsReadOnly || row.hasAuto} ref={upstreamIdRef} value={row.config.upstreamModelId} onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)} onChange={(_, data) => patch({ upstreamModelId: data.value })} />
+              <Input className="!w-full font-mono" placeholder={record.kind === 'azure' ? t('models.editor.deploymentPlaceholder') : undefined} readOnly={fieldsReadOnly || row.hasAuto} ref={upstreamIdRef} value={row.config.upstreamModelId} onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)} onChange={(_, data) => patch({ upstreamModelId: data.value })} />
             </Field>}
             <Field className="min-w-0" label={t('models.editor.publicId')}>
-              <Input className="!w-full font-mono" placeholder={row.config.upstreamModelId || t('models.editor.publicIdPlaceholder')} readOnly={fieldsReadOnly} value={row.config.publicModelId ?? ''} onChange={(_, data) => patch({ publicModelId: data.value || undefined })} />
+              <Input className="!w-full font-mono" placeholder={row.config.upstreamModelId || undefined} readOnly={fieldsReadOnly} value={row.config.publicModelId ?? ''} onChange={(_, data) => patch({ publicModelId: data.value || undefined })} />
             </Field>
           </div>
         </EditorSection>
@@ -194,7 +191,7 @@ export function ModelDetail({
 
         {ENDPOINT_CHOICE_KINDS.has(row.config.kind) && <EditorSection error={validationMessage('endpoints')} level={3} title={t('models.editor.endpoints')}>
           <div className={`${TWO_COLUMN_FORM_CLASS} ${CHECKBOX_LIST_CLASS}`}>
-            {modelEndpointOptions(row.config.kind).map(({ key, label }) => <Checkbox
+            {modelEndpointOptions(row.config.kind, record.kind).map(({ key, label }) => <Checkbox
               checked={key in row.config.endpoints}
               readOnly={fieldsReadOnly}
               key={key}
@@ -309,5 +306,5 @@ const numberRange = (range: { min?: number; max?: number }, key: 'min' | 'max', 
 
 const ENDPOINT_CHOICE_KINDS = new Set<UpstreamModelConfig['kind']>(['chat', 'image']);
 
-const modelEndpointOptions = (kind: UpstreamModelConfig['kind']) =>
-  endpointOptionsFor(kind === 'image' ? IMAGE_ENDPOINT_KEYS : CHAT_ENDPOINT_KEYS);
+const modelEndpointOptions = (kind: UpstreamModelConfig['kind'], upstreamKind: UpstreamRecord['kind']) =>
+  endpointOptionsFor(kind === 'image' ? IMAGE_ENDPOINT_KEYS : chatEndpointKeysFor(upstreamKind));

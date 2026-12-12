@@ -15,6 +15,7 @@ export type * from './openai-images/index.ts';
 export type * from './openai-audio/index.ts';
 export type * from './rerank/index.ts';
 export type * from './decision/index.ts';
+export type * from './openai-alpha-search/index.ts';
 
 export {
   DEFAULT_LANGUAGE,
@@ -33,8 +34,6 @@ export {
 } from './anthropic-messages/constants.ts';
 
 export { reassembleAnthropicMessagesEvents } from './anthropic-messages/reassemble.ts';
-
-export { parseAnthropicMessagesStream } from './anthropic-messages/stream.ts';
 
 export {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
@@ -88,6 +87,7 @@ export {
 export { MODEL_KINDS, parseModelKind, kindForEndpoints } from './common/endpoints.ts';
 
 export { isJsonObject, jsonInteger } from './common/json.ts';
+export { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX } from './common/model-prefix.ts';
 
 export {
   parseMediaType,
@@ -113,8 +113,6 @@ export {
 } from './common/opaque-value.ts';
 
 export { isOpenAIUsageOnlyEventShape } from './common/openai-stream.ts';
-
-export { parseTargetStreamFrames } from './common/parse-events.ts';
 
 export { parseSSEStream } from './common/parse-sse.ts';
 
@@ -149,14 +147,12 @@ export {
   tokenUsageUnattributedUserId,
   usageUpstreamDimensionValue,
   usageUpstreamFromDimensionValue,
-  sumBillableUsage,
   billableServiceTier,
-  splitCacheWriteTokens,
   splitInclusiveInputTokens,
   splitInclusiveOutputTokens,
 } from './common/usage.ts';
 
-export { isGeminiGenerateContentErrorEvent } from './gemini-generate-content/error-event.ts';
+export { isGeminiGenerateContentErrorEvent } from './gemini-generate-content/error.ts';
 
 export {
   GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS,
@@ -173,15 +169,12 @@ export {
 
 export { billableUsageFromGeminiGenerateContentEvent, billableUsageFromGeminiGenerateContentUsage } from './gemini-generate-content/usage.ts';
 export { geminiGenerateContentProtocolFrameToSSEFrame } from './gemini-generate-content/to-sse.ts';
-export { parseGeminiGenerateContentStream } from './gemini-generate-content/stream.ts';
 
 export { isOpenAIAudioTranscriptionDoneEvent } from './openai-audio/index.ts';
 
 export { openaiChatCompletionsErrorPayloadMessage } from './openai-chat-completions/errors.ts';
 
 export { reassembleOpenAIChatCompletionsEvents } from './openai-chat-completions/reassemble.ts';
-
-export { parseOpenAIChatCompletionsStream } from './openai-chat-completions/stream.ts';
 
 export { collectOpenAIChatCompletionsProtocolEventsToResult } from './openai-chat-completions/to-result.ts';
 

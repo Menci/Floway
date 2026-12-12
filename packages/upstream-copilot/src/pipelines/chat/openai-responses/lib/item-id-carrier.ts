@@ -1,4 +1,11 @@
-import { appendOpaqueTrailer, decodeOpaqueValue, encodeOpaqueValue, MAX_OPAQUE_TRAILER_BYTES, splitOpaqueTrailer, type OpaqueValueOrigin } from '@floway-dev/protocols/common';
+import {
+  appendOpaqueTrailer,
+  decodeOpaqueValue,
+  encodeOpaqueValue,
+  MAX_OPAQUE_TRAILER_BYTES,
+  splitOpaqueTrailer,
+  type OpaqueValueOrigin,
+} from '@floway-dev/protocols/common';
 
 interface CopilotItemIdData {
   version: 1;
@@ -34,7 +41,9 @@ export const wrapCopilotItemId = (value: string, id: string): string => {
     origin: original.origin,
     id,
   } satisfies CopilotItemIdData));
-  if (metadata.length > MAX_OPAQUE_TRAILER_BYTES) throw new RangeError('Copilot item id metadata exceeds the 2-byte length marker');
+  if (metadata.length > MAX_OPAQUE_TRAILER_BYTES) {
+    throw new RangeError('Copilot item id metadata exceeds the 2-byte length marker');
+  }
   return appendOpaqueTrailer(original, metadata);
 };
 

@@ -3,7 +3,7 @@
 // and replays the mutator whenever a concurrent writer wins.
 
 import { assertAllowedObjectKeys, assertStringOrNull, isUnsafeObjectKey } from './auth/guards.ts';
-import type { UpstreamsRepoSlim } from '@floway-dev/upstream';
+import type { UpstreamStateRepo } from '@floway-dev/upstream';
 
 export type ChatGPTAccountCredentialHealth = 'active' | 'session_terminated' | 'refresh_failed';
 
@@ -272,7 +272,7 @@ export const readChatGPTUpstreamState = (raw: unknown): ChatGPTUpstreamState => 
 // can't silently drop the write timestamp or address a state slot they can't
 // find. Pass { onMissing: 'throw' } to fail loudly on a missing account.
 const updateChatGPTAccountState = async (
-  repo: UpstreamsRepoSlim,
+  repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
   stamp: string,
@@ -293,7 +293,7 @@ const updateChatGPTAccountState = async (
 };
 
 export const persistChatGPTRefreshTokenRotation = async (
-  repo: UpstreamsRepoSlim,
+  repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
   newRefreshToken: string,
@@ -310,7 +310,7 @@ export const persistChatGPTRefreshTokenRotation = async (
 };
 
 export const persistChatGPTRefreshFailure = async (
-  repo: UpstreamsRepoSlim,
+  repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
   message: string,
@@ -319,7 +319,7 @@ export const persistChatGPTRefreshFailure = async (
 };
 
 export const persistChatGPTTerminalState = async (
-  repo: UpstreamsRepoSlim,
+  repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
   state: 'session_terminated' | 'refresh_failed',

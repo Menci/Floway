@@ -6,9 +6,9 @@ import { FileDumpStore } from '../../src/repo/dump-store.ts';
 import { initRepo } from '../../src/repo/index.ts';
 import { SqlRepo } from '../../src/repo/sql.ts';
 import { collectSpilledFiles } from '../../src/scheduled/spilled-files.ts';
-import { initFileStore, MemoryFileStore } from '@floway-dev/platform';
+import { initFileStore } from '@floway-dev/platform';
 import type { SqlDatabase } from '@floway-dev/platform';
-import { assertEquals, assertExists } from '@floway-dev/test-utils';
+import { assertEquals, assertExists, MemoryFileStore } from '@floway-dev/test-utils';
 
 const openDb = async (): Promise<SqlDatabase> => {
   const db = await createSqliteTestDb();

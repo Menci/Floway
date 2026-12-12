@@ -119,7 +119,7 @@ test('/v1/embeddings reports a missing model when /v1/models rejects', async () 
       });
 
       assertEquals(response.status, 404);
-      expect(await response.json()).toMatchObject({ error: { type: 'api_error' } });
+      expect(await response.json()).toMatchObject({ error: { type: 'invalid_request_error' } });
     },
   );
 });

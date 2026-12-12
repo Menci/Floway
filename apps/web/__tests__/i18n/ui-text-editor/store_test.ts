@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { i18n, setLanguage } from '../../../src/i18n';
+import { UiTextImportError } from '../../../src/i18n/ui-text-editor/core/engine';
 import { __testing, useUiTextEditorStore } from '../../../src/i18n/ui-text-editor/store';
 import { stubLocalStorage } from '../../local-storage-stub';
 
@@ -213,14 +214,28 @@ describe('UI text editor store', () => {
     expect(i18n.t('common.uiTextEditor.editsCount', { count: 3, lng: 'en' })).toBe('3 edits');
   });
 
-  it('rejects unsupported export versions and ignores changes without an explicit before value', () => {
-    expect(() => useUiTextEditorStore.getState().importFromJson(JSON.stringify({ version: 99, entries: [] })))
-      .toThrow(TypeError);
+  it('throws typed UiTextImportError codes on invalid imports and ignores changes without an explicit before value', () => {
+    const captureError = (fn: () => unknown): UiTextImportError => {
+      try {
+        fn();
+      } catch (error) {
+        expect(error).toBeInstanceOf(UiTextImportError);
+        return error as UiTextImportError;
+      }
+      throw new Error('Expected importFromJson to throw');
+    };
+
+    expect(captureError(() => useUiTextEditorStore.getState().importFromJson('{not json')).code).toBe('invalidSyntax');
+    expect(captureError(() => useUiTextEditorStore.getState().importFromJson(JSON.stringify({ nope: true }))).code).toBe('invalidFormat');
+    expect(captureError(() => useUiTextEditorStore.getState().importFromJson(JSON.stringify({ version: 99, entries: [] }))).code).toBe('unsupportedVersion');
 
     const result = useUiTextEditorStore.getState().importFromJson(JSON.stringify({
       version: 1,
       entries: [{ key: 'common.cancel', changes: { en: { after: 'No before' } } }],
     }));
     expect(result).toEqual({ imported: 0, changed: false });
+
+    __testing.reset();
+    expect(captureError(() => useUiTextEditorStore.getState().importFromJson('[]')).code).toBe('notInitialized');
   });
 });

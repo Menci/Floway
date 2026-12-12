@@ -7,11 +7,10 @@ import type {
   UpstreamRecord,
   UpstreamRecordEnvelope,
 } from '../../api/types';
-import {
-  type UpstreamKind,
-  type UpstreamModelConfig,
-  MODEL_PREFIX_MAX_LENGTH,
-  MODEL_PREFIX_REGEX,
+import { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX } from '@floway-dev/protocols/browser';
+import type {
+  UpstreamKind,
+  UpstreamModelConfig,
 } from '@floway-dev/upstream/browser';
 
 type CreateUpstreamBody = InferRequestType<typeof api.api.upstreams.$post>['json'];
@@ -82,6 +81,7 @@ export interface UpstreamEditorValues {
 export const upstreamDefaultName: Record<UpstreamKind, string> = {
   custom: 'Custom upstream',
   azure: 'Azure AI',
+  vertex: 'Vertex AI',
   copilot: 'GitHub Copilot',
   chatgpt: 'ChatGPT',
   'claude-code': 'Claude Code',
@@ -106,11 +106,16 @@ export const loadEditorAux = async (upstreamId?: string): Promise<EditorAuxData>
   };
 };
 
+// Kinds whose catalog is exactly the operator's manual models, so there is no
+// upstream listing to fetch or a cache to report on.
+export const hasLocalManualCatalog = (record: UpstreamRecord): record is Extract<UpstreamRecord, { kind: 'azure' | 'vertex' }> =>
+  record.kind === 'azure' || record.kind === 'vertex';
+
 // Whether a saved upstream has what it takes to fetch its model catalog.
 // Reads the edited config so typing a base URL or toggling fetch on a saved
 // upstream activates the Refresh action (which prompts to save first).
 export const canFetchModelCatalog = (record: UpstreamRecord, config: UpstreamEditorValues['config']): boolean => {
-  if (!isPersisted(record)) return false;
+  if (!isPersisted(record) || hasLocalManualCatalog(record)) return false;
   switch (record.kind) {
   case 'custom': {
     const custom = config as Extract<UpstreamRecord, { kind: 'custom' }>['config'];
@@ -118,8 +123,6 @@ export const canFetchModelCatalog = (record: UpstreamRecord, config: UpstreamEdi
   }
   case 'ollama':
     return Boolean((config as Extract<UpstreamRecord, { kind: 'ollama' }>['config']).baseUrl);
-  case 'azure':
-    return false;
   default:
     return true;
   }
@@ -136,8 +139,8 @@ export const modelsEditable = (editLevel: UpstreamEditLevel): boolean => editLev
 
 // For other kinds the catalog is the provider's, and the editor can only
 // enable and disable what it lists.
-export const manualModelsSupported = (record: UpstreamRecord): record is Extract<UpstreamRecord, { kind: 'custom' | 'azure' | 'ollama' }> =>
-  record.kind === 'custom' || record.kind === 'azure' || record.kind === 'ollama';
+export const manualModelsSupported = (record: UpstreamRecord): record is Extract<UpstreamRecord, { kind: 'custom' | 'azure' | 'vertex' | 'ollama' }> =>
+  record.kind === 'custom' || record.kind === 'ollama' || hasLocalManualCatalog(record);
 
 export interface ModelCatalogFetch {
   /** Null when the request produced no new catalog. */
@@ -218,7 +221,11 @@ export const valuesFromRecord = (record: UpstreamRecord): UpstreamEditorValues =
       }
     : record.kind === 'azure' || record.kind === 'ollama' || record.kind === 'kimi-code'
       ? withApiKeyField(record.config)
-      : structuredClone(record.config);
+      : record.kind === 'vertex'
+        // Redacted Vertex records omit `config.credentials` while the editor
+        // registers it, so seed an empty string like `withApiKeyField`.
+        ? { ...structuredClone(record.config), credentials: record.config.credentials ?? '' }
+        : structuredClone(record.config);
   const manualModels = manualModelsSupported(record) ? structuredClone(record.manual_models) : [];
   return {
     name: record.name,
@@ -242,6 +249,12 @@ const configFromValues = (record: UpstreamRecord, values: UpstreamEditorValues):
   // An emptied key must reach the provider as a cleared credential; omitting
   // it would let the config merge restore the stored key.
   if (typeof config.apiKey === 'string') config.apiKey = config.apiKey.trim();
+  if (record.kind === 'vertex') {
+    const vertex = config as unknown as Extract<UpstreamRecord, { kind: 'vertex' }>['config'];
+    vertex.projectId = vertex.projectId.trim();
+    vertex.location = vertex.location.trim();
+    if (vertex.credentials !== undefined) vertex.credentials = vertex.credentials.trim();
+  }
   if (record.kind === 'custom') {
     const custom = config as Record<string, unknown>;
     const ingressHeadersRules = custom.ingressHeadersRules as { key: string; value: string | null }[];

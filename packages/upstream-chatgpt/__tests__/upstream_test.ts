@@ -1,12 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
+import { CHATGPT_DEFAULT_FLAGS } from '../src/defaults.ts';
+import { chatgptUpstreamRegistration } from '../src/index.ts';
 import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state.ts';
-import { chatgptUpstreamPlugin } from '../src/upstream.ts';
-import { asEntry, createHostScope } from '@floway-dev/pipeline';
-import { readJsonRequest, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
+import { directFetcher } from '@floway-dev/http';
+import { isStream } from '@floway-dev/pipeline';
 import {
-  directFetcher,
+  readJsonRequest,
+  runPipeline,
+  stubUpstreamModel,
+  stubUpstreamServices,
+} from '@floway-dev/test-utils';
+import {
   toUpstreamSnapshot,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
@@ -16,7 +22,7 @@ const farFutureMs = Date.now() + 24 * 60 * 60 * 1000;
 
 const freshAccessToken: ChatGPTAccessTokenEntry = { token: 'at', expiresAt: farFutureMs, refreshedAt: 'now' };
 
-const baseRecord: UpstreamRecord = {
+const baseRecord: UpstreamRecord & { version: number } = {
   id: 'up_chatgpt',
   kind: 'chatgpt',
   name: 'ChatGPT Plus',
@@ -32,14 +38,15 @@ const baseRecord: UpstreamRecord = {
   proxyFallbackList: [],
   modelPrefix: null,
   hue: 210,
+  version: 1,
 };
 
-const recordWithAccessToken = (entry: ChatGPTAccessTokenEntry = freshAccessToken): UpstreamRecord => ({
+const recordWithAccessToken = (entry: ChatGPTAccessTokenEntry = freshAccessToken): UpstreamRecord & { version: number } => ({
   ...baseRecord,
   state: { accounts: [{ chatgptAccountId: 'acc', refresh_token: 'rt_v1', state: 'active', state_updated_at: '2026-01-01T00:00:00Z', openaiDeviceId: '11111111-2222-4333-8444-555555555555', accessToken: entry, quotaSnapshot: null }] },
 });
 
-let current: UpstreamRecord | null;
+let current: (UpstreamRecord & { version: number }) | null;
 let repo: UpstreamStateRepoStub;
 let runtimeRepo: UpstreamRuntimeRepo;
 
@@ -91,10 +98,15 @@ const oauthTokenResponse = (overrides: Partial<{ access_token: string; refresh_t
   expires_in: overrides.expires_in ?? 3600,
 }), { status: 200, headers: new Headers({ 'content-type': 'application/json' }) });
 
-describe('chatgptUpstreamPlugin', () => {
+describe('chatgptUpstreamRegistration', () => {
+  test('default flags declare openai-responses-store-false: true to match /codex/responses requirement (Q1)', () => {
+    expect(CHATGPT_DEFAULT_FLAGS['openai-responses-store-false']).toBe(true);
+    expect(chatgptUpstreamRegistration.defaultFlags['openai-responses-store-false']).toBe(true);
+  });
+
   test('getModels uses the cached access token when fresh and surfaces every catalog entry', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(modelsResponse());
-    const models = await chatgptUpstreamPlugin.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
+    const models = await chatgptUpstreamRegistration.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
     expect(models.map(m => m.id)).toEqual(['gpt-5.4', 'codex-auto-review', 'gpt-image-2']);
     expect(models[0].endpoints).toEqual({ openaiResponses: {} });
     expect(models[0].upstreamData).toEqual({ contextWindow: 272000, useResponsesLite: false });
@@ -111,7 +123,7 @@ describe('chatgptUpstreamPlugin', () => {
       if (url.includes('/codex/models')) return modelsResponse();
       throw new Error(`unexpected fetch ${url}`);
     });
-    const models = await chatgptUpstreamPlugin.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
+    const models = await chatgptUpstreamRegistration.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
     expect(models.map(m => m.id)).toEqual(['gpt-5.4', 'codex-auto-review', 'gpt-image-2']);
     const urls = fetchSpy.mock.calls.map(c => typeof c[0] === 'string' ? c[0] : (c[0] as URL | Request).toString());
     expect(urls.some(u => u.includes('/oauth/token'))).toBe(true);
@@ -124,7 +136,7 @@ describe('chatgptUpstreamPlugin', () => {
   test('getModels uses the refreshed access-token plan over import-time config', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => modelsResponse());
     current = recordWithAccessToken({ ...freshAccessToken, planType: 'free' });
-    const downgraded = await chatgptUpstreamPlugin.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
+    const downgraded = await chatgptUpstreamRegistration.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
     expect(downgraded.map(model => model.id)).not.toContain('gpt-image-2');
 
     const importedFree: UpstreamRecord = {
@@ -132,44 +144,40 @@ describe('chatgptUpstreamPlugin', () => {
       config: { accounts: [{ email: 'a@b.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'free' }] },
     };
     current = recordWithAccessToken({ ...freshAccessToken, planType: 'plus' });
-    const upgraded = await chatgptUpstreamPlugin.getModels(importedFree, { fetcher: directFetcher, repo: runtimeRepo });
+    const upgraded = await chatgptUpstreamRegistration.getModels(importedFree, { fetcher: directFetcher, repo: runtimeRepo });
     expect(upgraded.map(model => model.id)).toContain('gpt-image-2');
   });
 
   test('openaiResponses pipeline preserves developer messages on the Codex wire', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());
-    const entry = asEntry(chatgptUpstreamPlugin.pipelines.openaiResponses!);
-    const bg: Promise<unknown>[] = [];
-    const host = createHostScope({
-      signal: new AbortController().signal,
-      waitUntil: p => { bg.push(p); },
-    });
 
-    const call = host.run(entry, {
-      'http.headers': [],
-      upstream: toUpstreamSnapshot(baseRecord),
-      model: stubUpstreamModel({ id: 'gpt-5.4', upstreamModelId: 'gpt-5.4', display_name: 'gpt-5.4', endpoints: { openaiResponses: {} } }),
-      payload: {
-        model: 'gpt-5.4',
-        input: [
-          { type: 'message', role: 'developer', content: 'base instructions' },
-          { type: 'message', role: 'user', content: 'hi' },
-          { type: 'message', role: 'developer', content: 'inline instructions' },
-        ],
-        stream: true,
+    const { response } = await runPipeline(
+      chatgptUpstreamRegistration.pipelines.openaiResponses!,
+      {
+        'inbound.http.headers': [],
+        upstream: toUpstreamSnapshot(baseRecord),
+        model: stubUpstreamModel({ id: 'gpt-5.4', upstreamModelId: 'gpt-5.4', display_name: 'gpt-5.4', endpoints: { openaiResponses: {} } }),
+        payload: {
+          input: [
+            { type: 'message', role: 'developer', content: 'base instructions' },
+            { type: 'message', role: 'user', content: 'hi' },
+            { type: 'message', role: 'developer', content: 'inline instructions' },
+          ],
+          stream: true,
+        },
       },
-    }, { services: stubUpstreamServices({ repo: runtimeRepo }) });
-
-    const answer = await call;
-    expect(answer.outcome.kind).toBe('stream');
-    if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.read(answer.outcome.stream)) {
-        // Drain stream to completion.
-      }
-    }
-    host.abort(call).discard();
-    host.close();
-    await Promise.allSettled(bg);
+      stubUpstreamServices({ repo: runtimeRepo }),
+      {
+        onResponse: async (res, host) => {
+          if (res.response.ok) {
+            for await (const _item of host.open(res.response.value.body)) {
+              // Drain stream to completion.
+            }
+          }
+        },
+      },
+    );
+    expect(response.response.ok).toBe(true);
 
     const init = fetchSpy.mock.calls[0]?.[1] as RequestInit | undefined;
     if (init === undefined) throw new Error('expected a ChatGPT upstream request');
@@ -188,43 +196,38 @@ describe('chatgptUpstreamPlugin', () => {
       data: [{ b64_json: 'ZWRpdA==' }],
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
-    const entry = asEntry(chatgptUpstreamPlugin.pipelines.openaiImagesEdits!);
-    const bg: Promise<unknown>[] = [];
-    const host = createHostScope({
-      signal: new AbortController().signal,
-      waitUntil: p => { bg.push(p); },
-    });
-
-    const call = host.run(entry, {
-      'http.headers': [['originator', 'chatgpt_cca']],
-      upstream: toUpstreamSnapshot(baseRecord),
-      model: stubUpstreamModel({
-        id: 'gpt-image-2',
-        upstreamModelId: 'gpt-image-2',
-        display_name: 'GPT-Image-2',
-        kind: 'image',
-        endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
-      }),
-      payload: {
-        images: [{
-          type: 'upload',
-          file: {
-            name: 'image.png',
-            mediaType: 'image/png',
-            bytes: new TextEncoder().encode('image'),
-          },
-        }],
-        parameters: { prompt: 'make it blue' },
+    const { response } = await runPipeline(
+      chatgptUpstreamRegistration.pipelines.openaiImagesEdits!,
+      {
+        'inbound.http.headers': [['originator', 'chatgpt_cca']],
+        upstream: toUpstreamSnapshot(baseRecord),
+        model: stubUpstreamModel({
+          id: 'gpt-image-2',
+          upstreamModelId: 'gpt-image-2',
+          display_name: 'GPT-Image-2',
+          kind: 'image',
+          endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+        }),
+        payload: {
+          images: [{
+            type: 'upload',
+            file: {
+              name: 'image.png',
+              mediaType: 'image/png',
+              bytes: new TextEncoder().encode('image'),
+            },
+          }],
+          parameters: { prompt: 'make it blue' },
+        },
       },
-    }, { services: stubUpstreamServices({ repo: runtimeRepo }) });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
-    const answer = await call;
-    host.abort(call).discard();
-    host.close();
-    await Promise.allSettled(bg);
-
-    expect(answer.http?.status).toBe(200);
-    expect(answer.outcome.kind).toBe('result');
+    expect(response.response.ok).toBe(true);
+    if (response.response.ok) {
+      expect(response.response.value.head.status).toBe(200);
+      expect(isStream(response.response.value.body)).toBe(false);
+    }
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe('https://chatgpt.com/backend-api/codex/images/edits');
     expect(new Headers((init as RequestInit).headers).get('originator')).toBe('chatgpt_cca');

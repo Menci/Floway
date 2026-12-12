@@ -9,7 +9,7 @@ test('empty reasoning extensions do not enter input IR', () => {
     reasoning: '', reasoning_text: '', reasoning_content: '',
     reasoning_details: [{ type: 'reasoning.summary', summary: '', format: 'unknown', index: 0 }],
   };
-  const reading = readOpenAIChatCompletionsRequest({ model: 'm', stream: true, messages: [message] });
+  const reading = readOpenAIChatCompletionsRequest({ stream: true, messages: [message] });
   expect(reading.turns[0].toIRInputTurns()).toEqual([{
     kind: 'assistant', items: [{ type: 'message', content: [{ type: 'text', text: 'answer' }] }],
   }]);

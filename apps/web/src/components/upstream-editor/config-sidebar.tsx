@@ -3,7 +3,7 @@ import { useId, useMemo } from 'react';
 import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 
 import type { EditorAuxData, RuntimeInfo, UpstreamEditLevel, UpstreamEditorValues } from './data';
-import { modelPrefixIsValid, modelsEditable, publicModelId } from './data';
+import { isOAuthUpstream, modelPrefixIsValid, modelsEditable, publicModelId } from './data';
 import { EditorSection } from './section';
 import { ApiPathsSection, UpstreamKindConfigSection } from './upstream-kind-config';
 import type { UpstreamRecord } from '../../api/types';
@@ -18,7 +18,8 @@ import { ScrollArea } from '../ui/scroll-area';
 import { StatusBadge } from '../ui/status-badge';
 import { TooltipIconButton } from '../ui/tooltip-icon-button';
 import { HuePicker } from '../upstreams/hue-picker';
-import { type UpstreamModelConfig, MODEL_PREFIX_MAX_LENGTH } from '@floway-dev/upstream/browser';
+import { MODEL_PREFIX_MAX_LENGTH } from '@floway-dev/protocols/browser';
+import type { UpstreamModelConfig } from '@floway-dev/upstream/browser';
 
 const { Button, Checkbox, Field, MessageBar, MessageBarBody, Option, Text } = fluentComponents;
 
@@ -85,14 +86,13 @@ export function UpstreamConfigSidebar({
               )}
             />
           </EditorSection>
-          <EditorSection
-            inline
-            title={t('upstreams.editor.sections.hue')}
-            description={t('upstreams.editor.hue.description')}
-          >
+          <EditorSection inline title={t('upstreams.editor.sections.hue')}>
             <UpstreamHueEditor kind={record.kind} readOnly={immutable} />
           </EditorSection>
-          <EditorSection title={t('upstreams.editor.sections.proxy')} description={t('upstreams.editor.proxy.description')}>
+          <EditorSection
+            title={t('upstreams.editor.sections.proxy')}
+            description={isOAuthUpstream(record) ? t('upstreams.editor.proxy.description') : undefined}
+          >
             <ProxyFallbackEditor proxies={proxies} readOnly={immutable} runtime={runtime} />
           </EditorSection>
           <EditorSection

@@ -76,7 +76,7 @@ export const normalizeAssistantInputText = (
   return mutated ? next : (input as CanonicalOpenAIResponsesInputItem[]);
 };
 
-export type LoweredContentResult =
+type LoweredContentResult =
   | { readonly ok: true; readonly content: OpenAIResponsesInputContent[] }
   | { readonly ok: false; readonly message: string; readonly param: string };
 
