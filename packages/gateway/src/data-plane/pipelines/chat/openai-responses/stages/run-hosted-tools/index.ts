@@ -14,11 +14,13 @@ import {
   openaiResponsesStreamErrorMessage,
 } from '../../lib/encode-http.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
+import type { OpenAIResponsesAction } from '../../space.ts';
 import {
   createStream,
   defineStep,
   err,
   ok,
+  optional,
   required,
   service,
   type CompiledPipeline,
@@ -1181,7 +1183,7 @@ const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
   imageGenerationHostedTool,
 ];
 
-export const prepareHostedToolsRequest = async (
+const prepareHostedToolsRequest = async (
   payload: CanonicalOpenAIResponsesPayload,
   model: UpstreamModel,
   scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
@@ -1306,6 +1308,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     needs: {
       model: required<UpstreamModel>(),
       payload: required<CanonicalOpenAIResponsesPayload>(),
+      openaiResponsesAction: optional<OpenAIResponsesAction>(),
     },
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
@@ -1327,6 +1330,12 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
 
     const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
     const turn1Req = { ...req, payload: turn1Payload };
+
+    // Native compaction returns a compacted snapshot that may echo recent
+    // history items; only request-side hosted-tool rewriting applies.
+    if (req.openaiResponsesAction === 'compact') {
+      return await scope.next(turn1Req);
+    }
 
     const hostedActive = active.filter(
       (entry): entry is ActiveHostedTool & { readonly hosted: HostedToolDispatchSpec } =>

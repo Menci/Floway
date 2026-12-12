@@ -25,6 +25,7 @@ import { chatTranslationSpace } from '../../../common/index.ts';
 import {
   openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
+  serializeOpenAIResponsesStreamItemsStage,
 } from '../../dispatch.ts';
 import { extractResponseResourceRequestDefaults } from '../../lib/response-resource.ts';
 import type { OpenAIResponsesWebSocketSession } from '../../lib/session-store.ts';
@@ -53,6 +54,7 @@ const webSocketTurn = compile(compose({
   response: GATEWAY_CORE_RESPONSE,
   stages: [
     ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
+    serializeOpenAIResponsesStreamItemsStage,
     answerOpenAIResponsesWebSocketWarmupStage,
     openaiResponsesDispatchTail,
   ],

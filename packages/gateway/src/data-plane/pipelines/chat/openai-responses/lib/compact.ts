@@ -268,6 +268,21 @@ export const syntheticStreamFromResult = <S>(
       }
     })());
 
+// Widens a unary `CompactResource` into synthetic Responses stream events so
+// native `/responses/compact` traverses the same shims, metering, usage
+// normalization, affinity egress, and session persistence as streaming turns.
+// `CompactResource` states no `status`, so `terminal: 'response.completed'` is
+// stated explicitly.
+export const syntheticStreamFromCompaction = <S>(
+  scope: StageScope<S>,
+  result: OpenAIResponsesCompactionResultEx,
+): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> =>
+  syntheticStreamFromResult(
+    scope,
+    result as unknown as OpenAIResponsesResultEx,
+    'response.completed',
+  );
+
 // Runs a generate-mode compaction simulation (cache-sharing prefix first,
 // falling back once to the legacy system-prompt summarizer when textless).
 // Explicitly cancels every child call so the caller owns zero lingering calls.

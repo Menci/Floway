@@ -4,7 +4,6 @@ import {
 } from './items.ts';
 import {
   completeOpenAIResponsesEventResource,
-  extractResponseResourceRequestDefaults,
   type ResponseResourceSources,
 } from './response-resource.ts';
 import {
@@ -29,7 +28,6 @@ import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
   type ClientOpenAIResponsesStreamEvent,
-  type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
@@ -238,15 +236,18 @@ export const applyOpenAIResponsesSessionEvent = async (
   options: {
     readonly committer: OpenAIResponsesTurnCommitter;
     readonly responseId: string;
-    readonly resourceSources: ResponseResourceSources;
+    readonly resourceSources?: ResponseResourceSources;
   },
 ): Promise<{
   readonly event: ClientOpenAIResponsesStreamEvent;
   readonly terminal: boolean;
 }> => {
   const { committer, responseId, resourceSources } = options;
-  const complete = (event: OpenAIResponsesStreamEventEx): ClientOpenAIResponsesStreamEvent =>
-    completeOpenAIResponsesEventResource(event, resourceSources);
+  const complete = (event: OpenAIResponsesStreamEventEx): ClientOpenAIResponsesStreamEvent => (
+    resourceSources !== undefined
+      ? completeOpenAIResponsesEventResource(event, resourceSources)
+      : event as ClientOpenAIResponsesStreamEvent
+  );
   const withResponseId = (response: OpenAIResponsesResultEx): OpenAIResponsesResultEx => ({
     ...response,
     id: responseId,
@@ -297,18 +298,10 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
   options: {
     readonly store: OpenAIResponsesStatefulStore;
     readonly responseId: string;
-    readonly originalRequest: CanonicalOpenAIResponsesPayload;
-    readonly createdAt: number;
+    readonly resourceSources?: ResponseResourceSources;
   },
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
-  const { store, responseId, originalRequest, createdAt } = options;
-  // Extract only scalar/config request defaults before creating the stream so
-  // `originalRequest.input` becomes eligible for GC as soon as the stage returns.
-  const resourceSources: ResponseResourceSources = {
-    request: extractResponseResourceRequestDefaults(originalRequest),
-    createdAt,
-    stored: store.writesState,
-  };
+  const { store, responseId, resourceSources } = options;
 
   return createStream(scope, producer =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
@@ -332,7 +325,7 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
           const applied = await applyOpenAIResponsesSessionEvent(item.value, {
             committer,
             responseId,
-            resourceSources,
+            ...(resourceSources !== undefined ? { resourceSources } : {}),
           });
           if (applied.terminal) sawTerminal = true;
           yield ok(applied.event as OpenAIResponsesStreamEventEx);
@@ -343,30 +336,4 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
         reader.discard();
       }
     })(), { moveResources: [source] });
-};
-
-export const persistCompactionOutput = async (
-  store: OpenAIResponsesStatefulStore,
-  result: OpenAIResponsesCompactionResultEx,
-  responseId: string,
-): Promise<OpenAIResponsesCompactionResultEx> => {
-  const output = result.output as OpenAIResponsesOutputItemEx[];
-  output.forEach(requireMessageId);
-
-  if (store.writesState) {
-    const finalizedIds: string[] = [];
-    let sawCompactionItem = false;
-    for (const item of output) {
-      if (isOpenAIResponsesCompactionItem(item)) sawCompactionItem = true;
-      const row = await finalizedRowForItem(store.apiKeyId, item);
-      await store.persistOutputItem(row);
-      finalizedIds.push(row.id);
-    }
-    await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', finalizedIds);
-  }
-
-  return {
-    ...result,
-    id: responseId,
-  };
 };

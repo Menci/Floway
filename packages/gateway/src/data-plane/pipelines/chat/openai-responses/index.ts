@@ -1,10 +1,18 @@
 import {
   openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
+  serializeOpenAIResponsesStreamItemsStage,
 } from './dispatch.ts';
-import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
+import { openaiResponsesActionSpace } from './space.ts';
+import {
+  encodeOpenAIResponsesCompactHttpStage,
+  encodeOpenAIResponsesHttpStage,
+} from './stages/encode-http.ts';
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
-import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
+import {
+  parseOpenAIResponsesCompactHttpStage,
+  parseOpenAIResponsesHttpStage,
+} from './stages/parse-http.ts';
 import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -18,13 +26,18 @@ import {
 import { compile, compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-export { openaiResponsesCompactEntry } from './compact/index.ts';
 export { openaiResponsesWebSocketEntry } from './websocket/index.ts';
 
 export const openaiResponsesEntry = {
   entry: compile(compose({
     name: 'gateway:openai-responses',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatStreamSpace, chatTranslationSpace],
+    spaces: [
+      gatewaySpace,
+      protocolOpSpaces.openaiResponses,
+      chatStreamSpace,
+      chatTranslationSpace,
+      openaiResponsesActionSpace,
+    ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -32,6 +45,29 @@ export const openaiResponsesEntry = {
       encodeOpenAIResponsesHttpStage,
       manageOpenAIResponsesHttpSessionStage,
       ...openaiResponsesRoutingStages(),
+      serializeOpenAIResponsesStreamItemsStage,
+      openaiResponsesDispatchTail,
+    ],
+  })),
+  renderHostError: renderOpenAIHostError,
+};
+
+export const openaiResponsesCompactEntry = {
+  entry: compile(compose({
+    name: 'gateway:openai-responses-compact',
+    spaces: [
+      gatewaySpace,
+      protocolOpSpaces.openaiResponses,
+      chatTranslationSpace,
+      openaiResponsesActionSpace,
+    ],
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
+    stages: [
+      parseOpenAIResponsesCompactHttpStage,
+      encodeOpenAIResponsesCompactHttpStage,
+      manageOpenAIResponsesHttpSessionStage,
+      ...openaiResponsesRoutingStages('gateway:openai-responses-compact'),
       openaiResponsesDispatchTail,
     ],
   })),

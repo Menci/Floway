@@ -5,8 +5,10 @@ import {
 } from '../../common/index.ts';
 import { openaiResponsesInputError } from '../lib/encode-http.ts';
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
+import type { OpenAIResponsesAction } from '../space.ts';
 import {
   defineBranch,
+  optional,
   required,
   service,
 } from '@floway-dev/pipeline';
@@ -30,6 +32,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
   request: {
     model: required<UpstreamModel>(),
     payload: required<CanonicalOpenAIResponsesPayload>(),
+    openaiResponsesAction: optional<OpenAIResponsesAction>(),
   },
   shortCircuit: {
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -66,6 +69,11 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
     const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'openaiResponses') {
       return await scope.to.self(req);
+    }
+    if (req.openaiResponsesAction === 'compact') {
+      throw new Error(
+        `routeOpenAIResponsesTargetStage: action='compact' reached translated targetApi='${targetApi}' — shimOpenAIResponsesCompactStage must pivot compact to generate`,
+      );
     }
 
     if (targetApi === 'anthropicMessages') {

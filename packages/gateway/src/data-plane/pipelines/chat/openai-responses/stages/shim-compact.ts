@@ -8,6 +8,7 @@ import {
   syntheticStreamFromResult,
 } from '../lib/compact.ts';
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
+import type { OpenAIResponsesAction } from '../space.ts';
 import {
   defineStep,
   optional,
@@ -25,35 +26,39 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-const compactTriggerResponseSlots = () => ({
+const compactResponseSlots = () => ({
   response: required<ProtocolOperationResult<'openaiResponses'>>(),
   upstreamTranslation: optional<UpstreamTranslationMeta>(),
 });
 
 // Unconditionally expands portable gateway-owned compaction containers, and
-// handles `compaction_trigger` RemoteCompactionV2 turns when the compact shim
-// or compact-decrypt is active.
-export const shimOpenAIResponsesCompactTriggerStage = defineStep({
-  name: 'gateway:openai-responses:shim-compact-trigger',
+// handles both `/responses/compact` (`openaiResponsesAction === 'compact'`)
+// and `compaction_trigger` RemoteCompactionV2 turns when the compact shim or
+// compact-decrypt is active.
+export const shimOpenAIResponsesCompactStage = defineStep({
+  name: 'gateway:openai-responses:shim-compact',
   request: {
     needs: {
       model: required<UpstreamModel>(),
       payload: required<CanonicalOpenAIResponsesPayload>(),
+      openaiResponsesAction: optional<OpenAIResponsesAction>(),
     },
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
+      openaiResponsesAction: optional<OpenAIResponsesAction>(),
     },
   },
   response: {
-    needs: compactTriggerResponseSlots(),
-    provides: compactTriggerResponseSlots(),
+    needs: compactResponseSlots(),
+    provides: compactResponseSlots(),
   },
-  shortCircuit: compactTriggerResponseSlots(),
+  shortCircuit: compactResponseSlots(),
   execute: async (req, scope) => {
     const expanded = expandShimCompactionItems(req.payload);
     const expandedReq = expanded === req.payload ? req : { ...req, payload: expanded };
 
-    if (!containsCompactionTrigger(expanded.input)) {
+    const callerIsCompact = req.openaiResponsesAction === 'compact';
+    if (!callerIsCompact && !containsCompactionTrigger(expanded.input)) {
       return await scope.next(expandedReq);
     }
 
@@ -66,7 +71,11 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
       const simulated = await runSimulatedCompaction({
         originalPayload: expanded,
         scope,
-        runGenerate: payload => scope.next({ ...expandedReq, payload }),
+        runGenerate: payload => scope.next({
+          ...expandedReq,
+          payload,
+          openaiResponsesAction: 'generate',
+        }),
       });
       if (simulated.kind === 'error') {
         return simulated.outcome;
@@ -102,12 +111,20 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
     const decrypted = await runDecryptCompactionOutput({
       nativeResult: nativeResponse,
       scope,
-      runReplay: payload => scope.next({ ...expandedReq, payload }),
+      runReplay: payload => scope.next({
+        ...expandedReq,
+        payload,
+        openaiResponsesAction: 'generate',
+      }),
     });
     if (decrypted.kind === 'error') {
       return decrypted.outcome;
     }
-    const stream = syntheticStreamFromResult(scope, decrypted.result);
+    const stream = syntheticStreamFromResult(
+      scope,
+      decrypted.result,
+      callerIsCompact ? 'response.completed' : undefined,
+    );
     return {
       response: operationOk(nativeHead, stream),
       ...(decrypted.upstreamTranslation === undefined ? {} : { upstreamTranslation: decrypted.upstreamTranslation }),
