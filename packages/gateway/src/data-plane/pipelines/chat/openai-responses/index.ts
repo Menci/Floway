@@ -6,12 +6,12 @@ import {
   buildOpenAIResponsesSseHeaders,
   encodeOpenAIResponsesInitialSseFailure,
   formatOpenAIResponsesEarlyError,
+  openaiResponsesKeepAliveFrame,
 } from './lib/encode-http.ts';
 import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import {
-  COMMENT_KEEP_ALIVE,
   createEarlyStreamHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -37,7 +37,7 @@ export const openaiResponsesEntry = {
         name: 'gateway:openai-responses:early-stream',
         protocol: 'openaiResponses',
         sseHeaders: () => buildOpenAIResponsesSseHeaders({ headers: [] }),
-        keepAliveFrame: () => COMMENT_KEEP_ALIVE,
+        keepAliveFrame: producer => openaiResponsesKeepAliveFrame(producer.services.auth.clientSettings),
         formatErrorFrames: formatOpenAIResponsesEarlyError,
         onPanic: (panic, producer) => encodeOpenAIResponsesInitialSseFailure(panic, producer.services.dump),
         panicLogMessage: 'OpenAI Responses streaming panic',
