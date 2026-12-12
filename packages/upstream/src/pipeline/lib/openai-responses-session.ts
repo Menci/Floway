@@ -62,8 +62,35 @@ const writeJsonString = (value: string, write: (chunk: string) => void): void =>
 const isJsonOmittedValue = (value: unknown): boolean =>
   value === undefined || typeof value === 'function' || typeof value === 'symbol';
 
-// Streams deterministic key-sorted JSON directly from normalized JS values
-// without allocating recursive cloned objects or generator frames.
+const writeCanonicalObject = (
+  obj: Readonly<Record<string, unknown>>,
+  write: (chunk: string) => void,
+  keepKey?: (key: string, value: unknown) => boolean,
+  writeValue?: (key: string, value: unknown, write: (chunk: string) => void) => void,
+): void => {
+  const keys = Object.keys(obj);
+  if (keys.length > 1) keys.sort();
+  write('{');
+  let first = true;
+  for (const key of keys) {
+    const entry = obj[key];
+    if (isJsonOmittedValue(entry)) continue;
+    if (keepKey !== undefined && !keepKey(key, entry)) continue;
+    if (!first) write(',');
+    first = false;
+    writeJsonString(key, write);
+    write(':');
+    if (writeValue !== undefined) {
+      writeValue(key, entry, write);
+    } else {
+      writeCanonicalJson(entry, write);
+    }
+  }
+  write('}');
+};
+
+// Streams deterministic key-sorted JSON directly from immutable JS values
+// without allocating cloned objects, mutating keys, or creating generator frames.
 const writeCanonicalJson = (value: unknown, write: (chunk: string) => void): void => {
   if (typeof value === 'string') {
     writeJsonString(value, write);
@@ -95,30 +122,19 @@ const writeCanonicalJson = (value: unknown, write: (chunk: string) => void): voi
     write(']');
     return;
   }
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj);
-  if (keys.length > 1) keys.sort();
-  write('{');
-  let first = true;
-  for (const key of keys) {
-    const entry = obj[key];
-    if (isJsonOmittedValue(entry)) continue;
-    if (!first) write(',');
-    first = false;
-    writeJsonString(key, write);
-    write(':');
-    writeCanonicalJson(entry, write);
-  }
-  write('}');
+  writeCanonicalObject(value as Readonly<Record<string, unknown>>, write);
 };
 
-const stringifyCanonicalJson = (value: unknown): string => {
+const stringifyWith = (emit: (write: (chunk: string) => void) => void): string => {
   let out = '';
-  writeCanonicalJson(value, chunk => {
+  emit(chunk => {
     out += chunk;
   });
   return out;
 };
+
+const stringifyCanonicalJson = (value: unknown): string =>
+  stringifyWith(write => writeCanonicalJson(value, write));
 
 const feedUtf8ToHash = (hash: ReturnType<typeof sha256.create>, text: string): void => {
   let offset = 0;
@@ -132,7 +148,7 @@ const feedUtf8ToHash = (hash: ReturnType<typeof sha256.create>, text: string): v
   }
 };
 
-const sha256Base64url = (value: unknown): string => {
+const sha256Base64urlWith = (emit: (write: (chunk: string) => void) => void): string => {
   const hash = sha256.create();
   let buffered = '';
   const write = (chunk: string): void => {
@@ -150,240 +166,455 @@ const sha256Base64url = (value: unknown): string => {
       buffered = '';
     }
   };
-  writeCanonicalJson(value, write);
+  emit(write);
   if (buffered.length > 0) {
     feedUtf8ToHash(hash, buffered);
   }
   return encodeBase64url(hash.digest());
 };
 
+const sha256Base64url = (value: unknown): string =>
+  sha256Base64urlWith(write => writeCanonicalJson(value, write));
+
+const hashMerkleStep = (
+  sealedHash: string,
+  writeLeaf: (write: (chunk: string) => void) => void,
+): string =>
+  sha256Base64urlWith(write => {
+    write('[');
+    writeJsonString(sealedHash, write);
+    write(',');
+    writeLeaf(write);
+    write(']');
+  });
+
 // Wrap parsed vs unparseable upstream-emitted JSON strings in disjoint objects
 // so semantically identical JSON re-serialized with different whitespace or key
 // order converges without colliding with raw invalid JSON strings.
-const canonicalizeStringifiedJson = (raw: string): Record<string, unknown> => {
+const writeStringifiedJsonCanonical = (raw: string, write: (chunk: string) => void): void => {
+  let parsed: unknown;
   try {
-    return { parsed: JSON.parse(raw) };
+    parsed = JSON.parse(raw);
   } catch {
-    return { raw };
+    write('{"raw":');
+    writeJsonString(raw, write);
+    write('}');
+    return;
   }
+  write('{"parsed":');
+  writeCanonicalJson(parsed, write);
+  write('}');
 };
 
 type PureTextPart =
   | { readonly type: 'output_text' | 'input_text'; readonly field: 'text'; readonly value: string }
   | { readonly type: 'refusal'; readonly field: 'refusal'; readonly value: string };
 
-const extractPureTextPart = (part: unknown): PureTextPart | null => {
-  if (!isJsonObject(part) || Object.keys(part).length !== 2) return null;
-  if ((part.type === 'output_text' || part.type === 'input_text') && typeof part.text === 'string') {
-    return { type: part.type, field: 'text', value: part.text };
-  }
-  if (part.type === 'refusal' && typeof part.refusal === 'string') {
-    return { type: 'refusal', field: 'refusal', value: part.refusal };
-  }
-  return null;
-};
-
-const makePureTextPart = (part: PureTextPart): Record<string, unknown> => (
-  part.field === 'text'
-    ? { text: part.value, type: part.type }
-    : { refusal: part.value, type: 'refusal' }
-);
-
-const deleteOwnUndefined = (record: Record<string, unknown>): void => {
-  for (const key in record) {
-    if (record[key] === undefined) {
-      delete record[key];
-    }
-  }
-};
-
-const normalizeContentPart = (
-  part: unknown,
+const effectiveContentPartType = (
+  part: Readonly<Record<string, unknown>>,
   isAssistant: boolean,
-): unknown => {
-  if (!isJsonObject(part)) return part;
-  const next: Record<string, unknown> = { ...part };
-
-  delete next.id;
-  delete next.created_at;
-  delete next.created_by;
-  delete next.incomplete_details;
-  if (next.status === 'completed') {
-    delete next.status;
-  }
-
+): unknown =>
   // Match `normalizeAssistantInputText`: assistant `input_text` emitted by some
   // upstreams is normalized to `output_text` before replay.
-  if (isAssistant && next.type === 'input_text') {
-    next.type = 'output_text';
-  }
+  isAssistant && part.type === 'input_text' ? 'output_text' : part.type;
 
-  const effectiveType = next.type;
+const keepContentPartKey = (
+  effectiveType: unknown,
+  key: string,
+  value: unknown,
+): boolean => {
+  if (key === 'id' || key === 'created_at' || key === 'created_by' || key === 'incomplete_details') {
+    return false;
+  }
+  if (key === 'status' && value === 'completed') return false;
   if (effectiveType === 'output_text') {
-    delete next.parsed;
-    delete next.logprobs;
-    delete next.annotations;
-  } else if (effectiveType === 'refusal') {
-    delete next.parsed;
-  } else if (effectiveType === 'input_image') {
+    return key !== 'parsed' && key !== 'logprobs' && key !== 'annotations';
+  }
+  if (effectiveType === 'refusal') {
+    return key !== 'parsed';
+  }
+  if (effectiveType === 'input_image') {
     // OpenAI treats omitted, null, and `'auto'` as equivalent defaults for `detail`.
-    if (next.detail === null || next.detail === 'auto') {
-      delete next.detail;
+    return !(key === 'detail' && (value === null || value === 'auto'));
+  }
+  return true;
+};
+
+const extractNormalizedPureTextPart = (
+  part: unknown,
+  isAssistant: boolean,
+): PureTextPart | null => {
+  if (!isJsonObject(part)) return null;
+  const effectiveType = effectiveContentPartType(part, isAssistant);
+  if (effectiveType !== 'output_text' && effectiveType !== 'input_text' && effectiveType !== 'refusal') {
+    return null;
+  }
+  const field = effectiveType === 'refusal' ? 'refusal' : 'text';
+  const textValue = part[field];
+  if (typeof textValue !== 'string') return null;
+
+  for (const key in part) {
+    if (!Object.hasOwn(part, key) || key === 'type' || key === field) continue;
+    const entry = part[key];
+    if (!isJsonOmittedValue(entry) && keepContentPartKey(effectiveType, key, entry)) {
+      return null;
     }
   }
-
-  deleteOwnUndefined(next);
-  return next;
+  return effectiveType === 'refusal'
+    ? { type: 'refusal', field: 'refusal', value: textValue }
+    : { type: effectiveType, field: 'text', value: textValue };
 };
 
-const pushCoalescedContentPart = (coalesced: unknown[], part: unknown): void => {
-  const pure = extractPureTextPart(part);
-  if (pure === null) {
-    coalesced.push(part);
+const writePureTextPart = (part: PureTextPart, write: (chunk: string) => void): void => {
+  if (part.field === 'text') {
+    write('{"text":');
+    writeJsonString(part.value, write);
+    write(',"type":');
+    writeJsonString(part.type, write);
+    write('}');
+  } else {
+    write('{"refusal":');
+    writeJsonString(part.value, write);
+    write(',"type":"refusal"}');
+  }
+};
+
+const writeNormalizedContentPart = (
+  part: unknown,
+  isAssistant: boolean,
+  write: (chunk: string) => void,
+): void => {
+  if (!isJsonObject(part)) {
+    writeCanonicalJson(part, write);
     return;
   }
-  if (pure.value === '') return;
-  const prev = coalesced.at(-1);
-  const prevPure = prev === undefined ? null : extractPureTextPart(prev);
-  if (prevPure !== null && prevPure.type === pure.type) {
-    coalesced[coalesced.length - 1] = makePureTextPart({
-      ...pure,
-      value: prevPure.value + pure.value,
-    });
-  } else {
-    coalesced.push(makePureTextPart(pure));
+  const effectiveType = effectiveContentPartType(part, isAssistant);
+  writeCanonicalObject(
+    part,
+    write,
+    (key, value) => keepContentPartKey(effectiveType, key, value),
+    (key, value, out) => {
+      writeCanonicalJson(key === 'type' ? effectiveType : value, out);
+    },
+  );
+};
+
+const mergePureTextParts = (left: PureTextPart, right: PureTextPart): PureTextPart =>
+  left.field === 'refusal'
+    ? { type: 'refusal', field: 'refusal', value: left.value + right.value }
+    : { type: left.type, field: 'text', value: left.value + right.value };
+
+// Stream coalesced content parts directly without cloning parts or allocating
+// an intermediate array: adjacent plain text parts of the same type merge and
+// empty plain text parts drop, while non-text parts and parts carrying extra
+// keys such as `prompt_cache_breakpoint` stay verbatim.
+const writeCoalescedContentParts = (
+  parts: readonly unknown[],
+  isAssistant: boolean,
+  write: (chunk: string) => void,
+): void => {
+  write('[');
+  let first = true;
+  let pendingPure: PureTextPart | null = null;
+
+  for (const rawPart of parts) {
+    const pure = extractNormalizedPureTextPart(rawPart, isAssistant);
+    if (pure === null) {
+      if (pendingPure !== null) {
+        if (!first) write(',');
+        first = false;
+        writePureTextPart(pendingPure, write);
+        pendingPure = null;
+      }
+      if (!first) write(',');
+      first = false;
+      writeNormalizedContentPart(rawPart, isAssistant, write);
+      continue;
+    }
+    if (pure.value === '') continue;
+    if (pendingPure !== null && pendingPure.type === pure.type) {
+      pendingPure = mergePureTextParts(pendingPure, pure);
+    } else {
+      if (pendingPure !== null) {
+        if (!first) write(',');
+        first = false;
+        writePureTextPart(pendingPure, write);
+      }
+      pendingPure = pure;
+    }
+  }
+  if (pendingPure !== null) {
+    if (!first) write(',');
+    writePureTextPart(pendingPure, write);
+  }
+  write(']');
+};
+
+const keepItemKey = (
+  type: CanonicalOpenAIResponsesInputItem['type'],
+  key: string,
+  value: unknown,
+): boolean => {
+  if (key === 'created_at' || key === 'created_by' || key === 'incomplete_details') return false;
+  if (key === 'id' && type !== 'item_reference') return false;
+  if (key === 'status' && value === 'completed') return false;
+  switch (type) {
+  case 'message':
+    return key !== 'phase';
+  case 'web_search_call':
+    // `web_search_call.results` is output-only (rejected on input replay).
+    return key !== 'results';
+  case 'file_search_call':
+    return !(key === 'results' && value === null);
+  case 'code_interpreter_call':
+    return !(key === 'outputs' && value === null);
+  case 'function_call':
+    if (key === 'parsed_arguments') return false;
+    // `nullOpenAIResponsesUnresolvedFunctionCallNamespace` sets explicit `null`
+    // for default-namespace calls during replay; treat absent and `null` alike.
+    return !((key === 'namespace' || key === 'caller') && value === null);
+  case 'custom_tool_call':
+    return !((key === 'namespace' || key === 'caller') && value === null);
+  case 'function_call_output':
+  case 'custom_tool_call_output':
+    return !(key === 'caller' && value === null);
+  default:
+    return true;
   }
 };
 
-// Coalesce adjacent plain text parts of the same type and drop empty plain text
-// parts while preserving non-text parts and parts carrying extra keys such as
-// `prompt_cache_breakpoint`.
-const normalizeAndCoalesceContentParts = (
-  parts: readonly unknown[],
+const writeShellCallOutputEntries = (
+  entries: readonly unknown[],
+  write: (chunk: string) => void,
+): void => {
+  write('[');
+  for (let index = 0; index < entries.length; index++) {
+    if (index > 0) write(',');
+    const entry = entries[index];
+    if (isJsonOmittedValue(entry)) {
+      write('null');
+    } else if (isJsonObject(entry)) {
+      writeCanonicalObject(entry, write, key => key !== 'created_by');
+    } else {
+      writeCanonicalJson(entry, write);
+    }
+  }
+  write(']');
+};
+
+// Fingerprint-only streaming item canonicalization (never sent upstream and
+// never mutating or cloning input items): skips ephemeral envelope/output-only
+// keys via `keepItemKey`, normalizes `function_call.arguments` as semantic
+// JSON, and streams coalesced content parts directly into the hash sink.
+const writeCanonicalItem = (
+  item: CanonicalOpenAIResponsesInputItem,
+  write: (chunk: string) => void,
+): void => {
+  const type = item.type;
+  const record = item as unknown as Readonly<Record<string, unknown>>;
+  writeCanonicalObject(
+    record,
+    write,
+    (key, value) => keepItemKey(type, key, value),
+    (key, value, out) => {
+      if (type === 'message' && key === 'content') {
+        const isAssistant = record.role === 'assistant';
+        if (typeof value === 'string') {
+          if (value === '') {
+            out('[]');
+          } else {
+            out('[');
+            writePureTextPart({ type: isAssistant ? 'output_text' : 'input_text', field: 'text', value }, out);
+            out(']');
+          }
+          return;
+        }
+        if (Array.isArray(value)) {
+          writeCoalescedContentParts(value, isAssistant, out);
+          return;
+        }
+      } else if (type === 'function_call' && key === 'arguments' && typeof value === 'string') {
+        writeStringifiedJsonCanonical(value, out);
+        return;
+      } else if ((type === 'function_call_output' || type === 'custom_tool_call_output') && key === 'output' && Array.isArray(value)) {
+        writeCoalescedContentParts(value, false, out);
+        return;
+      } else if (type === 'shell_call_output' && key === 'output' && Array.isArray(value)) {
+        writeShellCallOutputEntries(value, out);
+        return;
+      }
+      writeCanonicalJson(value, out);
+    },
+  );
+};
+
+type NormalizedContentPart =
+  | { readonly kind: 'pure'; readonly part: PureTextPart }
+  | { readonly kind: 'canonical-json'; readonly json: string };
+
+type CanonicalFieldEntry = readonly [key: string, canonicalJson: string];
+
+const EMPTY_CONTENT_PARTS: readonly NormalizedContentPart[] = [];
+const EMPTY_EXTRA_ENTRIES: readonly CanonicalFieldEntry[] = [];
+const FIXED_ASSISTANT_KEYS = ['content', 'role', 'type'] as const;
+
+// Scalar-only representation of a buffered assistant message so
+// `UpstreamResponsesPrefixState` retains zero references to request payloads
+// while supporting associative cross-boundary merging.
+interface PendingAssistantMessage {
+  readonly extraEntries: readonly CanonicalFieldEntry[];
+  readonly extraKey: string;
+  readonly content: readonly NormalizedContentPart[];
+}
+
+const coalesceNormalizedContentParts = (
+  rawParts: readonly unknown[],
   isAssistant: boolean,
-): unknown[] => {
-  const coalesced: unknown[] = [];
-  for (const rawPart of parts) {
-    pushCoalescedContentPart(coalesced, normalizeContentPart(rawPart, isAssistant));
+): readonly NormalizedContentPart[] => {
+  const coalesced: NormalizedContentPart[] = [];
+  for (const rawPart of rawParts) {
+    const pure = extractNormalizedPureTextPart(rawPart, isAssistant);
+    if (pure === null) {
+      coalesced.push({
+        kind: 'canonical-json',
+        json: stringifyWith(write => writeNormalizedContentPart(rawPart, isAssistant, write)),
+      });
+      continue;
+    }
+    if (pure.value === '') continue;
+    const prev = coalesced.at(-1);
+    if (prev?.kind === 'pure' && prev.part.type === pure.type) {
+      coalesced[coalesced.length - 1] = {
+        kind: 'pure',
+        part: mergePureTextParts(prev.part, pure),
+      };
+    } else {
+      coalesced.push({ kind: 'pure', part: pure });
+    }
   }
   return coalesced;
 };
 
-// Fingerprint-only item canonicalization (never sent upstream):
-// - Skips `reasoning` items (`null`) so clients and cross-protocol translators
-//   that omit reasoning items still match stored upstream sessions.
-// - Strips ephemeral envelope/output-only metadata across all non-reference
-//   items, normalizes `function_call.arguments` as semantic JSON, and folds
-//   adjacent plain text content parts without recursively cloning nested trees.
-export const canonicalizeOpenAIResponsesInputItem = (
+const mergeNormalizedContentParts = (
+  left: readonly NormalizedContentPart[],
+  right: readonly NormalizedContentPart[],
+): readonly NormalizedContentPart[] => {
+  if (left.length === 0) return right;
+  if (right.length === 0) return left;
+  const tail = left.at(-1)!;
+  const head = right[0]!;
+  if (tail.kind === 'pure' && head.kind === 'pure' && tail.part.type === head.part.type) {
+    const mergedTail: NormalizedContentPart = {
+      kind: 'pure',
+      part: mergePureTextParts(tail.part, head.part),
+    };
+    return [...left.slice(0, -1), mergedTail, ...right.slice(1)];
+  }
+  return [...left, ...right];
+};
+
+const extractAssistantExtraEntries = (
+  record: Readonly<Record<string, unknown>>,
+): { readonly extraEntries: readonly CanonicalFieldEntry[]; readonly extraKey: string } => {
+  let extraKeys: string[] | null = null;
+  for (const key in record) {
+    if (!Object.hasOwn(record, key) || key === 'type' || key === 'role' || key === 'content') continue;
+    const entry = record[key];
+    if (isJsonOmittedValue(entry) || !keepItemKey('message', key, entry)) continue;
+    extraKeys ??= [];
+    extraKeys.push(key);
+  }
+  if (extraKeys === null) {
+    return { extraEntries: EMPTY_EXTRA_ENTRIES, extraKey: '' };
+  }
+  if (extraKeys.length > 1) extraKeys.sort();
+  const extraEntries: CanonicalFieldEntry[] = extraKeys.map(key => [key, stringifyCanonicalJson(record[key])]);
+  const extraKey = stringifyWith(write => {
+    for (let index = 0; index < extraEntries.length; index++) {
+      if (index > 0) write(',');
+      writeJsonString(extraEntries[index]![0], write);
+      write(':');
+      write(extraEntries[index]![1]);
+    }
+  });
+  return { extraEntries, extraKey };
+};
+
+const toPendingAssistantMessage = (
   item: CanonicalOpenAIResponsesInputItem,
-): unknown | null => {
-  if (item.type === 'reasoning') return null;
-
-  const record: Record<string, unknown> = { ...(item as unknown as Record<string, unknown>) };
-  const type = item.type;
-
-  delete record.created_at;
-  delete record.created_by;
-  delete record.incomplete_details;
-  if (type !== 'item_reference') {
-    delete record.id;
+): PendingAssistantMessage | null => {
+  if (item.type !== 'message') return null;
+  const record = item as unknown as Readonly<Record<string, unknown>>;
+  if (record.role !== 'assistant') return null;
+  let content: readonly NormalizedContentPart[];
+  if (typeof record.content === 'string') {
+    content = record.content === ''
+      ? EMPTY_CONTENT_PARTS
+      : [{ kind: 'pure', part: { type: 'output_text', field: 'text', value: record.content } }];
+  } else if (Array.isArray(record.content)) {
+    content = coalesceNormalizedContentParts(record.content, true);
+  } else {
+    return null;
   }
-  if (record.status === 'completed') {
-    delete record.status;
-  }
-
-  if (type === 'message') {
-    const isAssistant = record.role === 'assistant';
-    delete record.phase;
-    if (typeof record.content === 'string') {
-      record.content = record.content === ''
-        ? []
-        : [{ text: record.content, type: isAssistant ? 'output_text' : 'input_text' }];
-    } else if (Array.isArray(record.content)) {
-      record.content = normalizeAndCoalesceContentParts(record.content, isAssistant);
-    }
-  } else if (type === 'web_search_call') {
-    // `web_search_call.results` is output-only (rejected on input replay).
-    delete record.results;
-  } else if (type === 'file_search_call') {
-    if (record.results === null) {
-      delete record.results;
-    }
-  } else if (type === 'code_interpreter_call') {
-    if (record.outputs === null) {
-      delete record.outputs;
-    }
-  } else if (type === 'function_call') {
-    delete record.parsed_arguments;
-    // `nullOpenAIResponsesUnresolvedFunctionCallNamespace` sets explicit `null`
-    // for default-namespace calls during replay; treat absent and `null` alike.
-    if (record.namespace === null) {
-      delete record.namespace;
-    }
-    if (record.caller === null) {
-      delete record.caller;
-    }
-    if (typeof record.arguments === 'string') {
-      record.arguments = canonicalizeStringifiedJson(record.arguments);
-    }
-  } else if (type === 'custom_tool_call') {
-    if (record.namespace === null) {
-      delete record.namespace;
-    }
-    if (record.caller === null) {
-      delete record.caller;
-    }
-  } else if (type === 'function_call_output' || type === 'custom_tool_call_output') {
-    if (record.caller === null) {
-      delete record.caller;
-    }
-    if (Array.isArray(record.output)) {
-      record.output = normalizeAndCoalesceContentParts(record.output, false);
-    }
-  } else if (type === 'shell_call_output' && Array.isArray(record.output)) {
-    record.output = record.output.map(entry => {
-      if (!isJsonObject(entry) || !('created_by' in entry)) return entry;
-      const { created_by: _createdBy, ...rest } = entry;
-      return rest;
-    });
-  }
-
-  deleteOwnUndefined(record);
-  return record;
+  const { extraEntries, extraKey } = extractAssistantExtraEntries(record);
+  return { extraEntries, extraKey, content };
 };
 
-interface CanonicalAssistantMessage extends Record<string, unknown> {
-  readonly type: 'message';
-  readonly role: 'assistant';
-  readonly content: readonly unknown[];
-}
-
-const isCanonicalAssistantMessage = (value: unknown): value is CanonicalAssistantMessage =>
-  isJsonObject(value)
-  && value.type === 'message'
-  && value.role === 'assistant'
-  && Array.isArray(value.content);
-
-const canMergeAssistantMessages = (
-  left: CanonicalAssistantMessage,
-  right: CanonicalAssistantMessage,
-): boolean => {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length === 3 && rightKeys.length === 3) return true;
-  if (leftKeys.length !== rightKeys.length) return false;
-  return stringifyCanonicalJson({ ...left, content: null }) === stringifyCanonicalJson({ ...right, content: null });
+const writeNormalizedContentParts = (
+  parts: readonly NormalizedContentPart[],
+  write: (chunk: string) => void,
+): void => {
+  write('[');
+  for (let index = 0; index < parts.length; index++) {
+    if (index > 0) write(',');
+    const entry = parts[index]!;
+    if (entry.kind === 'pure') {
+      writePureTextPart(entry.part, write);
+    } else {
+      write(entry.json);
+    }
+  }
+  write(']');
 };
 
-const mergeAssistantMessages = (
-  left: CanonicalAssistantMessage,
-  right: CanonicalAssistantMessage,
-): CanonicalAssistantMessage => {
-  const merged: unknown[] = [];
-  for (const part of left.content) pushCoalescedContentPart(merged, part);
-  for (const part of right.content) pushCoalescedContentPart(merged, part);
-  return { ...left, content: merged };
+const writePendingAssistantMessage = (
+  pending: PendingAssistantMessage,
+  write: (chunk: string) => void,
+): void => {
+  if (pending.extraEntries.length === 0) {
+    write('{"content":');
+    writeNormalizedContentParts(pending.content, write);
+    write(',"role":"assistant","type":"message"}');
+    return;
+  }
+  write('{');
+  let extraIndex = 0;
+  let fixedIndex = 0;
+  let first = true;
+  while (extraIndex < pending.extraEntries.length || fixedIndex < FIXED_ASSISTANT_KEYS.length) {
+    if (!first) write(',');
+    first = false;
+    const extra = pending.extraEntries[extraIndex];
+    const fixedKey = FIXED_ASSISTANT_KEYS[fixedIndex];
+    if (extra !== undefined && (fixedKey === undefined || extra[0] < fixedKey)) {
+      writeJsonString(extra[0], write);
+      write(':');
+      write(extra[1]);
+      extraIndex += 1;
+    } else {
+      writeJsonString(fixedKey!, write);
+      write(':');
+      if (fixedKey === 'content') {
+        writeNormalizedContentParts(pending.content, write);
+      } else if (fixedKey === 'role') {
+        write('"assistant"');
+      } else {
+        write('"message"');
+      }
+      fixedIndex += 1;
+    }
+  }
+  write('}');
 };
 
 // Incremental Merkle chain state that buffers a trailing canonical assistant
@@ -391,7 +622,7 @@ const mergeAssistantMessages = (
 // items or across a turn boundary) fold associatively into a single leaf.
 export interface UpstreamResponsesPrefixState {
   readonly sealedHash: string;
-  readonly pendingAssistantMessage: CanonicalAssistantMessage | null;
+  readonly pendingAssistantMessage: PendingAssistantMessage | null;
 }
 
 export const createUpstreamResponsesPrefixState = (
@@ -407,7 +638,10 @@ const flushUpstreamResponsesPrefixState = (
   state.pendingAssistantMessage === null
     ? state
     : {
-        sealedHash: sha256Base64url([state.sealedHash, state.pendingAssistantMessage]),
+        sealedHash: hashMerkleStep(
+          state.sealedHash,
+          write => writePendingAssistantMessage(state.pendingAssistantMessage!, write),
+        ),
         pendingAssistantMessage: null,
       }
 );
@@ -416,29 +650,33 @@ const advanceUpstreamResponsesPrefixState = (
   state: UpstreamResponsesPrefixState,
   item: CanonicalOpenAIResponsesInputItem,
 ): UpstreamResponsesPrefixState => {
-  const canonical = canonicalizeOpenAIResponsesInputItem(item);
-  if (canonical === null) return state;
+  if (item.type === 'reasoning') return state;
 
-  if (isCanonicalAssistantMessage(canonical)) {
+  const assistant = toPendingAssistantMessage(item);
+  if (assistant !== null) {
     if (
       state.pendingAssistantMessage !== null
-      && canMergeAssistantMessages(state.pendingAssistantMessage, canonical)
+      && state.pendingAssistantMessage.extraKey === assistant.extraKey
     ) {
       return {
         sealedHash: state.sealedHash,
-        pendingAssistantMessage: mergeAssistantMessages(state.pendingAssistantMessage, canonical),
+        pendingAssistantMessage: {
+          extraEntries: state.pendingAssistantMessage.extraEntries,
+          extraKey: state.pendingAssistantMessage.extraKey,
+          content: mergeNormalizedContentParts(state.pendingAssistantMessage.content, assistant.content),
+        },
       };
     }
     const flushed = flushUpstreamResponsesPrefixState(state);
     return {
       sealedHash: flushed.sealedHash,
-      pendingAssistantMessage: canonical,
+      pendingAssistantMessage: assistant,
     };
   }
 
   const flushed = flushUpstreamResponsesPrefixState(state);
   return {
-    sealedHash: sha256Base64url([flushed.sealedHash, canonical]),
+    sealedHash: hashMerkleStep(flushed.sealedHash, write => writeCanonicalItem(item, write)),
     pendingAssistantMessage: null,
   };
 };

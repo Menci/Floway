@@ -12,7 +12,6 @@ import {
 import {
   advanceUpstreamResponsesPrefixHashMany,
   advanceUpstreamResponsesPrefixStateMany,
-  canonicalizeOpenAIResponsesInputItem,
   classifyOpenAIResponsesPreviousResponseMismatch,
   computeUpstreamResponsesPrefixSeed,
   createUpstreamResponsesPrefixState,
@@ -248,18 +247,29 @@ describe('OpenAI Responses upstream-session helpers', () => {
     expect(hashItem(seed, fnPretty)).toBe(hashItem(seed, fnCompactNullNs));
     expect(hashItem(seed, fnPretty)).not.toBe(hashItem(seed, fnDifferentNs));
 
-    // Malformed function arguments wrap as `{ raw }` and stay disjoint from valid JSON `{ parsed }`.
-    expect(canonicalizeOpenAIResponsesInputItem({
+    // Malformed function arguments stream as `{ raw }` and stay disjoint from valid JSON `{ parsed }`.
+    const malformedFnCall: CanonicalOpenAIResponsesInputItem = {
       type: 'function_call',
       call_id: 'call_bad',
       name: 'lookup',
       arguments: '{"unterminated":',
-    })).toEqual({
-      arguments: { raw: '{"unterminated":' },
-      call_id: 'call_bad',
-      name: 'lookup',
-      type: 'function_call',
-    });
+    };
+    const expectedMalformedHash = encodeBase64url(
+      sha256(new TextEncoder().encode(JSON.stringify([
+        seed,
+        {
+          arguments: { raw: '{"unterminated":' },
+          call_id: 'call_bad',
+          name: 'lookup',
+          type: 'function_call',
+        },
+      ]))),
+    );
+    expect(hashItem(seed, malformedFnCall)).toBe(expectedMalformedHash);
+    expect(hashItem(seed, malformedFnCall)).not.toBe(hashItem(seed, {
+      ...malformedFnCall,
+      arguments: JSON.stringify({ raw: '{"unterminated":' }),
+    }));
 
     // Client-authored `function_call_output.output` strings stay verbatim (not JSON-parsed),
     // while `status: 'incomplete'` stays distinct from omitted/`'completed'`.
@@ -310,7 +320,7 @@ describe('OpenAI Responses upstream-session helpers', () => {
       summary: [{ type: 'summary_text', text: 'thinking' }],
       encrypted_content: 'enc_aaa',
     };
-    expect(canonicalizeOpenAIResponsesInputItem(reasoningItem)).toBeNull();
+    expect(advanceUpstreamResponsesPrefixHashMany(seed, [reasoningItem])).toBe(seed);
     const withReasoningAndSplitAssistant = advanceUpstreamResponsesPrefixHashMany(seed, [
       { type: 'message', role: 'user', content: 'q' },
       { type: 'message', role: 'assistant', content: 'Part 1. ' },
@@ -364,12 +374,24 @@ describe('OpenAI Responses upstream-session helpers', () => {
       content: surrogateBoundaryText,
     })).toBe(expectedSurrogateHash);
     const mergedExtraKeys = advanceUpstreamResponsesPrefixHashMany(seed, [
-      { type: 'message', role: 'assistant', content: 'A', extra: { b: 2, a: 1 } } as unknown as CanonicalOpenAIResponsesInputItem,
-      { type: 'message', role: 'assistant', content: 'B', extra: { a: 1, b: 2 } } as unknown as CanonicalOpenAIResponsesInputItem,
+      { type: 'message', role: 'assistant', content: 'A', a_pre: 0, extra: { b: 2, a: 1 }, s_mid: 1, z_post: 2 } as unknown as CanonicalOpenAIResponsesInputItem,
+      { type: 'message', role: 'assistant', content: 'B', z_post: 2, s_mid: 1, extra: { a: 1, b: 2 }, a_pre: 0 } as unknown as CanonicalOpenAIResponsesInputItem,
     ]);
-    expect(mergedExtraKeys).toBe(advanceUpstreamResponsesPrefixHashMany(seed, [
-      { type: 'message', role: 'assistant', content: 'AB', extra: { a: 1, b: 2 } } as unknown as CanonicalOpenAIResponsesInputItem,
-    ]));
+    const expectedMergedExtraHash = encodeBase64url(
+      sha256(new TextEncoder().encode(JSON.stringify([
+        seed,
+        {
+          a_pre: 0,
+          content: [{ text: 'AB', type: 'output_text' }],
+          extra: { a: 1, b: 2 },
+          role: 'assistant',
+          s_mid: 1,
+          type: 'message',
+          z_post: 2,
+        },
+      ]))),
+    );
+    expect(mergedExtraKeys).toBe(expectedMergedExtraHash);
 
     expect(outputItemsToReplayableInputItems([
       {
