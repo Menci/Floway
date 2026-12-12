@@ -2,30 +2,38 @@ import { expect, test } from 'vitest';
 
 import { createSqlJsDatabase, migrationSqlByFilename } from '../repo/test-sqlite.ts';
 
-const MIGRATION = '0107_client_settings.sql';
+const MIGRATION = '0109_client_settings.sql';
 
-test('migration 0107 migrates api_keys randomize and retention settings, drops old columns, and enforces constraints', async () => {
+test('migration 0109 migrates api_keys randomize and retention settings, drops old columns, preserves enabled, and enforces constraints', async () => {
   const db = await createSqlJsDatabase();
   try {
     for (const [filename, sql] of migrationSqlByFilename) {
       if (filename === MIGRATION) {
         db.run(
           `INSERT INTO api_keys
-           (id, user_id, name, key, created_at, upstream_ids, randomize_upstreams, deleted_at, dump_retention_seconds, server_secret, responses_retention_seconds)
+           (id, user_id, name, key, enabled, created_at, upstream_ids, randomize_upstreams, deleted_at, dump_retention_seconds, server_secret, responses_retention_seconds)
            VALUES
-             ('key-default', 1, 'Default', 'raw-default', '2026-01-01T00:00:00.000Z', NULL, 0, NULL, NULL, '${'10'.repeat(32)}', 0),
-             ('key-rand', 1, 'Rand', 'raw-rand', '2026-01-01T00:00:00.000Z', '["up_a"]', 1, NULL, NULL, '${'20'.repeat(32)}', 0),
-             ('key-ret', 1, 'Ret', 'raw-ret', '2026-01-01T00:00:00.000Z', NULL, 0, NULL, 3600, '${'30'.repeat(32)}', 604800),
-             ('key-both', 1, 'Both', 'raw-both', '2026-01-01T00:00:00.000Z', NULL, 1, NULL, NULL, '${'40'.repeat(32)}', 86400),
-             ('key-deleted', 1, 'Deleted', 'raw-deleted', '2026-01-01T00:00:00.000Z', NULL, 1, '2026-01-02T00:00:00.000Z', NULL, '${'50'.repeat(32)}', 86400)`,
+             ('key-default', 1, 'Default', 'raw-default', 1, '2026-01-01T00:00:00.000Z', NULL, 0, NULL, NULL, '${'10'.repeat(32)}', 0),
+             ('key-rand', 1, 'Rand', 'raw-rand', 0, '2026-01-01T00:00:00.000Z', '["up_a"]', 1, NULL, NULL, '${'20'.repeat(32)}', 0),
+             ('key-ret', 1, 'Ret', 'raw-ret', 1, '2026-01-01T00:00:00.000Z', NULL, 0, NULL, 3600, '${'30'.repeat(32)}', 604800),
+             ('key-both', 1, 'Both', 'raw-both', 1, '2026-01-01T00:00:00.000Z', NULL, 1, NULL, NULL, '${'40'.repeat(32)}', 86400),
+             ('key-deleted', 1, 'Deleted', 'raw-deleted', 0, '2026-01-01T00:00:00.000Z', NULL, 1, '2026-01-02T00:00:00.000Z', NULL, '${'50'.repeat(32)}', 86400)`,
         );
       }
       db.run(sql);
     }
 
     const columns = (db.exec('PRAGMA table_info(api_keys)')[0]?.values ?? []).map(row => row[1]);
+    expect(columns).toContain('enabled');
     expect(columns).not.toContain('randomize_upstreams');
     expect(columns).not.toContain('responses_retention_seconds');
+    expect(db.exec('SELECT id, enabled FROM api_keys ORDER BY id')[0]?.values).toEqual([
+      ['key-both', 1],
+      ['key-default', 1],
+      ['key-deleted', 0],
+      ['key-rand', 0],
+      ['key-ret', 1],
+    ]);
 
     const migrated = (db.exec(
       'SELECT scope, scope_id, settings_json FROM client_settings ORDER BY scope, scope_id',
@@ -74,7 +82,7 @@ test('migration 0107 migrates api_keys randomize and retention settings, drops o
   }
 });
 
-test('migration 0107 triggers schedule responses expiration sweeps across global, user, and key scopes', async () => {
+test('migration 0109 triggers schedule responses expiration sweeps across global, user, and key scopes', async () => {
   const db = await createSqlJsDatabase();
   try {
     for (const [, sql] of migrationSqlByFilename) db.run(sql);
