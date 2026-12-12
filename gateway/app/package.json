@@ -7,6 +7,9 @@
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"
+    },
+    "./app-type": {
+      "types": "./src/app-type.ts"
     }
   },
   "scripts": {
@@ -16,20 +19,23 @@
     "@floway-dev/gateway-control-plane": "workspace:*",
     "@floway-dev/gateway-data-plane": "workspace:*",
     "@floway-dev/gateway-runtime": "workspace:*",
-    "@floway-dev/upstream-azure": "workspace:*",
-    "@floway-dev/upstream-chatgpt": "workspace:*",
-    "@floway-dev/upstream-claude-code": "workspace:*",
-    "@floway-dev/upstream-copilot": "workspace:*",
-    "@floway-dev/upstream-custom": "workspace:*",
-    "@floway-dev/upstream-kimi-code": "workspace:*",
-    "@floway-dev/upstream-ollama": "workspace:*",
-    "@floway-dev/upstream-vertex": "workspace:*"
+    "@floway-dev/upstream": "workspace:*",
+    "@floway-dev/upstream-azure-control-plane": "workspace:*",
+    "@floway-dev/upstream-chatgpt-control-plane": "workspace:*",
+    "@floway-dev/upstream-claude-code-control-plane": "workspace:*",
+    "@floway-dev/upstream-control-plane": "workspace:*",
+    "@floway-dev/upstream-copilot-control-plane": "workspace:*",
+    "@floway-dev/upstream-custom-control-plane": "workspace:*",
+    "@floway-dev/upstream-kimi-code-control-plane": "workspace:*",
+    "@floway-dev/upstream-ollama-control-plane": "workspace:*",
+    "@floway-dev/upstream-vertex-control-plane": "workspace:*"
   },
   "devDependencies": {
     "@floway-dev/gateway-catalog": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/test-utils": "workspace:*",
-    "@floway-dev/upstream": "workspace:*"
+    "@floway-dev/upstream-copilot": "workspace:*",
+    "@floway-dev/upstream-custom": "workspace:*"
   }
 }

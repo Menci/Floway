@@ -5,7 +5,6 @@
 // through User.Audit).
 
 import { aggregateWebSearchUsageByKey, aggregateWebSearchUsageByUser } from './aggregate.ts';
-import { type CtxWithQuery } from '../middleware/zod-validator.ts';
 import type { webSearchUsageQuery } from '../schemas.ts';
 import { buildKeyToUserMap } from '../shared/key-to-user.ts';
 import { loadTelemetryOverviewIdentity, telemetryIdentityMetadata, telemetryRecordVisible } from '../shared/telemetry-overview.ts';
@@ -13,6 +12,7 @@ import { resolveUsageView } from '../shared/usage-view.ts';
 import type { SearchUsageByKeyResponse, SearchUsageByUserResponse } from '@floway-dev/gateway-contracts';
 import { WEB_SEARCH_BACKEND_NAMES, isWebSearchBackendName } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
+import type { CtxWithQuery } from '@floway-dev/upstream-control-plane';
 
 export const webSearchUsage = async (c: CtxWithQuery<typeof webSearchUsageQuery>) => {
   const query = c.req.valid('query');

@@ -2,12 +2,10 @@ import { z } from 'zod';
 
 import { USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
-import { validateManualModels } from '../shared/manual-models.ts';
 import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
 import { accessRecordInputSchema } from '@floway-dev/gateway-access-control';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
-import { supportsManualModels } from '@floway-dev/gateway-catalog';
 import {
   parsePerformanceOperation,
   RETENTION_MAX_SECONDS,
@@ -26,15 +24,8 @@ import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
 import { BILLING_METRICS, canonicalizePricingSelector, normalizeModelPrefix, type BillingMetric, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { parseProxyUri } from '@floway-dev/proxy-config';
-import { ALL_UPSTREAM_KINDS, normalizeUpstreamMetricIdentity, parseFlagOverridesWire, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamKind, type UpstreamRecord } from '@floway-dev/upstream';
-import { assertAzureUpstreamRecord } from '@floway-dev/upstream-azure';
-import { assertChatGPTUpstreamRecord, assertChatGPTUpstreamState } from '@floway-dev/upstream-chatgpt';
-import { assertClaudeCodeUpstreamRecord, assertClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code';
-import { parseCopilotUpstreamConfig } from '@floway-dev/upstream-copilot';
-import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
-import { assertKimiCodeUpstreamRecord } from '@floway-dev/upstream-kimi-code';
-import { assertOllamaUpstreamRecord } from '@floway-dev/upstream-ollama';
-import { assertVertexUpstreamRecord } from '@floway-dev/upstream-vertex';
+import { ALL_UPSTREAM_KINDS, normalizeUpstreamMetricIdentity, parseFlagOverridesWire, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamControlPlaneRegistry } from '@floway-dev/upstream-control-plane';
 
 export interface SerializedProxy {
   id: string;
@@ -125,34 +116,6 @@ const proxyFallbackListSchema = z.array(proxyFallbackEntrySchema, { error: 'prox
   .optional()
   .transform((value): ProxyFallbackEntry[] => normalizeProxyFallbackList(value ?? []));
 
-const normalizeUpstreamConfig = (record: UpstreamRecord): unknown => {
-  switch (record.kind) {
-  case 'custom': return assertCustomUpstreamRecord(record).config;
-  case 'azure': return assertAzureUpstreamRecord(record).config;
-  case 'vertex': return assertVertexUpstreamRecord(record).config;
-  case 'kimi-code': return assertKimiCodeUpstreamRecord(record).config;
-  case 'ollama': return assertOllamaUpstreamRecord(record).config;
-  case 'chatgpt':
-    assertChatGPTUpstreamRecord(record);
-    return record.config;
-  case 'claude-code':
-    assertClaudeCodeUpstreamRecord(record);
-    return record.config;
-  case 'copilot': return parseCopilotUpstreamConfig(record.config, (field, expected) => new Error(`${field} must be ${expected}`));
-  }
-};
-
-// ChatGPT and Claude Code state contains refresh credentials and health that
-// cannot be re-derived, so it round-trips through their strict runtime
-// assertions. Every other provider owns no durable state or can re-mint it.
-const normalizeUpstreamState = (kind: UpstreamKind, value: unknown): unknown => {
-  if (kind !== 'chatgpt' && kind !== 'claude-code') return null;
-  if (value === null || value === undefined) throw new Error(`${kind} upstream is missing state — re-export with current code`);
-  if (kind === 'chatgpt') assertChatGPTUpstreamState(value);
-  else assertClaudeCodeUpstreamState(value);
-  return value;
-};
-
 const upstreamKindSchema = z.enum(ALL_UPSTREAM_KINDS, { error: `kind must be one of ${ALL_UPSTREAM_KINDS.join(', ')}` });
 const finiteSortOrderSchema = z.number({ error: 'sort_order must be a finite number' })
   .finite({ error: 'sort_order must be a finite number' });
@@ -162,12 +125,13 @@ export interface ImportedUpstream {
   readonly manualModels?: UpstreamModelConfig[];
 }
 
-const upstreamWireSchema = parsedBy((value): ImportedUpstream => {
+const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => parsedBy((value): ImportedUpstream => {
   const wire = parseRecord(value, 'record must be an object');
   if (hasOwn(wire, 'enabled_fixes')) {
     throw new Error("legacy 'enabled_fixes' field is no longer supported; re-export with current code");
   }
   const kind = parseValue(upstreamKindSchema, wire.kind);
+  const plugin = registry.get(kind);
   const enabled = parseValue(z.boolean({ error: 'enabled must be a boolean' }), wire.enabled);
   const sortOrder = Math.floor(parseValue(finiteSortOrderSchema, wire.sort_order));
   const id = parseValue(nonEmptyStringSchema('id'), wire.id);
@@ -175,8 +139,8 @@ const upstreamWireSchema = parsedBy((value): ImportedUpstream => {
     throw new Error('id must use a raw upstream id, not a legacy provider-prefixed identity');
   }
 
-  const manualModels = supportsManualModels(kind)
-    ? validateManualModels(kind, wire.manual_models)
+  const manualModels = plugin.validateManualModels !== undefined
+    ? plugin.validateManualModels(wire.manual_models)
     : undefined;
 
   const record: UpstreamRecord = {
@@ -194,10 +158,11 @@ const upstreamWireSchema = parsedBy((value): ImportedUpstream => {
     modelPrefix: parseValue(parsedBy(normalizeModelPrefix).optional().default(null), wire.model_prefix),
     hue: parseValue(parsedBy(normalizeUpstreamHue), wire.hue),
     config: wire.config,
-    state: normalizeUpstreamState(kind, wire.state),
+    state: plugin.normalizeImportState !== undefined ? plugin.normalizeImportState(wire.state) : null,
   };
+  const normalizeConfig = plugin.normalizeImportConfig ?? plugin.normalizeConfig;
   return {
-    record: { ...record, config: normalizeUpstreamConfig(record) },
+    record: { ...record, config: normalizeConfig(record) },
     ...(manualModels !== undefined ? { manualModels } : {}),
   };
 });
@@ -516,7 +481,10 @@ const siteSettingsSchema = z.object({
   siteName: z.string().max(64).nullable().transform(value => value == null || value.trim() === '' ? null : value.trim()),
 }).strict();
 
-export const parseImportData = (value: unknown): ImportDataParseResult => {
+export const parseImportData = (
+  value: unknown,
+  registry: UpstreamControlPlaneRegistry,
+): ImportDataParseResult => {
   if (!isRecord(value)) return { type: 'invalid', error: 'data is required' };
 
   const apiKeys = parseCollection('apiKeys', apiKeySchema, value.apiKeys, { arrayError: 'apiKeys must be an array' });
@@ -593,7 +561,7 @@ export const parseImportData = (value: unknown): ImportDataParseResult => {
 
   const usage = parseCollection('usage', usageSchema, value.usage, { arrayError: 'usage must be an array' });
   if (usage.type === 'invalid') return usage;
-  const upstreams = parseCollection('upstreams', upstreamWireSchema, value.upstreams, { arrayError: 'upstreams must be an array' });
+  const upstreams = parseCollection('upstreams', createUpstreamWireSchema(registry), value.upstreams, { arrayError: 'upstreams must be an array' });
   if (upstreams.type === 'invalid') return upstreams;
   const upstreamIds = new Map<string, number>();
   for (let index = 0; index < upstreams.records.length; index++) {

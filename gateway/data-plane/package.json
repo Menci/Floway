@@ -32,7 +32,6 @@
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/translate": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
-    "@floway-dev/upstream-chatgpt": "workspace:*",
     "cbor-x": "^1.6.6",
     "es-toolkit": "^1.49.0",
     "hono": "^4.13.20",

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
-import { chatgptImportExchangeBody, createAliasBody, createUpstreamBody } from '../src/schemas.ts';
+import { createUpstreamBody } from './test-utils/app.ts';
+import { createAliasBody } from '../src/schemas.ts';
+import { chatgptImportExchangeBody } from '@floway-dev/upstream-chatgpt-control-plane';
 
 const baseAzure = {
   kind: 'azure' as const,

@@ -1,7 +1,6 @@
 import { expect, test, vi } from 'vitest';
 
-import { blueprintUpstreamRecord, upstreamRecordToFullJson, upstreamRecordToJson } from '../../src/upstreams/serialize.ts';
-import { MOCKED_FETCH_EGRESS, requestApp, setupAppTest } from '../test-utils/app.ts';
+import { blueprintUpstreamRecord, MOCKED_FETCH_EGRESS, requestApp, setupAppTest, upstreamRecordToFullJson, upstreamRecordToJson } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';

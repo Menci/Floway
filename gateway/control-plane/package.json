@@ -8,9 +8,6 @@
       "import": "./src/index.ts",
       "types": "./src/index.ts"
     },
-    "./app-type": {
-      "types": "./src/app-type.ts"
-    },
     "./testing": {
       "import": "./__tests__/testing.ts",
       "types": "./__tests__/testing.ts"
@@ -24,31 +21,31 @@
     "@floway-dev/gateway-access-control": "workspace:*",
     "@floway-dev/gateway-catalog": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
-    "@floway-dev/gateway-dial": "workspace:*",
     "@floway-dev/gateway-dump": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/gateway-web-search": "workspace:*",
-    "@floway-dev/http": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/proxy": "workspace:*",
     "@floway-dev/proxy-config": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
-    "@floway-dev/upstream-azure": "workspace:*",
-    "@floway-dev/upstream-chatgpt": "workspace:*",
-    "@floway-dev/upstream-claude-code": "workspace:*",
-    "@floway-dev/upstream-copilot": "workspace:*",
-    "@floway-dev/upstream-custom": "workspace:*",
-    "@floway-dev/upstream-kimi-code": "workspace:*",
-    "@floway-dev/upstream-ollama": "workspace:*",
-    "@floway-dev/upstream-vertex": "workspace:*",
-    "@hono/zod-validator": "^0.8.0",
+    "@floway-dev/upstream-control-plane": "workspace:*",
     "hono": "^4.13.20",
     "nanoid": "^5.1.16",
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@floway-dev/test-utils": "workspace:*"
+    "@floway-dev/test-utils": "workspace:*",
+    "@floway-dev/upstream-azure-control-plane": "workspace:*",
+    "@floway-dev/upstream-chatgpt-control-plane": "workspace:*",
+    "@floway-dev/upstream-claude-code-control-plane": "workspace:*",
+    "@floway-dev/upstream-copilot": "workspace:*",
+    "@floway-dev/upstream-copilot-control-plane": "workspace:*",
+    "@floway-dev/upstream-custom": "workspace:*",
+    "@floway-dev/upstream-custom-control-plane": "workspace:*",
+    "@floway-dev/upstream-kimi-code-control-plane": "workspace:*",
+    "@floway-dev/upstream-ollama-control-plane": "workspace:*",
+    "@floway-dev/upstream-vertex-control-plane": "workspace:*"
   }
 }

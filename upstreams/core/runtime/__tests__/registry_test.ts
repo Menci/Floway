@@ -14,6 +14,7 @@ const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
 const stubRegistration = (kind: UpstreamRegistration['kind']): UpstreamRegistration => ({
   kind,
   defaultFlags: EMPTY_FLAG_DEFAULTS,
+  catalogMode: 'remote',
   pipelines: {},
   getModels: async () => [],
 });

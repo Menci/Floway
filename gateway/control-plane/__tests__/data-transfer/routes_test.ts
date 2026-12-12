@@ -1,10 +1,9 @@
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 
-import { exportData, importData } from '../../src/data-transfer/routes.ts';
-import { zValidator } from '../../src/middleware/zod-validator.ts';
+import { createDataTransferRoutes } from '../../src/data-transfer/routes.ts';
 import { exportQuery, importBody } from '../../src/schemas.ts';
-import { upstreamRecordToFullJson } from '../../src/upstreams/serialize.ts';
+import { testUpstreamRegistry, upstreamRecordToFullJson } from '../test-utils/app.ts';
 import type { PerformanceTelemetryRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
@@ -20,6 +19,9 @@ import type {
 import { InMemoryRepo, createSqliteTestDb, saveUpstreamForTest, tokenUsageMetrics } from '@floway-dev/gateway-repo/testing';
 import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search';
 import { assertEquals } from '@floway-dev/test-utils';
+import { zValidator } from '@floway-dev/upstream-control-plane';
+
+const { exportData, importData } = createDataTransferRoutes(testUpstreamRegistry);
 
 const KEY_A: ApiKey = {
   id: 'key-a',

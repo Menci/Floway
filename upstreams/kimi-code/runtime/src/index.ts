@@ -7,6 +7,7 @@ import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstrea
 export const kimiCodeUpstreamRegistration: UpstreamRegistration = {
   kind: 'kimi-code',
   defaultFlags: KIMI_CODE_DEFAULT_FLAGS,
+  catalogMode: 'remote',
   pipelines: kimiCodePipelines,
   getModels: getKimiCodeModels,
   runScheduledTask: runKimiCodeScheduledTask,

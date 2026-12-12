@@ -1,7 +1,6 @@
 import { test, vi } from 'vitest';
 
-import { blueprintUpstreamRecord, upstreamRecordToFullJson } from '../../src/upstreams/serialize.ts';
-import { buildCustomUpstreamRecord, MOCKED_FETCH_EGRESS, requestApp, setupAppTest } from '../test-utils/app.ts';
+import { blueprintUpstreamRecord, buildCustomUpstreamRecord, MOCKED_FETCH_EGRESS, requestApp, setupAppTest, upstreamRecordToFullJson } from '../test-utils/app.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';

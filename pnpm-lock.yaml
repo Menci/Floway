@@ -255,30 +255,36 @@ importers:
       '@floway-dev/gateway-runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@floway-dev/upstream-azure':
+      '@floway-dev/upstream':
         specifier: workspace:*
-        version: link:../../upstreams/azure/runtime
-      '@floway-dev/upstream-chatgpt':
+        version: link:../../upstreams/core/runtime
+      '@floway-dev/upstream-azure-control-plane':
         specifier: workspace:*
-        version: link:../../upstreams/chatgpt/runtime
-      '@floway-dev/upstream-claude-code':
+        version: link:../../upstreams/azure/control-plane
+      '@floway-dev/upstream-chatgpt-control-plane':
         specifier: workspace:*
-        version: link:../../upstreams/claude-code/runtime
-      '@floway-dev/upstream-copilot':
+        version: link:../../upstreams/chatgpt/control-plane
+      '@floway-dev/upstream-claude-code-control-plane':
         specifier: workspace:*
-        version: link:../../upstreams/copilot/runtime
-      '@floway-dev/upstream-custom':
+        version: link:../../upstreams/claude-code/control-plane
+      '@floway-dev/upstream-control-plane':
         specifier: workspace:*
-        version: link:../../upstreams/custom/runtime
-      '@floway-dev/upstream-kimi-code':
+        version: link:../../upstreams/core/control-plane
+      '@floway-dev/upstream-copilot-control-plane':
         specifier: workspace:*
-        version: link:../../upstreams/kimi-code/runtime
-      '@floway-dev/upstream-ollama':
+        version: link:../../upstreams/copilot/control-plane
+      '@floway-dev/upstream-custom-control-plane':
         specifier: workspace:*
-        version: link:../../upstreams/ollama/runtime
-      '@floway-dev/upstream-vertex':
+        version: link:../../upstreams/custom/control-plane
+      '@floway-dev/upstream-kimi-code-control-plane':
         specifier: workspace:*
-        version: link:../../upstreams/vertex/runtime
+        version: link:../../upstreams/kimi-code/control-plane
+      '@floway-dev/upstream-ollama-control-plane':
+        specifier: workspace:*
+        version: link:../../upstreams/ollama/control-plane
+      '@floway-dev/upstream-vertex-control-plane':
+        specifier: workspace:*
+        version: link:../../upstreams/vertex/control-plane
     devDependencies:
       '@floway-dev/gateway-catalog':
         specifier: workspace:*
@@ -292,9 +298,12 @@ importers:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../core/test-utils
-      '@floway-dev/upstream':
+      '@floway-dev/upstream-copilot':
         specifier: workspace:*
-        version: link:../../upstreams/core/runtime
+        version: link:../../upstreams/copilot/runtime
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/runtime
 
   gateway/catalog:
     dependencies:
@@ -380,9 +389,6 @@ importers:
       '@floway-dev/gateway-contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@floway-dev/gateway-dial':
-        specifier: workspace:*
-        version: link:../dial
       '@floway-dev/gateway-dump':
         specifier: workspace:*
         version: link:../dump
@@ -395,9 +401,6 @@ importers:
       '@floway-dev/gateway-web-search':
         specifier: workspace:*
         version: link:../web-search
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../../core/http
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../core/platform
@@ -413,33 +416,9 @@ importers:
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
-      '@floway-dev/upstream-azure':
+      '@floway-dev/upstream-control-plane':
         specifier: workspace:*
-        version: link:../../upstreams/azure/runtime
-      '@floway-dev/upstream-chatgpt':
-        specifier: workspace:*
-        version: link:../../upstreams/chatgpt/runtime
-      '@floway-dev/upstream-claude-code':
-        specifier: workspace:*
-        version: link:../../upstreams/claude-code/runtime
-      '@floway-dev/upstream-copilot':
-        specifier: workspace:*
-        version: link:../../upstreams/copilot/runtime
-      '@floway-dev/upstream-custom':
-        specifier: workspace:*
-        version: link:../../upstreams/custom/runtime
-      '@floway-dev/upstream-kimi-code':
-        specifier: workspace:*
-        version: link:../../upstreams/kimi-code/runtime
-      '@floway-dev/upstream-ollama':
-        specifier: workspace:*
-        version: link:../../upstreams/ollama/runtime
-      '@floway-dev/upstream-vertex':
-        specifier: workspace:*
-        version: link:../../upstreams/vertex/runtime
-      '@hono/zod-validator':
-        specifier: ^0.8.0
-        version: 0.8.0(hono@4.13.21)(zod@4.4.3)
+        version: link:../../upstreams/core/control-plane
       hono:
         specifier: ^4.13.20
         version: 4.13.21
@@ -453,6 +432,36 @@ importers:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../core/test-utils
+      '@floway-dev/upstream-azure-control-plane':
+        specifier: workspace:*
+        version: link:../../upstreams/azure/control-plane
+      '@floway-dev/upstream-chatgpt-control-plane':
+        specifier: workspace:*
+        version: link:../../upstreams/chatgpt/control-plane
+      '@floway-dev/upstream-claude-code-control-plane':
+        specifier: workspace:*
+        version: link:../../upstreams/claude-code/control-plane
+      '@floway-dev/upstream-copilot':
+        specifier: workspace:*
+        version: link:../../upstreams/copilot/runtime
+      '@floway-dev/upstream-copilot-control-plane':
+        specifier: workspace:*
+        version: link:../../upstreams/copilot/control-plane
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/runtime
+      '@floway-dev/upstream-custom-control-plane':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/control-plane
+      '@floway-dev/upstream-kimi-code-control-plane':
+        specifier: workspace:*
+        version: link:../../upstreams/kimi-code/control-plane
+      '@floway-dev/upstream-ollama-control-plane':
+        specifier: workspace:*
+        version: link:../../upstreams/ollama/control-plane
+      '@floway-dev/upstream-vertex-control-plane':
+        specifier: workspace:*
+        version: link:../../upstreams/vertex/control-plane
 
   gateway/data-plane:
     dependencies:
@@ -501,9 +510,6 @@ importers:
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
-      '@floway-dev/upstream-chatgpt':
-        specifier: workspace:*
-        version: link:../../upstreams/chatgpt/runtime
       cbor-x:
         specifier: ^1.6.6
         version: 1.6.6(patch_hash=fe60080adce8d75e0431840c40fc8086df2ac5625589179e5ddab432216c33a7)
@@ -890,6 +896,21 @@ importers:
         specifier: ^4.81.0
         version: 4.81.0(@cloudflare/workers-types@4.20260606.1)
 
+  upstreams/azure/control-plane:
+    dependencies:
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../core/runtime
+      '@floway-dev/upstream-azure':
+        specifier: workspace:*
+        version: link:../runtime
+      '@floway-dev/upstream-control-plane':
+        specifier: workspace:*
+        version: link:../../core/control-plane
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+
   upstreams/azure/runtime:
     dependencies:
       '@floway-dev/pipeline':
@@ -908,6 +929,33 @@ importers:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../../core/test-utils
+
+  upstreams/chatgpt/control-plane:
+    dependencies:
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../../../gateway/repo
+      '@floway-dev/gateway-runtime':
+        specifier: workspace:*
+        version: link:../../../gateway/runtime
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../../../core/http
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../core/runtime
+      '@floway-dev/upstream-chatgpt':
+        specifier: workspace:*
+        version: link:../runtime
+      '@floway-dev/upstream-control-plane':
+        specifier: workspace:*
+        version: link:../../core/control-plane
+      hono:
+        specifier: ^4.13.20
+        version: 4.13.21
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
 
   upstreams/chatgpt/runtime:
     dependencies:
@@ -942,6 +990,33 @@ importers:
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../../core/shared
+
+  upstreams/claude-code/control-plane:
+    dependencies:
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../../../gateway/repo
+      '@floway-dev/gateway-runtime':
+        specifier: workspace:*
+        version: link:../../../gateway/runtime
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../../../core/http
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../core/runtime
+      '@floway-dev/upstream-claude-code':
+        specifier: workspace:*
+        version: link:../runtime
+      '@floway-dev/upstream-control-plane':
+        specifier: workspace:*
+        version: link:../../core/control-plane
+      hono:
+        specifier: ^4.13.20
+        version: 4.13.21
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
 
   upstreams/claude-code/runtime:
     dependencies:
@@ -980,6 +1055,33 @@ importers:
         specifier: workspace:*
         version: link:../../core/shared
 
+  upstreams/copilot/control-plane:
+    dependencies:
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../../../gateway/repo
+      '@floway-dev/gateway-runtime':
+        specifier: workspace:*
+        version: link:../../../gateway/runtime
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../../../core/http
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../core/runtime
+      '@floway-dev/upstream-control-plane':
+        specifier: workspace:*
+        version: link:../../core/control-plane
+      '@floway-dev/upstream-copilot':
+        specifier: workspace:*
+        version: link:../runtime
+      hono:
+        specifier: ^4.13.20
+        version: 4.13.21
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+
   upstreams/copilot/runtime:
     dependencies:
       '@floway-dev/http':
@@ -1017,6 +1119,39 @@ importers:
         specifier: workspace:*
         version: link:../../core/shared
 
+  upstreams/core/control-plane:
+    dependencies:
+      '@floway-dev/gateway-dial':
+        specifier: workspace:*
+        version: link:../../../gateway/dial
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../../../gateway/repo
+      '@floway-dev/gateway-runtime':
+        specifier: workspace:*
+        version: link:../../../gateway/runtime
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../../../core/http
+      '@floway-dev/platform':
+        specifier: workspace:*
+        version: link:../../../core/platform
+      '@floway-dev/protocols':
+        specifier: workspace:*
+        version: link:../../../core/protocols
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../runtime
+      '@hono/zod-validator':
+        specifier: ^0.8.0
+        version: 0.8.0(hono@4.13.21)(zod@4.4.3)
+      hono:
+        specifier: ^4.13.20
+        version: 4.13.21
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+
   upstreams/core/runtime:
     dependencies:
       '@floway-dev/http':
@@ -1037,6 +1172,21 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../../../core/protocols
+
+  upstreams/custom/control-plane:
+    dependencies:
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../core/runtime
+      '@floway-dev/upstream-control-plane':
+        specifier: workspace:*
+        version: link:../../core/control-plane
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../runtime
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
 
   upstreams/custom/runtime:
     dependencies:
@@ -1061,6 +1211,30 @@ importers:
         version: link:../../../core/test-utils
 
   upstreams/custom/shared: {}
+
+  upstreams/kimi-code/control-plane:
+    dependencies:
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../../../gateway/repo
+      '@floway-dev/gateway-runtime':
+        specifier: workspace:*
+        version: link:../../../gateway/runtime
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../../../core/http
+      '@floway-dev/upstream-control-plane':
+        specifier: workspace:*
+        version: link:../../core/control-plane
+      '@floway-dev/upstream-kimi-code':
+        specifier: workspace:*
+        version: link:../runtime
+      hono:
+        specifier: ^4.13.20
+        version: 4.13.21
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
 
   upstreams/kimi-code/runtime:
     dependencies:
@@ -1090,6 +1264,33 @@ importers:
         specifier: workspace:*
         version: link:../../core/shared
 
+  upstreams/ollama/control-plane:
+    dependencies:
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../../../gateway/repo
+      '@floway-dev/gateway-runtime':
+        specifier: workspace:*
+        version: link:../../../gateway/runtime
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../../../core/http
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../core/runtime
+      '@floway-dev/upstream-control-plane':
+        specifier: workspace:*
+        version: link:../../core/control-plane
+      '@floway-dev/upstream-ollama':
+        specifier: workspace:*
+        version: link:../runtime
+      hono:
+        specifier: ^4.13.20
+        version: 4.13.21
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+
   upstreams/ollama/runtime:
     dependencies:
       '@floway-dev/http':
@@ -1117,6 +1318,21 @@ importers:
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../../core/shared
+
+  upstreams/vertex/control-plane:
+    dependencies:
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../core/runtime
+      '@floway-dev/upstream-control-plane':
+        specifier: workspace:*
+        version: link:../../core/control-plane
+      '@floway-dev/upstream-vertex':
+        specifier: workspace:*
+        version: link:../runtime
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
 
   upstreams/vertex/runtime:
     dependencies:
@@ -1272,9 +1488,9 @@ importers:
         specifier: ^5.0.14
         version: 5.0.14(@types/react@19.2.17)(immer@11.1.21)(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))
     devDependencies:
-      '@floway-dev/gateway-control-plane':
+      '@floway-dev/gateway':
         specifier: workspace:*
-        version: link:../../gateway/control-plane
+        version: link:../../gateway/app
       '@react-router/dev':
         specifier: 8.3.0
         version: 8.3.0(react-router@8.3.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(typescript@5.9.3)(vite@8.3.8(@types/node@22.19.19)(esbuild@0.28.0)(jiti@2.6.1)(tsx@4.22.4)(yaml@2.9.0))(wrangler@4.81.0(@cloudflare/workers-types@4.20260606.1))

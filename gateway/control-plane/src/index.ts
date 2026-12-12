@@ -4,13 +4,16 @@ import { HTTPException } from 'hono/http-exception';
 import { logger } from 'hono/logger';
 
 import { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes } from './agent-setup.ts';
-import { controlPlaneRoutes } from './routes.ts';
+import { createControlPlaneRoutes } from './routes.ts';
 import { type AuthVars, internalErrorResponse } from '@floway-dev/gateway-runtime';
+import type { AnyUpstreamControlPlanePlugin } from '@floway-dev/upstream-control-plane';
 
 // Builds the control-plane Hono instance as a single chained expression so its
 // inferred return type carries the full path/method map Hono RPC needs without
 // pulling the data plane into frontend type checking.
-export const createControlPlaneApp = () =>
+export const createControlPlaneApp = <const Plugins extends readonly AnyUpstreamControlPlanePlugin[]>(
+  plugins: Plugins,
+) =>
   new Hono<{ Variables: AuthVars }>()
     .onError((error, c) => error instanceof HTTPException
       ? c.json({ error: error.message }, error.status)
@@ -23,6 +26,4 @@ export const createControlPlaneApp = () =>
     .route(AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes)
     .use('*', logger())
     .use('*', cors())
-    .route('/', controlPlaneRoutes);
-
-export type ControlPlaneAppType = ReturnType<typeof createControlPlaneApp>;
+    .route('/', createControlPlaneRoutes(plugins));
