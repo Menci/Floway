@@ -1,8 +1,9 @@
 import { expect, test } from 'vitest';
 
 import {
-  buildCustomUpstreamRecord,
+  buildMockUpstreamRecord,
   flushAsyncWork,
+  mockModelsResponse,
   requestAppWithWarmModels,
   setupAppTest,
   sseAnthropicMessagesResponse,
@@ -38,25 +39,25 @@ test('assembled data plane serves native /v1/messages and omits dump response.up
   await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
   const dumps = installDumpStubs(initDumpStore, initDumpBroker);
   await repo.upstreams.deleteAll();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_anthropic',
-    name: 'Anthropic Custom',
+    name: 'Anthropic Mock',
     sortOrder: 1,
     config: {
       baseUrl: 'https://anthropic.example.com',
       apiKey: 'sk-ant',
-      ingressHeadersRules: [],
       endpoints: { anthropicMessages: {} },
+      modelsFetch: { enabled: true },
     },
   }));
 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.pathname === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'claude-sonnet-4-6' }] });
+      if (url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'claude-sonnet-4-6' }]));
       }
-      if (url.pathname === '/v1/messages') {
+      if (url.pathname === '/messages') {
         return sseAnthropicMessagesResponse({
           id: 'msg_e2e',
           type: 'message',
@@ -104,25 +105,25 @@ test('assembled data plane translates /v1/messages through /v1/chat/completions 
   await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
   const dumps = installDumpStubs(initDumpStore, initDumpBroker);
   await repo.upstreams.deleteAll();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_openai_chat',
-    name: 'OpenAI Chat Custom',
+    name: 'OpenAI Chat Mock',
     sortOrder: 1,
     config: {
       baseUrl: 'https://chat.example.com',
       apiKey: 'sk-chat',
-      ingressHeadersRules: [],
       endpoints: { openaiChatCompletions: {} },
+      modelsFetch: { enabled: true },
     },
   }));
 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.pathname === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'gpt-4.1' }] });
+      if (url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-4.1' }]));
       }
-      if (url.pathname === '/v1/chat/completions') {
+      if (url.pathname === '/chat/completions') {
         return chatCompletionFixture('gpt-4.1', 'translated hello', 9, 4);
       }
       throw new Error(`Unhandled fetch ${request.url}`);
@@ -156,25 +157,25 @@ test('assembled data plane translates /v1/messages through /v1/chat/completions 
 test('assembled data plane serves Gemini generateContent and unknown action 404', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.upstreams.deleteAll();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_gemini_via_chat',
     name: 'Chat Provider',
     sortOrder: 1,
     config: {
       baseUrl: 'https://gemini-target.example.com',
       apiKey: 'sk-gem',
-      ingressHeadersRules: [],
       endpoints: { openaiChatCompletions: {} },
+      modelsFetch: { enabled: true },
     },
   }));
 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.pathname === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'gemini-2.5-pro' }] });
+      if (url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'gemini-2.5-pro' }]));
       }
-      if (url.pathname === '/v1/chat/completions') {
+      if (url.pathname === '/chat/completions') {
         return chatCompletionFixture('gemini-2.5-pro', 'gemini via chat', 7, 3);
       }
       throw new Error(`Unhandled fetch ${request.url}`);
@@ -207,15 +208,15 @@ test('assembled data plane serves Gemini generateContent and unknown action 404'
 test('assembled data plane serves /v1/chat/completions via /v1/responses and settles mid-stream errors on performance', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.upstreams.deleteAll();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_responses',
-    name: 'Responses Custom',
+    name: 'Responses Mock',
     sortOrder: 1,
     config: {
       baseUrl: 'https://responses.example.com',
       apiKey: 'sk-resp',
-      ingressHeadersRules: [],
       endpoints: { openaiResponses: {} },
+      modelsFetch: { enabled: true },
     },
   }));
 
@@ -223,10 +224,10 @@ test('assembled data plane serves /v1/chat/completions via /v1/responses and set
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.pathname === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'gpt-5' }] });
+      if (url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-5' }]));
       }
-      if (url.pathname === '/v1/responses') {
+      if (url.pathname === '/responses') {
         callCount += 1;
         if (callCount === 1) {
           return sseOpenAIResponsesResponse({
@@ -315,25 +316,25 @@ test('assembled data plane serves /v1/chat/completions via /v1/responses and set
 test('assembled data plane serves /v1/responses/compact via shim fallback when upstream lacks /responses/compact', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.upstreams.deleteAll();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_compact_chat',
     name: 'Compact Target',
     sortOrder: 1,
     config: {
       baseUrl: 'https://compact.example.com',
       apiKey: 'sk-compact',
-      ingressHeadersRules: [],
       endpoints: { openaiChatCompletions: {} },
+      modelsFetch: { enabled: true },
     },
   }));
 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.pathname === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'gpt-5-compact' }] });
+      if (url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-5-compact' }]));
       }
-      if (url.pathname === '/v1/chat/completions') {
+      if (url.pathname === '/chat/completions') {
         return chatCompletionFixture('gpt-5-compact', 'Compacted summary text.', 20, 8);
       }
       throw new Error(`Unhandled fetch ${request.url}`);

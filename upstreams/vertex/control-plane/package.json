@@ -1,0 +1,21 @@
+{
+  "name": "@floway-dev/upstream-vertex-control-plane",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/upstream": "workspace:*",
+    "@floway-dev/upstream-control-plane": "workspace:*",
+    "@floway-dev/upstream-vertex": "workspace:*",
+    "zod": "^4.4.3"
+  }
+}

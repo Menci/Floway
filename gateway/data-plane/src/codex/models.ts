@@ -19,7 +19,7 @@ import { synthesizeCatalogEntry } from './synthesize.ts';
 import { type AddressableIdEntry, loadModelListingCatalog, type ModelListingRepo } from '@floway-dev/gateway-catalog';
 import { mergeAliasesIntoModels } from '@floway-dev/gateway-catalog';
 import type { User } from '@floway-dev/gateway-repo';
-import { chatgptCodexModelMetadata } from '@floway-dev/upstream-chatgpt';
+import { upstreamRegistry, type CodexModelMetadata } from '@floway-dev/upstream';
 
 // Pure transformation: client catalog + addressable entries →
 // codex-shaped catalog (drops unlisted alternates and non-chat kinds).
@@ -69,24 +69,27 @@ export const assembleCodexCatalog = (
       continue;
     }
     const chatContributions: typeof entry.contributions[number][] = [];
-    let hasChatGPT = false;
+    const candidates: Array<{
+      upstreamModel: typeof entry.contributions[number]['model'];
+      metadata: CodexModelMetadata | undefined;
+    }> = [];
+    let hasCodexMetadataProvider = false;
     for (const contribution of entry.contributions) {
       if (contribution.model.kind !== 'chat') continue;
       chatContributions.push(contribution);
-      if (contribution.upstream.kind === 'chatgpt') hasChatGPT = true;
+      const metadataReader = upstreamRegistry.get(contribution.upstream.kind).codexModelMetadata;
+      const candidateMeta = metadataReader?.(contribution.model);
+      if (metadataReader !== undefined) hasCodexMetadataProvider = true;
+      candidates.push({ upstreamModel: contribution.model, metadata: candidateMeta });
     }
     const chatUpstreamModels = chatContributions.map(contribution => contribution.model);
-    let metadata: ReturnType<typeof chatgptCodexModelMetadata> | undefined;
+    let metadata: CodexModelMetadata | undefined;
     let serviceTiers: CodexServiceTier[] | undefined;
-    if (hasChatGPT) {
-      const candidates = chatContributions.map(({ upstream, model: upstreamModel }) => ({
-        upstreamModel,
-        metadata: upstream.kind === 'chatgpt' ? chatgptCodexModelMetadata(upstreamModel) : undefined,
-      }));
-      // A ChatGPT rate is not an entitlement. Only advertise tiers usable on every fallback.
-      const chatgpt = candidates.find(candidate => candidate.metadata !== undefined)?.metadata;
+    if (hasCodexMetadataProvider) {
+      // A subscription rate is not an entitlement. Only advertise tiers usable on every fallback.
+      const providerMeta = candidates.find(candidate => candidate.metadata !== undefined)?.metadata;
       metadata = candidates[0]!.metadata;
-      serviceTiers = chatgpt === undefined ? undefined : (chatgpt.service_tiers ?? []).filter(tier => candidates.every(({ upstreamModel, metadata: candidateMeta }) => {
+      serviceTiers = providerMeta === undefined ? undefined : (providerMeta.service_tiers ?? []).filter(tier => candidates.every(({ upstreamModel, metadata: candidateMeta }) => {
         if (candidateMeta !== undefined) return candidateMeta.service_tiers?.some(other => other.id === tier.id);
         return upstreamModel.endpoints.openaiResponses !== undefined && upstreamModel.pricing?.entries.some(rate => rate.selector?.serviceTier === tier.id);
       }));

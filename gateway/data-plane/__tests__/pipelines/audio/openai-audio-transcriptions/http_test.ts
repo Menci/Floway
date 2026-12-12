@@ -1,41 +1,27 @@
 import { test } from 'vitest';
 
-import { flushAsyncWork, MOCKED_FETCH_EGRESS, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
+import { buildMockUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { ModelPricing } from '@floway-dev/protocols/common';
 import { withMockedFetch, assertEquals, assertExists } from '@floway-dev/test-utils';
-import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
 const registerAudioModel = async (
   repo: InMemoryRepo,
   pricing?: ModelPricing,
 ): Promise<void> => {
   await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
-  await saveUpstreamForTest(repo.upstreams, {
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_audio',
-    kind: 'custom',
     name: 'Audio Provider',
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
     sortOrder: 1,
-    createdAt: '2026-07-21T00:00:00.000Z',
-    updatedAt: '2026-07-21T00:00:00.000Z',
-    state: null,
-    optionOverrides: {},
-    disabledPublicModelIds: [],
-    proxyFallbackList: MOCKED_FETCH_EGRESS,
-    modelPrefix: null,
-    hue: 210,
     config: {
       baseUrl: 'https://audio.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-audio',
       endpoints: {},
-      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      modelsFetch: { enabled: false },
     },
-  }, {
+  }), {
     manualModels: [{
       upstreamModelId: 'gpt-4o-transcribe-upstream',
       publicModelId: 'gpt-4o-transcribe',
@@ -64,7 +50,7 @@ test('/v1/audio/transcriptions preserves multipart fields, headers, JSON body, a
 
   await withMockedFetch(
     async request => {
-      assertEquals(new URL(request.url).pathname, '/v1/audio/transcriptions');
+      assertEquals(new URL(request.url).pathname, '/audio/transcriptions');
       upstreamForm = await request.formData();
       return new Response(JSON.stringify({
         text: 'hello world',

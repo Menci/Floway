@@ -129,7 +129,12 @@ export type {
   UpstreamServices,
 } from './pipeline/space.ts';
 
-export { upstreamRegistry } from './registry.ts';
+export type {
+  CodexModelMetadata,
+  CodexModelSettings,
+} from './codex.ts';
+
+export { upstreamRegistry, upstreamRequiresNetworkForModels } from './registry.ts';
 export type {
   UpstreamGetModelsOptions,
   UpstreamRegistration,
@@ -139,8 +144,6 @@ export {
   ALL_UPSTREAM_KINDS,
   assertUpstreamKind,
   createSnapshotConfigReader,
-  hasLocalManualCatalog,
-  supportsManualModels,
   toUpstreamSnapshot,
 } from '@floway-dev/upstream-shared';
 export type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream-shared';

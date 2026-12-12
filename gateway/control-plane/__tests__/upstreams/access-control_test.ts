@@ -1,17 +1,25 @@
 import { expect, test } from 'vitest';
 
-import { buildCustomUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
+import { buildMockUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { assertEquals } from '@floway-dev/test-utils';
-import type { UpstreamModelConfig } from '@floway-dev/upstream';
-import { projectCustomModels } from '@floway-dev/upstream-custom/testing';
+import type { UpstreamModel, UpstreamModelConfig } from '@floway-dev/upstream';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
-const customManualModels: UpstreamModelConfig[] = [
+const manualModelConfigs: UpstreamModelConfig[] = [
   { upstreamModelId: 'gpt-5', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
 ];
 
-const customRecord = () => buildCustomUpstreamRecord({
+const toStubModels = (configs: readonly UpstreamModelConfig[]): UpstreamModel[] =>
+  configs.map(model => stubUpstreamModel({
+    id: model.publicModelId ?? model.upstreamModelId,
+    upstreamModelId: model.upstreamModelId,
+    kind: model.kind,
+    endpoints: model.endpoints,
+  }));
+
+const restrictedRecord = () => buildMockUpstreamRecord({
   id: 'up_restricted',
   name: 'Restricted',
   proxyFallbackList: [{ id: 'proxy_a' }],
@@ -19,9 +27,7 @@ const customRecord = () => buildCustomUpstreamRecord({
     baseUrl: 'https://secret.example.com',
     apiKey: 'sk-secret',
     endpoints: { openaiChatCompletions: {} },
-    ingressHeadersRules: [{ key: 'x-secret', value: 'value' }],
-    pathOverrides: { '/chat/completions': '/private/chat' },
-    modelsFetch: { enabled: true, authStyle: 'bearer', endpoint: '/private/models' },
+    modelsFetch: { enabled: true, endpoint: '/private/models' },
   },
 });
 
@@ -39,7 +45,7 @@ const grant = async (
 
 test('upstreams without Edit permission are absent from list and detail routes', async () => {
   const { repo, apiKey } = await setupAppTest();
-  await saveUpstreamForTest(repo.upstreams, customRecord());
+  await saveUpstreamForTest(repo.upstreams, restrictedRecord());
 
   const list = await requestApp('/api/upstreams', { headers: { 'x-api-key': apiKey.key } });
   const detail = await requestApp('/api/upstreams/up_restricted', { headers: { 'x-api-key': apiKey.key } });
@@ -51,7 +57,7 @@ test('upstreams without Edit permission are absent from list and detail routes',
 test('reorder preserves sparse slots inside the actor\'s complete contiguous Full segment', async () => {
   const { repo, apiKey } = await setupAppTest();
   for (const [id, sortOrder] of [['hidden-before', 0], ['full-a', 10], ['full-b', 30], ['hidden-after', 40]] as const) {
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id, name: id, sortOrder }));
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id, name: id, sortOrder }));
   }
   await grant(repo, apiKey.userId, 'full', 'full-a');
   await grant(repo, apiKey.userId, 'full', 'full-b');
@@ -75,7 +81,7 @@ test('reorder preserves sparse slots inside the actor\'s complete contiguous Ful
 test('reorder rejects a selection that crosses a non-Full upstream', async () => {
   const { repo, apiKey } = await setupAppTest();
   for (const [id, sortOrder] of [['full-a', 0], ['locked', 10], ['full-b', 20]] as const) {
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id, name: id, sortOrder }));
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id, name: id, sortOrder }));
   }
   await grant(repo, apiKey.userId, 'full', 'full-a');
   await grant(repo, apiKey.userId, 'full', 'full-b');
@@ -93,7 +99,7 @@ test('reorder rejects a selection that crosses a non-Full upstream', async () =>
 
 test('Upstream.Audit exposes a redacted record in the listing, detail, and metrics route', async () => {
   const { repo, apiKey } = await setupAppTest();
-  await saveUpstreamForTest(repo.upstreams, customRecord());
+  await saveUpstreamForTest(repo.upstreams, restrictedRecord());
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id: apiKey.userId });
   await repo.accessRecords.save({
     principal: { kind: 'user', id: apiKey.userId },
@@ -128,7 +134,7 @@ test('Upstream.Audit exposes a redacted record in the listing, detail, and metri
 test('Upstream.Edit.Models returns a redacted record and only accepts model fields', async () => {
   const { repo, apiKey } = await setupAppTest();
   await repo.proxies.save({ id: 'proxy_a', name: 'Proxy A', url: 'http://127.0.0.1:8080', dialTimeoutSeconds: null });
-  await saveUpstreamForTest(repo.upstreams, customRecord());
+  await saveUpstreamForTest(repo.upstreams, restrictedRecord());
   await grant(repo, apiKey.userId, 'models');
 
   const detail = await requestApp('/api/upstreams/up_restricted', { headers: { 'x-api-key': apiKey.key } });
@@ -139,9 +145,7 @@ test('Upstream.Edit.Models returns a redacted record and only accepts model fiel
   assertEquals(body.config.baseUrl, 'https://secret.example.com');
   assertEquals(body.config.apiKey, undefined);
   assertEquals(body.config.apiKeySet, true);
-  assertEquals(body.config.modelsFetch, { enabled: true, authStyle: 'bearer', endpoint: '/private/models' });
-  assertEquals(body.config.pathOverrides, { '/chat/completions': '/private/chat' });
-  assertEquals(body.config.ingressHeadersRules, [{ key: 'x-secret', value: 'value' }]);
+  assertEquals(body.config.modelsFetch, { enabled: true, endpoint: '/private/models' });
   assertEquals(body.proxy_fallback_list, [{ id: 'proxy_a' }]);
   assertEquals((await requestApp('/api/upstream-metrics?upstream_id=up_restricted&start=0&end=60000&step=60000', { headers: { 'x-api-key': apiKey.key } })).status, 404);
 
@@ -161,8 +165,7 @@ test('Upstream.Edit.Models returns a redacted record and only accepts model fiel
     config: {
       baseUrl: 'https://secret.example.com',
       apiKey: 'sk-secret',
-      pathOverrides: { '/chat/completions': '/private/chat' },
-      modelsFetch: { enabled: true, authStyle: 'bearer', endpoint: '/private/models' },
+      modelsFetch: { enabled: true, endpoint: '/private/models' },
     },
   });
 
@@ -192,7 +195,7 @@ test('Upstream.Edit.Models returns a redacted record and only accepts model fiel
 test('Upstream.Edit.Full returns raw configuration, accepts full patches, and lists proxy options', async () => {
   const { repo, apiKey } = await setupAppTest();
   await repo.proxies.save({ id: 'proxy_a', name: 'Proxy A', url: 'http://127.0.0.1:8080', dialTimeoutSeconds: null });
-  await saveUpstreamForTest(repo.upstreams, customRecord());
+  await saveUpstreamForTest(repo.upstreams, restrictedRecord());
   await grant(repo, apiKey.userId, 'full');
 
   const detail = await requestApp('/api/upstreams/up_restricted', { headers: { 'x-api-key': apiKey.key } });
@@ -216,18 +219,15 @@ test('Upstream.Edit.Full returns raw configuration, accepts full patches, and li
   assertEquals(await proxies.json(), [{ id: 'proxy_a', name: 'Proxy A' }]);
 });
 
-test('provider credential actions require Full and keep create drafts admin-only', async () => {
+test('plugin action routes require Full and keep create drafts admin-only', async () => {
   const { repo, apiKey } = await setupAppTest();
-  await saveUpstreamForTest(repo.upstreams, customRecord());
-  const actionBody = (id: string) => ({
-    record: { id, kind: 'claude-code', config: {}, state: {}, proxy_fallback_list: [] },
-    challenge: 'challenge',
-    state: 'state',
-  });
-  const call = (id: string) => requestApp('/api/upstreams/claude-code/oauth/authorize-url', {
+  await saveUpstreamForTest(repo.upstreams, restrictedRecord());
+  const call = (id: string) => requestApp('/api/upstreams/copilot/ping', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
-    body: JSON.stringify(actionBody(id)),
+    body: JSON.stringify({
+      record: { id, kind: 'copilot', config: {}, state: null, proxy_fallback_list: [] },
+    }),
   });
 
   await grant(repo, apiKey.userId, 'models');
@@ -239,15 +239,15 @@ test('provider credential actions require Full and keep create drafts admin-only
 
 test('upstream options apply key, audit, and all view predicates', async () => {
   const { repo, apiKey } = await setupAppTest();
-  const upstream = customRecord();
-  await saveUpstreamForTest(repo.upstreams, upstream, { manualModels: customManualModels });
+  const upstream = restrictedRecord();
+  await saveUpstreamForTest(repo.upstreams, upstream, { manualModels: manualModelConfigs });
   const stored = await repo.upstreams.getById(upstream.id);
   if (!stored) throw new Error('upstream missing');
   await seedModelsCache(repo.upstreams, upstream.id, {
     version: stored.version,
     revision: MODEL_CATALOG_REVISION,
     fetchedAt: 1,
-    models: projectCustomModels(stored, customManualModels),
+    models: toStubModels(manualModelConfigs),
   });
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id: apiKey.userId });
   await repo.accessRecords.save({
@@ -275,13 +275,12 @@ test('upstream options apply key, audit, and all view predicates', async () => {
 });
 
 test('upstream model counts deduplicate prefix forms on upstreams and key-view upstream options', async () => {
-  const { repo, apiKey, adminSession } = await setupAppTest();
-  await repo.upstreams.deleteAll();
+  const { repo, apiKey, adminSession } = await setupAppTest({ upstream: null });
   const manualModels: UpstreamModelConfig[] = [
     { upstreamModelId: 'gpt-5', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
     { upstreamModelId: 'gpt-4.1', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
   ];
-  const upstream = buildCustomUpstreamRecord({
+  const upstream = buildMockUpstreamRecord({
     id: 'up_prefixed',
     name: 'RUNA',
     modelPrefix: { prefix: 'runa/', addressable: ['unprefixed', 'prefixed'], listed: ['unprefixed'] },
@@ -292,7 +291,7 @@ test('upstream model counts deduplicate prefix forms on upstreams and key-view u
     version: stored.version,
     revision: MODEL_CATALOG_REVISION,
     fetchedAt: 1,
-    models: projectCustomModels(stored, manualModels),
+    models: toStubModels(manualModels),
   });
 
   const adminList = await requestApp('/api/upstreams', { headers: { 'x-floway-session': adminSession } });

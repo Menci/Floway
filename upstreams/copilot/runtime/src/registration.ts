@@ -36,6 +36,7 @@ const runCopilotScheduledTask = async (record: UpstreamRecord, options: Upstream
 export const copilotUpstreamRegistration: UpstreamRegistration = {
   kind: 'copilot',
   defaultOptions: COPILOT_DEFAULT_OPTIONS,
+  catalogMode: 'remote',
   pipelines: copilotPipelines,
   getModels: getCopilotModels,
   runScheduledTask: runCopilotScheduledTask,

@@ -1,4 +1,3 @@
-import { type CtxWithJson } from '../middleware/zod-validator.ts';
 import type { createKeyBody, rotateKeyBody, updateKeyBody } from '../schemas.ts';
 import { generateApiKeyToken } from '../shared/api-key-tokens.ts';
 import { ownedKeyForUser } from '../shared/owned-key.ts';
@@ -7,7 +6,7 @@ import { CUSTOM_API_KEY_MAX_LENGTH, type KeySource } from '@floway-dev/gateway-c
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import { generateServerSecret, getRepo } from '@floway-dev/gateway-repo';
 import type { ApiKey } from '@floway-dev/gateway-repo';
-import { type AuthedContext, userFromContext } from '@floway-dev/gateway-runtime';
+import { type AuthedContext, type CtxWithJson, userFromContext } from '@floway-dev/gateway-runtime';
 
 const GENERATED_KEY_RETRIES = 5;
 

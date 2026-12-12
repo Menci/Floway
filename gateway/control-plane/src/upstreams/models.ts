@@ -1,11 +1,10 @@
 import { modelsCacheStatus, reshapeModelForDashboard } from './models-cache-projection.ts';
-import { upstreamErrorMessage as errorMessage } from './shared.ts';
 import { resolveUpstreamEditLevel } from '../access-control/upstream-edit.ts';
 import { isModelsRefreshConfigurationError, modelsRefreshErrorMessage, refreshModelsExplicit } from '@floway-dev/gateway-catalog';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { getRuntimeLocation } from '@floway-dev/gateway-runtime';
-import { type AuthedContext, userFromContext } from '@floway-dev/gateway-runtime';
+import { type AuthedContext, getRuntimeLocation, userFromContext } from '@floway-dev/gateway-runtime';
 import { UpstreamModelsUnavailableError } from '@floway-dev/upstream';
+import { upstreamErrorMessage as errorMessage } from '@floway-dev/upstream-control-plane';
 
 const MODEL_LISTING_FAILURE_CODE = 'upstream_model_listing_failed';
 

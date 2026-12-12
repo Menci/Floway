@@ -5,7 +5,7 @@
 
 import { expect, test, vi } from 'vitest';
 
-import { buildCustomUpstreamRecord, copilotModels, requestApp, requestAppWithWarmModels, setupAppTest } from './test-utils/app.ts';
+import { buildCustomUpstreamRecord, mockModelsResponse, requestApp, requestAppWithWarmModels, setupAppTest } from './test-utils/app.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { ApiKey } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
@@ -75,15 +75,11 @@ test('Pi discovery uses authenticated model visibility and preserves upstream fi
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
-      if (url.hostname === 'api.individual.githubcopilot.com' && url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'claude-sonnet-4', display_name: 'Claude Sonnet 4', supported_endpoints: ['/v1/messages'] }]));
+      if (url.hostname === 'mock-upstream.example.com' && url.pathname === '/v1/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'other-model', display_name: 'Other Model' }]));
       }
       if (url.hostname === 'custom.example.com' && url.pathname === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'custom-model', supported_endpoints: ['/chat/completions'] }] });
+        return jsonResponse(mockModelsResponse([{ id: 'custom-model' }]));
       }
       throw new Error(`Unhandled fetch ${request.url}`);
     },

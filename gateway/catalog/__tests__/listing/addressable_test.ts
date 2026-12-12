@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { loadAddressableSurfaces } from '../../src/listing/addressable.ts';
 import { warmModelsForTest } from '../warm-models.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { buildCustomUpstreamRecord, setupAppTest, testAdminUser } from '@floway-dev/gateway-runtime/testing';
+import { buildMockUpstreamRecord, mockModelsResponse, setupAppTest, testAdminUser } from '@floway-dev/gateway-runtime/testing';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 
 const enumerateAddressableModelIds = async (
@@ -12,21 +12,20 @@ const enumerateAddressableModelIds = async (
 
 describe('enumerateAddressableModelIds', () => {
   test('emits the addressable-only prefix form whenever modelPrefix.addressable ⊋ modelPrefix.listed', async () => {
-    const { repo } = await setupAppTest();
-    await repo.upstreams.deleteAll();
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
-      id: 'up_custom_prefixed',
-      // Listed only as `cust/gpt-5.4`, but the bare `gpt-5.4` form remains
+    const { repo } = await setupAppTest({ upstream: null });
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+      id: 'up_prefixed',
+      // Listed only as `pref/gpt-5.4`, but the bare `gpt-5.4` form remains
       // addressable for clients that still talk to the upstream by its raw
       // public id.
-      modelPrefix: { prefix: 'cust/', addressable: ['unprefixed', 'prefixed'], listed: ['prefixed'] },
+      modelPrefix: { prefix: 'pref/', addressable: ['unprefixed', 'prefixed'], listed: ['prefixed'] },
     }));
 
     await withMockedFetch(
       request => {
         const url = new URL(request.url);
-        if (url.hostname === 'custom.example.com' && url.pathname === '/v1/models') {
-          return jsonResponse({ object: 'list', data: [{ id: 'gpt-5.4', supported_endpoints: ['/chat/completions'] }] });
+        if (url.hostname === 'mock-upstream.example.com' && url.pathname === '/models') {
+          return jsonResponse(mockModelsResponse([{ id: 'gpt-5.4', endpoints: { openaiChatCompletions: {} } }]));
         }
         throw new Error(`Unhandled fetch ${request.url}`);
       },
@@ -34,28 +33,27 @@ describe('enumerateAddressableModelIds', () => {
         await warmModelsForTest();
         const surface = await enumerateAddressableModelIds(null);
         const byId = new Map(surface.map(e => [e.id, e]));
-        expect(byId.get('cust/gpt-5.4')?.unlisted).toBeUndefined();
+        expect(byId.get('pref/gpt-5.4')?.unlisted).toBeUndefined();
         expect(byId.get('gpt-5.4')?.unlisted).toBe(true);
         // Both forms share the same merged capability metadata while each
         // carries its own addressable id.
         const bare = byId.get('gpt-5.4')?.model;
-        const prefixed = byId.get('cust/gpt-5.4')?.model;
+        const prefixed = byId.get('pref/gpt-5.4')?.model;
         expect(bare?.id).toBe('gpt-5.4');
-        expect(prefixed?.id).toBe('cust/gpt-5.4');
-        expect({ ...bare, id: 'cust/gpt-5.4', display_name: prefixed?.display_name }).toStrictEqual(prefixed);
+        expect(prefixed?.id).toBe('pref/gpt-5.4');
+        expect({ ...bare, id: 'pref/gpt-5.4', display_name: prefixed?.display_name }).toStrictEqual(prefixed);
       },
     );
   });
 
   test('keeps an entirely unlisted model addressable from its cached metadata', async () => {
-    const { repo } = await setupAppTest();
-    await repo.upstreams.deleteAll();
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+    const { repo } = await setupAppTest({ upstream: null });
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
       modelPrefix: { prefix: 'private/', addressable: ['unprefixed', 'prefixed'], listed: [] },
     }));
 
     await withMockedFetch(
-      () => jsonResponse({ object: 'list', data: [{ id: 'hidden-model', supported_endpoints: ['/chat/completions'] }] }),
+      () => jsonResponse(mockModelsResponse([{ id: 'hidden-model', endpoints: { openaiChatCompletions: {} } }])),
       async () => {
         await warmModelsForTest();
         const surface = await enumerateAddressableModelIds(null);
@@ -63,19 +61,18 @@ describe('enumerateAddressableModelIds', () => {
           { id: 'hidden-model', unlisted: true },
           { id: 'private/hidden-model', unlisted: true },
         ]);
-        expect(surface[0]?.contributions.map(c => c.upstream.id)).toEqual(['up_custom']);
+        expect(surface[0]?.contributions.map(c => c.upstream.id)).toEqual(['up_mock']);
       },
     );
   });
 
   test('merges unlisted addressable contributions from upstreams sharing an id', async () => {
-    const { repo } = await setupAppTest();
-    await repo.upstreams.deleteAll();
-    const first = buildCustomUpstreamRecord({
+    const { repo } = await setupAppTest({ upstream: null });
+    const first = buildMockUpstreamRecord({
       id: 'up_first',
       modelPrefix: { prefix: 'private/', addressable: ['unprefixed', 'prefixed'], listed: [] },
     });
-    const second = buildCustomUpstreamRecord({
+    const second = buildMockUpstreamRecord({
       id: 'up_second',
       modelPrefix: { prefix: 'private/', addressable: ['unprefixed', 'prefixed'], listed: [] },
       config: { ...first.config as object, baseUrl: 'https://second.example.com', endpoints: { openaiEmbeddings: {} } },
@@ -84,10 +81,9 @@ describe('enumerateAddressableModelIds', () => {
     await saveUpstreamForTest(repo.upstreams, second);
 
     await withMockedFetch(
-      request => jsonResponse({
-        object: 'list',
-        data: [{ id: 'shared', kind: new URL(request.url).hostname === 'second.example.com' ? 'embedding' : 'chat' }],
-      }),
+      request => jsonResponse(mockModelsResponse([
+        { id: 'shared', kind: new URL(request.url).hostname === 'second.example.com' ? 'embedding' : 'chat' },
+      ])),
       async () => {
         await warmModelsForTest();
         const surface = await enumerateAddressableModelIds(null);

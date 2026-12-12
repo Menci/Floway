@@ -1,33 +1,23 @@
 import { test } from 'vitest';
 
-import { copilotModels, MOCKED_FETCH_EGRESS, requestApp, requestAppWithWarmModels, setupAppTest } from '../test-utils/app.ts';
+import { buildMockUpstreamRecord, mockModelsResponse, requestApp, requestAppWithWarmModels, setupAppTest } from '../test-utils/app.ts';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/wEAAAAASUVORK5CYII=';
 
-const saveAzureImages = async (repo: InMemoryRepo): Promise<void> => {
-  await saveUpstreamForTest(repo.upstreams, {
-    id: 'az-image',
-    kind: 'azure',
-    name: 'azure-images',
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
+const saveManualImageUpstream = async (repo: InMemoryRepo): Promise<void> => {
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+    id: 'mock-image',
+    name: 'mock-images',
     sortOrder: 1,
-    createdAt: '2026-05-25T00:00:00Z',
-    updatedAt: '2026-05-25T00:00:00Z',
-    optionOverrides: {},
-    disabledPublicModelIds: [],
-    proxyFallbackList: MOCKED_FETCH_EGRESS,
-    modelPrefix: null,
-    hue: 210,
     config: {
-      endpoint: 'https://example.openai.azure.com/openai/v1',
-      apiKey: 'azkey',
+      baseUrl: 'https://images-upstream.example.com',
+      apiKey: 'img-key',
+      modelsFetch: { enabled: false },
     },
-    state: null,
-  }, {
+  }), {
     manualModels: [{
       upstreamModelId: 'gpt-image-2',
       kind: 'image',
@@ -36,64 +26,20 @@ const saveAzureImages = async (repo: InMemoryRepo): Promise<void> => {
   });
 };
 
-const saveCodexImages = async (repo: InMemoryRepo): Promise<void> => {
-  await saveUpstreamForTest(repo.upstreams, {
-    id: 'codex-image',
-    kind: 'chatgpt',
-    name: 'ChatGPT Team',
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
-    sortOrder: 0,
-    createdAt: '2026-08-09T00:00:00Z',
-    updatedAt: '2026-08-09T00:00:00Z',
-    optionOverrides: {},
-    disabledPublicModelIds: [],
-    proxyFallbackList: MOCKED_FETCH_EGRESS,
-    modelPrefix: null,
-    hue: 210,
-    config: {
-      accounts: [{ email: 'team@example.test', chatgptAccountId: 'account', chatgptUserId: 'user', planType: 'team' }],
-    },
-    state: {
-      accounts: [{
-        chatgptAccountId: 'account',
-        refresh_token: 'refresh',
-        state: 'active',
-        state_updated_at: '2026-08-09T00:00:00Z',
-        openaiDeviceId: '11111111-2222-4333-8444-555555555555',
-        accessToken: { token: 'access', expiresAt: 4102444800000, refreshedAt: '2026-08-09T00:00:00Z' },
-        quotaSnapshot: null,
-      }],
-    },
-  });
-};
-
-const controlPlaneFetch = (request: Request): Response | undefined => {
-  const url = new URL(request.url);
-  if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-  if (url.pathname === '/copilot_internal/v2/token') {
-    return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-  }
-  if (url.hostname === 'api.individual.githubcopilot.com' && url.pathname === '/models') {
-    return jsonResponse(copilotModels([{ id: 'copilot-chat', supported_endpoints: ['/chat/completions'] }]));
-  }
-  return undefined;
-};
-
-test('ChatGPT Codex accounts expose and serve the implicit gpt-image-2 model', async () => {
-  const { apiKey, repo } = await setupAppTest();
-  await saveCodexImages(repo);
+test('Codex image routes expose and serve image generation models', async () => {
+  const { apiKey } = await setupAppTest();
   let observedBody: Record<string, unknown> | undefined;
 
   await withMockedFetch(
     async request => {
-      const control = controlPlaneFetch(request);
-      if (control) return control;
       const url = new URL(request.url);
-      if (url.pathname === '/backend-api/codex/models') {
-        return jsonResponse({ models: [{ slug: 'gpt-5.6-sol', display_name: 'GPT-5.6 Sol', context_window: 1000000 }] });
+      if (url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([
+          { id: 'gpt-5.6-sol', endpoints: { openaiResponses: {} } },
+          { id: 'gpt-image-2', kind: 'image', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } },
+        ]));
       }
-      if (url.pathname === '/backend-api/codex/images/generations') {
+      if (url.pathname === '/images/generations') {
         observedBody = await request.json() as Record<string, unknown>;
         return jsonResponse({ created: 1, data: [{ b64_json: 'aGk=' }], background: 'opaque', quality: 'low', size: '1254x1254' });
       }
@@ -121,15 +67,14 @@ test('ChatGPT Codex accounts expose and serve the implicit gpt-image-2 model', a
 });
 
 test('Codex inline data URL edits egress as multipart uploads', async () => {
-  const { apiKey, repo } = await setupAppTest();
-  await saveAzureImages(repo);
+  const { apiKey, repo } = await setupAppTest({ upstream: null });
+  await saveManualImageUpstream(repo);
   let observedForm: FormData | undefined;
 
   await withMockedFetch(
     async request => {
-      const control = controlPlaneFetch(request);
-      if (control) return control;
-      if (new URL(request.url).hostname === 'example.openai.azure.com') {
+      const url = new URL(request.url);
+      if (url.hostname === 'images-upstream.example.com' && url.pathname === '/images/edits') {
         observedForm = await request.formData();
         return jsonResponse({ data: [{ b64_json: 'ZWRpdA==' }] });
       }

@@ -111,7 +111,7 @@ import {
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
-import { hasLocalManualCatalog, normalizeOptionOverrides, normalizeUpstreamMetricIdentity, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { normalizeOptionOverrides, normalizeUpstreamMetricIdentity, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import { upstreamMetricIdentityKey } from '@floway-dev/upstream/testing';
 
 const SEED_ADMIN_USER: User = {
@@ -1146,15 +1146,6 @@ const dedupeMemoryModels = (entries: readonly UpstreamModelEntry[]): UpstreamMod
   return out;
 };
 
-const memoryRequiresNetwork = (record: StoredUpstreamRecord): boolean => {
-  if (hasLocalManualCatalog(record.kind)) return false;
-  if (record.kind === 'custom') {
-    const cfg = record.config as { modelsFetch?: { enabled?: unknown } } | null;
-    return cfg?.modelsFetch?.enabled !== false;
-  }
-  return true;
-};
-
 class MemoryUpstreamStore {
   readonly upstreams = new Map<string, StoredUpstreamRecord>();
   readonly models = new Map<string, UpstreamModelEntry[]>();
@@ -1204,12 +1195,11 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     const due: DueModelsRefreshCandidate[] = [];
     for (const record of this.sorted()) {
       if (!record.enabled) continue;
-      const requiresNetwork = memoryRequiresNetwork(record);
+      if (record.modelsCache.lastError !== null && modelsRefreshRetryAt(record.modelsCache.lastError) > nowMs) continue;
       const isDue = record.modelsCache.revision !== revision
         || record.modelsCache.fetchedAt === null
-        || (requiresNetwork && record.modelsCache.fetchedAt <= staleBefore);
+        || (record.modelsCache.fetchedAt <= staleBefore && upstreamRequiresNetworkForModels(record));
       if (!isDue) continue;
-      if (record.modelsCache.lastError !== null && modelsRefreshRetryAt(record.modelsCache.lastError) > nowMs) continue;
       due.push({
         id: record.id,
         version: record.version,

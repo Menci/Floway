@@ -4,8 +4,7 @@ import { expect, test } from 'vitest';
 
 import { chatTargetPicker } from '@floway-dev/gateway-data-plane/testing';
 import { decodeUpstreamConfig, decodeUpstreamManualModel, migrationSqlByFilename } from '@floway-dev/gateway-repo/testing';
-import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
-import { assertCustomUpstreamRecord, validateCustomManualModels } from '@floway-dev/upstream-custom';
+import { endpointsField, modelsField, type UpstreamModelConfig } from '@floway-dev/upstream';
 
 const MIGRATION = '0083_canonical_protocol_names.sql';
 
@@ -67,13 +66,14 @@ const migratedConfigs = (): Record<string, { config: unknown; manualModels: Upst
   }]));
 };
 
-// The capability, read the way the provider reads it, rather than the JSON
-// shape: that is where a stale key stops being an endpoint at all.
-const servedEndpoints = (id: string, entry: { config: unknown; manualModels: UpstreamModelConfig[] }): { upstream: string[]; models: Record<string, string[]> } => {
-  const record = assertCustomUpstreamRecord({ id, kind: 'custom', config: entry.config } as unknown as UpstreamRecord);
-  const manualModels = validateCustomManualModels(entry.manualModels);
+// Parse migrated endpoints through the core field validators so stale keys
+// fail loudly instead of passing as opaque JSON keys.
+const servedEndpoints = (entry: { config: unknown; manualModels: UpstreamModelConfig[] }): { upstream: string[]; models: Record<string, string[]> } => {
+  const config = entry.config as { endpoints: unknown };
+  const upstreamEndpoints = endpointsField(config.endpoints, 'custom upstream config: endpoints', { allowEmpty: true });
+  const manualModels = modelsField(entry.manualModels, 'custom');
   return {
-    upstream: Object.keys(record.config.endpoints).toSorted(),
+    upstream: Object.keys(upstreamEndpoints).toSorted(),
     models: Object.fromEntries(manualModels.map(model => [model.upstreamModelId, Object.keys(model.endpoints).toSorted()])),
   };
 };
@@ -81,7 +81,7 @@ const servedEndpoints = (id: string, entry: { config: unknown; manualModels: Ups
 test('the canonical endpoint-key migration keeps every configured endpoint routable', () => {
   const configs = migratedConfigs();
 
-  const chat = servedEndpoints('up_legacy_chat', configs.up_legacy_chat);
+  const chat = servedEndpoints(configs.up_legacy_chat);
   expect(chat.upstream).toEqual(['openaiChatCompletions']);
   expect(chat.models).toEqual({
     'wire-a': ['openaiResponses'],
@@ -89,7 +89,7 @@ test('the canonical endpoint-key migration keeps every configured endpoint routa
     'wire-c': ['openaiCompletions'],
   });
 
-  const media = servedEndpoints('up_legacy_media', configs.up_legacy_media);
+  const media = servedEndpoints(configs.up_legacy_media);
   expect(media.upstream).toEqual(['openaiAudioTranscriptions']);
   expect(media.models).toEqual({
     'wire-d': ['openaiEmbeddings'],

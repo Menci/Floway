@@ -18,6 +18,10 @@ import {
 import type { UserPreferences } from '@floway-dev/protocols/common';
 import { createInMemoryImageProcessor, MemoryFileStore } from '@floway-dev/test-utils';
 import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
+import {
+  installMockUpstreamRegistrations,
+  type MockModelListItem,
+} from '@floway-dev/upstream/testing';
 
 const createInMemoryImageCacheStore = (): ImageCacheStore => {
   const entries = new Map<string, Uint8Array>();
@@ -36,8 +40,9 @@ export interface SetupOptions {
   // the "no ADMIN_KEY at all" path need this explicit third value.
   adminKey?: string | null;
   apiKey?: ApiKey;
-  githubAccount?: CopilotAccountFixture;
-  copilotUpstream?: UpstreamRecord;
+  // Pass `null` to start with an empty upstreams table; omit to seed a default
+  // mock upstream record.
+  upstream?: UpstreamRecord | null;
   webSearchConfig?: WebSearchConfig;
   userPreferences?: UserPreferences;
 }
@@ -47,18 +52,7 @@ export interface AppTestContext {
   adminKey: string;
   adminSession: string;
   apiKey: ApiKey;
-  githubAccount: CopilotAccountFixture;
-  copilotUpstream: UpstreamRecord;
-}
-
-export interface CopilotAccountFixture {
-  token: string;
-  user: {
-    login: string;
-    avatar_url: string;
-    name: string | null;
-    id: number;
-  };
+  upstream: UpstreamRecord;
 }
 
 export interface SSEChunk {
@@ -85,18 +79,19 @@ export const testAdminUser: User = {
 // mock is not on the path at all.
 export const MOCKED_FETCH_EGRESS: ProxyFallbackEntry[] = [{ id: 'direct_fetch' }];
 
-export const buildCopilotUpstreamRecord = (githubAccount: CopilotAccountFixture, overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
+export const buildMockUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
   const config = {
-    githubHost: 'github.com',
-    githubToken: githubAccount.token,
-    user: githubAccount.user,
+    baseUrl: 'https://mock-upstream.example.com',
+    apiKey: 'sk-mock',
+    endpoints: { openaiChatCompletions: {} },
+    modelsFetch: { enabled: true },
   };
   const { config: overrideConfig, ...rest } = overrides;
 
   return {
-    id: 'up_copilot',
-    kind: 'copilot',
-    name: githubAccount.user.login ? `GitHub Copilot (${githubAccount.user.login})` : 'GitHub Copilot',
+    id: 'up_mock',
+    kind: 'custom',
+    name: 'Mock Upstream',
     enabled: true,
     usageRefreshIntervalMinutes: 0,
     sortOrder: 0,
@@ -113,83 +108,10 @@ export const buildCopilotUpstreamRecord = (githubAccount: CopilotAccountFixture,
   };
 };
 
-export const buildChatGPTUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
-  const config = {
-    accounts: [{ email: 'chatgpt@example.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'plus' }],
-  };
-  const { config: overrideConfig, ...rest } = overrides;
-
-  return {
-    id: 'up_chatgpt',
-    kind: 'chatgpt',
-    name: 'ChatGPT',
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
-    sortOrder: 200,
-    createdAt: TEST_UPSTREAM_TIMESTAMP,
-    updatedAt: TEST_UPSTREAM_TIMESTAMP,
-    // A seeded access token keeps the OAuth refresh off the fetch mock's path.
-    state: {
-      accounts: [{
-        chatgptAccountId: 'acc',
-        refresh_token: 'rt_v1',
-        state: 'active',
-        state_updated_at: TEST_UPSTREAM_TIMESTAMP,
-        openaiDeviceId: '11111111-2222-4333-8444-555555555555',
-        accessToken: { token: 'chatgpt-access-token', expiresAt: Date.parse('2100-01-01T00:00:00.000Z'), refreshedAt: TEST_UPSTREAM_TIMESTAMP },
-        quotaSnapshot: null,
-      }],
-    },
-    optionOverrides: {},
-    disabledPublicModelIds: [],
-    proxyFallbackList: MOCKED_FETCH_EGRESS,
-    modelPrefix: null,
-    hue: 210,
-    ...rest,
-    config: overrideConfig ?? config,
-  };
-};
-
-export function chatgptModels(models: Array<{ slug: string; display_name?: string }>) {
-  return {
-    models: models.map(model => ({
-      slug: model.slug,
-      display_name: model.display_name ?? model.slug,
-      visibility: 'list',
-      context_window: 272000,
-      max_context_window: 1000000,
-    })),
-  };
-}
-
-export const buildCustomUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
-  const config = {
-    baseUrl: 'https://custom.example.com',
-    ingressHeadersRules: [],
-    apiKey: 'sk-custom',
-    endpoints: { openaiChatCompletions: {} },
-  };
-  const { config: overrideConfig, ...rest } = overrides;
-
-  return {
-    id: 'up_custom',
-    kind: 'custom',
-    name: 'Custom Provider',
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
-    sortOrder: 100,
-    createdAt: TEST_UPSTREAM_TIMESTAMP,
-    updatedAt: TEST_UPSTREAM_TIMESTAMP,
-    state: null,
-    optionOverrides: {},
-    disabledPublicModelIds: [],
-    proxyFallbackList: MOCKED_FETCH_EGRESS,
-    modelPrefix: null,
-    hue: 210,
-    ...rest,
-    config: overrideConfig ?? config,
-  };
-};
+export const mockModelsResponse = (models: readonly MockModelListItem[]) => ({
+  object: 'list',
+  data: models,
+});
 
 export function sseResponse(chunks: SSEChunk[], status = 200): Response {
   const text = `${chunks
@@ -311,38 +233,6 @@ export async function flushAsyncWork(): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, 0));
 }
 
-export function copilotModels(
-  models: Array<{
-    id: string;
-    display_name?: string;
-    supported_endpoints?: string[];
-    reasoningEfforts?: string[];
-    maxContextWindowTokens?: number;
-    maxPromptTokens?: number;
-    maxOutputTokens?: number;
-  }>,
-) {
-  return {
-    object: 'list',
-    data: models.map(model => ({
-      id: model.id,
-      name: model.id,
-      ...(model.display_name !== undefined ? { display_name: model.display_name } : {}),
-      version: '1',
-      supported_endpoints: model.supported_endpoints ?? [],
-      capabilities: {
-        type: 'chat',
-        limits: {
-          ...(model.maxContextWindowTokens !== undefined ? { max_context_window_tokens: model.maxContextWindowTokens } : {}),
-          ...(model.maxPromptTokens !== undefined ? { max_prompt_tokens: model.maxPromptTokens } : {}),
-          ...(model.maxOutputTokens !== undefined ? { max_output_tokens: model.maxOutputTokens } : {}),
-        },
-        ...(model.reasoningEfforts !== undefined ? { supports: { reasoning_effort: model.reasoningEfforts } } : {}),
-      },
-    })),
-  };
-}
-
 export interface RequestableApp {
   request(path: string, init?: RequestInit): Response | Promise<Response>;
 }
@@ -350,11 +240,18 @@ export interface RequestableApp {
 export const createAppTestHarness = <App extends RequestableApp>(config: {
   app: App;
   onReset?: () => void;
+  // Defaults to installing pure mock upstream registrations before every test.
+  // Set `installDefaultMocks: false` in composition-root tests (`gateway/app`)
+  // or vendor plugin tests that register real upstreams explicitly.
+  installDefaultMocks?: boolean;
   refreshUpstreamModels?: (target: { upstreamId: string; version: number }, runtimeLocation: string) => Promise<unknown>;
 }) => {
-  const { app, onReset, refreshUpstreamModels } = config;
+  const { app, onReset, installDefaultMocks = true, refreshUpstreamModels } = config;
 
   const setupAppTest = async (options: SetupOptions = {}): Promise<AppTestContext> => {
+    if (installDefaultMocks) {
+      installMockUpstreamRegistrations();
+    }
     const repo = new InMemoryRepo();
     initRepo(repo);
     initExternalResourceFetcher(() => Promise.resolve(new Response(null, { status: 404 })));
@@ -377,8 +274,9 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
 
     const adminKey = 'adminKey' in options ? options.adminKey : 'admin-test-key';
     initEnv(name => {
-      if (name !== 'ADMIN_KEY') return '';
-      return adminKey ?? undefined;
+      if (name === 'ADMIN_KEY') return adminKey ?? undefined;
+      if (name === 'NODE_ENV') return process.env.NODE_ENV;
+      return '';
     });
 
     onReset?.();
@@ -415,17 +313,10 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
     };
     await repo.apiKeys.save(apiKey);
 
-    const githubAccount = options.githubAccount ?? {
-      token: `ghu_${crypto.randomUUID().replace(/-/g, '')}`,
-      user: {
-        id: Math.floor(Math.random() * 1000000) + 1,
-        login: 'tester',
-        name: 'Test User',
-        avatar_url: 'https://example.com/avatar.png',
-      },
-    };
-    const copilotUpstream = options.copilotUpstream ?? buildCopilotUpstreamRecord(githubAccount);
-    await saveUpstreamForTest(repo.upstreams, copilotUpstream);
+    const upstream = options.upstream === undefined ? buildMockUpstreamRecord() : options.upstream;
+    if (upstream !== null) {
+      await saveUpstreamForTest(repo.upstreams, upstream);
+    }
 
     if (options.webSearchConfig !== undefined) {
       await repo.webSearchConfig.save(options.webSearchConfig);
@@ -433,7 +324,7 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
 
     const adminSession = (await repo.sessions.create(1)).id;
 
-    return { repo, adminKey: adminKey ?? '', adminSession, apiKey, githubAccount, copilotUpstream };
+    return { repo, adminKey: adminKey ?? '', adminSession, apiKey, upstream: upstream ?? buildMockUpstreamRecord() };
   };
 
   const warmModelsForTest = async (): Promise<void> => {

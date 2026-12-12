@@ -1,28 +1,22 @@
 import { test } from 'vitest';
 
-import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
+import { buildMockUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
-// A custom upstream is the easiest fixture to assert /completions against:
-// the operator declares the endpoint capability per-model, and the path
-// resolves to /v1/completions through the default pathOverrides table.
 const registerOpenAICompletionsUpstream = async (repo: Awaited<ReturnType<typeof setupAppTest>>['repo']): Promise<void> => {
   await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_completions',
     name: 'Passthrough Completions Provider',
     sortOrder: 100,
     config: {
       baseUrl: 'https://passthrough.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-passthrough',
       endpoints: {},
-      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      modelsFetch: { enabled: false },
     },
   }), {
     manualModels: [{
@@ -53,7 +47,7 @@ test('/v1/completions streaming forwards usage chunk when the client opted in', 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.hostname === 'passthrough.example.com' && url.pathname === '/v1/completions') {
+      if (url.hostname === 'passthrough.example.com' && url.pathname === '/completions') {
         return Promise.resolve(completionStream());
       }
       throw new Error(`Unhandled fetch ${request.url}`);

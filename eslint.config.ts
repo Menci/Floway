@@ -76,7 +76,22 @@ const UPSTREAMS_LAYER_PATTERNS = [
       '@floway-dev/web/*',
       '@floway-dev/web-*',
     ],
-    message: 'upstreams/* packages cannot import gateway/*, web/*, or platforms/*.',
+    message: 'upstreams/*/{runtime,shared} packages cannot import gateway/*, web/*, or platforms/*.',
+  },
+];
+
+const UPSTREAMS_CONTROL_PLANE_LAYER_PATTERNS = [
+  {
+    regex: '^@floway-dev/gateway(?:$|/|-(?!(?:contracts|dial|repo|runtime)(?:$|/)))',
+    message: 'upstreams/*/control-plane packages may only import gateway/{contracts,dial,repo,runtime} from gateway/*.',
+  },
+  {
+    group: [
+      '@floway-dev/web',
+      '@floway-dev/web/*',
+      '@floway-dev/web-*',
+    ],
+    message: 'upstreams/*/control-plane packages cannot import web/* or platforms/*.',
   },
 ];
 
@@ -91,10 +106,20 @@ const GATEWAY_LAYER_PATTERNS = [
   },
 ];
 
+const GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN = {
+  regex: '^@floway-dev/upstream-(?!control-plane(?:$|/)|shared(?:$|/))',
+  message: 'Only gateway/app may depend on concrete vendor upstream packages; other gateway/* packages must reach upstreams through @floway-dev/upstream, @floway-dev/upstream-shared, or @floway-dev/upstream-control-plane.',
+};
+
+const GATEWAY_NO_CONTROL_PLANE_OR_VENDOR_UPSTREAMS_PATTERN = {
+  regex: '^@floway-dev/upstream-(?!shared(?:$|/))',
+  message: 'Gateway data-plane, catalog, and scheduled packages must have no static dependency on concrete upstream packages; read registered upstreams through upstreamRegistry in @floway-dev/upstream.',
+};
+
 const SERVER_RUNTIME_PACKAGES = [
-  '@floway-dev/gateway',
   '@floway-dev/gateway-agent-setup',
   '@floway-dev/gateway-catalog',
+  '@floway-dev/gateway-control-plane',
   '@floway-dev/gateway-data-plane',
   '@floway-dev/gateway-dial',
   '@floway-dev/gateway-dump',
@@ -109,13 +134,22 @@ const SERVER_RUNTIME_PACKAGES = [
   '@floway-dev/translate',
   '@floway-dev/upstream',
   '@floway-dev/upstream-azure',
+  '@floway-dev/upstream-azure-control-plane',
   '@floway-dev/upstream-chatgpt',
+  '@floway-dev/upstream-chatgpt-control-plane',
   '@floway-dev/upstream-claude-code',
+  '@floway-dev/upstream-claude-code-control-plane',
+  '@floway-dev/upstream-control-plane',
   '@floway-dev/upstream-copilot',
+  '@floway-dev/upstream-copilot-control-plane',
   '@floway-dev/upstream-custom',
+  '@floway-dev/upstream-custom-control-plane',
   '@floway-dev/upstream-kimi-code',
+  '@floway-dev/upstream-kimi-code-control-plane',
   '@floway-dev/upstream-ollama',
+  '@floway-dev/upstream-ollama-control-plane',
   '@floway-dev/upstream-vertex',
+  '@floway-dev/upstream-vertex-control-plane',
 ] as const;
 
 const BROWSER_SHARED_PATTERNS = [
@@ -123,7 +157,7 @@ const BROWSER_SHARED_PATTERNS = [
     group: [
       'node:*',
       'cloudflare:*',
-      ...packageAndSubpaths([...SERVER_RUNTIME_PACKAGES, '@floway-dev/gateway-control-plane']),
+      ...packageAndSubpaths([...SERVER_RUNTIME_PACKAGES, '@floway-dev/gateway']),
     ],
     message: 'Browser-shared packages must stay runtime-independent and cannot import node:*, cloudflare:*, or server runtime packages.',
   },
@@ -139,9 +173,9 @@ const WEB_SERVER_RUNTIME_PATTERN = {
   message: 'Web packages cannot import server runtime packages.',
 };
 
-const WEB_CONTROL_PLANE_PATTERN = {
-  regex: '^@floway-dev/gateway-control-plane(?:$|/(?!app-type$))',
-  message: 'Web packages may only import types from @floway-dev/gateway-control-plane/app-type.',
+const WEB_GATEWAY_PATTERN = {
+  regex: '^@floway-dev/gateway(?:$|/(?!app-type$))',
+  message: 'Web packages may only import types from @floway-dev/gateway/app-type.',
 };
 
 const WEB_SUPPORT_DOMAIN_PATTERN = {
@@ -164,7 +198,7 @@ const WEB_SUPPORT_DOMAIN_PATTERN = {
 const WEB_RESTRICTED_IMPORT_PATTERNS = [
   ...RESTRICTED_IMPORT_PATTERNS,
   WEB_SERVER_RUNTIME_PATTERN,
-  WEB_CONTROL_PLANE_PATTERN,
+  WEB_GATEWAY_PATTERN,
 ];
 
 const WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS = [
@@ -175,7 +209,7 @@ const WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS = [
 const WEB_TEST_RESTRICTED_IMPORT_PATTERNS = [
   ...BASE_RESTRICTED_IMPORT_PATTERNS,
   WEB_SERVER_RUNTIME_PATTERN,
-  WEB_CONTROL_PLANE_PATTERN,
+  WEB_GATEWAY_PATTERN,
 ];
 
 const WEB_FLUENT_COMPONENTS_SYNTAX_RULE = {
@@ -192,12 +226,12 @@ const WEB_FLUENT_TOAST_SYNTAX_RULE = {
 // require declaration-level type imports for types-only boundaries.
 const WEB_COMMON_SYNTAX_RULES = [
   {
-    selector: 'ImportDeclaration[importKind!="type"][source.value="@floway-dev/gateway-control-plane/app-type"]',
-    message: 'Web packages must use import type for @floway-dev/gateway-control-plane/app-type.',
+    selector: 'ImportDeclaration[importKind!="type"][source.value="@floway-dev/gateway/app-type"]',
+    message: 'Web packages must use import type for @floway-dev/gateway/app-type.',
   },
   {
-    selector: 'ExportNamedDeclaration[exportKind!="type"][source.value="@floway-dev/gateway-control-plane/app-type"]',
-    message: 'Web packages must use export type for @floway-dev/gateway-control-plane/app-type.',
+    selector: 'ExportNamedDeclaration[exportKind!="type"][source.value="@floway-dev/gateway/app-type"]',
+    message: 'Web packages must use export type for @floway-dev/gateway/app-type.',
   },
   {
     // Griffel injects its sheet after the utility sheet, and `Text`'s root
@@ -248,8 +282,8 @@ const SERVER_RUNTIME_DIRS = [
   './libs/proxy/runtime',
   './libs/translate',
   './gateway/agent-setup/runtime',
-  './gateway/app',
   './gateway/catalog',
+  './gateway/control-plane',
   './gateway/data-plane',
   './gateway/dial',
   './gateway/dump',
@@ -311,14 +345,17 @@ const commonConfig: Linter.Config = {
         { target: './platforms/cloudflare', from: './platforms/node', message: 'Platform-target apps cannot import each other; share via libs/ or gateway/.' },
         { target: './platforms/node', from: './platforms/cloudflare', message: 'Platform-target apps cannot import each other; share via libs/ or gateway/.' },
         { target: './libs', from: ['./upstreams', './gateway', './web', './platforms'], message: 'libs/* and libs/*/* packages cannot import upstreams/*, gateway/*, web/*, or platforms/*.' },
-        { target: './upstreams', from: ['./gateway', './web', './platforms'], message: 'upstreams/* packages cannot import gateway/*, web/*, or platforms/*.' },
+        { target: ['./upstreams/*/runtime/**', './upstreams/*/shared/**'], from: ['./gateway', './web', './platforms'], message: 'upstreams/*/{runtime,shared} packages cannot import gateway/*, web/*, or platforms/*.' },
+        { target: './upstreams/*/control-plane/**', from: ['./web', './platforms'], message: 'upstreams/*/control-plane packages cannot import web/* or platforms/*.' },
+        { target: './upstreams/*/control-plane/**', from: './gateway', except: ['./contracts', './dial', './repo', './runtime'], message: 'upstreams/*/control-plane packages may only import gateway/{contracts,dial,repo,runtime} from gateway/*.' },
         { target: './gateway', from: ['./web', './platforms'], message: 'gateway/* packages cannot import web/* or platforms/*.' },
+        { target: './gateway/!(app)/**', from: './upstreams', except: ['./core'], message: 'Only gateway/app may import concrete vendor upstream packages; other gateway/* packages must reach upstreams through upstreams/core.' },
         { target: './web', from: ['./platforms', './libs/test-utils', ...SERVER_RUNTIME_DIRS], message: 'Web packages cannot import server runtime packages.' },
-        { target: './web', from: ['./libs/*/runtime/**', './upstreams/*/runtime/**', './gateway/*/runtime/**'], message: 'Web packages cannot import runtime packages.' },
-        { target: './web', from: './gateway/control-plane', except: ['./src/app-type.ts'], message: 'Web packages may only import types from @floway-dev/gateway-control-plane/app-type.' },
+        { target: './web', from: ['./libs/*/runtime/**', './upstreams/*/runtime/**', './upstreams/*/control-plane/**', './gateway/*/runtime/**'], message: 'Web packages cannot import runtime or upstream control-plane packages.' },
+        { target: './web', from: './gateway/app', except: ['./src/app-type.ts'], message: 'Web packages may only import types from @floway-dev/gateway/app-type.' },
         { target: WEB_SUPPORT_SRC_DIRS, from: ['./web/app', './gateway', './upstreams', './libs/proxy'], message: 'Shared web support packages cannot import web/app or domain packages.' },
-        { target: BROWSER_SHARED_SRC_DIRS, from: [...SERVER_RUNTIME_DIRS, './gateway/control-plane'], message: 'Browser-shared packages cannot import server runtime packages.' },
-        { target: BROWSER_SHARED_SRC_DIRS, from: ['./libs/*/runtime/**', './upstreams/*/runtime/**', './gateway/*/runtime/**'], message: 'Browser-shared packages cannot import runtime packages.' },
+        { target: BROWSER_SHARED_SRC_DIRS, from: [...SERVER_RUNTIME_DIRS, './gateway/app'], message: 'Browser-shared packages cannot import server runtime packages.' },
+        { target: BROWSER_SHARED_SRC_DIRS, from: ['./libs/*/runtime/**', './upstreams/*/runtime/**', './upstreams/*/control-plane/**', './gateway/*/runtime/**'], message: 'Browser-shared packages cannot import runtime or upstream control-plane packages.' },
       ],
     }],
 
@@ -468,6 +505,7 @@ const config: Linter.Config[] = [
       'libs/**/*.ts',
       'upstreams/*/shared/**/*.ts',
       'upstreams/*/runtime/**/*.ts',
+      'upstreams/*/control-plane/**/*.ts',
       'gateway/**/*.ts',
       'platforms/**/*.ts',
       'tools/**/*.ts',
@@ -538,12 +576,26 @@ const config: Linter.Config[] = [
     },
   },
   {
-    files: ['upstreams/**/*.ts'],
+    files: [
+      'upstreams/*/runtime/**/*.ts',
+      'upstreams/*/shared/**/*.ts',
+    ],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
           ...UPSTREAMS_LAYER_PATTERNS,
+        ],
+      }],
+    },
+  },
+  {
+    files: ['upstreams/*/control-plane/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          ...UPSTREAMS_CONTROL_PLANE_LAYER_PATTERNS,
         ],
       }],
     },
@@ -572,6 +624,19 @@ const config: Linter.Config[] = [
     },
   },
   {
+    files: ['gateway/**/*.ts'],
+    ignores: ['gateway/app/**'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          ...GATEWAY_LAYER_PATTERNS,
+          GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN,
+        ],
+      }],
+    },
+  },
+  {
     files: [
       'gateway/access-control/src/**/*.ts',
       'gateway/*/shared/src/**/*.ts',
@@ -583,24 +648,23 @@ const config: Linter.Config[] = [
           ...RESTRICTED_IMPORT_PATTERNS,
           ...GATEWAY_LAYER_PATTERNS,
           ...BROWSER_SHARED_PATTERNS,
+          GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN,
         ],
       }],
     },
   },
   {
     files: [
-      'gateway/data-plane/src/pipelines/**/*.ts',
-      'gateway/data-plane/src/routes.ts',
+      'gateway/data-plane/src/**/*.ts',
+      'gateway/catalog/src/**/*.ts',
+      'gateway/scheduled/src/**/*.ts',
     ],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
           ...GATEWAY_LAYER_PATTERNS,
-          {
-            group: ['@floway-dev/upstream-*'],
-            message: 'Gateway data-plane pipelines, routes, and GatewayServices must have no static dependency on @floway-dev/upstream-*; read registered upstreams from upstreamRegistry in @floway-dev/upstream.',
-          },
+          GATEWAY_NO_CONTROL_PLANE_OR_VENDOR_UPSTREAMS_PATTERN,
         ],
       }],
     },
@@ -728,12 +792,26 @@ const config: Linter.Config[] = [
     },
   },
   {
-    files: ['upstreams/*/*/__tests__/**/*.ts'],
+    files: [
+      'upstreams/*/runtime/__tests__/**/*.ts',
+      'upstreams/*/shared/__tests__/**/*.ts',
+    ],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...BASE_RESTRICTED_IMPORT_PATTERNS,
           ...UPSTREAMS_LAYER_PATTERNS,
+        ],
+      }],
+    },
+  },
+  {
+    files: ['upstreams/*/control-plane/__tests__/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...BASE_RESTRICTED_IMPORT_PATTERNS,
+          ...UPSTREAMS_CONTROL_PLANE_LAYER_PATTERNS,
         ],
       }],
     },
@@ -748,6 +826,22 @@ const config: Linter.Config[] = [
         patterns: [
           ...BASE_RESTRICTED_IMPORT_PATTERNS,
           ...GATEWAY_LAYER_PATTERNS,
+        ],
+      }],
+    },
+  },
+  {
+    files: [
+      'gateway/*/__tests__/**/*.ts',
+      'gateway/*/*/__tests__/**/*.ts',
+    ],
+    ignores: ['gateway/app/**'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...BASE_RESTRICTED_IMPORT_PATTERNS,
+          ...GATEWAY_LAYER_PATTERNS,
+          GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN,
         ],
       }],
     },

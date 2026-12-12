@@ -8,6 +8,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['__tests__/**/*_test.ts'],
-    setupFiles: ['@floway-dev/gateway-runtime/testing/setup-upstreams'],
+    setupFiles: ['@floway-dev/gateway-runtime/testing/setup'],
   },
 });

@@ -6,8 +6,7 @@
 //
 // We pick /v1/embeddings as the source under test because:
 //   - its acceptBinding gate is `kind === 'embedding'`, satisfied by any
-//     embedding-only custom upstream, with no per-endpoint Copilot setup
-//     required;
+//     embedding-only mock upstream;
 //   - its extractBilling reads the OpenAI-style `usage.prompt_tokens` off
 //     a 2xx JSON body, so a body with that shape triggers a real usage
 //     write;
@@ -17,26 +16,27 @@
 
 import { test, vi } from 'vitest';
 
-import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
+import { buildMockUpstreamRecord, flushAsyncWork, mockModelsResponse, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { jsonResponse, withMockedFetch, assertEquals } from '@floway-dev/test-utils';
-import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
+
+const EMBEDDING_MODELS = mockModelsResponse([
+  { id: 'custom-embed-model', kind: 'embedding', endpoints: { openaiEmbeddings: {} } },
+]);
 
 const registerOpenAIEmbeddingsUpstream = async (
   repo: Awaited<ReturnType<typeof setupAppTest>>['repo'],
-  ingressHeadersRules: { key: string; value: string | null }[] = [],
 ): Promise<void> => {
   await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_passthrough',
     name: 'Passthrough Embedding Provider',
     sortOrder: 100,
     config: {
       baseUrl: 'https://passthrough.example.com',
-      ingressHeadersRules,
       apiKey: 'sk-passthrough',
       endpoints: {},
+      modelsFetch: { enabled: true },
     },
   }));
 };
@@ -52,10 +52,10 @@ test('failover-http: usage-record failure does not turn upstream 2xx into 502', 
     await withMockedFetch(
       request => {
         const url = new URL(request.url);
-        if (url.hostname === 'passthrough.example.com' && url.pathname === '/v1/models') {
-          return jsonResponse({ object: 'list', data: [{ id: 'custom-embed-model' }] });
+        if (url.hostname === 'passthrough.example.com' && url.pathname === '/models') {
+          return jsonResponse(EMBEDDING_MODELS);
         }
-        if (url.hostname === 'passthrough.example.com' && url.pathname === '/v1/embeddings') {
+        if (url.hostname === 'passthrough.example.com' && url.pathname === '/embeddings') {
           assertEquals(request.headers.get('anthropic-beta'), null);
           assertEquals(request.headers.get('x-client-request-id'), null);
           assertEquals(request.headers.get('x-debug'), null);
@@ -98,14 +98,13 @@ test('failover-http: usage-record failure does not turn upstream 2xx into 502', 
 // and `up_b` second (sortOrder 200).
 const registerTwoOpenAIEmbeddingsUpstreams = async (repo: Awaited<ReturnType<typeof setupAppTest>>['repo']): Promise<void> => {
   await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_a', name: 'Upstream A', sortOrder: 100,
-    config: { baseUrl: 'https://up-a.example.com', apiKey: 'sk-a', endpoints: {}, ingressHeadersRules: [] },
+    config: { baseUrl: 'https://up-a.example.com', apiKey: 'sk-a', endpoints: {}, modelsFetch: { enabled: true } },
   }));
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_b', name: 'Upstream B', sortOrder: 200,
-    config: { baseUrl: 'https://up-b.example.com', apiKey: 'sk-b', endpoints: {}, ingressHeadersRules: [] },
+    config: { baseUrl: 'https://up-b.example.com', apiKey: 'sk-b', endpoints: {}, modelsFetch: { enabled: true } },
   }));
 };
 
@@ -118,14 +117,14 @@ test('failover-http: 5xx from the first candidate falls through to the next succ
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.pathname === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'custom-embed-model' }] });
+      if (url.pathname === '/models') {
+        return jsonResponse(EMBEDDING_MODELS);
       }
-      if (url.hostname === 'up-a.example.com' && url.pathname === '/v1/embeddings') {
+      if (url.hostname === 'up-a.example.com' && url.pathname === '/embeddings') {
         firstOpenAIEmbeddingsCalls += 1;
         return new Response('upstream boom', { status: 503 });
       }
-      if (url.hostname === 'up-b.example.com' && url.pathname === '/v1/embeddings') {
+      if (url.hostname === 'up-b.example.com' && url.pathname === '/embeddings') {
         secondOpenAIEmbeddingsCalls += 1;
         return jsonResponse({
           object: 'list',
@@ -161,13 +160,13 @@ test('failover-http: when every candidate returns non-2xx the most recent upstre
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.pathname === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'custom-embed-model' }] });
+      if (url.pathname === '/models') {
+        return jsonResponse(EMBEDDING_MODELS);
       }
-      if (url.hostname === 'up-a.example.com' && url.pathname === '/v1/embeddings') {
+      if (url.hostname === 'up-a.example.com' && url.pathname === '/embeddings') {
         return new Response('first upstream unavailable', { status: 503 });
       }
-      if (url.hostname === 'up-b.example.com' && url.pathname === '/v1/embeddings') {
+      if (url.hostname === 'up-b.example.com' && url.pathname === '/embeddings') {
         return new Response(JSON.stringify({ error: { message: 'rate limited' } }), {
           status: 429, headers: { 'content-type': 'application/json', 'retry-after': '17' },
         });
@@ -212,8 +211,8 @@ test.each([
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.pathname === '/v1/models') return jsonResponse({ object: 'list', data: [{ id: 'custom-embed-model' }] });
-      if (url.pathname !== '/v1/embeddings') throw new Error(`Unexpected fetch ${request.url}`);
+      if (url.pathname === '/models') return jsonResponse(EMBEDDING_MODELS);
+      if (url.pathname !== '/embeddings') throw new Error(`Unexpected fetch ${request.url}`);
       const behavior = url.hostname === 'up-a.example.com' ? first : second;
       calls.push(url.hostname);
       if (behavior === 'disabled') throw new Error('disabled upstream was called');
@@ -260,13 +259,13 @@ test('failover-http: throw during rollover attributes the error perf row to the 
     await withMockedFetch(
       request => {
         const url = new URL(request.url);
-        if (url.pathname === '/v1/models') {
-          return jsonResponse({ object: 'list', data: [{ id: 'custom-embed-model' }] });
+        if (url.pathname === '/models') {
+          return jsonResponse(EMBEDDING_MODELS);
         }
-        if (url.hostname === 'up-a.example.com' && url.pathname === '/v1/embeddings') {
+        if (url.hostname === 'up-a.example.com' && url.pathname === '/embeddings') {
           return new Response('first upstream unavailable', { status: 503 });
         }
-        if (url.hostname === 'up-b.example.com' && url.pathname === '/v1/embeddings') {
+        if (url.hostname === 'up-b.example.com' && url.pathname === '/embeddings') {
           throw new Error('simulated network error to up_b');
         }
         throw new Error(`Unhandled fetch ${request.url}`);

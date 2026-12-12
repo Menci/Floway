@@ -1,11 +1,10 @@
 import { expect, test } from 'vitest';
 
-import { buildCustomUpstreamRecord, copilotModels, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
+import { buildMockUpstreamRecord, mockModelsResponse, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { jsonResponse, withMockedFetch, assertEquals, assertExists } from '@floway-dev/test-utils';
-import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
-test('/v1/embeddings wraps scalar string input for Copilot upstream', async () => {
+test('/v1/embeddings forwards request fields and returns upstream JSON response', async () => {
   const { apiKey } = await setupAppTest();
   let forwardedBody:
     | {
@@ -19,19 +18,8 @@ test('/v1/embeddings wraps scalar string input for Copilot upstream', async () =
     async request => {
       const url = new URL(request.url);
 
-      if (url.hostname === 'update.code.visualstudio.com') {
-        return jsonResponse(['1.110.1']);
-      }
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({
-          token: 'copilot-access-token',
-          expires_at: 4102444800,
-          refresh_in: 3600,
-          endpoints: { api: 'https://api.individual.githubcopilot.com' },
-        });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'text-embedding-real', supported_endpoints: ['/embeddings'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'text-embedding-real', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }]));
       }
       if (url.pathname === '/embeddings') {
         forwardedBody = (await request.json()) as Record<string, unknown>;
@@ -66,32 +54,25 @@ test('/v1/embeddings wraps scalar string input for Copilot upstream', async () =
 
   assertExists(forwardedBody);
   assertEquals(forwardedBody.model, 'text-embedding-real');
-  assertEquals(forwardedBody.input, ['hello']);
+  assertEquals(forwardedBody.input, 'hello');
   assertEquals(forwardedBody.encoding_format, 'float');
 });
 
-// A custom upstream whose `/v1/models` fetch rejects is treated as
-// temporarily empty: the request resolves to 404 model-missing and the
-// upstream's raw HTTP status never reaches the client.
-test('/v1/embeddings reports a missing model when /v1/models rejects', async () => {
-  const { apiKey, repo } = await setupAppTest();
-  await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
+// An upstream whose `/models` fetch rejects is treated as temporarily empty:
+// the request resolves to 404 model-missing and the upstream's raw HTTP status
+// never reaches the client.
+test('/v1/embeddings reports a missing model when /models rejects', async () => {
+  const { apiKey, repo } = await setupAppTest({ upstream: null });
 
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_embed',
     name: 'Embedding Provider',
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
     sortOrder: 100,
-    createdAt: '2026-05-01T00:00:00.000Z',
-    optionOverrides: {},
-    disabledPublicModelIds: [],
     config: {
       baseUrl: 'https://embed.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-embed',
       endpoints: {},
+      modelsFetch: { enabled: true },
     },
   }));
 
@@ -99,7 +80,7 @@ test('/v1/embeddings reports a missing model when /v1/models rejects', async () 
     request => {
       const url = new URL(request.url);
 
-      if (url.hostname === 'embed.example.com' && url.pathname === '/v1/models') {
+      if (url.hostname === 'embed.example.com' && url.pathname === '/models') {
         return jsonResponse({ error: { message: 'bad embed key' } }, 403);
       }
 
