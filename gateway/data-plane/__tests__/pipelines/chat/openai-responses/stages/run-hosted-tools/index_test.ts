@@ -23,6 +23,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import { operationOk, transportError, type OperationStreamError } from '@floway-dev/upstream';
+import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const makeFunctionCallTurnEvents = (args: {
   readonly model: string;
@@ -130,7 +131,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-search',
-        enabledFlags: ['openai-responses-web-search-shim'],
+        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
       },
     });
 
@@ -216,7 +217,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-alpha',
-        enabledFlags: ['openai-responses-web-search-shim'],
+        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
       },
     });
 
@@ -272,7 +273,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-img',
-        enabledFlags: ['openai-responses-image-generation-shim'],
+        options: stubUpstreamOptions({ openaiResponsesImageGeneration: 'shim' }),
       },
       extraModels: [
         {
@@ -345,7 +346,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-img-partials',
-        enabledFlags: ['openai-responses-image-generation-shim'],
+        options: stubUpstreamOptions({ openaiResponsesImageGeneration: 'shim' }),
       },
       extraModels: [
         {
@@ -451,7 +452,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-panic-r2',
-        enabledFlags: ['openai-responses-web-search-shim'],
+        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
       },
     });
 
@@ -527,7 +528,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-img-err-host',
-        enabledFlags: ['openai-responses-image-generation-shim'],
+        options: stubUpstreamOptions({ openaiResponsesImageGeneration: 'shim' }),
       },
       extraModels: [
         {
@@ -603,7 +604,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-img-transport',
-        enabledFlags: ['openai-responses-image-generation-shim'],
+        options: stubUpstreamOptions({ openaiResponsesImageGeneration: 'shim' }),
       },
       extraModels: [
         {
@@ -702,7 +703,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-img-edit-transcode',
-        enabledFlags: ['openai-responses-image-generation-shim'],
+        options: stubUpstreamOptions({ openaiResponsesImageGeneration: 'shim' }),
       },
       extraModels: [
         {
@@ -823,7 +824,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-alpha',
-        enabledFlags: ['openai-responses-web-search-shim'],
+        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
       },
     });
 
@@ -899,7 +900,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-local-ws-throw',
-        enabledFlags: ['openai-responses-web-search-shim'],
+        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
       },
     });
 
@@ -1011,7 +1012,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-transport-r2',
-        enabledFlags: ['openai-responses-web-search-shim'],
+        options: stubUpstreamOptions({ openaiResponsesWebSearch: 'shim' }),
       },
     });
 

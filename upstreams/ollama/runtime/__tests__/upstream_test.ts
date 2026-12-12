@@ -41,7 +41,7 @@ const buildRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord =>
   updatedAt: '2026-06-19T00:00:00.000Z',
   config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test' },
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,
@@ -97,7 +97,7 @@ describe('ollamaUpstreamRegistration', () => {
       });
       const gptoss = models.find(m => m.id === 'gpt-oss:120b')!;
       expect(gptoss.kind).toBe('chat');
-      expect(Array.isArray(gptoss.enabledFlags)).toBe(true);
+      expect(gptoss.options.openaiResponsesStore).toBe('force-false');
       expect(Object.keys(gptoss.endpoints).sort()).toEqual([
         'anthropicMessages',
         'openaiChatCompletions',

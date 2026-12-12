@@ -23,7 +23,7 @@ const baseRecord: UpstreamRecord = {
     apiKey: '  ollama_test  ',
   },
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,

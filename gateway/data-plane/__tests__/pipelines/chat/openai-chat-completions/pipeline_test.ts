@@ -42,6 +42,7 @@ import {
   type OperationStreamError,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const textDecoder = new TextDecoder();
 const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
@@ -55,7 +56,7 @@ const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRe
   sortOrder: 0,
   config: {},
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [{ id: 'direct_fetch' }],
   modelPrefix: null,
@@ -207,13 +208,13 @@ describe('chat/openai-chat-completions pipeline', () => {
     });
   });
 
-  it('preserves foldsExclusiveCacheTokens fail-loud RangeError when usage-exclusive-cached-tokens contradicts total_tokens', async () => {
+  it('preserves foldsExclusiveCacheTokens fail-loud RangeError when usageCachedTokensAccounting=exclusive contradicts total_tokens', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({
         id: 'gpt-exclusive',
         endpoints: { openaiChatCompletions: {} },
-        enabledFlags: ['usage-exclusive-cached-tokens'],
+        options: stubUpstreamOptions({ usageCachedTokensAccounting: 'exclusive' }),
       }),
     ]);
 
@@ -228,7 +229,7 @@ describe('chat/openai-chat-completions pipeline', () => {
               model: 'gpt-exclusive',
               choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: 'stop' }],
             });
-            // Inclusive total (100 + 20 = 120) contradicts enabled `usage-exclusive-cached-tokens` flag -> MUST throw RangeError!
+            // Inclusive total (100 + 20 = 120) contradicts usageCachedTokensAccounting=exclusive -> MUST throw RangeError!
             yield ok({
               id: 'chatcmpl_bad',
               object: 'chat.completion.chunk' as const,
@@ -255,7 +256,7 @@ describe('chat/openai-chat-completions pipeline', () => {
         body: jsonBody({ model: 'gpt-exclusive', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
       }, { logs });
       expect(sseRes.status).toBe(200);
-      expect(sseRes.bodyText).toContain('usage-exclusive-cached-tokens is enabled');
+      expect(sseRes.bodyText).toContain('usageCachedTokensAccounting is set to exclusive');
       expect(logs.some(entry => entry.level === 'error')).toBe(true);
 
       const panicResp = openaiChatCompletionsRoute.renderHostError({ kind: 'panic', error: new RangeError('exclusive mismatch') })['inbound.http.response'];
@@ -307,13 +308,13 @@ describe('chat/openai-chat-completions pipeline', () => {
       makeTestUpstreamModel({
         id: 'deepseek-r1',
         endpoints: { openaiChatCompletions: {} },
-        enabledFlags: [
-          'vendor-deepseek',
-          'strip-prompt-cache-key',
-          'disable-reasoning-on-forced-tool-choice',
-          'rewrite-developer-to-system',
-          'rewrite-mid-conv-system-to-user',
-        ],
+        options: stubUpstreamOptions({
+          vendorDialect: 'deepseek',
+          stripPromptCacheKey: true,
+          disableReasoningOnForcedToolChoice: true,
+          instructionRole: 'system',
+          inlineSystem: 'rewrite-all',
+        }),
       }),
     ]);
     await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_ds_b', sortOrder: 1 }), [

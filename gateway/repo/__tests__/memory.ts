@@ -1,7 +1,6 @@
 import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
 import { partitionTelemetryOverviewRecords } from './telemetry-overview-oracle.ts';
 import { normalizeDisabledPublicModelIds } from '../src/disabled-public-models.ts';
-import { normalizeFlagOverrides } from '../src/flag-overrides.ts';
 import { groupNameKey } from '../src/group-names.ts';
 import { AUTOMATIC_REFRESH_INTERVAL_MS, storedModelErrorMessage } from '../src/models-cache-contract.ts';
 import { modelsRefreshRetryAt } from '../src/models-refresh-backoff.ts';
@@ -110,7 +109,7 @@ import {
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
-import { hasLocalManualCatalog, normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { hasLocalManualCatalog, normalizeOptionOverrides, normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 const SEED_ADMIN_USER: User = {
   id: SEED_ADMIN_USER_ID,
@@ -1524,7 +1523,7 @@ const cloneUpstreamRecord = (upstream: StoredUpstreamRecord): StoredUpstreamReco
   config: structuredClone(upstream.config),
   state: upstream.state === null || upstream.state === undefined ? null : structuredClone(upstream.state),
   modelsCache: structuredClone(upstream.modelsCache),
-  flagOverrides: normalizeFlagOverrides(upstream.flagOverrides),
+  optionOverrides: normalizeOptionOverrides(upstream.optionOverrides),
   disabledPublicModelIds: normalizeDisabledPublicModelIds(upstream.disabledPublicModelIds),
   proxyFallbackList: normalizeProxyFallbackList(upstream.proxyFallbackList),
   modelPrefix: structuredClone(upstream.modelPrefix),

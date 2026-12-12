@@ -6,7 +6,12 @@ import { describe, expect, it } from 'vitest';
 
 import en from '../../src/i18n/locales/en';
 import { BILLING_METRICS, MODEL_KINDS } from '@floway-dev/protocols/common';
-import { ALL_UPSTREAM_KINDS, OPTIONAL_FLAG_IDS } from '@floway-dev/upstream-shared';
+import {
+  ALL_UPSTREAM_KINDS,
+  UPSTREAM_OPTION_GROUPS,
+  UPSTREAM_OPTION_IDS,
+  UPSTREAM_OPTION_SPECS,
+} from '@floway-dev/upstream-shared';
 import { isPlural, leafKeys, pluralBase } from '@floway-dev/web-i18n/testing';
 
 const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -136,7 +141,16 @@ describe('translation key usage', () => {
   it.each([
     ['models.aliases.kind', MODEL_KINDS],
     ['models.editor.pricingMetrics', BILLING_METRICS],
-    ['upstreams.editor.flags.entries', OPTIONAL_FLAG_IDS.flatMap(id => [`${id}.label`, `${id}.description`])],
+    ['upstreams.editor.options.groups', UPSTREAM_OPTION_GROUPS],
+    ['upstreams.editor.options.entries', UPSTREAM_OPTION_IDS.flatMap(id => {
+      const spec = UPSTREAM_OPTION_SPECS[id];
+      return [
+        `${id}.label`,
+        `${id}.description`,
+        `${id}.details`,
+        ...(spec.kind === 'enum' ? spec.values.map(choice => `${id}.values.${choice}`) : []),
+      ];
+    })],
     ['upstreams.kinds', ALL_UPSTREAM_KINDS.flatMap(kind => [`${kind}.label`, `${kind}.description`])],
     // The badge's own union. Reached only as `i18nKey={`…badges.${badge.limit}`}`,
     // so no literal spells these and neither direction of the scan above can see

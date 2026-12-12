@@ -32,6 +32,7 @@ import { HttpTransportError } from '@floway-dev/http';
 import { compile, compose, createStream, defineTerminal, ok, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { operationOk, protocolOpSpaces } from '@floway-dev/upstream';
+import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -291,17 +292,17 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-shaped',
-        enabledFlags: [
-          'openai-responses-agent-message-shim',
-          'openai-responses-standalone-tool-output-shim',
-          'openai-responses-store-false',
-          'strip-prompt-cache-key',
-          'empty-tools-tool-choice-none',
-          'openai-responses-null-unresolved-function-call-namespace',
-          'rewrite-developer-to-system',
-          'disable-reasoning-on-forced-tool-choice',
-          'vendor-deepseek',
-        ],
+        options: stubUpstreamOptions({
+          openaiResponsesAgentMessages: 'shim',
+          openaiResponsesStandaloneToolOutput: 'shim',
+          openaiResponsesStore: 'force-false',
+          stripPromptCacheKey: true,
+          emptyToolsToolChoiceNone: true,
+          openaiResponsesNullUnresolvedFunctionCallNamespace: true,
+          instructionRole: 'system',
+          disableReasoningOnForcedToolChoice: true,
+          vendorDialect: 'deepseek',
+        }),
       },
     });
 

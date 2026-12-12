@@ -560,7 +560,7 @@ describe('sendHttpStage', () => {
       updatedAt: '2026-01-01T00:00:00Z',
       config: { project: 'p1' },
       state: { cached: true },
-      flagOverrides: {},
+      optionOverrides: {},
       disabledPublicModelIds: [],
       proxyFallbackList: [{ id: 'direct_fetch' }],
       modelPrefix: null,

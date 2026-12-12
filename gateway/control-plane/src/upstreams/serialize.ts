@@ -3,7 +3,7 @@ import type {
   FullSerializedUpstreamRecord,
   RedactedSerializedUpstreamRecord,
 } from './types.ts';
-import { upstreamRegistry, type FlagOverrides, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamKind, type UpstreamRecord } from '@floway-dev/upstream';
+import { upstreamRegistry, type ProxyFallbackEntry, type UpstreamKind, type UpstreamModelConfig, type UpstreamOptionOverrides, type UpstreamRecord } from '@floway-dev/upstream';
 import { assertAzureUpstreamRecord } from '@floway-dev/upstream-azure';
 import { assertChatGPTUpstreamRecord, assertChatGPTUpstreamState } from '@floway-dev/upstream-chatgpt';
 import { assertClaudeCodeUpstreamRecord, assertClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code';
@@ -26,8 +26,8 @@ const serializeBase = (upstream: UpstreamRecord) => ({
   sort_order: upstream.sortOrder,
   created_at: upstream.createdAt,
   updated_at: upstream.updatedAt,
-  flag_overrides: { ...upstream.flagOverrides },
-  flag_defaults: upstreamRegistry.get(upstream.kind).defaultFlags,
+  option_overrides: { ...upstream.optionOverrides },
+  option_defaults: upstreamRegistry.get(upstream.kind).defaultOptions,
   disabled_public_model_ids: [...upstream.disabledPublicModelIds],
   proxy_fallback_list: upstream.proxyFallbackList.map(entry => entry.colos === undefined
     ? { id: entry.id }
@@ -229,8 +229,8 @@ const blueprintBase = (kind: UpstreamKind) => ({
   sort_order: 0,
   created_at: '',
   updated_at: '',
-  flag_overrides: {} as FlagOverrides,
-  flag_defaults: upstreamRegistry.get(kind).defaultFlags,
+  option_overrides: {} as UpstreamOptionOverrides,
+  option_defaults: upstreamRegistry.get(kind).defaultOptions,
   disabled_public_model_ids: [] as string[],
   proxy_fallback_list: [] as ProxyFallbackEntry[],
   model_prefix: null,

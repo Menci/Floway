@@ -1,4 +1,4 @@
-export * from './flags.ts';
+export * from './options.ts';
 export * from './model-config.ts';
 export * from './model.ts';
 export * from './record.ts';

@@ -17,6 +17,7 @@ import type {
   OpenAIResponsesCompactionResultEx,
 } from '@floway-dev/protocols/openai-responses';
 import { operationOk } from '@floway-dev/upstream';
+import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => {
   it('dispatches native /v1/responses/compact without a dummy stream flag, strips store/stream, meters usage, and replaces session snapshot', async () => {
@@ -151,7 +152,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-compact-shim',
-        enabledFlags: ['openai-responses-compact-shim'],
+        options: stubUpstreamOptions({ openaiResponsesCompaction: 'shim' }),
       },
     });
 
@@ -245,7 +246,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-trigger-shim',
-        enabledFlags: ['openai-responses-compact-shim'],
+        options: stubUpstreamOptions({ openaiResponsesCompaction: 'shim' }),
       },
     });
 
@@ -282,12 +283,12 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       model: {
         id: 'gpt-compact-collab',
         endpoints: { openaiResponses: {} },
-        enabledFlags: [
-          'openai-responses-collaboration-shim',
-          'openai-responses-web-search-shim',
-          'disable-reasoning-on-forced-tool-choice',
-          'vendor-deepseek',
-        ],
+        options: stubUpstreamOptions({
+          openaiResponsesCollaboration: 'shim',
+          openaiResponsesWebSearch: 'shim',
+          disableReasoningOnForcedToolChoice: true,
+          vendorDialect: 'deepseek',
+        }),
       },
     });
 

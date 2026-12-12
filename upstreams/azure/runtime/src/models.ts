@@ -1,9 +1,9 @@
 import { assertAzureUpstreamRecord } from './config.ts';
-import { AZURE_DEFAULT_FLAGS } from './defaults.ts';
+import { AZURE_DEFAULT_OPTIONS } from './defaults.ts';
 import { kindForEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
-  resolveEffectiveFlags,
+  resolveEffectiveOptions,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamRecord,
@@ -15,7 +15,7 @@ export const projectAzureModels = (
 ): UpstreamModel[] => {
   const azure = assertAzureUpstreamRecord(record);
   return manualModels.map(model => {
-    const enabledFlags = resolveEffectiveFlags([AZURE_DEFAULT_FLAGS, azure.flagOverrides, model.flagOverrides]);
+    const options = resolveEffectiveOptions(AZURE_DEFAULT_OPTIONS, [azure.optionOverrides, model.optionOverrides]);
     const endpoints = model.endpoints;
     const kind = kindForEndpoints(endpoints);
     return {
@@ -28,7 +28,7 @@ export const projectAzureModels = (
       kind,
       endpoints,
       upstreamData: { upstreamModelId: model.upstreamModelId },
-      enabledFlags,
+      options,
       opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
       // A Foundry decision deployment answers the System One contract; the
       // dialect is not the operator's to choose.

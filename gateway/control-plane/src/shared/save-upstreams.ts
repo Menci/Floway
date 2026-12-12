@@ -4,12 +4,12 @@ import { scheduleUpstreamModelsRefresh, supportsManualModels, upstreamRequiresNe
 import type { StoredUpstreamRecord, UpstreamModelEntry, UpstreamModelsWritePayload } from '@floway-dev/gateway-repo';
 import { getRepo, isModelsCacheDue, MODEL_CATALOG_REVISION, serializeStoredConfig, serializeStoredState } from '@floway-dev/gateway-repo';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { resolveEffectiveFlags, upstreamRegistry, type UpstreamKind, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { resolveEffectiveOptions, upstreamRegistry, type UpstreamKind, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
 import { assertOllamaUpstreamRecord } from '@floway-dev/upstream-ollama';
 
 const getUpstreamRegistration = (kind: UpstreamKind) => upstreamRegistry.get(kind);
-const flagDefaultsForKind = (kind: UpstreamKind) => upstreamRegistry.get(kind).defaultFlags;
+const optionDefaultsForKind = (kind: UpstreamKind) => upstreamRegistry.get(kind).defaultOptions;
 
 export interface SaveRefreshContext {
   readonly runtimeLocation: string | null;
@@ -88,7 +88,7 @@ const planReplaceModelsWrite = async (
   const repo = getRepo();
   const kindChanged = previous.kind !== next.kind;
   const configChanged = serializeStoredConfig(previous.config) !== serializeStoredConfig(next.config);
-  const flagsChanged = serializeStoredConfig(previous.flagOverrides) !== serializeStoredConfig(next.flagOverrides);
+  const optionsChanged = serializeStoredConfig(previous.optionOverrides) !== serializeStoredConfig(next.optionOverrides);
   const transportChanged = serializeStoredConfig(previous.proxyFallbackList) !== serializeStoredConfig(next.proxyFallbackList);
 
   let previousManualModels: readonly UpstreamModelConfig[] = [];
@@ -103,7 +103,7 @@ const planReplaceModelsWrite = async (
   }
   const effectiveManual = nextManualModels ?? previousManualModels;
 
-  const modelInputsChanged = kindChanged || configChanged || flagsChanged || manualModelsChanged;
+  const modelInputsChanged = kindChanged || configChanged || optionsChanged || manualModelsChanged;
   const hadError = previous.modelsCache.lastError !== null;
   if (!modelInputsChanged && !transportChanged) {
     if (!previous.enabled && next.enabled) {
@@ -151,12 +151,12 @@ const planReplaceModelsWrite = async (
     if (sameRemoteConnection(previous, next)) {
       const existingAuto = await repo.upstreamModels.listByUpstream(next.id, { source: 'auto' });
       const overriddenIds = new Set(effectiveManual.map(model => model.upstreamModelId));
-      const upstreamFlags = resolveEffectiveFlags([flagDefaultsForKind(next.kind), next.flagOverrides]);
+      const upstreamOptions = resolveEffectiveOptions(optionDefaultsForKind(next.kind), [next.optionOverrides]);
       const keptAuto: UpstreamModelEntry[] = existingAuto
         .filter(({ model }) => !overriddenIds.has(model.upstreamModelId))
         .map(({ model }) => ({
           source: 'auto',
-          model: flagsChanged ? { ...model, enabledFlags: upstreamFlags } : model,
+          model: optionsChanged ? { ...model, options: upstreamOptions } : model,
         }));
       const manualRemoved = previousManualModels.some(prev => !overriddenIds.has(prev.upstreamModelId));
       const clearErrorForTransport = transportChanged && hadError;
@@ -179,9 +179,9 @@ const planReplaceModelsWrite = async (
   }
 
   // Remote-only providers (copilot, chatgpt, claude-code, kimi-code):
-  // flag-only edits keep existing models live (SWR) while marking stale;
+  // option-only edits keep existing models live (SWR) while marking stale;
   // credential/host/region edits clear stale rows and trigger immediate refresh.
-  if (!kindChanged && !configChanged && flagsChanged) {
+  if (!kindChanged && !configChanged && optionsChanged) {
     return {
       modelsWrite: { cacheAction: { kind: 'mark-stale' } },
       needsBackgroundRefresh: true,

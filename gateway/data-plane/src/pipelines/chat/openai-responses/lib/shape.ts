@@ -4,7 +4,7 @@ import {
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import { hasFlag, type FlagId } from '@floway-dev/upstream';
+import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
 // Covers both generate and compact: every non-Responses target is reachable
 // via the compact shim, which pivots compact to generate dispatch.
@@ -17,12 +17,11 @@ export const openaiResponsesTargetPicker = chatTargetPicker([
 
 export const applyOpenAIResponsesRoleCompatibility = (
   payload: CanonicalOpenAIResponsesPayload,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload => {
-  const rewriteSystemToDeveloper = hasFlag(flags, 'rewrite-system-to-developer');
-  const rewriteDeveloperToSystem = hasFlag(flags, 'rewrite-developer-to-system');
-  const rewriteMidConvSystemToUser = hasFlag(flags, 'rewrite-mid-conv-system-to-user');
-  if (!rewriteSystemToDeveloper && !rewriteDeveloperToSystem && !rewriteMidConvSystemToUser) {
+  const instructionRole = options.instructionRole;
+  const rewriteMidConvSystemToUser = options.inlineSystem === 'rewrite-all';
+  if (instructionRole === 'preserve' && !rewriteMidConvSystemToUser) {
     return payload;
   }
 
@@ -30,10 +29,9 @@ export const applyOpenAIResponsesRoleCompatibility = (
   let mutated = false;
   const input = payload.input.map(item => {
     let mapped: CanonicalOpenAIResponsesInputItem = item;
-    if (mapped.type === 'message' && rewriteSystemToDeveloper && mapped.role === 'system') {
+    if (mapped.type === 'message' && instructionRole === 'developer' && mapped.role === 'system') {
       mapped = { ...mapped, role: 'developer' };
-    }
-    if (mapped.type === 'message' && rewriteDeveloperToSystem && mapped.role === 'developer') {
+    } else if (mapped.type === 'message' && instructionRole === 'system' && mapped.role === 'developer') {
       mapped = { ...mapped, role: 'system' };
     }
     const isSystemMessage = mapped.type === 'message' && mapped.role === 'system';
@@ -52,9 +50,9 @@ export const applyOpenAIResponsesRoleCompatibility = (
 // https://github.com/github/copilot-cli/issues/5400
 export const nullOpenAIResponsesUnresolvedFunctionCallNamespace = (
   payload: CanonicalOpenAIResponsesPayload,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload => {
-  if (!hasFlag(flags, 'openai-responses-null-unresolved-function-call-namespace')) {
+  if (!options.openaiResponsesNullUnresolvedFunctionCallNamespace) {
     return payload;
   }
 
@@ -94,18 +92,18 @@ const hasForcedToolChoice = (payload: CanonicalOpenAIResponsesPayload): boolean 
 
 export const disableOpenAIResponsesReasoningOnForcedToolChoice = (
   payload: CanonicalOpenAIResponsesPayload,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload => {
-  if (!hasFlag(flags, 'disable-reasoning-on-forced-tool-choice')) return payload;
+  if (!options.disableReasoningOnForcedToolChoice) return payload;
   if (!hasForcedToolChoice(payload)) return payload;
   return { ...payload, reasoning: { effort: 'none' } };
 };
 
 export const normalizeOpenAIResponsesEmptyToolsToolChoice = (
   payload: CanonicalOpenAIResponsesPayload,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload => {
-  if (!hasFlag(flags, 'empty-tools-tool-choice-none')) return payload;
+  if (!options.emptyToolsToolChoiceNone) return payload;
   if (!Array.isArray(payload.tools) || payload.tools.length !== 0) return payload;
   if (collectOpenAIResponsesTools(payload).length !== 0) return payload;
   return { ...payload, tool_choice: 'none' };
@@ -113,9 +111,9 @@ export const normalizeOpenAIResponsesEmptyToolsToolChoice = (
 
 export const stripOpenAIResponsesPromptCacheKey = (
   payload: CanonicalOpenAIResponsesPayload,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload => {
-  if (!hasFlag(flags, 'strip-prompt-cache-key')) return payload;
+  if (!options.stripPromptCacheKey) return payload;
   if (payload.prompt_cache_key === undefined) return payload;
   const { prompt_cache_key: _stripped, ...restPayload } = payload;
   return restPayload;
@@ -124,9 +122,9 @@ export const stripOpenAIResponsesPromptCacheKey = (
 // https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
 export const normalizeOpenAIResponsesVendorDeepSeek = (
   payload: CanonicalOpenAIResponsesPayload,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload => {
-  if (!hasFlag(flags, 'vendor-deepseek')) return payload;
+  if (options.vendorDialect !== 'deepseek') return payload;
   if (payload.reasoning?.effort !== 'none') return payload;
   const { reasoning: _stripped, ...restPayload } = payload;
   const next = { ...restPayload, thinking: { type: 'disabled' } };
@@ -136,9 +134,9 @@ export const normalizeOpenAIResponsesVendorDeepSeek = (
 // https://www.alibabacloud.com/help/en/model-studio/deep-thinking
 export const normalizeOpenAIResponsesVendorQwen = (
   payload: CanonicalOpenAIResponsesPayload,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload => {
-  if (!hasFlag(flags, 'vendor-qwen')) return payload;
+  if (options.vendorDialect !== 'qwen') return payload;
   if (payload.reasoning?.effort !== 'none') return payload;
   const { reasoning: _stripped, ...restPayload } = payload;
   const next = { ...restPayload, enable_thinking: false };
@@ -147,9 +145,9 @@ export const normalizeOpenAIResponsesVendorQwen = (
 
 export const forceOpenAIResponsesStoreFalse = (
   payload: CanonicalOpenAIResponsesPayload,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): CanonicalOpenAIResponsesPayload => {
-  if (!hasFlag(flags, 'openai-responses-store-false')) return payload;
+  if (options.openaiResponsesStore !== 'force-false') return payload;
   if (payload.store === false) return payload;
   return { ...payload, store: false };
 };

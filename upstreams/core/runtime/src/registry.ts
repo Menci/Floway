@@ -2,7 +2,7 @@ import type { UpstreamPipelineMap } from './pipeline/space.ts';
 import type { UpstreamRuntimeRepo } from './repo.ts';
 import type { UpstreamScheduledOptions } from './scheduled.ts';
 import type { Fetcher } from '@floway-dev/http';
-import type { FlagDefaults, UpstreamModelConfig, UpstreamModel, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream-shared';
+import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamOptionDefaults, UpstreamRecord } from '@floway-dev/upstream-shared';
 
 export interface UpstreamGetModelsOptions {
   readonly fetcher: Fetcher;
@@ -11,12 +11,12 @@ export interface UpstreamGetModelsOptions {
 }
 
 // Complete upstream registration for one `UpstreamKind`: static pipeline map
-// for data-plane dispatch plus management hooks (`defaultFlags`, `getModels`,
+// for data-plane dispatch plus management hooks (`defaultOptions`, `getModels`,
 // optional `runScheduledTask`). Each `@floway-dev/upstream-*` package
 // registers itself into the process-wide `upstreamRegistry` singleton on import.
 export interface UpstreamRegistration {
   readonly kind: UpstreamKind;
-  readonly defaultFlags: FlagDefaults;
+  readonly defaultOptions: UpstreamOptionDefaults;
   readonly pipelines: UpstreamPipelineMap;
   readonly getModels: (record: UpstreamRecord, options: UpstreamGetModelsOptions) => Promise<readonly UpstreamModel[]>;
   readonly projectManualModels?: (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]) => readonly UpstreamModel[];

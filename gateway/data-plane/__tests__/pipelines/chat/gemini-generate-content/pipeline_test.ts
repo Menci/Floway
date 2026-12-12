@@ -59,6 +59,7 @@ import {
   type OutboundHttpFramedResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const textDecoder = new TextDecoder();
 const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
@@ -72,7 +73,7 @@ const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRe
   sortOrder: 0,
   config: {},
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [{ id: 'direct_fetch' }],
   modelPrefix: null,
@@ -550,7 +551,10 @@ describe('chat/gemini-generate-content pipeline', () => {
       makeTestUpstreamModel({
         id: 'gemini-2.5-pro-shaped',
         endpoints: { geminiGenerateContent: {} },
-        enabledFlags: ['disable-reasoning-on-forced-tool-choice', 'empty-tools-tool-choice-none'],
+        options: stubUpstreamOptions({
+          disableReasoningOnForcedToolChoice: true,
+          emptyToolsToolChoiceNone: true,
+        }),
       }),
     ]);
 

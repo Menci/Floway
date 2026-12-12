@@ -12,7 +12,6 @@ import {
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
-  hasFlag,
   operationOk,
   type OperationStreamError,
   type ProtocolOperationResult,
@@ -39,9 +38,8 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const flags = req.model.enabledFlags;
-    const isDeepSeek = hasFlag(flags, 'vendor-deepseek');
-    const declaredExclusive = hasFlag(flags, 'usage-exclusive-cached-tokens');
+    const isDeepSeek = req.model.options.vendorDialect === 'deepseek';
+    const declaredExclusive = req.model.options.usageCachedTokensAccounting === 'exclusive';
     const identity = `${req.upstream.id}/${req.model.id}`;
 
     const res = await scope.next(req);

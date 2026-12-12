@@ -26,7 +26,7 @@ import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
 import { BILLING_METRICS, canonicalizePricingSelector, normalizeModelPrefix, type BillingMetric, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { parseProxyUri } from '@floway-dev/proxy-config';
-import { ALL_UPSTREAM_KINDS, normalizeUpstreamMetricIdentity, parseFlagOverridesWire, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamKind, type UpstreamRecord } from '@floway-dev/upstream';
+import { ALL_UPSTREAM_KINDS, normalizeUpstreamMetricIdentity, parseOptionOverridesWire, type ProxyFallbackEntry, type UpstreamKind, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import { assertAzureUpstreamRecord } from '@floway-dev/upstream-azure';
 import { assertChatGPTUpstreamRecord, assertChatGPTUpstreamState } from '@floway-dev/upstream-chatgpt';
 import { assertClaudeCodeUpstreamRecord, assertClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code';
@@ -167,6 +167,9 @@ const upstreamWireSchema = parsedBy((value): ImportedUpstream => {
   if (hasOwn(wire, 'enabled_fixes')) {
     throw new Error("legacy 'enabled_fixes' field is no longer supported; re-export with current code");
   }
+  if (hasOwn(wire, 'flag_overrides')) {
+    throw new Error("legacy 'flag_overrides' field is no longer supported; re-export with current code");
+  }
   const kind = parseValue(upstreamKindSchema, wire.kind);
   const enabled = parseValue(z.boolean({ error: 'enabled must be a boolean' }), wire.enabled);
   const sortOrder = Math.floor(parseValue(finiteSortOrderSchema, wire.sort_order));
@@ -188,7 +191,7 @@ const upstreamWireSchema = parsedBy((value): ImportedUpstream => {
     sortOrder,
     createdAt: parseValue(nonEmptyStringSchema('created_at'), wire.created_at),
     updatedAt: parseValue(nonEmptyStringSchema('updated_at'), wire.updated_at),
-    flagOverrides: parseValue(parsedBy(parseFlagOverridesWire), wire.flag_overrides),
+    optionOverrides: parseValue(parsedBy(parseOptionOverridesWire), wire.option_overrides),
     disabledPublicModelIds: parseValue(parsedBy(parseDisabledPublicModelIdsWire).optional().default([]), wire.disabled_public_model_ids),
     proxyFallbackList: parseValue(proxyFallbackListSchema, wire.proxy_fallback_list),
     modelPrefix: parseValue(parsedBy(normalizeModelPrefix).optional().default(null), wire.model_prefix),
