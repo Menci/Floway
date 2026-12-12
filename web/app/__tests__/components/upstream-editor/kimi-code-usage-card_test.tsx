@@ -2,6 +2,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { i18n } from '../../../src/i18n';
+import '../../../src/upstreams';
 import { primeDefaultSession } from '../../test-session';
 import { currentUsage, kimiCodeRecord, legacyUsage } from '../upstreams/kimi-code-fixture';
 import { KimiCodeUsageCard } from '@floway-dev/upstream-kimi-code-web';

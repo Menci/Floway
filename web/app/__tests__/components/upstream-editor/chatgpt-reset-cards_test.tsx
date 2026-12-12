@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '../../../src/i18n';
+import '../../../src/upstreams';
 import { upstreamRecord } from '../../api/upstream-fixture';
 import { primeDefaultSession } from '../../test-session';
 import { ChatGPTResetCards, type ChatGPTRecord } from '@floway-dev/upstream-chatgpt-web';

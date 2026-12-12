@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import type { UpstreamRecord } from '../../../src/api/types';
 import { i18n } from '../../../src/i18n';
+import '../../../src/upstreams';
 import { upstreamRecord } from '../../api/upstream-fixture';
 import { primeDefaultSession } from '../../test-session';
 import { creditBalance, usageTotals, pairedUsage } from '../upstreams/ollama-usage-fixture';

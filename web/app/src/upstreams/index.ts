@@ -1,4 +1,4 @@
-import { authFetch } from '../api/client';
+import { authFetch } from '../api/auth-fetch';
 import { useUserPreferences } from '../lib/use-preferences';
 import { azureWebPlugin } from '@floway-dev/upstream-azure-web';
 import { chatgptWebPlugin } from '@floway-dev/upstream-chatgpt-web';
