@@ -21,6 +21,7 @@ import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema
 import { normalizeDisabledPublicModelIds } from '../repo/disabled-public-models.ts';
 import { CUSTOM_API_KEY_MAX_LENGTH, KEY_SOURCES } from '../shared/api-key-tokens.ts';
 import { RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '../shared/retention.ts';
+import { codexAutoReviewFallbacksSchema } from '@floway-dev/agent-setup';
 import { isTelemetryBucketGranularity, kindForEndpoints, MODEL_KINDS, parseNonNegativeDecimalString, QUOTA_DISPLAYS, RERANK_PROTOCOLS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
 import { ALL_UPSTREAM_KINDS, type FlagOverrides, MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, parseFlagOverridesWire, UPSTREAM_HUE_DEGREES } from '@floway-dev/upstream';
 
@@ -809,17 +810,22 @@ export const SITE_NAME_MAX_LENGTH = 64;
 
 // An absent or blank name is the operator clearing the override; the built-in
 // default lives in the dashboard, not in the database.
-export const siteSettingsBody = z.object({
-  site_name: z.string()
-    .max(SITE_NAME_MAX_LENGTH, { error: `site_name must be at most ${SITE_NAME_MAX_LENGTH} characters` })
-    .nullish()
-    .transform(value => value == null || value.trim() === '' ? null : value.trim()),
+const siteNameSchema = z.string()
+  .max(SITE_NAME_MAX_LENGTH, { error: `site_name must be at most ${SITE_NAME_MAX_LENGTH} characters` })
+  .trim()
+  .nullable()
+  .transform(value => value === '' ? null : value);
+
+export const siteSettingsBody = z.object({ site_name: siteNameSchema.default(null) });
+export const adminSiteSettingsBody = z.strictObject({
+  site_name: siteNameSchema.exactOptional(),
+  codex_auto_review_fallbacks: codexAutoReviewFallbacksSchema.exactOptional(),
 });
 
 // --- data transfer ---
 
 export const importBody = z.object({
-  version: z.literal(28, { error: 'version must be 28 — older export formats are not supported; re-export from the current deployment' }),
+  version: z.literal([28, 29], { error: 'version must be 28 or 29' }),
   mode: z.enum(['merge', 'replace'], { error: "mode must be 'merge' or 'replace'" }),
   data: z.unknown().exactOptional(),
 });

@@ -2090,7 +2090,7 @@ const zhHansCN = {
         },
         error: '导入失败',
         errorInvalidJson: '所选文件不是有效的 JSON 文件。',
-        errorUnsupportedVersion: '此备份文件的格式版本为 {{found}}，而当前 Floway 需要版本 {{expected}}。',
+        errorUnsupportedVersion: '此备份文件使用格式版本 {{found}}。当前 Floway 支持 {{expected}}。',
         errorInvalidStructure: '所选文件不符合预期的 Floway 备份结构。',
         errorReadFile: '无法读取所选备份文件。',
         previewLabel: {

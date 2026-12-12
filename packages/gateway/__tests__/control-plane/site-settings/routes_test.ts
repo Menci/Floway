@@ -35,3 +35,44 @@ test('clearing the name restores the built-in default', async () => {
   assertEquals(await cleared.json(), { site_name: null });
   assertEquals(await (await getSettings()).json(), { site_name: null });
 });
+
+test('only admins can read or change reviewer rules and branding updates preserve them', async () => {
+  const { adminSession, repo } = await setupAppTest();
+  const url = '/api/site-settings/config';
+  const headers = { 'content-type': 'application/json', 'x-floway-session': adminSession };
+  const userHeaders = { ...headers, 'x-floway-session': (await repo.sessions.create(2)).id };
+  const preview = '/api/site-settings/auto-review-preview';
+  assertEquals((await requestApp(preview, {})).status, 401);
+  assertEquals((await requestApp(preview, { headers: userHeaders })).status, 403);
+  assertEquals(await (await requestApp(preview, { headers })).json(), { slugs: [] });
+  const fallbacks = ['team/review-.*', 'codex-auto-review'];
+  const body = JSON.stringify({ site_name: 'Team', codex_auto_review_fallbacks: fallbacks });
+  assertEquals((await requestApp(url, {})).status, 401);
+  assertEquals((await requestApp(url, { headers: userHeaders })).status, 403);
+  assertEquals((await requestApp(url, { method: 'PUT', headers: userHeaders, body })).status, 403);
+  assertEquals(await (await requestApp(url, { headers })).json(), {
+    site_name: null,
+    codex_auto_review_fallbacks: ['codex-auto-review'],
+  });
+  assertEquals((await requestApp(url, { method: 'PUT', headers, body })).status, 200);
+  await requestApp('/api/site-settings', { method: 'PUT', headers, body: JSON.stringify({ site_name: 'New' }) });
+  assertEquals(await (await requestApp(url, { headers })).json(), {
+    site_name: 'New',
+    codex_auto_review_fallbacks: fallbacks,
+  });
+  assertEquals(await (await getSettings()).json(), { site_name: 'New' });
+  const update = (changes: object) => requestApp(url, { method: 'PUT', headers, body: JSON.stringify(changes) });
+  for (const invalid of [['('], ['  '], 'reviewer', null]) {
+    assertEquals((await update({ codex_auto_review_fallbacks: invalid })).status, 400);
+  }
+  assertEquals((await update({ unknown: [] })).status, 400);
+  assertEquals(await (await update({ codex_auto_review_fallbacks: [] })).json(), {
+    site_name: 'New',
+    codex_auto_review_fallbacks: [],
+  });
+  await update({ codex_auto_review_fallbacks: fallbacks });
+  assertEquals(await (await update({ site_name: null })).json(), {
+    site_name: null,
+    codex_auto_review_fallbacks: fallbacks,
+  });
+});

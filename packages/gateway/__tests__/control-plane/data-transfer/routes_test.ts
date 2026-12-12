@@ -296,7 +296,7 @@ const doExport = async (app: Hono, includePerformance = false) => {
   return (await resp.json()) as Record<string, any>;
 };
 
-const doImport = async (app: Hono, mode: string, data: unknown, version: unknown = 28) => {
+const doImport = async (app: Hono, mode: string, data: unknown, version: unknown = 29) => {
   const resp = await app.request('/import', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -317,7 +317,7 @@ const latestImportData = (overrides: Record<string, unknown> = {}) => ({
   upstreamMetrics: [],
   performanceIncluded: false,
   searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-  siteSettings: { siteName: null },
+  siteSettings: { siteName: null, codexAutoReviewFallbacks: [] },
   ...overrides,
 });
 
@@ -354,12 +354,12 @@ describe.each([
 
 const EMPTY_ACCESS_TRANSFER = { groups: [], accessRecords: [] } as const;
 
-test('import rejects any version other than the current one before deleting data', async () => {
+test('import rejects unsupported versions before deleting data', async () => {
   const { app, repo } = setup();
   await repo.apiKeys.save(KEY_A);
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
 
-  const VERSION_ERROR = 'version must be 28 — older export formats are not supported; re-export from the current deployment';
+  const VERSION_ERROR = 'version must be 28 or 29';
   const previousV25 = await doImport(app, 'replace', latestImportData(), 25);
   const previousV11 = await doImport(app, 'replace', latestImportData(), 11);
   const ancientVersion = await doImport(app, 'replace', { apiKeys: [] }, 1);
@@ -413,7 +413,7 @@ test('import replace writes upstreams and clears replaced collections', async ()
       jina: { apiKey: '' },
       passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     },
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, codexAutoReviewFallbacks: [] },
   });
 
   assertEquals(result.status, 200);
@@ -574,7 +574,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, codexAutoReviewFallbacks: [] },
   });
   const badUsage = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -586,7 +586,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, codexAutoReviewFallbacks: [] },
   });
   const badUpstream = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -598,7 +598,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, codexAutoReviewFallbacks: [] },
   });
   const badFixes = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -610,7 +610,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, codexAutoReviewFallbacks: [] },
   });
   const badWebSearchUsage = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -622,7 +622,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, codexAutoReviewFallbacks: [] },
   });
 
   assertEquals(badApiKeys.status, 400);
@@ -796,7 +796,28 @@ test('v28 replace import refuses payload missing user 1', async () => {
   expect(result.body.error).toContain('user 1');
 });
 
-test('a full v28 export re-imports verbatim — the export→import round trip is closed', async () => {
+test.each(['merge', 'replace'])('imports v28 settings in %s mode without losing the site name', async mode => {
+  const { app, repo } = setup();
+  await repo.siteSettings.save({ codexAutoReviewFallbacks: [] });
+  const data = latestImportData({ siteSettings: { siteName: 'Existing' } });
+  assertEquals((await doImport(app, mode, data, 28)).status, 200);
+  assertEquals(await repo.siteSettings.get(), {
+    siteName: 'Existing',
+    codexAutoReviewFallbacks: mode === 'merge' ? [] : ['codex-auto-review'],
+  });
+});
+
+test('replace rejects missing or malformed reviewer rules before writing data', async () => {
+  const { app, repo } = setup();
+  await repo.apiKeys.save(KEY_A);
+  for (const codexAutoReviewFallbacks of [undefined, ['(']]) {
+    const data = latestImportData({ siteSettings: { siteName: null, codexAutoReviewFallbacks } });
+    assertEquals((await doImport(app, 'replace', data)).status, 400);
+    assertEquals(await repo.apiKeys.list(), [KEY_A]);
+  }
+});
+
+test('a full v29 export re-imports verbatim — the export→import round trip is closed', async () => {
   const { app, repo } = setup();
   await repo.users.save(SEED_ADMIN);
   await repo.users.save(USER_BOB);
@@ -821,13 +842,17 @@ test('a full v28 export re-imports verbatim — the export→import round trip i
   };
   await repo.webSearchConfig.save(config);
 
+  const rules = ['team/review-.*', 'codex-auto-review'];
+  await repo.siteSettings.save({ codexAutoReviewFallbacks: rules });
   const exported = await doExport(app, true);
-  assertEquals(exported.version, 28);
+  assertEquals(exported.version, 29);
+  await repo.siteSettings.save({ codexAutoReviewFallbacks: [] });
 
   // Replace-import the export's own `data`, verbatim. If the export emits any
   // shape the import parser rejects, this 400s — the round trip is the
   // invariant, so this test fails the moment the two sides drift.
-  const result = await doImport(app, 'replace', exported.data, 28);
+  const result = await doImport(app, 'replace', exported.data, exported.version);
+  assertEquals((await repo.siteSettings.get()).codexAutoReviewFallbacks, rules);
   assertEquals(result.status, 200);
   assertEquals(result.body.imported, { users: 2, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 4, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
 

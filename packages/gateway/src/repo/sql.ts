@@ -81,7 +81,7 @@ import {
 import { bucketForTtftMs, bucketForTpotUs } from '../shared/performance-histogram.ts';
 import { parseServerSecret } from '../shared/server-secret.ts';
 import { assertWebSearchBackendName, type WebSearchConfig } from '../shared/web-search-backends.ts';
-import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
+import { AgentSetupTokenCollisionError, codexAutoReviewFallbacksSchema } from '@floway-dev/agent-setup';
 import type { SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 import { addDecimalStrings, canonicalPricingSelectorKey, defaultUserPreferences, parseBillingMetric, parseModelKind, parseNonNegativeDecimalString, parsePricingSelectorKey, parseStoredUserPreferences, serializeUserPreferences, type AliasSelection, type AnnouncedMetadata, type UserPreferences } from '@floway-dev/protocols/common';
 import { parsePerformanceOperation } from '@floway-dev/upstream';
@@ -1252,18 +1252,24 @@ class SqlSiteSettingsRepo implements SiteSettingsRepo {
 
   async get(): Promise<SiteSettings> {
     const row = await this.db
-      .prepare('SELECT site_name FROM site_settings WHERE id = 1')
-      .first<{ site_name: string | null }>();
+      .prepare('SELECT site_name, codex_auto_review_fallbacks FROM site_settings WHERE id = 1')
+      .first<{ site_name: string | null; codex_auto_review_fallbacks: string }>();
     if (!row) throw new Error('site_settings singleton row missing');
-    return { siteName: row.site_name };
+    return {
+      siteName: row.site_name,
+      codexAutoReviewFallbacks: codexAutoReviewFallbacksSchema.parse(JSON.parse(row.codex_auto_review_fallbacks)),
+    };
   }
 
-  async save(settings: SiteSettings): Promise<void> {
+  async save(settings: Partial<SiteSettings>): Promise<void> {
     await this.db
       .prepare(`UPDATE site_settings
-         SET site_name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         SET site_name = CASE WHEN ? THEN ? ELSE site_name END,
+             codex_auto_review_fallbacks = COALESCE(?, codex_auto_review_fallbacks),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = 1`)
-      .bind(settings.siteName)
+      .bind(settings.siteName !== undefined ? 1 : 0, settings.siteName ?? null,
+        settings.codexAutoReviewFallbacks === undefined ? null : JSON.stringify(settings.codexAutoReviewFallbacks))
       .run();
   }
 }

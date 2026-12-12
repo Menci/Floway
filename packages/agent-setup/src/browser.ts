@@ -5,6 +5,8 @@
 
 export type * from './configuration.ts';
 
+export { codexAutoReviewFallbacksSchema, DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS, selectCodexAutoReviewer } from './codex-auto-review.ts';
+
 export {
   resolveAgentSetupProvider,
   agentSetupProviderSchema,

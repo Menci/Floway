@@ -24,10 +24,11 @@ import { supportsManualModels } from '../../upstreams/models-refresh.ts';
 import { type exportQuery, type importBody } from '../schemas.ts';
 import { saveUpstreams } from '../shared/save-upstreams.ts';
 import { type FullSerializedUpstreamRecord, upstreamRecordToFullJson } from '../upstreams/serialize.ts';
+import { DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS } from '@floway-dev/agent-setup';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 
 interface ExportPayload {
-  version: 28;
+  version: typeof EXPORT_VERSION;
   exportedAt: string;
   data: {
     users: User[];
@@ -47,7 +48,7 @@ interface ExportPayload {
   };
 }
 
-const EXPORT_VERSION = 28;
+const EXPORT_VERSION = 29;
 
 const validateApiKeyIdentities = (records: readonly ApiKey[], existing: readonly ApiKey[], mode: 'merge' | 'replace'): string | null => {
   const ids = new Map<string, number>();
@@ -160,10 +161,15 @@ export const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
 };
 
 export const importData = async (c: CtxWithJson<typeof importBody>) => {
-  const { mode, data: rawData } = c.req.valid('json');
+  const { mode, version, data: rawData } = c.req.valid('json');
   const parsed = parseImportData(rawData);
   if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
   const { users, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings } = parsed.data;
+
+  if (siteSettings.codexAutoReviewFallbacks === undefined) {
+    if (version !== 28) return c.json({ error: 'siteSettings.codexAutoReviewFallbacks is required' }, 400);
+    if (mode === 'replace') siteSettings.codexAutoReviewFallbacks = [...DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS];
+  }
 
   const repo = getRepo();
   // Merge mode needs each key's prior dump policy to identify transitions that

@@ -2124,7 +2124,7 @@ const en = {
         },
         error: 'Import failed',
         errorInvalidJson: 'The selected file is not valid JSON.',
-        errorUnsupportedVersion: 'This backup file uses format version {{found}}, but this Floway version expects version {{expected}}.',
+        errorUnsupportedVersion: 'This backup file uses format version {{found}}. This version of Floway supports {{expected}}.',
         errorInvalidStructure: 'The selected file does not match the expected Floway backup structure.',
         errorReadFile: 'The selected backup file could not be read.',
         previewLabel: {

@@ -8,7 +8,7 @@ import { parseDisabledPublicModelIdsWire } from '../../repo/disabled-public-mode
 import { isOpenAIResponsesRetentionSeconds, OPENAI_RESPONSES_RETENTION_MAX_SECONDS, OPENAI_RESPONSES_RETENTION_MIN_SECONDS } from '../../repo/openai-responses-retention.ts';
 import { isDirectFallbackId, normalizeProxyFallbackList } from '../../repo/proxy-fallback-list.ts';
 import { SEED_ADMIN_USER_ID } from '../../repo/seed-admin.ts';
-import type { ApiKey, Group, SiteSettings, UpstreamMetricRecord, PerformanceMetric, PerformanceTelemetryRecord, UsageRecord, User, WebSearchUsageRecord } from '../../repo/types.ts';
+import type { ApiKey, Group, UpstreamMetricRecord, PerformanceMetric, PerformanceTelemetryRecord, UsageRecord, User, WebSearchUsageRecord } from '../../repo/types.ts';
 import { PASSWORD_HASH_SCHEME } from '../../shared/passwords.ts';
 import { RETENTION_MAX_SECONDS } from '../../shared/retention.ts';
 import { parseServerSecret } from '../../shared/server-secret.ts';
@@ -18,6 +18,7 @@ import { USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { validateManualModels } from '../shared/manual-models.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
+import { codexAutoReviewFallbacksSchema } from '@floway-dev/agent-setup';
 import { BILLING_METRICS, canonicalizePricingSelector, type BillingMetric, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { parseProxyUri } from '@floway-dev/proxy';
 import { ALL_UPSTREAM_KINDS, normalizeModelPrefix, normalizeUpstreamHue, normalizeUpstreamMetricIdentity, parseFlagOverridesWire, parsePerformanceOperation, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamKind, type UpstreamRecord } from '@floway-dev/upstream';
@@ -51,7 +52,7 @@ export interface ParsedImportData {
   performance: PerformanceTelemetryRecord[];
   performanceIncluded: boolean;
   searchConfig: WebSearchConfig;
-  siteSettings: SiteSettings;
+  siteSettings: z.infer<typeof siteSettingsSchema>;
 }
 
 export type ImportDataParseResult = { type: 'ok'; data: ParsedImportData } | { type: 'invalid'; error: string };
@@ -505,6 +506,7 @@ const upstreamMetricsSchema = parsedBy((value): UpstreamMetricRecord => {
 // must be able to express it. Trimming matches the write route, which keeps a
 // re-import of an export byte-identical.
 const siteSettingsSchema = z.object({
+  codexAutoReviewFallbacks: codexAutoReviewFallbacksSchema.exactOptional(),
   siteName: z.string().max(64).nullable().transform(value => value == null || value.trim() === '' ? null : value.trim()),
 }).strict();
 
@@ -619,7 +621,7 @@ export const parseImportData = (value: unknown): ImportDataParseResult => {
     return { type: 'invalid', error: `invalid searchConfig: ${messageFor(cause)}` };
   }
 
-  let siteSettings: SiteSettings;
+  let siteSettings: ParsedImportData['siteSettings'];
   try {
     siteSettings = parseValue(siteSettingsSchema, value.siteSettings);
   } catch (cause) {

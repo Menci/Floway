@@ -457,11 +457,12 @@ export interface SiteSettings {
   // null = this deployment has not chosen a name; the dashboard renders its
   // built-in default and keeps tracking it across releases.
   siteName: string | null;
+  codexAutoReviewFallbacks: string[];
 }
 
 export interface SiteSettingsRepo {
   get(): Promise<SiteSettings>;
-  save(settings: SiteSettings): Promise<void>;
+  save(settings: Partial<SiteSettings>): Promise<void>;
 }
 
 export interface WebSearchConfigRepo {

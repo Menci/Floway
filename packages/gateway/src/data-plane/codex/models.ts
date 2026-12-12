@@ -21,6 +21,7 @@ import type { User } from '../../repo/types.ts';
 import { loadModelListingCatalog } from '../models/load.ts';
 import type { AddressableIdEntry } from '../shared/listing/addressable.ts';
 import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
+import { DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS, selectCodexAutoReviewer } from '@floway-dev/agent-setup';
 import { chatgptCodexModelMetadata } from '@floway-dev/upstream-chatgpt';
 
 // Pure transformation: client catalog + addressable entries →
@@ -31,6 +32,7 @@ export const assembleCodexCatalog = (
   catalog: CodexCatalog,
   addressable: readonly AddressableIdEntry[],
   capabilities: CodexCatalogCapabilities = {},
+  fallbacks: readonly string[] = DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS,
 ): CodexCatalog => {
   const catalogBySlug = new Map<string, CatalogModel>();
   const catalogTierById = new Map<string, CodexServiceTier>();
@@ -101,6 +103,10 @@ export const assembleCodexCatalog = (
     if (model.input_modalities?.length === 0) continue;
     models.push(model);
   }
+  // Codex reads the parent model's override before applying its own defaults.
+  // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/ext/guardian-reviewer/src/model.rs#L41-L55
+  const reviewer = selectCodexAutoReviewer(models.map(model => model.slug), fallbacks);
+  for (const model of models) model.auto_review_model_override = reviewer;
   return { models };
 };
 
@@ -109,8 +115,9 @@ export const loadCodexCatalog = async (
   userAgent: string | undefined,
   upstreamIds: readonly string[] | null,
 ): Promise<CodexCatalog> => {
-  const [resolution, listing] = await Promise.all([
+  const [resolution, settings, listing] = await Promise.all([
     resolveCodexCatalog(userAgent),
+    getRepo().siteSettings.get(),
     loadModelListingCatalog(subject, upstreamIds, getRepo().modelAliases),
   ]);
   const merged = mergeAliasesIntoModels({
@@ -131,5 +138,5 @@ export const loadCodexCatalog = async (
     if (entry === undefined) throw new Error(`Codex catalog model ${model.id} has no listed addressable entry`);
     return entry;
   });
-  return assembleCodexCatalog(resolution.catalog, addressable, resolution.capabilities);
+  return assembleCodexCatalog(resolution.catalog, addressable, resolution.capabilities, settings.codexAutoReviewFallbacks);
 };

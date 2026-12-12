@@ -106,7 +106,7 @@ import { usageMetricRows } from '../../src/repo/usage-metrics.ts';
 import { bucketForTtftMs, bucketForTpotUs } from '../../src/shared/performance-histogram.ts';
 import { assertWebSearchBackendName, type WebSearchConfig } from '../../src/shared/web-search-backends.ts';
 import { hasLocalManualCatalog } from '../../src/upstreams/models-refresh.ts';
-import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
+import { AgentSetupTokenCollisionError, DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS } from '@floway-dev/agent-setup';
 import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamModelSource, type UpstreamRecord } from '@floway-dev/upstream';
 
@@ -1072,14 +1072,17 @@ class MemoryPerformanceRepo implements PerformanceRepo {
 }
 
 class MemorySiteSettingsRepo implements SiteSettingsRepo {
-  private settings: SiteSettings = { siteName: null };
+  private settings: SiteSettings = {
+    siteName: null,
+    codexAutoReviewFallbacks: [...DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS],
+  };
 
   get(): Promise<SiteSettings> {
-    return Promise.resolve({ ...this.settings });
+    return Promise.resolve(structuredClone(this.settings));
   }
 
-  save(settings: SiteSettings): Promise<void> {
-    this.settings = { ...settings };
+  save(settings: Partial<SiteSettings>): Promise<void> {
+    this.settings = { ...this.settings, ...structuredClone(settings) };
     return Promise.resolve();
   }
 }

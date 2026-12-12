@@ -23,7 +23,7 @@ const validBackup = (overrides: Record<string, unknown> = {}) => JSON.stringify(
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: null,
-    siteSettings: { siteName: null },
+    siteSettings: { siteName: null, codexAutoReviewFallbacks: [] },
   },
   ...overrides,
 });
@@ -58,10 +58,10 @@ describe('backup and restore operation surfaces', () => {
     selectBackupFile('{bad json');
     expect(await screen.findByText(i18n.t('backupRestore.import.errorInvalidJson'))).toBeTruthy();
 
-    selectBackupFile(validBackup({ version: BACKUP_FILE_VERSION - 1 }));
+    selectBackupFile(validBackup({ version: BACKUP_FILE_VERSION + 1 }));
     expect(await screen.findByText(i18n.t('backupRestore.import.errorUnsupportedVersion', {
-      found: String(BACKUP_FILE_VERSION - 1),
-      expected: String(BACKUP_FILE_VERSION),
+      found: String(BACKUP_FILE_VERSION + 1),
+      expected: '28, 29',
     }))).toBeTruthy();
 
     selectBackupFile(validBackup({
@@ -79,11 +79,25 @@ describe('backup and restore operation surfaces', () => {
         performance: [],
         performanceIncluded: false,
         searchConfig: null,
-        siteSettings: { siteName: null },
+        siteSettings: { siteName: null, codexAutoReviewFallbacks: [] },
       },
     }));
     expect(await screen.findByText(i18n.t('backupRestore.import.errorInvalidStructure'))).toBeTruthy();
     expect(screen.getByText('data.performance')).toBeTruthy();
+  });
+
+  it('passes a v28 backup to the gateway with its original version', async () => {
+    const submitted: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      submitted.push(JSON.parse(String(init?.body)));
+      return Response.json({ imported: {} });
+    }));
+    renderPage();
+    const legacy = JSON.parse(validBackup({ version: 28 }));
+    delete legacy.data.siteSettings.codexAutoReviewFallbacks;
+    selectBackupFile(JSON.stringify(legacy));
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('backupRestore.import.button') }));
+    await waitFor(() => expect(submitted).toEqual([{ version: 28, mode: 'merge', data: legacy.data }]));
   });
 
   it('reveals summary, 8-counter preview, flush warning, and import CTA once a valid backup is loaded', async () => {

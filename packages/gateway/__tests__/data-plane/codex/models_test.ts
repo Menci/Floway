@@ -45,6 +45,22 @@ const entry = (
 const entries = (...models: InternalModel[]): AddressableIdEntry[] => models.map(m => entry(m));
 
 describe('assembleCodexCatalog', () => {
+  test('only defaults to a reviewer listed under its exact public slug', () => {
+    const reviewer = chat('codex-auto-review');
+    const catalog = {
+      models: [
+        { slug: reviewer.id },
+        { slug: 'parent', auto_review_model_override: null },
+        { slug: 'pinned', auto_review_model_override: 'pinned' },
+      ],
+    };
+    const parents = entries(chat('parent'), chat('pinned'), chat('custom/codex-auto-review'));
+    const overrides = (reviewEntry: AddressableIdEntry) =>
+      assembleCodexCatalog(catalog, [...parents, reviewEntry]).models.map(model => model.auto_review_model_override);
+    expect(overrides(entry(reviewer))).toEqual([reviewer.id, reviewer.id, reviewer.id, reviewer.id]);
+    expect(overrides(entry(reviewer, true))).toEqual([null, null, null]);
+  });
+
   test('uses the primary ChatGPT provider default for a prefixed model without a matching client entry', () => {
     const provider = meta('primary', 'chatgpt');
     const model = chat('codex/future-model', 'Future', 600000);
