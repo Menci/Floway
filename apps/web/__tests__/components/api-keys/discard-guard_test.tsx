@@ -15,6 +15,7 @@ const apiKey: ApiKey = {
   id: 'first',
   name: 'First key',
   key: 'sk-first',
+  enabled: true,
   upstream_ids: null,
   randomize_upstreams: false,
   created_at: '2026-01-01T00:00:00.000Z',

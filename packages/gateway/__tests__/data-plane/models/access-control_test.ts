@@ -73,6 +73,7 @@ test('restricted data-plane aliases keep gateway-wide metadata and caller-scoped
     deletedAt: null,
     dumpRetentionSeconds: null,
     openaiResponsesRetentionSeconds: 0,
+    enabled: true,
     randomizeUpstreams: false,
   });
   await repo.apiKeys.save({
@@ -86,6 +87,7 @@ test('restricted data-plane aliases keep gateway-wide metadata and caller-scoped
     deletedAt: null,
     dumpRetentionSeconds: null,
     openaiResponsesRetentionSeconds: 0,
+    enabled: true,
     randomizeUpstreams: false,
   });
 

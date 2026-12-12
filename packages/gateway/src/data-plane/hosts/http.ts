@@ -1,12 +1,14 @@
-import type { Context } from 'hono';
+import type { Context, Next } from 'hono';
 
 import { parseMultipartZeroCopy } from './multipart.ts';
 import { DumpAccumulator } from '../../dump/accumulator.ts';
 import {
   apiKeyFromContext,
+  authenticateRequest,
   effectiveUpstreamIdsFromContext,
   userFromContext,
   type AuthedContext,
+  type AuthFailure,
 } from '../../middleware/auth.ts';
 import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { gatewayRuntimeBindingsFromContext } from '../../runtime/bindings.ts';
@@ -18,6 +20,7 @@ import {
   toOwnedBytes,
   type GatewayAuth,
   type GatewayServices,
+  type HostErrorRenderer,
   type InboundHttpRequest,
   type InboundHttpResponse,
 } from '../pipelines/common/index.ts';
@@ -135,6 +138,34 @@ export const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
 const allowsBody = (status: number): boolean =>
   status !== 204 && status !== 205 && status !== 304 && (status < 100 || status >= 200);
 
+export const renderBufferedInboundHttpResponse = (response: InboundHttpResponse): Response => {
+  const { head, body } = response['inbound.http.response'];
+  if (body.kind === 'sse') {
+    throw new Error('renderHostError must return a buffered InboundHttpResponse');
+  }
+  const headers = headersToPlainEntries(head.headers);
+  const allowedBytes = allowsBody(head.status) ? serializeBufferedHttpResponseBody(body) : null;
+  return new Response(allowedBytes, {
+    status: head.status,
+    headers: new Headers(headers),
+  });
+};
+
+export const createDataPlaneAuthMiddleware = (
+  resolveRenderHostError: (c: AuthedContext) => HostErrorRenderer,
+) => async (c: AuthedContext, next: Next): Promise<Response | undefined> => {
+  let failure: AuthFailure | null;
+  try {
+    failure = await authenticateRequest(c, { allowSession: false });
+  } catch (error) {
+    return renderBufferedInboundHttpResponse(resolveRenderHostError(c)({ kind: 'panic', error }));
+  }
+  if (failure !== null) {
+    return renderBufferedInboundHttpResponse(resolveRenderHostError(c)({ kind: 'authorization_failed', failure }));
+  }
+  await next();
+};
+
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
   if (totalBytes === 0) return new Uint8Array(0);
   if (chunks.length === 1) return chunks[0]!;
@@ -191,7 +222,7 @@ export const servePipelineHttp = async (
   c: AuthedContext,
   options: {
     readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-    readonly panicResponse: (error: unknown) => InboundHttpResponse;
+    readonly renderHostError: HostErrorRenderer;
   },
 ): Promise<Response> => {
   const startedAt = Date.now();
@@ -257,10 +288,10 @@ export const servePipelineHttp = async (
       return new Response(null, { status: 499 });
     }
 
-    const panicRes = options.panicResponse(error);
+    const panicRes = options.renderHostError({ kind: 'panic', error });
     const { head: panicHead, body: panicBody } = panicRes['inbound.http.response'];
     if (panicBody.kind === 'sse') {
-      throw new Error('panicResponse must return a buffered InboundHttpResponse');
+      throw new Error('renderHostError must return a buffered InboundHttpResponse');
     }
 
     const panicHeaders = headersToPlainEntries(panicHead.headers);

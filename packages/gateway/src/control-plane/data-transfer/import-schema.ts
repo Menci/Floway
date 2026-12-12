@@ -232,6 +232,7 @@ const openaiResponsesRetentionSchema = parsedBy((value): number => {
 
 const apiKeySchema = parsedBy((value): ApiKey => {
   const wire = parseRecord(value, 'record must be an object');
+  const enabled = parseValue(z.boolean({ error: 'enabled must be a boolean' }), wire.enabled);
   const upstreamIds = parseValue(upstreamIdsSchema, wire.upstreamIds);
   const randomizeUpstreams = parseValue(z.boolean({ error: 'randomizeUpstreams must be a boolean' }), wire.randomizeUpstreams);
   const userId = parseValue(positiveIntegerSchema('userId'), wire.userId);
@@ -254,6 +255,7 @@ const apiKeySchema = parsedBy((value): ApiKey => {
     serverSecret,
     createdAt,
     ...lastUsedAt,
+    enabled,
     upstreamIds,
     randomizeUpstreams,
     deletedAt,
