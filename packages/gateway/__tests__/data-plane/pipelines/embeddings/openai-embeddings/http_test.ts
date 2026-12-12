@@ -85,7 +85,7 @@ test('/v1/embeddings reports a missing model when /v1/models rejects', async () 
     usageRefreshIntervalMinutes: 0,
     sortOrder: 100,
     createdAt: '2026-05-01T00:00:00.000Z',
-    flagOverrides: {},
+    optionOverrides: {},
     disabledPublicModelIds: [],
     config: {
       baseUrl: 'https://embed.example.com',

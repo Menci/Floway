@@ -18,7 +18,7 @@ const baseRecord: UpstreamRecord = {
     apiKey: 'az-key',
   },
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,

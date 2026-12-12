@@ -18,7 +18,6 @@ import {
   lowerOpenAIResponsesStandaloneToolOutputs,
 } from '@floway-dev/translate/lowering';
 import {
-  hasFlag,
   operationOk,
   type ProtocolOperationResult,
   type UpstreamModel,
@@ -41,7 +40,7 @@ export const shimOpenAIResponsesCompactInputStage = defineStep({
   execute: async (req, scope) => {
     let payload = req.payload;
 
-    if (hasFlag(req.model, 'openai-responses-agent-message-shim')) {
+    if (req.model.options.openaiResponsesAgentMessages === 'shim') {
       const lowered = lowerOpenAIResponsesAgentMessages(payload);
       if (lowered.kind === 'error') {
         return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
@@ -49,7 +48,7 @@ export const shimOpenAIResponsesCompactInputStage = defineStep({
       if (lowered.kind === 'rewritten') payload = lowered.payload;
     }
 
-    if (hasFlag(req.model, 'openai-responses-standalone-tool-output-shim')) {
+    if (req.model.options.openaiResponsesStandaloneToolOutput === 'shim') {
       const lowered = lowerOpenAIResponsesStandaloneToolOutputs(payload);
       if (lowered.kind === 'error') {
         return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
@@ -85,7 +84,7 @@ export const shimOpenAIResponsesCompactCollaborationStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
   },
   execute: async (req, scope) => {
-    const collaboration = rewriteCollaborationShimPayload(req.payload, req.model);
+    const collaboration = rewriteCollaborationShimPayload(req.payload, req.model.options);
     if (collaboration.kind === 'error') {
       return { response: collaboration.error };
     }
@@ -127,7 +126,7 @@ export const shimOpenAIResponsesCompactCustomToolStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
   },
   execute: async (req, scope) => {
-    if (!hasFlag(req.model, 'custom-tool-shim')) return await scope.next(req);
+    if (req.model.options.openaiResponsesCustomTools !== 'shim') return await scope.next(req);
 
     const customTool = lowerOpenAIResponsesCustomTools(req.payload);
     if (customTool.kind === 'error') {

@@ -1,10 +1,40 @@
 import { directFetcher } from '@floway-dev/http';
 import type {
   UpstreamModel,
+  UpstreamOptionOverrides,
+  UpstreamOptionValues,
   UpstreamRuntimeRepo,
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
+  anthropicMessagesStripBillingAttribution: false,
+  anthropicMessagesWebSearch: 'native',
+  disableReasoningOnForcedToolChoice: false,
+  emptyToolsToolChoiceNone: false,
+  inlineSystem: 'keep',
+  instructionRole: 'preserve',
+  openaiChatCompletionsCustomTools: 'native',
+  openaiResponsesAgentMessages: 'native',
+  openaiResponsesCollaboration: 'native',
+  openaiResponsesCompaction: 'native',
+  openaiResponsesCustomTools: 'native',
+  openaiResponsesImageGeneration: 'native',
+  openaiResponsesNullUnresolvedFunctionCallNamespace: false,
+  openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesStore: 'preserve',
+  openaiResponsesWebSearch: 'native',
+  streamItemSerialization: 'auto',
+  stripPromptCacheKey: false,
+  usageCachedTokensAccounting: 'auto',
+  vendorDialect: 'standard',
+};
+
+export const stubUpstreamOptions = (overrides: UpstreamOptionOverrides = {}): UpstreamOptionValues => ({
+  ...STUB_UPSTREAM_OPTIONS,
+  ...overrides,
+});
 
 export const stubUpstreamRuntimeRepo = (overrides: Partial<UpstreamRuntimeRepo> = {}): UpstreamRuntimeRepo => ({
   recordUpstreamMetric: overrides.recordUpstreamMetric ?? (async () => {}),
@@ -35,6 +65,6 @@ export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): Upstr
   kind: 'chat',
   endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
-  enabledFlags: [],
+  options: STUB_UPSTREAM_OPTIONS,
   ...overrides,
 });

@@ -10,11 +10,9 @@ import type { ApiKey, Repo, User } from '../../../../src/repo/types.ts';
 import { initGatewayRuntimeBindingsResolver, type GatewayRuntimeBindings } from '../../../../src/runtime/bindings.ts';
 import { installDumpStubs, type DumpStubHandle } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import { createInMemoryImageProcessor } from '@floway-dev/test-utils';
+import { createInMemoryImageProcessor, STUB_UPSTREAM_OPTIONS } from '@floway-dev/test-utils';
 import {
-  OPTIONAL_FLAG_IDS,
   upstreamRegistry,
-  type FlagDefaults,
   type ProtocolOp,
   type UpstreamModel,
   type UpstreamPipelineMap,
@@ -76,7 +74,7 @@ export const makeTestUpstreamModel = (overrides: Partial<UpstreamModel> = {}): U
   limits: { max_output_tokens: 4096, max_context_window_tokens: 128_000 },
   endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {}, geminiGenerateContent: {} },
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
-  enabledFlags: [],
+  options: STUB_UPSTREAM_OPTIONS,
   ...overrides,
 });
 
@@ -123,16 +121,12 @@ export const createTestPipelineEnv = (options: {
   return { repo, dumpStubs, bindings, services };
 };
 
-const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
-  OPTIONAL_FLAG_IDS.map(id => [id, false]),
-) as FlagDefaults;
-
 export const makeTestUpstreamRegistration = (
   kind: UpstreamRegistration['kind'],
   pipelines: UpstreamPipelineMap,
 ): UpstreamRegistration => ({
   kind,
-  defaultFlags: EMPTY_FLAG_DEFAULTS,
+  defaultOptions: STUB_UPSTREAM_OPTIONS,
   pipelines,
   getModels: async () => [],
 });

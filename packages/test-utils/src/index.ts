@@ -16,7 +16,9 @@ export {
 export type { RunPipelineOptions, StageContractResult } from './pipeline.ts';
 export { createInMemoryImageProcessor, MemoryFileStore } from './platform.ts';
 export {
+  STUB_UPSTREAM_OPTIONS,
   stubUpstreamModel,
+  stubUpstreamOptions,
   stubUpstreamRuntimeRepo,
   stubUpstreamServices,
   stubUpstreamSnapshot,

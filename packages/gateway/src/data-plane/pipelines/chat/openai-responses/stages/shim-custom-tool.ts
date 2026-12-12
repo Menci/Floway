@@ -4,7 +4,6 @@ import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesCustomTools } from '@floway-dev/translate/lowering';
 import {
-  hasFlag,
   operationOk,
   type ProtocolOperationResult,
   type UpstreamModel,
@@ -29,7 +28,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    if (!hasFlag(req.model, 'custom-tool-shim')) return await scope.next(req);
+    if (req.model.options.openaiResponsesCustomTools !== 'shim') return await scope.next(req);
 
     const rewritten = lowerOpenAIResponsesCustomTools(req.payload);
     if (rewritten.kind === 'unchanged') return await scope.next(req);

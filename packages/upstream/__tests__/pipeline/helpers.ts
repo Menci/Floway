@@ -1,4 +1,5 @@
 import type { UpstreamModel } from '../../src/model.ts';
+import type { UpstreamOptionValues } from '../../src/options.ts';
 import type { UpstreamServices } from '../../src/pipeline/space.ts';
 import type { UpstreamSnapshot } from '../../src/record.ts';
 import type { UpstreamRuntimeRepo } from '../../src/repo.ts';
@@ -38,6 +39,29 @@ export const stubUpstreamServices = (overrides: Partial<UpstreamServices> = {}):
   repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
 });
 
+const STUB_OPTIONS: UpstreamOptionValues = {
+  anthropicMessagesStripBillingAttribution: false,
+  anthropicMessagesWebSearch: 'native',
+  disableReasoningOnForcedToolChoice: false,
+  emptyToolsToolChoiceNone: false,
+  inlineSystem: 'keep',
+  instructionRole: 'preserve',
+  openaiChatCompletionsCustomTools: 'native',
+  openaiResponsesAgentMessages: 'native',
+  openaiResponsesCollaboration: 'native',
+  openaiResponsesCompaction: 'native',
+  openaiResponsesCustomTools: 'native',
+  openaiResponsesImageGeneration: 'native',
+  openaiResponsesNullUnresolvedFunctionCallNamespace: false,
+  openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesStore: 'preserve',
+  openaiResponsesWebSearch: 'native',
+  streamItemSerialization: 'auto',
+  stripPromptCacheKey: false,
+  usageCachedTokensAccounting: 'auto',
+  vendorDialect: 'standard',
+};
+
 export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): UpstreamModel => ({
   id: 'test-model',
   upstreamModelId: 'test-model',
@@ -45,7 +69,7 @@ export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): Upstr
   kind: 'chat',
   endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
-  enabledFlags: [],
+  options: STUB_OPTIONS,
   ...overrides,
 });
 

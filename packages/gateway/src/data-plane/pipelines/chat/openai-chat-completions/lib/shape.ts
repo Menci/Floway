@@ -7,10 +7,7 @@ import type {
   OpenAIChatCompletionsReasoningItemEx,
   OpenAIChatCompletionsStreamEvent,
 } from '@floway-dev/protocols/openai-chat-completions';
-import {
-  hasFlag,
-  type FlagId,
-} from '@floway-dev/upstream';
+import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
 export const openaiChatCompletionsTargetPicker = chatTargetPicker([
   'openaiChatCompletions',
@@ -30,7 +27,7 @@ const hasForcedToolChoice = (payload: OpenAIChatCompletionsPayloadEx): boolean =
 
 export const shapeOpenAIChatCompletionsRequestPayload = (
   sourcePayload: OpenAIChatCompletionsPayloadEx,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): OpenAIChatCompletionsPayloadEx => {
   // Always enable `stream_options.include_usage: true` upstream so billing and
   // non-streaming reassembly receive usage frames; `encode-http` strips the
@@ -43,15 +40,15 @@ export const shapeOpenAIChatCompletionsRequestPayload = (
       : { include_usage: true },
   };
 
-  if (hasFlag(flags, 'disable-reasoning-on-forced-tool-choice') && hasForcedToolChoice(next)) {
+  if (options.disableReasoningOnForcedToolChoice && hasForcedToolChoice(next)) {
     next = { ...next, reasoning_effort: 'none' };
   }
 
-  if (hasFlag(flags, 'empty-tools-tool-choice-none') && Array.isArray(next.tools) && next.tools.length === 0) {
+  if (options.emptyToolsToolChoiceNone && Array.isArray(next.tools) && next.tools.length === 0) {
     next = { ...next, tool_choice: 'none' };
   }
 
-  if (hasFlag(flags, 'strip-prompt-cache-key') && next.prompt_cache_key !== undefined) {
+  if (options.stripPromptCacheKey && next.prompt_cache_key !== undefined) {
     const { prompt_cache_key: _stripped, ...rest } = next;
     next = rest;
   }
@@ -63,20 +60,19 @@ export const shapeOpenAIChatCompletionsRequestPayload = (
 
 export const applyOpenAIChatRoleCompatibility = (
   payload: OpenAIChatCompletionsPayloadEx,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): OpenAIChatCompletionsPayloadEx => {
-  const rewriteSystemToDeveloper = hasFlag(flags, 'rewrite-system-to-developer');
-  const rewriteDeveloperToSystem = hasFlag(flags, 'rewrite-developer-to-system');
-  const rewriteMidConvSystemToUser = hasFlag(flags, 'rewrite-mid-conv-system-to-user');
-  if (!rewriteSystemToDeveloper && !rewriteDeveloperToSystem && !rewriteMidConvSystemToUser) return payload;
+  const instructionRole = options.instructionRole;
+  const rewriteMidConvSystemToUser = options.inlineSystem === 'rewrite-all';
+  if (instructionRole === 'preserve' && !rewriteMidConvSystemToUser) return payload;
 
   let crossedLeadingSystemRun = false;
   return {
     ...payload,
     messages: payload.messages.map(message => {
       let mapped: OpenAIChatCompletionsMessage = message;
-      if (rewriteSystemToDeveloper && mapped.role === 'system') mapped = { ...mapped, role: 'developer' };
-      if (rewriteDeveloperToSystem && mapped.role === 'developer') mapped = { ...mapped, role: 'system' };
+      if (instructionRole === 'developer' && mapped.role === 'system') mapped = { ...mapped, role: 'developer' };
+      else if (instructionRole === 'system' && mapped.role === 'developer') mapped = { ...mapped, role: 'system' };
       if (!crossedLeadingSystemRun && mapped.role !== 'system') crossedLeadingSystemRun = true;
       if (rewriteMidConvSystemToUser && crossedLeadingSystemRun && mapped.role === 'system') {
         mapped = { ...mapped, role: 'user' };

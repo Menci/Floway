@@ -1,16 +1,16 @@
 import { chatFromOllamaRaw } from './chat-from-raw.ts';
 import { assertOllamaUpstreamRecord } from './config.ts';
-import { OLLAMA_DEFAULT_FLAGS } from './defaults.ts';
+import { OLLAMA_DEFAULT_OPTIONS } from './defaults.ts';
 import { fetchOllamaCatalog, type OllamaCatalog } from './fetch-models.ts';
 import { pricingForOllamaModelId } from './pricing.ts';
 import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
-  resolveEffectiveFlags,
-  type FlagId,
+  resolveEffectiveOptions,
   type UpstreamGetModelsOptions,
   type UpstreamModel,
   type UpstreamModelConfig,
+  type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -30,7 +30,7 @@ const DECISION_ENDPOINTS: ModelEndpoints = { decision: {} };
 
 const finalizeOllamaModels = (
   catalog: OllamaCatalog,
-  enabledFlags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): UpstreamModel[] => {
   const models: UpstreamModel[] = [];
   for (const raw of catalog.data) {
@@ -47,7 +47,7 @@ const finalizeOllamaModels = (
       kind: kindForEndpoints(endpoints),
       endpoints,
       upstreamData: raw.id,
-      enabledFlags,
+      options,
       opaqueBlobCompatibilityScope: { bindToUpstream: true },
       ...(endpoints.decision ? { decisionTarget: { protocol: 'typesafe-systemone' as const } } : {}),
     };
@@ -69,7 +69,7 @@ export const projectOllamaManualModels = (
 ): UpstreamModel[] => {
   assertOllamaUpstreamRecord(record);
   return manualModels.map(model => {
-    const enabledFlags = resolveEffectiveFlags([OLLAMA_DEFAULT_FLAGS, record.flagOverrides, model.flagOverrides]);
+    const options = resolveEffectiveOptions(OLLAMA_DEFAULT_OPTIONS, [record.optionOverrides, model.optionOverrides]);
     const endpoints = model.endpoints;
     const kind = kindForEndpoints(endpoints);
     const internal: UpstreamModel = {
@@ -79,7 +79,7 @@ export const projectOllamaManualModels = (
       kind,
       endpoints,
       upstreamData: model.upstreamModelId,
-      enabledFlags,
+      options,
       opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
       // Ollama serves every decision model over System One; the dialect is not
       // the operator's to choose.
@@ -98,13 +98,13 @@ export const getOllamaModels = async (
   { fetcher, manualModels = [] }: UpstreamGetModelsOptions,
 ): Promise<UpstreamModel[]> => {
   const { config } = assertOllamaUpstreamRecord(record);
-  const upstreamFlags = resolveEffectiveFlags([OLLAMA_DEFAULT_FLAGS, record.flagOverrides]);
+  const upstreamOptions = resolveEffectiveOptions(OLLAMA_DEFAULT_OPTIONS, [record.optionOverrides]);
   const catalog = await fetchOllamaCatalog(config, fetcher);
   const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
   const projectedManual = projectOllamaManualModels(record, manualModels);
   const auto = finalizeOllamaModels(
     { data: catalog.data.filter(raw => !overriddenIds.has(raw.id)) },
-    upstreamFlags,
+    upstreamOptions,
   );
   return [...projectedManual, ...auto];
 };

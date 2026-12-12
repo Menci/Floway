@@ -23,26 +23,26 @@ import { UPSTREAM_HUE_DEGREES } from '../repo/upstream-parse.ts';
 import { CUSTOM_API_KEY_MAX_LENGTH, KEY_SOURCES } from '../shared/api-key-tokens.ts';
 import { RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '../shared/retention.ts';
 import { isTelemetryBucketGranularity, kindForEndpoints, MODEL_KINDS, MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, parseNonNegativeDecimalString, QUOTA_DISPLAYS, RERANK_PROTOCOLS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
-import { ALL_UPSTREAM_KINDS, type FlagOverrides, parseFlagOverridesWire } from '@floway-dev/upstream';
+import { ALL_UPSTREAM_KINDS, parseOptionOverridesWire, type UpstreamOptionOverrides } from '@floway-dev/upstream';
 
 // --- shared atoms ---
 
-// Reuse the runtime parseFlagOverridesWire so unknown-id and type errors
+// Reuse the runtime parseOptionOverridesWire so unknown-id and type errors
 // carry the canonical messages. The transform keeps the schema-validated
-// output typed as FlagOverrides for the RPC client. An exact-optional key runs
-// its schema even when absent and keeps the key unless that schema rejects
-// `undefined`, so the guard ahead of the transform does that rejecting.
+// output typed as UpstreamOptionOverrides for the RPC client. An exact-optional
+// key runs its schema even when absent and keeps the key unless that schema
+// rejects `undefined`, so the guard ahead of the transform does that rejecting.
 // https://github.com/colinhacks/zod/issues/6236
-const flagOverridesSchema = z.unknown().refine(value => value !== undefined).transform((value, ctx): FlagOverrides => {
+const optionOverridesSchema = z.unknown().refine(value => value !== undefined).transform((value, ctx): UpstreamOptionOverrides => {
   try {
-    return parseFlagOverridesWire(value);
+    return parseOptionOverridesWire(value);
   } catch (e) {
     ctx.issues.push({ code: 'custom', message: e instanceof Error ? e.message : String(e), input: value });
     return z.NEVER;
   }
 });
 
-// Like flag_overrides, the disabled-models field normalizes at the API edge so a
+// Like option_overrides, the disabled-models field normalizes at the API edge so a
 // create/update response echoes exactly what gets persisted (trimmed, de-duped).
 // There is no id allowlist to enforce — any string is a legal public model id —
 // so this only trims and de-dupes rather than rejecting unknown ids.
@@ -168,7 +168,7 @@ const upstreamModelSchema = z.object({
       rates: z.object(pricingMetricShape).strict(),
     }).strict()).min(1),
   }).strict().exactOptional(),
-  flagOverrides: flagOverridesSchema.exactOptional(),
+  optionOverrides: optionOverridesSchema.exactOptional(),
   limits: limitsSchema.exactOptional(),
   chat: chatSchema.exactOptional(),
   opaqueBlobCompatibilityScope: opaqueBlobCompatibilityScopeSchema.exactOptional(),
@@ -420,7 +420,7 @@ const upstreamBaseFields = {
   enabled: z.boolean().exactOptional(),
   usage_refresh_interval_minutes: z.number().int().nonnegative().exactOptional(),
   sort_order: z.never({ error: 'New upstreams always append after the current order.' }).exactOptional(),
-  flag_overrides: flagOverridesSchema.exactOptional(),
+  option_overrides: optionOverridesSchema.exactOptional(),
   disabled_public_model_ids: disabledPublicModelIdsSchema.exactOptional(),
   proxy_fallback_list: proxyFallbackListSchema.exactOptional(),
   model_prefix: modelPrefixSchema.exactOptional(),
@@ -460,7 +460,7 @@ export const updateUpstreamBody = z.object({
   enabled: z.boolean().exactOptional(),
   usage_refresh_interval_minutes: z.number().int().nonnegative().exactOptional(),
   sort_order: z.never({ error: 'Use the upstream reorder endpoint to change sort_order.' }).exactOptional(),
-  flag_overrides: flagOverridesSchema.exactOptional(),
+  option_overrides: optionOverridesSchema.exactOptional(),
   disabled_public_model_ids: disabledPublicModelIdsSchema.exactOptional(),
   proxy_fallback_list: proxyFallbackListSchema.exactOptional(),
   model_prefix: modelPrefixSchema.exactOptional(),

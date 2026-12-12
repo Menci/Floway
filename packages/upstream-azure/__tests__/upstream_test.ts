@@ -23,7 +23,6 @@ import {
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
-  hasFlag,
   protocolOpSpaces,
   toUpstreamSnapshot,
   OPERATION_RESPONSE,
@@ -84,7 +83,7 @@ const azureRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord & 
     createdAt: '2026-05-21T00:00:00.000Z',
     updatedAt: '2026-05-21T00:00:00.000Z',
     state: null,
-    flagOverrides: {},
+    optionOverrides: {},
     disabledPublicModelIds: [],
     proxyFallbackList: [],
     modelPrefix: null,
@@ -132,16 +131,15 @@ describe('azureUpstreamRegistration', () => {
     ]);
   });
 
-  test('projects configured models into upstream models with array enabledFlags', async () => {
-    const record = azureRecord({ flagOverrides: { 'vendor-qwen': true } });
+  test('projects configured models into upstream models with resolved options', async () => {
+    const record = azureRecord({ optionOverrides: { vendorDialect: 'qwen' } });
     const models = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: defaultAzureModels,
     });
 
-    expect(Array.isArray(models[0]?.enabledFlags)).toBe(true);
-    expect(hasFlag(models[0]!, 'vendor-qwen')).toBe(true);
+    expect(models[0]?.options.vendorDialect).toBe('qwen');
     expect(
       models.map(model => ({
         id: model.id,

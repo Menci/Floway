@@ -15,7 +15,7 @@ const upstream = (overrides: Partial<UpstreamRecord> & Pick<UpstreamRecord, 'id'
   updatedAt: overrides.createdAt,
   config: { nested: { value: overrides.id }, endpoints: { openaiChatCompletions: {} } },
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,
@@ -69,7 +69,7 @@ const exerciseSqlUpstreamRepo = async (repo: UpstreamRepo) => {
     createdAt: '2026-05-21T10:00:02.000Z',
     updatedAt: '2026-05-21T10:00:02.000Z',
     config: { baseUrl: 'https://custom.example/v1', apiKey: 'sk-custom', endpoints: { openaiChatCompletions: {} } },
-    flagOverrides: { 'vendor-deepseek': true, 'rewrite-developer-to-system': true },
+    optionOverrides: { vendorDialect: 'deepseek', instructionRole: 'system' },
     disabledPublicModelIds: [],
   });
   const copilot = upstream({
@@ -99,7 +99,7 @@ const exerciseSqlUpstreamRepo = async (repo: UpstreamRepo) => {
     (await repo.list()).map(row => row.id),
     ['up_azure_sql', 'up_copilot_sql', 'up_custom_sql'],
   );
-  assertEquals((await repo.getById('up_custom_sql'))?.flagOverrides, { 'rewrite-developer-to-system': true, 'vendor-deepseek': true });
+  assertEquals((await repo.getById('up_custom_sql'))?.optionOverrides, { instructionRole: 'system', vendorDialect: 'deepseek' });
   assertEquals(await repo.getById('missing'), null);
 
   await saveUpstreamForTest(repo, {
@@ -111,7 +111,7 @@ const exerciseSqlUpstreamRepo = async (repo: UpstreamRepo) => {
     createdAt: '2099-01-01T00:00:00.000Z',
     updatedAt: '2026-05-21T10:00:04.000Z',
     config: { baseUrl: 'https://updated.example/v1', apiKey: 'sk-updated', endpoints: { openaiResponses: {} } },
-    flagOverrides: { 'anthropic-messages-web-search-shim': true, 'rewrite-developer-to-system': true },
+    optionOverrides: { anthropicMessagesWebSearch: 'shim', instructionRole: 'system' },
     disabledPublicModelIds: [],
   });
   assertEquals(

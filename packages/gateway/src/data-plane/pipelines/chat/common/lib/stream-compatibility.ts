@@ -8,17 +8,16 @@ import {
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
-  hasFlag,
-  type FlagId,
   type OperationStreamError,
+  type UpstreamOptionValues,
 } from '@floway-dev/upstream';
 
 export const shouldSerializeStreamItems = (
-  flags: readonly FlagId[],
+  mode: UpstreamOptionValues['streamItemSerialization'],
   protocol: 'anthropicMessages' | 'openaiResponses',
   userAgent: string | null,
 ): boolean => {
-  if (hasFlag(flags, 'serialize-stream-items')) return true;
+  if (mode === 'always') return true;
   if (protocol !== 'anthropicMessages' || userAgent === null) return false;
   // These versions keep convenience-event state on the latest block rather than the delta's owner.
   // https://github.com/vercel/ai/blob/2136151c3c249b86191bbbb7e7655d23df8947a2/packages/anthropic/src/anthropic-language-model.ts#L2732-L2747

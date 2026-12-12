@@ -1,21 +1,21 @@
 import { assertCustomUpstreamRecord } from './config.ts';
-import { CUSTOM_DEFAULT_FLAGS } from './defaults.ts';
+import { CUSTOM_DEFAULT_OPTIONS } from './defaults.ts';
 import type { CustomModelsResponse, CustomRawModel } from './fetch-models.ts';
 import { inferEndpointsFromModelId } from './infer-endpoints.ts';
 import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
-  resolveEffectiveFlags,
-  type FlagId,
+  resolveEffectiveOptions,
   type UpstreamModel,
   type UpstreamModelConfig,
+  type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
 const customRawToUpstreamModel = (
   model: CustomRawModel,
-): Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'enabledFlags'> => {
-  const partial: Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'enabledFlags'> = {
+): Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'options'> => {
+  const partial: Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'options'> = {
     id: model.id,
     upstreamModelId: model.id,
     limits: model.limits ? { ...model.limits } : {},
@@ -54,7 +54,7 @@ const autoModelEndpoints = (model: CustomRawModel, configured: ModelEndpoints): 
 const finalizeCustomModels = (
   response: CustomModelsResponse,
   configuredEndpoints: ModelEndpoints,
-  enabledFlags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): UpstreamModel[] => {
   const models: UpstreamModel[] = [];
   for (const rawModel of response.data) {
@@ -70,7 +70,7 @@ const finalizeCustomModels = (
       kind,
       endpoints,
       upstreamData: rawModel.id,
-      enabledFlags,
+      options,
       ...(kind === 'chat' && rawModel.chat ? { chat: rawModel.chat } : {}),
     });
   }
@@ -83,7 +83,7 @@ export const projectCustomManualModels = (
 ): UpstreamModel[] => {
   assertCustomUpstreamRecord(record);
   return manualModels.map(model => {
-    const enabledFlags = resolveEffectiveFlags([CUSTOM_DEFAULT_FLAGS, record.flagOverrides, model.flagOverrides]);
+    const options = resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [record.optionOverrides, model.optionOverrides]);
     const endpoints = model.endpoints;
     const kind = kindForEndpoints(endpoints);
     const internal: UpstreamModel = {
@@ -93,7 +93,7 @@ export const projectCustomManualModels = (
       kind,
       endpoints,
       upstreamData: model.upstreamModelId,
-      enabledFlags,
+      options,
       opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
       ...(model.rerankTarget ? { rerankTarget: model.rerankTarget } : {}),
       ...(model.decisionTarget ? { decisionTarget: model.decisionTarget } : {}),
@@ -113,8 +113,8 @@ export const projectCustomModels = (
   const { config } = assertCustomUpstreamRecord(record);
   const configuredEndpoints = config.endpoints;
   // Only the upstream layer applies to auto models (no per-model override
-  // layer). Manual models layer their own flag overrides on top.
-  const upstreamFlags = resolveEffectiveFlags([CUSTOM_DEFAULT_FLAGS, record.flagOverrides]);
+  // layer). Manual models layer their own option overrides on top.
+  const upstreamOptions = resolveEffectiveOptions(CUSTOM_DEFAULT_OPTIONS, [record.optionOverrides]);
   const effectiveManualModels = projectCustomManualModels(record, manualModels);
 
   if (!config.modelsFetch.enabled || response === undefined) {
@@ -125,5 +125,5 @@ export const projectCustomModels = (
   // Drop any auto-fetched model whose id is pinned by a manual override so
   // the manual copy is the only one emitted for that id.
   const filtered: CustomModelsResponse = { data: response.data.filter(raw => !overriddenIds.has(raw.id)) };
-  return [...effectiveManualModels, ...finalizeCustomModels(filtered, configuredEndpoints, upstreamFlags)];
+  return [...effectiveManualModels, ...finalizeCustomModels(filtered, configuredEndpoints, upstreamOptions)];
 };

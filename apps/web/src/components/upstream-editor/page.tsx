@@ -92,7 +92,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     proxyFallbackList: z.any(),
     modelPrefix: z.any(),
     disabledPublicModelIds: z.array(z.string()),
-    flagOverrides: z.any(),
+    optionOverrides: z.any(),
     config: z.any(),
     state: z.any(),
     manualModels: z.any(),
@@ -313,17 +313,12 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
       </header>
       {saveError && <OutcomeMessageBar onDismiss={() => setSaveError(null)}>{saveError}</OutcomeMessageBar>}
       {singleColumn
-        // Clipped rather than hidden: a hidden overflow makes the panel the
-        // scroll container its sticky section bar resolves against, and the
-        // page, not the panel, is what scrolls here.
-        ? <Panel className="min-w-0 !overflow-clip" padding="flush">{workspace}</Panel>
+        ? workspace
         : <div className={`grid grid-cols-[380px_minmax(0,1fr)] ${PANE_GAP_CLASS} min-h-0 min-w-0 flex-1 max-[1050px]:grid-cols-1 max-[1050px]:flex-none`}>
             <Panel className="min-h-0 min-w-0 overflow-hidden" padding="flush">
               {configSidebar}
             </Panel>
-            <Panel className="min-h-0 min-w-0 overflow-hidden" padding="flush">
-              {workspace}
-            </Panel>
+            {workspace}
           </div>}
       {/* The header scrolls away with the page in one column, so Save follows
           the reader down instead, for as long as there is something to save

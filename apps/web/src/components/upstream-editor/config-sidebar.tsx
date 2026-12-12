@@ -49,7 +49,7 @@ export function UpstreamConfigSidebar({
 }) {
   const { t } = useTranslation();
   const { control, formState: { errors } } = useFormContext<UpstreamEditorValues>();
-  // Only a Full editor may change connection, metadata, proxies and flags.
+  // Only a Full editor may change connection, metadata, proxies and options.
   // Models-level and audit-only editors both read them; the difference between
   // the two lives in the model workspace, not in this sidebar.
   const immutable = editLevel !== 'full';

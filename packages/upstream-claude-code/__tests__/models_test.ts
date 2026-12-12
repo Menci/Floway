@@ -7,7 +7,8 @@ import {
   type ClaudeCodeApiModel,
   type ClaudeCodeUpstreamData,
 } from '../src/models.ts';
-import { UpstreamModelsUnavailableError, type FlagId } from '@floway-dev/upstream';
+import { STUB_UPSTREAM_OPTIONS } from '@floway-dev/test-utils';
+import { UpstreamModelsUnavailableError } from '@floway-dev/upstream';
 
 test('catalog fetch exposes the upstream HTTP failure', async () => {
   try {
@@ -65,7 +66,7 @@ describe('chatFromCapabilities', () => {
 });
 
 describe('buildClaudeCodeCatalog', () => {
-  const models = buildClaudeCodeCatalog(SAMPLE_API_MODELS, [] as readonly FlagId[]);
+  const models = buildClaudeCodeCatalog(SAMPLE_API_MODELS, STUB_UPSTREAM_OPTIONS);
 
   test('preserves the original upstream id under upstreamData.upstreamModelId', () => {
     const byAlias = new Map(models.map(m => [m.id, m]));

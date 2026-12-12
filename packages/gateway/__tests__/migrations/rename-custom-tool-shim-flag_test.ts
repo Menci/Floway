@@ -2,9 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { decodeUpstreamFlagOverrides, decodeUpstreamManualModel, decodeUpstreamModel } from '../../src/repo/upstream-codecs.ts';
 import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
-import { parseFlagOverridesWire } from '@floway-dev/upstream';
 
 const MIGRATION = '0107_rename_custom_tool_shim_flag.sql';
 
@@ -103,13 +101,11 @@ test('migration 0107 renames openai-responses-custom-tool-shim to custom-tool-sh
 
   const getCached = (upstreamId: string, modelId: string) => {
     const row = db.prepare('SELECT model_json FROM upstream_models WHERE upstream_id = ? AND model_id = ?').get(upstreamId, modelId) as { model_json: string };
-    return decodeUpstreamModel(row.model_json, upstreamId);
+    return JSON.parse(row.model_json) as { enabledFlags?: string[]; flagOverrides?: Record<string, boolean> };
   };
 
   const kimiRow = db.prepare("SELECT flag_overrides FROM upstreams WHERE id = 'up_kimi'").get() as { flag_overrides: string };
-  const kimiOverrides = decodeUpstreamFlagOverrides(kimiRow.flag_overrides, 'up_kimi');
-  expect(() => parseFlagOverridesWire(kimiOverrides)).not.toThrow();
-  expect(kimiOverrides).toEqual({ 'custom-tool-shim': false, 'vendor-qwen': true });
+  expect(JSON.parse(kimiRow.flag_overrides)).toEqual({ 'custom-tool-shim': false, 'vendor-qwen': true });
 
   const kimiCached = getCached('up_kimi', 'kimi-k3');
   expect(kimiCached.enabledFlags).toContain('custom-tool-shim');
@@ -117,7 +113,7 @@ test('migration 0107 renames openai-responses-custom-tool-shim to custom-tool-sh
   expect(kimiCached.flagOverrides).toEqual({ 'custom-tool-shim': true });
 
   const manualOptOut = db.prepare("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_custom' AND public_model_id = 'm-opt-out'").get() as { config_json: string };
-  expect(decodeUpstreamManualModel(manualOptOut.config_json, 'up_custom').flagOverrides).toEqual({ 'custom-tool-shim': false });
+  expect((JSON.parse(manualOptOut.config_json) as { flagOverrides?: unknown }).flagOverrides).toEqual({ 'custom-tool-shim': false });
   expect(getCached('up_custom', 'm-auto').enabledFlags).toContain('custom-tool-shim');
   expect(getCached('up_custom', 'm-inherit').enabledFlags).toContain('custom-tool-shim');
   expect(getCached('up_custom', 'm-opt-out').enabledFlags).not.toContain('custom-tool-shim');

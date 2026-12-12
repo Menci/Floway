@@ -49,7 +49,7 @@ import {
   type OpenAIResponsesWebSearchAction,
   type OpenAIResponsesWebSearchTool,
 } from '@floway-dev/protocols/openai-responses';
-import { formatBufferedBodySnippet, hasFlag, type OperationError } from '@floway-dev/upstream';
+import { formatBufferedBodySnippet, type OperationError } from '@floway-dev/upstream';
 
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_tool.py
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_preview_tool.py
@@ -752,7 +752,7 @@ const planShimSlot = (args: {
 
 export const webSearchHostedTool: HostedToolRegistration = async ({ payload, model, scope }) => {
   const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
-  if (targetApi === 'openaiResponses' && !hasFlag(model, 'openai-responses-web-search-shim')) {
+  if (targetApi === 'openaiResponses' && model.options.openaiResponsesWebSearch !== 'shim') {
     return { type: 'inactive' };
   }
 

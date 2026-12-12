@@ -143,7 +143,7 @@ test('disabledPublicModelIds hides models from the catalog and routing, per upst
       apiKey: 'az-key',
     },
     state: null,
-    flagOverrides: {},
+    optionOverrides: {},
     disabledPublicModelIds: over.disabledPublicModelIds,
     proxyFallbackList: [],
     modelPrefix: null,

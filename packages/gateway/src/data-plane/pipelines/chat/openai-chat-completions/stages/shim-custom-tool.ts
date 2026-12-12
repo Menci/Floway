@@ -4,7 +4,6 @@ import { defineStep, required } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { lowerOpenAIChatCompletionsCustomTools } from '@floway-dev/translate/lowering';
 import {
-  hasFlag,
   operationOk,
   type ProtocolOperationResult,
   type UpstreamModel,
@@ -29,7 +28,7 @@ export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
     response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
   },
   execute: async (req, scope) => {
-    if (!hasFlag(req.model, 'custom-tool-shim')) return await scope.next(req);
+    if (req.model.options.openaiChatCompletionsCustomTools !== 'shim') return await scope.next(req);
 
     const rewritten = lowerOpenAIChatCompletionsCustomTools(req.payload);
     if (rewritten.kind === 'unchanged') return await scope.next(req);

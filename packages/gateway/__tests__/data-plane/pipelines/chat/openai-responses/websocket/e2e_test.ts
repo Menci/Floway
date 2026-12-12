@@ -1288,7 +1288,7 @@ test('OpenAI Responses WebSocket holds the session lifetime open until a turn th
 test('OpenAI Responses WebSocket dispatches each Codex turn with the metadata blob that turn carried', async () => {
   const { apiKey, repo } = await setupAppTest();
   await saveUpstreamForTest(repo.upstreams, buildChatGPTUpstreamRecord({
-    flagOverrides: { 'openai-responses-compact-decrypt': false },
+    optionOverrides: { openaiResponsesCompaction: 'native' },
   }));
   const upstreamBodies: Record<string, unknown>[] = [];
 

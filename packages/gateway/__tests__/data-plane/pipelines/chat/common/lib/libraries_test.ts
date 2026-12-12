@@ -105,10 +105,10 @@ describe('chat/common domain libraries', () => {
     expect(gemUpdated.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: 'MEDIUM' });
   });
 
-  it('stream-compatibility uses readonly FlagId[], serializes interleaved Streams, and handles early cancellation cleanly', async () => {
-    expect(shouldSerializeStreamItems(['serialize-stream-items'], 'openaiResponses', null)).toBe(true);
-    expect(shouldSerializeStreamItems([], 'anthropicMessages', 'Anthropic/JS 0.131.0')).toBe(true);
-    expect(shouldSerializeStreamItems([], 'openaiResponses', 'Anthropic/JS 0.131.0')).toBe(false);
+  it('stream-compatibility reads streamItemSerialization, serializes interleaved Streams, and handles early cancellation cleanly', async () => {
+    expect(shouldSerializeStreamItems('always', 'openaiResponses', null)).toBe(true);
+    expect(shouldSerializeStreamItems('auto', 'anthropicMessages', 'Anthropic/JS 0.131.0')).toBe(true);
+    expect(shouldSerializeStreamItems('auto', 'openaiResponses', 'Anthropic/JS 0.131.0')).toBe(false);
 
     const space = defineSpace<Record<never, never>, { anth: unknown; resp: unknown }, Record<never, never>>();
     const pipeline = compose({

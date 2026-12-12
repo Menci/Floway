@@ -5,7 +5,7 @@ import { openaiResponsesEntry } from '../../../../../../src/data-plane/pipelines
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
 import { invokeHttpEntry, seedUpstreamModel, withStubResponses } from '../../openai-responses/fixtures.ts';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubUpstreamOptions } from '@floway-dev/test-utils';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -15,7 +15,7 @@ test('returns 400 invalid_request_error without calling downstream on unrecogniz
     model: {
       id: 'chat-shimmed',
       endpoints: { openaiChatCompletions: {} },
-      enabledFlags: ['custom-tool-shim'],
+      options: stubUpstreamOptions({ openaiChatCompletionsCustomTools: 'shim' }),
     },
   });
 
@@ -45,18 +45,18 @@ test('returns 400 invalid_request_error without calling downstream on unrecogniz
   });
 });
 
-test('translated Responses -> Chat Completions forwards native custom tools when flag is off and lowers them when custom-tool-shim is on', async () => {
+test('translated Responses -> Chat Completions forwards native custom tools when native and lowers them when openaiChatCompletionsCustomTools is shim', async () => {
   const env = createTestPipelineEnv();
   await seedUpstreamModel(env.repo, {
     model: {
       id: 'chat-native-custom',
       endpoints: { openaiChatCompletions: {} },
-      enabledFlags: [],
+      options: stubUpstreamOptions({ openaiChatCompletionsCustomTools: 'native' }),
     },
     extraModels: [{
       id: 'chat-shimmed-custom',
       endpoints: { openaiChatCompletions: {} },
-      enabledFlags: ['custom-tool-shim'],
+      options: stubUpstreamOptions({ openaiChatCompletionsCustomTools: 'shim' }),
     }],
   });
 

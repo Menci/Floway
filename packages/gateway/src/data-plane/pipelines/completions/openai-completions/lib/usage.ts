@@ -15,7 +15,6 @@ import {
   splitInclusiveInputTokens,
 } from '@floway-dev/protocols/common';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
-import { hasFlag } from '@floway-dev/upstream';
 
 export const tokenUsageFromOpenAICompletionsUsage = (
   usage: unknown,
@@ -60,7 +59,7 @@ export const tokenUsageFromOpenAICompletionsUsage = (
 
 export const openaiCompletionsUsageOptions: MeteringUsageOptions<'openaiCompletions'> = {
   extractFromResult: (result, ctx) => {
-    const declaredExclusive = hasFlag(ctx.model.enabledFlags, 'usage-exclusive-cached-tokens');
+    const declaredExclusive = ctx.model.options.usageCachedTokensAccounting === 'exclusive';
     const identity = `${ctx.upstream.id}/${ctx.model.id}`;
     const parsed = tokenUsageFromOpenAICompletionsUsage(
       result.usage,
@@ -73,7 +72,7 @@ export const openaiCompletionsUsageOptions: MeteringUsageOptions<'openaiCompleti
   createStreamAccumulator: ctx => {
     let streamingUsageBlock: unknown = null;
     let streamingServiceTier: string | null | undefined;
-    const declaredExclusive = hasFlag(ctx.model.enabledFlags, 'usage-exclusive-cached-tokens');
+    const declaredExclusive = ctx.model.options.usageCachedTokensAccounting === 'exclusive';
     const identity = `${ctx.upstream.id}/${ctx.model.id}`;
 
     return {

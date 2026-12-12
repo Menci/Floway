@@ -39,7 +39,7 @@ const buildCustomUpstream = (ingressHeadersRules: CustomIngressHeaderRule[]): Up
   createdAt: '2026-06-01T00:00:00.000Z',
   updatedAt: '2026-06-01T00:00:00.000Z',
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,

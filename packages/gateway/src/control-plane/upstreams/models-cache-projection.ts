@@ -14,7 +14,7 @@ export const reshapeModelForDashboard = (model: UpstreamModel): ListedUpstreamMo
   ...(model.pricing ? { pricing: model.pricing } : {}),
   ...(model.chat ? { chat: model.chat } : {}),
   opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope,
-  ...(model.flagOverrides ? { flagOverrides: model.flagOverrides } : {}),
+  ...(model.optionOverrides ? { optionOverrides: model.optionOverrides } : {}),
 });
 
 export const loadCachedModelsForDashboard = async (record: StoredUpstreamRecord): Promise<UpstreamModelConfig[] | null> => {

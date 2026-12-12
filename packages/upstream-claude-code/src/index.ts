@@ -1,5 +1,5 @@
 import { ensureClaudeCodeAccessToken } from './access-token.ts';
-import { CLAUDE_CODE_DEFAULT_FLAGS } from './defaults.ts';
+import { CLAUDE_CODE_DEFAULT_OPTIONS } from './defaults.ts';
 import { getClaudeCodeModels } from './models.ts';
 import { claudeCodePipelines } from './pipelines/index.ts';
 import { readClaudeCodeUpstreamState } from './state.ts';
@@ -26,7 +26,7 @@ const runClaudeCodeScheduledTask = async (record: UpstreamRecord, options: Upstr
 
 export const claudeCodeUpstreamRegistration: UpstreamRegistration = {
   kind: 'claude-code',
-  defaultFlags: CLAUDE_CODE_DEFAULT_FLAGS,
+  defaultOptions: CLAUDE_CODE_DEFAULT_OPTIONS,
   pipelines: claudeCodePipelines,
   getModels: getClaudeCodeModels,
   runScheduledTask: runClaudeCodeScheduledTask,

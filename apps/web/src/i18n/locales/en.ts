@@ -357,116 +357,189 @@ const en = {
           label: 'Upstream sections',
           config: 'Configuration',
           models: 'Models',
-          flags: 'Upstream feature flags',
+          options: 'Upstream options',
         },
-        flags: {
-          intro: 'Upstream behavior varies by upstream kind, API surface, and model. Adjust these defaults only when compatibility requires it.',
-          inherit: 'Default',
-          on: 'On',
-          off: 'Off',
-          inheritResolved: 'Default ({{state}})',
+        options: {
+          inheritedValue: '{{value}} ({{source}})',
+          sources: {
+            default: 'Default',
+            upstream: 'Upstream',
+          },
+          controlAriaLabel: '{{group}}: {{option}}',
+          detailsAriaLabel: 'Details for {{option}}',
+          invalidInput: 'Enter a valid value',
           groups: {
-            vendor: 'Vendor Compatibility',
-            shims: 'Capability Shims',
-            apiCompatibility: 'API Feature Compatibility',
-            sanitization: 'Request Sanitization',
+            general: 'General',
+            messagesAndTools: 'Messages & Tools',
+            openaiChatCompletions: 'OpenAI Chat Completions',
+            openaiResponses: 'OpenAI Responses',
+            anthropicMessages: 'Anthropic Messages',
           },
           entries: {
-            'vendor-deepseek': {
-              label: 'DeepSeek Compatibility',
-              description: 'DeepSeek\'s “OpenAI-compatible API” uses non-standard formats for reasoning fields and structured outputs.\nEnable this option to translate requests and responses bidirectionally between the OpenAI canonical format and DeepSeek\'s non-standard format, including translating reasoning controls (`thinking`) and reasoning content (`reasoning_text`), and downgrading the unsupported `json_schema` response format to `json_object`.\nEnable this when the upstream is the **DeepSeek Chat Completions API**.',
+            vendorDialect: {
+              label: 'Vendor wire dialect',
+              description: 'Adapt non-standard OpenAI-compatible request and response fields for a specific vendor',
+              details: 'Select a vendor dialect only when this upstream serves one of these non-standard OpenAI-compatible APIs.\n**DeepSeek** translates `reasoning_effort: "none"` (Chat Completions) and `reasoning.effort: "none"` (Responses) to `thinking: { type: "disabled" }`, converts `reasoning_text` / `reasoning_items` bidirectionally with `reasoning_content`, and downgrades `response_format.type: "json_schema"` to `"json_object"`.\n**Alibaba Cloud Model Studio** (Qwen) translates `reasoning_effort: "none"` / `reasoning.effort: "none"` to `enable_thinking: false`.\n**Mistral** filters Chat Completions payloads to Mistral’s strict schema allowlist (avoiding `422 extra_forbidden`), moves `max_completion_tokens` to `max_tokens`, and omits `metadata`.',
+              values: {
+                standard: 'Standard OpenAI',
+                deepseek: 'DeepSeek',
+                qwen: 'Alibaba Cloud Model Studio',
+                mistral: 'Mistral',
+              },
             },
-            'vendor-qwen': {
-              label: 'Alibaba Cloud Model Studio Compatibility',
-              description: 'Alibaba Cloud Model Studio\'s “OpenAI-compatible Chat API” uses a non-standard mechanism for disabling reasoning.\nEnable this option to translate the OpenAI canonical “disable reasoning” request (`reasoning_effort: "none"`) into Qwen\'s top-level field (`enable_thinking: false`).\nEnable this when the upstream is the **Alibaba Cloud Model Studio (Qwen) Chat Completions API**.',
+            streamItemSerialization: {
+              label: 'Stream block serialization',
+              description: 'Reorder interleaved streamed items or content blocks into strict sequential order',
+              details: 'Buffers concurrent or interleaved lifecycles in Anthropic Messages (`content_block_*`) and OpenAI Responses (`output_index` items, with renumbered `sequence_number`) so each block closes before the next opens.\nUnder **Auto**, Floway still enables serialization automatically on Anthropic Messages when it identifies a client known to mishandle interleaved blocks (such as affected versions of Vercel AI SDK Anthropic or Anthropic JS SDK). Choose **Always** if another downstream client fails on concurrent blocks.',
+              values: {
+                auto: 'Auto',
+                always: 'Always',
+              },
             },
-            'vendor-mistral': {
-              label: 'Mistral Compatibility',
-              description: 'Mistral\'s Chat Completions API rejects every request field its schema does not define (`422 extra_forbidden`), such as `stream_options.continuous_usage_stats` or a replayed assistant turn\'s `reasoning_content`.\nEnable this option to send only the fields Mistral\'s API defines, moving `max_completion_tokens` to Mistral\'s `max_tokens` and leaving out the client\'s `metadata`.\nEnable this when the upstream is the **Mistral Chat Completions API**.',
+            usageCachedTokensAccounting: {
+              label: 'Cached token accounting',
+              description: 'How upstream input token counts relate to reported cache tokens',
+              details: 'Standard OpenAI usage includes cached tokens inside `prompt_tokens` / `input_tokens`, whereas Anthropic-style upstreams report cached reads and writes separately from uncached input tokens. Applies to OpenAI Chat Completions, Responses (including compaction), and Completions.\nWhen `total_tokens` uniquely shows which convention the upstream used, Floway follows `total_tokens` automatically. Choose **Excluded from input** only when `total_tokens` is missing or ambiguous and this upstream excludes cached tokens from its input total (setting it on an inclusive upstream with a witnessing `total_tokens` triggers an error).',
+              values: {
+                auto: 'Auto',
+                exclusive: 'Excluded from input',
+              },
             },
-            'anthropic-messages-web-search-shim': {
-              label: 'Anthropic Messages Web Search Shim',
-              description: 'The Anthropic Messages API includes web search capabilities, but this upstream may not support search.\nEnable this option to handle web search tool calls through the search backend configured in Floway instead of forwarding them to the upstream.\nThis option is treated as enabled when the upstream does not provide the Anthropic Messages API.',
+            stripPromptCacheKey: {
+              label: 'Remove prompt cache key',
+              description: 'Strip top-level `prompt_cache_key` before forwarding OpenAI requests',
+              details: 'Removes the top-level `prompt_cache_key` field from outgoing OpenAI Chat Completions and OpenAI Responses requests.\nEnable this for upstreams that reject unknown prompt-caching fields (for example, DeepSeek deployments hosted on Azure).',
             },
-            'openai-responses-web-search-shim': {
-              label: 'OpenAI Responses Web Search Shim',
-              description: 'The OpenAI Responses API includes web search capabilities, but this upstream may not support search.\nEnable this option to handle web search (`web_search`) tool calls through the search backend configured in Floway instead of forwarding them to the upstream.\nThis option is treated as enabled when the upstream does not provide the OpenAI Responses API.',
+            instructionRole: {
+              label: 'Instruction message role',
+              description: 'Keep or normalize `system` and `developer` roles on OpenAI requests',
+              details: 'Applies to OpenAI Chat Completions and OpenAI Responses requests.\nChoose **Rewrite developer → system** for upstreams that reject the newer `developer` role (for example, Codex prompts sent to DeepSeek). Choose **Rewrite system → developer** for upstreams that require `developer` instead of `system`.',
+              values: {
+                preserve: 'Preserve',
+                system: 'Rewrite developer → system',
+                developer: 'Rewrite system → developer',
+              },
             },
-            'openai-responses-image-generation-shim': {
-              label: 'OpenAI Responses Image Generation Shim',
-              description: 'The OpenAI Responses API includes image generation capabilities, but this upstream may not support image generation.\nEnable this option to route the image generation tool (`image_generation`) to another image-capable upstream in Floway (including `gpt-image-*`) instead of forwarding it to this upstream.\nThis option is treated as enabled when the upstream does not provide the OpenAI Responses API.',
+            inlineSystem: {
+              label: 'Inline system messages',
+              description: 'How mid-conversation `system` messages are handled before forwarding',
+              details: '**Rewrite disallowed to user** enforces Claude’s turn-boundary placement rules on Anthropic Messages: content-bearing inline `system` groups are kept when they follow a `user` turn or server-tool continuation and precede an `assistant` turn or end of input, while disallowed ones become `user` messages (directive-only system messages stay unchanged).\n**Rewrite all to user** converts every non-leading `system` message to `user` (preserving content) across Anthropic Messages, OpenAI Chat Completions, and OpenAI Responses—useful for older Claude deployments and strict OpenAI-compatible chat templates.',
+              values: {
+                keep: 'Keep as system',
+                'rewrite-disallowed': 'Rewrite disallowed to user',
+                'rewrite-all': 'Rewrite all to user',
+              },
             },
-            'openai-responses-collaboration-shim': {
-              label: 'OpenAI Responses Collaboration Shim',
-              description: 'Uses plaintext Codex collaboration messages through an ordinary tool namespace. Enabled by default for every upstream; disable it for an upstream or model that should use its native collaboration contract.',
+            disableReasoningOnForcedToolChoice: {
+              label: 'Disable reasoning on forced tool choice',
+              description: 'Turn off model reasoning when `tool_choice` forces a tool call',
+              details: 'Many upstreams reject requests that combine reasoning mode with a forced tool call.\nWhen enabled, Floway disables reasoning before forwarding whenever the caller forces a tool: sets `thinking: { type: "disabled" }` and strips `output_config.effort` on Anthropic Messages (`tool` / `any`), sets `reasoning_effort: "none"` on Chat Completions, sets `reasoning.effort: "none"` on Responses, and sets `thinkingBudget: 0` on Gemini (`mode: "ANY"`).',
             },
-            'custom-tool-shim': {
-              label: 'Custom Tool Shim',
-              description: 'Many OpenAI Responses and Chat Completions upstreams reject `custom` tools outright or only allow specific names and grammar formats.\nEnable this option to lower every `custom` tool declaration, selector, and history item onto a single-string `{ input: string }` `function` tool before forwarding to the upstream, and restore native `custom` tool outputs on egress.\nTargets without native `custom` tool support (such as Anthropic Messages or Gemini) lower `custom` tools automatically during protocol translation.',
+            emptyToolsToolChoiceNone: {
+              label: 'Force tool choice none on empty tools',
+              description: 'Rewrite `tool_choice` to none whenever `tools` is an empty array',
+              details: 'Some upstreams reject requests that send an empty `tools: []` array alongside an active `tool_choice` such as `auto`.\nWhen enabled and the request’s tool list is empty, Floway sets `tool_choice` to the protocol’s disabled form (`{ type: "none" }` on Anthropic Messages, `"none"` on OpenAI Chat Completions and Responses, and `functionCallingConfig.mode: "NONE"` on Gemini).',
             },
-            'openai-responses-agent-message-shim': {
-              label: 'OpenAI Responses Agent Message Shim',
-              description: 'Codex sends sub-agent tasks and inter-agent messages as `agent_message` input items, which some OpenAI Responses-compatible upstreams drop or reject.\nEnable this option to rewrite them into ordinary user messages that are explicitly framed as coming from another agent before forwarding to the upstream.\nNon-Responses targets lower these items automatically during protocol translation.',
+            openaiChatCompletionsCustomTools: {
+              label: 'Custom tools',
+              description: 'Forward `type: "custom"` tools natively or lower them to function tools',
+              details: 'Many OpenAI Chat Completions upstreams reject `type: "custom"` tools outright or allow only specific names and grammar formats.\n**Floway handled** lowers every `custom` tool declaration, `tool_choice` selector, and history item to a single-string `{ input: string }` `function` tool on OpenAI Chat Completions targets, then restores native `custom` tool calls on egress. Targets without native `custom` tool support (such as Anthropic Messages or Gemini) lower custom tools automatically during protocol translation.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
             },
-            'openai-responses-standalone-tool-output-shim': {
-              label: 'OpenAI Responses Standalone Tool Output Shim',
-              description: 'Codex injects context such as the `/goal` objective and companion pages as `function_call_output` items without a `call_id`, which some OpenAI Responses-compatible upstreams reject.\nEnable this option to rewrite them into user messages that wrap the content in `<external_{name}>` tags before forwarding to the upstream.\nNon-Responses targets lower these items automatically during protocol translation.',
+            openaiResponsesCompaction: {
+              label: 'Context compaction',
+              description: 'Handle `/responses/compact` and `compaction_trigger` natively or via Floway',
+              details: '**Native** forwards compaction requests directly to the upstream. **Native with decryption** runs native compaction, then replays each opaque compaction item to the same model with an exact-repeat prompt to recover portable plaintext (adds one billed generation call per compaction item).\n**Floway handled** rewrites compaction into an ordinary generation turn using Codex’s handoff summarization prompt so later turns retain context even without upstream compaction support.\nModels routed to a non-Responses target endpoint always use **Floway handled** regardless of this setting.',
+              values: {
+                native: 'Native',
+                'native-decrypt': 'Native with decryption',
+                shim: 'Floway handled',
+              },
             },
-            'openai-responses-compact-shim': {
-              label: 'OpenAI Responses Context Compaction Shim',
-              description: 'The OpenAI Responses API includes context compaction capabilities, but this upstream may not provide native context compaction.\nWhen this option is enabled, Floway rewrites a compaction request as a normal generation request and injects Codex\'s context-handoff summarization prompt to “simulate” native context compaction, allowing subsequent requests to continue the task context from before compaction.\nThis option is treated as enabled when the upstream does not provide the OpenAI Responses API.',
+            openaiResponsesWebSearch: {
+              label: 'Web search',
+              description: 'Forward `web_search` tools to the upstream or execute them in Floway',
+              details: '**Native** forwards `web_search` / `web_search_preview` hosted tools directly to the upstream.\n**Floway handled** lowers hosted web search into a function tool executed by Floway’s configured search backend and streams standard `web_search_call` items back to the client. Non-Responses target endpoints always use **Floway handled**.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
             },
-            'openai-responses-compact-decrypt': {
-              label: 'OpenAI Responses Context Compaction Decryption',
-              description: 'When native context compaction returns an opaque compaction item, Floway sends that item back to the same model with an exact-repeat instruction, then replaces it with a gateway-readable compaction item containing the recovered plaintext.\nThis adds one billed generation request per compaction item and applies only when the context compaction shim is disabled.',
+            openaiResponsesImageGeneration: {
+              label: 'Image generation',
+              description: 'Forward `image_generation` tools to the upstream or route through Floway',
+              details: '**Native** forwards the `image_generation` hosted tool directly to the upstream.\n**Floway handled** lowers `image_generation` into a function tool and dispatches image generation and edits to an image-capable upstream configured in Floway (such as `gpt-image-*`). Non-Responses target endpoints always use **Floway handled**.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
             },
-            'serialize-stream-items': {
-              label: 'Serialize Streamed Content Block Lifecycles',
-              description: 'Buffer item / block lifecycles in Responses / Messages streams into a strictly serial order. For example, Open₀ → Open₁ → Delta₁ → Delta₀ → Close₀ becomes Open₀ → Delta₀ → Close₀ → Open₁ → Delta₁. This handling still applies automatically to clients identified as requiring it when the flag is off.',
+            openaiResponsesCollaboration: {
+              label: 'Codex collaboration namespace',
+              description: 'Carry `collaboration` tools in plaintext via an ordinary namespace or pass through',
+              details: '**Floway handled** (default for all upstreams) rewrites the reserved `collaboration` namespace to an ordinary upstream namespace for plaintext execution, strips message encryption fields, and restores `collaboration` identities on egress; encrypted history fails closed with HTTP 400 so failover can select a non-shimmed candidate.\nChoose **Native** only if this upstream or model implements OpenAI’s native encrypted `collaboration` contract directly.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
             },
-            'disable-reasoning-on-forced-tool-choice': {
-              label: 'Disable Reasoning for Forced Tool Calls',
-              description: 'Some upstreams do not support forced tool calls and reasoning mode at the same time, and reject such requests outright.\nWhen this option is enabled and the caller forces a specific tool through `tool_choice`, Floway **disables reasoning mode** before forwarding the request.',
+            openaiResponsesCustomTools: {
+              label: 'Custom tools',
+              description: 'Forward `type: "custom"` tools natively or lower them to function tools',
+              details: 'Some OpenAI Responses-compatible upstreams reject `type: "custom"` tools outright or allow only specific names and grammar formats (for example, rejecting Codex Code Mode’s `exec`).\n**Floway handled** lowers every `custom` tool declaration, `tool_choice` selector, and history item to a single-string `{ input: string }` `function` tool on OpenAI Responses targets, then restores native `custom_tool_call` outputs and echoed declarations on egress. Targets without native `custom` tool support (such as Anthropic Messages or Gemini) lower custom tools automatically during protocol translation.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
             },
-            'empty-tools-tool-choice-none': {
-              label: 'Disable Tool Choice for Empty Tool Lists',
-              description: 'Some upstreams reject requests that combine an empty `tools` array with an active `tool_choice` such as `auto`.\nWhen this option is enabled and `tools` is an empty array, Floway rewrites `tool_choice` to the protocol-specific **none** value before forwarding the request.',
+            openaiResponsesAgentMessages: {
+              label: 'Agent messages',
+              description: 'Forward `agent_message` input items natively or rewrite as framed user messages',
+              details: 'Codex sends sub-agent tasks and inter-agent messages as `agent_message` input items, which some OpenAI Responses upstreams reject or silently drop.\n**Floway handled** rewrites `agent_message` items into ordinary `user` messages explicitly framed as coming from another agent (including inside compaction input). Non-Responses target endpoints lower these items automatically during protocol translation.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
             },
-            'openai-responses-null-unresolved-function-call-namespace': {
-              label: 'Mark Unresolved Function Calls with a null Namespace',
-              description: 'A model may call a tool by its bare name (`function_call` without `namespace`) when that name was declared only inside a tool namespace, for example `list_agents` declared under a `collaboration` namespace. The client answers such a call as an unsupported tool, but some OpenAI Responses upstreams (such as GitHub Copilot) reject every later request that replays it in history.\nEnable this option to set `namespace` to `null` on such calls before forwarding the request. The call stays unresolved as it happened, and Floway does not guess which namespace was meant.',
+            openaiResponsesStandaloneToolOutput: {
+              label: 'Standalone tool outputs',
+              description: 'Forward `function_call_output` without `call_id` natively or rewrite as user messages',
+              details: 'Codex injects context such as `/goal` objectives and companion pages as `function_call_output` items with no `call_id`, which strict Responses upstreams reject.\n**Floway handled** rewrites those items into `user` messages wrapped in `<external_{name}>` tags (including inside compaction input). Non-Responses target endpoints lower these items automatically during protocol translation.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
             },
-            'rewrite-mid-conv-system-to-user': {
-              label: 'Rewrite Inline system Roles to user',
-              description: 'Some upstreams do not support inline `system` messages (for example, older Claude deployments and many OpenAI-compatible chat templates).\nWhen this option is enabled, Floway rewrites every inline `system` role to `user`. Message content remains unchanged.',
+            openaiResponsesNullUnresolvedFunctionCallNamespace: {
+              label: 'Null unresolved function call namespace',
+              description: 'Set `namespace: null` on bare calls whose tool exists only inside a namespace',
+              details: 'A model may emit a bare `function_call` (without `namespace`) for a name declared only inside a tool namespace, such as `list_agents` under `collaboration`. Some OpenAI Responses upstreams (notably GitHub Copilot) then reject every subsequent request that replays that call in history.\nWhen enabled, Floway marks such replayed calls with `namespace: null` before forwarding, keeping the call unresolved without guessing which namespace was intended.',
             },
-            'rewrite-disallowed-mid-conv-system-to-user': {
-              label: 'Rewrite Disallowed system Roles to user',
-              description: 'Some models, such as Claude, allow inline `system` messages only at a turn boundary: a content-bearing system group must follow a `user` turn or a server-tool continuation, then precede an `assistant` turn or end the request.\nWhen this option is enabled, Floway preserves valid inline system messages and rewrites only content-bearing system messages in disallowed positions to `user`. Directive-only system messages remain unchanged.',
+            openaiResponsesStore: {
+              label: 'Upstream response storage',
+              description: 'Preserve the client’s `store` field or always send `store: false`',
+              details: 'Applies to outgoing OpenAI Responses requests.\nFloway manages response state itself and never relies on upstream stateful storage. Choosing **Force false** always sends `store: false` regardless of the client’s request, which helps satisfy stateless upstreams and restrict upstream data retention.',
+              values: {
+                preserve: 'Preserve client',
+                'force-false': 'Force false',
+              },
             },
-            'rewrite-developer-to-system': {
-              label: 'Rewrite developer Roles to system',
-              description: 'The latest OpenAI API specification includes the `developer` role (`role`), but some upstreams do not support it.\nEnable this option to rewrite `developer` as `system` before sending requests to the upstream.\nFor example, Codex system prompts use the `developer` role, while DeepSeek does not support it; enable this option in that case.',
+            anthropicMessagesWebSearch: {
+              label: 'Web search',
+              description: 'Forward web search tools to the upstream or execute them in Floway',
+              details: '**Native** forwards Anthropic Messages web search tool declarations directly to the upstream.\n**Floway handled** intercepts web search tool calls and executes them via Floway’s configured search backend. Target endpoints other than Anthropic Messages always use **Floway handled**.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
             },
-            'rewrite-system-to-developer': {
-              label: 'Rewrite system Roles to developer',
-              description: 'Rewrite messages with the `system` role to `developer` for upstreams that reject system-role input while accepting the developer role.',
-            },
-            'strip-billing-attribution': {
-              label: 'Remove Claude Code Billing Attribution',
-              description: 'Claude Code adds `x-anthropic-billing-header` to the system prompt and sends the `claude-code-20250219` beta flag so Anthropic bills the request as Claude Code usage. Only a **Claude Code subscription** upstream needs these markers. Elsewhere they are likely to **break prefix caching**, and on the Anthropic API with an API key they bill the request as Claude Code, which the monthly API credits of Max and Team plans do not cover, so the request fails with “credit balance is too low”.\nEnable this option for every upstream other than a Claude Code subscription, including the Anthropic API with an API key, to remove both markers.\nDo **not** enable it for a Claude Code subscription upstream, or the request falls off plan billing.',
-            },
-            'strip-prompt-cache-key': {
-              label: 'Remove Prompt Cache Key',
-              description: 'The OpenAI API supports `prompt_cache_key` for identifying reusable prompt prefixes, but some upstreams do not support this field and may reject the request (for example, DeepSeek models provided through Azure).\nEnable this option to remove the top-level `prompt_cache_key` field before sending the request upstream.',
-            },
-            'usage-exclusive-cached-tokens': {
-              label: 'Cached Tokens Reported Outside Input Tokens',
-              description: 'The OpenAI API counts cached tokens as part of the input token total, but some upstreams report them separately, so that the input token count covers only what the cache did not serve. This is the Anthropic convention.\nEnable this option to add the cache read and cache write counts back into the input token total, so that usage and cost are recorded correctly.\nWhen the upstream reports a `total_tokens` that settles the question, Floway follows it and this option is not needed. Enable it for an upstream whose totals leave the two conventions indistinguishable.',
-            },
-            'openai-responses-store-false': {
-              label: 'Request Stateful Upstreams to Use Stateless Mode',
-              description: 'When connecting to upstreams using the OpenAI Responses protocol, always specify `{"store": false}` to disable stateful features, regardless of how downstream clients set their `store` parameter.\nFloway does not use stateful features on the upstream direction. Disabling upstream states may help control data residency.',
+            anthropicMessagesStripBillingAttribution: {
+              label: 'Remove Claude Code billing attribution',
+              description: 'Strip Claude Code billing headers and beta flag from Anthropic requests',
+              details: 'Claude Code injects `x-anthropic-billing-header` lines and `cch=<hex>` markers into `system` and sends the `claude-code-20250219` `anthropic-beta` flag so Anthropic bills requests against a Claude Code subscription.\nKeep this **on** for every upstream except a Claude Code subscription (including Anthropic API with an API key): elsewhere these markers break prompt prefix caching, and on API-key Anthropic accounts they cause requests to fail with “credit balance is too low” because Max/Team monthly API credits do not cover Claude Code billing.\nKeep this **off** for Claude Code subscription upstreams, otherwise requests stop counting against subscription quota.',
             },
           },
         },
@@ -1028,7 +1101,7 @@ const en = {
         tierName: 'Service tier name, e.g. fast',
         inheritPricePlaceholder: 'inherit',
         tierIncomplete: 'Enter both a tier name and at least one rate; incomplete tiers are not saved.',
-        flags: 'Model feature flags',
+        options: 'Model options',
         invalidEffort: 'Reasoning effort must include at least one supported level, and its default must be one of those levels.',
         invalidBudget: 'Maximum reasoning budget must be greater than or equal to the minimum.',
         upstreamIdRequired: 'Enter an upstream model ID.',

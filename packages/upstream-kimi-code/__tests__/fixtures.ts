@@ -29,7 +29,7 @@ export const recentState = (): KimiCodeUpstreamState => ({
 export const record = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_kimi_code', kind: 'kimi-code', name: 'Kimi Code', enabled: true,
   usageRefreshIntervalMinutes: 0, sortOrder: 0, createdAt: '', updatedAt: '',
-  config, state: recentState(), flagOverrides: {}, disabledPublicModelIds: [],
+  config, state: recentState(), optionOverrides: {}, disabledPublicModelIds: [],
   proxyFallbackList: [], modelPrefix: null, hue: 210, ...overrides,
 });
 export const rawModel = (overrides: Record<string, unknown> = {}) => ({

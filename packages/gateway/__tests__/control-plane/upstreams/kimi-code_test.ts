@@ -25,7 +25,7 @@ const authed = (session: string, body?: unknown, method = 'POST'): RequestInit =
 const draft = () => ({ ...blueprintUpstreamRecord('kimi-code'), config, proxy_fallback_list: MOCKED_FETCH_EGRESS });
 const kimiRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_kimi_code', kind: 'kimi-code', config, state: null, name: 'Kimi Code', enabled: true,
-  usageRefreshIntervalMinutes: 5, sortOrder: 0, createdAt: '', updatedAt: '', flagOverrides: {},
+  usageRefreshIntervalMinutes: 5, sortOrder: 0, createdAt: '', updatedAt: '', optionOverrides: {},
   disabledPublicModelIds: [], proxyFallbackList: MOCKED_FETCH_EGRESS, modelPrefix: null, hue: 210, ...overrides,
 });
 

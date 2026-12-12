@@ -1,4 +1,4 @@
-import { CHATGPT_DEFAULT_FLAGS } from './defaults.ts';
+import { CHATGPT_DEFAULT_OPTIONS } from './defaults.ts';
 import { getChatGPTModels } from './models.ts';
 import { chatgptPipelines } from './pipelines/index.ts';
 import { runChatGPTScheduledTask } from './usage-probe.ts';
@@ -6,7 +6,7 @@ import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstrea
 
 export const chatgptUpstreamRegistration: UpstreamRegistration = {
   kind: 'chatgpt',
-  defaultFlags: CHATGPT_DEFAULT_FLAGS,
+  defaultOptions: CHATGPT_DEFAULT_OPTIONS,
   pipelines: chatgptPipelines,
   getModels: getChatGPTModels,
   runScheduledTask: runChatGPTScheduledTask,

@@ -37,11 +37,10 @@ import {
   type AnthropicMessagesWebSearchToolResultError,
 } from '@floway-dev/protocols/anthropic-messages';
 import { isJsonObject } from '@floway-dev/protocols/common';
-import {
-  hasFlag,
-  type FlagId,
-  type OperationError,
-  type OperationStreamError,
+import type {
+  OperationError,
+  OperationStreamError,
+  UpstreamOptionValues,
 } from '@floway-dev/upstream';
 
 const MAX_QUERY_LENGTH = 1000;
@@ -864,5 +863,5 @@ export const buildWebSearchInvalidRequestError = (
 
 export const shouldRunWebSearchShim = (
   targetApi: string,
-  flags: readonly FlagId[],
-): boolean => targetApi !== 'anthropicMessages' || hasFlag(flags, 'anthropic-messages-web-search-shim');
+  options: UpstreamOptionValues,
+): boolean => targetApi !== 'anthropicMessages' || options.anthropicMessagesWebSearch === 'shim';

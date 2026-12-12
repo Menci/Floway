@@ -30,7 +30,7 @@ vi.mock('../../../src/components/upstream-editor/config-sidebar', () => ({
     return <>
       <output data-testid="catalog-available">{String(catalogAvailable)}</output>
       <input aria-label="Name" {...register('name')} />
-      <button type="button" onClick={() => setValue('flagOverrides', { 'vendor-qwen': true }, { shouldDirty: true })}>Edit discovery</button>
+      <button type="button" onClick={() => setValue('optionOverrides', { vendorDialect: 'qwen' }, { shouldDirty: true })}>Edit discovery</button>
       <button type="button" onClick={() => setValue('manualModels', [], { shouldDirty: true })}>Remove manual model</button>
     </>;
   },

@@ -16,10 +16,10 @@ import { useSearchParams } from 'react-router';
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
 import { canFetchModelCatalog, hasLocalManualCatalog, manualModelsSupported, modelsEditable, publicModelId } from './data';
 import { shapeForKind } from './endpoints';
-import { FeatureFlagsEditor } from './feature-flags';
 import { ModelDetail } from './model-detail';
 import { modelValidationIssues } from './model-validation';
 import { parseModels, serializeModels } from './models-yaml';
+import { UpstreamOptionsEditor } from './options';
 import type { UpstreamRecord } from '../../api/types';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
@@ -33,10 +33,11 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import { useDangerTextClass } from '../ui/danger';
 import { EmptyStateLine } from '../ui/empty-state';
 import { Input, Switch } from '../ui/fluent-form-controls';
-import { PINNED_CARD_FILL_CLASS } from '../ui/layout';
 import { ContentLoadingScreen } from '../ui/loading-screen';
 import { useNarrowListItemClass } from '../ui/narrow-list-item';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
+import { Panel } from '../ui/panel';
+import { ResourceListPanel } from '../ui/resource-list';
 import { RowTitleButton } from '../ui/row-title';
 import { ScrollArea } from '../ui/scroll-area';
 import { SectionHeader } from '../ui/section-header';
@@ -67,7 +68,7 @@ const {
 } = fluentComponents;
 
 type ModelView = 'list' | 'detail' | 'yaml';
-type WorkspaceTab = 'config' | 'models' | 'flags';
+type WorkspaceTab = 'config' | 'models' | 'options';
 /** An edit typed into the YAML view and not yet applied, with whatever the last apply said about it. */
 export interface ModelsYamlDraft {
   baseline: string;
@@ -90,11 +91,11 @@ const TAB_PARAM = 'tab';
 const MODEL_PARAM = 'model';
 const SECTION_PARAM = 'section';
 const VIEW_PARAM = 'view';
-type ModelDetailTab = 'details' | 'flags';
+type ModelDetailTab = 'details' | 'options';
 
-// The form fields the models and flags sections edit; every other field is
+// The form fields the models and options sections edit; every other field is
 // shown by the configuration section.
-const WORKSPACE_FIELDS: ReadonlySet<string> = new Set(['manualModels', 'disabledPublicModelIds', 'flagOverrides']);
+const WORKSPACE_FIELDS: ReadonlySet<string> = new Set(['manualModels', 'disabledPublicModelIds', 'optionOverrides']);
 export const isConfigSectionError = (field: string): boolean => !WORKSPACE_FIELDS.has(field);
 
 /** The editor's address with the configuration section open. */
@@ -111,7 +112,7 @@ export const configSectionSearch = (current: URLSearchParams): URLSearchParams =
 // models address, whichever layout reads it.
 const workspaceTab = (params: URLSearchParams, sectioned: boolean): WorkspaceTab => {
   const requested = params.get(TAB_PARAM);
-  if (requested === 'flags' || requested === 'models') return requested;
+  if (requested === 'options' || requested === 'models') return requested;
   if (requested === 'config' && sectioned) return 'config';
   if (!sectioned || params.has(MODEL_PARAM) || params.get(VIEW_PARAM) === 'yaml') return 'models';
   return 'config';
@@ -175,7 +176,7 @@ export function UpstreamWorkspace({
   const modelView: ModelView = selectedUpstreamModelId !== null
     ? 'detail'
     : params.get(VIEW_PARAM) === 'yaml' && editableCatalog && editableModels ? 'yaml' : 'list';
-  const modelDetailTab: ModelDetailTab = params.get(SECTION_PARAM) === 'flags' ? 'flags' : 'details';
+  const modelDetailTab: ModelDetailTab = params.get(SECTION_PARAM) === 'options' ? 'options' : 'details';
   const showModelDetail = modelView === 'detail';
 
   // The draft lives exactly as long as the view it belongs to, and the view is
@@ -195,7 +196,7 @@ export function UpstreamWorkspace({
         // configuration there, but a model or the YAML view would read as models.
         [TAB_PARAM]: !sectioned && next.tab === 'models' ? null : next.tab,
         [MODEL_PARAM]: next.model,
-        [SECTION_PARAM]: next.model !== null && next.section === 'flags' ? 'flags' : null,
+        [SECTION_PARAM]: next.model !== null && next.section === 'options' ? 'options' : null,
         [VIEW_PARAM]: next.model === null && next.view === 'yaml' ? 'yaml' : null,
       })) {
         if (value === null) search.delete(key); else search.set(key, value);
@@ -244,42 +245,31 @@ export function UpstreamWorkspace({
   }, [modelDetailTab, modelView, sectioned, tab]);
   const modelsWorkspace = <ModelsWorkspace detailSection={modelDetailTab} modelSelection={modelSelection} onModelLocatorCommit={commitModelLocator} onModelSelectionChange={setModelSelection} onOpenModel={openModel} selectedUpstreamModelId={selectedUpstreamModelId} discovered={discovered} modelsLoading={modelsLoading} modelsError={modelsError} onRefreshModels={onRefreshModels} onViewChange={changeModelView} editableModels={editableModels} readOnly={!editableCatalog} record={record} revealValidation={modelValidationAttempted || submitCount > 0} view={modelView} yamlDraft={modelsYamlDraft} onYamlDraftChange={onModelsYamlDraftChange} />;
   return <section className="grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] h-full min-h-0 min-w-0 max-[1050px]:h-auto" ref={sectionRef}>
-    {/* Sectioned, the page scrolls the whole card, so the bar that switches
-        sections stays pinned to the top of the scrollport. */}
-    <div className={`flex flex-wrap items-center gap-2 border-0 border-b border-solid border-fui-divider px-5 pt-2 ${sectioned ? `sticky top-0 z-[1] ${PINNED_CARD_FILL_CLASS}` : ''}`}>
-      {showModelDetail
-        ? <>
-            <BackNavigationButton onClick={leaveModel}>{t('models.editor.back')}</BackNavigationButton>
-            <TabList aria-label={t('models.editor.sections')} selectedValue={modelDetailTab} onTabSelect={(_, data) => navigate({ tab, model: selectedUpstreamModelId, section: data.value as ModelDetailTab, view: 'list' })}>
-              <Tab value="details">{t('models.editor.details')}</Tab>
-              <Tab value="flags">{t('models.editor.flags')}</Tab>
-            </TabList>
-          </>
-        // The models view is carried across tab switches rather than reset,
-        // because the YAML draft belongs to the view's presence in the URL: a
-        // reset here would leave the view and discard whatever had been typed
-        // and not yet applied.
-        : <TabList aria-label={t('upstreams.editor.tabs.label')} selectedValue={tab} onTabSelect={(_, data) => navigate({ tab: data.value as WorkspaceTab, model: null, section: 'details', view: modelView === 'yaml' ? 'yaml' : 'list' })}>
-            {sectioned && <Tab value="config">{t('upstreams.editor.tabs.config')}</Tab>}
-            <Tab value="models">{t('upstreams.editor.tabs.models')}</Tab>
-            <Tab value="flags">{t('upstreams.editor.tabs.flags')}</Tab>
-          </TabList>}
+    <div className="flex flex-wrap items-center gap-2 border-0 border-b border-solid border-fui-divider">
+      {showModelDetail ? <>
+        <BackNavigationButton onClick={leaveModel}>{t('models.editor.back')}</BackNavigationButton>
+        <TabList aria-label={t('models.editor.sections')} selectedValue={modelDetailTab} onTabSelect={(_, data) => navigate({ tab, model: selectedUpstreamModelId, section: data.value as ModelDetailTab, view: 'list' })}>
+          <Tab value="details">{t('models.editor.details')}</Tab>
+          <Tab value="options">{t('models.editor.options')}</Tab>
+        </TabList>
+      </> : <TabList aria-label={t('upstreams.editor.tabs.label')} selectedValue={tab} onTabSelect={(_, data) => navigate({ tab: data.value as WorkspaceTab, model: null, section: 'details', view: modelView === 'yaml' ? 'yaml' : 'list' })}>
+        {sectioned && <Tab value="config">{t('upstreams.editor.tabs.config')}</Tab>}
+        <Tab value="models">{t('upstreams.editor.tabs.models')}</Tab>
+        <Tab value="options">{t('upstreams.editor.tabs.options')}</Tab>
+      </TabList>}
     </div>
-    {tab === 'config' ? configPane : <ScrollArea ref={workspaceScrollRef} axes="vertical" className="h-full min-h-0 max-[1050px]:h-auto" contentClassName={tab === 'models' && modelView === 'yaml' ? 'h-full min-w-0' : ''} noTabIndex>
-      {tab === 'models' && modelView === 'yaml'
-        ? modelsWorkspace
-        : <div className="px-5 py-4">
-            {tab === 'models' ? <div className="grid gap-4">
-              {errors.manualModels?.message && <Text className={dangerText} role="alert" size={200}>{t(errors.manualModels.message)}</Text>}
-              {modelsWorkspace}
-            </div> : <div className="grid gap-5">
-              <Text size={300} className="text-fui-fg2">
-                {t('upstreams.editor.flags.intro')}
-              </Text>
-              <Controller name="flagOverrides" render={({ field }) => <FeatureFlagsEditor defaults={record.flag_defaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />
-            </div>}
-          </div>}
-    </ScrollArea>}
+    {tab === 'config'
+      ? <div className="pt-4"><Panel className="min-w-0" padding="flush">{configPane}</Panel></div>
+      : <ScrollArea ref={workspaceScrollRef} axes="vertical" className="h-full min-h-0 max-[1050px]:h-auto" contentClassName={tab === 'models' && modelView === 'yaml' ? 'h-full min-w-0' : ''} noTabIndex>
+          {tab === 'models' && modelView === 'yaml'
+            ? <div className="pt-4 h-full min-h-0">{modelsWorkspace}</div>
+            : <div className="pt-4">
+                {tab === 'models' ? <div className="grid gap-4">
+                  {errors.manualModels?.message && <Text className={dangerText} role="alert" size={200}>{t(errors.manualModels.message)}</Text>}
+                  {modelsWorkspace}
+                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={record.option_defaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />}
+              </div>}
+        </ScrollArea>}
   </section>;
 }
 
@@ -316,7 +306,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const manual = useWatch({ control, name: 'manualModels' });
   const config = useWatch({ control, name: 'config' });
   const disabled = useWatch({ control, name: 'disabledPublicModelIds' });
-  const upstreamFlags = useWatch({ control, name: 'flagOverrides' });
+  const upstreamOptions = useWatch({ control, name: 'optionOverrides' });
   const deleteDialog = useDialogInvocation<ModelRow>();
   const [pendingManualUpstreamModelId, setPendingManualUpstreamModelId] = useState<string | null>(null);
   const [pendingManualConfig, setPendingManualConfig] = useState<UpstreamModelConfig | null>(null);
@@ -434,23 +424,21 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
       onYamlDraftChange(null);
       onViewChange('list');
     };
-    return <><div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] h-full min-h-[480px] min-w-0">
-      <div className="px-5 py-4">
-        <SectionHeader
-          description={t('models.editor.yamlHint')}
-          level={2}
-          title={t('models.editor.yamlTitle')}
-          actions={<Button className="!min-w-[160px]" icon={<CheckmarkCircleRegular />} onClick={applyAndLeave}>
-            {t('models.editor.editWithUi')}
-          </Button>}
-        />
-      </div>
-      <div className="h-full min-h-0 overflow-hidden border-0 border-y border-solid border-fui-divider">
+    return <><div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] h-full min-h-[480px] min-w-0 gap-3">
+      <SectionHeader
+        description={t('models.editor.yamlHint')}
+        level={2}
+        title={t('models.editor.yamlTitle')}
+        actions={<Button className="!min-w-[160px]" icon={<CheckmarkCircleRegular />} onClick={applyAndLeave}>
+          {t('models.editor.editWithUi')}
+        </Button>}
+      />
+      <Panel className="h-full min-h-0 overflow-hidden" padding="flush">
         <Suspense fallback={<ContentLoadingScreen label={t('common.loading')} />}>
           <ModelsYamlEditor value={text} onChange={value => onYamlDraftChange({ baseline, text: value, error: null })} />
         </Suspense>
-      </div>
-      {yamlDraft?.error && <div className="px-5 py-3"><OutcomeMessageBar>{yamlDraft.error}</OutcomeMessageBar></div>}
+      </Panel>
+      {yamlDraft?.error && <OutcomeMessageBar>{yamlDraft.error}</OutcomeMessageBar>}
     </div>{deleteConfirmation}</>;
   }
 
@@ -460,7 +448,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
       shouldDirty: true,
       shouldTouch: true,
     });
-  }} record={record} upstreamFlags={upstreamFlags} />{deleteConfirmation}</>;
+  }} record={record} upstreamOptions={upstreamOptions} />{deleteConfirmation}</>;
 
   return <><div className="grid grid-cols-[minmax(0,1fr)] gap-4 min-w-0">
     <SectionHeader
@@ -501,56 +489,58 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
       </div>
     </OutcomeMessageBar>}
     <Input value={search} onChange={(_, data) => setSearch(data.value)} placeholder={t('models.editor.search')} />
-    {listLayout ? filtered.length === 0
-      ? <EmptyStateLine>{t('models.editor.noMatches')}</EmptyStateLine>
-      // The same rows in the same order as the table. The row opens its model,
-      // which the table offers through the name and the edit action; the
-      // controls inside keep their own clicks.
-      : <List aria-label={t('models.editor.title')} navigationMode="composite">
-          {filtered.map(row => {
-            const id = publicModelId(row.config);
-            return <ListItem aria-label={row.config.display_name ?? id} className={narrowItem.item} key={row.key} onAction={() => openRow(row)}>
-              <div className="flex items-center gap-3 min-w-0 w-full">
-                <span className="flex-none" {...stopRowSelection}>{enabledSwitch(row, id)}</span>
-                <div className="grid gap-0.5 min-w-0 flex-1">
-                  <Text block truncate size={300} wrap={false}>{row.config.display_name ?? id}</Text>
-                  <span className="flex items-center gap-1 min-w-0" {...stopRowSelection}>
-                    <code className="block min-w-0 truncate leading-[var(--lineHeightBase300)]">{id}</code>
-                    <TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} />
-                  </span>
-                  <div className="flex flex-wrap gap-x-3 text-fui-fg3">
-                    <Text size={200}>{t(`models.editor.kindValue.${row.config.kind}`)}</Text>
-                    <Text size={200}>{sourceLabel(row)}</Text>
+    <ResourceListPanel rowHeight="56px">
+      {listLayout ? filtered.length === 0
+        ? <EmptyStateLine>{t('models.editor.noMatches')}</EmptyStateLine>
+        // The same rows in the same order as the table. The row opens its model,
+        // which the table offers through the name and the edit action; the
+        // controls inside keep their own clicks.
+        : <List aria-label={t('models.editor.title')} navigationMode="composite">
+            {filtered.map(row => {
+              const id = publicModelId(row.config);
+              return <ListItem aria-label={row.config.display_name ?? id} className={narrowItem.item} key={row.key} onAction={() => openRow(row)}>
+                <div className="flex items-center gap-3 min-w-0 w-full">
+                  <span className="flex-none" {...stopRowSelection}>{enabledSwitch(row, id)}</span>
+                  <div className="grid gap-0.5 min-w-0 flex-1">
+                    <Text block truncate size={300} wrap={false}>{row.config.display_name ?? id}</Text>
+                    <span className="flex items-center gap-1 min-w-0" {...stopRowSelection}>
+                      <code className="block min-w-0 truncate leading-[var(--lineHeightBase300)]">{id}</code>
+                      <TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} />
+                    </span>
+                    <div className="flex flex-wrap gap-x-3 text-fui-fg3">
+                      <Text size={200}>{t(`models.editor.kindValue.${row.config.kind}`)}</Text>
+                      <Text size={200}>{sourceLabel(row)}</Text>
+                    </div>
                   </div>
+                  <span className="flex flex-none items-center gap-1" {...stopRowSelection}>{deleteButton(row, id)}</span>
+                  <ChevronRightRegular aria-hidden="true" className="flex-none text-fui-fg3" fontSize={16} />
                 </div>
-                <span className="flex flex-none items-center gap-1" {...stopRowSelection}>{deleteButton(row, id)}</span>
-                <ChevronRightRegular aria-hidden="true" className="flex-none text-fui-fg3" fontSize={16} />
-              </div>
-            </ListItem>;
-          })}
-        </List>
-      : <ScrollArea axes="horizontal" className="min-w-0">
-          <Table aria-label={t('models.editor.title')} className="w-full min-w-[664px]">
-            <TableColumns widths={['80px', '25%', '88px', null, '80px', TABLE_ACTIONS_WIDTH]} />
-            <TableHeader><TableRow><TableCentredHeader>{t('models.editor.enabled')}</TableCentredHeader><TableHeaderCell>{t('models.editor.name')}</TableHeaderCell><TableCentredHeader>{t('models.editor.kind')}</TableCentredHeader><TableHeaderCell>{t('models.editor.id')}</TableHeaderCell><TableCentredHeader>{t('models.editor.source')}</TableCentredHeader><TableActionsHeader /></TableRow></TableHeader>
-            <TableBody>{filtered.length === 0 ? <TableRow><TableCell colSpan={6}><EmptyStateLine>{t('models.editor.noMatches')}</EmptyStateLine></TableCell></TableRow> : filtered.map(row => {
-              const id = publicModelId(row.config); return <TableRow className="h-14" key={row.key}>
-                <TableCentredCell>{enabledSwitch(row, id)}</TableCentredCell>
-                <TableCell className="overflow-hidden">
-                  <TruncationTooltip content={row.config.display_name ?? id} relationship="label">
-                    {measureRef => <RowTitleButton onClick={() => openRow(row)} ref={measureRef}>
-                      {row.config.display_name ?? id}
-                    </RowTitleButton>}
-                  </TruncationTooltip>
-                </TableCell>
-                <TableCentredCell>{t(`models.editor.kindValue.${row.config.kind}`)}</TableCentredCell>
-                <TableCell className="overflow-hidden"><span className="flex items-center gap-1 min-w-0 max-w-full"><TruncationTooltip content={id} relationship="label">{measureRef => <code className="winui-focus-rect block min-w-0 max-w-[calc(100%-36px)] truncate leading-[var(--lineHeightBase300)]" ref={measureRef} tabIndex={0}>{id}</code>}</TruncationTooltip><TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} /></span></TableCell>
-                <TableCentredCell>{sourceLabel(row)}</TableCentredCell>
-                <TableCell><TableActions><TooltipIconButton icon={<EditRegular />} label={t('models.editor.editNamed', { name: row.config.display_name ?? id })} onClick={() => openRow(row)} />{deleteButton(row, id)}</TableActions></TableCell>
-              </TableRow>;
-            })}</TableBody>
-          </Table>
-        </ScrollArea>}
+              </ListItem>;
+            })}
+          </List>
+        : <ScrollArea axes="horizontal" className="min-w-0">
+            <Table aria-label={t('models.editor.title')} className="w-full min-w-[664px]">
+              <TableColumns widths={['80px', '25%', '88px', null, '80px', TABLE_ACTIONS_WIDTH]} />
+              <TableHeader><TableRow><TableCentredHeader>{t('models.editor.enabled')}</TableCentredHeader><TableHeaderCell>{t('models.editor.name')}</TableHeaderCell><TableCentredHeader>{t('models.editor.kind')}</TableCentredHeader><TableHeaderCell>{t('models.editor.id')}</TableHeaderCell><TableCentredHeader>{t('models.editor.source')}</TableCentredHeader><TableActionsHeader /></TableRow></TableHeader>
+              <TableBody>{filtered.length === 0 ? <TableRow><TableCell colSpan={6}><EmptyStateLine>{t('models.editor.noMatches')}</EmptyStateLine></TableCell></TableRow> : filtered.map(row => {
+                const id = publicModelId(row.config); return <TableRow className="h-14" key={row.key}>
+                  <TableCentredCell>{enabledSwitch(row, id)}</TableCentredCell>
+                  <TableCell className="overflow-hidden">
+                    <TruncationTooltip content={row.config.display_name ?? id} relationship="label">
+                      {measureRef => <RowTitleButton onClick={() => openRow(row)} ref={measureRef}>
+                        {row.config.display_name ?? id}
+                      </RowTitleButton>}
+                    </TruncationTooltip>
+                  </TableCell>
+                  <TableCentredCell>{t(`models.editor.kindValue.${row.config.kind}`)}</TableCentredCell>
+                  <TableCell className="overflow-hidden"><span className="flex items-center gap-1 min-w-0 max-w-full"><TruncationTooltip content={id} relationship="label">{measureRef => <code className="winui-focus-rect block min-w-0 max-w-[calc(100%-36px)] truncate leading-[var(--lineHeightBase300)]" ref={measureRef} tabIndex={0}>{id}</code>}</TruncationTooltip><TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} /></span></TableCell>
+                  <TableCentredCell>{sourceLabel(row)}</TableCentredCell>
+                  <TableCell><TableActions><TooltipIconButton icon={<EditRegular />} label={t('models.editor.editNamed', { name: row.config.display_name ?? id })} onClick={() => openRow(row)} />{deleteButton(row, id)}</TableActions></TableCell>
+                </TableRow>;
+              })}</TableBody>
+            </Table>
+          </ScrollArea>}
+    </ResourceListPanel>
   </div>{deleteConfirmation}</>;
 }
 

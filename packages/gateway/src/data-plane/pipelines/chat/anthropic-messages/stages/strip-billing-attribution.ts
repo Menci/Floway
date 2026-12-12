@@ -20,7 +20,7 @@ export const stripAnthropicMessagesBillingAttributionStage = defineStep({
     const stripped = stripBillingAttributionFromPayload(
       req.payload,
       req.anthropicBeta,
-      req.model.enabledFlags,
+      req.model.options,
     );
     if (stripped.payload === req.payload && stripped.anthropicBeta === req.anthropicBeta) {
       return await scope.next(req);
