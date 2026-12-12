@@ -151,19 +151,6 @@ test('PATCH /api/keys/:id positive→null closes the channel', async () => {
   assertEquals(stubs.closedChannels.some(c => c.keyId === apiKey.id), true);
 });
 
-test('GET /api/keys/:id returns the owned key and hides other users\' keys', async () => {
-  const { adminSession, apiKey } = await setupAppTest();
-  const owned = await requestApp(`/api/keys/${apiKey.id}`, { headers: { 'x-api-key': apiKey.key } });
-  assertEquals(owned.status, 200);
-  const body = (await owned.json()) as { id: string; enabled: boolean } & Record<string, unknown>;
-  assertEquals(body.id, apiKey.id);
-  assertEquals(body.enabled, true);
-  assertEquals(Object.hasOwn(body, 'serverSecret'), false);
-
-  const foreign = await requestApp(`/api/keys/${apiKey.id}`, { headers: { 'x-floway-session': adminSession } });
-  assertEquals(foreign.status, 404);
-});
-
 test('POST /api/keys and PATCH /api/keys/:id persist the enabled state', async () => {
   const { repo, apiKey } = await setupAppTest();
   const created = await requestApp('/api/keys', {

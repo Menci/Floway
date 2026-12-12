@@ -12,8 +12,8 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { useBlocker, useLocation, useNavigate, type BlockerFunction } from 'react-router';
 import { z } from 'zod';
 
-import type { AgentSetupLease } from './agent-setup';
 import { AgentSetupCard } from './agent-setup-card';
+import { reloadApiKeys, useApiKeysDataStore } from './data-store';
 import { KeyIcon } from './key-icons';
 import { RetentionField, parsedRetention, type RetentionValue } from './retention-field';
 import { RotateKeyDialog } from './rotate-dialog';
@@ -90,17 +90,11 @@ const keyFormSchema = z
 
 export function ApiKeyDetailPage({
   initialKey,
-  initialSetupError,
-  initialSetupLease,
   models,
-  onCreatedInPlace,
   upstreams,
 }: {
   initialKey: ApiKey | null;
-  initialSetupError: string | null;
-  initialSetupLease: AgentSetupLease | null;
   models: ControlPlaneModel[];
-  onCreatedInPlace?: ((id: string) => void) | undefined;
   upstreams: UpstreamOption[];
 }) {
   const { t } = useTranslation();
@@ -220,7 +214,13 @@ export function ApiKeyDetailPage({
         setError(result.error.message);
         return;
       }
-      const nextKey = result.data;
+      const refreshed = await reloadApiKeys();
+      if (refreshed.error !== null) {
+        useApiKeysDataStore.getState().upsertKeyLocal(result.data);
+        if (returnAfterSave) useApiKeysDataStore.getState().setError(refreshed.error);
+        else setError(refreshed.error);
+      }
+      const nextKey = refreshed.data?.find(item => item.id === result.data.id) ?? result.data;
       const nextValues = keyFormDefaults(nextKey);
       const wasCreate = savedKey === null;
       setSavedKey(nextKey);
@@ -232,7 +232,6 @@ export function ApiKeyDetailPage({
         void navigate('/dashboard/services/api-keys', slideBackNavigation);
       } else if (wasCreate) {
         const nextPath = `/dashboard/services/api-keys/${encodeURIComponent(nextKey.id)}`;
-        onCreatedInPlace?.(nextKey.id);
         bypassBlockerRef.current = true;
         void navigate(nextPath, rewrite);
       }
@@ -256,6 +255,11 @@ export function ApiKeyDetailPage({
     if (result.error) {
       handle.settle();
       return result.error.message;
+    }
+    const refreshed = await reloadApiKeys();
+    if (refreshed.error !== null) {
+      useApiKeysDataStore.getState().removeKeyLocal(savedKey.id);
+      useApiKeysDataStore.getState().setError(refreshed.error);
     }
     handle.succeed(t('apiKeys.toast.delete.success', { name: savedKey.name }));
     bypassBlockerRef.current = true;
@@ -470,9 +474,6 @@ export function ApiKeyDetailPage({
           <Panel className="min-w-0">
             <AgentSetupCard
               clipboard={clipboard}
-              initialApiKeyId={initialSetupLease ? initialKey?.id ?? null : null}
-              initialError={initialSetupError}
-              initialLease={initialSetupLease}
               models={agentSetupModels}
               selectedKey={savedKey}
             />
@@ -484,7 +485,14 @@ export function ApiKeyDetailPage({
             apiKey={rotateDialog.invocation.value}
             key={rotateDialog.invocation.key}
             onOpenChange={open => { if (!open) rotateDialog.close(); }}
-            onSaved={rotated => { setSavedKey(rotated); }}
+            onSaved={async rotated => {
+              const refreshed = await reloadApiKeys();
+              if (refreshed.error !== null) {
+                useApiKeysDataStore.getState().upsertKeyLocal(rotated);
+                setError(refreshed.error);
+              }
+              setSavedKey(refreshed.data?.find(item => item.id === rotated.id) ?? rotated);
+            }}
             open={rotateDialog.isOpen}
           />
         )}

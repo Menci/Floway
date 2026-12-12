@@ -1,10 +1,8 @@
 import { useState } from 'react';
 
-import type { Route } from './+types/dashboard-services-api-keys';
-import { requireDashboardSession } from './guards';
 import { api, callApi } from '../api/client';
-import { mergeResults } from '../api/partial-results';
-import type { ApiKey, UpstreamOption } from '../api/types';
+import type { ApiKey } from '../api/types';
+import { reloadApiKeys, useApiKeysDataStore } from '../components/api-keys/data-store';
 import { ApiKeysList } from '../components/api-keys/list';
 import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { EmptyStateLine } from '../components/ui/empty-state';
@@ -13,47 +11,19 @@ import { useOutcomeToasts } from '../components/ui/outcome-toast';
 import { Panel } from '../components/ui/panel';
 import { useCopyToClipboard } from '../components/ui/use-copy-to-clipboard';
 import { useTranslation } from '../i18n/translation';
-import { dashboardSubpageHandle } from '../lib/dashboard-route-handle';
 
-export const handle = dashboardSubpageHandle('/dashboard/services/api-keys');
-
-// `null` is a fetch that failed, distinct from a deployment that genuinely holds
-// no keys: an empty list invites a second copy of a key that already exists.
-interface ApiKeysPageData {
-  keys: ApiKey[] | null;
-  upstreams: UpstreamOption[] | null;
-  error: string | null;
-}
-
-const unloadedPageData: Pick<ApiKeysPageData, 'keys' | 'upstreams'> = { keys: null, upstreams: null };
-
-export async function clientLoader(): Promise<ApiKeysPageData> {
-  requireDashboardSession();
-  const [keysRes, upstreamsRes] = await Promise.all([
-    callApi(() => api.api.keys.$get()),
-    callApi(() => api.api['upstream-options'].$get({ query: { view: 'key' } })),
-  ]);
-  const { values, error } = mergeResults(unloadedPageData, {
-    keys: keysRes,
-    upstreams: upstreamsRes,
-  });
-  return { ...values, error };
-}
-
-export default function DashboardServicesApiKeys({ loaderData }: Route.ComponentProps) {
+export default function DashboardServicesApiKeys() {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
   const clipboard = useCopyToClipboard();
-  const [syncedLoader, setSyncedLoader] = useState(loaderData);
-  const [keys, setKeys] = useState<ApiKey[] | null>(loaderData.keys);
-  const [pageError, setPageError] = useState<string | null>(loaderData.error);
+  const keys = useApiKeysDataStore(state => state.keys);
+  const upstreams = useApiKeysDataStore(state => state.upstreams);
+  const pageError = useApiKeysDataStore(state => state.error);
+  const setPageError = useApiKeysDataStore(state => state.setError);
+  const patchKeyLocal = useApiKeysDataStore(state => state.patchKeyLocal);
+  const upsertKeyLocal = useApiKeysDataStore(state => state.upsertKeyLocal);
+  const removeKeyLocal = useApiKeysDataStore(state => state.removeKeyLocal);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
-
-  if (syncedLoader !== loaderData) {
-    setSyncedLoader(loaderData);
-    setKeys(loaderData.keys);
-    setPageError(loaderData.error);
-  }
 
   const markBusy = (id: string, busy: boolean) => {
     setBusyIds(current => {
@@ -68,35 +38,44 @@ export default function DashboardServicesApiKeys({ loaderData }: Route.Component
     if (busyIds.has(key.id)) return;
     markBusy(key.id, true);
     setPageError(null);
-    setKeys(current => current?.map(item => (item.id === key.id ? { ...item, enabled } : item)) ?? null);
+    patchKeyLocal(key.id, { enabled });
     const result = await callApi(() => api.api.keys[':id'].$patch({
       param: { id: key.id },
       json: { enabled },
     }));
-    markBusy(key.id, false);
     if (result.error) {
-      setKeys(current => current?.map(item => (item.id === key.id ? { ...item, enabled: key.enabled } : item)) ?? null);
+      markBusy(key.id, false);
+      patchKeyLocal(key.id, { enabled: key.enabled });
       setPageError(result.error.message);
       return;
     }
-    setKeys(current => current?.map(item => (item.id === key.id ? result.data : item)) ?? null);
+    const refreshed = await reloadApiKeys();
+    markBusy(key.id, false);
+    if (refreshed.error !== null) {
+      upsertKeyLocal(result.data);
+      setPageError(refreshed.error);
+    }
   };
 
   const deleteKey = async (key: ApiKey): Promise<string | null> => {
     markBusy(key.id, true);
     const handle = toasts.start(t('apiKeys.toast.delete.pending', { name: key.name }));
     const result = await callApi(() => api.api.keys[':id'].$delete({ param: { id: key.id } }));
-    markBusy(key.id, false);
     if (result.error) {
+      markBusy(key.id, false);
       handle.settle();
       return result.error.message;
     }
+    const refreshed = await reloadApiKeys();
+    markBusy(key.id, false);
+    if (refreshed.error !== null) {
+      removeKeyLocal(key.id);
+      setPageError(refreshed.error);
+    }
     handle.succeed(t('apiKeys.toast.delete.success', { name: key.name }));
-    setKeys(current => current?.filter(item => item.id !== key.id) ?? null);
     return null;
   };
 
-  const upstreams = loaderData.upstreams;
   const loaded = keys !== null && upstreams !== null;
 
   return <section className="grid gap-3 min-w-0 max-w-[960px]">

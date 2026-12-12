@@ -50,10 +50,17 @@ const claudeCleanupPeriods = [180, 365, 99999] as const satisfies readonly NonNu
 // https://docs.claude.com/en/docs/claude-code/settings
 const claudeEffortLevels = ['low', 'medium', 'high', 'xhigh'] as const satisfies readonly NonNullable<AgentSetupConfiguration['claudeCode']['effortLevel']>[];
 
-export function AgentSetupCard({ clipboard, initialApiKeyId, initialError, initialLease, models, selectedKey }: {
-  initialApiKeyId: string | null;
-  initialError: string | null;
-  initialLease: AgentSetupLease | null;
+export function AgentSetupCard({
+  clipboard,
+  initialApiKeyId = null,
+  initialError = null,
+  initialLease = null,
+  models,
+  selectedKey,
+}: {
+  initialApiKeyId?: string | null | undefined;
+  initialError?: string | null | undefined;
+  initialLease?: AgentSetupLease | null | undefined;
   models: ControlPlaneModel[];
   clipboard: ClipboardCopy;
   selectedKey: ApiKey;

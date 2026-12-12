@@ -3,6 +3,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ApiKey } from '../../../src/api/types';
+import { useApiKeysDataStore } from '../../../src/components/api-keys/data-store';
 import { ApiKeyDetailPage } from '../../../src/components/api-keys/detail-page';
 import { OutcomeToastProvider } from '../../../src/components/ui/outcome-toast';
 import { i18n } from '../../../src/i18n';
@@ -30,8 +31,6 @@ const renderDetail = (initialKey: ApiKey | null, initialPath = initialKey ? `/da
         <OutcomeToastProvider>
           <ApiKeyDetailPage
             initialKey={initialKey}
-            initialSetupError={null}
-            initialSetupLease={null}
             models={[]}
             upstreams={[]}
           />
@@ -42,13 +41,17 @@ const renderDetail = (initialKey: ApiKey | null, initialPath = initialKey ? `/da
   return { router, ...renderInApp(<RouterProvider router={router} />) };
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  useApiKeysDataStore.getState().reset();
+  vi.unstubAllGlobals();
+});
 
 describe('API key detail subpage', () => {
-  it('converts a created key in place to edit mode when saved without returning', async () => {
+  it('converts a created key in place to edit mode and reloads all keys when saved without returning', async () => {
     const created: ApiKey = { ...savedKey, id: 'key-new', name: 'Created key', dump_retention_seconds: null };
-    const fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/keys') return Response.json(created, { status: 201 });
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/keys' && init?.method === 'POST') return Response.json(created, { status: 201 });
+      if (String(input) === '/api/keys' && (!init?.method || init.method === 'GET')) return Response.json([created, savedKey]);
       return Response.json({ error: 'no lease in test' }, { status: 500 });
     });
     vi.stubGlobal('fetch', fetch);
@@ -70,6 +73,8 @@ describe('API key detail subpage', () => {
       method: 'POST',
       body: expect.stringContaining('"key_source":"generate"'),
     }));
+    expect(fetch).toHaveBeenCalledWith('/api/keys', expect.objectContaining({ method: 'GET' }));
+    expect(useApiKeysDataStore.getState().keys?.map(k => k.id)).toEqual(['key-new', 'key-1']);
     expect(router.state.location.pathname).toBe('/dashboard/services/api-keys/key-new');
     expect(screen.getByRole('navigation', { name: i18n.t('apiKeys.breadcrumbLabel') }).textContent).toContain('Created key');
     expect(screen.getByText(i18n.t('apiKeys.actions.rotate'))).toBeTruthy();
@@ -95,9 +100,11 @@ describe('API key detail subpage', () => {
     expect(screen.queryByRole('link', { name: i18n.t('apiKeys.actions.viewCapturedRequests') })).toBeNull();
   });
 
-  it('navigates back to the API keys list after confirming delete in the flyout', async () => {
+  it('reloads all keys and navigates back to the API keys list after confirming delete in the flyout', async () => {
+    useApiKeysDataStore.getState().setSnapshot({ keys: [savedKey], upstreams: [], models: [], error: null });
     const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === '/api/keys/key-1' && init?.method === 'DELETE') return Response.json({ ok: true });
+      if (String(input) === '/api/keys' && (!init?.method || init.method === 'GET')) return Response.json([]);
       return Response.json({ error: 'skip lease' }, { status: 500 });
     });
     vi.stubGlobal('fetch', fetch);
@@ -113,6 +120,8 @@ describe('API key detail subpage', () => {
     await act(async () => { buttons.at(-1)!.click(); });
 
     expect(fetch).toHaveBeenCalledWith('/api/keys/key-1', expect.objectContaining({ method: 'DELETE' }));
+    expect(fetch).toHaveBeenCalledWith('/api/keys', expect.objectContaining({ method: 'GET' }));
+    expect(useApiKeysDataStore.getState().keys).toEqual([]);
     expect(router.state.location.pathname).toBe('/dashboard/services/api-keys');
   });
 });

@@ -2,7 +2,7 @@ import { Hono, type Next } from 'hono';
 
 import { createAccessRecord, deleteAccessRecord, getPermissionsData, listAccessRecords, reorderAccessRecords, resolveAccess, updateAccessRecord } from './access-control/routes.ts';
 import { AGENT_SETUP_ROUTE_PATH, agentSetupControlRoutes } from './agent-setup.ts';
-import { createKey, deleteKey, getKey, listKeys, rotateKey, updateKey } from './api-keys/routes.ts';
+import { createKey, deleteKey, listKeys, rotateKey, updateKey } from './api-keys/routes.ts';
 import { authLogin, authLogout, authMe } from './auth/routes.ts';
 import { exportData, importData } from './data-transfer/routes.ts';
 import { dumpRoutes } from './dump.ts';
@@ -54,7 +54,6 @@ export const controlPlaneRoutes = new Hono<{ Variables: AuthVars }>()
   // Public read: the sign-in page renders the site name before authentication.
   .get('/api/site-settings', getSiteSettings)
   .get('/api/keys', listKeys)
-  .get('/api/keys/:id', getKey)
   .post('/api/keys', zValidator('json', createKeyBody), createKey)
   .post('/api/keys/:id/rotate', zValidator('json', rotateKeyBody), rotateKey)
   .patch('/api/keys/:id', zValidator('json', updateKeyBody), updateKey)

@@ -106,13 +106,6 @@ export const listKeys = async (c: AuthedContext) => {
   return c.json(keys.map(key => apiKeyToJson(key, knownUpstreamIds)));
 };
 
-export const getKey = async (c: AuthedContext) => {
-  const id = c.req.param('id')!;
-  const owned = await ownedKeyForUser(c, id);
-  if (!owned) return c.json({ error: 'Key not found' }, 404);
-  return c.json(apiKeyToJson(owned, await loadKnownUpstreamIds()));
-};
-
 export const createKey = async (c: CtxWithJson<typeof createKeyBody>) => {
   const userId = userFromContext(c).id;
   const body = c.req.valid('json');
