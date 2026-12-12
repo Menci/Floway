@@ -4,13 +4,14 @@ import {
   type InternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
+  bufferedBodyText,
   jsonErrorHttpResponse,
   protocolError,
   type HostErrorRenderer,
+  type HttpOperationError,
   type RenderedHttpError,
 } from '../../../common/index.ts';
 import { deleteHeader, type Err } from '@floway-dev/pipeline';
-import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   geminiGenerateContentStatusForHttpStatus,
   googleRpcHttpStatusCode,
@@ -134,19 +135,24 @@ export const geminiGenerateContentRoutingUnavailableError = (
 ): Err<OperationError<GeminiGenerateContentErrorResponse>> =>
   geminiGenerateContentGatewayError(400, message);
 
-const forgivingUtf8Decoder = new TextDecoder();
-
-const rawErrorSnippet = (body: BufferedHttpBody): string => {
-  switch (body.kind) {
-  case 'none':
-    return '';
-  case 'text':
-    return body.text.trim();
-  case 'bytes':
-    return forgivingUtf8Decoder.decode(body.bytes).trim();
-  case 'json':
-    return JSON.stringify(body.value);
+const renderGeminiGenerateContentHttpErrorBody = (
+  error: HttpOperationError,
+): { readonly status: number; readonly body: GeminiGenerateContentErrorResponse } => {
+  if (error.kind === 'protocol') {
+    return {
+      status: error.head.status,
+      body: error.error as GeminiGenerateContentErrorResponse,
+    };
   }
+  const status = gatewayRpcStatus(error.head.status);
+  const snippet = bufferedBodyText(error.body).trim();
+  return {
+    status,
+    body: geminiGenerateContentRpcErrorPayload(
+      status,
+      snippet || 'Upstream Gemini generateContent request failed.',
+    ),
+  };
 };
 
 export const renderGeminiGenerateContentError = (
@@ -162,26 +168,15 @@ export const renderGeminiGenerateContentError = (
     };
   }
 
-  const { head } = error;
-  const headers = deleteHeader(head.headers, 'content-type');
-
-  if (error.kind === 'protocol') {
-    return {
-      head: { status: head.status, headers },
-      body: { kind: 'json', value: error.error },
-    };
-  }
-
-  const status = gatewayRpcStatus(head.status);
-  const snippet = rawErrorSnippet(error.body);
+  const headers = deleteHeader(error.head.headers, 'content-type');
+  const { status, body } = renderGeminiGenerateContentHttpErrorBody(error);
   return {
     head: { status, headers },
-    body: {
-      kind: 'json',
-      value: geminiGenerateContentRpcErrorPayload(
-        status,
-        snippet || 'Upstream Gemini generateContent request failed.',
-      ),
-    },
+    body: { kind: 'json', value: body },
   };
 };
+
+export const operationErrorToGeminiGenerateContentErrorEvent = (
+  error: HttpOperationError,
+): GeminiGenerateContentErrorResponse =>
+  renderGeminiGenerateContentHttpErrorBody(error).body;

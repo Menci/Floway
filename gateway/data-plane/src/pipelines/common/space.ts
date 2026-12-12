@@ -92,6 +92,7 @@ export interface InboundWebSocketResponse {
 }
 
 export interface GatewayRequest extends InboundHttpRequest {
+  stream: boolean;
   modelId: string;
   candidates: readonly GatewayModelCandidate[];
   candidate: GatewayModelCandidate;
@@ -102,6 +103,7 @@ export interface GatewayRequest extends InboundHttpRequest {
 interface GatewayResponse extends InboundHttpResponse {
   'inbound.response': InboundProtocolResponse;
   'inbound.http.framed': InboundHttpFramedValue;
+  'inbound.http.earlyStreamCommitted': boolean;
   'outbound.http.dialStartedAt': number;
 }
 

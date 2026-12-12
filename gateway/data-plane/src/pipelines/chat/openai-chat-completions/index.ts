@@ -15,6 +15,7 @@ import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts'
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { openaiChatCompletionsTarget } from './target.ts';
 import {
+  createInboundEarlyStreamStage,
   createResolveCandidatesStage,
   defineHttpRoute,
   encodeHttpStage,
@@ -23,12 +24,14 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
-import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
+import {
+  operationErrorToOpenAIErrorEvent,
+  renderOpenAIHostError,
+} from '../../common/lib/openai-errors.ts';
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -47,7 +50,6 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
     spaces: [
       gatewaySpace,
       protocolOpSpaces.openaiChatCompletions,
-      chatStreamSpace,
       chatTranslationSpace,
       openaiStreamUsageSpace,
     ],
@@ -57,6 +59,9 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
       parseOpenAIChatCompletionsHttpStage,
       encodeHttpStage,
       encodeOpenAIChatCompletionsResponseStage,
+      createInboundEarlyStreamStage('openaiChatCompletions', {
+        toErrorEvent: operationErrorToOpenAIErrorEvent,
+      }),
       collectOpenAIChatCompletionsStreamStage,
       createResolveCandidatesStage({
         kind: 'chat',

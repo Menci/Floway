@@ -3,6 +3,7 @@ import { encodeOpenAIAudioTranscriptionsResponseStage } from './stages/encode-pr
 import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts';
 import {
   createDispatchUpstreamStage,
+  createEarlyStreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   defineHttpRoute,
@@ -14,11 +15,12 @@ import {
 } from '../../common/index.ts';
 import {
   localApiError,
+  operationErrorToOpenAIErrorEvent,
   renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
 import { compose } from '@floway-dev/pipeline';
-import { openaiErrorPayloadMessage } from '@floway-dev/protocols/common';
+import { openaiErrorPayloadMessage, sseFrame } from '@floway-dev/protocols/common';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const SOURCE_API = '/audio/transcriptions';
@@ -33,6 +35,12 @@ export const openaiAudioTranscriptionsRoute = defineHttpRoute(
       parseOpenAIAudioTranscriptionsHttpStage,
       encodeHttpStage,
       encodeOpenAIAudioTranscriptionsResponseStage,
+      createEarlyStreamStage('openaiAudioTranscriptions', {
+        toErrorEvent: error => {
+          const payload = operationErrorToOpenAIErrorEvent(error);
+          return { frame: sseFrame(JSON.stringify(payload)), event: payload };
+        },
+      }),
       createResolveCandidatesStage({
         kind: 'transcription',
         supports: candidate => candidate.model.endpoints.openaiAudioTranscriptions !== undefined,

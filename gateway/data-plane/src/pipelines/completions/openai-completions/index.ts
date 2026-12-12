@@ -3,6 +3,7 @@ import { encodeOpenAICompletionsResponseStage } from './stages/encode-protocol-r
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import {
   createDispatchUpstreamStage,
+  createEarlyStreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   defineHttpRoute,
@@ -14,6 +15,7 @@ import {
 } from '../../common/index.ts';
 import {
   localApiError,
+  operationErrorToOpenAIErrorEvent,
   renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
@@ -75,6 +77,9 @@ export const openaiCompletionsRoute = defineHttpRoute(
       parseOpenAICompletionsHttpStage,
       encodeHttpStage,
       encodeOpenAICompletionsResponseStage,
+      createEarlyStreamStage('openaiCompletions', {
+        toErrorEvent: operationErrorToOpenAIErrorEvent,
+      }),
       createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => candidate.model.endpoints.openaiCompletions !== undefined,

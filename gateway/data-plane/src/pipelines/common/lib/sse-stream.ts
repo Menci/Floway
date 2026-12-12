@@ -103,6 +103,7 @@ export const withSseKeepAlive = (
   scope: Scope,
   stream: Stream<SseWritableFrame, AbortedFailure>,
   keepAliveFrame: SseWritableFrame = DEFAULT_KEEP_ALIVE_FRAME,
+  options: { readonly flushOnStart?: boolean } = {},
 ): Stream<SseWritableFrame, AbortedFailure> =>
   createStream(
     scope,
@@ -114,6 +115,14 @@ export const withSseKeepAlive = (
         let pending: Promise<IteratorResult<Result<SseWritableFrame, AbortedFailure>>> | null = null;
 
         try {
+          if (options.flushOnStart === true) {
+            if (signal.aborted) {
+              yield err({ kind: 'aborted', reason: signal.reason });
+              return;
+            }
+            yield ok(keepAliveFrame);
+          }
+
           while (true) {
             pending ??= reader.next();
             const raced = await keepAlive.wait(pending);
