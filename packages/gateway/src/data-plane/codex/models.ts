@@ -20,6 +20,7 @@ import type { User } from '../../repo/types.ts';
 import { loadModelListingCatalog, type ModelListingRepo } from '../models/load.ts';
 import type { AddressableIdEntry } from '../shared/listing/addressable.ts';
 import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
+import { DEFAULT_CLIENT_SETTINGS, selectCodexAutoApprovalModel } from '@floway-dev/protocols/common';
 import { chatgptCodexModelMetadata } from '@floway-dev/upstream-chatgpt';
 
 // Pure transformation: client catalog + addressable entries →
@@ -30,6 +31,7 @@ export const assembleCodexCatalog = (
   catalog: CodexCatalog,
   addressable: readonly AddressableIdEntry[],
   capabilities: CodexCatalogCapabilities = {},
+  autoApprovalModels: readonly string[] = DEFAULT_CLIENT_SETTINGS.codexAutoApprovalModels,
 ): CodexCatalog => {
   const catalogBySlug = new Map<string, CatalogModel>();
   const catalogTierById = new Map<string, CodexServiceTier>();
@@ -100,6 +102,10 @@ export const assembleCodexCatalog = (
     if (model.input_modalities?.length === 0) continue;
     models.push(model);
   }
+  // Codex reads the parent model's override before applying its own defaults.
+  // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/ext/guardian-reviewer/src/model.rs#L41-L55
+  const autoApprovalModel = selectCodexAutoApprovalModel(models.map(model => model.slug), autoApprovalModels);
+  for (const model of models) model.auto_review_model_override = autoApprovalModel;
   return { models };
 };
 
@@ -108,6 +114,7 @@ export const loadCodexCatalog = async (
   userAgent: string | undefined,
   upstreamIds: readonly string[] | null,
   repo: ModelListingRepo,
+  autoApprovalModels: readonly string[] = DEFAULT_CLIENT_SETTINGS.codexAutoApprovalModels,
 ): Promise<CodexCatalog> => {
   const [resolution, listing] = await Promise.all([
     resolveCodexCatalog(userAgent),
@@ -131,5 +138,5 @@ export const loadCodexCatalog = async (
     if (entry === undefined) throw new Error(`Codex catalog model ${model.id} has no listed addressable entry`);
     return entry;
   });
-  return assembleCodexCatalog(resolution.catalog, addressable, resolution.capabilities);
+  return assembleCodexCatalog(resolution.catalog, addressable, resolution.capabilities, autoApprovalModels);
 };

@@ -52,6 +52,7 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
   const upstreams = useApiKeysDataStore(state => state.upstreams);
   const models = useApiKeysDataStore(state => state.models);
   const clientSettings = useApiKeysDataStore(state => state.clientSettings);
+  const codexPreview = useApiKeysDataStore(state => state.codexPreview);
   const error = useApiKeysDataStore(state => state.error);
 
   // Capture the entry snapshot per target key so an in-place `/new` -> `/:id`
@@ -89,6 +90,7 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
   return <section className="grid gap-3 min-w-0 max-w-[960px]">
     {error && <OutcomeMessageBar>{error}</OutcomeMessageBar>}
     <ApiKeyDetailPage
+      codexPreview={codexPreview}
       initialKey={entry.initialKey}
       key={entry.instanceKey}
       models={models}

@@ -10,7 +10,8 @@ import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-settings';
 import { requireDashboardSession } from './guards';
 import { changeOwnPassword, updateOwnPreferences } from '../api/auth';
-import { getClientSettings, putOwnClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
+import { getClientSettings, getCodexModelsPreview, putOwnClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
+import { previewStateFromApiResult, type CodexModelsPreviewState } from '../components/client-settings/codex-preview';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { DialogShell } from '../components/ui/dialog-shell';
@@ -40,14 +41,18 @@ const {
 interface LoaderData {
   clientSettings: ClientSettingsSnapshot | null;
   clientSettingsError: string | null;
+  codexPreview?: CodexModelsPreviewState | undefined;
 }
 
 export async function clientLoader(): Promise<LoaderData> {
   requireDashboardSession();
-  const result = await getClientSettings();
+  const [result, codexPreviewResult] = await Promise.all([
+    getClientSettings(),
+    getCodexModelsPreview(),
+  ]);
   return result.error
-    ? { clientSettings: null, clientSettingsError: result.error.message }
-    : { clientSettings: result.data, clientSettingsError: null };
+    ? { clientSettings: null, clientSettingsError: result.error.message, codexPreview: previewStateFromApiResult(codexPreviewResult) }
+    : { clientSettings: result.data, clientSettingsError: null, codexPreview: previewStateFromApiResult(codexPreviewResult) };
 }
 
 const passwordSchema = z
@@ -117,6 +122,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
           ? <OutcomeMessageBar>{loaderData.clientSettingsError}</OutcomeMessageBar>
           : loaderData.clientSettings !== null && (
             <ClientSettingsSection
+              codexPreview={loaderData.codexPreview}
               initialSettings={loaderData.clientSettings.user}
               onSave={async next => {
                 const res = await putOwnClientSettings(next);

@@ -1,6 +1,8 @@
 import { ArrowShuffle24Regular, Database24Regular, Flash24Regular, Pulse24Regular, Timer24Regular } from '@fluentui/react-icons';
 import { useCallback, useId } from 'react';
 
+import { CodexAutoApprovalCard } from './codex-auto-approval-card';
+import type { CodexModelsPreviewState } from './codex-preview';
 import type { ClientSettingsDraft, DraftOpenAIResponsesRetention } from './draft';
 import {
   formatInheritedLabel,
@@ -138,6 +140,7 @@ function OverridableOpenAIResponsesRetentionCard({
 }
 
 export function ClientSettingsCards({
+  codexPreview,
   disabled = false,
   onChange,
   parent,
@@ -145,6 +148,7 @@ export function ClientSettingsCards({
   scope,
   value,
 }: {
+  codexPreview?: CodexModelsPreviewState | undefined;
   disabled?: boolean | undefined;
   onChange: (next: ClientSettingsDraft) => void;
   parent: ResolvedClientSettings;
@@ -229,6 +233,17 @@ export function ClientSettingsCards({
         ]}
         parent={parent.anthropicMessagesCacheTtl}
         value={value.anthropicMessagesCacheTtl}
+      />
+
+      <CodexAutoApprovalCard
+        disabled={disabled}
+        onChange={next => {
+          const { codexAutoApprovalModels: _prev, ...rest } = value;
+          onChange(next === undefined ? rest : { ...rest, codexAutoApprovalModels: next });
+        }}
+        parent={parent.codexAutoApprovalModels}
+        preview={codexPreview}
+        value={value.codexAutoApprovalModels}
       />
     </div>
   );

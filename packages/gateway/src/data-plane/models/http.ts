@@ -8,7 +8,7 @@ import { serveGeminiModels } from './gemini.ts';
 import { loadModels } from './load.ts';
 import { isOmpUserAgent, toOmpCatalog } from './omp-catalog.ts';
 import { isPiUserAgent, toPiCatalog } from './pi-catalog.ts';
-import { type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
+import { type AuthedContext, clientSettingsFromContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
 import { gatewayRuntimeBindingsFromContext } from '../../runtime/bindings.ts';
 import { isCodexUserAgent } from '../codex/catalog.ts';
 import { loadCodexCatalog } from '../codex/models.ts';
@@ -126,7 +126,13 @@ export const serveModels = async (c: AuthedContext): Promise<Response> => {
     const { repo } = gatewayRuntimeBindingsFromContext(c);
 
     if (isCodexUserAgent(userAgent)) {
-      return Response.json(await loadCodexCatalog(userFromContext(c), userAgent, upstreamIds, repo));
+      return Response.json(await loadCodexCatalog(
+        userFromContext(c),
+        userAgent,
+        upstreamIds,
+        repo,
+        clientSettingsFromContext(c).codexAutoApprovalModels.value,
+      ));
     }
 
     const publicCatalog = await loadModels(userFromContext(c), upstreamIds, repo);

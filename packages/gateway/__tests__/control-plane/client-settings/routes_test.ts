@@ -28,6 +28,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesRetentionSeconds: 7 * 86400,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
       openaiResponsesPingKeepAlive: true,
+      codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
     }),
   });
   assertEquals(globalPut.status, 200);
@@ -37,6 +38,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesRetentionSeconds: 7 * 86400,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
       openaiResponsesPingKeepAlive: true,
+      codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
     },
   });
 
@@ -48,6 +50,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesRetentionSeconds: 0,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { anthropicMessages: true } },
       openaiResponsesPingKeepAlive: false,
+      codexAutoApprovalModels: [],
     }),
   });
   assertEquals(userPut.status, 200);
@@ -57,6 +60,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesRetentionSeconds: 0,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { anthropicMessages: true } },
       openaiResponsesPingKeepAlive: false,
+      codexAutoApprovalModels: [],
     },
   });
 
@@ -70,12 +74,14 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesRetentionSeconds: 7 * 86400,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
       openaiResponsesPingKeepAlive: true,
+      codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
     },
     user: {
       randomizeUpstreams: false,
       openaiResponsesRetentionSeconds: 0,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { anthropicMessages: true } },
       openaiResponsesPingKeepAlive: false,
+      codexAutoApprovalModels: [],
     },
   });
 
@@ -120,4 +126,25 @@ test('PUT /api/users/me/client-settings requires a dashboard session and rejects
     body: JSON.stringify({ openaiResponsesPingKeepAlive: 'yes' }),
   });
   expect(invalidPingKeepAlive.status).toBe(400);
+
+  for (const invalid of [['('], ['   '], ['a)|(?:b'], 'codex-auto-review', null]) {
+    const res = await requestApp('/api/users/me/client-settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'x-floway-session': userSession },
+      body: JSON.stringify({ codexAutoApprovalModels: invalid }),
+    });
+    expect(res.status).toBe(400);
+  }
+});
+
+test('GET /api/client-settings/codex-models requires auth and returns empty list for scoped empty upstreams', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  const userSession = (await repo.sessions.create(apiKey.userId)).id;
+
+  assertEquals((await requestApp('/api/client-settings/codex-models', {})).status, 401);
+  const scopedEmpty = await requestApp('/api/client-settings/codex-models?scoped=true', {
+    headers: { 'x-floway-session': userSession },
+  });
+  assertEquals(scopedEmpty.status, 200);
+  assertEquals(await scopedEmpty.json(), { slugs: [] });
 });

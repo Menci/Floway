@@ -198,6 +198,7 @@ describe('API keys section routes', () => {
       if (url === '/api/setup') return Response.json({ error: 'skip lease' }, { status: 500 });
       if (url === '/api/keys') return Response.json([primaryKey, secondaryKey, thirdKey]);
       if (url === '/api/client-settings') return Response.json({ global: {}, user: {} });
+      if (url.startsWith('/api/client-settings/codex-models')) return Response.json({ slugs: [] });
       if (url.startsWith('/api/upstream-options')) return Response.json([]);
       if (url.startsWith('/api/models')) return Response.json({ data: [] });
       throw new Error(`Unexpected fetch: ${url}`);

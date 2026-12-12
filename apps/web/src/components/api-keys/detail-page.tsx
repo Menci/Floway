@@ -22,6 +22,7 @@ import { type TFunction, useTranslation } from '../../i18n/translation';
 import { canonicalJson } from '../../lib/canonical-json';
 import { pageNavigation, slideBackNavigation, useEntryRewrite } from '../../lib/page-navigation';
 import { ClientSettingsCards } from '../client-settings/cards';
+import { useScopedCodexModelsPreview, type CodexModelsPreviewState } from '../client-settings/codex-preview';
 import {
   draftFromClientSettings,
   hasInvalidClientSettingsDraft,
@@ -83,12 +84,14 @@ const keyFormSchema = z
   });
 
 export function ApiKeyDetailPage({
+  codexPreview,
   initialKey,
   models,
   onCreatedKey,
   parentClientSettings,
   upstreams,
 }: {
+  codexPreview?: CodexModelsPreviewState | undefined;
   initialKey: ApiKey | null;
   models: ControlPlaneModel[];
   onCreatedKey?: ((id: string) => void) | undefined;
@@ -141,6 +144,11 @@ export function ApiKeyDetailPage({
     defaultValues: keyFormDefaults(initialKey),
   });
   const values = useWatch({ control }) as KeyFormValues;
+  const scopedCodexPreview = useScopedCodexModelsPreview(
+    codexPreview,
+    values.upstreamOverride,
+    values.upstreamIds,
+  );
   const hasUnsavedChanges = canonicalJson({ values, clientSettings }) !== baseline;
 
   // Re-arm the navigation blocker once an intentional in-place URL rewrite lands.
@@ -414,6 +422,7 @@ export function ApiKeyDetailPage({
       </div>
 
       <ClientSettingsCards
+        codexPreview={scopedCodexPreview}
         disabled={saving}
         onChange={setClientSettings}
         parent={parentClientSettings}

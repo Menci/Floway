@@ -1,15 +1,17 @@
 import { create } from 'zustand';
 
 import { api, callApi } from '../../api/client';
-import { getClientSettings, type ClientSettingsSnapshot } from '../../api/client-settings';
+import { getClientSettings, getCodexModelsPreview, type ClientSettingsSnapshot } from '../../api/client-settings';
 import { mapResult, mergeResults } from '../../api/partial-results';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
+import { previewStateFromApiResult, type CodexModelsPreviewState } from '../client-settings/codex-preview';
 
 export interface ApiKeysSectionData {
   keys: ApiKey[] | null;
   upstreams: UpstreamOption[] | null;
   models: ControlPlaneModel[] | null;
   clientSettings: ClientSettingsSnapshot | null;
+  codexPreview?: CodexModelsPreviewState | undefined;
   error: string | null;
 }
 
@@ -24,6 +26,7 @@ const emptySectionData: ApiKeysSectionData = {
   upstreams: null,
   models: null,
   clientSettings: null,
+  codexPreview: undefined,
   error: null,
 };
 
@@ -88,11 +91,12 @@ const unloadedSectionValues: Pick<ApiKeysSectionData, 'keys' | 'upstreams' | 'mo
 
 export const loadApiKeysSection = async (): Promise<ApiKeysSectionData> => {
   useApiKeysDataStore.getState().resetPicker();
-  const [keysRes, upstreamsRes, modelsRes, clientSettingsRes] = await Promise.all([
+  const [keysRes, upstreamsRes, modelsRes, clientSettingsRes, codexPreviewRes] = await Promise.all([
     callApi(() => api.api.keys.$get()),
     callApi(() => api.api['upstream-options'].$get({ query: { view: 'key' } })),
     callApi(() => api.api.models.$get({ query: { include_unlisted: 'true' } })),
     getClientSettings(),
+    getCodexModelsPreview(),
   ]);
   const { values, error } = mergeResults(unloadedSectionValues, {
     keys: keysRes,
@@ -100,7 +104,11 @@ export const loadApiKeysSection = async (): Promise<ApiKeysSectionData> => {
     models: mapResult(modelsRes, body => body.data),
     clientSettings: clientSettingsRes,
   });
-  const snapshot: ApiKeysSectionData = { ...values, error };
+  const snapshot: ApiKeysSectionData = {
+    ...values,
+    codexPreview: previewStateFromApiResult(codexPreviewRes),
+    error,
+  };
   useApiKeysDataStore.getState().setSnapshot(snapshot);
   return snapshot;
 };

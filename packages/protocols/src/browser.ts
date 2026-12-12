@@ -31,6 +31,7 @@ export {
   CLIENT_SETTINGS_OVERRIDE_SCOPES,
   CLIENT_SETTINGS_SCOPES,
   DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_CODEX_AUTO_APPROVAL_PATTERN,
   EMPTY_CLIENT_SETTINGS_OVERRIDES,
   OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
@@ -40,12 +41,15 @@ export {
   isEarlyStreamResponseEnabled,
   isEmptyClientSettingsOverrides,
   isOpenAIResponsesRetentionSeconds,
+  isValidCodexAutoApprovalPattern,
+  matchCodexAutoApprovalModel,
   normalizeClientSettingsOverrides,
   normalizeProtocolOverridableOverride,
   parseClientSettingsOverrides,
   resolveClientSettings,
   resolveProtocolOverridable,
   resolveScalarOverridable,
+  selectCodexAutoApprovalModel,
 } from './common/client-settings.ts';
 
 export type {
@@ -54,6 +58,7 @@ export type {
   ClientSettingsOverrideScope,
   ClientSettingsOverrides,
   ClientSettingsScope,
+  CodexAutoApprovalMatch,
   EarlyStreamResponseOverride,
   ProtocolOverridableOverride,
   ResolvedClientSettings,

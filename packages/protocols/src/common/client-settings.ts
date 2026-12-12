@@ -28,6 +28,44 @@ export const OPENAI_RESPONSES_RETENTION_STEP_SECONDS = 86_400;
 export const OPENAI_RESPONSES_RETENTION_MIN_SECONDS = OPENAI_RESPONSES_RETENTION_STEP_SECONDS;
 export const OPENAI_RESPONSES_RETENTION_MAX_SECONDS = 10 * 365 * OPENAI_RESPONSES_RETENTION_STEP_SECONDS;
 
+// Codex's built-in auto-approval model slug, seeded when switching from Auto to Custom.
+// https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/model-provider/src/provider.rs#L99
+export const DEFAULT_CODEX_AUTO_APPROVAL_PATTERN = 'codex-auto-review';
+
+export const isValidCodexAutoApprovalPattern = (pattern: string): boolean => {
+  if (pattern.trim() === '') return false;
+  try {
+    new RegExp(pattern);
+    new RegExp(`^(?:${pattern})$`);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export interface CodexAutoApprovalMatch {
+  readonly patternIndex: number;
+  readonly slug: string;
+}
+
+export const matchCodexAutoApprovalModel = (
+  slugs: readonly string[],
+  patterns: readonly string[],
+): CodexAutoApprovalMatch | null => {
+  for (let patternIndex = 0; patternIndex < patterns.length; patternIndex++) {
+    const pattern = patterns[patternIndex]!;
+    const fullMatch = new RegExp(`^(?:${pattern})$`);
+    const slug = slugs.find(candidate => fullMatch.test(candidate));
+    if (slug !== undefined) return { patternIndex, slug };
+  }
+  return null;
+};
+
+export const selectCodexAutoApprovalModel = (
+  slugs: readonly string[],
+  patterns: readonly string[],
+): string | null => matchCodexAutoApprovalModel(slugs, patterns)?.slug ?? null;
+
 export const isOpenAIResponsesRetentionSeconds = (value: unknown): value is number =>
   typeof value === 'number'
   && Number.isSafeInteger(value)
@@ -70,6 +108,7 @@ export interface ClientSettingsOverrides {
   readonly earlyStreamResponse?: EarlyStreamResponseOverride;
   readonly openaiResponsesPingKeepAlive?: boolean;
   readonly anthropicMessagesCacheTtl?: AnthropicMessagesCacheTtl;
+  readonly codexAutoApprovalModels?: readonly string[];
 }
 
 export const EMPTY_CLIENT_SETTINGS_OVERRIDES: ClientSettingsOverrides = {};
@@ -80,6 +119,7 @@ export const DEFAULT_CLIENT_SETTINGS = {
   earlyStreamResponse: false,
   openaiResponsesPingKeepAlive: false,
   anthropicMessagesCacheTtl: 'off',
+  codexAutoApprovalModels: [] as readonly string[],
 } as const;
 
 export interface ResolvedClientSettings {
@@ -88,6 +128,7 @@ export interface ResolvedClientSettings {
   readonly earlyStreamResponse: ResolvedProtocolOverridable<boolean, StreamingHttpProtocol>;
   readonly openaiResponsesPingKeepAlive: ResolvedSettingValue<boolean>;
   readonly anthropicMessagesCacheTtl: ResolvedSettingValue<AnthropicMessagesCacheTtl>;
+  readonly codexAutoApprovalModels: ResolvedSettingValue<readonly string[]>;
 }
 
 export interface ClientSettingsLayers {
@@ -107,6 +148,7 @@ const KNOWN_CLIENT_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   'earlyStreamResponse',
   'openaiResponsesPingKeepAlive',
   'anthropicMessagesCacheTtl',
+  'codexAutoApprovalModels',
 ]);
 
 export const resolveScalarOverridable = <T>(
@@ -198,6 +240,9 @@ export const normalizeClientSettingsOverrides = (
     ...(overrides.anthropicMessagesCacheTtl !== undefined
       ? { anthropicMessagesCacheTtl: overrides.anthropicMessagesCacheTtl }
       : {}),
+    ...(overrides.codexAutoApprovalModels !== undefined
+      ? { codexAutoApprovalModels: [...overrides.codexAutoApprovalModels] }
+      : {}),
   };
 };
 
@@ -285,12 +330,28 @@ export const parseClientSettingsOverrides = (value: unknown): ClientSettingsOver
     }
     anthropicMessagesCacheTtl = value.anthropicMessagesCacheTtl;
   }
+  let codexAutoApprovalModels: readonly string[] | undefined;
+  if (value.codexAutoApprovalModels !== undefined) {
+    if (!Array.isArray(value.codexAutoApprovalModels)) {
+      throw new TypeError('clientSettings.codexAutoApprovalModels must be an array');
+    }
+    const parsedPatterns: string[] = [];
+    for (let index = 0; index < value.codexAutoApprovalModels.length; index++) {
+      const pattern: unknown = value.codexAutoApprovalModels[index];
+      if (typeof pattern !== 'string' || !isValidCodexAutoApprovalPattern(pattern)) {
+        throw new TypeError(`clientSettings.codexAutoApprovalModels[${index}] must be a non-empty regular expression`);
+      }
+      parsedPatterns.push(pattern);
+    }
+    codexAutoApprovalModels = parsedPatterns;
+  }
   return normalizeClientSettingsOverrides({
     ...(randomizeUpstreams !== undefined ? { randomizeUpstreams } : {}),
     ...(openaiResponsesRetentionSeconds !== undefined ? { openaiResponsesRetentionSeconds } : {}),
     ...(earlyStreamResponse !== undefined ? { earlyStreamResponse } : {}),
     ...(openaiResponsesPingKeepAlive !== undefined ? { openaiResponsesPingKeepAlive } : {}),
     ...(anthropicMessagesCacheTtl !== undefined ? { anthropicMessagesCacheTtl } : {}),
+    ...(codexAutoApprovalModels !== undefined ? { codexAutoApprovalModels } : {}),
   });
 };
 
@@ -354,6 +415,14 @@ export const resolveClientSettings = (layers: ClientSettingsLayers): ResolvedCli
       { scope: 'global', override: layers.global?.anthropicMessagesCacheTtl },
       { scope: 'user', override: layers.user?.anthropicMessagesCacheTtl },
       { scope: 'key', override: layers.key?.anthropicMessagesCacheTtl },
+    ],
+  ),
+  codexAutoApprovalModels: resolveScalarOverridable(
+    DEFAULT_CLIENT_SETTINGS.codexAutoApprovalModels,
+    [
+      { scope: 'global', override: layers.global?.codexAutoApprovalModels },
+      { scope: 'user', override: layers.user?.codexAutoApprovalModels },
+      { scope: 'key', override: layers.key?.codexAutoApprovalModels },
     ],
   ),
 });

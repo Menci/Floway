@@ -2,12 +2,16 @@ import { describe, expect, test } from 'vitest';
 
 import {
   DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_CODEX_AUTO_APPROVAL_PATTERN,
   STREAMING_HTTP_PROTOCOLS,
   isEarlyStreamResponseEnabled,
+  isValidCodexAutoApprovalPattern,
+  matchCodexAutoApprovalModel,
   normalizeClientSettingsOverrides,
   parseClientSettingsOverrides,
   parseStoredClientSettingsOverrides,
   resolveClientSettings,
+  selectCodexAutoApprovalModel,
   serializeClientSettingsOverrides,
 } from '../../src/common/client-settings.ts';
 
@@ -24,6 +28,14 @@ describe('client settings resolution', () => {
     });
     expect(resolved.openaiResponsesPingKeepAlive).toEqual({
       value: DEFAULT_CLIENT_SETTINGS.openaiResponsesPingKeepAlive,
+      source: 'default',
+    });
+    expect(resolved.anthropicMessagesCacheTtl).toEqual({
+      value: DEFAULT_CLIENT_SETTINGS.anthropicMessagesCacheTtl,
+      source: 'default',
+    });
+    expect(resolved.codexAutoApprovalModels).toEqual({
+      value: DEFAULT_CLIENT_SETTINGS.codexAutoApprovalModels,
       source: 'default',
     });
     expect(resolved.earlyStreamResponse.mode).toBe('all');
@@ -133,10 +145,12 @@ describe('client settings resolution', () => {
         openaiResponsesRetentionSeconds: 7 * 86_400,
         openaiResponsesPingKeepAlive: true,
         anthropicMessagesCacheTtl: '1h',
+        codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
       },
       user: {
         openaiResponsesRetentionSeconds: 0,
         anthropicMessagesCacheTtl: 'off',
+        codexAutoApprovalModels: [],
       },
       key: {
         openaiResponsesPingKeepAlive: false,
@@ -147,6 +161,7 @@ describe('client settings resolution', () => {
     expect(resolved.openaiResponsesRetentionSeconds).toEqual({ value: 0, source: 'user' });
     expect(resolved.openaiResponsesPingKeepAlive).toEqual({ value: false, source: 'key' });
     expect(resolved.anthropicMessagesCacheTtl).toEqual({ value: '5m', source: 'key' });
+    expect(resolved.codexAutoApprovalModels).toEqual({ value: [], source: 'user' });
 
     expect(resolveClientSettings({
       global: { anthropicMessagesCacheTtl: '1h' },
@@ -203,10 +218,39 @@ describe('client settings parsing and serialization', () => {
     expect(() => parseClientSettingsOverrides({ openaiResponsesRetentionSeconds: 3600 })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiResponsesPingKeepAlive: 'yes' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ anthropicMessagesCacheTtl: '30m' })).toThrow(TypeError);
+    expect(() => parseClientSettingsOverrides({ codexAutoApprovalModels: 'codex-auto-review' })).toThrow(TypeError);
+    for (const invalid of ['[', '', '   ', 'a)|(?:b']) {
+      expect(isValidCodexAutoApprovalPattern(invalid)).toBe(false);
+      expect(() => parseClientSettingsOverrides({ codexAutoApprovalModels: ['valid', invalid] })).toThrow(TypeError);
+    }
+    expect(parseClientSettingsOverrides({ codexAutoApprovalModels: [] })).toEqual({ codexAutoApprovalModels: [] });
+    expect(serializeClientSettingsOverrides({ codexAutoApprovalModels: [] })).toBe('{"codexAutoApprovalModels":[]}');
     expect(() => parseClientSettingsOverrides({ earlyStreamResponse: { mode: 'all', value: 'yes' } })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({
       earlyStreamResponse: { mode: 'per-protocol', protocols: { unknownProtocol: true } },
     })).toThrow(TypeError);
     expect(() => parseStoredClientSettingsOverrides('{broken', 'key abc')).toThrow(TypeError);
+  });
+});
+
+describe('selectCodexAutoApprovalModel', () => {
+  test('uses pattern order first and catalog order to break ties', () => {
+    const slugs = ['general', 'approval-9', 'approval-2'];
+    expect(matchCodexAutoApprovalModel(slugs, ['missing', 'approval-\\d+', 'general'])).toEqual({
+      patternIndex: 1,
+      slug: 'approval-9',
+    });
+    expect(selectCodexAutoApprovalModel(slugs, ['missing', 'approval-\\d+', 'general'])).toBe('approval-9');
+    expect(selectCodexAutoApprovalModel(['general', 'approval-2', 'approval-9'], ['approval-\\d+', 'general'])).toBe('approval-2');
+    expect(selectCodexAutoApprovalModel(slugs, ['general', 'approval-\\d+'])).toBe('general');
+  });
+
+  test('matches the entire case-sensitive slug, including alternatives', () => {
+    const slugs = ['approval-v2', 'vendor/approver', 'Approver', 'approver'];
+    expect(selectCodexAutoApprovalModel(slugs, ['approval|approver'])).toBe('approver');
+    expect(selectCodexAutoApprovalModel(['vendor/codex-auto-review'], [DEFAULT_CODEX_AUTO_APPROVAL_PATTERN])).toBeNull();
+    expect(selectCodexAutoApprovalModel(['codex-auto-review'], [DEFAULT_CODEX_AUTO_APPROVAL_PATTERN])).toBe('codex-auto-review');
+    expect(selectCodexAutoApprovalModel([], ['.*'])).toBeNull();
+    expect(selectCodexAutoApprovalModel(slugs, [])).toBeNull();
   });
 });

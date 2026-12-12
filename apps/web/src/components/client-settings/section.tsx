@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { ClientSettingsCards } from './cards';
+import type { CodexModelsPreviewState } from './codex-preview';
 import {
   areClientSettingsOverridesEqual,
   draftFromClientSettings,
@@ -25,11 +26,13 @@ const { Button } = fluentComponents;
 // Account Settings (user scope). Keeps the same single-button save pattern as
 // PreferencesSection while validating freeform retention drafts before sending.
 export function ClientSettingsSection({
+  codexPreview,
   initialSettings,
   onSave,
   parent,
   scope,
 }: {
+  codexPreview?: CodexModelsPreviewState | undefined;
   initialSettings: ClientSettingsOverrides;
   onSave: (settings: ClientSettingsOverrides) => Promise<ApiResult<ClientSettingsOverrides>>;
   parent: ResolvedClientSettings;
@@ -71,6 +74,7 @@ export function ClientSettingsSection({
   return (
     <>
       <ClientSettingsCards
+        codexPreview={codexPreview}
         disabled={saving}
         onChange={setDraft}
         parent={parent}
@@ -82,7 +86,7 @@ export function ClientSettingsSection({
       {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
 
       <div className="flex justify-start mt-3">
-        <Button appearance="primary" disabledFocusable={saving} onClick={() => void save()}>
+        <Button appearance="primary" disabledFocusable={saving || invalid} onClick={() => void save()}>
           {t('settings.client.save')}
         </Button>
       </div>
