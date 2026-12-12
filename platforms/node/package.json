@@ -28,9 +28,11 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@floway-dev/protocols": "workspace:*",
     "@floway-dev/test-utils": "workspace:*",
     "@peculiar/x509": "^1.14.3",
     "@types/node": "^22",
-    "@types/ws": "^8.18.1"
+    "@types/ws": "^8.18.1",
+    "jsonc-parser": "^3.3.1"
   }
 }

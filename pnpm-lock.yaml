@@ -819,6 +819,9 @@ importers:
         specifier: ^8.18.0
         version: 8.21.0
     devDependencies:
+      '@floway-dev/protocols':
+        specifier: workspace:*
+        version: link:../../core/protocols
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../core/test-utils
@@ -831,6 +834,9 @@ importers:
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
+      jsonc-parser:
+        specifier: ^3.3.1
+        version: 3.3.1
 
   tools:
     dependencies:
@@ -1293,9 +1299,6 @@ importers:
       jiti:
         specifier: 2.6.1
         version: 2.6.1
-      jsonc-parser:
-        specifier: ^3.3.1
-        version: 3.3.1
       magic-string:
         specifier: ^1.1.0
         version: 1.1.0

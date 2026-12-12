@@ -5,7 +5,6 @@ import type { DumpCapture } from '@floway-dev/gateway-contracts';
 import { compose, optional, required, secret } from '@floway-dev/pipeline';
 import { encodeJsonBody } from '@floway-dev/protocols/common';
 import { runPipeline } from '@floway-dev/test-utils';
-import { stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 import {
   sendHttpStage,
   upstreamSpace,
@@ -13,6 +12,7 @@ import {
   type UpstreamHttpService,
   type UpstreamServices,
 } from '@floway-dev/upstream';
+import { stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 const makeTestUpstreamServices = (http: UpstreamHttpService): UpstreamServices =>
   stubUpstreamServices({ http });

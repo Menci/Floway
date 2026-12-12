@@ -1,5 +1,4 @@
-import { currentHour, type PerformanceTelemetryContext } from '@floway-dev/gateway-contracts';
-import type { PerformanceDimensions } from '@floway-dev/gateway-contracts';
+import { currentHour, type PerformanceDimensions, type PerformanceTelemetryContext } from '@floway-dev/gateway-contracts';
 import type { Repo } from '@floway-dev/gateway-repo';
 
 export type { PerformanceTelemetryContext };
