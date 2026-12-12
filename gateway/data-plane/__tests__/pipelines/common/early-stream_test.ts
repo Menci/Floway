@@ -388,3 +388,80 @@ test('slow transport failure past grace period emits periodic keepalive and prot
     time.restore();
   }
 });
+
+test('openaiResponsesPingKeepAlive switches OpenAI Responses keepalives to event: ping across normal and early streams', async () => {
+  const { repo, apiKey } = await setupAllProtocolUpstream();
+  const encoder = new TextEncoder();
+
+  const makeStalledResponsesStream = () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+    });
+    return {
+      response: new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      }),
+      closeWithCompleted: () => {
+        const donePayload = JSON.stringify({
+          type: 'response.completed',
+          sequence_number: 0,
+          response: {
+            id: 'resp_ping_1',
+            object: 'response',
+            status: 'completed',
+            model: 'omni-chat',
+            output: [{ type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'done', annotations: [] }] }],
+            usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+          },
+        });
+        controller.enqueue(encoder.encode(`event: response.completed\ndata: ${donePayload}\n\ndata: [DONE]\n\n`));
+        controller.close();
+      },
+    };
+  };
+
+  const makeRequest = () => requestApp('/v1/responses', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'omni-chat', input: 'hi', stream: true }),
+  });
+
+  const time = new FakeTime();
+  try {
+    await repo.clientSettings.save('global', 'global', {
+      openaiResponsesPingKeepAlive: true,
+    });
+    const pingStream = makeStalledResponsesStream();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(pingStream.response);
+    const pingRes = await makeRequest();
+    const pingReader = pingRes.body!.getReader();
+    const pingTickRead = pingReader.read();
+    await time.tickAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
+    expect(decode((await pingTickRead).value)).toBe('event: ping\ndata: {"type":"ping"}\n\n');
+    pingStream.closeWithCompleted();
+    await readAllRemaining(pingReader);
+    await flushBackground();
+
+    await repo.clientSettings.save('user', String(apiKey.userId), {
+      earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+    });
+    const pendingUpstream = deferred<Response>();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingUpstream.promise);
+    const earlyPromise = makeRequest();
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const earlyRes = await earlyPromise;
+    expect(earlyRes.status).toBe(200);
+    const earlyReader = earlyRes.body!.getReader();
+    const earlyPrelude = await earlyReader.read();
+    expect(decode(earlyPrelude.value)).toBe('event: ping\ndata: {"type":"ping"}\n\n');
+    pendingUpstream.resolve(PROTOCOL_CASES[0]!.makeUpstreamSuccess());
+    await readAllRemaining(earlyReader);
+    await flushBackground();
+  } finally {
+    time.restore();
+  }
+});

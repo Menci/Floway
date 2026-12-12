@@ -34,6 +34,18 @@ import {
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L82-L86
 const DONE_FRAME = sseFrame('[DONE]');
 
+// Rust `eventsource-stream` discards SSE comments without yielding, so clients
+// such as OpenAI Codex never reset their stream idle timer on `: keepalive`,
+// whereas `event: ping` + `{"type":"ping"}` resets the timer and hits their
+// wildcard branch. Official SDK stream helpers fail on `ping` events
+// (`openai-node` rejects unknown event types; `openai-python` rejects events
+// arriving before `response.created`), so this remains opt-in via client
+// settings.
+// https://github.com/jpopesculian/eventsource-stream/blob/3d46f1c758f9ee4681e9da0427556d24c53f9c01/src/event_stream.rs#L70
+// https://github.com/openai/codex/blob/cc02805fc5bdf6690c3aae14678d5785c55909f8/codex-rs/codex-api/src/sse/responses.rs#L594-L602
+// https://github.com/openai/codex/blob/cc02805fc5bdf6690c3aae14678d5785c55909f8/codex-rs/codex-api/src/sse/responses.rs#L622-L720
+const PING_KEEP_ALIVE_FRAME: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
+
 const createOpenAIResponsesSseHandlers = (
   _req: Record<never, never>,
   producer: StageScope<GatewayServices>,
@@ -152,6 +164,8 @@ const createOpenAIResponsesSseHandlers = (
 export const encodeOpenAIResponsesResponseStage = createEncodeInboundProtocolResponseStage({
   name: 'gateway:openai-responses:encode-protocol-response',
   wrapNonJson: wrapNonJsonOpenAIResponsesError,
+  keepAliveFrame: clientSettings =>
+    (clientSettings.openaiResponsesPingKeepAlive.value ? PING_KEEP_ALIVE_FRAME : undefined),
   okHeaders: headers => setHeader(
     headers,
     OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
