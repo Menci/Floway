@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createHostScope as createCoreHostScope } from '../../../src/core/runtime/host.ts';
+import { createHostScope as createCoreHostScope, createScopedResource } from '../../../src/core/runtime/host.ts';
 import {
   carryResources,
   compile,
@@ -93,7 +93,7 @@ describe('Floway pipeline production mode (assertions === false)', () => {
         opaque: required<object>(),
       },
       execute: async (req, scope) => {
-        const handle = scope.createResource({
+        const handle = createScopedResource(scope, {
           setup: () => ({
             open: () => ({ n: 1 }),
             dispose: async () => {
@@ -103,7 +103,7 @@ describe('Floway pipeline production mode (assertions === false)', () => {
           }),
         });
         if (req.leak) {
-          scope.createResource({
+          createScopedResource(scope, {
             setup: () => ({ open: () => ({ n: 2 }), dispose: () => {} }),
           });
         }
@@ -165,7 +165,7 @@ describe('Floway pipeline production mode (assertions === false)', () => {
         response: { carrier: required<InnerCarrier>(), ok: required<boolean>() },
         execute: async (req, scope) => {
           sawOuterDropped = !Object.hasOwn(req, 'outerOnly');
-          const innerResource = scope.createResource({
+          const innerResource = createScopedResource(scope, {
             setup: () => ({
               open: () => 123,
               dispose: async () => {

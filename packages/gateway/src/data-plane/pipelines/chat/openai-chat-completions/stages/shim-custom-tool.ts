@@ -1,9 +1,9 @@
 import { openaiChatCompletionsInputError } from '../lib/encode-http.ts';
 import {
+  createStream,
   defineStep,
   ok,
   required,
-  transformStream,
   type Result,
 } from '@floway-dev/pipeline';
 import type {
@@ -62,8 +62,9 @@ export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
 
     const { head, body: stream } = res.response.value;
     const restorer = createOpenAIChatCompletionsCustomToolStreamRestorer(rewritten.plan);
-    const wrappedStream = transformStream(scope, stream, reader =>
+    const wrappedStream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
+        const reader = producer.open(stream);
         try {
           for await (const item of reader) {
             if (!item.ok) {
@@ -80,7 +81,7 @@ export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
         } finally {
           reader.discard();
         }
-      })());
+      })(), { moveResources: [stream] });
 
     return {
       ...res,

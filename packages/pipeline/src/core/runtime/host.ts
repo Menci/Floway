@@ -18,6 +18,7 @@ import {
   retainCancelNode,
   settleOwnedResourcesOnExit,
   takeActiveCallEntries,
+  transferCallOwnership,
 } from './custody.ts';
 import type { BackgroundSubmitter, CallRecord, CancelNode, ScopeState, StageResult } from './custody.ts';
 import { compiledInternals, edgeForTarget, getInternal } from '../graph/ir.ts';
@@ -37,7 +38,13 @@ import {
   openResource,
   transferResourceOwnership,
 } from '../resource.ts';
-import type { ChildScopeLifecycle, Resource, ResourceInit, ResourceInternal } from '../resource.ts';
+import type {
+  ChildScopeLifecycle,
+  Resource,
+  ResourceInternal,
+  ResourceSetupContext,
+  ResourceSetupResult,
+} from '../resource.ts';
 import type { CoreHostScopeOptions, HostScope, Scope } from '../scope.ts';
 import type { CompiledPipeline, NormalizedSpec } from '../spec.ts';
 
@@ -87,73 +94,124 @@ const resolvePipelineEntry = (
   return { pipeline: resolvedPipeline, stageIndex: resolvedIndex, req: resolvedReq };
 };
 
-const makeCreateResource = <TChildScope>(
-  state: ScopeState,
-  createChildScope: () => { scope: TChildScope; state: ScopeState; lifecycle: ChildScopeLifecycle },
-) => <T>(init: ResourceInit<T, TChildScope>): Resource<T> => {
-  assertScopeOpen(state, 'createResource');
-  const toMove: ResourceInternal[] = [];
-  if (init.move !== undefined && init.move.length > 0) {
-    const seen = new Set<ResourceInternal>();
-    for (const item of init.move) {
+// Custody transfer (`moveResources` and `moveCalls`) is permitted exclusively
+// when constructing a new `Resource` so the child scope starts fresh and
+// inherits the exact `CancelNode` parent of any moved child calls.
+export interface ResourceInit<T, ChildScope> {
+  readonly moveResources?: readonly Resource<unknown>[];
+  readonly moveCalls?: readonly Promise<unknown>[];
+  readonly setup: (context: ResourceSetupContext<ChildScope>) => ResourceSetupResult<T>;
+}
+
+export type ResourceChildScopeOf<TScope extends Scope> =
+  TScope extends HostScope ? Scope : TScope;
+
+interface ScopeResourceBinding {
+  readonly state: ScopeState;
+  readonly buildChildScope: (childState: ScopeState) => unknown;
+}
+
+const scopeResourceBindings = new WeakMap<object, ScopeResourceBinding>();
+
+// Package-internal Layer 1 -> Layer 2 SPI for constructing `Resource<T>`
+// handles. Keeping raw resource creation off `Scope` and the public entrypoint
+// restricts external callers to vetted Layer 2 primitives.
+export const createScopedResource = <T, TScope extends Scope>(
+  scope: TScope,
+  init: ResourceInit<T, ResourceChildScopeOf<TScope>>,
+): Resource<T> => {
+  const binding = scopeResourceBindings.get(scope);
+  if (binding === undefined) throw new Error('Invalid Scope passed to createScopedResource');
+
+  const { state, buildChildScope } = binding;
+  assertScopeOpen(state, 'createScopedResource');
+
+  const toMoveResources: ResourceInternal[] = [];
+  const seenResources = new Set<ResourceInternal>();
+  if (init.moveResources !== undefined) {
+    for (const item of init.moveResources) {
       const internal = getResourceInternal(item);
-      if (internal === undefined) throw new Error('Invalid Resource passed to createResource move');
-      if (internal.owner !== state || internal.state !== 'unopened' || seen.has(internal)) {
+      if (internal === undefined) throw new Error('Invalid Resource passed to createScopedResource moveResources');
+      if (internal.owner !== state || internal.state !== 'unopened' || seenResources.has(internal)) {
         throw new Error('Cannot move Resource: holder does not own unopened custody');
       }
-      seen.add(internal);
-      toMove.push(internal);
+      seenResources.add(internal);
+      toMoveResources.push(internal);
     }
   }
-  const { scope, state: childState, lifecycle } = createChildScope();
-  for (const internal of toMove) transferResourceOwnership(state, childState, internal);
-  return createResource(state, init.setup, scope, lifecycle);
+
+  const toMoveCalls: Array<{ readonly call: Promise<unknown>; readonly record: CallRecord }> = [];
+  if (init.moveCalls !== undefined && init.moveCalls.length > 0) {
+    const seenCalls = new Set<Promise<unknown>>();
+    for (const call of init.moveCalls) {
+      if (seenCalls.has(call)) {
+        throw new Error('Cannot move call: duplicate call passed to createScopedResource moveCalls');
+      }
+      const record = getActiveCall(state, call);
+      if (record === undefined) {
+        throw new Error('Invalid or already-cancelled call passed to createScopedResource moveCalls');
+      }
+      if (record.state === 'fulfilled' && record.transferredResources !== null) {
+        for (const resource of record.transferredResources) {
+          if (resource.owner !== state || resource.state !== 'unopened' || seenResources.has(resource)) {
+            throw new Error('Cannot move call: holder does not own unopened custody of its returned resources');
+          }
+          seenResources.add(resource);
+        }
+      }
+      seenCalls.add(call);
+      toMoveCalls.push({ call, record });
+    }
+  }
+
+  retainCancelNode(state.cancelNode);
+  const childState = createScopeState(state.assertions, state.cancelNode, state.submitBackground, state.onLog, true);
+  const childScope = buildChildScope(childState) as ResourceChildScopeOf<TScope>;
+  const lifecycle: ChildScopeLifecycle = {
+    checkNormalExit: () => checkChildNormalExit(childState),
+    cleanupAbnormalExit: () => cleanupScopeAbnormalExit(childState),
+  };
+  for (const internal of toMoveResources) transferResourceOwnership(state, childState, internal);
+  for (const { call, record } of toMoveCalls) transferCallOwnership(state, childState, call, record);
+  return createResource(state, init.setup, childScope, lifecycle);
 };
 
-const makeScopeMethods = (state: ScopeState): Scope => {
-  const createPlainChildScope = (): { scope: Scope; state: ScopeState; lifecycle: ChildScopeLifecycle } => {
-    retainCancelNode(state.cancelNode);
-    const childState = createScopeState(state.assertions, state.cancelNode, state.submitBackground, state.onLog, true);
-    return {
-      scope: makeScopeMethods(childState),
-      state: childState,
-      lifecycle: {
-        checkNormalExit: () => checkChildNormalExit(childState),
-        cleanupAbnormalExit: () => cleanupScopeAbnormalExit(childState),
-      },
-    };
-  };
+const makeScopeOperations = (state: ScopeState): Omit<Scope, 'signal'> => ({
+  open: <T>(resource: Resource<T>): T => {
+    assertScopeOpen(state, 'open');
+    return openResource(state, resource);
+  },
+  discard: resource => {
+    assertScopeOpen(state, 'discard');
+    const internal = getResourceInternal(resource);
+    if (internal === undefined) {
+      throw new Error('Invalid Resource passed to discard');
+    }
+    discardResource(state, internal, true);
+  },
+  cancel: call => {
+    assertScopeOpen(state, 'cancel');
+    const record = getActiveCall(state, call);
+    if (record === undefined) {
+      throw new Error('Invalid or already-cancelled call passed to cancel');
+    }
+    cancelCallRecord(state, call, record);
+  },
+  run: (pipeline, request, services) => {
+    assertScopeOpen(state, 'run');
+    return startCompiledRun(state, pipeline, request, services);
+  },
+});
 
-  return {
+const createPlainScope = (state: ScopeState): Scope => {
+  const scopeObj: Scope = {
     get signal(): AbortSignal {
       return getCancelNodeSignal(state.cancelNode);
     },
-    open: <T>(resource: Resource<T>): T => {
-      assertScopeOpen(state, 'open');
-      return openResource(state, resource);
-    },
-    discard: resource => {
-      assertScopeOpen(state, 'discard');
-      const internal = getResourceInternal(resource);
-      if (internal === undefined) {
-        throw new Error('Invalid Resource passed to discard');
-      }
-      discardResource(state, internal, true);
-    },
-    cancel: call => {
-      assertScopeOpen(state, 'cancel');
-      const record = getActiveCall(state, call);
-      if (record === undefined) {
-        throw new Error('Invalid or already-cancelled call passed to cancel');
-      }
-      cancelCallRecord(state, call, record);
-    },
-    run: (pipeline, request, services) => {
-      assertScopeOpen(state, 'run');
-      return startCompiledRun(state, pipeline, request, services);
-    },
-    createResource: makeCreateResource(state, createPlainChildScope),
+    ...makeScopeOperations(state),
   };
+  scopeResourceBindings.set(scopeObj, { state, buildChildScope: createPlainScope });
+  return scopeObj;
 };
 
 const buildStageScope = (
@@ -168,47 +226,11 @@ const buildStageScope = (
     return cachedLog;
   };
 
-  const createChildScope = (): { scope: Record<string, unknown>; state: ScopeState; lifecycle: ChildScopeLifecycle } => {
-    retainCancelNode(state.cancelNode);
-    const childState = createScopeState(state.assertions, state.cancelNode, state.submitBackground, state.onLog, true);
-    return {
-      scope: buildStageScope(childState, runContext, stageName, continuation),
-      state: childState,
-      lifecycle: {
-        checkNormalExit: () => checkChildNormalExit(childState),
-        cleanupAbnormalExit: () => cleanupScopeAbnormalExit(childState),
-      },
-    };
-  };
-
   const scopeObj: Record<string, unknown> = {
     get signal(): AbortSignal {
       return getCancelNodeSignal(state.cancelNode);
     },
-    open: <T>(resource: Resource<T>): T => {
-      assertScopeOpen(state, 'open');
-      return openResource(state, resource);
-    },
-    discard: (resource: Resource<unknown>): void => {
-      assertScopeOpen(state, 'discard');
-      const internal = getResourceInternal(resource);
-      if (internal === undefined) {
-        throw new Error('Invalid Resource passed to discard');
-      }
-      discardResource(state, internal, true);
-    },
-    cancel: (call: Promise<unknown>): void => {
-      assertScopeOpen(state, 'cancel');
-      const record = getActiveCall(state, call);
-      if (record === undefined) {
-        throw new Error('Invalid or already-cancelled call passed to cancel');
-      }
-      cancelCallRecord(state, call, record);
-    },
-    run: <Req, Res, S>(pipeline: CompiledPipeline<Req, Res, S>, request: Req, services: S): Promise<Res> => {
-      assertScopeOpen(state, 'run');
-      return startCompiledRun(state, pipeline, request, services);
-    },
+    ...makeScopeOperations(state),
     services: runContext.services,
     get log(): Logger {
       return getStageLog();
@@ -220,8 +242,11 @@ const buildStageScope = (
       state.submitBackground(work, 'detached-worker');
       armed = true;
     },
-    createResource: makeCreateResource(state, createChildScope),
   };
+  scopeResourceBindings.set(scopeObj, {
+    state,
+    buildChildScope: childState => buildStageScope(childState, runContext, stageName, continuation),
+  });
 
   if (continuation !== null) {
     const bindCall = (
@@ -310,9 +335,9 @@ const executeStage = async (
 
     const execution = stage.execute(req, stageScope);
     // The kernel clears the `req` binding before awaiting so this frame frees
-    // request payloads immediately in production mode; streaming stages must
-    // complete this contract by capturing only the scalar fields needed inside
-    // `createStream`, `transformStream`, and post-stream closures.
+    // request payloads immediately in production mode; resource factories and
+    // detached callbacks complete this contract by capturing only the scalar
+    // fields they need.
     req = undefined as never;
     const res = await execution;
     stageState.closed = true;
@@ -458,17 +483,14 @@ export const createHostScope = (options: CoreHostScopeOptions): HostScope => {
   };
   const rootCancelNode = createRootCancelNode(options.signal);
   const rootState = createScopeState(options.assertions, rootCancelNode, submitBackground, options.onLog);
-  const methods = makeScopeMethods(rootState);
-  return {
+  const hostScope: HostScope = {
     get signal(): AbortSignal {
       return getCancelNodeSignal(rootState.cancelNode);
     },
-    open: methods.open,
-    discard: methods.discard,
-    cancel: methods.cancel,
-    run: methods.run,
-    createResource: methods.createResource,
+    ...makeScopeOperations(rootState),
     close: () => closeHostState(rootState),
     drainBackground,
   };
+  scopeResourceBindings.set(hostScope, { state: rootState, buildChildScope: createPlainScope });
+  return hostScope;
 };

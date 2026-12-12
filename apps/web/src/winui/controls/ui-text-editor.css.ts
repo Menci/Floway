@@ -245,20 +245,32 @@ export const uiTextEditorCss = `
   transform: rotate(180deg);
 }
 
-.floway-ui-text-editor-key-listbox {
+/* Paired with .floway-scroll-area from useScrollAreaHost (which carries
+   UnoCSS's single-class relative), so the compound selector keeps absolute
+   positioning ahead of utility order while OverlayScrollbars owns the inner
+   viewport. */
+.floway-scroll-area.floway-ui-text-editor-key-listbox {
   position: absolute;
   top: calc(100% + 4px);
   left: 8px;
   right: 8px;
   z-index: 20;
+  display: flex;
+  flex-direction: column;
   max-height: min(280px, 50vh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
   border-radius: var(--winui-overlay-corner-radius);
   border: 1px solid var(--winui-surface-stroke-flyout);
   background-color: var(--winui-acrylic-in-app-fill-default);
   color: var(--winui-text-fill-primary);
   box-shadow: 0 8px 24px var(--winui-tooltip-shadow-color);
+}
+
+.floway-ui-text-editor-key-listbox-viewport {
+  flex: 1 1 auto;
+  max-height: inherit;
+  min-height: 0;
+  overscroll-behavior: contain;
+  width: 100%;
 }
 
 .floway-ui-text-editor-key-option {
@@ -301,15 +313,24 @@ export const uiTextEditorCss = `
   word-break: break-word;
 }
 
+.floway-ui-text-editor-body-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.floway-ui-text-editor-body-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
 .floway-ui-text-editor-body {
   padding: 16px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  min-height: 0;
-  flex: 1 1 auto;
 }
 
 .floway-ui-text-editor-body--list {
