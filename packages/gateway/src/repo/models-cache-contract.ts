@@ -3,7 +3,7 @@ import type { UpstreamModelsCacheState } from './types.ts';
 // Persisted UpstreamModel rows contain code-derived metadata as well as the
 // upstream response. Increment this whenever that derived catalog contract or
 // its serialization changes so Cron refreshes older rows across deployments.
-export const MODEL_CATALOG_REVISION = 34;
+export const MODEL_CATALOG_REVISION = 35;
 
 export const AUTOMATIC_REFRESH_INTERVAL_MS = 10 * 60_000;
 
