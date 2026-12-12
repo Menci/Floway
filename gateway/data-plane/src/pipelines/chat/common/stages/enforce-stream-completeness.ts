@@ -1,9 +1,9 @@
 import {
+  createStream,
   defineStep,
   err,
   isStream,
   required,
-  transformStream,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
@@ -51,7 +51,8 @@ export const createEnforceStreamCompletenessStage = <Op extends ProtocolStreamOp
       if (!isStream(body)) return res;
 
       const stream = body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
-      const wrappedStream = transformStream(scope, stream, (reader, producer) => (async function* () {
+      const wrappedStream = createStream(scope, producer => (async function* () {
+        const reader = producer.open(stream);
         const tracker = options.createTracker();
         try {
           for await (const item of reader) {
@@ -79,7 +80,7 @@ export const createEnforceStreamCompletenessStage = <Op extends ProtocolStreamOp
         } finally {
           reader.discard();
         }
-      })());
+      })(), { moveResources: [stream] });
 
       return {
         ...res,

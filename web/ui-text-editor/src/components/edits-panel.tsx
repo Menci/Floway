@@ -24,7 +24,7 @@ import {
 } from '../store';
 import { supportedLanguages } from '@floway-dev/web-i18n';
 import { dateTime, relativeTime, shortDate, useNow } from '@floway-dev/web-lib';
-import { copyToClipboard, useCopyToClipboard } from '@floway-dev/web-ui';
+import { copyToClipboard, ScrollArea, useCopyToClipboard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, Popover, PopoverSurface, PopoverTrigger, Text, Tooltip } = fluentComponents;
@@ -472,7 +472,13 @@ export function EditsPanel({
 
       {!viewingHistory ? (
         <>
-          <div className="floway-ui-text-editor-body floway-ui-text-editor-body--list">
+          <ScrollArea
+            axes="vertical"
+            className="floway-ui-text-editor-body-scroll"
+            contentClassName="floway-ui-text-editor-body floway-ui-text-editor-body--list"
+            noTabIndex
+            viewportClassName="floway-ui-text-editor-body-viewport"
+          >
             {activeEntries.length === 0 ? (
               <div className="floway-ui-text-editor-empty">
                 {t('common.uiTextEditor.emptyHint', { key: getAltKeyLabel() })}
@@ -595,7 +601,7 @@ export function EditsPanel({
                 );
               })
             )}
-          </div>
+          </ScrollArea>
 
           <div className="floway-ui-text-editor-footer">
             <div className="floway-ui-text-editor-footer-start">
@@ -628,7 +634,13 @@ export function EditsPanel({
           </div>
         </>
       ) : (
-        <div className="floway-ui-text-editor-body floway-ui-text-editor-body--list">
+        <ScrollArea
+          axes="vertical"
+          className="floway-ui-text-editor-body-scroll"
+          contentClassName="floway-ui-text-editor-body floway-ui-text-editor-body--list"
+          noTabIndex
+          viewportClassName="floway-ui-text-editor-body-viewport"
+        >
           {activeEntries.length > 0 && (
             <div
               className="floway-ui-text-editor-entry-item floway-ui-text-editor-interactive-item winui-focus-rect"
@@ -737,7 +749,7 @@ export function EditsPanel({
               </div>
             );
           })}
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

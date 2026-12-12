@@ -155,6 +155,7 @@ export interface CallRecord {
   readonly cancelNode: CancelNode;
   readonly resProvides: NormalizedSpec | null;
   readonly resConsumes: readonly string[] | null;
+  owner: ScopeState;
   state: 'pending' | 'fulfilled' | 'rejected';
   cancelled: boolean;
   // Populated only when `assertions` is enabled for open-set handoff verification.
@@ -315,6 +316,7 @@ export const launchChildCall = (
     cancelNode: childCancelNode,
     resProvides,
     resConsumes,
+    owner: caller,
     state: 'pending',
     cancelled: false,
     checkedResponse: null,
@@ -332,7 +334,8 @@ export const launchChildCall = (
   };
 
   void executeChild(childCancelNode).then(result => {
-    if (validateRootResponseSpec !== undefined && caller.assertions) {
+    const owner = record.owner;
+    if (validateRootResponseSpec !== undefined && owner.assertions) {
       try {
         assertExactSpec(result.response, validateRootResponseSpec, 'pipeline response');
       } catch (responseError) {
@@ -353,16 +356,33 @@ export const launchChildCall = (
     if (result.resourcesToTransfer.size > 0) {
       const transferred = new Set<ResourceInternal>();
       for (const resource of result.resourcesToTransfer) {
-        transferResourceOwnership(result.fromOwner, caller, resource);
+        transferResourceOwnership(result.fromOwner, owner, resource);
         transferred.add(resource);
       }
       record.transferredResources = transferred;
     }
-    if (caller.assertions) record.checkedResponse = result.response;
+    if (owner.assertions && owner === caller) record.checkedResponse = result.response;
     resolveCall(result.response);
   }, failCall);
 
   return callPromise;
+};
+
+export const transferCallOwnership = (
+  fromOwner: ScopeState,
+  toOwner: ScopeState,
+  promise: Promise<unknown>,
+  record: CallRecord,
+): void => {
+  deleteActiveCall(fromOwner, promise);
+  record.checkedResponse = null;
+  record.owner = toOwner;
+  addActiveCall(toOwner, promise, record);
+  if (record.state === 'fulfilled' && record.transferredResources !== null) {
+    for (const resource of record.transferredResources) {
+      transferResourceOwnership(fromOwner, toOwner, resource);
+    }
+  }
 };
 
 // `cancelCallRecord` aborts the child `CancelNode` subtree before discarding

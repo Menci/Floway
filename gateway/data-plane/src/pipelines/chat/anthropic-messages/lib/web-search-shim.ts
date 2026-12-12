@@ -8,8 +8,8 @@ import type {
   WebSearchBackendResult,
 } from '@floway-dev/gateway-web-search';
 import {
+  createStream,
   ok,
-  transformStream,
   type Err,
   type Result,
   type StageScope,
@@ -686,7 +686,8 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
     throw new Error('Active messages web-search rewrite requires a search backend.');
   }
 
-  return transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
+  return createStream(scope, producer => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
+    const reader = producer.open(source);
     const shimState: ShimStreamingState = {
       downstreamIndexOffset: 0,
       currentSearchUseCount: state.priorSearchUseCount,
@@ -847,7 +848,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
     } finally {
       reader.discard();
     }
-  })());
+  })(), { moveResources: [source] });
 };
 
 export const buildWebSearchInvalidRequestError = (

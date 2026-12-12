@@ -12,10 +12,10 @@ import type {
 } from '../target.ts';
 import type { DumpTargetApi } from '@floway-dev/gateway-contracts';
 import {
+  createStream,
   err,
   headersToPlainEntries,
   ok,
-  transformStream,
   type Err,
   type Result,
   type StageScope,
@@ -170,8 +170,9 @@ export const executePairwiseTranslation = async <
   if (targetRes.response.ok) {
     const { head, body } = targetRes.response.value;
     const targetStream = body as Stream<ProtocolStreamEvent<TargetOp>, OperationStreamError>;
-    const translatedStream = transformStream(scope, targetStream, (reader, producer) =>
+    const translatedStream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<ProtocolStreamEvent<SourceOp>, OperationStreamError>> {
+        const reader = producer.open(targetStream);
         let sourceErr: OperationStreamError | null = null;
         let targetDrained = false;
         const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<ProtocolStreamEvent<TargetOp>>> {
@@ -227,7 +228,7 @@ export const executePairwiseTranslation = async <
         } finally {
           reader.discard();
         }
-      })());
+      })(), { moveResources: [targetStream] });
 
     return {
       ...targetRes,
