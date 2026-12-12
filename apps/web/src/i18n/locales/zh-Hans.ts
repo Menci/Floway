@@ -1250,6 +1250,12 @@ const zhHansCN = {
     apiKeys: {
       title: 'API 密钥',
       breadcrumbLabel: 'API 密钥导航',
+      switcher: {
+        triggerAriaLabel: '{{name}}，切换 API 密钥',
+        placeholder: '筛选 API 密钥',
+        clearFilter: '清除筛选',
+        empty: '没有匹配的 API 密钥',
+      },
       newItem: {
         title: '新建 API 密钥',
       },

@@ -11,6 +11,8 @@ export interface BreadcrumbSegment {
   label: string;
   /** Route destination for ancestor segments. Omit on the current (last) segment. */
   to?: string | undefined;
+  /** Optional custom content replacing the static current-segment label (e.g. a switcher trigger). */
+  renderCurrent?: (() => ReactNode) | undefined;
 }
 
 // WinUI 3 ChevronRightMed (\uE974) at 16px, matching BreadcrumbBarChevronLeftToRight
@@ -51,14 +53,18 @@ export function BreadcrumbHeader({
               {segments.map((segment, index) => {
                 const isLast = index === segments.length - 1;
                 if (isLast || segment.to === undefined) {
-                  return <li className="floway-breadcrumb-item floway-breadcrumb-item-current" key={`${index}-${segment.label}`}>
-                    <TruncationTooltip content={segment.label} relationship="label">
-                      {measureRef => (
-                        <h1 aria-current="page" className="floway-breadcrumb-current" ref={measureRef}>
-                          {segment.label}
+                  return <li className="floway-breadcrumb-item floway-breadcrumb-item-current" key={`current-${index}`}>
+                    {segment.renderCurrent
+                      ? <h1 aria-current="page" className="floway-breadcrumb-current-heading">
+                          {segment.renderCurrent()}
                         </h1>
-                      )}
-                    </TruncationTooltip>
+                      : <TruncationTooltip content={segment.label} relationship="label">
+                          {measureRef => (
+                            <h1 aria-current="page" className="floway-breadcrumb-current" ref={measureRef}>
+                              {segment.label}
+                            </h1>
+                          )}
+                        </TruncationTooltip>}
                   </li>;
                 }
                 return <li className="floway-breadcrumb-item" key={`${index}-${segment.to}`}>

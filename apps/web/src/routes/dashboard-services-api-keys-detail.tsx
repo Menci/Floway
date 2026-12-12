@@ -11,6 +11,33 @@ import { OutcomeMessageBar } from '../components/ui/outcome-message-bar';
 import { Panel } from '../components/ui/panel';
 import { useTranslation } from '../i18n/translation';
 
+interface DetailEntry {
+  instanceKey: string;
+  paramKeyId: string | undefined;
+  adoptedKeyId: string | null;
+  mode: 'create' | 'edit';
+  initialKey: ApiKey | null;
+}
+
+const buildDetailEntry = (paramKeyId: string | undefined, keys: ApiKey[] | null): DetailEntry => {
+  if (paramKeyId === 'new') {
+    return {
+      instanceKey: 'new',
+      paramKeyId,
+      adoptedKeyId: null,
+      mode: 'create',
+      initialKey: null,
+    };
+  }
+  return {
+    instanceKey: paramKeyId ?? '',
+    paramKeyId,
+    adoptedKeyId: null,
+    mode: 'edit',
+    initialKey: keys?.find(item => item.id === paramKeyId) ?? null,
+  };
+};
+
 export default function DashboardServicesApiKeysDetail({ params }: Route.ComponentProps) {
   const { t } = useTranslation();
   const leaving = useContext(DashboardLeavingFrameContext);
@@ -19,16 +46,14 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
   const models = useApiKeysDataStore(state => state.models);
   const error = useApiKeysDataStore(state => state.error);
 
-  // Capture the entry mode and key snapshot once on mount so an in-place
-  // `/new` -> `/:id` replacement stays mounted without flicker and a leaving
-  // detail frame never redirects mid-exit after deleting its key from the store.
-  const [entry] = useState<{ mode: 'create' | 'edit'; initialKey: ApiKey | null }>(() => {
-    if (params.keyId === 'new') return { mode: 'create', initialKey: null };
-    return {
-      mode: 'edit',
-      initialKey: keys?.find(item => item.id === params.keyId) ?? null,
-    };
-  });
+  // Capture the entry snapshot per target key so an in-place `/new` -> `/:id`
+  // replacement stays mounted without flicker and a leaving detail frame never
+  // redirects mid-exit after deleting its key, while switching to another key
+  // without an outer frame remount still loads the newly targeted key.
+  const [entry, setEntry] = useState<DetailEntry>(() => buildDetailEntry(params.keyId, keys));
+  if (!leaving && params.keyId !== entry.paramKeyId && params.keyId !== entry.adoptedKeyId) {
+    setEntry(buildDetailEntry(params.keyId, keys));
+  }
 
   if (upstreams === null || models === null || keys === null) {
     return <section className="grid gap-3 min-w-0 max-w-[960px]">
@@ -52,7 +77,9 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
     {error && <OutcomeMessageBar>{error}</OutcomeMessageBar>}
     <ApiKeyDetailPage
       initialKey={entry.initialKey}
+      key={entry.instanceKey}
       models={models}
+      onCreatedKey={id => setEntry(current => ({ ...current, adoptedKeyId: id }))}
       upstreams={upstreams}
     />
   </section>;

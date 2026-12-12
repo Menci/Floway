@@ -18,6 +18,7 @@ import { popoverCss } from './controls/popover.css';
 import { progressCss } from './controls/progress.css';
 import { scopeExpressionCss } from './controls/scope-expression.css';
 import { scrollbarCss } from './controls/scrollbar.css';
+import { searchableMenuCss } from './controls/searchable-menu.css';
 import { selectCss } from './controls/select.css';
 import { switchCss } from './controls/switch.css';
 import { tableCss } from './controls/table.css';
@@ -62,6 +63,7 @@ export const winuiCss = [
   progressCss,
   scrollbarCss,
   scopeExpressionCss,
+  searchableMenuCss,
   selectCss,
   switchCss,
   tableCss,

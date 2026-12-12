@@ -11,6 +11,12 @@ export interface ApiKeysSectionData {
   error: string | null;
 }
 
+export interface ApiKeyPickerState {
+  pickerQuery: string;
+  pickerScrollTop: number;
+  pickerHasScroll: boolean;
+}
+
 const emptySectionData: ApiKeysSectionData = {
   keys: null,
   upstreams: null,
@@ -18,22 +24,34 @@ const emptySectionData: ApiKeysSectionData = {
   error: null,
 };
 
-interface ApiKeysDataStore extends ApiKeysSectionData {
+const emptyPickerState: ApiKeyPickerState = {
+  pickerQuery: '',
+  pickerScrollTop: 0,
+  pickerHasScroll: false,
+};
+
+interface ApiKeysDataStore extends ApiKeysSectionData, ApiKeyPickerState {
   setSnapshot: (snapshot: ApiKeysSectionData) => void;
   setKeys: (keys: ApiKey[] | null) => void;
   setError: (error: string | null) => void;
   upsertKeyLocal: (key: ApiKey) => void;
   patchKeyLocal: (id: string, patch: Partial<ApiKey>) => void;
   removeKeyLocal: (id: string) => void;
+  setPickerQuery: (query: string) => void;
+  setPickerScrollTop: (scrollTop: number) => void;
+  resetPicker: () => void;
   reset: () => void;
 }
 
-// Holds the loaded API Keys section data across the list and detail subpages so
-// drilling into a key or returning to the list never re-fetches, while any
-// write refreshes the full key list in place so returning always shows the
-// latest state immediately.
+// Holds the loaded API Keys section data and breadcrumb switcher filter/scroll
+// state across the list and detail subpages. Drilling into a key, switching
+// between keys, or returning to the list never re-fetches and keeps the
+// switcher's filter and scroll intact; leaving the API Keys section and
+// entering again triggers loadApiKeysSection(), which refreshes the data and
+// clears the switcher state.
 export const useApiKeysDataStore = create<ApiKeysDataStore>(set => ({
   ...emptySectionData,
+  ...emptyPickerState,
   setSnapshot: snapshot => set(snapshot),
   setKeys: keys => set({ keys }),
   setError: error => set({ error }),
@@ -52,7 +70,10 @@ export const useApiKeysDataStore = create<ApiKeysDataStore>(set => ({
   removeKeyLocal: id => set(state => ({
     keys: state.keys?.filter(item => item.id !== id) ?? null,
   })),
-  reset: () => set(emptySectionData),
+  setPickerQuery: pickerQuery => set({ pickerQuery, pickerScrollTop: 0, pickerHasScroll: false }),
+  setPickerScrollTop: pickerScrollTop => set({ pickerScrollTop, pickerHasScroll: true }),
+  resetPicker: () => set(emptyPickerState),
+  reset: () => set({ ...emptySectionData, ...emptyPickerState }),
 }));
 
 const unloadedSectionValues: Pick<ApiKeysSectionData, 'keys' | 'upstreams' | 'models'> = {
@@ -62,6 +83,7 @@ const unloadedSectionValues: Pick<ApiKeysSectionData, 'keys' | 'upstreams' | 'mo
 };
 
 export const loadApiKeysSection = async (): Promise<ApiKeysSectionData> => {
+  useApiKeysDataStore.getState().resetPicker();
   const [keysRes, upstreamsRes, modelsRes] = await Promise.all([
     callApi(() => api.api.keys.$get()),
     callApi(() => api.api['upstream-options'].$get({ query: { view: 'key' } })),

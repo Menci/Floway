@@ -32,6 +32,7 @@ import { SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS } from '../ui/layout
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { useOutcomeToasts } from '../ui/outcome-toast';
 import { Panel } from '../ui/panel';
+import { SearchableMenuFlyout } from '../ui/searchable-menu-flyout';
 import { SectionHeader } from '../ui/section-header';
 import { SettingsCard, SettingsSwitch } from '../ui/settings-card';
 import { useCopyToClipboard } from '../ui/use-copy-to-clipboard';
@@ -91,10 +92,12 @@ const keyFormSchema = z
 export function ApiKeyDetailPage({
   initialKey,
   models,
+  onCreatedKey,
   upstreams,
 }: {
   initialKey: ApiKey | null;
   models: ControlPlaneModel[];
+  onCreatedKey?: ((id: string) => void) | undefined;
   upstreams: UpstreamOption[];
 }) {
   const { t } = useTranslation();
@@ -103,6 +106,12 @@ export function ApiKeyDetailPage({
   const rewrite = useEntryRewrite();
   const toasts = useOutcomeToasts();
   const clipboard = useCopyToClipboard();
+  const storedKeys = useApiKeysDataStore(state => state.keys);
+  const pickerQuery = useApiKeysDataStore(state => state.pickerQuery);
+  const pickerScrollTop = useApiKeysDataStore(state => state.pickerScrollTop);
+  const pickerHasScroll = useApiKeysDataStore(state => state.pickerHasScroll);
+  const setPickerQuery = useApiKeysDataStore(state => state.setPickerQuery);
+  const setPickerScrollTop = useApiKeysDataStore(state => state.setPickerScrollTop);
 
   const [savedKey, setSavedKey] = useState<ApiKey | null>(initialKey);
   const isCreate = savedKey === null;
@@ -186,6 +195,24 @@ export function ApiKeyDetailPage({
     [models, savedKey],
   );
 
+  const switcherItems = useMemo(() => {
+    const source = storedKeys ?? (savedKey ? [savedKey] : []);
+    return source.map(item => ({
+      id: item.id,
+      label: item.name,
+      icon: <KeyIcon
+        className={item.enabled ? undefined : 'text-[var(--winui-text-fill-secondary)]'}
+        enabled={item.enabled}
+        size={16}
+      />,
+    }));
+  }, [savedKey, storedKeys]);
+
+  const handleSwitchKey = (item: { id: string }) => {
+    if (savedKey !== null && item.id === savedKey.id) return;
+    void navigate(`/dashboard/services/api-keys/${encodeURIComponent(item.id)}`, pageNavigation);
+  };
+
   const persist = async (submitted: KeyFormValues, returnAfterSave: boolean) => {
     if (saving) return;
     setSaving(true);
@@ -232,6 +259,7 @@ export function ApiKeyDetailPage({
         void navigate('/dashboard/services/api-keys', slideBackNavigation);
       } else if (wasCreate) {
         const nextPath = `/dashboard/services/api-keys/${encodeURIComponent(nextKey.id)}`;
+        onCreatedKey?.(nextKey.id);
         bypassBlockerRef.current = true;
         void navigate(nextPath, rewrite);
       }
@@ -272,7 +300,30 @@ export function ApiKeyDetailPage({
       breadcrumbAriaLabel={t('apiKeys.breadcrumbLabel')}
       segments={[
         { label: t('apiKeys.title'), to: '/dashboard/services/api-keys' },
-        { label: savedKey ? savedKey.name : t('apiKeys.detail.documentTitleNew') },
+        savedKey
+          ? {
+              label: savedKey.name,
+              renderCurrent: () => (
+                <SearchableMenuFlyout
+                  clearAriaLabel={t('apiKeys.switcher.clearFilter')}
+                  emptyLabel={t('apiKeys.switcher.empty')}
+                  hasSavedScroll={pickerHasScroll}
+                  items={switcherItems}
+                  listAriaLabel={t('apiKeys.list.ariaLabel')}
+                  onQueryChange={setPickerQuery}
+                  onScrollTopChange={setPickerScrollTop}
+                  onSelect={handleSwitchKey}
+                  placeholder={t('apiKeys.switcher.placeholder')}
+                  query={pickerQuery}
+                  scrollTop={pickerScrollTop}
+                  searchAriaLabel={t('apiKeys.switcher.placeholder')}
+                  selectedId={savedKey.id}
+                  triggerAriaLabel={t('apiKeys.switcher.triggerAriaLabel', { name: savedKey.name })}
+                  triggerLabel={savedKey.name}
+                />
+              ),
+            }
+          : { label: t('apiKeys.detail.documentTitleNew') },
       ]}
     />
 

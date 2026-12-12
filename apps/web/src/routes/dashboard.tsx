@@ -1,5 +1,5 @@
 import { NavigationRegular } from '@fluentui/react-icons';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Navigate,
   redirect,
@@ -41,6 +41,26 @@ const subpageDepth = (pathname: string, rootPath: string): number => {
   const normalizedPath = pathname.replace(/\/+$/, '');
   if (normalizedPath === normalizedRoot || !normalizedPath.startsWith(`${normalizedRoot}/`)) return 0;
   return normalizedPath.slice(normalizedRoot.length + 1).split('/').filter(Boolean).length;
+};
+
+export const resolveDashboardTransition = ({
+  fromPathname,
+  fromSubpageRoot,
+  toPathname,
+  toSubpageRoot,
+}: {
+  fromPathname: string;
+  fromSubpageRoot: string | null;
+  toPathname: string;
+  toSubpageRoot: string | null;
+}): PageTransitionKind => {
+  if (fromSubpageRoot !== null && fromSubpageRoot === toSubpageRoot) {
+    const fromDepth = subpageDepth(fromPathname, toSubpageRoot);
+    const toDepth = subpageDepth(toPathname, toSubpageRoot);
+    if (toDepth > fromDepth) return 'slide-forward';
+    if (toDepth < fromDepth) return 'slide-back';
+  }
+  return 'entrance';
 };
 
 export interface DashboardOutletContext {
@@ -100,25 +120,6 @@ function DashboardShell({ user }: { user: AuthUser }) {
     .map(match => readDashboardSubpageRoot(match.handle))
     .find(root => root !== null) ?? null;
 
-  const resolveTransition = useCallback(({
-    fromPathname,
-    fromSubpageRoot,
-    toPathname,
-    toSubpageRoot,
-  }: {
-    fromPathname: string;
-    fromSubpageRoot: string | null;
-    toPathname: string;
-    toSubpageRoot: string | null;
-  }): PageTransitionKind => {
-    if (fromSubpageRoot !== null && fromSubpageRoot === toSubpageRoot) {
-      const fromDepth = subpageDepth(fromPathname, toSubpageRoot);
-      const toDepth = subpageDepth(toPathname, toSubpageRoot);
-      return toDepth >= fromDepth ? 'slide-forward' : 'slide-back';
-    }
-    return 'entrance';
-  }, []);
-
   // `useOutlet` keys its element on the context object, so a new context every
   // render remounts the held page.
   const outletContext = useMemo(() => ({ user } satisfies DashboardOutletContext), [user]);
@@ -126,7 +127,7 @@ function DashboardShell({ user }: { user: AuthUser }) {
   // The scroller belongs to the page, not the shell, so a held page keeps its
   // own scroll position while it leaves.
   const page = <DashboardPageScroller workspace={workspace}>{outlet}</DashboardPageScroller>;
-  const frames = usePageFrames(page, { resolveTransition, subpageRoot });
+  const frames = usePageFrames(page, { resolveTransition: resolveDashboardTransition, subpageRoot });
 
   return (
     <OutcomeToastProvider>

@@ -1,10 +1,14 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
+import { createMemoryRouter, Outlet, RouterProvider, useParams } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ApiKey } from '../../src/api/types';
-import { useApiKeysDataStore, type ApiKeysSectionData } from '../../src/components/api-keys/data-store';
+import {
+  loadApiKeysSection,
+  useApiKeysDataStore,
+  type ApiKeysSectionData,
+} from '../../src/components/api-keys/data-store';
 import { DashboardHeaderHostContext } from '../../src/components/ui/dashboard-page-header';
 import { OutcomeToastProvider } from '../../src/components/ui/outcome-toast';
 import { i18n } from '../../src/i18n';
@@ -43,22 +47,22 @@ const renderSection = (snapshot: ApiKeysSectionData, initialPath = '/dashboard/s
     </OutcomeToastProvider>;
   }
 
+  function DetailRoute() {
+    const params = useParams();
+    return <DashboardServicesApiKeysDetail
+      loaderData={undefined as never}
+      matches={[] as never}
+      params={{ keyId: params.keyId ?? 'new' }}
+    />;
+  }
+
   const router = createMemoryRouter([
     {
       path: '/dashboard/services/api-keys',
       Component: Shell,
       children: [
         { index: true, Component: DashboardServicesApiKeys },
-        {
-          path: ':keyId',
-          Component: () => (
-            <DashboardServicesApiKeysDetail
-              loaderData={undefined as never}
-              matches={[] as never}
-              params={{ keyId: router.state.location.pathname.split('/').pop() ?? 'new' }}
-            />
-          ),
-        },
+        { path: ':keyId', Component: DetailRoute },
       ],
     },
   ], { initialEntries: [initialPath] });
@@ -185,5 +189,76 @@ describe('API keys section routes', () => {
     expect(router.state.location.pathname).toBe('/dashboard/services/api-keys');
     expect(screen.getByText('In-Place Key')).toBeTruthy();
     expect(fetch.mock.calls.length).toBe(callsBeforeReturn);
+  });
+
+  it('switches API keys from the breadcrumb dropdown while preserving filter and scroll state until leaving the section', async () => {
+    const secondaryKey: ApiKey = { ...primaryKey, id: 'key-2', name: 'Production Backend' };
+    const thirdKey: ApiKey = { ...primaryKey, id: 'key-3', name: 'Staging Runner', enabled: false };
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/setup') return Response.json({ error: 'skip lease' }, { status: 500 });
+      if (url === '/api/keys') return Response.json([primaryKey, secondaryKey, thirdKey]);
+      if (url.startsWith('/api/upstream-options')) return Response.json([]);
+      if (url.startsWith('/api/models')) return Response.json({ data: [] });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    const { router } = await act(async () => renderSection(
+      { keys: [primaryKey, secondaryKey, thirdKey], upstreams: [], models: [], error: null },
+      '/dashboard/services/api-keys/key-1',
+    ));
+
+    const trigger = screen.getByRole('button', {
+      name: i18n.t('apiKeys.switcher.triggerAriaLabel', { name: 'Primary' }),
+    });
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+
+    const input = screen.getByRole<HTMLInputElement>('combobox', {
+      name: i18n.t('apiKeys.switcher.placeholder'),
+    });
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'pro' } });
+    });
+
+    const viewport = document.querySelector<HTMLDivElement>('.floway-searchable-menu-viewport')!;
+    viewport.scrollTop = 48;
+    await act(async () => {
+      fireEvent.scroll(viewport);
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+
+    expect(router.state.location.pathname).toBe('/dashboard/services/api-keys/key-2');
+    expect(screen.getByLabelText<HTMLInputElement>(i18n.t('apiKeys.form.name')).value).toBe('Production Backend');
+    expect(useApiKeysDataStore.getState().pickerQuery).toBe('pro');
+    expect(useApiKeysDataStore.getState().pickerScrollTop).toBe(48);
+    expect(useApiKeysDataStore.getState().pickerHasScroll).toBe(true);
+    // Switching between keys never re-fetches keys, upstreams, or models.
+    expect(fetch).not.toHaveBeenCalledWith('/api/keys', expect.anything());
+
+    // Reopening the switcher on the new key restores the saved filter and scroll position.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {
+        name: i18n.t('apiKeys.switcher.triggerAriaLabel', { name: 'Production Backend' }),
+      }));
+    });
+    expect(screen.getByRole<HTMLInputElement>('combobox', {
+      name: i18n.t('apiKeys.switcher.placeholder'),
+    }).value).toBe('pro');
+    expect(document.querySelector<HTMLDivElement>('.floway-searchable-menu-viewport')!.scrollTop).toBe(48);
+
+    // Re-entering the section after leaving to a non-API-keys route runs loadApiKeysSection()
+    // and clears both filter query and list scroll position.
+    await act(async () => {
+      await loadApiKeysSection();
+    });
+    expect(useApiKeysDataStore.getState().pickerQuery).toBe('');
+    expect(useApiKeysDataStore.getState().pickerScrollTop).toBe(0);
+    expect(useApiKeysDataStore.getState().pickerHasScroll).toBe(false);
   });
 });

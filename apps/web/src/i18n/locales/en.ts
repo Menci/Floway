@@ -1266,6 +1266,12 @@ const en = {
     apiKeys: {
       title: 'API Keys',
       breadcrumbLabel: 'API keys navigation',
+      switcher: {
+        triggerAriaLabel: '{{name}}, switch API key',
+        placeholder: 'Filter API keys',
+        clearFilter: 'Clear filter',
+        empty: 'No matching API keys',
+      },
       newItem: {
         title: 'New API key',
       },
