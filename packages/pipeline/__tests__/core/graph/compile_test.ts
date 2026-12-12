@@ -13,7 +13,7 @@ import {
   optional,
   required,
   service,
-} from '../../src/index.ts';
+} from '../../../src/index.ts';
 import type {
   CompiledPipeline,
   PickSpec,
@@ -23,7 +23,7 @@ import type {
   SpaceStep,
   SpaceTail,
   TypedKeySpec,
-} from '../../src/index.ts';
+} from '../../../src/index.ts';
 
 describe('Floway pipeline static typing, composition, and whole-graph compilation', () => {
   it('enforces marker derivation, exact key checks, phantom passthrough brands, variance, invariant CompiledPipeline, and multi-space stage composition', async () => {

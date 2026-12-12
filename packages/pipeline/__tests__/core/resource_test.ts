@@ -10,8 +10,8 @@ import {
   defineTerminal,
   optional,
   required,
-} from '../src/index.ts';
-import type { BackgroundErrorSource, Resource } from '../src/index.ts';
+} from '../../src/index.ts';
+import type { BackgroundErrorSource, Resource } from '../../src/index.ts';
 
 describe('Floway linear Resource lifecycle, move, settle, and dispose semantics', () => {
   it('supports opening, natural finish, soft settle auto-dispose, explicit discard, and background dispose panic reporting', async () => {

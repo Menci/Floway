@@ -9,8 +9,8 @@ import {
   defineStep,
   defineTerminal,
   required,
-} from '../../src/index.ts';
-import type { BackgroundErrorSource, Resource } from '../../src/index.ts';
+} from '../../../src/index.ts';
+import type { BackgroundErrorSource, Resource } from '../../../src/index.ts';
 
 describe('Floway child calls, failover, cancellation, and leaks', () => {
   it('cancels losing failover candidates holding single and array composite resources via cancel(call)', async () => {

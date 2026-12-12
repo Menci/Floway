@@ -7,9 +7,10 @@ export type BackgroundErrorSource =
   | 'resource-dispose'
   | 'detached-worker';
 
-export interface HostScopeOptions {
+export interface CoreHostScopeOptions {
   readonly signal: AbortSignal;
   readonly waitUntil: (promise: Promise<unknown>) => void;
+  readonly assertions: boolean;
   readonly onBackgroundError?: (error: unknown, source: BackgroundErrorSource) => void;
   readonly onLog?: LogSink;
 }

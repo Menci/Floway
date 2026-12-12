@@ -1,8 +1,8 @@
-import { isResource } from './resource.ts';
-import type { Resource } from './resource.ts';
+import { isResource } from './core/resource.ts';
+import type { Resource } from './core/resource.ts';
+import type { Scope } from './core/scope.ts';
 import { isResult } from './result.ts';
 import type { Result } from './result.ts';
-import type { Scope } from './scope.ts';
 
 declare const STREAM_BRAND: unique symbol;
 

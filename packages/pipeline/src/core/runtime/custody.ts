@@ -168,7 +168,7 @@ export interface ScopeState extends ResourceOwner {
   readonly assertions: boolean;
   readonly cancelNode: CancelNode;
   readonly submitBackground: BackgroundSubmitter;
-  readonly onLog: LogSink;
+  readonly onLog: LogSink | undefined;
   // Single-call inline slot avoids allocating a `Map` on linear single-hop stages;
   // overflows into `activeCallsMap` only when a second concurrent call is active.
   singleCallPromise: Promise<unknown> | null;
@@ -184,7 +184,7 @@ export const createScopeState = (
   assertions: boolean,
   cancelNode: CancelNode,
   submitBackground: BackgroundSubmitter,
-  onLog: LogSink,
+  onLog: LogSink | undefined,
   hasCancelLease = false,
 ): ScopeState => ({
   assertions,

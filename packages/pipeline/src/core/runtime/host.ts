@@ -28,7 +28,7 @@ import type {
   PipelineInternal,
   StepInternal,
 } from '../graph/ir.ts';
-import { createStageLogger, defaultLogSink, redactLogSink } from '../log.ts';
+import { createStageLogger } from '../log.ts';
 import type { Logger } from '../log.ts';
 import {
   createResource,
@@ -38,7 +38,7 @@ import {
   transferResourceOwnership,
 } from '../resource.ts';
 import type { ChildScopeLifecycle, Resource, ResourceInit, ResourceInternal } from '../resource.ts';
-import type { BackgroundErrorSource, HostScope, HostScopeOptions, Scope } from '../scope.ts';
+import type { CoreHostScopeOptions, HostScope, Scope } from '../scope.ts';
 import type { CompiledPipeline, NormalizedSpec } from '../spec.ts';
 
 interface ContinuationContext {
@@ -427,37 +427,17 @@ const closeHostState = (rootState: ScopeState): void => {
   if (leakError !== null) throw leakError;
 };
 
-const isVitestEnv = (): boolean => (
-  globalThis as { process?: { env?: Record<string, string | undefined> } }
-).process?.env?.VITEST === 'true';
-
-const BACKGROUND_ERROR_LABELS: Readonly<Record<BackgroundErrorSource, string>> = {
-  'cancelled-call': 'cancelled pending call',
-  'resource-dispose': 'resource background cleanup',
-  'detached-worker': 'detached worker',
-};
-
 // Stage, stream, and detached-worker panic domains are independent and
 // propagate strictly along explicit dependency edges (`await call`,
 // `await reader.next()`). Severed background panics submit to `waitUntil`
-// and invoke `onBackgroundError` (defaulting to redacted error logging),
-// keeping client delivery lifetime decoupled from background cleanup and
-// persistence while avoiding double-logging on `waitUntil`.
-// Internal helper allowing `production-mode_test.ts` to test `assertions: false` under Vitest.
-export const createHostScopeWithAssertions = (options: HostScopeOptions, assertions: boolean): HostScope => {
-  const sink = redactLogSink(options.onLog ?? defaultLogSink);
-  const onBackgroundError = options.onBackgroundError ?? ((error, source) => {
-    sink({
-      level: 'error',
-      stage: 'pipeline:host',
-      message: `Background ${BACKGROUND_ERROR_LABELS[source]} failed`,
-      error,
-    });
-  });
+// and invoke `onBackgroundError`, keeping client delivery lifetime decoupled
+// from background cleanup and persistence while avoiding double-logging on
+// `waitUntil`.
+export const createHostScope = (options: CoreHostScopeOptions): HostScope => {
   const pendingBackground = new Set<Promise<unknown>>();
   const submitBackground: BackgroundSubmitter = (promise, source) => {
     const tracked = promise.then(undefined, error => {
-      onBackgroundError(error, source);
+      options.onBackgroundError?.(error, source);
     });
     const entry = tracked.finally(() => {
       pendingBackground.delete(entry);
@@ -477,7 +457,7 @@ export const createHostScopeWithAssertions = (options: HostScopeOptions, asserti
     }
   };
   const rootCancelNode = createRootCancelNode(options.signal);
-  const rootState = createScopeState(assertions, rootCancelNode, submitBackground, sink);
+  const rootState = createScopeState(options.assertions, rootCancelNode, submitBackground, options.onLog);
   const methods = makeScopeMethods(rootState);
   return {
     get signal(): AbortSignal {
@@ -492,8 +472,3 @@ export const createHostScopeWithAssertions = (options: HostScopeOptions, asserti
     drainBackground,
   };
 };
-
-// Enables assertions automatically under Vitest so tests fail fast on custody
-// and immutability violations while production runs execute at full speed.
-export const createHostScope = (options: HostScopeOptions): HostScope =>
-  createHostScopeWithAssertions(options, isVitestEnv());

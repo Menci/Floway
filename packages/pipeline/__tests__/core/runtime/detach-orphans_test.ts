@@ -9,8 +9,8 @@ import {
   defineTerminal,
   required,
   service,
-} from '../../src/index.ts';
-import type { BackgroundErrorSource, LogEntry } from '../../src/index.ts';
+} from '../../../src/index.ts';
+import type { BackgroundErrorSource, LogEntry } from '../../../src/index.ts';
 
 describe('Floway detach and abnormal-exit orphan cleanup', () => {
   it('runs scope.detach in the next microtask with services and stage logger independent of cancellation, routing sync throws and async rejections to waitUntil, and guards when waitUntil throws', async () => {

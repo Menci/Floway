@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createHostScope as createCoreHostScope } from '../../../src/core/runtime/host.ts';
 import {
   carryResources,
   compile,
@@ -9,9 +10,8 @@ import {
   defineStep,
   defineTerminal,
   required,
-} from '../../src/index.ts';
-import type { Resource } from '../../src/index.ts';
-import { createHostScopeWithAssertions } from '../../src/runtime/host.ts';
+} from '../../../src/index.ts';
+import type { Resource } from '../../../src/index.ts';
 
 describe('Floway pipeline production mode (assertions === false)', () => {
   it('disables deep-freeze and runtime contract checks, short-circuits zero-resource discovery without traversing opaque objects or getters, preserves carried resources and projection across cross-space branches, and retains custody and leak checks', async () => {
@@ -54,10 +54,11 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       stages: [passStage, scalarEnd],
     }));
 
-    const host = createHostScopeWithAssertions({
+    const host = createCoreHostScope({
       signal: new AbortController().signal,
       waitUntil: () => {},
-    }, false);
+      assertions: false,
+    });
 
     const opaqueTrap = Object.defineProperty({}, 'trap', {
       enumerable: true,
@@ -122,10 +123,11 @@ describe('Floway pipeline production mode (assertions === false)', () => {
     }));
 
     const bg: Promise<unknown>[] = [];
-    const prodHost = createHostScopeWithAssertions({
+    const prodHost = createCoreHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bg.push(p); },
-    }, false);
+      assertions: false,
+    });
 
     const call2 = prodHost.run(resPipeline, { leak: false }, {});
     const res2 = await call2;

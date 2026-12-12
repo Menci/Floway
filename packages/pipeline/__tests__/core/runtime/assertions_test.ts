@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { freezeValue } from '../../../src/core/runtime/assertions.ts';
 import {
   carryResources,
   compile,
@@ -12,9 +13,8 @@ import {
   isResource,
   optional,
   required,
-} from '../../src/index.ts';
-import type { LogEntry, Resource } from '../../src/index.ts';
-import { freezeValue } from '../../src/runtime/assertions.ts';
+} from '../../../src/index.ts';
+import type { LogEntry, Resource } from '../../../src/index.ts';
 
 describe('Floway pipeline core primitives, logging, and assertions mode', () => {
   it('deep-freezes in assertions mode while skipping visited resource-free subtrees, preserving Proxy order and rawJSON across handoffs, rejecting undeclared or phantom carried resources and silent optional-provides drops, and tolerating Object.prototype keys', async () => {

@@ -283,6 +283,34 @@ const config: Linter.Config[] = [
     },
   },
   {
+    files: ['packages/pipeline/src/core/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            group: ['../*', '@floway-dev/pipeline'],
+            message: 'packages/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
+          },
+        ],
+      }],
+    },
+  },
+  {
+    files: ['packages/pipeline/src/core/*/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            group: ['../../*', '@floway-dev/pipeline'],
+            message: 'packages/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
+          },
+        ],
+      }],
+    },
+  },
+  {
     files: [
       'packages/gateway/src/data-plane/pipelines/**/*.ts',
       'packages/gateway/src/data-plane/routes.ts',
