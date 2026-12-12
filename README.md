@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="apps/web/src/assets/floway-blue.svg" alt="Floway logo" width="120" height="120"><br>
+  <img src="web/app/src/assets/floway-blue.svg" alt="Floway logo" width="120" height="120"><br>
   Floway
 </h1>
 
