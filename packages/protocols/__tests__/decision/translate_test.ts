@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'vitest';
 
 import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
-import { parseDecisionRequest, parseDecisionResponse, parseDecisionUsage, renderDecisionResponse, serializeDecisionRequest } from '../../src/decision/translate.ts';
+import {
+  decisionRequestIncompatibility,
+  parseDecisionRequest,
+  parseDecisionResponse,
+  parseDecisionUsage,
+  renderDecisionResponse,
+  serializeDecisionRequest,
+} from '../../src/decision/index.ts';
 
 const choiceRequest = {
   model: 'microsoft-decision-1',
@@ -84,6 +91,7 @@ describe('decision response parsing', () => {
         ],
       },
     ]);
+    expect(response.usage).toEqual({ inputTokens: 56, outputTokens: 1 });
     expect(parseDecisionUsage(body)).toEqual({ inputTokens: 56, outputTokens: 1 });
   });
 
@@ -96,6 +104,7 @@ describe('decision response parsing', () => {
         { type: 'score', name: 'sev', score: 1.1, confidence: 0.55, probabilities: [{ value: 0, label: 'Cosmetic', probability: 0.1 }, { value: 2, label: 'Blocked', probability: 0.9 }] },
       ],
     });
+    expect(response.usage).toEqual({});
     expect(response.answers).toEqual([
       { type: 'noul', name: 'damage', noul: 0.92 },
       { type: 'choice', name: 'dept', choice: 'billing', confidence: 0.93, probabilities: [{ value: 'billing', probability: 0.95 }, { value: 'other', probability: 0.05 }] },
@@ -113,13 +122,15 @@ describe('decision response parsing', () => {
         output_tokens: 0,
       },
     };
-    expect(parseDecisionUsage(body)).toEqual({
+    const expectedUsage = {
       inputTokens: 1200,
       cachedTokens: 1000,
       cacheWriteTokens: 100,
       outputTokens: 0,
-    });
+    };
+    expect(parseDecisionUsage(body)).toEqual(expectedUsage);
     const response = parseDecisionResponse('openai-decisions', body);
+    expect(response.usage).toEqual(expectedUsage);
     expect(renderDecisionResponse('openai-decisions', response)).toEqual({
       model: 'gpt-6-luna',
       answers: [{ type: 'predicate', name: 'damage', probability: 0.92 }],
@@ -133,6 +144,16 @@ describe('decision response parsing', () => {
       model: 'gpt-6-luna',
       answers: { damage: { type: 'noul', noul: 0.92 } },
       usage: { input_tokens: 1200, output_tokens: 0 },
+    });
+    // Rendering reads canonical `response.usage` rather than re-parsing `response.raw`.
+    expect(renderDecisionResponse('openai-decisions', {
+      ...response,
+      raw: {},
+      usage: { inputTokens: 10, outputTokens: 2 },
+    })).toEqual({
+      model: 'gpt-6-luna',
+      answers: [{ type: 'predicate', name: 'damage', probability: 0.92 }],
+      usage: { input_tokens: 10, output_tokens: 2 },
     });
   });
 });
@@ -201,6 +222,102 @@ describe('refusal answers', () => {
       answers: [{ type: 'refusal', name: 'private' }],
     });
     expect(() => renderDecisionResponse('typesafe-systemone', response)).toThrow();
+  });
+});
+
+describe('decisionRequestIncompatibility', () => {
+  test('accepts base64 png, jpeg, and jpg images for System One targets', () => {
+    for (const imageUrl of [
+      'data:image/png;base64,AAAA',
+      'data:image/jpeg;base64,BBBB',
+      'data:image/jpg;base64,CCCC',
+    ]) {
+      const parsed = parseDecisionRequest('openai-decisions', {
+        model: 'm',
+        input: [{ role: 'user', content: [{ type: 'input_image', image_url: imageUrl }] }],
+        questions: [{
+          type: 'predicate',
+          name: 'damaged',
+          instructions: [{ type: 'input_text', text: 'Inspect' }, { type: 'input_image', image_url: imageUrl }],
+        }],
+      });
+      expect(decisionRequestIncompatibility('typesafe-systemone', parsed.request)).toBeNull();
+      expect(decisionRequestIncompatibility('openai-decisions', parsed.request)).toBeNull();
+      expect(() => serializeDecisionRequest('typesafe-systemone', 'raw', parsed.request)).not.toThrow();
+    }
+  });
+
+  test('rejects http(s) image URLs and non-png/jpg data URLs on System One targets in state and instructions', () => {
+    const httpState = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'https://example.com/photo.png' }] }],
+      questions: [{ type: 'predicate', name: 'damaged', instructions: 'Is it damaged?' }],
+    }).request;
+    const httpReason = decisionRequestIncompatibility('typesafe-systemone', httpState);
+    expect(httpReason).toContain('base64 data URL');
+    expect(() => serializeDecisionRequest('typesafe-systemone', 'raw', httpState)).toThrow(httpReason!);
+    expect(decisionRequestIncompatibility('openai-decisions', httpState)).toBeNull();
+
+    const webpState = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'data:image/webp;base64,AAAA' }] }],
+      questions: [{ type: 'predicate', name: 'damaged', instructions: 'Is it damaged?' }],
+    }).request;
+    const webpReason = decisionRequestIncompatibility('typesafe-systemone', webpState);
+    expect(webpReason).toContain('png or jpg');
+    expect(() => serializeDecisionRequest('typesafe-systemone', 'raw', webpState)).toThrow(webpReason!);
+    expect(decisionRequestIncompatibility('openai-decisions', webpState)).toBeNull();
+
+    const httpInstructions = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: 'evidence',
+      questions: [{
+        type: 'predicate',
+        name: 'damaged',
+        instructions: [
+          { type: 'input_text', text: 'Compare against reference:' },
+          { type: 'input_image', image_url: 'https://example.com/ref.png' },
+        ],
+      }],
+    }).request;
+    const instructionsReason = decisionRequestIncompatibility('typesafe-systemone', httpInstructions);
+    expect(instructionsReason).toContain('base64 data URL');
+    expect(() => serializeDecisionRequest('typesafe-systemone', 'raw', httpInstructions)).toThrow(instructionsReason!);
+    expect(decisionRequestIncompatibility('openai-decisions', httpInstructions)).toBeNull();
+
+    const jsonStateWithBadImage = {
+      ...httpState,
+      state: {
+        kind: 'json' as const,
+        value: { ref: 'img-0' },
+        images: [{ type: 'image' as const, imageUrl: 'data:image/gif;base64,AAAA' }],
+      },
+    };
+    const jsonReason = decisionRequestIncompatibility('typesafe-systemone', jsonStateWithBadImage);
+    expect(jsonReason).toContain('png or jpg');
+    expect(() => serializeDecisionRequest('typesafe-systemone', 'raw', jsonStateWithBadImage)).toThrow(jsonReason!);
+  });
+
+  test('rejects choice option label collisions on System One targets while keeping openai-decisions compatible', () => {
+    const parsed = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: [{ type: 'choice', name: 'q', instructions: 'i', choices: [{ value: true }, { value: 'true' }] }],
+    });
+    const reason = decisionRequestIncompatibility('typesafe-systemone', parsed.request);
+    expect(reason).toContain('collapse to the same System One label');
+    expect(() => serializeDecisionRequest('typesafe-systemone', 'raw', parsed.request)).toThrow(reason!);
+    expect(decisionRequestIncompatibility('openai-decisions', parsed.request)).toBeNull();
+  });
+
+  test('reports openai-decisions and same-protocol targets as compatible', () => {
+    const systemOne = parseDecisionRequest('typesafe-systemone', {
+      ...choiceRequest,
+      assets: { img: { type: 'image', format: 'webp', data_base64: 'AAAA' } },
+      state: 'img',
+    }).request;
+    expect(decisionRequestIncompatibility('typesafe-systemone', systemOne)).toBeNull();
+    expect(decisionRequestIncompatibility('openai-decisions', systemOne)).toBeNull();
   });
 });
 

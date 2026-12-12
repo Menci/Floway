@@ -78,13 +78,13 @@ import {
   type AccessValues,
   validateAccessRecordInput,
 } from '../access-control/types.ts';
+import { parsePerformanceOperation } from '../data-plane/shared/telemetry/types.ts';
 import { bucketForTtftMs, bucketForTpotUs } from '../shared/performance-histogram.ts';
 import { parseServerSecret } from '../shared/server-secret.ts';
 import { assertWebSearchBackendName, type WebSearchConfig } from '../shared/web-search-backends.ts';
 import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
-import type { SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
+import type { FileStore, SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 import { addDecimalStrings, canonicalPricingSelectorKey, defaultUserPreferences, parseBillingMetric, parseModelKind, parseNonNegativeDecimalString, parsePricingSelectorKey, parseStoredUserPreferences, serializeUserPreferences, type AliasSelection, type AnnouncedMetadata, type UserPreferences } from '@floway-dev/protocols/common';
-import { parsePerformanceOperation } from '@floway-dev/upstream';
 
 interface ApiKeyRow {
   id: string;
@@ -1844,7 +1844,7 @@ export class SqlRepo implements Repo {
     return { users, groups, memberships };
   }
 
-  constructor(private readonly db: SqlDatabase) {
+  constructor(private readonly db: SqlDatabase, fileStore?: FileStore) {
     this.upstreamMetrics = new SqlUpstreamMetricsRepo(db);
     this.users = new SqlUsersRepo(db);
     this.userPreferences = new SqlUserPreferencesRepo(db);
@@ -1862,7 +1862,7 @@ export class SqlRepo implements Repo {
     this.proxies = new SqlProxyRepo(db);
     this.proxyBackoffs = new SqlProxyBackoffRepo(db);
     this.modelAliases = new SqlModelAliasesRepo(db);
-    this.openaiResponsesItems = new SqlOpenAIResponsesItemsRepo(db);
+    this.openaiResponsesItems = new SqlOpenAIResponsesItemsRepo(db, fileStore);
     this.openaiResponsesSnapshots = new SqlOpenAIResponsesSnapshotsRepo(db);
     this.spilledFiles = new SqlSpilledFilesRepo(db);
     this.expirationSweeps = new SqlExpirationSweepsRepo(db);

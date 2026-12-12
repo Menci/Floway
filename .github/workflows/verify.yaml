@@ -97,7 +97,7 @@ jobs:
           - name: lint (gateway)
             targets: packages/gateway
           - name: lint (other packages)
-            targets: packages/agent-setup packages/http packages/interceptor packages/platform packages/protocols packages/proxy packages/test-utils packages/translate packages/upstream packages/upstream-azure packages/upstream-chatgpt packages/upstream-claude-code packages/upstream-copilot packages/upstream-custom packages/upstream-kimi-code packages/upstream-ollama packages/upstream-vertex scripts tools
+            targets: packages/agent-setup packages/http packages/pipeline packages/platform packages/protocols packages/proxy packages/test-utils packages/translate packages/upstream packages/upstream-azure packages/upstream-chatgpt packages/upstream-claude-code packages/upstream-copilot packages/upstream-custom packages/upstream-kimi-code packages/upstream-ollama packages/upstream-vertex scripts tools
     name: ${{ matrix.name }}
     steps:
       - name: Checkout

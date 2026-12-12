@@ -40,13 +40,13 @@ export type ClaudeCodeUpstreamRecord = UpstreamRecord & {
 };
 
 function assertClaudeCodeAccountIdentity(value: unknown, where: string): asserts value is ClaudeCodeAccountIdentity {
-  const allowed = new Set(['email', 'accountUuid', 'organizationUuid', 'subscriptionType', 'rateLimitTier'] as const);
+  const allowed: ReadonlySet<string> = new Set(['email', 'accountUuid', 'organizationUuid', 'subscriptionType', 'rateLimitTier']);
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TypeError(`${where} must be a plain object`);
   }
   const obj = value as Record<string, unknown>;
   for (const key of Object.keys(obj)) {
-    if (!allowed.has(key as never)) {
+    if (!allowed.has(key)) {
       throw new TypeError(`${where} has unexpected key '${key}'`);
     }
   }
@@ -68,13 +68,13 @@ function assertClaudeCodeAccountIdentity(value: unknown, where: string): asserts
 }
 
 function assertClaudeCodeUpstreamConfig(value: unknown): asserts value is ClaudeCodeUpstreamConfig {
-  const allowed = new Set(['accounts'] as const);
+  const allowed: ReadonlySet<string> = new Set(['accounts']);
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TypeError('ClaudeCodeUpstreamConfig must be a plain object');
   }
   const obj = value as Record<string, unknown>;
   for (const key of Object.keys(obj)) {
-    if (!allowed.has(key as never)) {
+    if (!allowed.has(key)) {
       throw new TypeError(`ClaudeCodeUpstreamConfig has unexpected key '${key}'`);
     }
   }

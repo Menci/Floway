@@ -1,5 +1,6 @@
 import type { WebSearchConfig } from './types.ts';
 import { getRepo } from '../../../repo/index.ts';
+import type { Repo } from '../../../repo/types.ts';
 import { isJsonObject } from '../../../shared/json-helpers.ts';
 import { WEB_SEARCH_BACKEND_NAMES, isWebSearchBackendName } from '../../../shared/web-search-backends.ts';
 
@@ -66,14 +67,14 @@ export const parseWebSearchConfigStrict = (input: unknown): WebSearchConfig => {
   };
 };
 
-export const loadWebSearchConfig = async (): Promise<WebSearchConfig> => {
-  const stored = await getRepo().webSearchConfig.get();
+export const loadWebSearchConfig = async (repo: Repo = getRepo()): Promise<WebSearchConfig> => {
+  const stored = await repo.webSearchConfig.get();
   if (stored === null) return parseWebSearchConfigDefault();
   return parseWebSearchConfigStrict(stored);
 };
 
-export const saveWebSearchConfig = async (config: unknown): Promise<WebSearchConfig> => {
+export const saveWebSearchConfig = async (config: unknown, repo: Repo = getRepo()): Promise<WebSearchConfig> => {
   const parsed = parseWebSearchConfigStrict(config);
-  await getRepo().webSearchConfig.save(parsed);
+  await repo.webSearchConfig.save(parsed);
   return parsed;
 };

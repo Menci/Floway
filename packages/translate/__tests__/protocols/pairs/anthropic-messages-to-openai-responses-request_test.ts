@@ -10,7 +10,7 @@ const buildWithTestSidecar = (payload: AnthropicMessagesPayload) =>
 
 test('server tool errors become incomplete Responses results', async () => {
   const result = await buildWithTestSidecar({
-    model: 'm', max_tokens: 32, messages: [{
+    max_tokens: 32, messages: [{
       role: 'assistant', content: [
         { type: 'server_tool_use', id: 's', name: 'web_search', input: {} },
         { type: 'web_search_tool_result', tool_use_id: 's', content: { type: 'web_search_tool_result_error', error_code: 'too_many_requests' } },
@@ -24,7 +24,7 @@ test('server tool errors become incomplete Responses results', async () => {
 test('mixed tool-result blocks keep documents formal and unknown blocks opaque', async () => {
   const unknown = { type: 'tool_reference' as const, tool_name: 'read' };
   const result = await buildWithTestSidecar({
-    model: 'm', max_tokens: 32, messages: [
+    max_tokens: 32, messages: [
       { role: 'assistant', content: [{ type: 'tool_use', id: 'c', name: 'read', input: {} }] },
       {
         role: 'user',
@@ -49,7 +49,7 @@ test('mixed tool-result blocks keep documents formal and unknown blocks opaque',
 
 test('projects document metadata and cache breakpoints while dropping unsupported citation controls', async () => {
   const result = await buildWithTestSidecar({
-    model: 'm', max_tokens: 32, messages: [{
+    max_tokens: 32, messages: [{
       role: 'user', content: [{
         type: 'document', title: 'Report <1>', context: 'A & B',
         citations: { enabled: true }, cache_control: { type: 'ephemeral', ttl: '1h' },
@@ -77,7 +77,7 @@ test('keeps search result runs between the text and images around them', async (
   const second = { ...first, source: 'https://example.com/2', title: 'Second' };
   const third = { ...first, source: 'https://example.com/3', title: 'Third' };
   const result = await buildWithTestSidecar({
-    model: 'model', max_tokens: 32, messages: [
+    max_tokens: 32, messages: [
       { role: 'assistant', content: [{ type: 'tool_use', id: 'c', name: 'lookup', input: {} }] },
       {
         role: 'user', content: [{
@@ -111,7 +111,6 @@ test('buildTargetPayload pairs each server tool round with its own result', asyn
     },
   ];
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     max_tokens: 256,
     messages: [
       {
@@ -152,7 +151,7 @@ test('buildTargetPayload pairs each server tool round with its own result', asyn
 });
 
 test('preserves expressible Messages metadata extensions and rejects non-string values', async () => {
-  const payload = { model: 'm', max_tokens: 16, messages: [], metadata: { user_id: 'u', tenant: 't' } };
+  const payload = { max_tokens: 16, messages: [], metadata: { user_id: 'u', tenant: 't' } };
   assertEquals((await buildWithTestSidecar(payload)).metadata, { user_id: 'u', tenant: 't' });
   await assertRejects(() => buildWithTestSidecar({ ...payload, metadata: { user_id: 'u', tenant: { nested: 't' } } } as AnthropicMessagesPayload), undefined, 'tenant');
 });

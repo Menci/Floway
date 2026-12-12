@@ -1,23 +1,23 @@
 // Stable identities for every admin-toggleable per-upstream behavior flag.
-// Interceptor code references a flag by id; the dependency goes interceptor
-// → flag, never the other way. The dashboard owns presentation and translated
-// copy, while this package owns the ids shared by providers and persisted
+// Pipeline stages reference a flag by id; the dependency goes stage → flag,
+// never the other way. The dashboard owns presentation and translated
+// copy, while this package owns the ids shared by upstreams and persisted
 // overrides.
 //
 // Vendor-style flags (`vendor-deepseek`, `vendor-qwen`, `vendor-mistral`) are
-// mutually exclusive per model: a vendor interceptor translates the
+// mutually exclusive per model: a vendor normalization stage translates the
 // gateway's OpenAI-canonical request and response shape into the vendor's
 // wire dialect; with no vendor flag set, behavior defaults to the OpenAI
 // standard and no vendor rewrite runs.
 //
-// Defaults are NOT declared in this catalog. Each provider owns the
-// decision of which flags default on for its own upstream (and, when
+// Defaults are NOT declared in this catalog. Each upstream owns the
+// decision of which flags default on for its own kind (and, when
 // per-model differentiation matters, per model). Vendor-specific
-// knowledge lives inside the provider package that talks to that vendor. See
-// `UpstreamModule.defaultFlags` in `provider.ts` for the module surface, and
-// each provider package's `defaults.ts` for the per-kind constants themselves.
-// Per-model deltas are provider-internal: `createXxxProvider` computes them
-// once and stakes the result into `UpstreamModel.enabledFlags`.
+// knowledge lives inside the upstream package that talks to that vendor. See
+// `UpstreamRegistration.defaultFlags` for the registration surface, and each upstream
+// package's `defaults.ts` for the per-kind constants themselves. Per-model
+// deltas are computed by each upstream and stored in
+// `UpstreamModel.enabledFlags`.
 
 export const OPTIONAL_FLAG_IDS = [
   'vendor-deepseek',
@@ -52,10 +52,10 @@ const KNOWN_IDS = new Set<string>(OPTIONAL_FLAG_IDS);
 
 export const isKnownFlagId = (id: string): id is FlagId => KNOWN_IDS.has(id);
 
-// A provider's full opinion on every flag: `true` = default on for this
+// An upstream's full opinion on every flag: `true` = default on for this
 // upstream, `false` = default off. The Record shape enforces exhaustiveness
 // at compile time — adding a new flag to the catalog is a type error until
-// every provider decides its default.
+// every upstream decides its default.
 export type FlagDefaults = Readonly<Record<FlagId, boolean>>;
 
 // Tri-state override or partial-default layer. Absent key = inherit from the
@@ -66,7 +66,7 @@ export type FlagDefaults = Readonly<Record<FlagId, boolean>>;
 // Used by operator override storage (upstream-level
 // `UpstreamRecord.flagOverrides`, per-model
 // `UpstreamModelConfig.flagOverrides`) and by the per-model default
-// deltas a provider computes inside its `create`.
+// deltas an upstream computes inside `getModels`.
 export type FlagOverrides = Partial<Record<FlagId, boolean>>;
 
 // Shape validator + canonicalizer shared by every entry point that
@@ -110,27 +110,26 @@ export const parseFlagOverridesWire = (value: unknown): FlagOverrides =>
     unknownIds: ids => `Unknown flag_overrides ids: ${ids.join(', ')}`,
   });
 
-// Reduce ordered flag layers to the effective enabled set. Layers apply
-// left-to-right; a later layer's explicit `true` re-enables a previously-off
-// flag, an explicit `false` overrides any earlier `true`, and an absent key
-// inherits the previous layer's decision. `undefined` layers are skipped.
+// Reduce ordered flag layers to the deterministic, sorted, deduplicated list of
+// effective enabled flags. Layers apply left-to-right; a later layer's explicit
+// `true` re-enables a previously-off flag, an explicit `false` overrides any
+// earlier `true`, and an absent key inherits the previous layer's decision.
+// `undefined` layers are skipped.
 //
-// Canonical layer order across every provider:
-//   1. Provider upstream default (per-kind constant)
+// Canonical layer order across every upstream:
+//   1. Upstream default (per-kind constant)
 //   2. Operator upstream override (`UpstreamRecord.flagOverrides`)
-//   3. Per-model layer — the provider's per-model default for an auto row,
+//   3. Per-model layer — the upstream's per-model default for an auto row,
 //      or the operator's `UpstreamModelConfig.flagOverrides` for a manual row.
 //      The row kinds are defined on `UpstreamModelConfig` in `model-config.ts`.
 //
-// Placing per-model last lets provider-declared technical necessities
+// Placing per-model last lets upstream-declared technical necessities
 // survive an upstream-wide operator override. Operators who genuinely
-// want to opt out of a provider's per-model call switch the row to
+// want to opt out of an upstream's per-model call switch the row to
 // Manual and override there — explicit and visible in the dashboard.
-// The function itself doesn't enforce this order; each provider's
-// `createXxx` composes its layer list in this shape.
 export const resolveEffectiveFlags = (
   layers: readonly (FlagOverrides | undefined)[],
-): ReadonlySet<FlagId> => {
+): readonly FlagId[] => {
   const effective = new Set<FlagId>();
   for (const layer of layers) {
     if (!layer) continue;
@@ -139,5 +138,10 @@ export const resolveEffectiveFlags = (
       else effective.delete(id);
     }
   }
-  return effective;
+  return [...effective].sort();
 };
+
+export const hasFlag = (
+  target: { readonly enabledFlags: readonly FlagId[] } | readonly FlagId[],
+  flag: FlagId,
+): boolean => ('enabledFlags' in target ? target.enabledFlags : target).includes(flag);

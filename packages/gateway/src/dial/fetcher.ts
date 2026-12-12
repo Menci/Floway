@@ -3,11 +3,10 @@ import { createReplayableRequest, type ReplayableRequest } from './replayable-re
 import { runUpstreamTransport } from './transport-error.ts';
 import { DIRECT_CONNECT_ID, DIRECT_FETCH_ID, entryMatchesColo, isDirectFallbackId } from '../repo/proxy-fallback-list.ts';
 import type { Repo } from '../repo/types.ts';
-import type { HttpContentDecoders, HttpRequest } from '@floway-dev/http';
+import type { Fetcher, FetchInit, HttpContentDecoders, HttpRequest } from '@floway-dev/http';
 import type { SocketDial } from '@floway-dev/platform';
 import { ProxyDialError, type ProxyConfig, type ProxyRequestTarget, type RunDirectConnectRequestOptions, type RunProxiedRequestOptions } from '@floway-dev/proxy';
-import type { Fetcher, FetchInit, ProxyFallbackEntry } from '@floway-dev/upstream';
-import { isAbortError } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry } from '@floway-dev/upstream';
 
 interface CreateFetcherInput {
   repo: Pick<Repo, 'proxyBackoffs'>;
@@ -88,10 +87,8 @@ export const createFetcher = (input: CreateFetcherInput): Fetcher => {
   // If direct-fetch precedes any dial transport, runtime fetch may take
   // ownership of a native `init.body` and consume its underlying stream/Blob.
   // Materialize native bodies up-front so a later proxy attempt cannot receive
-  // empty bytes. Replayable bodies remain factories and open afresh per attempt.
-  // The fast path
-  // (direct-fetch-only list) keeps the runtime's native body handling intact —
-  // FormData, Blob, etc. don't need to be buffered.
+  // empty bytes. The fast path (direct-fetch-only list) keeps the runtime's
+  // native body handling intact — FormData, Blob, etc. don't need to be buffered.
   const hasDialTransport = list.some(id => id !== DIRECT_FETCH_ID);
   const hasDirectFetch = list.includes(DIRECT_FETCH_ID);
   const directFetchBeforeDialTransport = hasDialTransport
@@ -121,7 +118,7 @@ const runFallbacks = async (
 ): Promise<Response> => {
   // A direct-fetch attempt before a dial transport can consume native
   // Blob/FormData bodies. Prepare the dial request first so those bodies are
-  // buffered while replayable factories remain reusable by every attempt.
+  // buffered and reusable by every attempt.
   if (directFetchBeforeDialTransport) await request.prepared();
   const errors: unknown[] = [];
 
@@ -177,7 +174,7 @@ const tryOne = async (
       // Direct egress is the runtime's fetch — it never raises ProxyDialError,
       // so we don't touch the backoff table for this entry.
       const init = request.fetchInit();
-      return await runUpstreamTransport(() => input.runDirectFetch(url, init));
+      return await runUpstreamTransport(() => input.runDirectFetch(url, init), request.signal);
     }
     if (id === DIRECT_CONNECT_ID) {
       const prepared = await request.prepared();
@@ -188,7 +185,7 @@ const tryOne = async (
         prepared.target,
         prepared.request,
         options,
-      ));
+      ), request.signal);
     }
     const config = input.proxyById.get(id);
     if (!config) {
@@ -216,7 +213,7 @@ const tryOne = async (
       prepared.target,
       prepared.request,
       options,
-    ));
+    ), request.signal);
     // A successful dial after a previous failure must clear the backoff so
     // the next failure restarts at n=1 instead of resuming the geometric
     // schedule from where it left off. Mirror the failure-path policy: a
@@ -235,7 +232,7 @@ const tryOne = async (
     // Caller-driven cancellation must propagate up immediately. Without
     // this, a client disconnect would let the dial chain continue burning
     // the deadline budget against every other entry in the list.
-    if (isAbortError(err)) {
+    if (request.signal?.aborted) {
       throw err;
     }
     if (id === DIRECT_FETCH_ID) {
@@ -255,7 +252,7 @@ const tryOne = async (
         // Fetch owns the outcome here, including an HTTP error or rejection.
         if (!hasDirectFetch && err.stage === 'tcp-connect' && directSocketDial?.shouldConnectErrorFallbackToFetch?.(err.cause)) {
           const init = request.fetchInit();
-          return await runUpstreamTransport(() => input.runDirectFetch(url, init));
+          return await runUpstreamTransport(() => input.runDirectFetch(url, init), request.signal);
         }
         errors.push(err);
         return null;

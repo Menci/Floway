@@ -17,12 +17,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/interceptor": "workspace:*",
+    "@floway-dev/http": "workspace:*",
+    "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "oauth4webapi": "^3.8.6",
-    "p-retry": "^8.0.0",
     "uuid": "^14.0.1"
   },
   "devDependencies": {

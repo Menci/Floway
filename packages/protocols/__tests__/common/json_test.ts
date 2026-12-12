@@ -4,7 +4,7 @@ import { parseJSONWithRawNumbers, parsePartialJSONWithRawNumbers } from '../../s
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
 test('parseJSONWithRawNumbers preserves every number token that would serialize differently', () => {
-  const source = '{"safe":9007199254740991,"decimal":1.25,"rounded":0.10000000000000001,"negativeZero":-0,"exponent":1e2,"trailing":1.2300,"large":900719925474099312345,"overflow":1e999}';
+  const source = '{"safe":9007199254740991,"decimal":1.25,"rounded":0.10000000000000001,"negativeZero":-0,"negDecimalZero":-0.0,"subMicro":0.0000001,"exponent":1e2,"trailing":1.2300,"large":900719925474099312345,"overflow":1e999}';
   const value = parseJSONWithRawNumbers(source) as Record<string, unknown>;
   const json = JSON as typeof JSON & { isRawJSON: (value: unknown) => boolean };
 
@@ -12,11 +12,39 @@ test('parseJSONWithRawNumbers preserves every number token that would serialize 
   assertEquals(value.decimal, 1.25);
   assert(json.isRawJSON(value.rounded));
   assert(json.isRawJSON(value.negativeZero));
+  assert(json.isRawJSON(value.negDecimalZero));
+  assert(json.isRawJSON(value.subMicro));
   assert(json.isRawJSON(value.exponent));
   assert(json.isRawJSON(value.trailing));
   assert(json.isRawJSON(value.large));
   assert(json.isRawJSON(value.overflow));
   assertEquals(JSON.stringify(value), source);
+});
+
+test('parseJSONWithRawNumbers takes the fast path when suspect tokens only appear inside strings or round-trip identically', () => {
+  const source = String.raw`{"quoted":"1.0 -0 1e5 9007199254740993 \"nested\"","escapedSlash":"\\","ints":[0,1,-1,9007199254740991],"floats":[-0.009137,0.000001,1.23456789012345]}`;
+  const value = parseJSONWithRawNumbers(source) as Record<string, unknown>;
+
+  assertEquals(value.quoted, '1.0 -0 1e5 9007199254740993 "nested"');
+  assertEquals(value.escapedSlash, '\\');
+  assertEquals(value.ints, [0, 1, -1, 9007199254740991]);
+  assertEquals(value.floats, [-0.009137, 0.000001, 1.23456789012345]);
+  assertEquals(JSON.stringify(value), source);
+});
+
+test('parseJSONWithRawNumbers handles top-level raw numbers and preserves SyntaxError on invalid JSON', () => {
+  const json = JSON as typeof JSON & { isRawJSON: (value: unknown) => boolean };
+  const topRaw = parseJSONWithRawNumbers('9007199254740993');
+  assert(json.isRawJSON(topRaw));
+  assertEquals(JSON.stringify(topRaw), '9007199254740993');
+
+  let threw = false;
+  try {
+    parseJSONWithRawNumbers('{"broken": 1.}');
+  } catch (error) {
+    threw = error instanceof SyntaxError;
+  }
+  assert(threw);
 });
 
 test('parsePartialJSONWithRawNumbers keeps complete source values from an incomplete object', () => {

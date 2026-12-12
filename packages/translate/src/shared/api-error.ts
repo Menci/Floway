@@ -1,6 +1,5 @@
 import { isPlainJSONObject, sameJSONValue } from './json/object.ts';
 import type { IRErrorPayload } from '../ir/output/error.ts';
-import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
 const stringOf = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined;
 
@@ -8,26 +7,6 @@ const hasErrorMessage = (
   value: Readonly<Record<string, unknown>>,
 ): value is Readonly<Record<string, unknown>> & { readonly message: string } =>
   stringOf(value.message) !== undefined;
-
-/**
- * Decode a UTF-8 JSON error body with raw numeric preservation.
- * Returns `undefined` for invalid UTF-8 or non-JSON text so callers preserve the original body untouched.
- */
-export const parseJSONErrorBody = (body: Uint8Array): unknown | undefined => {
-  let text: string;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(body);
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    return undefined;
-  }
-  try {
-    return parseJSONWithRawNumbers(text);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return undefined;
-  }
-};
 
 /**
  * Unwrap an optional `{ error: { ... } }` container while keeping remaining outer envelope fields
@@ -162,26 +141,3 @@ export const mergeErrorExtensions = (
 /** Each source writer lists fields represented in its envelope; all remaining values stay in diagnostic extensions. */
 export const errorDetailsOf = (error: IRErrorPayload, representedFields: readonly string[]): Readonly<Record<string, unknown>> | undefined =>
   mergeErrorExtensions(error, new Set(representedFields));
-
-/**
- * Return a JSON envelope without transport encoding. Preserve semantic upstream headers while
- * replacing the media type and removing length and encoding headers tied to the replaced body.
- */
-export const restateError = (
-  status: number,
-  headers: Headers,
-  body: unknown,
-) => ({
-  status,
-  headers: restatedHeaders(headers),
-  body,
-});
-
-const restatedHeaders = (headers: Headers): Headers => {
-  const kept = new Headers(headers);
-  kept.set('content-type', 'application/json');
-  // A replacement body can change length and encoding, so remove both upstream body headers.
-  kept.delete('content-length');
-  kept.delete('content-encoding');
-  return kept;
-};

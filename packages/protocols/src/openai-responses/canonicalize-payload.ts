@@ -4,8 +4,12 @@ export const isCodexAudioReference = (part: object): part is { audio_url: string
   ('audio_url' in part && typeof part.audio_url === 'string' && !('file_id' in part))
   || ('file_id' in part && typeof part.file_id === 'string' && !('audio_url' in part));
 
-// Expand shorthand input into explicitly discriminated message items.
-export const canonicalizeOpenAIResponsesPayload = (value: unknown): CanonicalOpenAIResponsesPayload | {
+// Expand shorthand input into explicitly discriminated message items and split
+// out the validated client `model` so the canonical payload stays model-free.
+export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
+  readonly model: string;
+  readonly payload: CanonicalOpenAIResponsesPayload;
+} | {
   readonly error: { readonly message: string; readonly param?: string; readonly code?: string };
 } => {
   const hasValidPromptCacheBreakpoint = (content: Record<string, unknown>): boolean => {
@@ -47,7 +51,8 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): CanonicalOpe
   }
   const payload = value as OpenAIResponsesRequestPayloadEx;
   // https://github.com/mattermost/mattermost-plugin-agents/issues/476
-  if (typeof payload.model !== 'string' || payload.model.length === 0) {
+  const model: unknown = payload.model;
+  if (typeof model !== 'string' || model.length === 0) {
     return { error: { message: "Missing required parameter: 'model'.", param: 'model', code: 'missing_required_parameter' } };
   }
   const input: unknown = payload.input;
@@ -72,7 +77,8 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): CanonicalOpe
       },
     };
   }
-  const canonical: CanonicalOpenAIResponsesPayload = { ...payload, model: payload.model, input: [] };
+  const { model: _model, ...rest } = payload;
+  const canonical: CanonicalOpenAIResponsesPayload = { ...rest, input: [] };
   const items = canonical.input;
   if (typeof input === 'string') {
     items.push({ type: 'message', role: 'user', content: input });
@@ -90,5 +96,5 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): CanonicalOpe
       }
     }
   }
-  return canonical;
+  return { model, payload: canonical };
 };

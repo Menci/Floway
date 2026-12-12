@@ -4,10 +4,14 @@ import { canonicalizeOpenAIResponsesPayload } from '@floway-dev/protocols/openai
 import { assertEquals } from '@floway-dev/test-utils';
 
 test('canonicalizes string and implicit-message wire inputs', () => {
-  assertEquals(canonicalizeOpenAIResponsesPayload({ model: 'gpt-test', input: 'hello' }), {
+  const simple = canonicalizeOpenAIResponsesPayload({ model: 'gpt-test', input: 'hello' });
+  assertEquals(simple, {
     model: 'gpt-test',
-    input: [{ type: 'message', role: 'user', content: 'hello' }],
+    payload: {
+      input: [{ type: 'message', role: 'user', content: 'hello' }],
+    },
   });
+  expect('payload' in simple && 'model' in simple.payload).toBe(false);
 
   assertEquals(canonicalizeOpenAIResponsesPayload({
     model: 'gpt-test',
@@ -26,20 +30,22 @@ test('canonicalizes string and implicit-message wire inputs', () => {
     ],
   }), {
     model: 'gpt-test',
-    input: [
-      { type: 'message', role: 'system', content: 'rules', phase: 'future_phase' },
-      {
-        type: 'message',
-        role: 'user',
-        content: [
-          { type: 'input_text', text: 'look', prompt_cache_breakpoint: { mode: 'future_mode' } },
-          { type: 'input_image', file_id: 'file_1', detail: 'original', prompt_cache_breakpoint: { mode: 'explicit' } },
-          { type: 'input_file', file_id: 'file_2', prompt_cache_breakpoint: { mode: 'explicit' } },
-        ],
-      },
-      { type: 'message', role: 'user', content: 'hello' },
-      { type: 'function_call_output', call_id: 'call_1', output: 'result' },
-    ],
+    payload: {
+      input: [
+        { type: 'message', role: 'system', content: 'rules', phase: 'future_phase' },
+        {
+          type: 'message',
+          role: 'user',
+          content: [
+            { type: 'input_text', text: 'look', prompt_cache_breakpoint: { mode: 'future_mode' } },
+            { type: 'input_image', file_id: 'file_1', detail: 'original', prompt_cache_breakpoint: { mode: 'explicit' } },
+            { type: 'input_file', file_id: 'file_2', prompt_cache_breakpoint: { mode: 'explicit' } },
+          ],
+        },
+        { type: 'message', role: 'user', content: 'hello' },
+        { type: 'function_call_output', call_id: 'call_1', output: 'result' },
+      ],
+    },
   });
 });
 

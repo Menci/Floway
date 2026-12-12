@@ -69,15 +69,15 @@ export const runChatGPTScheduledTask = async (record: UpstreamRecord, options: U
   const account = readChatGPTUpstreamState(record.state).accounts[0];
   if (account.state !== 'active') return;
   const observations = Object.values(account.quotaSnapshot ?? {}).map(snapshot => snapshot.fetchedAt);
-  await runScheduledUsageRefresh(record, options, observations.length === 0 ? null : Math.min(...observations), async (fresh, fetcher, repo) => {
-    assertChatGPTUpstreamRecord(fresh);
-    const accountId = fresh.config.accounts[0].chatgptAccountId;
+  await runScheduledUsageRefresh(record, options, observations.length === 0 ? null : Math.min(...observations), async (fetcher, repo) => {
+    assertChatGPTUpstreamRecord(record);
+    const accountId = record.config.accounts[0].chatgptAccountId;
     let access;
     try {
-      access = await ensureChatGPTAccessToken(repo.upstreams, fresh.id, accountId, refreshToken => mintChatGPTAccessToken(refreshToken, fetcher,
-        token => persistChatGPTRefreshTokenRotation(repo.upstreams, fresh.id, accountId, token)));
+      access = await ensureChatGPTAccessToken(repo.upstreams, record.id, accountId, (refreshToken, signal) => mintChatGPTAccessToken(refreshToken, fetcher,
+        token => persistChatGPTRefreshTokenRotation(repo.upstreams, record.id, accountId, token), signal));
     } catch (error) {
-      if (error instanceof ChatGPTOAuthSessionTerminatedError) await persistChatGPTTerminalState(repo.upstreams, fresh.id, accountId, 'refresh_failed', error.upstreamMessage, { onMissing: 'throw' });
+      if (error instanceof ChatGPTOAuthSessionTerminatedError) await persistChatGPTTerminalState(repo.upstreams, record.id, accountId, 'refresh_failed', error.upstreamMessage, { onMissing: 'throw' });
       throw error;
     }
     const response = await fetcher(`${CHATGPT_BACKEND_BASE}${CHATGPT_USAGE_PATH}`, {
@@ -91,6 +91,6 @@ export const runChatGPTScheduledTask = async (record: UpstreamRecord, options: U
     });
     if (!response.ok) throw new Error(`ChatGPT usage returned ${response.status}: ${(await response.text()).slice(0, 256)}`);
     const snapshots = parseChatGPTUsage(await response.json(), new Date());
-    for (const snapshot of snapshots) await putChatGPTQuota(repo, fresh.id, accountId, snapshot);
+    for (const snapshot of snapshots) await putChatGPTQuota(repo, record.id, accountId, snapshot);
   });
 };

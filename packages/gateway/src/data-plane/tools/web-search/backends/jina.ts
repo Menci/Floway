@@ -38,14 +38,6 @@ interface JinaEnvelope {
   message?: string;
 }
 
-interface JinaSearchEntry {
-  url: string;
-  title: string;
-  content?: string;
-  description?: string;
-  publishedTime?: string;
-}
-
 const parseEnvelope = (payload: unknown): JinaEnvelope | null => {
   if (!isJsonObject(payload)) return null;
   if (typeof payload.code !== 'number') return null;
@@ -76,17 +68,20 @@ const normalizeSearchResult = (value: unknown): Extract<WebSearchBackendResult, 
   if (!isJsonObject(value) || typeof value.title !== 'string' || typeof value.url !== 'string') {
     return null;
   }
-  const entry = value as unknown as JinaSearchEntry;
   // `content` is the readability-extracted markdown (when present, capped to
   // JINA_SEARCH_MAX_TOKENS_PER_RESULT by `X-Max-Tokens`); `description` is
   // the SERP-level snippet that Jina always returns. Prefer the former, fall
   // back to the latter — matches what Tavily and Microsoft Web IQ hand
   // back as result-level `content`.
-  const text = entry.content ?? entry.description ?? '';
+  const text = typeof value.content === 'string'
+    ? value.content
+    : typeof value.description === 'string'
+      ? value.description
+      : '';
   return {
-    source: entry.url,
-    title: entry.title,
-    ...(typeof entry.publishedTime === 'string' && entry.publishedTime.trim().length > 0 ? { pageAge: entry.publishedTime } : {}),
+    source: value.url,
+    title: value.title,
+    ...(typeof value.publishedTime === 'string' && value.publishedTime.trim().length > 0 ? { pageAge: value.publishedTime } : {}),
     content: toWebSearchTextBlocks(text),
   };
 };

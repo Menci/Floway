@@ -17,7 +17,6 @@ import {
   initFetch,
   initFileStore,
   initImageCacheStore,
-  initImageProcessor,
   initRuntimeKind,
   initSocketDial,
   initTimingSafeEqual,
@@ -41,7 +40,17 @@ export interface CloudflareEnv {
 // than 503 on first use of the absent binding.
 const REQUIRED_BINDINGS = ['DB', 'FILES', 'IMAGES', 'KV', 'EXECUTION_DO'] as const;
 
-export const bootstrapCloudflarePlatform = (env: CloudflareEnv): { db: SqlDatabase } => {
+const cloudflareExternalResourceFetcher = createCloudflareExternalResourceFetcher();
+
+export const initCloudflareStaticPlatform = (): void => {
+  initRuntimeKind('cloudflare');
+  initTimingSafeEqual(timingSafeEqual);
+  initExternalResourceFetcher(cloudflareExternalResourceFetcher);
+  initFetch(cloudflareFetch, cloudflareHttpContentDecoders);
+  initSocketDial(cloudflareSocketDial);
+};
+
+export const createCloudflareRequestRuntime = (env: CloudflareEnv) => {
   const missing = REQUIRED_BINDINGS.filter(name => env[name] === undefined);
   if (missing.length > 0) {
     throw new Error(
@@ -55,16 +64,21 @@ export const bootstrapCloudflarePlatform = (env: CloudflareEnv): { db: SqlDataba
     if (typeof value !== 'string') return undefined;
     return value;
   });
-  initRuntimeKind('cloudflare');
-  initTimingSafeEqual(timingSafeEqual);
-  initExternalResourceFetcher(createCloudflareExternalResourceFetcher());
-  initFetch(cloudflareFetch, cloudflareHttpContentDecoders);
-  const files = new R2FileStore(env.FILES);
-  initFileStore(files);
-  initImageCacheStore(new KvImageCacheStore(env.KV, IMAGE_CACHE_POLICY));
-  initImageProcessor(createCloudflareImageProcessor(env.IMAGES));
-  initSocketDial(cloudflareSocketDial);
-  initDumpStore(new FileDumpStore(env.DB, files));
-  initDumpBroker(new DurableObjectChannelBroker<DumpMetadata>(env.EXECUTION_DO, dumpCodec));
-  return { db: env.DB };
+  const fileStore = new R2FileStore(env.FILES);
+  initFileStore(fileStore);
+  const imageCacheStore = new KvImageCacheStore(env.KV, IMAGE_CACHE_POLICY);
+  initImageCacheStore(imageCacheStore);
+  const imageProcessor = createCloudflareImageProcessor(env.IMAGES, imageCacheStore);
+  const dumpStore = new FileDumpStore(env.DB, fileStore);
+  initDumpStore(dumpStore);
+  const dumpBroker = new DurableObjectChannelBroker<DumpMetadata>(env.EXECUTION_DO, dumpCodec);
+  initDumpBroker(dumpBroker);
+  return {
+    db: env.DB,
+    fileStore,
+    imageProcessor,
+    externalResourceFetcher: cloudflareExternalResourceFetcher,
+    dumpStore,
+    dumpBroker,
+  };
 };

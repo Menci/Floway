@@ -8,7 +8,8 @@ import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { claudeCodeOAuthAuthorizeUrlBody, claudeCodeOAuthExchangeBody, claudeCodeOAuthRefreshBody, claudeCodeProbeBody, claudeCodeSetupTokenAuthorizeUrlBody, claudeCodeSetupTokenExchangeBody } from '../schemas.ts';
 import { saveUpstream } from '../shared/save-upstreams.ts';
-import type { Fetcher, UpstreamRecord } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
+import type { UpstreamRecord } from '@floway-dev/upstream';
 import {
   type ClaudeCodeUpstreamConfig,
   type ClaudeCodeUpstreamState,

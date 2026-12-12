@@ -393,7 +393,7 @@ export const userspaceTls = async (
 // undesirable (e.g. inside a Worker request).
 interface NodeProcessShape { env?: { DEBUG_USERSPACE_TLS?: string } }
 const logTlsTeardownError = (e: unknown): void => {
-  const proc = (globalThis as unknown as { process?: NodeProcessShape }).process;
+  const proc = (globalThis as { process?: NodeProcessShape }).process;
   if (proc?.env?.DEBUG_USERSPACE_TLS) {
     console.debug('[userspace-tls] teardown:', e);
   }

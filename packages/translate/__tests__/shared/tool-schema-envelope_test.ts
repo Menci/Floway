@@ -237,7 +237,7 @@ test.each([
   { arguments: 'not json', wrapped: '{"arguments":{"raw_arguments":"not json"}}' },
 ])('wraps and unwraps history arguments $arguments', ({ arguments: argumentsJson, wrapped }) => {
   const result = envelopeRootToolSchemas({
-    settings: { model: 'm', stream: true },
+    settings: { stream: true },
     tools: [{ type: 'function', name: 'update', parameters: { oneOf: [{ type: 'object' }] } }],
   }, [{ kind: 'assistant', items: [{ type: 'function_call', call_id: 'call', name: 'update', ...(argumentsJson === undefined ? {} : { arguments: argumentsJson }) }] }]);
   const turn = result.turns[0];

@@ -14,12 +14,12 @@ test.each([
   ['VENDOR_Turbo', 'VENDOR_Turbo'],
   ['Low', 'Low'],
 ] as const)('thinkingLevel %s maps to effort %s', (thinkingLevel, effort) => {
-  assertEquals(readGeminiGenerateContentRequest({ model: 'm', contents: [], generationConfig: { thinkingConfig: { thinkingLevel } } }).request.settings.reasoning_effort, effort);
+  assertEquals(readGeminiGenerateContentRequest({ contents: [], generationConfig: { thinkingConfig: { thinkingLevel } } }).request.settings.reasoning_effort, effort);
 });
 
 test('empty thoughts do not enter IR or split visible text', () => {
   const reading = readGeminiGenerateContentRequest({
-    model: 'm', contents: [{
+    contents: [{
       role: 'model', parts: [
         { text: 'before' },
         { thought: true, text: '', thoughtSignature: 'opaque' },
@@ -40,7 +40,6 @@ test('empty thoughts do not enter IR or split visible text', () => {
 
 test('serviceTier maps standard to IR service_tier default', () => {
   const reading = readGeminiGenerateContentRequest({
-    model: 'm',
     contents: [],
     serviceTier: 'standard',
   });

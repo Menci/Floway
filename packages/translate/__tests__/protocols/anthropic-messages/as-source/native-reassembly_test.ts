@@ -23,7 +23,7 @@ test.each(['complete', 'truncated'] as const)('reads only the current native blo
   const count = 32;
   const codec = createTestSidecarCodec();
   const trip = expectTrip(await routeAnthropicMessagesViaOpenAIResponses({
-    model: 'source', max_tokens: 4096, stream: true, messages: [{ role: 'user', content: 'question' }],
+    max_tokens: 4096, stream: true, messages: [{ role: 'user', content: 'question' }],
   }, { sidecarCodec: codec }));
   const frames = async function* () {
     yield* openaiResponsesResultToEvents({

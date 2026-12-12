@@ -4,7 +4,6 @@ import { usageToIR } from './usage.ts';
 import type { ToolNameContext } from '../../../composition/request/tool-names.ts';
 import { IRAbsent } from '../../../ir/output/absent.ts';
 import { createIRBuilder, type IRItemHandle, type IRPartHandle, type IRWriteHandle, type IRRelativePath } from '../../../ir/output/builder.ts';
-import type { IRErrorPayload } from '../../../ir/output/error.ts';
 import type { IRRecord } from '../../../ir/output/records.ts';
 import type { IROutputSourceCitation } from '../../../ir/output/types.ts';
 import type { RoundTripReader } from '../../../round-trip/reader.ts';
@@ -20,6 +19,7 @@ import {
   type OpenAIChatCompletionsAssistantDeltaEx,
   type OpenAIChatCompletionsLogprobs,
   type OpenAIChatCompletionsStreamEvent,
+  type OpenAIChatCompletionsStreamEventEx,
   type OpenAIChatCompletionsToolCallDeltaEx,
   type OpenAIChatCompletionsUsageEx,
 } from '@floway-dev/protocols/openai-chat-completions';
@@ -47,7 +47,6 @@ type ChatChoiceEvent = Omit<NativeChatChoice, 'delta'> & {
 };
 type ChatChunk = Omit<OpenAIChatCompletionsStreamEvent, keyof { choices: unknown }> & {
   choices: ChatChoiceEvent[];
-  error?: IRErrorPayload | string | null;
 };
 
 const isDelta = (value: unknown): value is ChatDelta => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -121,7 +120,7 @@ interface ChatChoiceState {
 }
 
 export const readOpenAIChatCompletionsEvents = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>,
+  frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEventEx>>,
   options: Partial<ToolNameContext> & {
     envelopedFunctionToolNames?: ReadonlySet<string>;
     roundTrip: RoundTripReader<'openaiChatCompletions'>;
@@ -521,8 +520,13 @@ export const readOpenAIChatCompletionsEvents = async function* (
 
   for await (const frame of frames) {
     if (frame.type === 'done') { yield* finish(); return; }
+    if ('error' in frame.event && frame.event.error != null && frame.event.error !== '') {
+      ir.event({ type: 'error', error: openaiChatCompletionsErrorFromEvent(frame.event.error) });
+      yield* ir.drain();
+      return;
+    }
+    if (!('choices' in frame.event)) continue;
     const chunk: ChatChunk = frame.event;
-    if (chunk.error != null && chunk.error !== '') { ir.event({ type: 'error', error: openaiChatCompletionsErrorFromEvent(chunk.error) }); yield* ir.drain(); return; }
     const model = typeof chunk.model === 'string' && chunk.model !== '' ? chunk.model : undefined;
     if (model !== undefined) {
       ir.assign(['model'], model);

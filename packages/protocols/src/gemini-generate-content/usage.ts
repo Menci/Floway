@@ -1,4 +1,4 @@
-import { isGeminiGenerateContentErrorEvent } from './error-event.ts';
+import { isGeminiGenerateContentErrorEvent } from './error.ts';
 import type { GeminiGenerateContentStreamEvent, GeminiGenerateContentUsageMetadata } from './index.ts';
 import { billableServiceTier, splitInclusiveInputTokens, type BillableUsage } from '../common/usage.ts';
 

@@ -1,22 +1,29 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { config, profile, recentState, record, usage } from './fixtures.ts';
-import { refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask, scheduleKimiCodeProbes } from '../src/probe.ts';
+import { refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
+import type { Fetcher } from '@floway-dev/http';
 import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
-import type { Fetcher, UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
-const setupRepo = (initial: unknown = null) => {
+const setupRepo = (initial: unknown = null, version = 1) => {
   let state = initial;
+  let currentVersion = version;
   const metrics: Array<{ name: string; value: number }> = [];
   const repo: UpstreamRuntimeRepo = {
     recordUpstreamMetric: async (_id, name, _labels, value) => { metrics.push({ name, value }); },
     upstreams: {
-      getById: async () => ({ ...record({ state }), version: 1 }),
-      saveState: async (_id, update) => { state = update(state, 1); },
+      getById: async () => ({ ...record({ state }), version: currentVersion }),
+      saveState: async (_id, update) => { state = update(state, currentVersion); },
     },
   };
-  return { repo, read: () => readKimiCodeUpstreamState(state), metrics };
+  return {
+    repo,
+    read: () => readKimiCodeUpstreamState(state),
+    metrics,
+    bumpVersion: (next: number) => { currentVersion = next; },
+  };
 };
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -77,20 +84,29 @@ test('scheduled quota refresh succeeds even when the optional account endpoint f
   expect(repo.read().accountProbe?.error).toContain('profile unavailable');
 });
 
-test('request-time debounce, opt-out and scheduled intervals issue only due reads', async () => {
-  const { repo } = setupRepo();
+test('mid-flight version bump discards CAS write and scheduled opt-out/intervals issue only valid due reads', async () => {
+  const emptyRepo = setupRepo(null);
   const calls: string[] = [];
   const fetcher: Fetcher = async url => { calls.push(url); return Response.json(url.endsWith('/usages') ? usage() : profile); };
-  const background: Promise<unknown>[] = [];
-  scheduleKimiCodeProbes(record(), config, fetcher, repo, promise => { background.push(promise); }, false);
-  expect(background).toHaveLength(0);
-  scheduleKimiCodeProbes(record({ state: null }), config, fetcher, repo, promise => { background.push(promise); }, false);
-  await Promise.all(background);
-  expect(calls.map(url => new URL(url).pathname).sort()).toEqual(['/coding/v1/me', '/coding/v1/usages']);
-  calls.length = 0;
-  await runKimiCodeScheduledTask(record({ state: null, usageRefreshIntervalMinutes: 0 }), { fetcher: async () => fetcher, repo });
-  await runKimiCodeScheduledTask(record({ enabled: false, state: null, usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher, repo });
-  await runKimiCodeScheduledTask(record({ usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher, repo });
+
+  // Mid-flight version bump discards CAS write and emits zero metrics.
+  const midFlightRepo = setupRepo(null, 1);
+  await refreshKimiCodeUsageProbe(
+    'up_kimi_code',
+    config,
+    async () => {
+      midFlightRepo.bumpVersion(2);
+      return Response.json(usage());
+    },
+    midFlightRepo.repo,
+    1,
+  );
+  expect(midFlightRepo.read().usageProbe).toBeNull();
+  expect(midFlightRepo.metrics).toHaveLength(0);
+
+  await runKimiCodeScheduledTask(record({ state: null, usageRefreshIntervalMinutes: 0 }), { fetcher: async () => fetcher, repo: emptyRepo.repo });
+  await runKimiCodeScheduledTask(record({ enabled: false, state: null, usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher, repo: emptyRepo.repo });
+  await runKimiCodeScheduledTask(record({ usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher, repo: emptyRepo.repo });
   expect(calls).toHaveLength(0);
 });
 

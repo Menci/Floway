@@ -15,7 +15,7 @@ import type { CtxWithJson } from '../../middleware/zod-validator.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '../../repo/index.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { ollamaUsageBody } from '../schemas.ts';
-import type { Fetcher } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
 import {
   fetchOllamaAccount,
   isOllamaUsageEnabled,

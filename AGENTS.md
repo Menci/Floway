@@ -31,7 +31,8 @@
 | Generated files | Give every checked-in generator output a `.generated.` filename infix and keep generated and vendored attributes aligned. | `.gitattributes` and drift checks |
 | Current concepts | Keep code, comments, tests, and documentation expressed in the current architecture; preserve historical names only in migrations. | Repository search and final diff review |
 | Product name | Write **Floway** in prose, comments, test names, assertions, and logs; use lowercase `floway` only in established technical contracts. | Repository review |
-| Gateway behavior | Preserve upstream status, headers, and body directly and surface internal failures with stack traces. | Data-plane tests |
+| Gateway behavior | Preserve upstream status and headers by default, keeping JSON error bodies as JSON and wrapping non-JSON error bodies in the client protocol's JSON error envelope with original text preserved, and surface internal failures with stack traces. | Data-plane tests |
+| Stream closures | Capture only the scalar values required during streaming inside `createStream`, `transformStream`, and post-stream callbacks so request payloads stay eligible for GC after stage return. | Pipeline and streaming review |
 | Upstream-owned values | Derive endpoint capability from metadata and operator configuration, forward open-string protocol values verbatim, and keep vendor knowledge inside the owning upstream package. | Protocol, translation, and upstream tests |
 | Vendor constants | Attach a reference URL to every vendor constant and wire workaround. | Owning code review |
 | Upstream research | Compare upstream quirks and generic adapter behavior across multiple LLM gateways. | Research evidence |
@@ -62,7 +63,7 @@
 | Package | `packages/agent-setup` | Configures supported coding agents. |
 | Package | `packages/gateway` | Composes gateway services. |
 | Package | `packages/http` | Provides HTTP transport primitives. |
-| Package | `packages/interceptor` | Intercepts gateway traffic. |
+| Package | `packages/pipeline` | Provides the typed pipeline execution kernel and Floway adapters for streams, secrets, HTTP headers, logging, and host scopes. |
 | Package | `packages/platform` | Defines portable runtime contracts. |
 | Package | `packages/protocols` | Defines protocol contracts. |
 | Package | `packages/proxy` | Routes traffic through configured proxies. |

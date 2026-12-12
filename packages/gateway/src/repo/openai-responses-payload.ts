@@ -1,6 +1,6 @@
 import type { StoredOpenAIResponsesItemPayload } from './types.ts';
 import { gunzipBytes, gzipBytes } from '../shared/gzip.ts';
-import { getFileStore, sha256Hex } from '@floway-dev/platform';
+import { getFileStore, sha256Hex, type FileStore } from '@floway-dev/platform';
 import { decodeForgivingBase64, encodeBase64, encodeBase64url } from '@floway-dev/protocols/common';
 
 type StoredOpenAIResponsesPayloadJson =
@@ -76,14 +76,18 @@ export const prepareStoredOpenAIResponsesPayload = async (
   return { payloadJson, file: { key, body: gzippedBytes } };
 };
 
-export const writePreparedStoredOpenAIResponsesPayload = async (prepared: PreparedStoredOpenAIResponsesPayload): Promise<void> => {
-  if (prepared.file !== null) await getFileStore().put(prepared.file.key, prepared.file.body);
+export const writePreparedStoredOpenAIResponsesPayload = async (
+  prepared: PreparedStoredOpenAIResponsesPayload,
+  fileStore: FileStore = getFileStore(),
+): Promise<void> => {
+  if (prepared.file !== null) await fileStore.put(prepared.file.key, prepared.file.body);
 };
 
 export const parseStoredOpenAIResponsesPayload = async (
   id: string,
   raw: string,
   fileKey: string | null,
+  fileStore: FileStore = getFileStore(),
 ): Promise<StoredOpenAIResponsesItemPayload> => {
   const descriptor = parseDescriptor(id, raw);
   if (descriptor.storage === 'inline') {
@@ -92,7 +96,7 @@ export const parseStoredOpenAIResponsesPayload = async (
   }
 
   if (fileKey === null) throw new Error(`Stored OpenAI Responses payload file key missing for id=${id}`);
-  const body = await getFileStore().get(fileKey);
+  const body = await fileStore.get(fileKey);
   if (body === null) throw new Error(`Stored OpenAI Responses payload file missing for id=${id}`);
   if (body.byteLength !== descriptor.byteLength) {
     throw new Error(`Stored OpenAI Responses payload file size mismatch for id=${id}`);

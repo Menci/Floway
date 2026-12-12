@@ -1,4 +1,13 @@
-import { sha256JsonHex } from '@floway-dev/upstream';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+
+import { jsonByteChunks } from '@floway-dev/protocols/common';
+
+const sha256JsonHex = (value: unknown): string => {
+  const hash = sha256.create();
+  for (const chunk of jsonByteChunks(value)) hash.update(chunk);
+  return bytesToHex(hash.digest());
+};
 
 export const hashOpenAIResponsesJson = async (value: unknown): Promise<string> =>
   sha256JsonHex(sortJson(value));

@@ -1,5 +1,3 @@
-import { klona } from 'klona/json';
-
 import { TranslateInputException } from './input-error.ts';
 import { isPlainJSONObject, parseJSONObject, sameJSONValue } from './json/object.ts';
 import type { RestoredAssistantTurn } from '../composition/reading.ts';
@@ -42,18 +40,46 @@ const mapSubschemas = (
     // Fragment references in a schema resource with its own $id resolve against that resource.
     const rebase = rebaseReferences && typeof node.$id !== 'string';
     const visitChild = (value: unknown): unknown => isPlainJSONObject(value) ? visit(value, rebase) : value;
-    return Object.fromEntries(Object.entries(node).map(([keyword, value]) => {
+    let changed = false;
+    const entries = Object.entries(node).map(([keyword, value]): [string, unknown] => {
       if (DYNAMIC_RECURSION_KEYS.has(keyword)) {
         throw new TranslateInputException('Cannot translate a tool schema with a root combinator and dynamic recursive references.');
       }
-      if (keyword === '$ref' && rebase && typeof value === 'string') return [keyword, onRef(value)];
-      if (SCHEMA_MAP_KEYWORDS.has(keyword) && isPlainJSONObject(value)) {
-        return [keyword, Object.fromEntries(Object.entries(value).map(([name, child]) => [name, visitChild(child)]))];
+      if (keyword === '$ref' && rebase && typeof value === 'string') {
+        const rewritten = onRef(value);
+        if (rewritten !== value) changed = true;
+        return [keyword, rewritten];
       }
-      if (SCHEMA_ARRAY_KEYWORDS.has(keyword) && Array.isArray(value)) return [keyword, value.map(visitChild)];
-      if (SCHEMA_VALUE_KEYWORDS.has(keyword)) return [keyword, visitChild(value)];
+      if (SCHEMA_MAP_KEYWORDS.has(keyword) && isPlainJSONObject(value)) {
+        let mapChanged = false;
+        const visitedEntries = Object.entries(value).map(([name, child]): [string, unknown] => {
+          const visited = visitChild(child);
+          if (visited !== child) mapChanged = true;
+          return [name, visited];
+        });
+        if (!mapChanged) return [keyword, value];
+        changed = true;
+        return [keyword, Object.fromEntries(visitedEntries)];
+      }
+      if (SCHEMA_ARRAY_KEYWORDS.has(keyword) && Array.isArray(value)) {
+        let arrayChanged = false;
+        const visitedItems = value.map(item => {
+          const visited = visitChild(item);
+          if (visited !== item) arrayChanged = true;
+          return visited;
+        });
+        if (!arrayChanged) return [keyword, value];
+        changed = true;
+        return [keyword, visitedItems];
+      }
+      if (SCHEMA_VALUE_KEYWORDS.has(keyword)) {
+        const visited = visitChild(value);
+        if (visited !== value) changed = true;
+        return [keyword, visited];
+      }
       return [keyword, value];
-    }));
+    });
+    return changed ? Object.fromEntries(entries) : node;
   };
   return visit(schema, true);
 };
@@ -85,15 +111,15 @@ const ensureBranchObjectType = (branch: unknown): unknown => {
 };
 
 const pushObjectConstraintsIntoBranch = (branch: unknown, shared: SharedObjectConstraint): unknown => {
-  if (branch === true) return klona(shared);
+  if (branch === true) return shared;
   if (!isPlainJSONObject(branch)) return branch;
   if (typeof branch.$ref === 'string' || hasRootToolSchemaCombinator(branch) || (branch.type !== undefined && branch.type !== 'object')) {
-    return { allOf: [klona(shared), branch] };
+    return { allOf: [shared, branch] };
   }
   const branchProperties = isPlainJSONObject(branch.properties) ? branch.properties : undefined;
   let mergedProperties: Record<string, unknown> | undefined = branchProperties;
   if (shared.properties !== undefined) {
-    const merged: Record<string, unknown> = klona(shared.properties);
+    const merged: Record<string, unknown> = { ...shared.properties };
     if (branchProperties !== undefined) {
       for (const [name, propSchema] of Object.entries(branchProperties)) {
         if (!Object.hasOwn(merged, name)) {
@@ -109,7 +135,7 @@ const pushObjectConstraintsIntoBranch = (branch: unknown, shared: SharedObjectCo
   const mergedRequired = shared.required !== undefined || branchRequired !== undefined
     ? [...new Set([...(shared.required ?? []), ...(branchRequired ?? [])])]
     : undefined;
-  const mergedAdditionalProperties = mergeAdditionalProperties(klona(shared.additionalProperties), branch.additionalProperties);
+  const mergedAdditionalProperties = mergeAdditionalProperties(shared.additionalProperties, branch.additionalProperties);
   return {
     ...branch,
     type: 'object',
@@ -179,13 +205,13 @@ const normalizeEnvelopedCombinator = (schema: Record<string, unknown>): Record<s
   if (hoisted && defKey !== undefined) {
     stripped.$defs = {
       ...(isPlainJSONObject(relocated.$defs) ? relocated.$defs : {}),
-      [defKey]: klona(sharedObjectConstraint),
+      [defKey]: sharedObjectConstraint,
     };
   }
 
   if (hasAllOf) {
     const branches = hasObjectType ? (relocated.allOf as unknown[]).map(ensureBranchObjectType) : relocated.allOf as unknown[];
-    if (hasSubstantiveConstraints) stripped.allOf = [klona(sharedObjectConstraint), ...branches];
+    if (hasSubstantiveConstraints) stripped.allOf = [sharedObjectConstraint, ...branches];
     else if (hasObjectType) stripped.allOf = branches;
     return stripped;
   }

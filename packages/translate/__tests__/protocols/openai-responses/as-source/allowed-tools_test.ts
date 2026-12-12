@@ -4,18 +4,18 @@ import type { SidecarCodec } from '../../../../src/round-trip/codec.ts';
 import { TranslateInputException } from '../../../../src/shared/input-error.ts';
 import { buildTargetPayloadFor, pairs } from '../../../composition/helpers.ts';
 import { createTestSidecarCodec } from '../../../round-trip/sidecar-codec.ts';
-import type { OpenAIResponsesRequestPayloadEx, OpenAIResponsesTool, OpenAIResponsesToolChoice } from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesTool, OpenAIResponsesToolChoice } from '@floway-dev/protocols/openai-responses';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
-const buildChat = async (payload: OpenAIResponsesRequestPayloadEx, codec: SidecarCodec) => {
+const buildChat = async (payload: CanonicalOpenAIResponsesPayload, codec: SidecarCodec) => {
   return { target: await buildTargetPayloadFor(pairs.responsesToChat[0], pairs.responsesToChat[1], payload, { sidecarCodec: codec }) };
 };
-const buildMessages = async (payload: OpenAIResponsesRequestPayloadEx, codec: SidecarCodec, options: { fallbackMaxOutputTokens?: number } = {}) => {
+const buildMessages = async (payload: CanonicalOpenAIResponsesPayload, codec: SidecarCodec, options: { fallbackMaxOutputTokens?: number } = {}) => {
   return { target: await buildTargetPayloadFor(pairs.responsesToMessages[0], pairs.responsesToMessages[1], payload, { sidecarCodec: codec, ...options }) };
 };
 
-const source = (tool_choice: OpenAIResponsesToolChoice): OpenAIResponsesRequestPayloadEx => ({
-  model: 'model', stream: true, input: 'Read only.',
+const source = (tool_choice: OpenAIResponsesToolChoice): CanonicalOpenAIResponsesPayload => ({
+  stream: true, input: [{ type: 'message', role: 'user', content: 'Read only.' }],
   tools: [
     { type: 'function', name: 'read', parameters: { type: 'object', properties: {} } },
     { type: 'function', name: 'charge', parameters: { type: 'object', properties: {} } },
@@ -25,7 +25,7 @@ const source = (tool_choice: OpenAIResponsesToolChoice): OpenAIResponsesRequestP
 });
 
 for (const target of ['chat', 'messages'] as const) {
-  const build = async (payload: OpenAIResponsesRequestPayloadEx) => target === 'chat'
+  const build = async (payload: CanonicalOpenAIResponsesPayload) => target === 'chat'
     ? await buildChat(payload, createTestSidecarCodec())
     : await buildMessages(payload, createTestSidecarCodec());
   test(`${target} preserves declarations or rejects an unrepresentable required subset`, async () => {
@@ -87,8 +87,8 @@ test.each([
   ['dotted namespace', 'a.b.run', 'a_b_run', 'a.b', 'run', false, true],
   ['double underscore alias', 'web__run', 'web_run', 'web', 'run', false, true],
 ] as const)('resolves %s from full callable identities', async (_label, selected, expected, namespace, name, flat, allowed) => {
-  const payload: OpenAIResponsesRequestPayloadEx = {
-    model: 'm', stream: true, input: 'hi',
+  const payload: CanonicalOpenAIResponsesPayload = {
+    stream: true, input: [{ type: 'message', role: 'user', content: 'hi' }],
     tools: [
       ...(flat ? [{ type: 'function' as const, name: selected, parameters: { type: 'object', properties: {} } }] : []),
       { type: 'namespace', name: namespace, description: '', tools: [{ type: 'function', name, parameters: { type: 'object', properties: {} } }] },
@@ -110,8 +110,8 @@ test.each(['chat', 'messages'] as const)('redeclared callables reach %s once wit
     { type: 'namespace', name: 'agents', description: '', tools: [{ type: 'function', name: 'wait', parameters: { type: 'object' } }] },
     { type: 'function', name: 'exec', description, parameters: { type: 'object' } },
   ];
-  const payload: OpenAIResponsesRequestPayloadEx = {
-    model: 'm', stream: true,
+  const payload: CanonicalOpenAIResponsesPayload = {
+    stream: true,
     tools: [...tools('first'), { type: 'function', name: 'read', parameters: { type: 'object' } }],
     input: [
       { type: 'additional_tools', role: 'developer', tools: tools('second') },

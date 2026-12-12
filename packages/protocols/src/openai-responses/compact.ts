@@ -10,7 +10,6 @@ import type {
 } from './index.ts';
 
 export interface OpenAIResponsesCompactPayloadEx {
-  model: string;
   input?: string | OpenAIResponsesRequestInputItem[] | null;
   instructions?: string | null;
   previous_response_id?: string | null;
@@ -29,13 +28,15 @@ export type CanonicalOpenAIResponsesCompactPayload = Omit<OpenAIResponsesCompact
 };
 
 // Project a (possibly-wider) ResponsesPayload-shaped object into the strict
-// compact wire shape. Every native-compact provider terminal calls this
+// compact wire shape. Every native-compact upstream terminal calls this
 // before dispatching to its upstream's `/responses/compact` endpoint, so a
 // post-chain action pivot that arrived carrying generate-only fields
 // (tools/temperature/reasoning/...) cannot leak them onto the compact wire.
-// `model` and `store` are caller-supplied at the dispatch site (model is
-// the resolved upstream id; store is gateway-only).
-export const toCompactPayloadShape = (payload: Omit<CanonicalOpenAIResponsesPayload, 'model'>): Omit<CanonicalOpenAIResponsesCompactPayload, 'model' | 'store'> => ({
+// `store` is gateway-only and stripped here; `model` is attached by the
+// upstream at serialization time.
+export const toCompactPayloadShape = (
+  payload: CanonicalOpenAIResponsesPayload | CanonicalOpenAIResponsesCompactPayload,
+): Omit<CanonicalOpenAIResponsesCompactPayload, 'store'> => ({
   input: payload.input,
   ...(payload.instructions !== undefined && { instructions: payload.instructions }),
   ...(payload.previous_response_id !== undefined && { previous_response_id: payload.previous_response_id }),
