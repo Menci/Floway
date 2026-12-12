@@ -1,0 +1,71 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { clientLoader } from '../../src/routes/dashboard-monitor-performance';
+import { useAuthStore } from '../../src/stores/auth-store';
+import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { stubLocalStorage } from '@floway-dev/web-lib/testing';
+
+stubLocalStorage();
+
+afterEach(() => {
+  useAuthStore.getState().clear();
+  vi.unstubAllGlobals();
+});
+
+// The gateway admin-gates every /api/upstreams route; an operator's session
+// gets 403 there while the overview supplies the authorized upstream metadata.
+const gatewayForOperator = (input: RequestInfo | URL) => {
+  const { pathname: path, searchParams } = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+  if (path === '/api/upstreams') return Promise.resolve(Response.json({ error: 'Admin privileges required' }, { status: 403 }));
+  if (path === '/api/runtime-info') return Promise.resolve(Response.json({ kind: 'node', runtimeLocation: 'LOCAL' }));
+  return Promise.resolve(Response.json({
+    reset: true, start: searchParams.get('start'), end: searchParams.get('end'), cursor: searchParams.get('start'),
+    buckets: [], edges: { ttft_ms: [], tpot_us: [] }, scope: { actorId: 2, ownedKeyIds: [], visibility: { userIds: [2], upstreamIds: ['up-1'] } },
+    metadataVisibility: { complete: false, userIds: [2], upstreamIds: ['up-1'] },
+    users: [], upstreams: [{ id: 'up-1', name: 'Copilot seat', hue: 210 }], keys: [],
+  }));
+};
+
+describe('where the performance page reads upstream names from', () => {
+  it('names an upstream for an operator, whose session may not read the admin upstream list', async () => {
+    useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: { id: 2, username: 'operator', isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } } });
+    vi.stubGlobal('fetch', vi.fn(gatewayForOperator));
+
+    const data = await clientLoader({ request: new Request('http://localhost/dashboard/monitor/performance') } as never);
+
+    expect(data.overview?.upstreams).toEqual([{ id: 'up-1', name: 'Copilot seat', hue: 210 }]);
+    expect(data.error).toBeNull();
+  });
+
+  it('re-reads a Node overview after removing stale Region URL state', async () => {
+    useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: { id: 2, username: 'operator', isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } } });
+    const fetch = vi.fn(gatewayForOperator);
+    vi.stubGlobal('fetch', fetch);
+
+    const data = await clientLoader({ request: new Request('http://localhost/dashboard/monitor/performance?g=runtimeLocation&fr=SJC') } as never);
+
+    expect(data.regionAvailable).toBe(false);
+    expect(data.state.groupBy).toBe('model');
+    expect(data.state.filters.runtimeLocation).toEqual([]);
+    expect(fetch.mock.calls.filter(([input]) => new URL(String(input), 'http://localhost').pathname === '/api/performance/overview')).toHaveLength(2);
+  });
+
+  it('preserves Region state when runtime capability cannot be determined', async () => {
+    useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: { id: 2, username: 'operator', isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } } });
+    const fetch = vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost').pathname;
+      return path === '/api/runtime-info'
+        ? Promise.resolve(Response.json({ error: 'Unavailable' }, { status: 500 }))
+        : gatewayForOperator(input);
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    const data = await clientLoader({ request: new Request('http://localhost/dashboard/monitor/performance?g=runtimeLocation&fr=SJC') } as never);
+
+    expect(data.regionAvailable).toBeNull();
+    expect(data.state.groupBy).toBe('runtimeLocation');
+    expect(data.state.filters.runtimeLocation).toEqual([]);
+    expect(data.error?.message).toBe('Unavailable');
+    expect(fetch.mock.calls.filter(([input]) => new URL(String(input), 'http://localhost').pathname === '/api/performance/overview')).toHaveLength(1);
+  });
+});

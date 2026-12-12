@@ -70,7 +70,7 @@ port or executable name, because those can belong to another checkout.
 
 - The default gateway command is
   `pnpm --filter @floway-dev/platform-node exec tsx entry.ts`, run from
-  `apps/platform-node`. It serves the gateway on `127.0.0.1:8788` by default.
+  `platforms/node`. It serves the gateway on `127.0.0.1:8788` by default.
 - The default web command is `pnpm --filter @floway-dev/web run dev`. Vite
   proxies gateway-owned paths to `FLOWAY_DEV_GATEWAY_ORIGIN` and listens on
   `FLOWAY_DEV_WEB_PORT`, defaulting to `5174`.
