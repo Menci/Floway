@@ -12,7 +12,7 @@ import type {
   TrojanProxyConfig,
   VlessTcpTlsProxyConfig,
   VlessWsTlsProxyConfig,
-} from '@floway-dev/proxy-config';
+} from '@floway-dev/proxy-shared';
 import { useIssueText } from '@floway-dev/web-i18n';
 import { issuesFromErrors } from '@floway-dev/web-lib';
 import { Dropdown, Input, Switch, SecretInput } from '@floway-dev/web-ui';

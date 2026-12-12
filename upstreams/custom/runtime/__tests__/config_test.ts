@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { parseCustomConfigFromSnapshot } from '../src/config.ts';
-import { assertCustomUpstreamRecord } from '../src/index.ts';
+import { assertCustomUpstreamRecord, parseCustomConfigFromSnapshot } from '../src/config.ts';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 

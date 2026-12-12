@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { recordSummary } from '../../../src/components/backup-restore/summary';
 import { i18n, setLanguage } from '../../../src/i18n';
 import type { TFunction } from '../../../src/i18n/translation';
-import { defaultLanguage, localeForLanguage } from '@floway-dev/web-i18n';
+import { defaultLanguage } from '@floway-dev/web-i18n';
+import { localeForLanguage } from '@floway-dev/web-i18n/testing';
 
 // The sentence the operator is left with after an import. It is assembled from
 // three separate mechanisms -- i18next's plural categories, `formatNumber`'s

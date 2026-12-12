@@ -38,7 +38,7 @@ export const discoverWorkspacePackageDirs = (repoRoot: string = DEFAULT_REPO_ROO
       .map(match => match.replaceAll('\\', '/').replace(/\/+$/, ''))
       .filter(rel => {
         const abs = join(repoRoot, rel);
-        return statSync(abs).isDirectory() && existsSync(join(abs, 'package.json'));
+        return existsSync(join(abs, 'package.json')) && statSync(abs).isDirectory();
       });
     if (matches.length === 0) {
       throw new Error(`pnpm-workspace.yaml pattern "${pattern}" matched no workspace packages under ${repoRoot}`);

@@ -2,9 +2,9 @@ import { expect, test } from 'vitest';
 
 import { stubCopilotServices } from './helpers.ts';
 import { clearInProcessCopilotTokenCache } from '../src/auth.ts';
-import { copilotUpstreamRegistration } from '../src/index.ts';
 import { emptyKnownModels, mergeKnownModels } from '../src/known-models.ts';
 import { copilotPipelines } from '../src/pipelines/index.ts';
+import { copilotUpstreamRegistration } from '../src/registration.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from '../src/state.ts';
 import { directFetcher } from '@floway-dev/http';
 import { getHeader, isStream, type Pipeline, type Result, type Stream } from '@floway-dev/pipeline';

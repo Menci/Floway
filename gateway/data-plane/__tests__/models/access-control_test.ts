@@ -5,7 +5,7 @@ import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { assertEquals } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
-import { projectCustomModels } from '@floway-dev/upstream-custom';
+import { projectCustomModels } from '@floway-dev/upstream-custom/testing';
 
 const listingManualModels = (id: string): UpstreamModelConfig[] => [{
   upstreamModelId: `model-${id}`,

@@ -4,8 +4,17 @@ import type {
   ExpirationSweepCompletion,
   ExpirationSweepsRepo,
 } from './types.ts';
-import { decodeDumpBodyDescriptor } from '@floway-dev/gateway-dump';
+import { dumpBodyDescriptorSchema } from '@floway-dev/gateway-contracts';
 import type { SqlDatabase } from '@floway-dev/platform';
+
+const decodeDumpBodyDescriptorKey = (text: string, context: string): string => {
+  try {
+    return dumpBodyDescriptorSchema.parse(JSON.parse(text)).key;
+  } catch (cause) {
+    const detail = cause instanceof Error ? `: ${cause.message}` : '';
+    throw new Error(`Invalid ${context}${detail}`, { cause });
+  }
+};
 
 interface CleanupBackfillSourceState {
   source: string;
@@ -104,28 +113,28 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
   private async registerDumpFiles(rows: readonly DumpBackfillRow[]): Promise<void> {
     const files: DumpFileOwner[] = rows.flatMap(row => [
       ...(row.request_body_descriptor === null ? [] : [{
-        fileKey: decodeDumpBodyDescriptor(
+        fileKey: decodeDumpBodyDescriptorKey(
           row.request_body_descriptor,
           `dump record ${row.key_id}/${row.id} request body descriptor during expiration backfill`,
-        ).key,
+        ),
         ownerKind: 'dump-request' as const,
         keyId: row.key_id,
         recordId: row.id,
       }]),
       ...(row.response_body_descriptor === null ? [] : [{
-        fileKey: decodeDumpBodyDescriptor(
+        fileKey: decodeDumpBodyDescriptorKey(
           row.response_body_descriptor,
           `dump record ${row.key_id}/${row.id} response body descriptor during expiration backfill`,
-        ).key,
+        ),
         ownerKind: 'dump-response' as const,
         keyId: row.key_id,
         recordId: row.id,
       }]),
       ...(row.response_upstream_body_descriptor === null ? [] : [{
-        fileKey: decodeDumpBodyDescriptor(
+        fileKey: decodeDumpBodyDescriptorKey(
           row.response_upstream_body_descriptor,
           `dump record ${row.key_id}/${row.id} upstream response body descriptor during expiration backfill`,
-        ).key,
+        ),
         ownerKind: 'dump-response-upstream' as const,
         keyId: row.key_id,
         recordId: row.id,

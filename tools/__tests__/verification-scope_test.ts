@@ -62,9 +62,9 @@ describe('parseTargets', () => {
 });
 
 describe('the trap that detects an expanded glob', () => {
-  const trap = 'core/http/__tests__/lantern_test.ts';
-  const otherTrap = 'core/proxy/__tests__/yarrow_test.ts';
-  const real = 'core/http/__tests__/parser_test.ts';
+  const trap = 'libs/http/__tests__/lantern_test.ts';
+  const otherTrap = 'libs/proxy/runtime/__tests__/yarrow_test.ts';
+  const real = 'libs/http/__tests__/parser_test.ts';
 
   it('gives every trap an unrelated filename and its own token', async () => {
     const { execFileSync } = await import('node:child_process');

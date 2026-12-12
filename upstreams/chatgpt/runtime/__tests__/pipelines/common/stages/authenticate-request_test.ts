@@ -23,7 +23,6 @@ import {
 } from '@floway-dev/pipeline';
 import { runPipeline, testFetcher } from '@floway-dev/test-utils';
 import {
-  OAuthRefreshTimeoutError,
   operationOk,
   protocolOpSpaces,
   toUpstreamSnapshot,
@@ -34,7 +33,7 @@ import {
   type UpstreamRuntimeRepo,
   type UpstreamServices,
 } from '@floway-dev/upstream';
-import { stubUpstreamServices } from '@floway-dev/upstream/testing';
+import { OAuthRefreshTimeoutError, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const upstreamId = 'up_chatgpt_auth';
 const farFutureMs = Date.now() + 24 * 60 * 60 * 1000;

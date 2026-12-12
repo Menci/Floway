@@ -20,7 +20,7 @@ jobs:
       matrix:
         check:
           - name: generated-assets
-            run: pnpm --filter @floway-dev/agent-setup run generate-assets --check
+            run: pnpm --filter @floway-dev/gateway-agent-setup run generate-assets --check
           # `build.yaml` does not run on pull requests.
           # The Vite build owns its output assertions, so every build path
           # validates the emitted browser graph.
@@ -56,7 +56,7 @@ jobs:
         include:
           - name: typecheck (web & platforms)
             run: pnpm --filter './web/*' --filter './platforms/*' -r --no-sort run typecheck
-          - name: typecheck (core, upstreams, gateway & tools)
+          - name: typecheck (libs, upstreams, gateway & tools)
             run: pnpm --filter '!./web/*' --filter '!./platforms/*' -r --no-sort run typecheck && pnpm exec tsc --noEmit -p tsconfig.scripts.json
     name: ${{ matrix.name }}
     steps:
@@ -72,7 +72,7 @@ jobs:
   # Lint is type-aware: every file is parsed against its TypeScript project, so
   # its cost scales with file count and loaded TS projects. It runs as three
   # category-level jobs (`web` + `platforms`, `gateway` + `scripts` + `tools`,
-  # and `core` + `upstreams`), covering every lintable file without enumerating
+  # and `libs` + `upstreams`), covering every lintable file without enumerating
   # individual packages.
   lint:
     permissions:
@@ -88,8 +88,8 @@ jobs:
           - name: lint (gateway & tooling)
             targets: gateway scripts tools
             typegen: false
-          - name: lint (core & upstreams)
-            targets: core upstreams
+          - name: lint (libs & upstreams)
+            targets: libs upstreams
             typegen: false
     name: ${{ matrix.name }}
     steps:

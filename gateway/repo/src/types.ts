@@ -1,6 +1,6 @@
 import type { OverviewBucket, OverviewBucketId } from './telemetry-bucket-sql.ts';
-import type { AgentSetupRepository } from '@floway-dev/agent-setup';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
+import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup';
 import type {
   PerformanceDimensions,
   PerformanceGroupBy,
@@ -585,11 +585,6 @@ export interface ScheduledMaintenanceRepo {
   renew(token: string, now: number): Promise<void>;
   release(token: string): Promise<void>;
 }
-
-// The Agent Setup lease store. Its shape, record, and mutation discriminants
-// are owned by @floway-dev/agent-setup; the SQL and in-memory implementations
-// here satisfy that contract. Re-exported so the repo layer imports one source.
-export type { AgentSetupMutation, AgentSetupRecord, AgentSetupRenewal, AgentSetupRepository } from '@floway-dev/agent-setup';
 
 export interface UpstreamMetricsRepo {
   listAll(): Promise<UpstreamMetricRecord[]>;

@@ -3,7 +3,7 @@ import {
   type ProxyConfig,
   formatProxyUri,
   parseProxyUri,
-} from '@floway-dev/proxy-config';
+} from '@floway-dev/proxy-shared';
 import { errorMessage } from '@floway-dev/web-lib';
 
 export type FormKind =

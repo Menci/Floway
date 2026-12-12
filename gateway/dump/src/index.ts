@@ -1,8 +1,13 @@
-export * from './accumulator.ts';
-export * from './broker.ts';
-export * from './codec.ts';
-export * from './http-capture.ts';
-export * from './registry.ts';
-export * from './storage-codec.ts';
-export * from './store-contract.ts';
-export * from './wire.ts';
+export { DumpAccumulator } from './accumulator.ts';
+export type { DumpBroker } from './broker.ts';
+export { dumpCodec } from './codec.ts';
+export { FileDumpStore } from './dump-store.ts';
+export {
+  getDumpBroker,
+  getDumpStore,
+  initDumpBroker,
+  initDumpStore,
+  notifyDisabledBestEffort,
+} from './registry.ts';
+export type { DumpStore } from './store-contract.ts';
+export { dumpRecordToWire } from './wire.ts';

@@ -23,11 +23,11 @@ import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
 import { prefersReducedMotion, type PageTransitionKind } from '@floway-dev/web-lib';
 import {
-  DashboardHeaderHostContext,
-  DashboardLeavingFrameContext,
   OutcomeToastProvider,
+  PageHeaderHostContext,
+  PageLeavingFrameContext,
   SCROLLPORT_FILL_CLASS,
-  type DashboardHeaderHost,
+  type PageHeaderHost,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents, PAGE_ENTER_EASING, PAGE_ENTER_MS, PAGE_ENTER_OFFSET_PX } from '@floway-dev/web-winui';
@@ -88,7 +88,7 @@ function DashboardShell({ user }: { user: AuthUser }) {
   const { t } = useTranslation();
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
-  const headerHostContext = useMemo<DashboardHeaderHost>(() => ({ host: headerHost }), [headerHost]);
+  const headerHostContext = useMemo<PageHeaderHost>(() => ({ host: headerHost }), [headerHost]);
   // The entrance is started on the element, not declared in the sheet;
   // ../winui/page-transition.css.ts says why. React state and a deliberate
   // one-turn wait both put frames between the page appearing and it moving.
@@ -129,7 +129,7 @@ function DashboardShell({ user }: { user: AuthUser }) {
 
   return (
     <OutcomeToastProvider>
-      <DashboardHeaderHostContext.Provider value={headerHostContext}>
+      <PageHeaderHostContext.Provider value={headerHostContext}>
         <a
           className="fixed left-3 top-3 z-[100000] -translate-y-20 rounded-md bg-fui-bg1 px-3 py-2 text-fui-fg1 shadow-lg focus:translate-y-0"
           href="#dashboard-main"
@@ -166,9 +166,9 @@ function DashboardShell({ user }: { user: AuthUser }) {
                 ref={frame.id === 0 && !frame.leaving ? firstFrameRef : undefined}
                 tabIndex={frame.leaving ? undefined : -1}
               >
-                <DashboardLeavingFrameContext.Provider value={frame.leaving}>
+                <PageLeavingFrameContext.Provider value={frame.leaving}>
                   {frame.node}
-                </DashboardLeavingFrameContext.Provider>
+                </PageLeavingFrameContext.Provider>
               </div>)}
             </div>
           </div>
@@ -184,7 +184,7 @@ function DashboardShell({ user }: { user: AuthUser }) {
             <Sidebar onNavigate={() => setNavigationOpen(false)} user={user} />
           </DrawerBody>
         </OverlayDrawer>
-      </DashboardHeaderHostContext.Provider>
+      </PageHeaderHostContext.Provider>
     </OutcomeToastProvider>
   );
 }

@@ -8,8 +8,7 @@ import { R2FileStore, type R2BucketLike } from './r2-file-store.ts';
 import { cloudflareSocketDial } from './socket-dial.ts';
 import { timingSafeEqual } from './timing-safe-equal.ts';
 import type { DumpMetadata } from '@floway-dev/gateway-contracts';
-import { dumpCodec, initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
-import { FileDumpStore } from '@floway-dev/gateway-repo';
+import { dumpCodec, FileDumpStore, initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import {
   IMAGE_CACHE_POLICY,
   initEnv,

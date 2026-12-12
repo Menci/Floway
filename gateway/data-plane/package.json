@@ -17,8 +17,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/agent-setup": "workspace:*",
-    "@floway-dev/agent-setup-config": "workspace:*",
+    "@floway-dev/gateway-agent-setup-shared": "workspace:*",
     "@floway-dev/gateway-catalog": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-dial": "workspace:*",

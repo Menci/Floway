@@ -11,14 +11,19 @@ import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import type {
   ApiKey,
-  GroupWithMembers,
   Repo,
   StoredOpenAIResponsesItem,
   StoredUpstreamRecord,
   User,
 } from '@floway-dev/gateway-repo';
-import { InMemoryRepo, createSqliteTestDb, saveUpstreamForTest, tokenUsageMetrics } from '@floway-dev/gateway-repo/testing';
-import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search';
+import {
+  InMemoryRepo,
+  createSqliteTestDb,
+  saveUpstreamForTest,
+  tokenUsageMetrics,
+  type GroupWithMembers,
+} from '@floway-dev/gateway-repo/testing';
+import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search/testing';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const KEY_A: ApiKey = {

@@ -3,8 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 
 import { chatTargetPicker } from '@floway-dev/gateway-data-plane/testing';
-import { decodeUpstreamConfig, decodeUpstreamManualModel } from '@floway-dev/gateway-repo';
-import { migrationSqlByFilename } from '@floway-dev/gateway-repo/testing';
+import { decodeUpstreamConfig, decodeUpstreamManualModel, migrationSqlByFilename } from '@floway-dev/gateway-repo/testing';
 import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 import { assertCustomUpstreamRecord, validateCustomManualModels } from '@floway-dev/upstream-custom';
 

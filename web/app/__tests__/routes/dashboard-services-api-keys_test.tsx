@@ -13,7 +13,7 @@ import { i18n } from '../../src/i18n';
 import DashboardServicesApiKeys from '../../src/routes/dashboard-services-api-keys';
 import DashboardServicesApiKeysDetail from '../../src/routes/dashboard-services-api-keys-detail';
 import { shouldRevalidate } from '../../src/routes/dashboard-services-api-keys-layout';
-import { DashboardHeaderHostContext, OutcomeToastProvider } from '@floway-dev/web-ui';
+import { OutcomeToastProvider, PageHeaderHostContext } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const primaryKey: ApiKey = {
@@ -39,10 +39,10 @@ const renderSection = (snapshot: ApiKeysSectionData, initialPath = '/dashboard/s
   function Shell() {
     const [host, setHost] = useState<HTMLDivElement | null>(null);
     return <OutcomeToastProvider>
-      <DashboardHeaderHostContext.Provider value={{ host }}>
+      <PageHeaderHostContext.Provider value={{ host }}>
         <div data-pinned-header="" ref={setHost} />
         <Outlet />
-      </DashboardHeaderHostContext.Provider>
+      </PageHeaderHostContext.Provider>
     </OutcomeToastProvider>;
   }
 

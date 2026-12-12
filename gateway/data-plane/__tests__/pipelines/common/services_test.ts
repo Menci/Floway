@@ -16,7 +16,8 @@ import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/test
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
 import { directFetcher } from '@floway-dev/http';
 import { compose, optional, required, secret } from '@floway-dev/pipeline';
-import { initFetch, initSocketDial, resetSocketDialForTesting, type SocketDial } from '@floway-dev/platform';
+import { initFetch, initSocketDial, type SocketDial } from '@floway-dev/platform';
+import { resetSocketDialForTesting } from '@floway-dev/platform/testing';
 import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import {
   sendHttpStage,

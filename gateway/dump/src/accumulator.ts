@@ -4,7 +4,7 @@
 
 import type { DumpBroker } from './broker.ts';
 import { createHttpCapture } from './http-capture.ts';
-import { getDumpBroker, getDumpStore, getDumpUpstreamLookup, type DumpUpstreamLookup } from './registry.ts';
+import { getDumpBroker, getDumpStore } from './registry.ts';
 import type { DumpStore } from './store-contract.ts';
 import { ulid } from './ulid.ts';
 import { encodeBodyForWire } from './wire.ts';
@@ -25,8 +25,15 @@ import {
   type TelemetryModelIdentity,
   type UsageQuantities,
 } from '@floway-dev/gateway-contracts';
+import { getRepo } from '@floway-dev/gateway-repo';
 import { decodeForgivingBase64, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { HttpCapture } from '@floway-dev/upstream';
+
+export interface DumpUpstreamLookup {
+  readonly upstreams: {
+    getById(id: string): Promise<DumpUpstreamRef | null>;
+  };
+}
 
 // Captured once at the host boundary so persistence never re-reads the
 // consumed inbound request stream.
@@ -109,7 +116,7 @@ export class DumpAccumulator {
   }
 
   private repo(): DumpUpstreamLookup {
-    return this.bindings.repo ?? getDumpUpstreamLookup();
+    return this.bindings.repo ?? getRepo();
   }
 
   private store(): DumpStore {

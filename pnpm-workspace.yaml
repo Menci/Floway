@@ -1,7 +1,9 @@
 packages:
-  - core/*
+  - libs/*
+  - libs/*/*
   - upstreams/*/*
   - gateway/*
+  - gateway/*/*
   - web/*
   - platforms/*
   - tools

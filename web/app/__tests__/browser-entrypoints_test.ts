@@ -45,11 +45,11 @@ const discoverWorkspacePackages = (): Map<string, WorkspacePackage> => {
 };
 
 const isBrowserSafeSharedDir = (relDir: string): boolean =>
-  relDir === 'core/protocols'
-  || relDir === 'core/proxy-config'
-  || relDir === 'core/agent-setup-config'
+  relDir === 'libs/protocols'
+  || /^libs\/[^/]+\/shared$/.test(relDir)
   || /^upstreams\/[^/]+\/shared$/.test(relDir)
   || relDir === 'gateway/access-control'
+  || /^gateway\/[^/]+\/shared$/.test(relDir)
   || relDir === 'gateway/contracts';
 
 const resolveRuntimeImportTarget = (target: PackageExportTarget): string | null => {
@@ -156,9 +156,11 @@ test('browser-shared workspace packages exclude backend modules even without tre
   expect([...entryExports.keys()].sort()).toEqual(browserEntries.map(([name]) => name).sort());
   expect(modules.size).toBeGreaterThan(browserEntries.length);
   expect([...modules].filter(id =>
-    /\/core\/(http|pipeline|platform|proxy|agent-setup|translate|test-utils)\//.test(id)
+    /\/libs\/(http|pipeline|platform|translate|test-utils)\//.test(id)
+    || /\/libs\/[^/]+\/runtime\//.test(id)
     || /\/upstreams\/[^/]+\/runtime\//.test(id)
     || /\/gateway\/(repo|runtime|dial|catalog|web-search|data-plane|control-plane|scheduled|app|dump)\//.test(id)
+    || /\/gateway\/[^/]+\/runtime\//.test(id)
     || /\/platforms\/(node|cloudflare)\//.test(id))).toEqual([]);
 });
 

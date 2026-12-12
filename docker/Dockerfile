@@ -31,7 +31,7 @@ RUN set -eux; \
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY patches ./patches
-COPY core ./core
+COPY libs ./libs
 COPY upstreams ./upstreams
 COPY gateway ./gateway
 COPY platforms/node ./platforms/node
@@ -48,7 +48,7 @@ RUN corepack enable
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY patches ./patches
-COPY core ./core
+COPY libs ./libs
 COPY upstreams ./upstreams
 COPY gateway ./gateway
 COPY web ./web

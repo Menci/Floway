@@ -11,10 +11,10 @@
   },
   "dependencies": {
     "@floway-dev/gateway-access-control": "workspace:*",
-    "@floway-dev/agent-setup-config": "workspace:*",
+    "@floway-dev/gateway-agent-setup-shared": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
-    "@floway-dev/proxy-config": "workspace:*",
+    "@floway-dev/proxy-shared": "workspace:*",
     "@floway-dev/upstream-chatgpt-shared": "workspace:*",
     "@floway-dev/upstream-claude-code-shared": "workspace:*",
     "@floway-dev/upstream-copilot-shared": "workspace:*",

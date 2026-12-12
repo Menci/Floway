@@ -605,7 +605,7 @@ export const ollamaUsageBody = recordOnlyBody;
 
 // --- agent setup ---
 //
-// The lease update/heartbeat wire schemas live in @floway-dev/agent-setup
+// The lease update/heartbeat wire schemas live in @floway-dev/gateway-agent-setup
 // alongside the route factory that consumes them; the gateway mounts those
 // routes rather than re-declaring their bodies here.
 

@@ -2,8 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { decodeUpstreamConfig } from '@floway-dev/gateway-repo';
-import { migrationSqlByFilename } from '@floway-dev/gateway-repo/testing';
+import { decodeUpstreamConfig, migrationSqlByFilename } from '@floway-dev/gateway-repo/testing';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
 

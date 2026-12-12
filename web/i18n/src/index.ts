@@ -4,12 +4,11 @@ export {
   defaultLanguage,
   htmlLanguageFor,
   languageNames,
-  localeForLanguage,
   normalizeLanguage,
   supportedLanguages,
   type SupportedLanguage,
 } from './languages';
-export { numberFormatter, numberFormats, type NumberFormat } from './number-format';
+export { numberFormats } from './number-format';
 export {
   ensureLocaleLoaded,
   i18n,
@@ -17,17 +16,12 @@ export {
   loadLocaleResource,
   refreshTranslations,
   setLanguage,
-  type InitI18nOptions,
-  type LocaleLoader,
 } from './runtime';
-export { shellLoadingLabel, shellResources } from './shell';
+export { shellLoadingLabel } from './shell';
 export {
   createTypedTranslation,
   type CatalogTFunction,
   type CatalogTranslationKey,
-  type CatalogTransProps,
   type FlattenCatalog,
-  type TransComponents,
-  type TypedTranslation,
 } from './translation';
 export { useLocale } from './use-locale';

@@ -1,9 +1,9 @@
-export * from './assumed-hover';
-export * from './callout-popover';
-export * from './callout-table';
-export * from './frame-styles';
-export * from './host';
-export * from './layout';
+export { AssumedChartHover } from './assumed-hover';
+export { ChartCalloutPopover } from './callout-popover';
+export { ChartCalloutTable } from './callout-table';
+export { chartTickStyle, useChartFrame } from './frame-styles';
+export { ChartHost } from './host';
+export { chartMargins, chartPlotWidth, chartTickCount } from './layout';
 export {
   chartHoverPointer,
   chartPointerOffset,
@@ -14,13 +14,20 @@ export {
   type ChartHoverPointer,
   type ChartHoverPointerStore,
 } from './linked-hover';
-export * from './palette';
-export * from './point-markers';
-export * from './section';
-export * from './series-grouping';
-export * from './series-legends';
-export * from './series-marker';
-export * from './series-plot';
-export * from './series-selection';
-export * from './time';
-export * from './use-element-size';
+export { colorForHue, hueForSeriesSlot, OTHER_SERIES_COLOR } from './palette';
+export { FluentChartPointMarkers, seriesRunBoundaryPoints } from './point-markers';
+export { ChartSection, SeriesIncludesText, type ChartSectionOther } from './section';
+export {
+  OTHER_SERIES_ID,
+  otherSeriesGroup,
+  partitionSeriesForOther,
+  stableSeriesHues,
+} from './series-grouping';
+export {
+  withUniqueSeriesLegends,
+  type ChartSeries,
+  type SeriesLegendEntry,
+} from './series-legends';
+export { areaSeries, lineSeries } from './series-plot';
+export { visibleSeriesData } from './series-selection';
+export { chartTickValues, formatAxisDate, formatCalloutTitle } from './time';

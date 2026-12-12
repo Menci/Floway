@@ -25,7 +25,7 @@
   "name": "<YOUR_WORKER_NAME>",
   "main": "platforms/cloudflare/entry.ts",
   "compatibility_date": "2025-01-01",
-  // `@reclaimprotocol/tls/webcrypto` (used by core/http and the proxy
+  // `@reclaimprotocol/tls/webcrypto` (used by libs/http and the proxy
   // REALITY dialer) still imports `webcrypto` from `crypto`, so the Worker
   // cannot resolve those modules at cold start without the Node compat flag.
   // `ctx.exports` needs an explicit flag at this compatibility date:

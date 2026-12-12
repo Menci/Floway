@@ -2,8 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 import { runScheduledMaintenance } from '../src/index.ts';
 import type { DumpWriteRecord } from '@floway-dev/gateway-contracts';
-import { initDumpStore } from '@floway-dev/gateway-dump';
-import { FileDumpStore, initRepo, SqlRepo } from '@floway-dev/gateway-repo';
+import { FileDumpStore, initDumpStore } from '@floway-dev/gateway-dump';
+import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import type { ApiKey } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
 import { setupAppTest } from '@floway-dev/gateway-runtime/testing';

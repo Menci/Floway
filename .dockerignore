@@ -11,7 +11,7 @@ docs
 docker
 scripts
 tools
-core/test-utils
+libs/test-utils
 platforms/cloudflare
 **/__tests__
 node_modules

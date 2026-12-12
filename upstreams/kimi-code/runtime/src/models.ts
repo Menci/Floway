@@ -4,9 +4,9 @@ import { kimiCodeFetch } from './fetch.ts';
 import type { KimiCodeUpstreamData } from './model-selection.ts';
 import { pricingForKimiCodePublicModelId } from './pricing.ts';
 import { kimiCodeModelLabel, parseKimiCodeModelName, publicKimiCodeModelId } from './public-model-id.ts';
+import { number, object, string } from './validation.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { fetchUpstreamModels, resolveEffectiveOptions, UpstreamModelsUnavailableError, type UpstreamGetModelsOptions, type UpstreamModel, type UpstreamOptionValues, type UpstreamRecord } from '@floway-dev/upstream';
-import { object, string, number } from '@floway-dev/upstream-kimi-code-shared';
 
 // Capability and effort metadata are authoritative; display names establish
 // public presentation ids and model-version identity. Only catalog ids are

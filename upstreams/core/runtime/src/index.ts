@@ -1,42 +1,21 @@
 export {
-  describeOptionValueError,
-  isKnownUpstreamOptionId,
   normalizeOptionOverrides,
   parseOptionOverridesWire,
   resolveEffectiveOptions,
-  resolveUpstreamOptionsWithSource,
-  UPSTREAM_OPTION_GROUPS,
-  UPSTREAM_OPTION_IDS,
-  UPSTREAM_OPTION_SPECS,
-  validateOptionOverridesRecord,
 } from '@floway-dev/upstream-shared';
 export type {
-  ResolvedUpstreamOptions,
-  ResolvedUpstreamOptionValue,
   UpstreamOptionDefaults,
-  UpstreamOptionGroupId,
-  UpstreamOptionId,
   UpstreamOptionOverrides,
-  UpstreamOptionScope,
-  UpstreamOptionSpec,
   UpstreamOptionValues,
 } from '@floway-dev/upstream-shared';
 
 export {
   decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
-  jsonReplayableBody,
   parseBufferedHttpBody,
-  serializeHttpRequestBody,
 } from './http/body.ts';
 
-export { sendHttp } from './http/send.ts';
-export type { SendHttpOptions, SendHttpRequest, SendHttpResult } from './http/send.ts';
-
-export {
-  abortedHttpTransportFailure,
-  UpstreamContractError,
-} from './http/types.ts';
+export { UpstreamContractError } from './http/types.ts';
 export type {
   HttpCapture,
   HttpCaptureRecorder,
@@ -46,11 +25,10 @@ export type {
   OutboundHttpRequest,
 } from './http/types.ts';
 
-export { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from '@floway-dev/upstream-shared';
-export type { UpstreamMetricIdentity, UpstreamMetricLabels } from '@floway-dev/upstream-shared';
+export { normalizeUpstreamMetricIdentity } from '@floway-dev/upstream-shared';
+export type { UpstreamMetricLabels } from '@floway-dev/upstream-shared';
 
 export { recordUpstreamMetrics } from './metrics/record.ts';
-export type { UpstreamMetrics } from './metrics/record.ts';
 
 export {
   chatField,
@@ -73,7 +51,6 @@ export type { UpstreamModelsFailureResponse } from './models-fetch.ts';
 export {
   createOAuthFlightRegistry,
   isOAuthTokenRateLimitError,
-  OAuthRefreshTimeoutError,
   OAuthTokenRateLimitError,
   resolveOAuthAccessToken,
 } from './oauth.ts';
@@ -86,7 +63,6 @@ export type {
 export {
   abortedError,
   isUnauthorizedOperationResponse,
-  operationErrorFromTransportFailure,
   operationOk,
   protocolError,
   rawError,
@@ -145,7 +121,6 @@ export type {
   UpstreamHttpService,
   UpstreamPipeline,
   UpstreamPipelineMap,
-  UpstreamPipelineRequest,
   UpstreamServices,
 } from './pipeline/space.ts';
 
@@ -153,7 +128,6 @@ export { upstreamRegistry } from './registry.ts';
 export type {
   UpstreamGetModelsOptions,
   UpstreamRegistration,
-  UpstreamRegistry,
 } from './registry.ts';
 
 export {

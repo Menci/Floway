@@ -1,1 +1,1 @@
-export * from './ingress-header-rules.ts';
+export { customIngressHeaderNameIssue, isCustomIngressHeaderValue } from './ingress-header-rules.ts';

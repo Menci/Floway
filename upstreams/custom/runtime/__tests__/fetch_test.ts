@@ -7,18 +7,17 @@ import {
   geminiGenerateContentPath,
   geminiModelIdOf,
 } from '../src/fetch.ts';
-import { customUpstreamRegistration } from '../src/index.ts';
+import { customUpstreamRegistration } from '../src/registration.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import type { HostScope } from '@floway-dev/pipeline';
 import { jsonResponse, runPipeline, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type ProtocolOp,
-  type UpstreamPipelineRequest,
   type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
+import { stubUpstreamModel, stubUpstreamServices, type UpstreamPipelineRequest } from '@floway-dev/upstream/testing';
 
 const baseRecord: UpstreamRecord & { readonly version: number } = {
   id: 'up_test',

@@ -30,12 +30,11 @@ import {
   type HttpCaptureRequest,
   type ProtocolOpMap,
   type UpstreamPipelineMap,
-  type UpstreamPipelineRequest,
   type OperationResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
-import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
+import { stubUpstreamModel, stubUpstreamServices, type UpstreamPipelineRequest } from '@floway-dev/upstream/testing';
 
 type ChatGPTOp = keyof typeof chatgptPipelines;
 

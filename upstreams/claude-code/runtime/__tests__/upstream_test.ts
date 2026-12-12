@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { claudeCodeUpstreamRegistration } from '../src/index.ts';
 import { buildClaudeCodeCatalog, type ClaudeCodeApiModel } from '../src/models.ts';
+import { claudeCodeUpstreamRegistration } from '../src/registration.ts';
 import { directFetcher } from '@floway-dev/http';
 import type { HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';

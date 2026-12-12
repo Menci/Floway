@@ -37,8 +37,9 @@
 | Vendor constants | Attach a reference URL to every vendor constant and wire workaround. | Owning code review |
 | Upstream research | Compare upstream quirks and generic adapter behavior across multiple LLM gateways. | Research evidence |
 | Workspace dependencies | Keep foundation packages runtime-independent and preserve the dependency direction encoded by workspace manifests and ESLint. | Package manifests, ESLint, and typecheck |
+| Multi-role domains | When a single domain splits across browser-safe shared code and runtime/server code (or additional roles), place it in a domain directory with role-named child packages (`shared/`, `runtime/`, etc.), matching `libs/proxy/{shared,runtime}`, `gateway/agent-setup/{shared,runtime}`, and `upstreams/<vendor>/{shared,runtime}`; never create flat `<domain>-config` or `<domain>-shared` sibling packages. | Workspace layout and repository review |
 | Cross-package imports | Reach runtime code through declared package exports and keep platform-target apps isolated from one another. | ESLint |
-| Runtime composition | Keep deployment-specific implementations and entrypoints in `platforms/*` and portable contracts in `core/platform`. | Package manifests and typecheck |
+| Runtime composition | Keep deployment-specific implementations and entrypoints in `platforms/*` and portable contracts in `libs/platform`. | Package manifests and typecheck |
 | Browser boundary | Keep browser-shared workspace packages free of server modules and Node builtins, and import `@floway-dev/gateway-control-plane/app-type` only as types. | ESLint and web build |
 | Fluent boundary | Import Fluent values through `@floway-dev/web-winui` (`fluentComponents`), place generic controls in `web/ui`, and keep domain imports outside those controls. | ESLint and component tests |
 | WinUI derivation | Ground WinUI values and intentional departures in permalinks at their owning rules. | UI source review |
@@ -57,8 +58,8 @@
 | Skill | `$fetching-models-pricing` | Researches upstream model pricing. |
 | Skill | `$probing-prod-upstream` | Probes production upstreams only when explicitly requested. |
 | Skill | `$run-local-demo` | Starts, reports, and cleans up local demo instances. |
-| Workspace | `core/*` | Runtime-independent foundation libraries (`agent-setup`, `agent-setup-config`, `http`, `pipeline`, `platform`, `protocols`, `proxy`, `proxy-config`, `test-utils`, `translate`). |
-| Workspace | `gateway/*` | Domain-layered gateway packages (`access-control`, `app`, `catalog`, `contracts`, `control-plane`, `data-plane`, `dial`, `dump`, `repo`, `runtime`, `scheduled`, `web-search`). |
+| Workspace | `gateway/*`, `gateway/*/*` | Domain-layered gateway packages (`access-control`, `agent-setup/{shared,runtime}`, `app`, `catalog`, `contracts`, `control-plane`, `data-plane`, `dial`, `dump`, `repo`, `runtime`, `scheduled`, `web-search`). |
+| Workspace | `libs/*`, `libs/*/*` | Runtime-independent foundation libraries (`http`, `pipeline`, `platform`, `protocols`, `proxy/{shared,runtime}`, `test-utils`, `translate`). |
 | Workspace | `platforms/*` | Deployment-target entrypoints (`cloudflare`, `node`). |
 | Workspace | `tools` | Repository operation and verification tooling. |
 | Workspace | `upstreams/*/*` | Upstream contracts (`core/{shared,runtime}`) and vendor integrations (`<vendor>/{shared,runtime}`). |

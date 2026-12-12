@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { Hono, type ExecutionContext } from 'hono';
 
 import { compile, compose, createHostScope, defineSpace, defineTerminal, required, service } from '@floway-dev/pipeline';
-import { createOAuthFlightRegistry, OAuthRefreshTimeoutError } from '@floway-dev/upstream';
+import { createOAuthFlightRegistry } from '@floway-dev/upstream';
+import { OAuthRefreshTimeoutError } from '@floway-dev/upstream/testing';
 
 interface UpstreamEnv {
   readonly UPSTREAM: { fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };

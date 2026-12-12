@@ -1,5 +1,5 @@
+import { object, string } from './validation.ts';
 import { createSnapshotConfigReader, type UpstreamRecord } from '@floway-dev/upstream';
-import { object, string } from '@floway-dev/upstream-kimi-code-shared';
 
 export interface KimiCodeUpstreamConfig {
   region: 'china' | 'overseas';

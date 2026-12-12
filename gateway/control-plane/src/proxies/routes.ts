@@ -9,7 +9,7 @@ import { getRepo } from '@floway-dev/gateway-repo';
 import { shortId, userFromContext } from '@floway-dev/gateway-runtime';
 import { getHttpContentDecoders, getSocketDial } from '@floway-dev/platform';
 import { ProxyDialError, runProxiedRequest, type ProxyRequestTarget } from '@floway-dev/proxy';
-import { parseProxyUri, type ProxyConfig } from '@floway-dev/proxy-config';
+import { parseProxyUri, type ProxyConfig } from '@floway-dev/proxy-shared';
 
 const proxyUriValidationError = (err: unknown): string => {
   const raw = err instanceof Error ? err.message : String(err);

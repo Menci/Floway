@@ -3,7 +3,7 @@ import { DeleteRegular, EditRegular } from '@fluentui/react-icons';
 import { hostPortLabel, KIND_HUES } from './config';
 import type { ProxyRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { kindFromUri } from '@floway-dev/proxy-config';
+import { kindFromUri } from '@floway-dev/proxy-shared';
 import {
   useBadgeHue,
   Chip,

@@ -2,27 +2,29 @@ export {
   configureFluentComponents,
   fluentComponents,
 } from './fluent';
-export { baseFontStack, monospaceStack } from './font-stacks';
-export { flowayDarkTheme, flowayLightTheme } from './theme';
+export { monospaceStack } from './font-stacks';
 export {
-  severityMark,
-  winuiAppearanceAttribute,
-  winuiCheckedAttribute,
-  winuiIntentAttribute,
-  type SeverityIntent,
-} from './winui/appearance';
-export * from './winui/calendar-range';
-export { winuiCss } from './winui/index';
-export * from './winui/motion';
+  CALENDAR_DRILL_IN_MS,
+  CALENDAR_DRILL_OUT_MS,
+  CALENDAR_DRILL_SCALE_DOWN,
+  CALENDAR_DRILL_SCALE_UP,
+  RANGE_CELL_BORDER,
+  RANGE_CELL_SIZE,
+  RANGE_CELL_STROKE,
+  RANGE_CONTENT_SIZE,
+  RANGE_LARGE_COLUMNS,
+} from './winui/calendar-range';
+export {
+  CONTROL_FAST_ANIMATION_MS,
+  CONTROL_FAST_OUT_SLOW_IN_EASING,
+  CONTROL_NORMAL_ANIMATION_MS,
+  PAGE_ENTER_EASING,
+  PAGE_ENTER_MS,
+  PAGE_ENTER_OFFSET_PX,
+  REPOSITION_ANIMATION_MS,
+  REPOSITION_EASING,
+} from './winui/motion';
 export { NavSelectionIndicator } from './winui/nav-selection-indicator';
-export {
-  PAGE_LEAVE_ANIMATION,
-  PAGE_LEAVE_ANIMATIONS,
-  SLIDE_BACK_LEAVE_ANIMATION,
-  SLIDE_FORWARD_LEAVE_ANIMATION,
-} from './winui/page-transition.css';
-export { createFlyoutPresence, createToastPresence } from './winui/presence';
-export { createReposition } from './winui/reposition';
+export { PAGE_LEAVE_ANIMATIONS } from './winui/page-transition.css';
 export { winuiDarkTheme, winuiLightTheme } from './winui/theme';
-export { winuiTokenCss } from './winui/tokens';
-export { wrapFluent, type FluentComponents, type PropCarrier } from './winui/wrap';
+export { wrapFluent, type PropCarrier } from './winui/wrap';

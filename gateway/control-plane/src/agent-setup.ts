@@ -1,7 +1,7 @@
 // The only place that knows Agent Setup leases live in the gateway repository
 // and that the authenticated user comes from auth middleware. Everything else
 // about the feature — schema, rendering, lifecycle, route shape — belongs to
-// @floway-dev/agent-setup; this module injects the gateway's persistence and
+// @floway-dev/gateway-agent-setup; this module injects the gateway's persistence and
 // identity into the package's route factories.
 //
 // The repository is threaded through a lazy adapter so the singleton repo is
@@ -11,7 +11,7 @@ import {
   type AgentSetupRepository,
   createAgentSetupControlRoutes,
   createAgentSetupPublicRoutes,
-} from '@floway-dev/agent-setup';
+} from '@floway-dev/gateway-agent-setup';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { type AuthVars, userFromContext } from '@floway-dev/gateway-runtime';
 

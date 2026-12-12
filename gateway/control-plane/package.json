@@ -20,7 +20,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/agent-setup": "workspace:*",
+    "@floway-dev/gateway-agent-setup": "workspace:*",
     "@floway-dev/gateway-access-control": "workspace:*",
     "@floway-dev/gateway-catalog": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
@@ -33,7 +33,7 @@
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/proxy": "workspace:*",
-    "@floway-dev/proxy-config": "workspace:*",
+    "@floway-dev/proxy-shared": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-azure": "workspace:*",
     "@floway-dev/upstream-chatgpt": "workspace:*",

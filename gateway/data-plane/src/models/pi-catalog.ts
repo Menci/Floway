@@ -1,4 +1,4 @@
-import { piThinkingLevelMap, type PiThinkingLevel, type PiThinkingLevelMap } from '@floway-dev/agent-setup-config';
+import { piThinkingLevelMap, type PiThinkingLevel, type PiThinkingLevelMap } from '@floway-dev/gateway-agent-setup-shared';
 import type { ChatModelInfo, PriceVector, PublicModel } from '@floway-dev/protocols/common';
 import { decimalStringToNumber, multiplyDecimalStrings } from '@floway-dev/protocols/common';
 

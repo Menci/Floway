@@ -96,11 +96,17 @@ importers:
         specifier: ^4.81.0
         version: 4.81.0(@cloudflare/workers-types@4.20260606.1)
 
-  core/agent-setup:
+  gateway/access-control:
     dependencies:
-      '@floway-dev/agent-setup-config':
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+
+  gateway/agent-setup/runtime:
+    dependencies:
+      '@floway-dev/gateway-agent-setup-shared':
         specifier: workspace:*
-        version: link:../agent-setup-config
+        version: link:../shared
       '@hono/zod-validator':
         specifier: ^0.8.0
         version: 0.8.0(hono@4.13.21)(zod@4.4.3)
@@ -113,133 +119,16 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../test-utils
+        version: link:../../../libs/test-utils
       '@types/node':
         specifier: ^22
         version: 22.19.19
 
-  core/agent-setup-config:
+  gateway/agent-setup/shared:
     dependencies:
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../protocols
-      zod:
-        specifier: ^4.4.3
-        version: 4.4.3
-
-  core/http:
-    dependencies:
-      '@noble/hashes':
-        specifier: ^2.2.0
-        version: 2.2.0
-      '@reclaimprotocol/tls':
-        specifier: 0.1.5
-        version: 0.1.5(patch_hash=fd75b05b0a643883395d9f7204121ee76c22bb1532313f14e27b1e06fe4af70e)
-      '@scure/base':
-        specifier: ^2.2.0
-        version: 2.2.0
-    devDependencies:
-      '@peculiar/x509':
-        specifier: ^1.14.3
-        version: 1.14.3
-
-  core/pipeline: {}
-
-  core/platform:
-    dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
-      '@scure/base':
-        specifier: ^2.2.0
-        version: 2.2.0
-      image-size:
-        specifier: ^2.0.2
-        version: 2.0.2
-    devDependencies:
-      '@floway-dev/test-utils':
-        specifier: workspace:*
-        version: link:../test-utils
-
-  core/protocols:
-    dependencies:
-      '@discoveryjs/json-ext':
-        specifier: 1.1.0
-        version: 1.1.0(patch_hash=481fc61758af35cca4b19ff47a4f7515c1750ef5fef628a5e2e80fb602f3e4bd)
-      '@scure/base':
-        specifier: ^2.2.0
-        version: 2.2.0
-      big.js:
-        specifier: ^7.0.1
-        version: 7.0.1
-      content-type:
-        specifier: ^2.0.0
-        version: 2.0.0
-      eventsource-parser:
-        specifier: ^3.1.0
-        version: 3.1.0(patch_hash=86168a3936fdfb1a4487d8d4d76c438e545ed6c2b45bd72410df3e5cc0baed78)
-    devDependencies:
-      '@floway-dev/test-utils':
-        specifier: workspace:*
-        version: link:../test-utils
-      '@types/big.js':
-        specifier: ^7.0.0
-        version: 7.0.0
-
-  core/proxy:
-    dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
-      '@floway-dev/proxy-config':
-        specifier: workspace:*
-        version: link:../proxy-config
-      '@noble/ciphers':
-        specifier: ^2.2.0
-        version: 2.2.0
-      '@noble/hashes':
-        specifier: ^2.2.0
-        version: 2.2.0
-      '@reclaimprotocol/tls':
-        specifier: 0.1.5
-        version: 0.1.5(patch_hash=fd75b05b0a643883395d9f7204121ee76c22bb1532313f14e27b1e06fe4af70e)
-      '@scure/base':
-        specifier: ^2.2.0
-        version: 2.2.0
-      ipaddr.js:
-        specifier: 2.5.0
-        version: 2.5.0
-
-  core/proxy-config:
-    dependencies:
-      '@scure/base':
-        specifier: ^2.2.0
-        version: 2.2.0
-
-  core/test-utils:
-    dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
-      '@floway-dev/pipeline':
-        specifier: workspace:*
-        version: link:../pipeline
-      '@floway-dev/platform':
-        specifier: workspace:*
-        version: link:../platform
-
-  core/translate:
-    dependencies:
-      '@floway-dev/protocols':
-        specifier: workspace:*
-        version: link:../protocols
-    devDependencies:
-      '@floway-dev/test-utils':
-        specifier: workspace:*
-        version: link:../test-utils
-
-  gateway/access-control:
-    dependencies:
+        version: link:../../../libs/protocols
       zod:
         specifier: ^4.4.3
         version: 4.4.3
@@ -288,10 +177,10 @@ importers:
         version: link:../repo
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -309,13 +198,13 @@ importers:
         version: link:../repo
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../core/http
+        version: link:../../libs/http
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -328,7 +217,7 @@ importers:
         version: link:../runtime
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
       '@floway-dev/upstream-azure':
         specifier: workspace:*
         version: link:../../upstreams/azure/runtime
@@ -358,7 +247,7 @@ importers:
     dependencies:
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../../upstreams/core/shared
@@ -368,12 +257,12 @@ importers:
 
   gateway/control-plane:
     dependencies:
-      '@floway-dev/agent-setup':
-        specifier: workspace:*
-        version: link:../../core/agent-setup
       '@floway-dev/gateway-access-control':
         specifier: workspace:*
         version: link:../access-control
+      '@floway-dev/gateway-agent-setup':
+        specifier: workspace:*
+        version: link:../agent-setup/runtime
       '@floway-dev/gateway-catalog':
         specifier: workspace:*
         version: link:../catalog
@@ -397,19 +286,19 @@ importers:
         version: link:../web-search
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../core/http
+        version: link:../../libs/http
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
       '@floway-dev/proxy':
         specifier: workspace:*
-        version: link:../../core/proxy
-      '@floway-dev/proxy-config':
+        version: link:../../libs/proxy/runtime
+      '@floway-dev/proxy-shared':
         specifier: workspace:*
-        version: link:../../core/proxy-config
+        version: link:../../libs/proxy/shared
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -452,16 +341,13 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
 
   gateway/data-plane:
     dependencies:
-      '@floway-dev/agent-setup':
+      '@floway-dev/gateway-agent-setup-shared':
         specifier: workspace:*
-        version: link:../../core/agent-setup
-      '@floway-dev/agent-setup-config':
-        specifier: workspace:*
-        version: link:../../core/agent-setup-config
+        version: link:../agent-setup/shared
       '@floway-dev/gateway-catalog':
         specifier: workspace:*
         version: link:../catalog
@@ -485,19 +371,19 @@ importers:
         version: link:../web-search
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../core/http
+        version: link:../../libs/http
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../core/pipeline
+        version: link:../../libs/pipeline
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
       '@floway-dev/translate':
         specifier: workspace:*
-        version: link:../../core/translate
+        version: link:../../libs/translate
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -525,10 +411,10 @@ importers:
     devDependencies:
       '@floway-dev/proxy':
         specifier: workspace:*
-        version: link:../../core/proxy
+        version: link:../../libs/proxy/runtime
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
       '@floway-dev/upstream-copilot':
         specifier: workspace:*
         version: link:../../upstreams/copilot/runtime
@@ -543,13 +429,13 @@ importers:
         version: link:../repo
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../core/http
+        version: link:../../libs/http
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       '@floway-dev/proxy':
         specifier: workspace:*
-        version: link:../../core/proxy
+        version: link:../../libs/proxy/runtime
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -563,15 +449,18 @@ importers:
       '@floway-dev/gateway-contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../repo
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../core/pipeline
+        version: link:../../libs/pipeline
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -584,28 +473,25 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
 
   gateway/repo:
     dependencies:
-      '@floway-dev/agent-setup':
-        specifier: workspace:*
-        version: link:../../core/agent-setup
       '@floway-dev/gateway-access-control':
         specifier: workspace:*
         version: link:../access-control
+      '@floway-dev/gateway-agent-setup':
+        specifier: workspace:*
+        version: link:../agent-setup/runtime
       '@floway-dev/gateway-contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@floway-dev/gateway-dump':
-        specifier: workspace:*
-        version: link:../dump
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -618,7 +504,7 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
       sql.js:
         specifier: ^1.14.1
         version: 1.14.1
@@ -636,20 +522,20 @@ importers:
         version: link:../repo
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       hono:
         specifier: ^4.13.20
         version: 4.13.21
     devDependencies:
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../core/http
+        version: link:../../libs/http
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -694,7 +580,7 @@ importers:
         version: link:../repo
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -707,10 +593,10 @@ importers:
         version: link:../runtime
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../core/http
+        version: link:../../libs/http
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
 
   gateway/web-search:
     dependencies:
@@ -722,17 +608,124 @@ importers:
         version: link:../repo
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
     devDependencies:
       '@floway-dev/gateway-runtime':
         specifier: workspace:*
         version: link:../runtime
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
+
+  libs/http:
+    dependencies:
+      '@noble/hashes':
+        specifier: ^2.2.0
+        version: 2.2.0
+      '@reclaimprotocol/tls':
+        specifier: 0.1.5
+        version: 0.1.5(patch_hash=fd75b05b0a643883395d9f7204121ee76c22bb1532313f14e27b1e06fe4af70e)
+      '@scure/base':
+        specifier: ^2.2.0
+        version: 2.2.0
+    devDependencies:
+      '@peculiar/x509':
+        specifier: ^1.14.3
+        version: 1.14.3
+
+  libs/pipeline: {}
+
+  libs/platform:
+    dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
+      '@scure/base':
+        specifier: ^2.2.0
+        version: 2.2.0
+      image-size:
+        specifier: ^2.0.2
+        version: 2.0.2
+
+  libs/protocols:
+    dependencies:
+      '@discoveryjs/json-ext':
+        specifier: 1.1.0
+        version: 1.1.0(patch_hash=481fc61758af35cca4b19ff47a4f7515c1750ef5fef628a5e2e80fb602f3e4bd)
+      '@scure/base':
+        specifier: ^2.2.0
+        version: 2.2.0
+      big.js:
+        specifier: ^7.0.1
+        version: 7.0.1
+      content-type:
+        specifier: ^2.0.0
+        version: 2.0.0
+      eventsource-parser:
+        specifier: ^3.1.0
+        version: 3.1.0(patch_hash=86168a3936fdfb1a4487d8d4d76c438e545ed6c2b45bd72410df3e5cc0baed78)
+    devDependencies:
+      '@floway-dev/test-utils':
+        specifier: workspace:*
+        version: link:../test-utils
+      '@types/big.js':
+        specifier: ^7.0.0
+        version: 7.0.0
+
+  libs/proxy/runtime:
+    dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../../http
+      '@floway-dev/proxy-shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@noble/ciphers':
+        specifier: ^2.2.0
+        version: 2.2.0
+      '@noble/hashes':
+        specifier: ^2.2.0
+        version: 2.2.0
+      '@reclaimprotocol/tls':
+        specifier: 0.1.5
+        version: 0.1.5(patch_hash=fd75b05b0a643883395d9f7204121ee76c22bb1532313f14e27b1e06fe4af70e)
+      '@scure/base':
+        specifier: ^2.2.0
+        version: 2.2.0
+      ipaddr.js:
+        specifier: 2.5.0
+        version: 2.5.0
+
+  libs/proxy/shared:
+    dependencies:
+      '@scure/base':
+        specifier: ^2.2.0
+        version: 2.2.0
+
+  libs/test-utils:
+    dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
+      '@floway-dev/platform':
+        specifier: workspace:*
+        version: link:../platform
+
+  libs/translate:
+    dependencies:
+      '@floway-dev/protocols':
+        specifier: workspace:*
+        version: link:../protocols
+    devDependencies:
+      '@floway-dev/test-utils':
+        specifier: workspace:*
+        version: link:../test-utils
 
   platforms/cloudflare:
     dependencies:
@@ -756,20 +749,20 @@ importers:
         version: link:../../gateway/scheduled
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../core/http
+        version: link:../../libs/http
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       hono:
         specifier: ^4.13.20
         version: 4.13.21
     devDependencies:
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../core/pipeline
+        version: link:../../libs/pipeline
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -796,10 +789,10 @@ importers:
         version: link:../../gateway/scheduled
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../core/http
+        version: link:../../libs/http
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../core/platform
+        version: link:../../libs/platform
       '@hono/node-server':
         specifier: ^2.0.4
         version: 2.0.4(patch_hash=d2d7dd723760eafc47699c25680db2e507c1fcc890db0a16cdac5ee44a0b8b39)(hono@4.13.21)
@@ -821,10 +814,10 @@ importers:
     devDependencies:
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../core/test-utils
+        version: link:../../libs/test-utils
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -848,7 +841,7 @@ importers:
         version: link:../gateway/repo
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../core/protocols
+        version: link:../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../upstreams/core/runtime
@@ -882,7 +875,7 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../core/test-utils
+        version: link:../libs/test-utils
       '@types/node':
         specifier: ^22
         version: 22.19.19
@@ -897,32 +890,32 @@ importers:
     dependencies:
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../../core/pipeline
+        version: link:../../../libs/pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime
     devDependencies:
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../../core/http
+        version: link:../../../libs/http
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../../core/test-utils
+        version: link:../../../libs/test-utils
 
   upstreams/chatgpt/runtime:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../../core/http
+        version: link:../../../libs/http
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../../core/pipeline
+        version: link:../../../libs/pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime
@@ -938,7 +931,7 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../../core/test-utils
+        version: link:../../../libs/test-utils
 
   upstreams/chatgpt/shared:
     dependencies:
@@ -950,13 +943,13 @@ importers:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../../core/http
+        version: link:../../../libs/http
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../../core/pipeline
+        version: link:../../../libs/pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime
@@ -972,13 +965,13 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../../core/test-utils
+        version: link:../../../libs/test-utils
 
   upstreams/claude-code/shared:
     dependencies:
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../../core/shared
@@ -987,16 +980,16 @@ importers:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../../core/http
+        version: link:../../../libs/http
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../../core/pipeline
+        version: link:../../../libs/pipeline
       '@floway-dev/platform':
         specifier: workspace:*
-        version: link:../../../core/platform
+        version: link:../../../libs/platform
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime
@@ -1012,7 +1005,7 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../../core/test-utils
+        version: link:../../../libs/test-utils
 
   upstreams/copilot/shared:
     dependencies:
@@ -1024,13 +1017,13 @@ importers:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../../core/http
+        version: link:../../../libs/http
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../../core/pipeline
+        version: link:../../../libs/pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../shared
@@ -1039,19 +1032,19 @@ importers:
     dependencies:
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
 
   upstreams/custom/runtime:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../../core/http
+        version: link:../../../libs/http
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../../core/pipeline
+        version: link:../../../libs/pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime
@@ -1061,7 +1054,7 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../../core/test-utils
+        version: link:../../../libs/test-utils
 
   upstreams/custom/shared: {}
 
@@ -1069,13 +1062,13 @@ importers:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../../core/http
+        version: link:../../../libs/http
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../../core/pipeline
+        version: link:../../../libs/pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime
@@ -1085,7 +1078,7 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../../core/test-utils
+        version: link:../../../libs/test-utils
 
   upstreams/kimi-code/shared:
     dependencies:
@@ -1097,13 +1090,13 @@ importers:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../../core/http
+        version: link:../../../libs/http
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../../core/pipeline
+        version: link:../../../libs/pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime
@@ -1113,7 +1106,7 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../../core/test-utils
+        version: link:../../../libs/test-utils
 
   upstreams/ollama/shared:
     dependencies:
@@ -1125,13 +1118,13 @@ importers:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
-        version: link:../../../core/http
+        version: link:../../../libs/http
       '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../../../core/pipeline
+        version: link:../../../libs/pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../../core/protocols
+        version: link:../../../libs/protocols
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime
@@ -1141,7 +1134,7 @@ importers:
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
-        version: link:../../../core/test-utils
+        version: link:../../../libs/test-utils
 
   upstreams/vertex/shared:
     dependencies:
@@ -1151,21 +1144,21 @@ importers:
 
   web/app:
     dependencies:
-      '@floway-dev/agent-setup-config':
-        specifier: workspace:*
-        version: link:../../core/agent-setup-config
       '@floway-dev/gateway-access-control':
         specifier: workspace:*
         version: link:../../gateway/access-control
+      '@floway-dev/gateway-agent-setup-shared':
+        specifier: workspace:*
+        version: link:../../gateway/agent-setup/shared
       '@floway-dev/gateway-contracts':
         specifier: workspace:*
         version: link:../../gateway/contracts
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
-      '@floway-dev/proxy-config':
+        version: link:../../libs/protocols
+      '@floway-dev/proxy-shared':
         specifier: workspace:*
-        version: link:../../core/proxy-config
+        version: link:../../libs/proxy/shared
       '@floway-dev/upstream-chatgpt-shared':
         specifier: workspace:*
         version: link:../../upstreams/chatgpt/shared
@@ -1371,7 +1364,7 @@ importers:
     dependencies:
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
       '@floway-dev/web-lib':
         specifier: workspace:*
         version: link:../lib
@@ -1396,7 +1389,7 @@ importers:
     dependencies:
       '@floway-dev/protocols':
         specifier: workspace:*
-        version: link:../../core/protocols
+        version: link:../../libs/protocols
       '@jridgewell/trace-mapping':
         specifier: ^0.3.31
         version: 0.3.31

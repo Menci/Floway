@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { CustomIngressHeaderRule } from '../src/config.ts';
-import { customUpstreamRegistration } from '../src/index.ts';
+import { customUpstreamRegistration } from '../src/registration.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import {
   isStream,
@@ -15,11 +15,10 @@ import {
   toUpstreamSnapshot,
   type UpstreamModelConfig,
   type ProtocolOp,
-  type UpstreamPipelineRequest,
   type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices, type UpstreamPipelineRequest } from '@floway-dev/upstream/testing';
 
 const HEADER = 'x-route';
 

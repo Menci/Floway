@@ -8,10 +8,10 @@ import { useApiKeysDataStore } from '../components/api-keys/data-store';
 import { ApiKeyDetailPage } from '../components/api-keys/detail-page';
 import { useTranslation } from '../i18n/translation';
 import {
-  DashboardLeavingFrameContext,
   EmptyStateLine,
   OutcomeMessageBar,
   PageHeader,
+  PageLeavingFrameContext,
   Panel,
 } from '@floway-dev/web-ui';
 
@@ -49,7 +49,7 @@ export async function clientLoader() {
 
 export default function DashboardServicesApiKeysDetail({ params }: Route.ComponentProps) {
   const { t } = useTranslation();
-  const leaving = useContext(DashboardLeavingFrameContext);
+  const leaving = useContext(PageLeavingFrameContext);
   const keys = useApiKeysDataStore(state => state.keys);
   const upstreams = useApiKeysDataStore(state => state.upstreams);
   const models = useApiKeysDataStore(state => state.models);

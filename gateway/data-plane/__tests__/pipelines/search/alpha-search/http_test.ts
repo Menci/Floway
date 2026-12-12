@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { app as gatewayApp, buildCustomUpstreamRecord, setupAppTest, warmModelsForTest } from '../../../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import type { resolveConfiguredWebSearchBackend, WebSearchConfig, WebSearchFetchPageRequest, WebSearchFetchPageResult, WebSearchBackend, WebSearchBackendRequest, WebSearchBackendResult } from '@floway-dev/gateway-web-search';
+import type { WebSearchConfig, WebSearchBackend, WebSearchBackendRequest, WebSearchBackendResult } from '@floway-dev/gateway-web-search';
+import type { resolveConfiguredWebSearchBackend, WebSearchFetchPageRequest, WebSearchFetchPageResult } from '@floway-dev/gateway-web-search/testing';
 import { withMockedFetch } from '@floway-dev/test-utils';
 
 // Real provider construction (`createTavilyWebSearchBackend` etc.) hits the

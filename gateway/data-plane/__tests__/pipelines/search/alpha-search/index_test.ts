@@ -20,11 +20,11 @@ import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import type {
-  resolveConfiguredWebSearchBackend,
   WebSearchBackend,
   WebSearchBackendRequest,
   WebSearchConfig,
 } from '@floway-dev/gateway-web-search';
+import type { resolveConfiguredWebSearchBackend } from '@floway-dev/gateway-web-search/testing';
 import {
   compile,
   createHostScope,

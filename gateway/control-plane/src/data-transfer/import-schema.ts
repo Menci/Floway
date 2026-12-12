@@ -25,7 +25,7 @@ import { parseServerSecret, parseDisabledPublicModelIdsWire, isOpenAIResponsesRe
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
 import { BILLING_METRICS, canonicalizePricingSelector, normalizeModelPrefix, type BillingMetric, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
-import { parseProxyUri } from '@floway-dev/proxy-config';
+import { parseProxyUri } from '@floway-dev/proxy-shared';
 import { ALL_UPSTREAM_KINDS, normalizeUpstreamMetricIdentity, parseOptionOverridesWire, type ProxyFallbackEntry, type UpstreamKind, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import { assertAzureUpstreamRecord } from '@floway-dev/upstream-azure';
 import { assertChatGPTUpstreamRecord, assertChatGPTUpstreamState } from '@floway-dev/upstream-chatgpt';

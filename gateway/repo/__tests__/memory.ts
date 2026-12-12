@@ -26,10 +26,6 @@ import type {
   ExpirationSweepCompletion,
   ExpirationSweepClaim,
   ExpirationSweepsRepo,
-  AgentSetupMutation,
-  AgentSetupRecord,
-  AgentSetupRenewal,
-  AgentSetupRepository,
   BackoffRow,
   CatalogUpstreamRow,
   DueModelsRefreshCandidate,
@@ -80,7 +76,6 @@ import type {
   UsersRepo,
 } from '../src/types.ts';
 import { serializeStoredState } from '../src/upstream-json.ts';
-import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
 import {
   accessScopeDepth,
   accessScopeKey,
@@ -92,6 +87,13 @@ import {
   type AccessRecordInput,
   validateAccessRecordInput,
 } from '@floway-dev/gateway-access-control';
+import {
+  type AgentSetupMutation,
+  type AgentSetupRecord,
+  type AgentSetupRenewal,
+  type AgentSetupRepository,
+  AgentSetupTokenCollisionError,
+} from '@floway-dev/gateway-agent-setup';
 import {
   assertWebSearchBackendName,
   usageMetricRows,
@@ -109,7 +111,8 @@ import {
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
-import { hasLocalManualCatalog, normalizeOptionOverrides, normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { hasLocalManualCatalog, normalizeOptionOverrides, normalizeUpstreamMetricIdentity, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { upstreamMetricIdentityKey } from '@floway-dev/upstream/testing';
 
 const SEED_ADMIN_USER: User = {
   id: SEED_ADMIN_USER_ID,

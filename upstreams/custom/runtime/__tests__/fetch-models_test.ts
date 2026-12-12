@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { assertCustomUpstreamRecord, fetchCustomModels } from '../src/index.ts';
+import { assertCustomUpstreamRecord } from '../src/config.ts';
+import { fetchCustomModels } from '../src/fetch-models.ts';
 import { directFetcher } from '@floway-dev/http';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 

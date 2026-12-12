@@ -1,1 +1,9 @@
-export * from './model-id.ts';
+export {
+  assertAnthropicPublisher,
+  assertVertexManualModel,
+  isAnthropicVertexModelId,
+  isValidVertexModelId,
+  isVertexEndpointKey,
+  splitVertexModelId,
+  VERTEX_CHAT_ENDPOINT_KEYS,
+} from './model-id.ts';

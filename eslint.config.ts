@@ -49,7 +49,7 @@ const RESTRICTED_IMPORT_PATTERNS = [
 const packageAndSubpaths = (packages: readonly string[]) =>
   packages.flatMap(pkg => [pkg, `${pkg}/*`]);
 
-const CORE_LAYER_PATTERNS = [
+const LIBS_LAYER_PATTERNS = [
   {
     group: [
       '@floway-dev/upstream',
@@ -62,7 +62,7 @@ const CORE_LAYER_PATTERNS = [
       '@floway-dev/web/*',
       '@floway-dev/web-*',
     ],
-    message: 'core/* packages cannot import upstreams/*, gateway/*, web/*, or platforms/*.',
+    message: 'libs/* and libs/*/* packages cannot import upstreams/*, gateway/*, web/*, or platforms/*.',
   },
 ];
 
@@ -93,6 +93,7 @@ const GATEWAY_LAYER_PATTERNS = [
 
 const SERVER_RUNTIME_PACKAGES = [
   '@floway-dev/gateway',
+  '@floway-dev/gateway-agent-setup',
   '@floway-dev/gateway-catalog',
   '@floway-dev/gateway-data-plane',
   '@floway-dev/gateway-dial',
@@ -106,7 +107,6 @@ const SERVER_RUNTIME_PACKAGES = [
   '@floway-dev/platform',
   '@floway-dev/proxy',
   '@floway-dev/translate',
-  '@floway-dev/agent-setup',
   '@floway-dev/upstream',
   '@floway-dev/upstream-azure',
   '@floway-dev/upstream-chatgpt',
@@ -154,9 +154,6 @@ const WEB_SUPPORT_DOMAIN_PATTERN = {
     '@floway-dev/upstream',
     '@floway-dev/upstream/*',
     '@floway-dev/upstream-*',
-    '@floway-dev/agent-setup',
-    '@floway-dev/agent-setup/*',
-    '@floway-dev/agent-setup-*',
     '@floway-dev/proxy',
     '@floway-dev/proxy/*',
     '@floway-dev/proxy-*',
@@ -245,12 +242,12 @@ const WEB_COMMON_SYNTAX_RULES = [
 ];
 
 const SERVER_RUNTIME_DIRS = [
-  './core/http',
-  './core/pipeline',
-  './core/platform',
-  './core/proxy',
-  './core/agent-setup',
-  './core/translate',
+  './libs/http',
+  './libs/pipeline',
+  './libs/platform',
+  './libs/proxy/runtime',
+  './libs/translate',
+  './gateway/agent-setup/runtime',
   './gateway/app',
   './gateway/catalog',
   './gateway/data-plane',
@@ -263,11 +260,11 @@ const SERVER_RUNTIME_DIRS = [
 ];
 
 const BROWSER_SHARED_SRC_DIRS = [
-  './core/protocols/src',
-  './core/proxy-config/src',
-  './core/agent-setup-config/src',
+  './libs/protocols/src',
+  './libs/*/shared/src/**',
   './upstreams/*/shared/src/**',
   './gateway/access-control/src',
+  './gateway/*/shared/src/**',
   './gateway/contracts/src',
 ];
 
@@ -311,17 +308,17 @@ const commonConfig: Linter.Config = {
     'import/no-restricted-paths': ['error', {
       basePath: import.meta.dirname,
       zones: [
-        { target: './platforms/cloudflare', from: './platforms/node', message: 'Platform-target apps cannot import each other; share via core/ or gateway/.' },
-        { target: './platforms/node', from: './platforms/cloudflare', message: 'Platform-target apps cannot import each other; share via core/ or gateway/.' },
-        { target: './core', from: ['./upstreams', './gateway', './web', './platforms'], message: 'core/* packages cannot import upstreams/*, gateway/*, web/*, or platforms/*.' },
+        { target: './platforms/cloudflare', from: './platforms/node', message: 'Platform-target apps cannot import each other; share via libs/ or gateway/.' },
+        { target: './platforms/node', from: './platforms/cloudflare', message: 'Platform-target apps cannot import each other; share via libs/ or gateway/.' },
+        { target: './libs', from: ['./upstreams', './gateway', './web', './platforms'], message: 'libs/* and libs/*/* packages cannot import upstreams/*, gateway/*, web/*, or platforms/*.' },
         { target: './upstreams', from: ['./gateway', './web', './platforms'], message: 'upstreams/* packages cannot import gateway/*, web/*, or platforms/*.' },
         { target: './gateway', from: ['./web', './platforms'], message: 'gateway/* packages cannot import web/* or platforms/*.' },
-        { target: './web', from: ['./platforms', './core/test-utils', ...SERVER_RUNTIME_DIRS], message: 'Web packages cannot import server runtime packages.' },
-        { target: './web', from: './upstreams/*/runtime/**', message: 'Web packages cannot import upstream runtime packages.' },
+        { target: './web', from: ['./platforms', './libs/test-utils', ...SERVER_RUNTIME_DIRS], message: 'Web packages cannot import server runtime packages.' },
+        { target: './web', from: ['./libs/*/runtime/**', './upstreams/*/runtime/**', './gateway/*/runtime/**'], message: 'Web packages cannot import runtime packages.' },
         { target: './web', from: './gateway/control-plane', except: ['./src/app-type.ts'], message: 'Web packages may only import types from @floway-dev/gateway-control-plane/app-type.' },
-        { target: WEB_SUPPORT_SRC_DIRS, from: ['./web/app', './gateway', './upstreams', './core/agent-setup', './core/agent-setup-config', './core/proxy', './core/proxy-config'], message: 'Shared web support packages cannot import web/app or domain packages.' },
+        { target: WEB_SUPPORT_SRC_DIRS, from: ['./web/app', './gateway', './upstreams', './libs/proxy'], message: 'Shared web support packages cannot import web/app or domain packages.' },
         { target: BROWSER_SHARED_SRC_DIRS, from: [...SERVER_RUNTIME_DIRS, './gateway/control-plane'], message: 'Browser-shared packages cannot import server runtime packages.' },
-        { target: BROWSER_SHARED_SRC_DIRS, from: './upstreams/*/runtime/**', message: 'Browser-shared packages cannot import upstream runtime packages.' },
+        { target: BROWSER_SHARED_SRC_DIRS, from: ['./libs/*/runtime/**', './upstreams/*/runtime/**', './gateway/*/runtime/**'], message: 'Browser-shared packages cannot import runtime packages.' },
       ],
     }],
 
@@ -452,13 +449,13 @@ const config: Linter.Config[] = [
   },
   {
     files: [
-      'core/agent-setup/scripts/**/*.ts',
-      'core/agent-setup/installers/node/*.mjs',
+      'gateway/agent-setup/runtime/scripts/**/*.ts',
+      'gateway/agent-setup/runtime/installers/node/*.mjs',
     ],
     languageOptions: {
       parserOptions: {
         ...parserOptions,
-        project: ['./core/agent-setup/tsconfig.scripts.json'],
+        project: ['./gateway/agent-setup/runtime/tsconfig.scripts.json'],
       },
     },
   },
@@ -468,7 +465,7 @@ const config: Linter.Config[] = [
     // Blobs deliberately as fixtures for code that must accept a caller-supplied
     // one — the hazard is retention across a long-lived process.
     files: [
-      'core/**/*.ts',
+      'libs/**/*.ts',
       'upstreams/*/shared/**/*.ts',
       'upstreams/*/runtime/**/*.ts',
       'gateway/**/*.ts',
@@ -485,41 +482,41 @@ const config: Linter.Config[] = [
     },
   },
   {
-    files: ['core/**/*.ts'],
+    files: ['libs/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
-          ...CORE_LAYER_PATTERNS,
+          ...LIBS_LAYER_PATTERNS,
         ],
       }],
     },
   },
   {
-    files: ['core/pipeline/src/core/*.ts'],
+    files: ['libs/pipeline/src/core/*.ts'],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
-          ...CORE_LAYER_PATTERNS,
+          ...LIBS_LAYER_PATTERNS,
           {
             group: ['../*', '@floway-dev/pipeline'],
-            message: 'core/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
+            message: 'libs/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
           },
         ],
       }],
     },
   },
   {
-    files: ['core/pipeline/src/core/*/*.ts'],
+    files: ['libs/pipeline/src/core/*/*.ts'],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
-          ...CORE_LAYER_PATTERNS,
+          ...LIBS_LAYER_PATTERNS,
           {
             group: ['../../*', '@floway-dev/pipeline'],
-            message: 'core/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
+            message: 'libs/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
           },
         ],
       }],
@@ -527,15 +524,14 @@ const config: Linter.Config[] = [
   },
   {
     files: [
-      'core/protocols/src/**/*.ts',
-      'core/proxy-config/src/**/*.ts',
-      'core/agent-setup-config/src/**/*.ts',
+      'libs/protocols/src/**/*.ts',
+      'libs/*/shared/src/**/*.ts',
     ],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
-          ...CORE_LAYER_PATTERNS,
+          ...LIBS_LAYER_PATTERNS,
           ...BROWSER_SHARED_PATTERNS,
         ],
       }],
@@ -578,6 +574,7 @@ const config: Linter.Config[] = [
   {
     files: [
       'gateway/access-control/src/**/*.ts',
+      'gateway/*/shared/src/**/*.ts',
       'gateway/contracts/src/**/*.ts',
     ],
     rules: {
@@ -717,14 +714,15 @@ const config: Linter.Config[] = [
   },
   {
     files: [
-      'core/*/__tests__/**/*.ts',
-      'core/test-utils/**/*.ts',
+      'libs/*/__tests__/**/*.ts',
+      'libs/*/*/__tests__/**/*.ts',
+      'libs/test-utils/**/*.ts',
     ],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...BASE_RESTRICTED_IMPORT_PATTERNS,
-          ...CORE_LAYER_PATTERNS,
+          ...LIBS_LAYER_PATTERNS,
         ],
       }],
     },
@@ -741,7 +739,10 @@ const config: Linter.Config[] = [
     },
   },
   {
-    files: ['gateway/*/__tests__/**/*.ts'],
+    files: [
+      'gateway/*/__tests__/**/*.ts',
+      'gateway/*/*/__tests__/**/*.ts',
+    ],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [

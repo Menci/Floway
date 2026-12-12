@@ -1,6 +1,5 @@
-export { resolveConfiguredWebSearchBackend, testWebSearchConfigConnection } from './backend.ts';
+export { testWebSearchConfigConnection } from './backend.ts';
 export {
-  DEFAULT_WEB_SEARCH_CONFIG,
   loadWebSearchConfig,
   parseWebSearchConfigDefault,
   parseWebSearchConfigStrict,
@@ -43,6 +42,4 @@ export type {
   WebSearchBackendRequest,
   WebSearchBackendResult,
   WebSearchConfig,
-  WebSearchFetchPageRequest,
-  WebSearchFetchPageResult,
 } from './types.ts';

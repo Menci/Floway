@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@floway-dev/gateway-contracts": "workspace:*",
+    "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/protocols": "workspace:*",

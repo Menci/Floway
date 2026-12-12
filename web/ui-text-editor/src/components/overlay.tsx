@@ -28,7 +28,7 @@ import {
   sharedUiTextEditorRegistry,
   type HitTarget,
 } from '../dom-registry';
-import { UiTextEditorInternalContext, setUiTextEditorFreezeActive } from '../freeze';
+import { UiTextEditorInternalContext, setUiTextEditorFreezeActive } from '../freeze-controller';
 import { setUiTextEditorTrackingActive } from '../markers';
 import { isUiTextEditorEnabled } from '../mirror';
 import { SHORT_LANGUAGE_LABELS, useUiTextEditorStore } from '../store';

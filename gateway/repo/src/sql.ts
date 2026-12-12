@@ -19,10 +19,6 @@ import type {
   GroupMembership,
   GroupWithMembers,
   GroupsRepo,
-  AgentSetupMutation,
-  AgentSetupRecord,
-  AgentSetupRenewal,
-  AgentSetupRepository,
   BackoffRow,
   ModelAliasesRepo,
   ModelAliasRecord,
@@ -55,7 +51,6 @@ import type {
 import { SqlUpstreamMetricsRepo } from './upstream-metrics-sql.ts';
 import { SqlUpstreamModelsRepo, SqlUpstreamRepo } from './upstream-models-sql.ts';
 import { querySqlUsageOverview } from './usage-overview-sql.ts';
-import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
 import {
   accessScopeDepth,
   accessScopeKey,
@@ -70,6 +65,13 @@ import {
   type AccessValues,
   validateAccessRecordInput,
 } from '@floway-dev/gateway-access-control';
+import {
+  type AgentSetupMutation,
+  type AgentSetupRecord,
+  type AgentSetupRenewal,
+  type AgentSetupRepository,
+  AgentSetupTokenCollisionError,
+} from '@floway-dev/gateway-agent-setup';
 import { assertWebSearchBackendName, parsePerformanceOperation, usageMetricRows } from '@floway-dev/gateway-contracts';
 import type {
   PerformanceBucketRow,

@@ -17,7 +17,7 @@ import { ProxyForm, type ProxyTestResult } from './form';
 import { api, callApi } from '../../api/client';
 import type { ProxyRecord, BackoffRow } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import type { ProxyConfig } from '@floway-dev/proxy-config';
+import type { ProxyConfig } from '@floway-dev/proxy-shared';
 import { DialogShell, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

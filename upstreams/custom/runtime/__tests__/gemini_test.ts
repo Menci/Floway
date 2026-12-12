@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { customUpstreamRegistration } from '../src/index.ts';
+import { customUpstreamRegistration } from '../src/registration.ts';
 import { directFetcher, isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
 import type { HostScope } from '@floway-dev/pipeline';
 import { jsonResponse, runPipeline, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
@@ -8,11 +8,10 @@ import {
   toUpstreamSnapshot,
   type UpstreamModelConfig,
   type ProtocolOp,
-  type UpstreamPipelineRequest,
   type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices, type UpstreamPipelineRequest } from '@floway-dev/upstream/testing';
 
 const readBodyJson = async (body: FetchInit['body']): Promise<unknown> =>
   JSON.parse(await new Response(isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null)).text());

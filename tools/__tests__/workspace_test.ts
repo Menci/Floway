@@ -24,13 +24,41 @@ afterEach(() => {
 });
 
 describe('workspace discovery', () => {
-  it('discovers workspace packages, tsconfigs, and vitest configs from pnpm-workspace.yaml', () => {
-    const root = makeRepo('packages:\n- core/* # unindented valid YAML\n- upstreams/*/*\n- tools\n');
-    mkdirSync(join(root, 'core/a'), { recursive: true });
-    writeFileSync(join(root, 'core/a/package.json'), '{}');
-    writeFileSync(join(root, 'core/a/tsconfig.json'), '{}');
-    writeFileSync(join(root, 'core/a/tsconfig.scripts.json'), '{}');
-    writeFileSync(join(root, 'core/a/vitest.config.ts'), '');
+  it('discovers 1-level and nested domain packages, tsconfigs, and vitest configs without duplicates', () => {
+    const root = makeRepo([
+      'packages:',
+      '- libs/* # unindented valid YAML',
+      '- libs/*/*',
+      '- libs/a',
+      '- gateway/*',
+      '- gateway/*/*',
+      '- upstreams/*/*',
+      '- tools',
+      '',
+    ].join('\n'));
+    mkdirSync(join(root, 'libs/a'), { recursive: true });
+    writeFileSync(join(root, 'libs/a/package.json'), '{}');
+    writeFileSync(join(root, 'libs/a/tsconfig.json'), '{}');
+    writeFileSync(join(root, 'libs/a/vitest.config.ts'), '');
+    mkdirSync(join(root, 'libs/proxy/shared'), { recursive: true });
+    writeFileSync(join(root, 'libs/proxy/shared/package.json'), '{}');
+    writeFileSync(join(root, 'libs/proxy/shared/tsconfig.json'), '{}');
+    mkdirSync(join(root, 'libs/proxy/runtime'), { recursive: true });
+    writeFileSync(join(root, 'libs/proxy/runtime/package.json'), '{}');
+    writeFileSync(join(root, 'libs/proxy/runtime/tsconfig.json'), '{}');
+    writeFileSync(join(root, 'libs/proxy/runtime/vitest.config.ts'), '');
+    mkdirSync(join(root, 'gateway/app'), { recursive: true });
+    writeFileSync(join(root, 'gateway/app/package.json'), '{}');
+    writeFileSync(join(root, 'gateway/app/tsconfig.json'), '{}');
+    mkdirSync(join(root, 'gateway/agent-setup/shared'), { recursive: true });
+    writeFileSync(join(root, 'gateway/agent-setup/shared/package.json'), '{}');
+    writeFileSync(join(root, 'gateway/agent-setup/shared/tsconfig.json'), '{}');
+    mkdirSync(join(root, 'gateway/agent-setup/runtime'), { recursive: true });
+    writeFileSync(join(root, 'gateway/agent-setup/runtime/package.json'), '{}');
+    writeFileSync(join(root, 'gateway/agent-setup/runtime/tsconfig.json'), '{}');
+    writeFileSync(join(root, 'gateway/agent-setup/runtime/tsconfig.scripts.json'), '{}');
+    writeFileSync(join(root, 'gateway/agent-setup/runtime/vitest.config.ts'), '');
+    writeFileSync(join(root, 'gateway/agent-setup/runtime/vitest.installers.config.ts'), '');
     mkdirSync(join(root, 'upstreams/v/runtime'), { recursive: true });
     writeFileSync(join(root, 'upstreams/v/runtime/package.json'), '{}');
     writeFileSync(join(root, 'upstreams/v/runtime/tsconfig.json'), '{}');
@@ -38,14 +66,65 @@ describe('workspace discovery', () => {
     writeFileSync(join(root, 'tools/package.json'), '{}');
     writeFileSync(join(root, 'tsconfig.scripts.json'), '{}');
 
-    expect(discoverWorkspacePackageDirs(root)).toEqual(['core/a', 'tools', 'upstreams/v/runtime']);
+    expect(discoverWorkspacePackageDirs(root)).toEqual([
+      'gateway/agent-setup/runtime',
+      'gateway/agent-setup/shared',
+      'gateway/app',
+      'libs/a',
+      'libs/proxy/runtime',
+      'libs/proxy/shared',
+      'tools',
+      'upstreams/v/runtime',
+    ]);
     expect(discoverWorkspaceTsconfigs(root)).toEqual([
-      './core/a/tsconfig.json',
-      './core/a/tsconfig.scripts.json',
+      './gateway/agent-setup/runtime/tsconfig.json',
+      './gateway/agent-setup/runtime/tsconfig.scripts.json',
+      './gateway/agent-setup/shared/tsconfig.json',
+      './gateway/app/tsconfig.json',
+      './libs/a/tsconfig.json',
+      './libs/proxy/runtime/tsconfig.json',
+      './libs/proxy/shared/tsconfig.json',
       './tsconfig.scripts.json',
       './upstreams/v/runtime/tsconfig.json',
     ]);
-    expect(discoverWorkspaceVitestConfigs(root)).toEqual(['core/a/vitest.config.ts']);
+    expect(discoverWorkspaceVitestConfigs(root)).toEqual([
+      'gateway/agent-setup/runtime/vitest.config.ts',
+      'gateway/agent-setup/runtime/vitest.installers.config.ts',
+      'libs/a/vitest.config.ts',
+      'libs/proxy/runtime/vitest.config.ts',
+    ]);
+  });
+
+  it('discovers the repository workspace layout including nested domain packages', () => {
+    const dirs = discoverWorkspacePackageDirs();
+    expect(new Set(dirs).size).toBe(dirs.length);
+    expect(dirs).toEqual(expect.arrayContaining([
+      'libs/http',
+      'libs/protocols',
+      'libs/proxy/shared',
+      'libs/proxy/runtime',
+      'libs/test-utils',
+      'gateway/app',
+      'gateway/agent-setup/shared',
+      'gateway/agent-setup/runtime',
+      'upstreams/core/shared',
+      'upstreams/core/runtime',
+      'web/app',
+      'platforms/cloudflare',
+      'platforms/node',
+      'tools',
+    ]));
+    expect(dirs).not.toContain('libs/proxy');
+    expect(dirs).not.toContain('gateway/agent-setup');
+    expect(dirs).not.toContain('upstreams/core');
+
+    const tsconfigs = discoverWorkspaceTsconfigs();
+    expect(tsconfigs).toContain('./libs/proxy/shared/tsconfig.json');
+    expect(tsconfigs).toContain('./gateway/agent-setup/runtime/tsconfig.scripts.json');
+
+    const vitests = discoverWorkspaceVitestConfigs();
+    expect(vitests).toContain('libs/proxy/runtime/vitest.config.ts');
+    expect(vitests).toContain('gateway/agent-setup/runtime/vitest.installers.config.ts');
   });
 
   it('throws when a pattern matches zero workspace packages', () => {
@@ -54,9 +133,9 @@ describe('workspace discovery', () => {
   });
 
   it('rejects negated patterns instead of silently misinterpreting them', () => {
-    const root = makeRepo("packages:\n  - core/*\n  - '!core/ignored'\n");
-    mkdirSync(join(root, 'core/a'), { recursive: true });
-    writeFileSync(join(root, 'core/a/package.json'), '{}');
+    const root = makeRepo("packages:\n  - libs/*\n  - '!libs/ignored'\n");
+    mkdirSync(join(root, 'libs/a'), { recursive: true });
+    writeFileSync(join(root, 'libs/a/package.json'), '{}');
     expect(() => discoverWorkspacePackageDirs(root)).toThrow(/Negated pnpm-workspace\.yaml pattern/);
   });
 });

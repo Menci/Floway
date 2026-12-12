@@ -3,7 +3,8 @@ import { afterEach, beforeEach, test } from 'vitest';
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
 import type { SerializedBackoffRow } from '@floway-dev/gateway-contracts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { initSocketDial, resetSocketDialForTesting, type SocketDial } from '@floway-dev/platform';
+import { initSocketDial, type SocketDial } from '@floway-dev/platform';
+import { resetSocketDialForTesting } from '@floway-dev/platform/testing';
 import { assertEquals, assertExists } from '@floway-dev/test-utils';
 
 // Stub SocketDial so the test endpoint hits a deterministic error path

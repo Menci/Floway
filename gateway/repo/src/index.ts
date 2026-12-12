@@ -1,13 +1,11 @@
 import type { Repo } from './types.ts';
 import { createUpstreamMetricsRecorder } from './upstream-metrics-recorder.ts';
-import { initDumpUpstreamLookup } from '@floway-dev/gateway-dump';
 import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 let _repo: Repo | null = null;
 
 export function initRepo(repo: Repo): void {
   _repo = repo;
-  initDumpUpstreamLookup(repo);
 }
 
 export function getRepo(): Repo {
@@ -20,22 +18,81 @@ export const createUpstreamRuntimeRepo = (repo: Repo): UpstreamRuntimeRepo => ({
   recordUpstreamMetric: createUpstreamMetricsRecorder(repo),
 });
 
-export * from './disabled-public-models.ts';
-export { FileDumpStore } from './dump-store.ts';
-export * from './group-names.ts';
-export * from './models-cache-contract.ts';
-export * from './models-refresh-backoff.ts';
-export * from './openai-responses-clone.ts';
-export * from './openai-responses-hash.ts';
-export * from './openai-responses-payload.ts';
-export * from './openai-responses-retention.ts';
-export * from './openai-responses-snapshot-codec.ts';
-export * from './proxy-fallback-list.ts';
-export * from './seed-admin.ts';
-export * from './server-secret.ts';
+export {
+  normalizeDisabledPublicModelIds,
+  parseDisabledPublicModelIdsWire,
+} from './disabled-public-models.ts';
+export { groupNameKey } from './group-names.ts';
+export { gunzipBytes, gzipBytes } from './gzip.ts';
+export { isModelsCacheDue, MODEL_CATALOG_REVISION } from './models-cache-contract.ts';
+export { modelsRefreshRetryAt } from './models-refresh-backoff.ts';
+export {
+  assertSameStoredOpenAIResponsesItem,
+  cloneStoredOpenAIResponsesItem,
+  cloneStoredOpenAIResponsesSnapshot,
+  compareOpenAIResponsesItemsByFreshness,
+  scopedOpenAIResponsesKey,
+} from './openai-responses-clone.ts';
+export { hashOpenAIResponsesJson } from './openai-responses-hash.ts';
+export {
+  isOpenAIResponsesRetentionSeconds,
+  OPENAI_RESPONSES_REFRESH_GRANULARITY_MS,
+  OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+  OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
+  openaiResponsesStateCutoff,
+  quantizeOpenAIResponsesRefreshedAt,
+} from './openai-responses-retention.ts';
+export {
+  DIRECT_CONNECT_ID,
+  DIRECT_FALLBACK_IDS,
+  DIRECT_FETCH_ID,
+  entryMatchesColo,
+  isDirectFallbackId,
+  normalizeProxyFallbackList,
+} from './proxy-fallback-list.ts';
+export { SEED_ADMIN_USER_ID } from './seed-admin.ts';
+export {
+  generateServerSecret,
+  parseServerSecret,
+  serverSecretBytes,
+} from './server-secret.ts';
+export { SPILLED_FILE_STAGE_GRACE_MS } from './spilled-files-policy.ts';
 export { SqlRepo } from './sql.ts';
-export * from './telemetry-bucket-sql.ts';
-export * from './types.ts';
-export * from './upstream-codecs.ts';
-export * from './upstream-json.ts';
-export { normalizeUpstreamHue, UPSTREAM_HUE_DEGREES } from './upstream-parse.ts';
+export {
+  type OverviewBucket,
+  overviewBucketId,
+  overviewBucketKey,
+} from './telemetry-bucket-sql.ts';
+export type {
+  ApiKey,
+  BackoffRow,
+  CatalogUpstreamRow,
+  ExpirationDomain,
+  ExpirationSweepCompletion,
+  Group,
+  ModelAliasesRepo,
+  ModelAliasRecord,
+  PerformanceSliceQuery,
+  ProxyRecord,
+  Repo,
+  ResolvedUpstreamModelMatch,
+  ScheduledMaintenanceRepo,
+  SiteSettings,
+  StoredOpenAIResponsesItem,
+  StoredOpenAIResponsesSnapshot,
+  StoredUpstreamMeta,
+  StoredUpstreamRecord,
+  UpstreamCatalogFilter,
+  UpstreamModelEntry,
+  UpstreamModelsWritePayload,
+  User,
+  UserDirectory,
+  UserPreferencesRepo,
+} from './types.ts';
+export { serializeStoredConfig, serializeStoredState } from './upstream-json.ts';
+export {
+  normalizeUpstreamHue,
+  parseUpstreamHue,
+  parseUpstreamKind,
+  UPSTREAM_HUE_DEGREES,
+} from './upstream-parse.ts';

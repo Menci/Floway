@@ -10,7 +10,18 @@ import {
   type ChatGPTAccountCredential,
 } from '@floway-dev/upstream-chatgpt-shared';
 
-export * from '@floway-dev/upstream-chatgpt-shared';
+export {
+  assertChatGPTUpstreamState,
+  findChatGPTAccountIndex,
+  readChatGPTUpstreamState,
+  replaceChatGPTAccount,
+  type ChatGPTAccessTokenEntry,
+  type ChatGPTAccountCredential,
+  type ChatGPTQuotaSnapshot,
+  type ChatGPTQuotaSnapshotEntryMap,
+  type ChatGPTQuotaSnapshotMap,
+  type ChatGPTUpstreamState,
+} from '@floway-dev/upstream-chatgpt-shared';
 
 // State-transition writes for both planes. The operator-facing refresh handler
 // in the gateway delegates to these so the provider owns its own state writes,

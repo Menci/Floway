@@ -24,5 +24,3 @@ export const createControlPlaneApp = () =>
     .use('*', logger())
     .use('*', cors())
     .route('/', controlPlaneRoutes);
-
-export type ControlPlaneAppType = ReturnType<typeof createControlPlaneApp>;

@@ -3,7 +3,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { scheduleModelsCacheRefreshes } from '../src/models-refresh.ts';
 import { initRepo, MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { initSocketDial, resetSocketDialForTesting } from '@floway-dev/platform';
+import { initSocketDial } from '@floway-dev/platform';
+import { resetSocketDialForTesting } from '@floway-dev/platform/testing';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 

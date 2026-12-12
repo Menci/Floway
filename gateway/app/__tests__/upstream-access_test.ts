@@ -5,7 +5,7 @@ import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { assertEquals, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
-import { projectCustomModels } from '@floway-dev/upstream-custom';
+import { projectCustomModels } from '@floway-dev/upstream-custom/testing';
 
 const cases: Array<{ name: string; access: 'all' | 'none' | 'up_a' | 'up_b'; keyCap: string[] | null; models: string[] }> = [
   { name: 'all Model.Use grants and an inheriting key', access: 'all', keyCap: null, models: ['model_a', 'model_b'] },

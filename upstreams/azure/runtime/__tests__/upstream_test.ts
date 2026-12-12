@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
-import { azureUpstreamRegistration } from '../src/index.ts';
 import { azurePipelines } from '../src/pipelines/index.ts';
+import { azureUpstreamRegistration } from '../src/registration.ts';
 import { directFetcher, isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
 import {
   compose,
@@ -25,13 +25,12 @@ import {
   type UpstreamModel,
   type UpstreamModelConfig,
   type ProtocolOpMap,
-  type UpstreamPipelineRequest,
   type OperationResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
-import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices, type UpstreamPipelineRequest } from '@floway-dev/upstream/testing';
 
 type AzureOp = keyof typeof azurePipelines;
 type AzureDirectRequest<Op extends AzureOp> =

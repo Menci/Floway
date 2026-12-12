@@ -3,17 +3,17 @@ import { createPortal } from 'react-dom';
 
 import { BreadcrumbHeader, type BreadcrumbSegment } from './breadcrumb-header';
 
-export interface DashboardHeaderHost {
+export interface PageHeaderHost {
   host: HTMLDivElement | null;
 }
 
-// Provided by DashboardShell so every dashboard route projects its title or
-// breadcrumb bar into one stationary pinned header slot above the transitioning
-// body frame, matching WinUI's NavigationView.Header behavior. Outside the
-// shell (e.g. standalone component tests), the context is null and the header
-// renders inline.
-export const DashboardHeaderHostContext = createContext<DashboardHeaderHost | null>(null);
-export const DashboardLeavingFrameContext = createContext(false);
+// Provided by an app shell so every route projects its title or breadcrumb bar
+// into one stationary pinned header slot above the transitioning body frame,
+// matching WinUI's NavigationView.Header behavior. Outside a shell (e.g.
+// standalone component tests), the context is null and the header renders
+// inline.
+export const PageHeaderHostContext = createContext<PageHeaderHost | null>(null);
+export const PageLeavingFrameContext = createContext(false);
 
 export function PageHeader({
   actions,
@@ -28,8 +28,8 @@ export function PageHeader({
   segments?: readonly BreadcrumbSegment[] | undefined;
   title?: string | undefined;
 }) {
-  const headerHost = useContext(DashboardHeaderHostContext);
-  const leaving = useContext(DashboardLeavingFrameContext);
+  const headerHost = useContext(PageHeaderHostContext);
+  const leaving = useContext(PageLeavingFrameContext);
   if (leaving) return null;
 
   const resolvedSegments: readonly BreadcrumbSegment[] = segments
