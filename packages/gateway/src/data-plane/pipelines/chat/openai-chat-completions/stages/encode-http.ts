@@ -1,4 +1,5 @@
 import {
+  COMMENT_KEEP_ALIVE,
   createEncodeDualModeHttpStage,
   jsonRenderedHttpError,
   type GatewayServices,
@@ -13,7 +14,6 @@ import { err, ok, required } from '@floway-dev/pipeline';
 import {
   doneFrame,
   eventFrame,
-  sseCommentFrame,
   sseFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
@@ -26,7 +26,6 @@ import {
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 
-const KEEP_ALIVE_FRAME: SseWritableFrame = sseCommentFrame('keepalive');
 const DONE_FRAME: SseWritableFrame = sseFrame('[DONE]');
 
 const createOpenAIChatCompletionsCollector = (
@@ -67,7 +66,7 @@ export const encodeOpenAIChatCompletionsHttpStage = createEncodeDualModeHttpStag
   createSseHandlers: ({ includeUsage }) => {
     let sawErrorEvent = false;
     return {
-      keepAliveFrame: KEEP_ALIVE_FRAME,
+      keepAliveFrame: COMMENT_KEEP_ALIVE,
       panicLogMessage: 'Mid-stream panic while encoding OpenAI Chat Completions SSE response',
       onEvent: (event, producer) => {
         const frame = eventFrame(event);

@@ -18,6 +18,7 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  openaiEarlyStreamPolicy,
   runFailoverStage,
 } from '../../common/index.ts';
 import { openaiPanicResponse } from '../../common/lib/openai-errors.ts';
@@ -78,4 +79,5 @@ export const openaiChatCompletionsEntry = {
     ],
   })),
   panicResponse: openaiPanicResponse,
+  earlyStream: openaiEarlyStreamPolicy('openaiChatCompletions'),
 };

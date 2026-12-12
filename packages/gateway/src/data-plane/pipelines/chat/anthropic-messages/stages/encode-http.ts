@@ -1,8 +1,12 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
   createEncodeDualModeHttpStage,
+  extractBufferedJsonOrText,
+  isJsonStreamRequest,
   jsonRenderedHttpError,
+  type EarlyStreamRoutePolicy,
   type GatewayServices,
+  type InboundHttpResponseValue,
   type StreamCollector,
 } from '../../../common/index.ts';
 import {
@@ -21,6 +25,7 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import {
   eventFrame,
+  isJsonObject,
   sseFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
@@ -107,3 +112,30 @@ export const encodeAnthropicMessagesHttpStage = createEncodeDualModeHttpStage('a
     onPanic: (panic, producer) => [encodeAnthropicSseFailure(panic, producer.services.dump)],
   }),
 });
+
+const formatAnthropicEarlyError = (
+  response: InboundHttpResponseValue,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const { parsed, text } = extractBufferedJsonOrText(response);
+  const event = isJsonObject(parsed) && parsed.type === 'error' && isJsonObject(parsed.error)
+    ? parsed
+    : {
+        type: 'error',
+        error: {
+          type: 'api_error',
+          message: isJsonObject(parsed) && isJsonObject(parsed.error) && typeof parsed.error.message === 'string'
+            ? parsed.error.message
+            : text || `HTTP ${response.head.status}`,
+        },
+      };
+  dump?.frame(eventFrame(event));
+  return [sseFrame(JSON.stringify(event), 'error')];
+};
+
+export const anthropicMessagesEarlyStream: EarlyStreamRoutePolicy = {
+  protocol: 'anthropicMessages',
+  isStreamingRequest: isJsonStreamRequest,
+  keepAliveFrame: () => KEEP_ALIVE_FRAME,
+  formatBufferedErrorFrames: formatAnthropicEarlyError,
+};

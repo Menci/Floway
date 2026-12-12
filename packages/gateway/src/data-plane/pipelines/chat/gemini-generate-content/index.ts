@@ -11,7 +11,10 @@ import {
 } from './lib/encode-http.ts';
 import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
 import { adaptGeminiGenerateContentTranslatedStage } from './stages/adapt-translated.ts';
-import { encodeGeminiGenerateContentHttpStage } from './stages/encode-http.ts';
+import {
+  encodeGeminiGenerateContentHttpStage,
+  geminiGenerateContentEarlyStream,
+} from './stages/encode-http.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
@@ -91,4 +94,5 @@ export const geminiGenerateContentEntry = {
     ],
   })),
   panicResponse: geminiGenerateContentPanicResponse,
+  earlyStream: geminiGenerateContentEarlyStream,
 };

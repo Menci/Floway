@@ -18,6 +18,7 @@ import {
   openaiResponsesWebSocketEntry,
 } from './pipelines/chat/openai-responses/index.ts';
 import type {
+  EarlyStreamRoutePolicy,
   GatewayServices,
   InboundHttpRequest,
   InboundHttpResponse,
@@ -50,10 +51,13 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
     for (const path of route.paths) app.on(route.method, path, handler);
   };
 
-  const httpRoute = (route: {
-    readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-    readonly panicResponse: (error: unknown) => InboundHttpResponse;
-  }) => (c: AuthedContext) => servePipelineHttp(c, route);
+  const httpRoute = (
+    route: {
+      readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
+      readonly panicResponse: (error: unknown) => InboundHttpResponse;
+      readonly earlyStream?: EarlyStreamRoutePolicy;
+    },
+  ) => (c: AuthedContext) => servePipelineHttp(c, route);
 
   const alphaSearchHandler = httpRoute(alphaSearchEntry);
   const openaiResponsesHandler = httpRoute(openaiResponsesEntry);
