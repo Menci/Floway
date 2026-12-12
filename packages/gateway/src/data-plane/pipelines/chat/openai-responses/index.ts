@@ -5,6 +5,7 @@ import {
 import {
   buildOpenAIResponsesSseHeaders,
   formatOpenAIResponsesEarlyFailure,
+  openaiResponsesKeepAliveFrame,
 } from './lib/encode-http.ts';
 import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
@@ -33,6 +34,7 @@ export const openaiResponsesEntry = {
       parseOpenAIResponsesHttpStage,
       createEarlyStreamHttpStage('openaiResponses', {
         sseHeaders: () => buildOpenAIResponsesSseHeaders({ headers: [] }),
+        keepAliveFrame: producer => openaiResponsesKeepAliveFrame(producer.services.auth.clientSettings),
         onNonStreamError: formatOpenAIResponsesEarlyFailure,
       }),
       encodeOpenAIResponsesHttpStage,

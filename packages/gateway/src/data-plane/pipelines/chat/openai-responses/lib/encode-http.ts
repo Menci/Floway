@@ -7,6 +7,7 @@ import {
   toInternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
+  COMMENT_KEEP_ALIVE,
   protocolError,
   renderedErrorText,
   sseResponseHeaders,
@@ -21,6 +22,7 @@ import {
   isJsonObject,
   sseFrame,
   type OpenAIErrorBodyEx,
+  type ResolvedClientSettings,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import {
@@ -142,6 +144,17 @@ export const openaiResponsesStreamErrorMessage = (error: OperationStreamError): 
 
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L82-L86
 export const OPENAI_RESPONSES_DONE_FRAME = sseFrame('[DONE]');
+const PING_KEEP_ALIVE: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
+
+// Rust `eventsource-stream` discards SSE comments without yielding, so clients
+// such as OpenAI Codex never reset their stream idle timer on `: keepalive`,
+// whereas `event: ping` + `{"type":"ping"}` resets the timer and hits their
+// wildcard branch. Official Node/Python SDK stream helpers reject unknown event
+// types, so this remains opt-in via client settings.
+// https://github.com/jpopesculian/eventsource-stream/blob/3d46f1c758f9ee4681e9da0427556d24c53f9c01/src/event_stream.rs#L70
+// https://github.com/openai/codex/blob/cc02805fc5bdf6690c3aae14678d5785c55909f8/codex-rs/codex-api/src/sse/responses.rs#L622-L720
+export const openaiResponsesKeepAliveFrame = (clientSettings: ResolvedClientSettings): SseWritableFrame =>
+  clientSettings.openaiResponsesPingKeepAlive.value ? PING_KEEP_ALIVE : COMMENT_KEEP_ALIVE;
 
 export const buildOpenAIResponsesSseHeaders = (head: Pick<HttpResponseHead, 'headers'>): HttpHeaders => setHeader(
   sseResponseHeaders(head),

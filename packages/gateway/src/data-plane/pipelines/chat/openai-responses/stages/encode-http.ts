@@ -1,5 +1,4 @@
 import {
-  COMMENT_KEEP_ALIVE,
   createEncodeDualModeHttpStage,
   jsonRenderedHttpError,
   jsonResponseHeaders,
@@ -14,6 +13,7 @@ import {
   OPENAI_RESPONSES_DONE_FRAME,
   openaiResponsesErrorHttpStatus,
   openaiResponsesInternalError,
+  openaiResponsesKeepAliveFrame,
   wrapNonJsonOpenAIResponsesError,
 } from '../lib/encode-http.ts';
 import {
@@ -155,7 +155,7 @@ const createOpenAIResponsesSseHandlers = (
   };
 
   return {
-    keepAliveFrame: COMMENT_KEEP_ALIVE,
+    keepAliveFrame: openaiResponsesKeepAliveFrame(producer.services.auth.clientSettings),
     panicLogMessage: 'OpenAI Responses streaming panic',
     onEvent: rawEvent => {
       if (emittedTerminal) return [];
