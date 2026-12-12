@@ -31,6 +31,9 @@ export const openaiChatCompletionsTarget = compose({
       isInBandError: isOpenAIChatCompletionsErrorEvent,
       usage: openaiChatCompletionsUsageOptions,
     }),
+    // Final stateless gateway shaping pass (`model.enabledFlags` + `candidate.rules` +
+    // vendor outbound normalizers); place client-policy/semantic request transforms
+    // before it and keep placement comments synchronized across the four chat targets.
     shapeOpenAIChatCompletionsRequestStage,
     normalizeOpenAIChatCompletionsStreamStage,
     createDispatchUpstreamStage('openaiChatCompletions', {
