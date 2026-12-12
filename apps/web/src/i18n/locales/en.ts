@@ -443,65 +443,65 @@ const en = {
             openaiResponsesCompaction: {
               label: 'Context compaction',
               description: 'Handle `/responses/compact` and `compaction_trigger` natively or via Floway',
-              details: '**Native** forwards compaction requests directly to the upstream. **Native with decryption** runs native compaction, then replays each opaque compaction item to the same model with an exact-repeat prompt to recover portable plaintext (adds one billed generation call per compaction item).\n**Floway shim** rewrites compaction into an ordinary generation turn using Codex’s handoff summarization prompt so later turns retain context even without upstream compaction support.\nModels routed to a non-Responses target endpoint always use **Floway shim** regardless of this setting.',
+              details: '**Native** forwards compaction requests directly to the upstream. **Native with decryption** runs native compaction, then replays each opaque compaction item to the same model with an exact-repeat prompt to recover portable plaintext (adds one billed generation call per compaction item).\n**Floway handled** rewrites compaction into an ordinary generation turn using Codex’s handoff summarization prompt so later turns retain context even without upstream compaction support.\nModels routed to a non-Responses target endpoint always use **Floway handled** regardless of this setting.',
               values: {
                 native: 'Native',
                 'native-decrypt': 'Native with decryption',
-                shim: 'Floway shim',
+                shim: 'Floway handled',
               },
             },
             openaiResponsesWebSearch: {
               label: 'Web search',
               description: 'Forward `web_search` tools to the upstream or execute them in Floway',
-              details: '**Native** forwards `web_search` / `web_search_preview` hosted tools directly to the upstream.\n**Floway shim** lowers hosted web search into a function tool executed by Floway’s configured search backend and streams standard `web_search_call` items back to the client. Non-Responses target endpoints always use **Floway shim**.',
+              details: '**Native** forwards `web_search` / `web_search_preview` hosted tools directly to the upstream.\n**Floway handled** lowers hosted web search into a function tool executed by Floway’s configured search backend and streams standard `web_search_call` items back to the client. Non-Responses target endpoints always use **Floway handled**.',
               values: {
                 native: 'Native',
-                shim: 'Floway shim',
+                shim: 'Floway handled',
               },
             },
             openaiResponsesImageGeneration: {
               label: 'Image generation',
               description: 'Forward `image_generation` tools to the upstream or route through Floway',
-              details: '**Native** forwards the `image_generation` hosted tool directly to the upstream.\n**Floway shim** lowers `image_generation` into a function tool and dispatches image generation and edits to an image-capable upstream configured in Floway (such as `gpt-image-*`). Non-Responses target endpoints always use **Floway shim**.',
+              details: '**Native** forwards the `image_generation` hosted tool directly to the upstream.\n**Floway handled** lowers `image_generation` into a function tool and dispatches image generation and edits to an image-capable upstream configured in Floway (such as `gpt-image-*`). Non-Responses target endpoints always use **Floway handled**.',
               values: {
                 native: 'Native',
-                shim: 'Floway shim',
+                shim: 'Floway handled',
               },
             },
             openaiResponsesCollaboration: {
               label: 'Codex collaboration namespace',
               description: 'Carry `collaboration` tools in plaintext via an ordinary namespace or pass through',
-              details: '**Floway shim** (default for all upstreams) rewrites the reserved `collaboration` namespace to an ordinary upstream namespace for plaintext execution, strips message encryption fields, and restores `collaboration` identities on egress; encrypted history fails closed with HTTP 400 so failover can select a non-shimmed candidate.\nChoose **Native** only if this upstream or model implements OpenAI’s native encrypted `collaboration` contract directly.',
+              details: '**Floway handled** (default for all upstreams) rewrites the reserved `collaboration` namespace to an ordinary upstream namespace for plaintext execution, strips message encryption fields, and restores `collaboration` identities on egress; encrypted history fails closed with HTTP 400 so failover can select a non-shimmed candidate.\nChoose **Native** only if this upstream or model implements OpenAI’s native encrypted `collaboration` contract directly.',
               values: {
                 native: 'Native',
-                shim: 'Floway shim',
+                shim: 'Floway handled',
               },
             },
             openaiResponsesCustomTools: {
               label: 'Custom tools',
               description: 'Forward `type: "custom"` tools natively or lower them to function tools',
-              details: 'Some OpenAI Responses-compatible upstreams reject `type: "custom"` tools outright or allow only specific names and grammar formats (for example, rejecting Codex Code Mode’s `exec`).\n**Floway shim** lowers every `custom` tool declaration, `tool_choice` selector, and history item to a single-string `{ input: string }` `function` tool on native Responses targets, then restores native `custom_tool_call` outputs and echoed declarations on egress. Non-Responses targets lower custom tools automatically during protocol translation.',
+              details: 'Some OpenAI Responses-compatible upstreams reject `type: "custom"` tools outright or allow only specific names and grammar formats (for example, rejecting Codex Code Mode’s `exec`).\n**Floway handled** lowers every `custom` tool declaration, `tool_choice` selector, and history item to a single-string `{ input: string }` `function` tool on native Responses targets, then restores native `custom_tool_call` outputs and echoed declarations on egress. Non-Responses targets lower custom tools automatically during protocol translation.',
               values: {
                 native: 'Native',
-                shim: 'Floway shim',
+                shim: 'Floway handled',
               },
             },
             openaiResponsesAgentMessages: {
               label: 'Agent messages',
               description: 'Forward `agent_message` input items natively or rewrite as framed user messages',
-              details: 'Codex sends sub-agent tasks and inter-agent messages as `agent_message` input items, which some OpenAI Responses upstreams reject or silently drop.\n**Floway shim** rewrites `agent_message` items into ordinary `user` messages explicitly framed as coming from another agent (including inside compaction input). Non-Responses target endpoints always use **Floway shim**.',
+              details: 'Codex sends sub-agent tasks and inter-agent messages as `agent_message` input items, which some OpenAI Responses upstreams reject or silently drop.\n**Floway handled** rewrites `agent_message` items into ordinary `user` messages explicitly framed as coming from another agent (including inside compaction input). Non-Responses target endpoints always use **Floway handled**.',
               values: {
                 native: 'Native',
-                shim: 'Floway shim',
+                shim: 'Floway handled',
               },
             },
             openaiResponsesStandaloneToolOutput: {
               label: 'Standalone tool outputs',
               description: 'Forward `function_call_output` without `call_id` natively or rewrite as user messages',
-              details: 'Codex injects context such as `/goal` objectives and companion pages as `function_call_output` items with no `call_id`, which strict Responses upstreams reject.\n**Floway shim** rewrites those items into `user` messages wrapped in `<external_{name}>` tags (including inside compaction input). Non-Responses target endpoints always use **Floway shim**.',
+              details: 'Codex injects context such as `/goal` objectives and companion pages as `function_call_output` items with no `call_id`, which strict Responses upstreams reject.\n**Floway handled** rewrites those items into `user` messages wrapped in `<external_{name}>` tags (including inside compaction input). Non-Responses target endpoints always use **Floway handled**.',
               values: {
                 native: 'Native',
-                shim: 'Floway shim',
+                shim: 'Floway handled',
               },
             },
             openaiResponsesNullUnresolvedFunctionCallNamespace: {
@@ -521,10 +521,10 @@ const en = {
             anthropicMessagesWebSearch: {
               label: 'Web search',
               description: 'Forward web search tools to the upstream or execute them in Floway',
-              details: '**Native** forwards Anthropic Messages web search tool declarations directly to the upstream.\n**Floway shim** intercepts web search tool calls and executes them via Floway’s configured search backend. Target endpoints other than Anthropic Messages always use **Floway shim**.',
+              details: '**Native** forwards Anthropic Messages web search tool declarations directly to the upstream.\n**Floway handled** intercepts web search tool calls and executes them via Floway’s configured search backend. Target endpoints other than Anthropic Messages always use **Floway handled**.',
               values: {
                 native: 'Native',
-                shim: 'Floway shim',
+                shim: 'Floway handled',
               },
             },
             anthropicMessagesStripBillingAttribution: {

@@ -480,12 +480,12 @@ export const runDecryptCompactionOutput = async <
 
 export const lowerCompactInputShims = (
   payload: CanonicalOpenAIResponsesPayload,
-  model: { readonly options: UpstreamOptionValues },
+  options: UpstreamOptionValues,
 ): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> } => {
   let input = payload.input;
 
   if (
-    model.options.openaiResponsesAgentMessages === 'shim'
+    options.openaiResponsesAgentMessages === 'shim'
     && input.some(item => item.type === 'agent_message')
   ) {
     const lowered: CanonicalOpenAIResponsesInputItem[] = [];
@@ -504,7 +504,7 @@ export const lowerCompactInputShims = (
   }
 
   if (
-    model.options.openaiResponsesStandaloneToolOutput === 'shim'
+    options.openaiResponsesStandaloneToolOutput === 'shim'
     && input.some(item => item.type === 'function_call_output' && item.call_id == null)
   ) {
     const lowered: CanonicalOpenAIResponsesInputItem[] = [];

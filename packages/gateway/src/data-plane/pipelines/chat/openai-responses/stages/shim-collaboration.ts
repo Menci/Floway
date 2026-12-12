@@ -45,7 +45,7 @@ export const shimOpenAIResponsesCollaborationStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const rewritten = rewriteCollaborationShimPayload(req.payload, req.model);
+    const rewritten = rewriteCollaborationShimPayload(req.payload, req.model.options);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return { response: rewritten.error };

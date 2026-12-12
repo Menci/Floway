@@ -1,4 +1,24 @@
-import { Fragment, useId, useMemo, useState } from 'react';
+import {
+  ArrowMinimizeVertical24Regular,
+  ArrowSortDownLines24Regular,
+  Bot24Regular,
+  BoxArrowUp24Regular,
+  BoxDismiss24Regular,
+  BracesVariable24Regular,
+  Calculator24Regular,
+  ChatSettings24Regular,
+  Database24Regular,
+  GlobeSearch24Regular,
+  ImageSparkle24Regular,
+  KeyReset24Regular,
+  LightbulbFilament24Regular,
+  PeopleTeam24Regular,
+  PersonSwap24Regular,
+  PlugConnectedSettings24Regular,
+  Receipt24Regular,
+  WrenchScrewdriver24Regular,
+} from '@fluentui/react-icons';
+import { type ComponentType, Fragment, useId, useMemo, useState } from 'react';
 
 import { fluentComponents } from '../../fluent';
 import { type TFunction, useTranslation } from '../../i18n/translation';
@@ -288,6 +308,28 @@ export function UpstreamOptionControl({
   );
 }
 
+const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
+  vendorDialect: PlugConnectedSettings24Regular,
+  streamItemSerialization: ArrowSortDownLines24Regular,
+  usageCachedTokensAccounting: Calculator24Regular,
+  stripPromptCacheKey: KeyReset24Regular,
+  instructionRole: PersonSwap24Regular,
+  inlineSystem: ChatSettings24Regular,
+  disableReasoningOnForcedToolChoice: LightbulbFilament24Regular,
+  emptyToolsToolChoiceNone: BoxDismiss24Regular,
+  openaiResponsesCompaction: ArrowMinimizeVertical24Regular,
+  openaiResponsesWebSearch: GlobeSearch24Regular,
+  openaiResponsesImageGeneration: ImageSparkle24Regular,
+  openaiResponsesCollaboration: PeopleTeam24Regular,
+  openaiResponsesCustomTools: WrenchScrewdriver24Regular,
+  openaiResponsesAgentMessages: Bot24Regular,
+  openaiResponsesStandaloneToolOutput: BoxArrowUp24Regular,
+  openaiResponsesNullUnresolvedFunctionCallNamespace: BracesVariable24Regular,
+  openaiResponsesStore: Database24Regular,
+  anthropicMessagesWebSearch: GlobeSearch24Regular,
+  anthropicMessagesStripBillingAttribution: Receipt24Regular,
+};
+
 const OPTIONS_BY_GROUP: Record<UpstreamOptionGroupId, readonly UpstreamOptionId[]> = {
   general: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'general'),
   messagesAndTools: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'messagesAndTools'),
@@ -337,6 +379,7 @@ export function UpstreamOptionsEditor({
               <SectionHeader level={4} title={groupLabel} />
             </div>
             {OPTIONS_BY_GROUP[groupId].map(optionId => {
+              const OptionIcon = OPTION_ICONS[optionId];
               const spec = UPSTREAM_OPTION_SPECS[optionId];
               const label = t(`upstreams.editor.options.entries.${optionId}.label`);
               const description = t(`upstreams.editor.options.entries.${optionId}.description`);
@@ -368,6 +411,7 @@ export function UpstreamOptionsEditor({
                   }
                   description={<InlineMarkdown>{description}</InlineMarkdown>}
                   header={<OptionHeader details={details} label={label} />}
+                  icon={<OptionIcon />}
                 />
               );
             })}

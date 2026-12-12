@@ -433,66 +433,66 @@ const zhHansCN = {
             },
             openaiResponsesCompaction: {
               label: '上下文压缩',
-              description: '控制 `/responses/compact` 与 `compaction_trigger` 由上游原生处理还是 Floway 模拟',
-              details: '**上游原生**直接将压缩请求转发至上游。**上游原生并解密**在完成原生压缩后，会将每个不透明的 compaction item 附带逐字复述指令发回同一模型以恢复可迁移明文（每个 compaction item 会多产生一次计费生成请求）。\n**Floway 模拟**将压缩改写为普通生成请求并注入 Codex 的上下文交接摘要提示词，让不支持原生压缩的上游也能延续任务上下文。\n当模型实际路由到非 OpenAI Responses 目标端点时，Floway 会始终使用**Floway 模拟**。',
+              description: '控制 `/responses/compact` 与 `compaction_trigger` 由上游原生处理还是 Floway 实现',
+              details: '**上游原生**直接将压缩请求转发至上游。**上游原生并解密**在完成原生压缩后，会将每个不透明的 compaction item 附带逐字复述指令发回同一模型以恢复可迁移明文（每个 compaction item 会多产生一次计费生成请求）。\n**Floway 实现**将压缩改写为普通生成请求并注入 Codex 的上下文交接摘要提示词，让不支持原生压缩的上游也能延续任务上下文。\n当模型实际路由到非 OpenAI Responses 目标端点时，Floway 会始终使用**Floway 实现**。',
               values: {
                 native: '上游原生',
                 'native-decrypt': '上游原生并解密',
-                shim: 'Floway 模拟',
+                shim: 'Floway 实现',
               },
             },
             openaiResponsesWebSearch: {
               label: '网页搜索',
-              description: '控制 `web_search` 托管工具由上游原生执行还是交由 Floway 搜索后端模拟',
-              details: '**上游原生**直接把 `web_search` / `web_search_preview` 托管工具转发给上游执行。\n**Floway 模拟**将其降级为函数工具，由 Floway 配置的搜索后端执行并向客户端返回标准 `web_search_call` 事件。目标端点不是 OpenAI Responses 时始终使用**Floway 模拟**。',
+              description: '控制 `web_search` 托管工具由上游原生执行还是交由 Floway 搜索后端实现',
+              details: '**上游原生**直接把 `web_search` / `web_search_preview` 托管工具转发给上游执行。\n**Floway 实现**将其降级为函数工具，由 Floway 配置的搜索后端执行并向客户端返回标准 `web_search_call` 事件。目标端点不是 OpenAI Responses 时始终使用**Floway 实现**。',
               values: {
                 native: '上游原生',
-                shim: 'Floway 模拟',
+                shim: 'Floway 实现',
               },
             },
             openaiResponsesImageGeneration: {
               label: '图像生成',
               description: '控制 `image_generation` 托管工具由上游原生执行还是路由至 Floway 图像上游',
-              details: '**上游原生**直接将 `image_generation` 托管工具转发给上游。\n**Floway 模拟**将其降级为函数工具，并把图像生成与编辑请求调度给 Floway 中其他具备图像能力的上游（如 `gpt-image-*`）。目标端点不是 OpenAI Responses 时始终使用**Floway 模拟**。',
+              details: '**上游原生**直接将 `image_generation` 托管工具转发给上游。\n**Floway 实现**将其降级为函数工具，并把图像生成与编辑请求调度给 Floway 中其他具备图像能力的上游（如 `gpt-image-*`）。目标端点不是 OpenAI Responses 时始终使用**Floway 实现**。',
               values: {
                 native: '上游原生',
-                shim: 'Floway 模拟',
+                shim: 'Floway 实现',
               },
             },
             openaiResponsesCollaboration: {
               label: 'Codex 协作命名空间',
               description: '通过普通命名空间以明文承载 `collaboration` 工具，或直接原生透传',
-              details: '**Floway 模拟**（所有上游默认开启）将保留的 `collaboration` 命名空间改写为普通上游命名空间以明文执行、移除加密参数并在返回时还原命名空间；若历史中出现加密协作记录则以 HTTP 400 拒绝，便于故障转移尝试支持原生的上游。\n仅当上游或模型原生实现 OpenAI 协作协议时选择**上游原生**。',
+              details: '**Floway 实现**（所有上游默认开启）将保留的 `collaboration` 命名空间改写为普通上游命名空间以明文执行、移除加密参数并在返回时还原命名空间；若历史中出现加密协作记录则以 HTTP 400 拒绝，便于故障转移尝试支持原生的上游。\n仅当上游或模型原生实现 OpenAI 协作协议时选择**上游原生**。',
               values: {
                 native: '上游原生',
-                shim: 'Floway 模拟',
+                shim: 'Floway 实现',
               },
             },
             openaiResponsesCustomTools: {
               label: '自定义工具',
               description: '原生转发 `type: "custom"` 工具，或降级为普通函数工具',
-              details: '部分兼容 OpenAI Responses 的上游会直接拒绝 `type: "custom"` 工具，或仅放行特定工具名与语法格式（例如拒绝 Codex Code Mode 的 `exec`）。\n**Floway 模拟**在原生 Responses 目标上将所有 `custom` 工具声明、选择器与历史项降级为单字段 `{ input: string }` 的 `function` 工具，并在返回时还原为原生 `custom_tool_call` 事件与回显声明。非 Responses 目标在跨协议翻译时会自动降级。',
+              details: '部分兼容 OpenAI Responses 的上游会直接拒绝 `type: "custom"` 工具，或仅放行特定工具名与语法格式（例如拒绝 Codex Code Mode 的 `exec`）。\n**Floway 实现**在原生 Responses 目标上将所有 `custom` 工具声明、选择器与历史项降级为单字段 `{ input: string }` 的 `function` 工具，并在返回时还原为原生 `custom_tool_call` 事件与回显声明。非 Responses 目标在跨协议翻译时会自动降级。',
               values: {
                 native: '上游原生',
-                shim: 'Floway 模拟',
+                shim: 'Floway 实现',
               },
             },
             openaiResponsesAgentMessages: {
               label: '智能体消息',
               description: '原生转发 `agent_message` 输入项，或改写为带标识的用户消息',
-              details: 'Codex 会使用 `agent_message` 输入项传递子智能体任务和智能体间消息，部分 OpenAI Responses 上游会丢弃或拒绝该项。\n**Floway 模拟**将其改写为明确标注来源智能体的普通 `user` 消息（同样作用于上下文压缩输入）。目标端点不是 OpenAI Responses 时始终使用**Floway 模拟**。',
+              details: 'Codex 会使用 `agent_message` 输入项传递子智能体任务和智能体间消息，部分 OpenAI Responses 上游会丢弃或拒绝该项。\n**Floway 实现**将其改写为明确标注来源智能体的普通 `user` 消息（同样作用于上下文压缩输入）。目标端点不是 OpenAI Responses 时始终使用**Floway 实现**。',
               values: {
                 native: '上游原生',
-                shim: 'Floway 模拟',
+                shim: 'Floway 实现',
               },
             },
             openaiResponsesStandaloneToolOutput: {
               label: '独立工具输出',
               description: '原生转发无 `call_id` 的 `function_call_output`，或改写为用户消息',
-              details: 'Codex 会用不带 `call_id` 的 `function_call_output` 注入 `/goal` 目标和伴随页面等上下文，严格的 Responses 上游会拒绝该输入项。\n**Floway 模拟**将这类输入项改写为以 `<external_{name}>` 标签包裹的 `user` 消息（同样作用于上下文压缩输入）。目标端点不是 OpenAI Responses 时始终使用**Floway 模拟**。',
+              details: 'Codex 会用不带 `call_id` 的 `function_call_output` 注入 `/goal` 目标和伴随页面等上下文，严格的 Responses 上游会拒绝该输入项。\n**Floway 实现**将这类输入项改写为以 `<external_{name}>` 标签包裹的 `user` 消息（同样作用于上下文压缩输入）。目标端点不是 OpenAI Responses 时始终使用**Floway 实现**。',
               values: {
                 native: '上游原生',
-                shim: 'Floway 模拟',
+                shim: 'Floway 实现',
               },
             },
             openaiResponsesNullUnresolvedFunctionCallNamespace: {
@@ -511,11 +511,11 @@ const zhHansCN = {
             },
             anthropicMessagesWebSearch: {
               label: '网页搜索',
-              description: '控制网页搜索工具由上游原生执行还是交由 Floway 搜索后端模拟',
-              details: '**上游原生**直接将 Anthropic Messages 网页搜索工具转发给上游执行。\n**Floway 模拟**拦截网页搜索工具调用并交由 Floway 配置的搜索后端执行。当目标端点不是 Anthropic Messages 时始终使用**Floway 模拟**。',
+              description: '控制网页搜索工具由上游原生执行还是交由 Floway 搜索后端实现',
+              details: '**上游原生**直接将 Anthropic Messages 网页搜索工具转发给上游执行。\n**Floway 实现**拦截网页搜索工具调用并交由 Floway 配置的搜索后端执行。当目标端点不是 Anthropic Messages 时始终使用**Floway 实现**。',
               values: {
                 native: '上游原生',
-                shim: 'Floway 模拟',
+                shim: 'Floway 实现',
               },
             },
             anthropicMessagesStripBillingAttribution: {

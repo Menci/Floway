@@ -13,11 +13,11 @@ import {
 } from '@floway-dev/upstream';
 
 export const shouldSerializeStreamItems = (
-  options: Pick<UpstreamOptionValues, 'streamItemSerialization'>,
+  mode: UpstreamOptionValues['streamItemSerialization'],
   protocol: 'anthropicMessages' | 'openaiResponses',
   userAgent: string | null,
 ): boolean => {
-  if (options.streamItemSerialization === 'always') return true;
+  if (mode === 'always') return true;
   if (protocol !== 'anthropicMessages' || userAgent === null) return false;
   // These versions keep convenience-event state on the latest block rather than the delta's owner.
   // https://github.com/vercel/ai/blob/2136151c3c249b86191bbbb7e7655d23df8947a2/packages/anthropic/src/anthropic-language-model.ts#L2732-L2747

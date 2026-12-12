@@ -66,8 +66,8 @@ function StatefulOptionsEditor({
 }
 
 describe('UpstreamOptionsEditor', () => {
-  it('renders all 4 section headings and all 19 option controls with default inherited labels', () => {
-    renderInApp(<StatefulOptionsEditor />);
+  it('renders all 4 section headings and all 19 option controls with icons and default inherited labels', () => {
+    const { container } = renderInApp(<StatefulOptionsEditor />);
 
     for (const groupId of UPSTREAM_OPTION_GROUPS) {
       expect(screen.getByRole('heading', {
@@ -77,6 +77,7 @@ describe('UpstreamOptionsEditor', () => {
     }
 
     expect(screen.getAllByRole('combobox')).toHaveLength(UPSTREAM_OPTION_IDS.length);
+    expect(container.querySelectorAll('[data-settings-card-icon] svg')).toHaveLength(UPSTREAM_OPTION_IDS.length);
 
     const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor wire dialect' });
     expect(dialectControl.textContent).toContain('Standard OpenAI (Default)');
@@ -103,7 +104,7 @@ describe('UpstreamOptionsEditor', () => {
     expect(cacheKeyControl.textContent).toContain('On (Upstream)');
 
     const compactionControl = screen.getByRole('combobox', { name: 'OpenAI Responses: Context compaction' });
-    expect(compactionControl.textContent).toContain('Floway shim (Default)');
+    expect(compactionControl.textContent).toContain('Floway handled (Default)');
 
     // Pinning the same value as inherited still stores an explicit override.
     fireEvent.click(dialectControl);

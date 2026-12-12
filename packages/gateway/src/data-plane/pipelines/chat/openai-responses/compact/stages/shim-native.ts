@@ -36,7 +36,7 @@ export const shimOpenAIResponsesCompactInputStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
   },
   execute: async (req, scope) => {
-    const prepared = lowerCompactInputShims(req.payload, req.model);
+    const prepared = lowerCompactInputShims(req.payload, req.model.options);
     if (!prepared.ok) {
       return { response: prepared.error };
     }
@@ -67,7 +67,7 @@ export const shimOpenAIResponsesCompactCollaborationStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
   },
   execute: async (req, scope) => {
-    const collaboration = rewriteCollaborationShimPayload(req.payload, req.model);
+    const collaboration = rewriteCollaborationShimPayload(req.payload, req.model.options);
     if (collaboration.kind === 'error') {
       return { response: collaboration.error };
     }
@@ -109,7 +109,7 @@ export const shimOpenAIResponsesCompactCustomToolStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
   },
   execute: async (req, scope) => {
-    const customTool = rewriteCustomToolShimPayload(req.payload, req.model);
+    const customTool = rewriteCustomToolShimPayload(req.payload, req.model.options);
     if (customTool.kind === 'error') {
       return { response: customTool.error };
     }

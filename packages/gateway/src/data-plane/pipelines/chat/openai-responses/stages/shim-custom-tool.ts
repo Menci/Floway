@@ -43,7 +43,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const rewritten = rewriteCustomToolShimPayload(req.payload, req.model);
+    const rewritten = rewriteCustomToolShimPayload(req.payload, req.model.options);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return { response: rewritten.error };

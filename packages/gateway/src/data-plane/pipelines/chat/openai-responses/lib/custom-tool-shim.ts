@@ -21,7 +21,7 @@ import {
   type OpenAIResponsesTool,
   type OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
 // Some OpenAI Responses-compatible upstreams reject `type: "custom"` tools
 // outright or whitelist only specific names/formats (for example Kimi Code
@@ -652,9 +652,9 @@ export const createCustomToolStreamRestorer = (plan: CustomToolLoweringPlan) => 
 
 export const rewriteCustomToolShimPayload = (
   payload: CanonicalOpenAIResponsesPayload,
-  model: Pick<UpstreamModel, 'options'>,
+  options: UpstreamOptionValues,
 ) => {
-  if (model.options.openaiResponsesCustomTools !== 'shim') {
+  if (options.openaiResponsesCustomTools !== 'shim') {
     return { kind: 'unchanged' as const };
   }
   if (!hasCustomToolSurface(payload)) {
