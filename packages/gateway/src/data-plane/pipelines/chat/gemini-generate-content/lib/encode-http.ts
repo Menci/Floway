@@ -7,7 +7,7 @@ import {
   filterResponseHeaders,
   jsonErrorHttpResponse,
   protocolError,
-  type HostErrorResponse,
+  type HostErrorRenderer,
   type RenderedHttpError,
 } from '../../../common/index.ts';
 import { setHeader, type Err } from '@floway-dev/pipeline';
@@ -81,7 +81,7 @@ export const internalGeminiGenerateContentErrorPayload = (
   };
 };
 
-export const geminiGenerateContentErrorResponse: HostErrorResponse = error => {
+export const renderGeminiGenerateContentHostError: HostErrorRenderer = error => {
   switch (error.kind) {
   case 'panic': {
     const payload = internalGeminiGenerateContentErrorPayload(500, toInternalDebugError(error.error));

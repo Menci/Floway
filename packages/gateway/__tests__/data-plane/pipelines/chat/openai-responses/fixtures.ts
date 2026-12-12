@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { servePipelineHttp } from '../../../../../src/data-plane/hosts/http.ts';
 import type {
   GatewayServices,
-  HostErrorResponse,
+  HostErrorRenderer,
   InboundHttpRequest,
   InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
@@ -402,7 +402,7 @@ export const withStubResponses = async <T>(
 
 export interface HttpRouteEntry {
   readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly errorResponse: HostErrorResponse;
+  readonly renderHostError: HostErrorRenderer;
 }
 
 export const mountHttpEntryApp = (

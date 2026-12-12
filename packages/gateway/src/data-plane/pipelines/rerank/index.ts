@@ -1,5 +1,5 @@
 import {
-  rerankErrorResponse,
+  renderRerankHostError,
   rerankGatewayError,
   rerankUnsupportedUpstreamError,
   rerankWrapNonJsonError,
@@ -102,7 +102,7 @@ const createRerankEntry = (sourceProtocol: RerankSourceProtocol) => ({
       }),
     ],
   })),
-  errorResponse: rerankErrorResponse(sourceProtocol),
+  renderHostError: renderRerankHostError(sourceProtocol),
 });
 
 export const cohereV1RerankEntry = createRerankEntry('cohere-v1');

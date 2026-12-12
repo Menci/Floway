@@ -20,7 +20,7 @@ import {
   toOwnedBytes,
   type GatewayAuth,
   type GatewayServices,
-  type HostErrorResponse,
+  type HostErrorRenderer,
   type InboundHttpRequest,
   type InboundHttpResponse,
 } from '../pipelines/common/index.ts';
@@ -141,7 +141,7 @@ const allowsBody = (status: number): boolean =>
 export const renderBufferedInboundHttpResponse = (response: InboundHttpResponse): Response => {
   const { head, body } = response['inbound.http.response'];
   if (body.kind === 'sse') {
-    throw new Error('errorResponse must return a buffered InboundHttpResponse');
+    throw new Error('renderHostError must return a buffered InboundHttpResponse');
   }
   const headers = headersToPlainEntries(head.headers);
   const allowedBytes = allowsBody(head.status) ? serializeBufferedHttpResponseBody(body) : null;
@@ -152,16 +152,16 @@ export const renderBufferedInboundHttpResponse = (response: InboundHttpResponse)
 };
 
 export const createDataPlaneAuthMiddleware = (
-  resolveErrorResponse: (c: AuthedContext) => HostErrorResponse,
+  resolveRenderHostError: (c: AuthedContext) => HostErrorRenderer,
 ) => async (c: AuthedContext, next: Next): Promise<Response | undefined> => {
   let failure: AuthFailure | null;
   try {
     failure = await authenticateRequest(c, { allowSession: false });
   } catch (error) {
-    return renderBufferedInboundHttpResponse(resolveErrorResponse(c)({ kind: 'panic', error }));
+    return renderBufferedInboundHttpResponse(resolveRenderHostError(c)({ kind: 'panic', error }));
   }
   if (failure !== null) {
-    return renderBufferedInboundHttpResponse(resolveErrorResponse(c)({ kind: 'authorization_failed', failure }));
+    return renderBufferedInboundHttpResponse(resolveRenderHostError(c)({ kind: 'authorization_failed', failure }));
   }
   await next();
 };
@@ -222,7 +222,7 @@ export const servePipelineHttp = async (
   c: AuthedContext,
   options: {
     readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-    readonly errorResponse: HostErrorResponse;
+    readonly renderHostError: HostErrorRenderer;
   },
 ): Promise<Response> => {
   const startedAt = Date.now();
@@ -288,10 +288,10 @@ export const servePipelineHttp = async (
       return new Response(null, { status: 499 });
     }
 
-    const panicRes = options.errorResponse({ kind: 'panic', error });
+    const panicRes = options.renderHostError({ kind: 'panic', error });
     const { head: panicHead, body: panicBody } = panicRes['inbound.http.response'];
     if (panicBody.kind === 'sse') {
-      throw new Error('errorResponse must return a buffered InboundHttpResponse');
+      throw new Error('renderHostError must return a buffered InboundHttpResponse');
     }
 
     const panicHeaders = headersToPlainEntries(panicHead.headers);

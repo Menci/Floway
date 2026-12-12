@@ -7,7 +7,7 @@ export {
   protocolError,
   renderOperationErrorResponse,
   type HostError,
-  type HostErrorResponse,
+  type HostErrorRenderer,
   type RenderedHttpError,
 } from './lib/errors.ts';
 export {

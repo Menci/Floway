@@ -7,7 +7,7 @@ import {
   jsonErrorHttpResponse,
   panicHttpStatus,
   protocolError,
-  type HostErrorResponse,
+  type HostErrorRenderer,
 } from '../../../common/index.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
@@ -108,7 +108,7 @@ export const internalAnthropicMessagesErrorPayload = (error: InternalDebugError)
   },
 });
 
-export const anthropicMessagesErrorResponse: HostErrorResponse = error => {
+export const renderAnthropicMessagesHostError: HostErrorRenderer = error => {
   switch (error.kind) {
   case 'panic':
     return jsonErrorHttpResponse(
