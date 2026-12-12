@@ -100,6 +100,9 @@ export const codexApprovalModeFor = (value: readonly string[] | undefined): Code
   return 'custom';
 };
 
+const areRuleListsEqual = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((pattern, index) => pattern === b[index]);
+
 export interface CodexAutoApprovalCardProps {
   disabled?: boolean | undefined;
   onChange: (next: readonly string[] | undefined) => void;
@@ -118,9 +121,18 @@ export function CodexAutoApprovalCard({
   const styles = useStyles();
   const { t } = useTranslation();
   const [openOnCustomSelect, setOpenOnCustomSelect] = useState(false);
+  // Tracks whether Custom was chosen deliberately (via the mode dropdown or a
+  // previously saved override) rather than forked implicitly by editing an
+  // inherited rule list. Implicit forks snap back to Inherit when edited back
+  // to match `parent.value`; explicit Custom overrides stay pinned.
+  const [explicitCustom, setExplicitCustom] = useState(() => value !== undefined && value.length > 0);
   const [touched, setTouched] = useState<ReadonlySet<number>>(() => new Set());
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const nextRowKeyRef = useRef(2);
+
+  if (value === undefined && explicitCustom) {
+    setExplicitCustom(false);
+  }
 
   const mode = codexApprovalModeFor(value);
   const effectiveRules = value ?? parent.value;
@@ -141,13 +153,21 @@ export function CodexAutoApprovalCard({
     if (synced.includes(trailingKey)) setTrailingKey(start + effectiveRules.length + 2);
   }
 
+  const commitRules = (next: readonly string[]) => {
+    if (!explicitCustom && parent.value.length > 0 && areRuleListsEqual(next, parent.value)) {
+      onChange(undefined);
+      return;
+    }
+    onChange(next);
+  };
+
   const reorder = useReorderList({
     disabled,
     length: effectiveRules.length,
     onReorder: (from, to) => {
       setRowIds(prev => moveItem(prev, from, to));
       setTouched(new Set());
-      onChange(moveItem(effectiveRules, from, to));
+      commitRules(moveItem(effectiveRules, from, to));
     },
   });
 
@@ -170,15 +190,18 @@ export function CodexAutoApprovalCard({
     setTouched(new Set());
     if (selected === 'inherit') {
       setOpenOnCustomSelect(false);
+      setExplicitCustom(false);
       onChange(undefined);
       return;
     }
     if (selected === 'auto') {
       setOpenOnCustomSelect(false);
+      setExplicitCustom(false);
       onChange([]);
       return;
     }
     setOpenOnCustomSelect(true);
+    setExplicitCustom(true);
     if (value !== undefined && value.length > 0) return;
     const seeded = value === undefined && parent.value.length > 0
       ? [...parent.value]
@@ -201,12 +224,12 @@ export function CodexAutoApprovalCard({
         nextTouched.delete(index);
         return nextTouched;
       });
-      onChange(effectiveRules.slice(0, -1));
+      commitRules(effectiveRules.slice(0, -1));
       return;
     }
     const next = [...effectiveRules];
     next[index] = nextPattern;
-    onChange(next);
+    commitRules(next);
   };
 
   const handleTrailingChange = (nextPattern: string) => {
@@ -217,7 +240,7 @@ export function CodexAutoApprovalCard({
     const promotedKey = trailingKey;
     setRowIds(prev => [...prev, promotedKey]);
     setTrailingKey(allocateRowKey());
-    onChange([...effectiveRules, nextPattern]);
+    commitRules([...effectiveRules, nextPattern]);
   };
 
   const removeRule = (index: number) => {
@@ -225,7 +248,7 @@ export function CodexAutoApprovalCard({
     const next = effectiveRules.filter((_, i) => i !== index);
     setRowIds(prev => prev.filter((_, i) => i !== index));
     setTouched(new Set());
-    onChange(next);
+    commitRules(next);
     const nextFocus = index < next.length ? index : next.length - 1;
     queueMicrotask(() => inputRefs.current[nextFocus]?.focus());
   };
@@ -248,7 +271,13 @@ export function CodexAutoApprovalCard({
     >
       <Option text={labels.inherit} value="inherit">{labels.inherit}</Option>
       <Option text={labels.auto} value="auto">{labels.auto}</Option>
-      <Option text={labels.custom} value="custom">{labels.custom}</Option>
+      <Option
+        onClick={() => setExplicitCustom(true)}
+        text={labels.custom}
+        value="custom"
+      >
+        {labels.custom}
+      </Option>
     </Dropdown>
   );
 

@@ -268,6 +268,21 @@ describe('ClientSettingsCards', () => {
     expect(screen.queryByRole('textbox', { name: 'Rule 3' })).toBeNull();
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 2' }).value).toBe('');
 
+    // Reverting an implicitly forked rule list back to the parent's list snaps back to Inherit.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rule 1' }), { target: { value: 'codex-auto-review' } });
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
+    expect(modeSelect.textContent).toContain('Custom (Global)');
+
+    // Explicitly selecting Custom from the dropdown pins the override even when edited back to the parent's list.
+    fireEvent.click(modeSelect);
+    fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.codexAutoApproval.custom') }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ codexAutoApprovalModels: ['codex-auto-review'] });
+    expect(modeSelect.textContent).toBe(i18n.t('settings.client.codexAutoApproval.custom'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rule 1' }), { target: { value: 'gpt-.*-luna' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rule 1' }), { target: { value: 'codex-auto-review' } });
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ codexAutoApprovalModels: ['codex-auto-review'] });
+    expect(modeSelect.textContent).toBe(i18n.t('settings.client.codexAutoApproval.custom'));
+
     // Switching to Auto stores [] and collapses to a plain SettingsCard.
     fireEvent.click(modeSelect);
     fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.codexAutoApproval.auto') }));
