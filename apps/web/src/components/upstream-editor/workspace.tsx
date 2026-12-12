@@ -263,7 +263,7 @@ export function UpstreamWorkspace({
       : <ScrollArea ref={workspaceScrollRef} axes="vertical" className="h-full min-h-0 max-[1050px]:h-auto" contentClassName={tab === 'models' && modelView === 'yaml' ? 'h-full min-w-0' : ''} noTabIndex>
           {tab === 'models' && modelView === 'yaml'
             ? <div className="pt-4 h-full min-h-0">{modelsWorkspace}</div>
-            : <div className="pt-4 pb-2">
+            : <div className="pt-4">
                 {tab === 'models' ? <div className="grid gap-4">
                   {errors.manualModels?.message && <Text className={dangerText} role="alert" size={200}>{t(errors.manualModels.message)}</Text>}
                   {modelsWorkspace}
