@@ -8,7 +8,7 @@
 
 import { sha256 } from '@noble/hashes/sha2.js';
 
-import type { ReplayableBody } from '@floway-dev/http';
+import { HttpBodySourceError, type ReplayableBody } from '@floway-dev/http';
 import {
   decodeCanonicalBase64,
   encodeBase64,
@@ -56,6 +56,7 @@ const openLazyMultipartStream = (
 ): ReadableStream<Uint8Array> => {
   let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let cancelled = false;
+  let cancelReason: unknown;
 
   const cancelActiveReader = async (reason?: unknown): Promise<void> => {
     const reader = activeReader;
@@ -73,11 +74,20 @@ const openLazyMultipartStream = (
   const streamVerifiedRawBlob = async function* (
     blob: ExternalBlobRef,
   ): AsyncGenerator<Uint8Array> {
-    const stream = await fileStore.getStream(blob.fileKey);
+    let stream: ReadableStream<Uint8Array> | null;
+    try {
+      stream = await fileStore.getStream(blob.fileKey);
+    } catch (cause) {
+      if (cancelled) return;
+      throw new HttpBodySourceError(
+        `Failed to open external lazy-text blob stream ${blob.fileKey}`,
+        { cause },
+      );
+    }
     if (cancelled) {
       if (stream !== null) {
         try {
-          await stream.cancel();
+          await stream.cancel(cancelReason);
         } catch {
           // Ignore cancel error on an already-closed stream.
         }
@@ -85,26 +95,48 @@ const openLazyMultipartStream = (
       return;
     }
     if (stream === null) {
-      throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
+      throw new HttpBodySourceError(`External lazy-text blob missing: ${blob.fileKey}`);
     }
-    const reader = stream.getReader();
+    let reader: ReadableStreamDefaultReader<Uint8Array>;
+    try {
+      reader = stream.getReader();
+    } catch (cause) {
+      throw new HttpBodySourceError(
+        `Failed to acquire reader for external lazy-text blob stream ${blob.fileKey}`,
+        { cause },
+      );
+    }
     activeReader = reader;
     const hash = sha256.create();
     let totalBytes = 0;
     let finished = false;
     try {
       for (;;) {
-        const step = await reader.read();
+        let step: ReadableStreamReadResult<Uint8Array>;
+        try {
+          step = await reader.read();
+        } catch (cause) {
+          if (cancelled) return;
+          throw new HttpBodySourceError(
+            `Failed reading external lazy-text blob stream ${blob.fileKey}`,
+            { cause },
+          );
+        }
         if (step.done) {
           finished = true;
           break;
         }
         if (cancelled) return;
         const chunk = step.value;
+        if (!(chunk instanceof Uint8Array)) {
+          throw new HttpBodySourceError(
+            `External lazy-text blob stream yielded a non-Uint8Array chunk: ${blob.fileKey}`,
+          );
+        }
         if (chunk.byteLength === 0) continue;
         totalBytes += chunk.byteLength;
         if (totalBytes > blob.rawByteLength) {
-          throw new Error(
+          throw new HttpBodySourceError(
             `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got more than ${blob.rawByteLength}`,
           );
         }
@@ -116,7 +148,7 @@ const openLazyMultipartStream = (
         activeReader = null;
         if (!finished) {
           try {
-            await reader.cancel();
+            await reader.cancel(cancelReason);
           } catch {
             // Ignore cancel error when stream already closed or errored.
           }
@@ -126,13 +158,13 @@ const openLazyMultipartStream = (
     }
     if (cancelled) return;
     if (totalBytes !== blob.rawByteLength) {
-      throw new Error(
+      throw new HttpBodySourceError(
         `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${totalBytes}`,
       );
     }
     const actualSha256 = encodeHex(hash.digest());
     if (actualSha256 !== blob.sha256) {
-      throw new Error(`External lazy-text blob hash mismatch for ${blob.fileKey}`);
+      throw new HttpBodySourceError(`External lazy-text blob hash mismatch for ${blob.fileKey}`);
     }
   };
 
@@ -147,7 +179,7 @@ const openLazyMultipartStream = (
     const decodeTextChunk = function* (text: string): Generator<Uint8Array> {
       if (text.length === 0) return;
       if (sawPadding) {
-        throw new Error('Invalid canonical base64 in lazy multipart file: unexpected characters after padding');
+        throw new HttpBodySourceError('Invalid canonical base64 in lazy multipart file: unexpected characters after padding');
       }
       let offset = 0;
       while (offset < text.length) {
@@ -175,18 +207,18 @@ const openLazyMultipartStream = (
 
         if (slice.endsWith('=')) {
           if (carry.length > 0 || offset < text.length) {
-            throw new Error('Invalid canonical base64 in lazy multipart file: unexpected characters after padding');
+            throw new HttpBodySourceError('Invalid canonical base64 in lazy multipart file: unexpected characters after padding');
           }
           sawPadding = true;
         }
 
         const decoded = decodeCanonicalBase64(slice);
         if (decoded === null) {
-          throw new Error('Invalid canonical base64 in lazy multipart file');
+          throw new HttpBodySourceError('Invalid canonical base64 in lazy multipart file');
         }
         totalDecodedBytes += decoded.byteLength;
         if (totalDecodedBytes > expectedByteLength) {
-          throw new Error(
+          throw new HttpBodySourceError(
             `Lazy multipart file decoded byteLength mismatch: expected ${expectedByteLength}, got more than ${expectedByteLength}`,
           );
         }
@@ -203,13 +235,30 @@ const openLazyMultipartStream = (
 
       const { blob } = chunk;
       if (blob.encoding === 'utf8') {
-        const decoder = new TextDecoder('utf-8', { fatal: true });
+        // Preserve leading U+FEFF so a UTF-8 BOM is rejected by canonical Base64 validation.
+        const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
         for await (const rawChunk of streamVerifiedRawBlob(blob)) {
-          const text = decoder.decode(rawChunk, { stream: true });
+          let text: string;
+          try {
+            text = decoder.decode(rawChunk, { stream: true });
+          } catch (cause) {
+            throw new HttpBodySourceError(
+              `External lazy-text blob contains invalid UTF-8: ${blob.fileKey}`,
+              { cause },
+            );
+          }
           if (text.length > 0) yield* decodeTextChunk(text);
         }
         if (cancelled) return;
-        const trailing = decoder.decode();
+        let trailing: string;
+        try {
+          trailing = decoder.decode();
+        } catch (cause) {
+          throw new HttpBodySourceError(
+            `External lazy-text blob contains invalid UTF-8 at EOF: ${blob.fileKey}`,
+            { cause },
+          );
+        }
         if (trailing.length > 0) yield* decodeTextChunk(trailing);
         continue;
       }
@@ -243,7 +292,7 @@ const openLazyMultipartStream = (
         yield* decodeTextChunk(b64);
       }
       if (encodedChars !== blob.textByteLength) {
-        throw new Error(
+        throw new HttpBodySourceError(
           `External lazy-text base64 length mismatch for ${blob.fileKey}: expected ${blob.textByteLength}, got ${encodedChars}`,
         );
       }
@@ -251,10 +300,10 @@ const openLazyMultipartStream = (
 
     if (cancelled) return;
     if (carry.length > 0) {
-      throw new Error('Invalid canonical base64 in lazy multipart file: truncated base64 group');
+      throw new HttpBodySourceError('Invalid canonical base64 in lazy multipart file: truncated base64 group');
     }
     if (totalDecodedBytes !== expectedByteLength) {
-      throw new Error(
+      throw new HttpBodySourceError(
         `Lazy multipart file decoded byteLength mismatch: expected ${expectedByteLength}, got ${totalDecodedBytes}`,
       );
     }
@@ -276,20 +325,36 @@ const openLazyMultipartStream = (
   const generator = generateSegments();
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const step = await generator.next();
       if (cancelled) return;
-      if (step.done) {
-        controller.close();
-        return;
+      try {
+        const step = await generator.next();
+        if (cancelled) return;
+        if (step.done) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(step.value);
+      } catch (error) {
+        if (cancelled) return;
+        const bodySourceError = error instanceof HttpBodySourceError
+          ? error
+          : new HttpBodySourceError(
+              error instanceof Error ? error.message : String(error),
+              { cause: error },
+            );
+        cancelled = true;
+        cancelReason = bodySourceError;
+        await cancelActiveReader(bodySourceError);
+        throw bodySourceError;
       }
-      controller.enqueue(step.value);
     },
     async cancel(reason) {
       cancelled = true;
+      cancelReason = reason;
       await cancelActiveReader(reason);
       await generator.return(undefined);
     },
-  });
+  }, { highWaterMark: 0 });
 };
 
 export const encodeMultipartBody = (
@@ -297,7 +362,7 @@ export const encodeMultipartBody = (
   fileStore?: LazyTextBlobStore,
 ): { readonly body: ReplayableBody; readonly contentType: string } => {
   const encodedParts: { readonly header: Uint8Array; readonly payload: BodySegment }[] = [];
-  let hasLazy = false;
+  let lazyFileStore: LazyTextBlobStore | undefined;
 
   for (const entry of entries) {
     const escapedName = escapeQuotedParameter(entry.name);
@@ -322,7 +387,7 @@ export const encodeMultipartBody = (
         if (!Number.isSafeInteger(entry.value.byteLength) || entry.value.byteLength < 0) {
           throw new RangeError(`Invalid lazy multipart file byteLength: ${entry.value.byteLength}`);
         }
-        hasLazy = true;
+        lazyFileStore = fileStore;
         const { chunks } = entry.value.lazyBase64;
         const only = chunks.length === 1 ? chunks[0] : undefined;
         if (only?.kind === 'blob' && only.blob.encoding === 'base64-binary') {
@@ -376,27 +441,35 @@ export const encodeMultipartBody = (
     }
   }
 
+  let open: ReplayableBody['open'];
+  if (lazyFileStore !== undefined) {
+    const store = lazyFileStore;
+    open = () => openLazyMultipartStream(segments, store);
+  } else {
+    const eagerChunks = segments.map(segment => {
+      if (segment.kind !== 'bytes') {
+        throw new Error('Unexpected lazy segment in eager multipart body');
+      }
+      return segment.bytes;
+    });
+    open = () => {
+      let index = 0;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (index >= eagerChunks.length) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(eagerChunks[index]!);
+          index += 1;
+        },
+      });
+    };
+  }
+
   const body: ReplayableBody = {
     contentLength,
-    open: () => {
-      if (!hasLazy || fileStore === undefined) {
-        let index = 0;
-        return new ReadableStream<Uint8Array>({
-          pull(controller) {
-            if (index >= segments.length) {
-              controller.close();
-              return;
-            }
-            const segment = segments[index]!;
-            index += 1;
-            if (segment.kind === 'bytes') {
-              controller.enqueue(segment.bytes);
-            }
-          },
-        });
-      }
-      return openLazyMultipartStream(segments, fileStore);
-    },
+    open,
   };
 
   return {

@@ -25,7 +25,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
-import { sseFrame } from '@floway-dev/protocols/common';
+import { isLazyUploadedFile, sseFrame } from '@floway-dev/protocols/common';
 import type {
   OpenAIAudioTranscriptionRequest,
   OpenAIAudioTranscriptionStreamItem,
@@ -181,7 +181,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     ]);
     const fileEntry = seenRequest!.entries[0]!.value;
     expect(typeof fileEntry).toBe('object');
-    if (typeof fileEntry !== 'string' && !('lazyBase64' in fileEntry)) {
+    if (typeof fileEntry !== 'string' && !isLazyUploadedFile(fileEntry)) {
       expect(fileEntry.name).toBe('meeting.wav');
       expect(fileEntry.mediaType).toBe('audio/wav');
       expect(fileEntry.bytes).toBeInstanceOf(Uint8Array);

@@ -163,7 +163,8 @@ test('serializeOpenAIImagesEditsRequest and JsonPayload preserve lazy base64 blo
   const maskObj = jsonPayload.mask as { image_url: unknown };
   expect(isLazyText(maskObj.image_url)).toBe(true);
 
-  // Ambiguous utf8 inline LazyText falls back to JSON while preserving the LazyText verbatim.
+  // Non-canonical lazy inline data URLs (inline whitespace, utf8 tail, or interior utf8 blob)
+  // fall back to JSON verbatim instead of producing a broken LazyUploadedFile.
   const utf8Bytes = textEncoder.encode(b64);
   const utf8Blob: ExternalBlobRef = {
     fileKey: 'blobs/img-utf8.txt',
@@ -174,17 +175,30 @@ test('serializeOpenAIImagesEditsRequest and JsonPayload preserve lazy base64 blo
     sha256: encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8Bytes))),
     jsonEscapedPolyHash: { hash: 13n, byteLength: utf8Bytes.byteLength },
   };
-  const utf8DataUrl = createLazyText([
-    { kind: 'inline', text: 'data:image/png;base64,' },
-    { kind: 'blob', blob: utf8Blob },
-  ]) as LazyText;
-  const fallbackJson = serializeOpenAIImagesEditsRequest({
-    images: [{ type: 'inline', reference: { image_url: utf8DataUrl } }],
-    parameters: { prompt: 'utf8-fallback' },
-  }, 'gpt-image');
-  expect(fallbackJson.kind).toBe('json');
-  if (fallbackJson.kind === 'json') {
-    const val = fallbackJson.value as { images: Array<{ image_url: unknown }> };
-    expect(val.images[0]!.image_url).toBe(utf8DataUrl);
+  const fallbackCases: LazyText[] = [
+    createLazyText([
+      { kind: 'inline', text: 'data:image/png;base64,' },
+      { kind: 'blob', blob: utf8Blob },
+    ]) as LazyText,
+    createLazyText([
+      { kind: 'inline', text: 'data:image/png;base64,AA A' },
+      { kind: 'blob', blob: binaryBlob },
+    ]) as LazyText,
+    createLazyText([
+      { kind: 'inline', text: 'data:image/png;base64,' },
+      { kind: 'blob', blob: utf8Blob },
+      { kind: 'inline', text: 'AA==' },
+    ]) as LazyText,
+  ];
+  for (const imageUrl of fallbackCases) {
+    const fallbackJson = serializeOpenAIImagesEditsRequest({
+      images: [{ type: 'inline', reference: { image_url: imageUrl } }],
+      parameters: { prompt: 'fallback' },
+    }, 'gpt-image');
+    expect(fallbackJson.kind).toBe('json');
+    if (fallbackJson.kind === 'json') {
+      const val = fallbackJson.value as { images: Array<{ image_url: unknown }> };
+      expect(val.images[0]!.image_url).toBe(imageUrl);
+    }
   }
 });

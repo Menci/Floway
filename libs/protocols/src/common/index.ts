@@ -50,7 +50,6 @@ export {
 export {
   isLazyUploadedFile,
   type BufferedHttpBody,
-  type EagerUploadedFile,
   type HttpMultipartPart,
   type HttpRequestBody,
   type LazyUploadedFile,

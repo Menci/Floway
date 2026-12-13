@@ -1,6 +1,5 @@
 import type { OpenAIImageEditReference } from './index.ts';
 import {
-  canonicalBase64DecodedByteLength,
   concatTextValues,
   decodeForgivingBase64,
   encodeBase64,
@@ -10,6 +9,7 @@ import {
   matchInlineDataUrlPrefix,
   mediaTypeEssence,
   parseBase64ImageDataUrl,
+  strictBinaryLazyBase64DecodedByteLength,
   type HttpMultipartPart,
   type HttpRequestBody,
   type TextValue,
@@ -54,23 +54,14 @@ const toUploadedFile = (source: OpenAIImagesEditsSource, index: number): Uploade
     if (matched === null) return null;
     const mimeType = mediaTypeEssence(matched.mimeType);
     if (mimeType === null || !isImageMediaType(mimeType)) return null;
-    if (isLazyText(matched.rest)) {
-      const byteLength = canonicalBase64DecodedByteLength(matched.rest);
-      if (byteLength === null) return null;
-      return {
-        name: `image-${index}`,
-        mediaType: mimeType,
-        lazyBase64: matched.rest,
-        byteLength,
-      };
-    }
-    let bytes: Uint8Array<ArrayBuffer>;
-    try {
-      bytes = decodeForgivingBase64(matched.rest);
-    } catch {
-      return null;
-    }
-    return { name: `image-${index}`, mediaType: mimeType, bytes };
+    const byteLength = strictBinaryLazyBase64DecodedByteLength(matched.rest);
+    if (byteLength === null) return null;
+    return {
+      name: `image-${index}`,
+      mediaType: mimeType,
+      lazyBase64: matched.rest,
+      byteLength,
+    };
   }
   const parsed = parseBase64ImageDataUrl(imageUrl);
   if (parsed === null) return null;

@@ -1,6 +1,6 @@
 import type { LazyText } from './lazy-text.ts';
 
-export interface EagerUploadedFile {
+interface EagerUploadedFile {
   readonly name: string;
   readonly mediaType: string;
   readonly bytes: Uint8Array;

@@ -1601,5 +1601,217 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         expect(source.file.mediaType).toBe('image/webp');
       }
     }
+
+    // 3. Mislabeled MIME (`data:image/png;base64,<GIF bytes>`), lazy `input_image_mask` (stays lazy
+    // with 0 get calls + invalid lazy mask returns 400), and line-wrapped utf8-spilled input_image fallback.
+    const mislabeledGifMsg = {
+      type: 'message',
+      id: 'msg_mislabeled_gif',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: `data:image/png;base64,${encodeBase64(gifBytes)}` }],
+    };
+    const wrappedPngB64 = encodeBase64(pngBytes).replace(/(.{76})/g, '$1\n');
+    const utf8WrappedPngMsg = {
+      type: 'message',
+      id: 'msg_utf8_wrapped_png',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: `data:image/png;base64,${wrappedPngB64}` }],
+    };
+    const lazyMaskToolsItem = {
+      type: 'additional_tools',
+      id: 'add_lazy_mask',
+      tools: [{
+        type: 'image_generation',
+        model: 'gpt-image-2',
+        action: 'edit',
+        input_image_mask: { image_url: `data:image/png;base64,${encodeBase64(pngBytes)}` },
+      }],
+    };
+    const invalidLazyMaskToolsItem = {
+      type: 'additional_tools',
+      id: 'add_invalid_lazy_mask',
+      tools: [{
+        type: 'image_generation',
+        model: 'gpt-image-2',
+        action: 'edit',
+        input_image_mask: { image_url: `data:image/png,${'not-base64-'.repeat(4_000)}` },
+      }],
+    };
+    await repo.openaiResponsesItems.insertMany([
+      { id: 'msg_mislabeled_gif', apiKeyId: apiKey.id, payload: { item: mislabeledGifMsg }, itemHash: hashOpenAIResponsesJson(mislabeledGifMsg, polyKey), refreshedAt },
+      { id: 'msg_utf8_wrapped_png', apiKeyId: apiKey.id, payload: { item: utf8WrappedPngMsg }, itemHash: hashOpenAIResponsesJson(utf8WrappedPngMsg, polyKey), refreshedAt },
+      { id: 'add_lazy_mask', apiKeyId: apiKey.id, payload: { item: lazyMaskToolsItem }, itemHash: hashOpenAIResponsesJson(lazyMaskToolsItem, polyKey), refreshedAt },
+      { id: 'add_invalid_lazy_mask', apiKeyId: apiKey.id, payload: { item: invalidLazyMaskToolsItem }, itemHash: hashOpenAIResponsesJson(invalidLazyMaskToolsItem, polyKey), refreshedAt },
+    ], 0, polyKey);
+    await repo.openaiResponsesSnapshots.insert({
+      id: 'resp_lazy_mask_only',
+      apiKeyId: apiKey.id,
+      itemIds: ['add_lazy_mask'],
+      refreshedAt,
+    });
+    await repo.openaiResponsesSnapshots.insert({
+      id: 'resp_invalid_lazy_mask',
+      apiKeyId: apiKey.id,
+      itemIds: ['add_invalid_lazy_mask'],
+      refreshedAt,
+    });
+    await repo.openaiResponsesSnapshots.insert({
+      id: 'resp_mislabeled_and_utf8',
+      apiKeyId: apiKey.id,
+      itemIds: ['msg_mislabeled_gif', 'msg_utf8_wrapped_png'],
+      refreshedAt,
+    });
+
+    // 3a. Spilled lazy input_image_mask stays lazy with 0 fileStore.get calls and 1-chunk header sniff.
+    getSpy.mockClear();
+    streamReads.length = 0;
+    transcodeSpy.mockClear();
+    let maskEditRequest: OpenAIImagesEditsRequest | undefined;
+    let maskRound = 0;
+    const maskRes = await withStubResponses({
+      onGenerate: async () => {
+        maskRound += 1;
+        if (maskRound === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-img-stream',
+                callId: 'call_mask_edit',
+                itemId: 'fc_mask_edit',
+                name: 'image_generation',
+                argumentsJson: JSON.stringify({ prompt: 'apply lazy mask' }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-img-stream', text: 'Masked!' }).map(e => ok(e)),
+          },
+        };
+      },
+      onImageEdits: async ({ payload }) => {
+        maskEditRequest = payload;
+        return {
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
+            created: 1_700_000_000,
+            data: [{ b64_json: encodeBase64(new Uint8Array([7, 8, 9])) }],
+          }),
+        };
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      body: {
+        model: 'gpt-img-stream',
+        stream: false,
+        store: false,
+        previous_response_id: 'resp_lazy_mask_only',
+        input: 'Edit with lazy mask',
+      },
+    }));
+    expect(maskRes.response.status, maskRes.bodyText).toBe(200);
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    expect(streamReads).toHaveLength(1);
+    expect(streamReads[0]!.chunksPulled).toBe(1);
+    expect(streamReads[0]!.cancelled).toBe(true);
+    expect(maskEditRequest?.mask?.type).toBe('upload');
+    if (maskEditRequest?.mask?.type === 'upload') {
+      expect(isLazyUploadedFile(maskEditRequest.mask.file)).toBe(true);
+      expect(maskEditRequest.mask.file.mediaType).toBe('image/png');
+    }
+
+    // 3b. Invalid spilled lazy input_image_mask returns 400 invalid_value.
+    const badMaskRes = await withStubResponses({}, async () =>
+      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-img-stream',
+          stream: false,
+          store: false,
+          previous_response_id: 'resp_invalid_lazy_mask',
+          input: 'Invalid lazy mask',
+        },
+      }));
+    expect(badMaskRes.response.status, badMaskRes.bodyText).toBe(400);
+    expect(JSON.parse(badMaskRes.bodyText)).toMatchObject({
+      error: {
+        type: 'invalid_request_error',
+        code: 'invalid_value',
+        message: 'image_generation input_image_mask.image_url must contain valid base64 image data.',
+      },
+    });
+
+    // 3c. Mislabeled `data:image/png;base64,<GIF>` overrides MIME via header sniff and transcodes to WebP;
+    // line-wrapped utf8-spilled PNG takes materialize fallback and uploads as eager PNG.
+    getSpy.mockClear();
+    streamReads.length = 0;
+    transcodeSpy.mockClear();
+    let mixedEditRequest: OpenAIImagesEditsRequest | undefined;
+    let mixedRound = 0;
+    const mixedRes = await withStubResponses({
+      onGenerate: async () => {
+        mixedRound += 1;
+        if (mixedRound === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-img-stream',
+                callId: 'call_mixed_edit',
+                itemId: 'fc_mixed_edit',
+                name: 'image_generation',
+                argumentsJson: JSON.stringify({ prompt: 'mix mislabeled gif and wrapped png' }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-img-stream', text: 'Mixed!' }).map(e => ok(e)),
+          },
+        };
+      },
+      onImageEdits: async ({ payload }) => {
+        mixedEditRequest = payload;
+        return {
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
+            created: 1_700_000_000,
+            data: [{ b64_json: encodeBase64(new Uint8Array([10, 11])) }],
+          }),
+        };
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      body: {
+        model: 'gpt-img-stream',
+        stream: false,
+        store: false,
+        previous_response_id: 'resp_mislabeled_and_utf8',
+        tools: [{ type: 'image_generation', model: 'gpt-image-2', action: 'edit' }],
+        input: 'Edit both',
+      },
+    }));
+    expect(mixedRes.response.status, mixedRes.bodyText).toBe(200);
+    // 1 get for utf8-spilled line-wrapped PNG during registration + 1 get for mislabeled GIF transcode.
+    expect(getSpy).toHaveBeenCalledTimes(2);
+    expect(streamReads).toHaveLength(1);
+    expect(streamReads[0]!.chunksPulled).toBe(1);
+    expect(streamReads[0]!.cancelled).toBe(true);
+    expect(transcodeSpy).toHaveBeenCalledTimes(1);
+    expect(transcodeSpy.mock.calls[0]![0]).toEqual(gifBytes);
+    expect(mixedEditRequest?.images).toHaveLength(2);
+    const [firstMixed, secondMixed] = mixedEditRequest!.images;
+    expect(firstMixed?.type).toBe('upload');
+    if (firstMixed?.type === 'upload') {
+      expect(isLazyUploadedFile(firstMixed.file)).toBe(false);
+      expect(firstMixed.file.mediaType).toBe('image/webp');
+    }
+    expect(secondMixed?.type).toBe('upload');
+    if (secondMixed?.type === 'upload' && !isLazyUploadedFile(secondMixed.file)) {
+      expect(secondMixed.file.mediaType).toBe('image/png');
+      expect(secondMixed.file.bytes).toEqual(pngBytes);
+    } else {
+      throw new Error('expected eager materialized PNG from utf8-spilled line-wrapped base64');
+    }
   });
 });
