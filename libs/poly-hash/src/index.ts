@@ -1,29 +1,34 @@
+// Keyed byte-level associative polynomial hash over the prime field
+// GF(2^130 - 5), paired with Carter-Wegman-Shoup SHA-256 finalization.
+//
+// Each 1024-byte block accumulates `sum b_i * r^(len - 1 - i)` in four
+// unsigned float64 limbs (33 + 33 + 32 + 32 = 130 bits), keeping every sum
+// <= 1024 * 255 * (2^33 - 1) < 2^51 << 2^53 (exact in IEEE 754 float64),
+// followed by one native BigInt reduction modulo `2^130 - 5`.
+//
+// References:
+// - Bernstein (2005), prime field `2^130 - 5`: https://cr.yp.to/mac.html
+// - Shoup (CRYPTO '96), Carter-Wegman-Shoup universal hashing + PRF:
+//   https://link.springer.com/chapter/10.1007/3-540-68697-5_24
+// - RFC 8439 §2.5 (byte-level polynomial evaluation for associative
+//   concatenation rather than 16-byte block framing):
+//   https://datatracker.ietf.org/doc/html/rfc8439#section-2.5
+
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
-import {
-  LIMB_COUNT,
-  limbsToCanonicalBigInt,
-  mulAddFourLimbBlock,
-  mulAddFourLimbFromPower,
-  mulAddFromTable,
-  mulAddLimbsFromPower,
-  mulTableEntries,
-  packLimbsToFourLimb,
-  POLY130_PRIME,
-  POLY130_PRIME_MINUS_ONE,
-  reduceIntoState,
-  setFieldLimbsFromBigInt,
-  writeBigIntToLimbs,
-  type FieldLimbs,
-} from './field.ts';
+const POLY130_PRIME = (1n << 130n) - 5n;
+const POLY130_PRIME_MINUS_ONE = POLY130_PRIME - 1n;
 
-const BLOCK_SIZE = 256;
+const BLOCK_SIZE = 1024;
+const INLINE_UTF8_THRESHOLD = 256;
 const UTF8_ENCODE_SLICE_CHARS = 5_120; // <= 5121 * 3 = 15,363 <= 16,384 bytes
 const UTF8_ENCODE_SCRATCH = new Uint8Array(16 * 1024);
+const ONE_SHOT_UTF8_SCRATCH = new Uint8Array(BLOCK_SIZE);
 const POW2_BITS = 53;
 const TWO32 = 4_294_967_296;
-const MASK22_BIG = 0x3fffffn;
+const MASK33_BIG = (1n << 33n) - 1n;
+const MASK32_BIG = (1n << 32n) - 1n;
 const FINALIZE_KEY_BYTES = 32;
 const DIGEST_HASH_BYTES = 17;
 const DIGEST_LENGTH_BYTES = 8;
@@ -32,27 +37,21 @@ const FINALIZE_PAYLOAD_BYTES = FINALIZE_KEY_BYTES + DIGEST_HASH_BYTES + DIGEST_L
 const textEncoder = new TextEncoder();
 const KDF_R_TAG = textEncoder.encode('floway:poly130:r:v1');
 const KDF_FINALIZE_TAG = textEncoder.encode('floway:poly130:f:v1');
-const ONE_SHOT_UTF8_SCRATCH = new Uint8Array(BLOCK_SIZE);
 
 const POLY_HASH_KEY_INTERNAL = Symbol('floway.polyHashKey');
 
 interface PolyHashKeyInternals {
   // Four SoA 4-limb (33, 33, 32, 32) tables where index `BLOCK_SIZE - k` stores
-  // `r^k mod p` for `k = 0..BLOCK_SIZE` (index 0 is `r^256`, index 1 is `r^255`,
-  // ..., index 256 is `r^0 = 1`), keeping full-block loops sequential forward.
+  // `r^k mod p` for `k = 0..BLOCK_SIZE` (index 0 is `r^1024`, index 1 is `r^1023`,
+  // ..., index 1024 is `r^0 = 1`), keeping block loops sequential forward.
   readonly p0: Float64Array;
   readonly p1: Float64Array;
   readonly p2: Float64Array;
   readonly p3: Float64Array;
-  // Pre-unpacked 6x22-bit limbs of `r^256 mod p` for full-block folds.
-  readonly r256_0: number;
-  readonly r256_1: number;
-  readonly r256_2: number;
-  readonly r256_3: number;
-  readonly r256_4: number;
-  readonly r256_5: number;
-  // Entry `k` stores `r^(2^k) mod p` (6x22-bit limbs) for `k = 0..52`.
-  readonly pow2Powers: Float64Array;
+  // `rPowers[k] = r^k mod p` for `k = 0..BLOCK_SIZE`.
+  readonly rPowers: readonly bigint[];
+  // `pow2Powers[k] = r^(2^k) mod p` for `k = 0..52`, covering every JS safe integer byteLength.
+  readonly pow2Powers: readonly bigint[];
   readonly finalizeKey: Uint8Array;
 }
 
@@ -72,22 +71,21 @@ export const EMPTY_POLY_HASH_DIGEST: PolyHashDigest = Object.freeze({
 
 export interface PolyHasher {
   updateBytes(bytes: Uint8Array): this;
+  // Encodes `text` as a standalone JS string via WHATWG UTF-8 (matching
+  // `TextEncoder`); callers must not split a UTF-16 surrogate pair across
+  // consecutive calls.
   updateUtf8String(text: string): this;
   updateDigest(digest: PolyHashDigest): this;
   digest(): PolyHashDigest;
 }
 
-interface PolyAccumulator extends FieldLimbs {
+interface PolyAccumulator {
+  hash: bigint;
   byteLength: number;
 }
 
 const createAccumulator = (): PolyAccumulator => ({
-  h0: 0,
-  h1: 0,
-  h2: 0,
-  h3: 0,
-  h4: 0,
-  h5: 0,
+  hash: 0n,
   byteLength: 0,
 });
 
@@ -150,6 +148,9 @@ export const derivePolyHashKey = (
   domain: string,
 ): PolyHashKey => {
   const secretBytes = typeof secret === 'string' ? textEncoder.encode(secret) : secret;
+  if (secretBytes.byteLength === 0) {
+    throw new RangeError('PolyHash secret must not be empty');
+  }
   const domainBytes = textEncoder.encode(domain);
 
   const rSeed = deriveSubkeyBytes(KDF_R_TAG, domainBytes, secretBytes);
@@ -158,24 +159,32 @@ export const derivePolyHashKey = (
   // Reduce 256 uniform bits modulo (p - 1) and add 1 so r is uniform in [1, p - 1] (never 0).
   const r = (bytesToBigIntBe(rSeed) % POLY130_PRIME_MINUS_ONE) + 1n;
 
-  const pow2Powers = new Float64Array(POW2_BITS * LIMB_COUNT);
-  writeBigIntToLimbs(r, pow2Powers, 0);
-  for (let bit = 1; bit < POW2_BITS; bit++) {
-    const prevOffset = (bit - 1) * LIMB_COUNT;
-    const currOffset = bit * LIMB_COUNT;
-    mulTableEntries(pow2Powers, prevOffset, pow2Powers, prevOffset, pow2Powers, currOffset);
-  }
-
   const p0 = new Float64Array(BLOCK_SIZE + 1);
   const p1 = new Float64Array(BLOCK_SIZE + 1);
   const p2 = new Float64Array(BLOCK_SIZE + 1);
   const p3 = new Float64Array(BLOCK_SIZE + 1);
+  const rPowers = new Array<bigint>(BLOCK_SIZE + 1);
 
-  const cur: FieldLimbs = { h0: 1, h1: 0, h2: 0, h3: 0, h4: 0, h5: 0 };
-  packLimbsToFourLimb(cur, p0, p1, p2, p3, BLOCK_SIZE);
-  for (let power = 1; power <= BLOCK_SIZE; power++) {
-    mulAddFromTable(cur, pow2Powers, 0, 0, 0, 0, 0, 0, 0);
-    packLimbsToFourLimb(cur, p0, p1, p2, p3, BLOCK_SIZE - power);
+  let cur = 1n;
+  for (let power = 0; power <= BLOCK_SIZE; power++) {
+    rPowers[power] = cur;
+    const tableIndex = BLOCK_SIZE - power;
+    p0[tableIndex] = Number(cur & MASK33_BIG);
+    p1[tableIndex] = Number((cur >> 33n) & MASK33_BIG);
+    p2[tableIndex] = Number((cur >> 66n) & MASK32_BIG);
+    p3[tableIndex] = Number(cur >> 98n);
+    if (power < BLOCK_SIZE) {
+      cur = (cur * r) % POLY130_PRIME;
+    }
+  }
+
+  const pow2Powers = new Array<bigint>(POW2_BITS);
+  let sq = r;
+  for (let bit = 0; bit < POW2_BITS; bit++) {
+    pow2Powers[bit] = sq;
+    if (bit + 1 < POW2_BITS) {
+      sq = (sq * sq) % POLY130_PRIME;
+    }
   }
 
   return Object.freeze({
@@ -184,12 +193,7 @@ export const derivePolyHashKey = (
       p1,
       p2,
       p3,
-      r256_0: cur.h0,
-      r256_1: cur.h1,
-      r256_2: cur.h2,
-      r256_3: cur.h3,
-      r256_4: cur.h4,
-      r256_5: cur.h5,
+      rPowers,
       pow2Powers,
       finalizeKey,
     },
@@ -222,19 +226,8 @@ const absorbFullBlock = (
     v2 += b0 * p2[t0]! + b1 * p2[t1]! + b2 * p2[t2]! + b3 * p2[t3]!;
     v3 += b0 * p3[t0]! + b1 * p3[t1]! + b2 * p3[t2]! + b3 * p3[t3]!;
   }
-  mulAddFourLimbBlock(
-    state,
-    internals.r256_0,
-    internals.r256_1,
-    internals.r256_2,
-    internals.r256_3,
-    internals.r256_4,
-    internals.r256_5,
-    v0,
-    v1,
-    v2,
-    v3,
-  );
+  const block = BigInt(v0) + (BigInt(v1) << 33n) + (BigInt(v2) << 66n) + (BigInt(v3) << 98n);
+  state.hash = (state.hash * internals.rPowers[BLOCK_SIZE]! + block) % POLY130_PRIME;
 };
 
 const absorbPartialBlock = (
@@ -259,7 +252,8 @@ const absorbPartialBlock = (
     v2 += b * p2[t]!;
     v3 += b * p3[t]!;
   }
-  mulAddFourLimbFromPower(state, p0, p1, p2, p3, BLOCK_SIZE - length, v0, v1, v2, v3);
+  const block = BigInt(v0) + (BigInt(v1) << 33n) + (BigInt(v2) << 66n) + (BigInt(v3) << 98n);
+  state.hash = (state.hash * internals.rPowers[length]! + block) % POLY130_PRIME;
 };
 
 const pushBufferedByte = (
@@ -316,9 +310,9 @@ const absorbBytesWithBuffer = (
 
 // Streams WTF-16 string code units as WHATWG UTF-8 bytes (matching `TextEncoder`,
 // replacing lone surrogates with U+FFFD `EF BF BD`) into `state` / `buf`.
-// Short strings encode inline with zero FFI overhead; strings >= 256 code units
-// stream through a reusable 16 KiB `TextEncoder.encodeInto` scratch buffer so
-// multi-MB strings never allocate a full UTF-8 copy while keeping native SIMD speed.
+// Short strings (< 256 code units) encode inline with zero FFI overhead; longer
+// strings stream through a reusable 16 KiB `TextEncoder.encodeInto` scratch
+// buffer wiped after each slice so no plaintext tail lingers across requests.
 const absorbUtf8StringIntoBuffer = (
   state: PolyAccumulator,
   internals: PolyHashKeyInternals,
@@ -329,7 +323,7 @@ const absorbUtf8StringIntoBuffer = (
   let bufLen = initialBufLen;
   const len = text.length;
 
-  if (len >= BLOCK_SIZE) {
+  if (len >= INLINE_UTF8_THRESHOLD) {
     for (let pos = 0; pos < len;) {
       let end = Math.min(len, pos + UTF8_ENCODE_SLICE_CHARS);
       if (end < len) {
@@ -342,7 +336,11 @@ const absorbUtf8StringIntoBuffer = (
       const chunk = pos === 0 && end === len ? text : text.slice(pos, end);
       const { written } = textEncoder.encodeInto(chunk, UTF8_ENCODE_SCRATCH);
       if (written > 0) {
-        bufLen = absorbBytesWithBuffer(state, internals, buf, bufLen, UTF8_ENCODE_SCRATCH.subarray(0, written));
+        try {
+          bufLen = absorbBytesWithBuffer(state, internals, buf, bufLen, UTF8_ENCODE_SCRATCH.subarray(0, written));
+        } finally {
+          UTF8_ENCODE_SCRATCH.fill(0, 0, written);
+        }
       }
       pos = end;
     }
@@ -397,78 +395,40 @@ const combineDigestIntoState = (
 ): void => {
   addByteLength(state, right.byteLength);
 
-  const r0 = Number(right.hash & MASK22_BIG);
-  const r1 = Number((right.hash >> 22n) & MASK22_BIG);
-  const r2 = Number((right.hash >> 44n) & MASK22_BIG);
-  const r3 = Number((right.hash >> 66n) & MASK22_BIG);
-  const r4 = Number((right.hash >> 88n) & MASK22_BIG);
-  const r5 = Number(right.hash >> 110n);
-
-  if (
-    state.h0 === 0
-    && state.h1 === 0
-    && state.h2 === 0
-    && state.h3 === 0
-    && state.h4 === 0
-    && state.h5 === 0
-  ) {
-    state.h0 = r0;
-    state.h1 = r1;
-    state.h2 = r2;
-    state.h3 = r3;
-    state.h4 = r4;
-    state.h5 = r5;
+  if (state.hash === 0n) {
+    state.hash = right.hash;
     return;
   }
 
+  let shift: bigint;
   if (right.byteLength <= BLOCK_SIZE) {
-    mulAddLimbsFromPower(
-      state,
-      internals.p0,
-      internals.p1,
-      internals.p2,
-      internals.p3,
-      BLOCK_SIZE - right.byteLength,
-      r0,
-      r1,
-      r2,
-      r3,
-      r4,
-      r5,
-    );
-    return;
-  }
-
-  const pow2 = internals.pow2Powers;
-  let lo = right.byteLength >>> 0;
-  let hi = Math.floor(right.byteLength / TWO32);
-  let bit = 0;
-  while (lo !== 0) {
-    if ((lo & 1) !== 0) {
-      mulAddFromTable(state, pow2, bit * LIMB_COUNT, 0, 0, 0, 0, 0, 0);
-    }
-    lo >>>= 1;
-    bit += 1;
-  }
-  if (hi !== 0) {
-    bit = 32;
-    while (hi !== 0) {
-      if ((hi & 1) !== 0) {
-        mulAddFromTable(state, pow2, bit * LIMB_COUNT, 0, 0, 0, 0, 0, 0);
+    shift = internals.rPowers[right.byteLength]!;
+  } else {
+    shift = 1n;
+    const pow2 = internals.pow2Powers;
+    let lo = right.byteLength >>> 0;
+    let hi = Math.floor(right.byteLength / TWO32);
+    let bit = 0;
+    while (lo !== 0) {
+      if ((lo & 1) !== 0) {
+        shift = (shift * pow2[bit]!) % POLY130_PRIME;
       }
-      hi >>>= 1;
+      lo >>>= 1;
       bit += 1;
     }
+    if (hi !== 0) {
+      bit = 32;
+      while (hi !== 0) {
+        if ((hi & 1) !== 0) {
+          shift = (shift * pow2[bit]!) % POLY130_PRIME;
+        }
+        hi >>>= 1;
+        bit += 1;
+      }
+    }
   }
-  reduceIntoState(
-    state,
-    state.h0 + r0,
-    state.h1 + r1,
-    state.h2 + r2,
-    state.h3 + r3,
-    state.h4 + r4,
-    state.h5 + r5,
-  );
+
+  state.hash = (state.hash * shift + right.hash) % POLY130_PRIME;
 };
 
 export const hashBytes = (key: PolyHashKey, bytes: Uint8Array): PolyHashDigest => {
@@ -485,7 +445,7 @@ export const hashBytes = (key: PolyHashKey, bytes: Uint8Array): PolyHashDigest =
     absorbPartialBlock(state, internals, bytes, offset, bytes.byteLength - offset);
   }
   return {
-    hash: limbsToCanonicalBigInt(state),
+    hash: state.hash,
     byteLength: state.byteLength,
   };
 };
@@ -494,12 +454,18 @@ export const hashUtf8String = (key: PolyHashKey, text: string): PolyHashDigest =
   if (text.length === 0) return EMPTY_POLY_HASH_DIGEST;
   const internals = key[POLY_HASH_KEY_INTERNAL];
   const state = createAccumulator();
-  const rem = absorbUtf8StringIntoBuffer(state, internals, ONE_SHOT_UTF8_SCRATCH, 0, text);
-  if (rem > 0) {
-    absorbPartialBlock(state, internals, ONE_SHOT_UTF8_SCRATCH, 0, rem);
+  let rem = 0;
+  const wipeFullScratch = text.length >= INLINE_UTF8_THRESHOLD;
+  try {
+    rem = absorbUtf8StringIntoBuffer(state, internals, ONE_SHOT_UTF8_SCRATCH, 0, text);
+    if (rem > 0) {
+      absorbPartialBlock(state, internals, ONE_SHOT_UTF8_SCRATCH, 0, rem);
+    }
+  } finally {
+    ONE_SHOT_UTF8_SCRATCH.fill(0, 0, wipeFullScratch ? BLOCK_SIZE : rem);
   }
   return {
-    hash: limbsToCanonicalBigInt(state),
+    hash: state.hash,
     byteLength: state.byteLength,
   };
 };
@@ -514,12 +480,13 @@ export const combinePolyHash = (
   if (left.byteLength === 0) return { hash: right.hash, byteLength: right.byteLength };
   if (right.byteLength === 0) return { hash: left.hash, byteLength: left.byteLength };
 
-  const state = createAccumulator();
-  setFieldLimbsFromBigInt(state, left.hash);
-  state.byteLength = left.byteLength;
+  const state: PolyAccumulator = {
+    hash: left.hash,
+    byteLength: left.byteLength,
+  };
   combineDigestIntoState(state, key[POLY_HASH_KEY_INTERNAL], right);
   return {
-    hash: limbsToCanonicalBigInt(state),
+    hash: state.hash,
     byteLength: state.byteLength,
   };
 };
@@ -532,7 +499,7 @@ export const createPolyHasher = (
   const state = createAccumulator();
   if (initialDigest !== undefined) {
     assertValidDigest(initialDigest);
-    setFieldLimbsFromBigInt(state, initialDigest.hash);
+    state.hash = initialDigest.hash;
     state.byteLength = initialDigest.byteLength;
   }
 
@@ -569,7 +536,7 @@ export const createPolyHasher = (
     digest(): PolyHashDigest {
       flushBuffer();
       return {
-        hash: limbsToCanonicalBigInt(state),
+        hash: state.hash,
         byteLength: state.byteLength,
       };
     },
@@ -578,9 +545,9 @@ export const createPolyHasher = (
   return hasher;
 };
 
-// Carter-Wegman finalization binds both the 130-bit polynomial value and the
-// 64-bit byteLength under a domain-separated key via SHA-256 so leading zero
-// bytes never collide and observed outputs never leak the polynomial key `r`.
+// Carter-Wegman-Shoup finalization binds both the 130-bit polynomial value and
+// the 64-bit byteLength under a domain-separated key via SHA-256 so leading
+// zero bytes never collide and observed outputs never leak the polynomial key `r`.
 const finalizePolyHashBytes = (
   key: PolyHashKey,
   digest: PolyHashDigest,
