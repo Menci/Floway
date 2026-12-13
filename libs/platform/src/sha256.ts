@@ -3,7 +3,7 @@ import { hex } from '@scure/base';
 // Hex-encoded SHA-256 digest. Used for content-addressed cache keys and for
 // integrity-checking spilled file payloads — anywhere the runtime needs a
 // stable hash of arbitrary bytes. Web Crypto is available in every JS runtime
-// that hosts this package (Workers, Node 22+, Bun, Deno).
+// that hosts this package (Workers, Node 26+, Bun, Deno).
 //
 // We copy the input into a fresh Uint8Array to give crypto.subtle.digest a
 // concrete ArrayBuffer-backed view regardless of the caller's

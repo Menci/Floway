@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "engines": {
-    "node": ">=22.19"
+    "node": ">=26.13"
   },
   "scripts": {
     "backfill-usage-pricing": "tsx src/backfill-usage-pricing/cli.ts",
@@ -28,7 +28,7 @@
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*",
-    "@types/node": "^22",
+    "@types/node": "^26",
     "typescript": "^5.9.3",
     "vitest": "4.1.10",
     "wrangler": "^4.81.0"

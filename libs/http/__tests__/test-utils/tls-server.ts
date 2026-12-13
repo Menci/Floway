@@ -3,7 +3,6 @@
 // A real handshake is the only way to observe what the library hands a
 // caller-supplied `checkServerIdentity`. The certificate is generated per run
 // so no private key is ever checked in.
-import { webcrypto } from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
 
@@ -33,7 +32,7 @@ export interface FixtureTlsServer {
 }
 
 export const startFixtureTlsServer = async (): Promise<FixtureTlsServer> => {
-  const keys = await webcrypto.subtle.generateKey(ALGORITHM, true, ['sign', 'verify']);
+  const keys = await crypto.subtle.generateKey(ALGORITHM, true, ['sign', 'verify']);
   const certificate = await X509CertificateGenerator.createSelfSigned({
     serialNumber: '01',
     name: 'CN=unrelated.example',
@@ -53,7 +52,7 @@ export const startFixtureTlsServer = async (): Promise<FixtureTlsServer> => {
     ],
   });
   const cert = certificate.toString('pem');
-  const key = toPem('PRIVATE KEY', await webcrypto.subtle.exportKey('pkcs8', keys.privateKey));
+  const key = toPem('PRIVATE KEY', await crypto.subtle.exportKey('pkcs8', keys.privateKey));
 
   const server = tls.createServer({ cert, key }, socket => {
     socket.on('data', chunk => socket.write(chunk));
@@ -77,7 +76,10 @@ export const connectRaw = async (port: number): Promise<DuplexStream> => {
   return {
     readable: new ReadableStream<Uint8Array>({
       start(controller) {
-        socket.on('data', chunk => controller.enqueue(new Uint8Array(chunk)));
+        socket.on('data', chunk => {
+          if (typeof chunk === 'string') throw new TypeError('Expected binary chunk from raw socket');
+          controller.enqueue(new Uint8Array(chunk));
+        });
         socket.on('end', () => controller.close());
         socket.on('error', error => controller.error(error));
       },

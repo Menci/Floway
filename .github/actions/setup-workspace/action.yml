@@ -4,14 +4,16 @@ description: Install the Node.js release the server image ships and the locked d
 runs:
   using: composite
   steps:
-    - name: Enable Corepack
-      shell: bash
-      run: corepack enable
+    # Node.js 25+ no longer distributes Corepack, so install the packageManager
+    # declared in package.json before setup-node configures the pnpm cache.
+    # https://github.com/nodejs/node/blob/d818f1a89471e73fe9d139b743784b7a9d24224c/doc/changelogs/CHANGELOG_V25.md#L1363
+    - name: Set up pnpm
+      uses: pnpm/action-setup@v6
     # The server image pins an exact release, and CI runs that same release. A
     # major-only spec resolves to whatever patch the runner image caches, and
-    # Node patches bump the bundled SQLite: 22.23.5 moved it from 3.53.4 to
-    # 3.54.1, so jobs on different runner images disagreed on the same SQL.
-    # https://github.com/nodejs/node/blob/7f419acfafbd284978a13f7d65487ed3f98f523f/doc/changelogs/CHANGELOG_V22.md#L111
+    # Node patches bump the bundled SQLite (e.g. 26.13.1 moved it to 3.54.1),
+    # so jobs on different runner images can disagree on the same SQL.
+    # https://github.com/nodejs/node/blob/d818f1a89471e73fe9d139b743784b7a9d24224c/doc/changelogs/CHANGELOG_V26.md#L527
     - name: Read the Node.js version from the server image
       id: node
       shell: bash

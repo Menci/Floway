@@ -147,7 +147,7 @@ describe('workspace package dependency audit', () => {
           },
           devDependencies: {
             'declared-dev': '^1.0.0',
-            '@types/node': '^22',
+            '@types/node': '^26',
           },
         },
         files: {
