@@ -90,7 +90,7 @@ const leadingFingerprintBytes = (
   const inline = inlineFingerprintBytes(extractFirstUserText(body));
   if (inline !== null) return inline;
   if (firstUserTextOverride !== undefined) return encoder.encode(firstUserTextOverride);
-  throw new Error('Cannot compute Claude Code version fingerprint from unmaterialized LazyText without a fileStore');
+  throw new Error('Cannot compute Claude Code version fingerprint from unloaded LazyText without a fileStore');
 };
 
 // SHA-256(salt + body-derived 3 bytes + version), first 3 hex chars. The
@@ -116,7 +116,7 @@ export const computeCcVersionFingerprint = (
   return bytesToHex(sha256(input)).slice(0, 3);
 };
 
-export const needsFirstUserFingerprintMaterialization = (text: TextValue): text is LazyText =>
+export const needsFirstUserFingerprintLoad = (text: TextValue): text is LazyText =>
   isLazyText(text) && inlineFingerprintBytes(text) === null;
 
 // Billing-attribution block we drop at `system[0]` on the re-mimicry path.

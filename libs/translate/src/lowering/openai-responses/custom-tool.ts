@@ -10,6 +10,7 @@ import type {
   LoweringStreamRestorer,
   LowerRequestResult,
 } from '../types.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,
@@ -56,13 +57,13 @@ interface OpenAIResponsesCustomToolLoweringPlan {
   readonly undeclaredChoiceNames: Set<string>;
 }
 
-export type LowerOpenAIResponsesCustomToolsResult = LowerRequestResult<
-  CanonicalOpenAIResponsesPayload,
+export type LowerOpenAIResponsesCustomToolsResult<TText extends TextValue = string> = LowerRequestResult<
+  CanonicalOpenAIResponsesPayload<TText>,
   OpenAIResponsesStreamEventEx
 >;
 
 const toolListsOf = (
-  payload: CanonicalOpenAIResponsesPayload,
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
 ): Array<{ readonly tools: readonly OpenAIResponsesTool[]; readonly path: string }> => [
   ...(Array.isArray(payload.tools) ? [{ tools: payload.tools, path: 'tools' }] : []),
   ...payload.input.flatMap((item, index) =>
@@ -85,7 +86,7 @@ const hasCustomToolChoice = (choice: OpenAIResponsesToolChoice | null | undefine
   return false;
 };
 
-const hasCustomToolSurface = (payload: CanonicalOpenAIResponsesPayload): boolean =>
+const hasCustomToolSurface = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
   toolListsOf(payload).some(({ tools }) => hasCustomToolInList(tools))
   || payload.input.some(item => item.type === 'custom_tool_call' || item.type === 'custom_tool_call_output')
   || hasCustomToolChoice(payload.tool_choice);
@@ -105,7 +106,7 @@ const parseCustomToolFormat = (
   throw new CustomToolLoweringError(`Cannot lower an unrecognized custom tool format at '${path}'.`, path);
 };
 
-const buildLoweringPlan = (payload: CanonicalOpenAIResponsesPayload): {
+const buildLoweringPlan = (payload: CanonicalOpenAIResponsesPayload<TextValue>): {
   readonly plan: OpenAIResponsesCustomToolLoweringPlan;
   readonly declaredFunctionSelectors: Set<string>;
 } => {
@@ -370,11 +371,11 @@ const toClientCustomToolCallId = (id: string | undefined): string => {
   return `ctc_${id}`;
 };
 
-const lowerInputItem = (
-  item: CanonicalOpenAIResponsesInputItem,
+const lowerInputItem = <TText extends TextValue>(
+  item: CanonicalOpenAIResponsesInputItem<TText>,
   index: number,
   plan: OpenAIResponsesCustomToolLoweringPlan,
-): CanonicalOpenAIResponsesInputItem => {
+): CanonicalOpenAIResponsesInputItem<TText> => {
   if (item.type === 'additional_tools' || item.type === 'tool_search_output') {
     if (!hasCustomToolInList(item.tools)) return item;
     return { ...item, tools: lowerTools(item.tools, plan, `input[${index}].tools`) };
@@ -382,6 +383,9 @@ const lowerInputItem = (
   if (item.type === 'custom_tool_call') {
     const entry = plan.loweredByOriginal.get(scopeNameKey(item.namespace, item.name))!;
     const { type: _type, input: rawInput, id, name: _name, ...rest } = item;
+    if (typeof rawInput !== 'string') {
+      throw new TypeError(`Cannot lower unloaded LazyText custom_tool_call.input at input[${index}]`);
+    }
     const lowered: OpenAIResponsesFunctionToolCallItemEx = {
       ...rest,
       type: 'function_call',
@@ -393,7 +397,7 @@ const lowerInputItem = (
   }
   if (item.type === 'custom_tool_call_output') {
     const { type: _type, ...rest } = item;
-    const lowered: OpenAIResponsesFunctionCallOutputItem = {
+    const lowered: OpenAIResponsesFunctionCallOutputItem<TText> = {
       ...rest,
       type: 'function_call_output',
     };
@@ -656,9 +660,9 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
   return { push, flush: () => [] };
 };
 
-export const lowerOpenAIResponsesCustomTools = (
-  payload: CanonicalOpenAIResponsesPayload,
-): LowerOpenAIResponsesCustomToolsResult => {
+export const lowerOpenAIResponsesCustomTools = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+): LowerOpenAIResponsesCustomToolsResult<TText> => {
   if (!hasCustomToolSurface(payload)) {
     return { kind: 'unchanged' };
   }
@@ -666,7 +670,7 @@ export const lowerOpenAIResponsesCustomTools = (
   const { plan, declaredFunctionSelectors } = buildLoweringPlan(payload);
   try {
     const { tools, tool_choice: toolChoice } = payload;
-    const rewrittenPayload: CanonicalOpenAIResponsesPayload = {
+    const rewrittenPayload: CanonicalOpenAIResponsesPayload<TText> = {
       ...payload,
       ...(Array.isArray(tools) ? { tools: lowerTools(tools, plan, 'tools') } : {}),
       ...(toolChoice === undefined ? {} : { tool_choice: lowerToolChoice(toolChoice, plan, declaredFunctionSelectors) }),

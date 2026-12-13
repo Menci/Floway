@@ -175,7 +175,7 @@ test('translated Responses -> Chat Completions forwards native custom tools when
   }));
 });
 
-test('shimOpenAIChatCompletionsCustomToolStage materializes only LazyText custom.input while leaving user LazyText intact', async () => {
+test('shimOpenAIChatCompletionsCustomToolStage loads only LazyText custom.input while leaving user LazyText intact', async () => {
   const db = await createSqliteTestDb();
   const files = new MemoryFileStore();
   const repo = new SqlRepo(db, files);

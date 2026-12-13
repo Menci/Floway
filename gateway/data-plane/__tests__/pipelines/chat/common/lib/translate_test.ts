@@ -39,7 +39,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { eventFrame, openaiErrorBody, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { eventFrame, openaiErrorBody, type ProtocolFrame, type TextValue } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,
@@ -131,7 +131,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             openaiResponses: {
               request: {
                 provides: {
-                  payload: required<CanonicalOpenAIResponsesPayload>(),
+                  payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
                 },
               },
               response: chatTranslatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),
@@ -326,7 +326,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           openaiResponses: {
             request: {
               provides: {
-                payload: required<CanonicalOpenAIResponsesPayload>(),
+                payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
               },
             },
             response: chatTranslatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),

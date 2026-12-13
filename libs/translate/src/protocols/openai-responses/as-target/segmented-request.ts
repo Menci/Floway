@@ -3,6 +3,7 @@ import { type RestoredAssistantTurn } from '../../../composition/reading.ts';
 import type { IRInputTurnWithCallIds } from '../../../composition/request/call-ids.ts';
 import { segmentTurns } from '../../../composition/request/segments.ts';
 import type { IRInputRequestHeader } from '../../../ir/input/types.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesInputItem, CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
 /**
@@ -12,8 +13,8 @@ import type { CanonicalOpenAIResponsesInputItem, CanonicalOpenAIResponsesPayload
 export const openaiResponsesPayloadFromSegments = (
   request: IRInputRequestHeader,
   turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<readonly CanonicalOpenAIResponsesInputItem[]>)[],
-): CanonicalOpenAIResponsesPayload => {
-  const input: CanonicalOpenAIResponsesInputItem[] = [];
+): CanonicalOpenAIResponsesPayload<TextValue> => {
+  const input: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
   let instructions: string | undefined;
   for (const piece of segmentTurns(turns)) {
     if (piece.kind === 'restored') { input.push(...piece.turn); continue; }

@@ -8,7 +8,7 @@ import {
   DEFAULT_TEMPLATE_BLOCK,
   extractFirstUserText,
   IDENTITY_BLOCK,
-  needsFirstUserFingerprintMaterialization,
+  needsFirstUserFingerprintLoad,
 } from './system-blocks.ts';
 import { CLAUDE_CLI_VERSION } from '../../headers.ts';
 import {
@@ -23,7 +23,8 @@ import {
   isLazyText,
   isTextValue,
   isTextValueNonEmpty,
-  materializeLazyText,
+  lazy,
+  loadLazyText,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/protocols/common';
@@ -87,7 +88,7 @@ const firstUserMessageText = (
   const parts = firstUserMessageTextParts(messages);
   for (const part of parts) {
     if (isLazyText(part)) {
-      throw new Error('Cannot derive Claude Code session_id from unmaterialized LazyText without a fileStore');
+      throw new Error('Cannot derive Claude Code session_id from unloaded LazyText without a fileStore');
     }
   }
   return (parts as readonly string[]).join('\n');
@@ -99,7 +100,7 @@ const hasNonEmptySystemPrompt = (system: string | AnthropicMessagesTextBlockPara
   return system.some(block => isTextValue(block.text) && isTextValueNonEmpty(block.text));
 };
 
-// Materializes only the first user message's text needed for SHA-256 session_id
+// Loads only the first user message's text needed for SHA-256 session_id
 // and cc_version fingerprint derivation, leaving every `LazyText` slot in the
 // outbound payload intact.
 export const resolveClaudeCodeMimicryLazyInputs = async (
@@ -116,7 +117,7 @@ export const resolveClaudeCodeMimicryLazyInputs = async (
   const firstText = !hasNonEmptySystemPrompt(payload.system)
     ? extractFirstUserText(payload)
     : '';
-  const hasLazyFingerprint = needsFirstUserFingerprintMaterialization(firstText);
+  const hasLazyFingerprint = needsFirstUserFingerprintLoad(firstText);
 
   if (!hasLazySession && !hasLazyFingerprint) return undefined;
   if (fileStore === undefined) {
@@ -126,14 +127,13 @@ export const resolveClaudeCodeMimicryLazyInputs = async (
   const blobCache = new Map<string, Promise<string>>();
   let firstUserSessionText: string | undefined;
   if (hasLazySession) {
-    const resolvedParts = await Promise.all(sessionParts.map(async part =>
-      isLazyText(part) ? await materializeLazyText(part, fileStore, blobCache) : part));
+    const resolvedParts = await Promise.all(sessionParts.map(part => loadLazyText(part, fileStore, blobCache)));
     firstUserSessionText = resolvedParts.filter(Boolean).join('\n');
   }
 
   let firstUserFingerprintText: string | undefined;
   if (hasLazyFingerprint) {
-    firstUserFingerprintText = await materializeLazyText(firstText, fileStore, blobCache);
+    firstUserFingerprintText = await loadLazyText(firstText, fileStore, blobCache);
   }
 
   return {
@@ -197,7 +197,7 @@ export const hoistUserSystemToMessages = (
   delete nextPayload.system;
 
   if (isTextValueNonEmpty(captured)) {
-    const hoistedText = asWireText(concatTextValues('[System Instructions]\n', captured));
+    const hoistedText = asWireText(lazy`[System Instructions]\n${captured}`);
     const synthetic: AnthropicMessagesMessage[] = [
       { role: 'user', content: [{ type: 'text', text: hoistedText }] },
       { role: 'assistant', content: [{ type: 'text', text: SYNTHETIC_ACK }] },

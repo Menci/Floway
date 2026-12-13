@@ -24,12 +24,12 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
   name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:apply-responses-lite`,
   request: {
     needs: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      'chatgpt.payload': required<CanonicalOpenAIResponsesPayload>(),
       action: required<OpenAIResponsesAction>(),
       'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
     },
     provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      'chatgpt.payload': required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   response: {
@@ -46,10 +46,10 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
       return await scope.next(req);
     }
 
-    const encoded = encodeChatGPTResponsesLiteRequest(req.payload, context.identity.threadId);
+    const encoded = encodeChatGPTResponsesLiteRequest(req['chatgpt.payload'], context.identity.threadId);
     const res = await scope.next({
       ...req,
-      payload: encoded.body,
+      'chatgpt.payload': encoded.body,
     });
     if (req.action === 'compact' || !res.response.ok || Object.keys(encoded.movedFields).length === 0) {
       return res;

@@ -28,7 +28,7 @@ import {
   type StageScope,
   type StreamReader,
 } from '@floway-dev/pipeline';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesAssistantInputItem,
@@ -119,8 +119,8 @@ export type HostedToolHistoryExpansion = (
   | { readonly callSource: 'replay' }
   | { readonly callSource: 'synthesized'; readonly synthesizedCall: { readonly callId: string; readonly arguments: string } }
 ) & {
-  readonly output: OpenAIResponsesFunctionCallOutputItem['output'];
-  readonly feedback?: Array<Extract<CanonicalOpenAIResponsesInputItem, { type: 'message' }> & { role: 'user' }>;
+  readonly output: OpenAIResponsesFunctionCallOutputItem<TextValue>['output'];
+  readonly feedback?: Array<Extract<CanonicalOpenAIResponsesInputItem<TextValue>, { type: 'message' }> & { role: 'user' }>;
 };
 
 interface HostedToolResultSlot {
@@ -146,7 +146,7 @@ interface DispatchedHostedToolSlot {
 interface HostedToolDispatchArgs {
   readonly intercepted: InterceptedFunctionCall;
   readonly loopState: HostedToolLoopState;
-  readonly currentInput: readonly CanonicalOpenAIResponsesInputItem[];
+  readonly currentInput: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
   readonly producerCtx: HostedToolProducerContext;
 }
 
@@ -171,15 +171,16 @@ type HostedToolPrepareResult =
   | {
     readonly type: 'active';
     readonly baseToolName: string;
+    readonly payload?: CanonicalOpenAIResponsesPayload<TextValue>;
     readonly expandHistoryItem?: (
-      item: CanonicalOpenAIResponsesInputItem,
+      item: CanonicalOpenAIResponsesInputItem<TextValue>,
       replay?: { readonly data: unknown },
     ) => HostedToolHistoryExpansion | undefined;
     readonly hosted?: HostedToolDispatchSpec;
   };
 
 interface HostedToolPrepareContext {
-  readonly payload: CanonicalOpenAIResponsesPayload;
+  readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly model: UpstreamModel;
   readonly scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices };
 }
@@ -311,7 +312,7 @@ const restoreEchoedTools = (
 const resolveServerToolName = (
   baseName: string,
   tools: readonly OpenAIResponsesTool[],
-  input: readonly CanonicalOpenAIResponsesInputItem[] = [],
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[] = [],
   choice?: OpenAIResponsesToolChoice | null,
 ): string => {
   const MAX_NAME_RESOLUTION_ATTEMPTS = 1000;
@@ -363,7 +364,7 @@ const resolveServerToolName = (
 
 const historicalClientCallableUsesName = (
   name: string,
-  input: readonly CanonicalOpenAIResponsesInputItem[],
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): boolean => input.some(item => {
   if (item.type === 'additional_tools' || item.type === 'tool_search_output') {
     return Array.isArray(item.tools) && item.tools.some(tool =>
@@ -405,11 +406,11 @@ const rewriteToolsForHostedShim = (
 };
 
 const rewriteHostedDeclarations = (
-  payload: CanonicalOpenAIResponsesPayload,
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
   hosted: HostedToolDispatchSpec,
   toolName: string,
 ): {
-  readonly payload: CanonicalOpenAIResponsesPayload;
+  readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly canonicalTopLevelHostedTool: OpenAIResponsesHostedTool | undefined;
 } => {
   let canonicalHostedTool: OpenAIResponsesHostedTool | undefined;
@@ -582,7 +583,7 @@ const serverToolEndFrames = (
   return frames;
 };
 
-const isCallBatchItem = (item: CanonicalOpenAIResponsesInputItem): boolean =>
+const isCallBatchItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean =>
   item.type === 'function_call' || item.type === 'custom_tool_call';
 
 const isHostedToolCallPayload = (value: unknown): value is OpenAIResponsesHostedToolCallPayload =>
@@ -597,11 +598,11 @@ const isHostedToolCallPayload = (value: unknown): value is OpenAIResponsesHosted
   && typeof value.functionCall.status === 'string';
 
 const expandServerToolHistory = async (
-  items: readonly CanonicalOpenAIResponsesInputItem[],
+  items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   active: readonly ActiveHostedTool[],
   codec: SidecarCodec,
-): Promise<CanonicalOpenAIResponsesInputItem[]> => {
-  const result: CanonicalOpenAIResponsesInputItem[] = [];
+): Promise<CanonicalOpenAIResponsesInputItem<TextValue>[]> => {
+  const result: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
   for (let start = 0; start < items.length;) {
     const firstItem = items[start]!;
     if (!isOpenAIResponsesAssistantInputItem(firstItem)) {
@@ -619,7 +620,7 @@ const expandServerToolHistory = async (
         ? [codec.decode(item.encrypted_content)]
         : [])));
     const replays: OpenAIResponsesHostedToolCallPayload[] = [];
-    const content: CanonicalOpenAIResponsesInputItem[] = [];
+    const content: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
     let decodedIndex = 0;
     for (const item of turn) {
       const value = item.type === 'reasoning' && typeof item.encrypted_content === 'string'
@@ -635,7 +636,7 @@ const expandServerToolHistory = async (
       replays.push(value);
     }
 
-    const feedback: CanonicalOpenAIResponsesInputItem[] = [];
+    const feedback: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
     let carrierIndex = 0;
     for (const item of content) {
       const candidate = replays[carrierIndex];
@@ -739,7 +740,7 @@ const consumeTurnStreaming = async function* (args: {
   readonly dispatchers: ReadonlyMap<string, HostedToolDispatcher>;
   readonly loopState: HostedToolLoopState;
   readonly active: readonly ActiveHostedTool[];
-  readonly currentInput: readonly CanonicalOpenAIResponsesInputItem[];
+  readonly currentInput: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
   readonly producerCtx: HostedToolProducerContext;
 }): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>, TurnSummary> {
   const { reader, merge, isFirstTurn, dispatchers, loopState, active, currentInput, producerCtx } = args;
@@ -1183,7 +1184,7 @@ const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
 ];
 
 const prepareHostedToolsRequest = async (
-  payload: CanonicalOpenAIResponsesPayload,
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
   model: UpstreamModel,
   scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
 ): Promise<
@@ -1192,18 +1193,19 @@ const prepareHostedToolsRequest = async (
   | {
     readonly kind: 'active';
     readonly active: readonly ActiveHostedTool[];
-    readonly canonicalInput: readonly CanonicalOpenAIResponsesInputItem[];
+    readonly canonicalInput: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
     readonly replayCodec: SidecarCodec;
-    readonly payload: CanonicalOpenAIResponsesPayload;
+    readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   }
 > => {
   const active: ActiveHostedTool[] = [];
   const preparedTools: Array<Extract<HostedToolPrepareResult, { readonly type: 'active' }>> = [];
+  let workingPayload = payload;
 
   // Validate the original request before any hosted rewrite changes the
   // tool-array indexes used in error paths.
   for (const prepareTool of HOSTED_TOOL_REGISTRATIONS) {
-    const prepared = await prepareTool({ payload, model, scope });
+    const prepared = await prepareTool({ payload: workingPayload, model, scope });
     if (prepared.type === 'inactive') continue;
     if (prepared.type === 'invalid-request') {
       return {
@@ -1216,12 +1218,11 @@ const prepareHostedToolsRequest = async (
         }),
       };
     }
+    if (prepared.payload !== undefined) workingPayload = prepared.payload;
     preparedTools.push(prepared);
   }
 
   if (preparedTools.length === 0) return { kind: 'inactive' };
-
-  let workingPayload = payload;
   for (const prepared of preparedTools) {
     const currentTools = Array.isArray(workingPayload.tools) ? workingPayload.tools : [];
     const toolName = resolveServerToolName(
@@ -1306,11 +1307,11 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       action: required<OpenAIResponsesAction>(),
     },
     provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
   },
   response: {
@@ -1518,13 +1519,13 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
               return;
             }
 
-            const nextCanonicalInput: CanonicalOpenAIResponsesInputItem[] = [
+            const nextCanonicalInput: CanonicalOpenAIResponsesInputItem<TextValue>[] = [
               ...canonicalInput,
-              ...materializeAccumulatedOutput(merge).map(item => item as CanonicalOpenAIResponsesInputItem),
+              ...materializeAccumulatedOutput(merge).map(item => item as CanonicalOpenAIResponsesInputItem<TextValue>),
             ];
             const nextExpandedInput = await expandServerToolHistory(nextCanonicalInput, active, replayCodec);
 
-            let nextPayload: CanonicalOpenAIResponsesPayload;
+            let nextPayload: CanonicalOpenAIResponsesPayload<TextValue>;
             if (loopState.remainingToolCalls !== undefined && loopState.remainingToolCalls <= 0) {
               // OpenResponses enforces `minimum: 1` on `max_tool_calls`; omit
               // it and signal exhaustion with `tool_choice: 'none'`.

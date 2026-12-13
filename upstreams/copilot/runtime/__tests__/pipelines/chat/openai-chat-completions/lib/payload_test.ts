@@ -197,7 +197,7 @@ test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyT
     messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: lazyUrl } }] }],
   };
   await expect(compressChatCompletionsInlineImages(imgPayload, 'gpt-test', fixedProcessor))
-    .rejects.toThrow('Cannot compress LazyText OpenAI Chat Completions image without a fileStore');
+    .rejects.toThrow('Cannot load LazyText without a fileStore');
 
   const compressed = await compressChatCompletionsInlineImages(imgPayload, 'gpt-test', fixedProcessor, fileStore);
   const parts = compressed.messages[0]!.content;

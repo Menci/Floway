@@ -17,7 +17,7 @@ import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { collect, iterate } from '../shared/iterables.ts';
 import { expectTrip } from '../trip.ts';
 import { collectAnthropicMessagesProtocolEventsToResult, type AnthropicMessagesPayload, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { eventFrame } from '@floway-dev/protocols/common';
+import { eventFrame, type TextValue } from '@floway-dev/protocols/common';
 import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentContent, type GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { toOpenAIChatCompletionsInputAssistantMessage } from '@floway-dev/protocols/openai-chat-completions';
 import { collectOpenAIChatCompletionsProtocolEventsToResult, type OpenAIChatCompletionsAssistantMessageEx, type OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -246,7 +246,7 @@ const moveCarrierBeforeBody = (assistant: AssistantTurn, carrier: string): Assis
 };
 
 type TargetPayload =
-  | { protocol: 'openai-responses'; payload: CanonicalOpenAIResponsesPayload }
+  | { protocol: 'openai-responses'; payload: CanonicalOpenAIResponsesPayload<TextValue> }
   | { protocol: 'openai-chat-completions'; payload: OpenAIChatCompletionsPayloadEx }
   | { protocol: 'anthropic-messages'; payload: AnthropicMessagesPayload }
   | { protocol: 'gemini-generate-content'; payload: GeminiGenerateContentPayload };

@@ -11,7 +11,7 @@ import { derivePolyHashKey } from '@floway-dev/poly-hash';
 import {
   encodeBase64,
   isLazyText,
-  materializeLazyTextInValue,
+  loadAllLazyText,
   type LazyText,
 } from '@floway-dev/protocols/common';
 import { MemoryFileStore } from '@floway-dev/test-utils';
@@ -112,8 +112,8 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   expect(isLazyText(item.content[2]!.file_data)).toBe(true);
   expect(isLazyText(item.content[3]!.text)).toBe(true);
 
-  const materialized = await materializeLazyTextInValue(parsed!, files);
-  expect(materialized).toEqual(original);
+  const loaded = await loadAllLazyText(parsed!, files);
+  expect(loaded).toEqual(original);
   expect(getSpy).toHaveBeenCalledTimes(4);
 
   // Re-staging a LazyText payload allocates fresh owned blob keys for the new item.
@@ -124,7 +124,7 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   }
   await writePreparedStoredOpenAIResponsesPayload(restaged, files);
   const parsedCopy = await parseStoredOpenAIResponsesPayload('msg_copied', restaged.payloadJson, null, files);
-  expect(await materializeLazyTextInValue(parsedCopy!, files)).toEqual(original);
+  expect(await loadAllLazyText(parsedCopy!, files)).toEqual(original);
 });
 
 test('large structural skeletons still spill to an external skeleton file with integrity checks and per-request fileStore isolation', async () => {
@@ -202,5 +202,5 @@ test('preserves short data URL headers and URL schemes inline when spilling larg
   expectInlinePrefixWithUtf8Blob(content[2]!.file_data, 'data:text/plain,');
   expectInlinePrefixWithUtf8Blob(content[3]!.image_url, 'https://');
 
-  expect(await materializeLazyTextInValue(parsed!, files)).toEqual(original);
+  expect(await loadAllLazyText(parsed!, files)).toEqual(original);
 });

@@ -25,6 +25,7 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type {
@@ -107,7 +108,7 @@ export interface StubResponsesHandlers {
   readonly onGenerate?: (args: {
     readonly upstreamId: string;
     readonly model: UpstreamModel;
-    readonly payload: CanonicalOpenAIResponsesPayload;
+    readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
     readonly headers: HttpHeaders;
   }) => Promise<
     | {
@@ -124,7 +125,7 @@ export interface StubResponsesHandlers {
   readonly onCompact?: (args: {
     readonly upstreamId: string;
     readonly model: UpstreamModel;
-    readonly payload: CanonicalOpenAIResponsesPayload;
+    readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
     readonly headers: HttpHeaders;
   }) => Promise<{
     readonly response: Result<OperationOk<OpenAIResponsesCompactionResultEx>, ProtocolOperationError<'openaiResponses'>>;

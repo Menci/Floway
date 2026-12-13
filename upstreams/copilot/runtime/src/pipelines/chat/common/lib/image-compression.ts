@@ -5,38 +5,7 @@ import {
   type ImageSizeCalculator,
   type SizeCaps,
 } from '@floway-dev/platform';
-import {
-  decodeForgivingBase64,
-  encodeBase64,
-  isBase64ImageDataUrl,
-  isImageMediaType,
-  isLazyText,
-  matchInlineDataUrlPrefix,
-  materializeLazyText,
-  mediaTypeEssence,
-  parseBase64ImageDataUrl,
-  type LazyTextBlobStore,
-  type TextValue,
-} from '@floway-dev/protocols/common';
-
-export const isCompressibleImageDataUrl = (imageUrl: TextValue): boolean => {
-  if (typeof imageUrl === 'string') return isBase64ImageDataUrl(imageUrl);
-  const matched = matchInlineDataUrlPrefix(imageUrl);
-  return matched !== null && isImageMediaType(mediaTypeEssence(matched.mimeType));
-};
-
-export const materializeImageText = async (
-  value: TextValue,
-  label: string,
-  fileStore: LazyTextBlobStore | undefined,
-  blobCache: Map<string, Promise<string>>,
-): Promise<string> => {
-  if (!isLazyText(value)) return value;
-  if (fileStore === undefined) {
-    throw new Error(`Cannot compress LazyText ${label} image without a fileStore`);
-  }
-  return await materializeLazyText(value, fileStore, blobCache);
-};
+import { decodeForgivingBase64, encodeBase64, parseBase64ImageDataUrl } from '@floway-dev/protocols/common';
 
 const compressBase64ImageToWebp = async (
   base64: string,

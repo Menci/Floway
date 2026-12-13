@@ -1,5 +1,6 @@
 import { isOpenAIResponsesCompactionItem } from './compact.ts';
 import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
+import type { TextValue } from '../common/lazy-text.ts';
 
 // Assistant-produced entries in the Responses input item union.
 // https://platform.openai.com/docs/api-reference/responses/create
@@ -9,10 +10,10 @@ const assistantItemTypes = new Set<CanonicalOpenAIResponsesInputItem['type']>([
   'code_interpreter_call', 'local_shell_call', 'shell_call', 'apply_patch_call', 'mcp_call', 'mcp_list_tools', 'mcp_approval_request',
 ]);
 
-export const isOpenAIResponsesAssistantInputItem = (item: CanonicalOpenAIResponsesInputItem): boolean => item.type === 'message'
+export const isOpenAIResponsesAssistantInputItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean => item.type === 'message'
   ? item.role === 'assistant'
   : assistantItemTypes.has(item.type);
 
 // Items that can terminate a stored response output, marking valid `previous_response_id` split points.
-export const isOpenAIResponsesOutputBoundaryItem = (item: CanonicalOpenAIResponsesInputItem): boolean =>
+export const isOpenAIResponsesOutputBoundaryItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean =>
   isOpenAIResponsesAssistantInputItem(item) || isOpenAIResponsesCompactionItem(item);

@@ -80,11 +80,11 @@ export const restoreAssistantTurn = async <Protocol extends keyof InputAssistant
   const textsByHash = new Map<string, IndexedReplayText>();
   if (referencedContentHashes !== undefined) {
     if (rawCandidates !== undefined && rawCandidates.length !== candidates.length) {
-      throw new Error('Raw and materialized replay candidate counts do not match');
+      throw new Error('Raw and loaded replay candidate counts do not match');
     }
     for (const [index, candidate] of candidates.entries()) {
       if (containsLazyText(candidate)) {
-        throw new TypeError('Replay candidate contains unmaterialized LazyText; materialize before restoring');
+        throw new TypeError('Replay candidate contains unloaded LazyText; load before restoring');
       }
       const text = typeof candidate === 'string' ? candidate : JSON.stringify(candidate);
       if (text === undefined) throw new TypeError('Replay candidate is not JSON-serializable');

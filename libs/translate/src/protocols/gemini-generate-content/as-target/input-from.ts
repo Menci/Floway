@@ -110,12 +110,12 @@ const parseFunctionCallArguments = (argumentsJson: string): Record<string, unkno
 // Plain-object tool outputs pass through directly (matching `as-source/input-to.ts`,
 // which serializes `response` with `JSON.stringify`); non-object outputs and
 // error flags use Google's documented `output` / `error` keys. Callers targeting
-// Gemini materialize `LazyText` tool-result text before this boundary so
-// JSON-object outputs parse identically across turns.
+// Gemini load `LazyText` tool-result text before this boundary so JSON-object
+// outputs parse identically across turns.
 // https://ai.google.dev/api/caching#FunctionResponse
 const wrapFunctionResponseText = (text: TextValue, isError: boolean): Record<string, unknown> => {
   if (isLazyText(text)) {
-    throw new TypeError('Gemini functionResponse tool output contains unmaterialized LazyText; materialize before writing');
+    throw new TypeError('Gemini functionResponse tool output contains unloaded LazyText; load before writing');
   }
   try {
     const parsed = parseJSONWithRawNumbers(text);

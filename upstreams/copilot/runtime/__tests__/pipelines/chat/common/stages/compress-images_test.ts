@@ -8,6 +8,7 @@ import { stubCopilotServices } from '../../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { runPipeline } from '@floway-dev/test-utils';
@@ -31,7 +32,7 @@ describe('createCopilotCompressImagesStage', () => {
     });
     expect(stage.name).toBe('copilot:openai-responses:compress-images');
 
-    let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
+    let downstreamPayload: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
     const pipeline = compose({
       name: 'test:copilot-compress-openai-responses-images',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
@@ -41,7 +42,7 @@ describe('createCopilotCompressImagesStage', () => {
         stage,
         defineTerminal({
           name: 'test:capture',
-          request: { payload: required<CanonicalOpenAIResponsesPayload>() },
+          request: { payload: required<CanonicalOpenAIResponsesPayload<TextValue>>() },
           response: {},
           execute: async req => {
             downstreamPayload = req.payload;

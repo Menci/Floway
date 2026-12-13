@@ -4,6 +4,7 @@ import { openaiResponsesPayloadFromSegments } from './as-target/segmented-reques
 import type { TargetProtocol } from '../../composition/index.ts';
 import type { RestoredAssistantTurn } from '../../composition/reading.ts';
 import { assignCallIds, type PendingCall } from '../../composition/request/call-ids.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload, CanonicalOpenAIResponsesInputItem, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 type ResponsesRestoredAssistantTurn = readonly CanonicalOpenAIResponsesInputItem[];
@@ -19,7 +20,7 @@ const callsOf = ({ turn }: RestoredAssistantTurn<ResponsesRestoredAssistantTurn>
 
 /** Restored Responses turns expose their own call IDs, and returned call items carry the IDs needed for event correlation. */
 export const openaiResponsesTargetProtocol: TargetProtocol<
-  'openaiResponses', CanonicalOpenAIResponsesPayload, OpenAIResponsesStreamEventEx
+  'openaiResponses', CanonicalOpenAIResponsesPayload<TextValue>, OpenAIResponsesStreamEventEx
 > = {
   name: 'openaiResponses',
   write: (request, turns) => ({

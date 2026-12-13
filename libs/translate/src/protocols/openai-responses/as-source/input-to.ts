@@ -38,13 +38,13 @@ import type {
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
-const imageMedia = (part: Extract<OpenAIResponsesInputContent, { type: 'input_image' }>): IRInputMedia => {
+const imageMedia = (part: Extract<OpenAIResponsesInputContent<TextValue>, { type: 'input_image' }>): IRInputMedia => {
   if (isTextValue(part.image_url)) return { source_kind: 'url', url: part.image_url };
   if (typeof part.file_id === 'string') return { source_kind: 'file', file_id: part.file_id };
   throw new TranslateInputException('An OpenAI Responses input_image requires image_url or file_id.');
 };
 
-const fileMedia = (part: Extract<OpenAIResponsesInputContent, { type: 'input_file' }>): IRInputMedia => {
+const fileMedia = (part: Extract<OpenAIResponsesInputContent<TextValue>, { type: 'input_file' }>): IRInputMedia => {
   if (typeof part.file_id === 'string') return { source_kind: 'file', file_id: part.file_id };
   if (isTextValue(part.file_url)) return { source_kind: 'url', url: part.file_url };
   if (isTextValue(part.file_data)) {
@@ -53,7 +53,7 @@ const fileMedia = (part: Extract<OpenAIResponsesInputContent, { type: 'input_fil
   throw new TranslateInputException('An OpenAI Responses input_file requires file_id, file_url, or file_data.');
 };
 
-const userContentPart = (part: OpenAIResponsesInputContent): IRInputUserContentPart => {
+const userContentPart = (part: OpenAIResponsesInputContent<TextValue>): IRInputUserContentPart => {
   switch (part.type) {
   case 'input_text':
   case 'output_text':
@@ -69,11 +69,11 @@ const userContentPart = (part: OpenAIResponsesInputContent): IRInputUserContentP
   }
 };
 
-const userContent = (content: TextValue | OpenAIResponsesInputContent[]): IRInputUserContentPart[] => isTextValue(content)
+const userContent = (content: TextValue | OpenAIResponsesInputContent<TextValue>[]): IRInputUserContentPart[] => isTextValue(content)
   ? !isTextValueNonEmpty(content) ? [] : [{ type: 'text', text: content }]
   : content.map(userContentPart);
 
-const textPartsToIR = (message: OpenAIResponsesInputMessage): IRInputTextPart[] => isTextValue(message.content)
+const textPartsToIR = (message: OpenAIResponsesInputMessage<TextValue>): IRInputTextPart[] => isTextValue(message.content)
   ? !isTextValueNonEmpty(message.content) ? [] : [{ type: 'text', text: message.content }]
   : message.content.map(part => {
       if (part.type !== 'input_text' && part.type !== 'output_text') {
@@ -84,7 +84,7 @@ const textPartsToIR = (message: OpenAIResponsesInputMessage): IRInputTextPart[] 
 
 // String content becomes one text part, including an empty string. Arrays preserve their listed parts;
 // an empty list still retains the enclosing assistant message and turn.
-const assistantContent = (message: Extract<OpenAIResponsesInputMessage, { role: 'assistant' }>): IRInputAssistantContentPart[] => isTextValue(message.content)
+const assistantContent = (message: Extract<OpenAIResponsesInputMessage<TextValue>, { role: 'assistant' }>): IRInputAssistantContentPart[] => isTextValue(message.content)
   ? [{ type: 'text', text: message.content }]
   : message.content.map(part => {
       if (part.type === 'input_text' || part.type === 'output_text') return { type: 'text' as const, text: part.text };
@@ -94,7 +94,7 @@ const assistantContent = (message: Extract<OpenAIResponsesInputMessage, { role: 
       throw new TranslateInputException(`Cannot translate ${part.type} assistant content.`);
     });
 
-const toolResultContent = (output: TextValue | readonly OpenAIResponsesInputContent[]): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(output)
+const toolResultContent = (output: TextValue | readonly OpenAIResponsesInputContent<TextValue>[]): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(output)
   ? output
   : output.map(part => {
       if (part.type === 'input_audio') throw new TranslateInputException('Codex input_audio tool outputs require a native OpenAI Responses upstream.');
@@ -103,12 +103,12 @@ const toolResultContent = (output: TextValue | readonly OpenAIResponsesInputCont
       return { type: 'text' as const, text: part.text };
     });
 
-const unsupportedItem = (item: CanonicalOpenAIResponsesInputItem): never => {
+const unsupportedItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): never => {
   const rendered = JSON.stringify(item, (_key, value: unknown) => (isLazyText(value) ? '<lazy-text>' : value));
   throw new TranslateInputException(`Invalid input item: ${rendered}`);
 };
 
-const assistantItems = (items: readonly CanonicalOpenAIResponsesInputItem[]): IRInputAssistantItem[] => items.map((item): IRInputAssistantItem | undefined => {
+const assistantItems = (items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[]): IRInputAssistantItem[] => items.map((item): IRInputAssistantItem | undefined => {
   rejectProgramCaller(item);
   switch (item.type) {
   case 'message': {
@@ -140,7 +140,7 @@ const assistantItems = (items: readonly CanonicalOpenAIResponsesInputItem[]): IR
   }
 }).filter((item): item is IRInputAssistantItem => item !== undefined);
 
-const clientItems = (items: readonly CanonicalOpenAIResponsesInputItem[], startIndex: number): IRInputClientItem[] => items.flatMap((item, offset): IRInputClientItem[] => {
+const clientItems = (items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[], startIndex: number): IRInputClientItem[] => items.flatMap((item, offset): IRInputClientItem[] => {
   rejectProgramCaller(item);
   switch (item.type) {
   case 'message':
@@ -242,7 +242,7 @@ const selectionToIR = (selection: { readonly type: 'function' | 'custom'; readon
 };
 
 // A selector may name a whole group, which selects each callable it holds.
-const selectorOf = (payload: CanonicalOpenAIResponsesPayload, selector: Record<string, unknown>, declarations: readonly IRInputTool[]): IRInputToolSelector[] => {
+const selectorOf = (payload: CanonicalOpenAIResponsesPayload<TextValue>, selector: Record<string, unknown>, declarations: readonly IRInputTool[]): IRInputToolSelector[] => {
   if (typeof selector !== 'object' || selector?.type !== 'namespace') return [selectionToIR(requireCallableSelector(selector), declarations)];
   if (typeof selector.name !== 'string' || Object.keys(selector).some(key => key !== 'type' && key !== 'name')) {
     throw new TranslateInputException('Cannot translate namespace selector extensions.');
@@ -254,8 +254,8 @@ const selectorOf = (payload: CanonicalOpenAIResponsesPayload, selector: Record<s
 };
 
 const toolChoiceToIR = (
-  payload: CanonicalOpenAIResponsesPayload,
-  choice: NonNullable<CanonicalOpenAIResponsesPayload['tool_choice']>,
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
+  choice: NonNullable<CanonicalOpenAIResponsesPayload<TextValue>['tool_choice']>,
   declarations: readonly IRInputTool[],
 ): IRInputToolChoice => {
   if (typeof choice === 'string') {
@@ -312,7 +312,7 @@ const toolGroupToIR = (tool: OpenAIResponsesTool): IRInputTool[] => {
 
 // A request can defer declarations to an inventory item inside the
 // conversation; those are tools like any other, not things the model said.
-const toolInventories = (payload: CanonicalOpenAIResponsesPayload): OpenAIResponsesTool[] => [
+const toolInventories = (payload: CanonicalOpenAIResponsesPayload<TextValue>): OpenAIResponsesTool[] => [
   ...(payload.tools ?? []),
   ...payload.input.flatMap(item => item.type === 'additional_tools' || item.type === 'tool_search_output' ? item.tools : []),
 ];
@@ -324,7 +324,7 @@ const toolInventories = (payload: CanonicalOpenAIResponsesPayload): OpenAIRespon
 const latestDeclarations = (tools: readonly IRInputTool[]): IRInputTool[] =>
   [...new Map(tools.map(tool => [JSON.stringify([tool.type, tool.namespace, tool.name]), tool])).values()];
 
-const openaiResponsesToolsToIR = (payload: CanonicalOpenAIResponsesPayload): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
+const openaiResponsesToolsToIR = (payload: CanonicalOpenAIResponsesPayload<TextValue>): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
   const declarations = latestDeclarations(toolInventories(payload).flatMap(toolGroupToIR));
   const tools = declarations.length === 0 ? undefined : declarations;
   const toolChoice = payload.tool_choice == null ? undefined : toolChoiceToIR(payload, payload.tool_choice, declarations);
@@ -334,7 +334,7 @@ const openaiResponsesToolsToIR = (payload: CanonicalOpenAIResponsesPayload): Pic
   };
 };
 
-const openaiResponsesSettingsToIR = (payload: CanonicalOpenAIResponsesPayload): IRInputSettings => {
+const openaiResponsesSettingsToIR = (payload: CanonicalOpenAIResponsesPayload<TextValue>): IRInputSettings => {
   const format = payload.text?.format;
   const outputFormat: IRInputOutputFormat | undefined = format === undefined || format === null ? undefined
     : format.type === 'json_schema'
@@ -392,7 +392,7 @@ const openaiResponsesCallIds = (turn: OpenAIResponsesSourceAssistantTurn): reado
   return callIds;
 };
 
-export const readOpenAIResponsesRequest = (canonical: CanonicalOpenAIResponsesPayload): SourceReading<OpenAIResponsesSourceAssistantTurn> => {
+export const readOpenAIResponsesRequest = (canonical: CanonicalOpenAIResponsesPayload<TextValue>): SourceReading<OpenAIResponsesSourceAssistantTurn> => {
   rejectProgrammaticOpenAIResponsesPayload(canonical);
 
   const instruction = openaiResponsesInstructionsToIR(canonical.instructions);

@@ -1,5 +1,5 @@
 import { stripClaudeDateSuffix } from '../../../../model-name.ts';
-import { materializeImageText, memoizedBase64Compressor } from '../../common/lib/image-compression.ts';
+import { memoizedBase64Compressor } from '../../common/lib/image-compression.ts';
 import { fitWithin, type ImageProcessor, type ImageSizeCalculator, type SizeCaps } from '@floway-dev/platform';
 import {
   PROMPT_TOO_LONG_MESSAGE,
@@ -16,6 +16,7 @@ import {
 import {
   asWireText,
   isTextValue,
+  loadLazyText,
   type LazyTextBlobStore,
 } from '@floway-dev/protocols/common';
 import {
@@ -155,7 +156,7 @@ export const compressAnthropicInlineImages = async (
   await Promise.all(
     blocks.map(async block => {
       if (block.source.type !== 'base64') throw new Error('Image compressor received a non-base64 source');
-      const rawData = await materializeImageText(block.source.data, 'Anthropic Messages', fileStore, blobCache);
+      const rawData = await loadLazyText(block.source.data, fileStore, blobCache);
       compressedData.set(block, await compress(rawData));
     }),
   );

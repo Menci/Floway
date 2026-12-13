@@ -21,53 +21,53 @@ import type {
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
-const inputContent = (media: IRInputMedia, detail?: string | null): OpenAIResponsesInputContent => {
+const inputContent = (media: IRInputMedia, detail?: string | null): OpenAIResponsesInputContent<TextValue> => {
   switch (media.source_kind) {
   case 'url':
-    return { type: 'input_image', image_url: asWireText(media.url), ...(detail == null ? {} : { detail }) };
+    return { type: 'input_image', image_url: media.url, ...(detail == null ? {} : { detail }) };
   case 'file':
     return { type: 'input_image', file_id: media.file_id, ...(detail == null ? {} : { detail }) };
   case 'data':
-    return { type: 'input_image', image_url: asWireText(isDataURL(media.data) ? media.data : toBase64DataURL('application/octet-stream', media.data)), ...(detail == null ? {} : { detail }) };
+    return { type: 'input_image', image_url: isDataURL(media.data) ? media.data : toBase64DataURL('application/octet-stream', media.data), ...(detail == null ? {} : { detail }) };
   case 'base64':
-    return { type: 'input_image', image_url: asWireText(toBase64DataURL(media.media_type ?? 'application/octet-stream', media.data)), ...(detail == null ? {} : { detail }) };
+    return { type: 'input_image', image_url: toBase64DataURL(media.media_type ?? 'application/octet-stream', media.data), ...(detail == null ? {} : { detail }) };
   }
 };
 
-const fileContent = (media: IRInputMedia, filename?: string | null): OpenAIResponsesInputContent => {
+const fileContent = (media: IRInputMedia, filename?: string | null): OpenAIResponsesInputContent<TextValue> => {
   const name = filename == null ? {} : { filename };
   switch (media.source_kind) {
   case 'url':
-    return { type: 'input_file', file_url: asWireText(media.url), ...name };
+    return { type: 'input_file', file_url: media.url, ...name };
   case 'file':
     return { type: 'input_file', file_id: media.file_id, ...name };
   case 'data':
-    return { type: 'input_file', file_data: asWireText(media.data), ...name };
+    return { type: 'input_file', file_data: media.data, ...name };
   case 'base64':
     // Responses accepts the bytes either raw or as a data URL; a MIME type the
     // source stated is carried in the data URL so the target can act on it.
     return {
       type: 'input_file',
-      file_data: asWireText(media.media_type === undefined ? media.data : toBase64DataURL(media.media_type, media.data)),
+      file_data: media.media_type === undefined ? media.data : toBase64DataURL(media.media_type, media.data),
       ...name,
     };
   }
 };
 
-const withDocumentCache = (part: OpenAIResponsesInputContent, cache: IRInputCacheControl | null | undefined): OpenAIResponsesInputContent =>
+const withDocumentCache = (part: OpenAIResponsesInputContent<TextValue>, cache: IRInputCacheControl | null | undefined): OpenAIResponsesInputContent<TextValue> =>
   cache === undefined ? part : { ...part, prompt_cache_breakpoint: cache === null ? null : { mode: 'explicit' } };
 
-const documentContent = (document: IRInputDocument): OpenAIResponsesInputContent[] => {
+const documentContent = (document: IRInputDocument): OpenAIResponsesInputContent<TextValue>[] => {
   const source = document.source;
   if (source.source_kind === 'media' && document.title == null && document.context == null) {
     return [withDocumentCache(fileContent(source.media), document.cache_control)];
   }
-  const content: OpenAIResponsesInputContent[] = source.source_kind === 'media'
+  const content: OpenAIResponsesInputContent<TextValue>[] = source.source_kind === 'media'
     ? [fileContent(source.media)]
     : source.source_kind === 'text'
-      ? [{ type: 'input_text', text: asWireText(source.text) }]
+      ? [{ type: 'input_text', text: source.text }]
       : source.content.map(part => withDocumentCache(part.type === 'text'
-          ? { type: 'input_text', text: asWireText(part.text) }
+          ? { type: 'input_text', text: part.text }
           : inputContent(documentImage(part), part.detail), part.cache_control));
   return [
     { type: 'input_text', text: documentOpening(document) },
@@ -78,18 +78,18 @@ const documentContent = (document: IRInputDocument): OpenAIResponsesInputContent
 
 // Responses tool output admits text, images, and files, but not refusals, so it
 // is projected from the tool-result parts rather than the message-part union.
-const toolResultOutput = (output: TextValue | readonly IRInputToolResultContentPart[]): string | OpenAIResponsesToolOutputContent[] => isTextValue(output)
-  ? asWireText(output)
+const toolResultOutput = (output: TextValue | readonly IRInputToolResultContentPart[]): TextValue | OpenAIResponsesToolOutputContent<TextValue>[] => isTextValue(output)
+  ? output
   : [...output].flatMap(part => {
-      if (part.type === 'text') return { type: 'input_text' as const, text: asWireText(part.text) };
+      if (part.type === 'text') return { type: 'input_text' as const, text: part.text };
       if (part.type === 'image') return inputContent(part.image, part.detail);
       if (part.type === 'file') return fileContent(part.file, part.filename);
       return documentContent(part.document);
     });
 
-const userContent = (item: Extract<IRInputClientItem, { type: 'message' }>): OpenAIResponsesInputContent[] => item.content.flatMap(part => {
+const userContent = (item: Extract<IRInputClientItem, { type: 'message' }>): OpenAIResponsesInputContent<TextValue>[] => item.content.flatMap(part => {
   switch (part.type) {
-  case 'text': return { type: 'input_text' as const, text: asWireText(part.text) };
+  case 'text': return { type: 'input_text' as const, text: part.text };
   case 'image': return inputContent(part.image, part.detail);
   case 'file': return fileContent(part.file, part.filename);
   case 'document': return documentContent(part.document);
@@ -97,7 +97,7 @@ const userContent = (item: Extract<IRInputClientItem, { type: 'message' }>): Ope
   }
 });
 
-const assistantItems = (items: readonly IRInputAssistantItemWithCallIds[]): CanonicalOpenAIResponsesInputItem[] => items.map(item => {
+const assistantItems = (items: readonly IRInputAssistantItemWithCallIds[]): CanonicalOpenAIResponsesInputItem<TextValue>[] => items.map(item => {
   switch (item.type) {
   case 'message':
     return {
@@ -106,15 +106,15 @@ const assistantItems = (items: readonly IRInputAssistantItemWithCallIds[]): Cano
       content: item.content.every(part => part.type === 'text' && !isTextValueNonEmpty(part.text))
         ? ''
         : item.content.map(part => part.type === 'text'
-            ? { type: 'output_text' as const, text: asWireText(part.text) }
-            : { type: 'refusal' as const, refusal: asWireText(part.refusal) }),
+            ? { type: 'output_text' as const, text: part.text }
+            : { type: 'refusal' as const, refusal: part.refusal }),
     };
   case 'reasoning':
     return {
       type: 'reasoning',
       ...(item.id === undefined ? {} : { id: item.id }),
-      summary: (item.summary ?? []).map(text => ({ type: 'summary_text' as const, text: asWireText(text) })),
-      ...(item.content === undefined ? {} : { content: item.content.map(text => ({ type: 'reasoning_text' as const, text: asWireText(text) })) }),
+      summary: (item.summary ?? []).map(text => ({ type: 'summary_text' as const, text })),
+      ...(item.content === undefined ? {} : { content: item.content.map(text => ({ type: 'reasoning_text' as const, text })) }),
     };
   case 'function_call':
     return {
@@ -126,23 +126,23 @@ const assistantItems = (items: readonly IRInputAssistantItemWithCallIds[]): Cano
       status: 'completed',
     };
   case 'custom_tool_call':
-    return { type: 'custom_tool_call', call_id: item.call_id, name: item.name, input: asWireText(item.input), status: 'completed' };
+    return { type: 'custom_tool_call', call_id: item.call_id, name: item.name, input: item.input, status: 'completed' };
   }
 });
 
-const clientItem = (item: IRInputClientItemWithCallIds): CanonicalOpenAIResponsesInputItem => {
+const clientItem = (item: IRInputClientItemWithCallIds): CanonicalOpenAIResponsesInputItem<TextValue> => {
   switch (item.type) {
   case 'instruction':
-    return { type: 'message', role: 'system', content: item.content.length === 1 ? asWireText(item.content[0].text) : item.content.map(part => ({ type: 'input_text' as const, text: asWireText(part.text) })) };
+    return { type: 'message', role: 'system', content: item.content.length === 1 ? item.content[0].text : item.content.map(part => ({ type: 'input_text' as const, text: part.text })) };
   case 'message': {
     if (item.role !== 'user') {
       const content = item.content.length === 1
-        ? asWireText(item.content[0].text)
-        : item.content.map(part => ({ type: 'input_text' as const, text: asWireText(part.text) }));
+        ? item.content[0].text
+        : item.content.map(part => ({ type: 'input_text' as const, text: part.text }));
       return { type: 'message', role: item.role, content };
     }
     if (item.content.length === 1 && item.content[0].type === 'text') {
-      return { type: 'message', role: 'user', content: asWireText(item.content[0].text) };
+      return { type: 'message', role: 'user', content: item.content[0].text };
     }
     return { type: 'message', role: 'user', content: item.content.length === 0 ? '' : userContent(item) };
   }
@@ -158,7 +158,7 @@ const clientItem = (item: IRInputClientItemWithCallIds): CanonicalOpenAIResponse
 export const openaiResponsesConversationFromIR = (
   turns: readonly IRInputTurnWithCallIds[],
   leading: boolean,
-): Pick<CanonicalOpenAIResponsesPayload, 'instructions' | 'input'> => {
+): Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'instructions' | 'input'> => {
   let instructions: TextValue | undefined;
   // Only the first segment can contain the request's top-level instruction.
   // A later segment continues conversation history, so every item stays inline.
@@ -169,7 +169,7 @@ export const openaiResponsesConversationFromIR = (
       hoisting = false;
       return assistantItems(item.items);
     }
-    return item.items.flatMap((entry): CanonicalOpenAIResponsesInputItem[] => {
+    return item.items.flatMap((entry): CanonicalOpenAIResponsesInputItem<TextValue>[] => {
       // Only a top-level instruction is hoisted; historical system and developer messages stay in place.
       if (hoisting && entry.type === 'instruction') {
         instructions = concatTextValues(...entry.content.map(part => part.text));

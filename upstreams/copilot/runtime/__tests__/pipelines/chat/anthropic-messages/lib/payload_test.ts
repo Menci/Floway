@@ -297,7 +297,7 @@ test('stripEagerInputStreaming strips eager_input_streaming from tools copy-on-w
   assertEquals(result.tools?.[1], { name: 'streamed', input_schema: { type: 'object' } });
 });
 
-test('compressAnthropicInlineImages materializes LazyText base64 images via fileStore and applyTopLevelCacheControl wraps LazyText message content', async () => {
+test('compressAnthropicInlineImages loads LazyText base64 images via fileStore and applyTopLevelCacheControl wraps LazyText message content', async () => {
   const rawBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
   const base64 = encodeBase64(rawBytes);
   const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', rawBytes)));
@@ -336,7 +336,7 @@ test('compressAnthropicInlineImages materializes LazyText base64 images via file
   };
 
   await expect(compressAnthropicInlineImages(payload, 'claude-sonnet-4-6', processor))
-    .rejects.toThrow('Cannot compress LazyText Anthropic Messages image without a fileStore');
+    .rejects.toThrow('Cannot load LazyText without a fileStore');
 
   const compressed = await compressAnthropicInlineImages(payload, 'claude-sonnet-4-6', processor, fileStore);
   const blocks = compressed.messages[0]!.content;

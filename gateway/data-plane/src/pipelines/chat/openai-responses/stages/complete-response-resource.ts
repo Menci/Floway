@@ -13,6 +13,7 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesStreamEventEx,
@@ -28,7 +29,7 @@ export const completeOpenAIResponsesResourceStage = defineStep({
   services: service<GatewayServices>(),
   request: {
     needs: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
   },
   response: {

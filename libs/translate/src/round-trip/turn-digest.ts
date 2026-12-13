@@ -21,7 +21,7 @@ export const replayMaterialsByType = <Material extends IRJSONObject & { readonly
 
 const stringifyReplayMaterial = (material: IRJSONValue): string => {
   if (containsLazyText(material)) {
-    throw new TypeError('Replay material contains unmaterialized LazyText; materialize before computing turn digest');
+    throw new TypeError('Replay material contains unloaded LazyText; load before computing turn digest');
   }
   const text = JSON.stringify(material);
   if (text === undefined) throw new TypeError('Replay material is not JSON-serializable');
@@ -43,7 +43,7 @@ export const createTurnDigestComputer = <Turn>(
   materialOf: TurnDigestMaterialProjector<Turn>,
 ): (turn: Turn) => Promise<RoundTripTurnDigest> => async turn => {
   if (containsLazyText(turn)) {
-    throw new TypeError('Turn contains unmaterialized LazyText; materialize before computing turn digest');
+    throw new TypeError('Turn contains unloaded LazyText; load before computing turn digest');
   }
   return await computeRoundTripTurnDigest(materialOf(turn, ROUND_TRIP_SIDECAR_VERSION));
 };
@@ -52,7 +52,7 @@ export const createTurnDigestVerifier = <Turn>(
   materialOf: TurnDigestMaterialProjector<Turn>,
 ): (turn: Turn, sourceTurnDigest: RoundTripTurnDigest, version: number) => Promise<boolean> => async (turn, sourceTurnDigest, version) => {
   if (containsLazyText(turn)) {
-    throw new TypeError('Turn contains unmaterialized LazyText; materialize before verifying turn digest');
+    throw new TypeError('Turn contains unloaded LazyText; load before verifying turn digest');
   }
   return isSupportedSidecarVersion(version)
     ? await verifyRoundTripTurnDigest(materialOf(turn, version), sourceTurnDigest)

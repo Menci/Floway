@@ -1,5 +1,6 @@
 import { openaiResponsesInputError } from '../lib/errors.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesAgentMessages } from '@floway-dev/translate/lowering';
 import type {
@@ -11,10 +12,10 @@ export const shimOpenAIResponsesAgentMessageStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
     provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
   },
   shortCircuit: {

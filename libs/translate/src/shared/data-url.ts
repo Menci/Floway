@@ -1,8 +1,8 @@
 import { TranslateInputException } from './input-error.ts';
 import {
-  concatTextValues,
   createLazyText,
   isLazyText,
+  lazy,
   type LazyText,
   type LazyTextChunk,
   type TextValue,
@@ -28,7 +28,7 @@ export const urlScheme = (value: TextValue): string => {
 };
 
 export const toBase64DataURL = (mediaType: string, data: TextValue): TextValue =>
-  concatTextValues(`data:${mediaType};base64,`, data);
+  lazy`data:${mediaType};base64,${data}`;
 
 export interface ParsedDataURL {
   readonly media_type?: string;
@@ -63,7 +63,7 @@ const hasInlinePercent = (tail: string, chunks: readonly LazyTextChunk[]): boole
 const hasNonBase64Blob = (chunks: readonly LazyTextChunk[]): boolean =>
   chunks.some(chunk => chunk.kind === 'blob' && chunk.blob.encoding !== 'base64-binary');
 
-export const needsLazyDataURLMaterialization = (value: TextValue): value is LazyText => {
+export const needsLazyDataURLLoad = (value: TextValue): value is LazyText => {
   if (!isLazyText(value) || !isDataURL(value)) return false;
   const first = value.chunks[0];
   if (first?.kind !== 'inline') return true;
@@ -95,7 +95,7 @@ const parseLazyDataURL = (url: LazyText): ParsedDataURL => {
   }
   const trailingChunks = url.chunks.slice(1);
   if (hasNonBase64Blob(trailingChunks)) {
-    throw new TranslateInputException('UTF-8 blob data URLs must be materialized before parsing.');
+    throw new TranslateInputException('UTF-8 blob data URLs must be loaded before parsing.');
   }
   const tail = first.text.slice(comma + 1);
   if (hasInlinePercent(tail, trailingChunks)) {

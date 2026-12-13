@@ -506,7 +506,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     });
   });
 
-  it('propagates hydrated LazyText text and data-URL images through route-target without materializing before upstream dispatch across Anthropic, Gemini, and Chat Completions', async () => {
+  it('propagates hydrated LazyText text and data-URL images through route-target without loading before upstream dispatch across Anthropic, Gemini, and Chat Completions', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
@@ -765,7 +765,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
           body: { model, stream: false, store: true, previous_response_id: t1Id, input: 'Follow-up across protocol' },
         });
         expect(t2.response.status, t2.bodyText).toBe(200);
-        // Streamed directly at sendHttp via getStream with zero eager get() materialization.
+        // Streamed directly at sendHttp via getStream with zero eager get() loads.
         expect(getSpy).not.toHaveBeenCalled();
         expect(getStreamSpy).toHaveBeenCalledTimes(2);
       }

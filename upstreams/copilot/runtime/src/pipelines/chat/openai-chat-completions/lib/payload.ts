@@ -1,13 +1,13 @@
 import {
-  isCompressibleImageDataUrl,
-  materializeImageText,
   memoizedDataUrlCompressor,
   targetSizeForOpenAIResponsesChat,
 } from '../../common/lib/image-compression.ts';
 import type { ImageProcessor } from '@floway-dev/platform';
 import {
+  isBase64ImageDataUrl,
   isTextValue,
   isTextValueNonEmpty,
+  loadLazyText,
   type LazyTextBlobStore,
 } from '@floway-dev/protocols/common';
 import type {
@@ -40,7 +40,7 @@ export const compressChatCompletionsInlineImages = async (
   for (const message of payload.messages) {
     if (!Array.isArray(message.content)) continue;
     for (const part of message.content) {
-      if (isImageUrlPart(part) && isCompressibleImageDataUrl(part.image_url.url)) {
+      if (isImageUrlPart(part) && isBase64ImageDataUrl(part.image_url.url)) {
         targets.push(part);
       }
     }
@@ -53,7 +53,7 @@ export const compressChatCompletionsInlineImages = async (
   const blobCache = new Map<string, Promise<string>>();
   await Promise.all(
     targets.map(async target => {
-      const imageUrl = await materializeImageText(target.image_url.url, 'OpenAI Chat Completions', fileStore, blobCache);
+      const imageUrl = await loadLazyText(target.image_url.url, fileStore, blobCache);
       compressedUrls.set(target, await compress(imageUrl));
     }),
   );

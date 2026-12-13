@@ -6,6 +6,7 @@ import { envelopeRootToolSchema } from '../../src/shared/tool-schema-envelope.ts
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { expectTrip } from '../trip.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPart, GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -98,7 +99,7 @@ const extractFromChat = (target: OpenAIChatCompletionsPayloadEx): ExtractedTarge
   return { toolSchema: tool.function.parameters, outputSchema: format.json_schema.schema };
 };
 
-const extractFromResponses = (target: CanonicalOpenAIResponsesPayload): ExtractedTargetSchemas => {
+const extractFromResponses = (target: CanonicalOpenAIResponsesPayload<TextValue>): ExtractedTargetSchemas => {
   const tool = target.tools?.[0];
   if (tool?.type !== 'function' || tool.parameters == null) throw new Error('expected function tool');
   const format = target.text?.format;
