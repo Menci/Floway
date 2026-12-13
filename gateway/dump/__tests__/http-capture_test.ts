@@ -38,7 +38,7 @@ const sendHttpPipeline = compose({
 
 test('redacts sealed Secret headers at rest while preserving repeated header line order', () => {
   const exchanges: DumpCapture['exchanges'] = [];
-  const capture = createHttpCapture(exchanges);
+  const { capture } = createHttpCapture(exchanges);
 
   const recorder = capture({
     upstreamId: 'upstream-1',
@@ -82,7 +82,7 @@ test('redacts sealed Secret headers at rest while preserving repeated header lin
 
 test('defensively copies request and response body buffers so caller mutations cannot corrupt stored dump data', () => {
   const exchanges: DumpCapture['exchanges'] = [];
-  const capture = createHttpCapture(exchanges);
+  const { capture } = createHttpCapture(exchanges);
 
   const reqBuf = utf8('{"hello":"world"}');
   const recorder = capture({
@@ -109,7 +109,7 @@ test('defensively copies request and response body buffers so caller mutations c
 
 test('integrates with sendHttpStage across success, streaming errors, dial failures, and binary bytes', async () => {
   const exchanges: DumpCapture['exchanges'] = [];
-  const capture = createHttpCapture(exchanges);
+  const { capture, finalize } = createHttpCapture(exchanges);
   const upstream = stubUpstreamSnapshot({ id: 'up_capture' });
 
   // 1. Dial/transport failure before headers.
@@ -209,9 +209,87 @@ test('integrates with sendHttpStage across success, streaming errors, dial failu
     },
   );
   expect(binaryChunksOk).toBe(true);
+  await finalize();
+  expect(exchanges[1]?.request.body).toEqual({ encoding: 'utf8', data: '{"ok":true}' });
   expect(exchanges[2]?.response).toMatchObject({
     status: 200,
     complete: true,
     body: { encoding: 'base64', data: '/4A=' },
   });
+});
+
+test('streams ReplayableBody request capture through gzip and finalizes textual and binary wire bodies', async () => {
+  const exchanges: DumpCapture['exchanges'] = [];
+  const { capture, finalize } = createHttpCapture(exchanges);
+  const upstream = stubUpstreamSnapshot({ id: 'up_stream_capture' });
+
+  let sawReplayableJson = false;
+  let wireJsonText = '';
+  const jsonPayload = { model: 'gpt-5', text: 'hello 🌍 '.repeat(500) };
+  await runPipeline(
+    sendHttpPipeline,
+    {
+      upstream,
+      'outbound.http.url': 'https://stream.test/v1/json',
+      'outbound.http.method': 'POST',
+      'outbound.http.headers': [],
+      'outbound.http.body': { kind: 'json', value: jsonPayload },
+    },
+    makeTestUpstreamServices({
+      fetcher: () => async (_url, init) => {
+        const body = init.body as { contentLength?: unknown; open?: () => ReadableStream<Uint8Array> } | undefined;
+        sawReplayableJson = typeof body?.contentLength === 'number' && typeof body.open === 'function';
+        if (typeof body?.open === 'function') {
+          wireJsonText = await new Response(body.open()).text();
+        }
+        return new Response('ok', { status: 200, headers: { 'content-type': 'text/plain' } });
+      },
+      capture,
+    }),
+    {
+      onResponse: async (res, host) => {
+        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
+        for await (const _chunk of host.open(res['outbound.http.raw'].value.body)) { /* drain */ }
+      },
+    },
+  );
+
+  // Streaming binary request with a lying text/plain content-type falls back to base64.
+  const binaryRecorder = capture({
+    upstreamId: 'up_stream_capture',
+    url: 'https://stream.test/v1/bin',
+    method: 'POST',
+    headers: [['content-type', 'text/plain']],
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([0xff, 0x80]));
+        controller.enqueue(new Uint8Array([0x01, 0x02, 0x03]));
+        controller.close();
+      },
+    }),
+  });
+  binaryRecorder.finish();
+
+  // Streaming request body error does not cause an unhandled rejection and records the error.
+  const streamErr = new Error('request stream broke');
+  const failingRecorder = capture({
+    upstreamId: 'up_stream_capture',
+    url: 'https://stream.test/v1/fail',
+    method: 'POST',
+    headers: [['content-type', 'application/json']],
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(streamErr);
+      },
+    }),
+  });
+  failingRecorder.finish();
+
+  await finalize();
+
+  expect(sawReplayableJson).toBe(true);
+  expect(wireJsonText).toBe(JSON.stringify(jsonPayload));
+  expect(exchanges[0]?.request.body).toEqual({ encoding: 'utf8', data: wireJsonText });
+  expect(exchanges[1]?.request.body).toEqual({ encoding: 'base64', data: '/4ABAgM=' });
+  expect(exchanges[2]?.error).toContain('request stream broke');
 });

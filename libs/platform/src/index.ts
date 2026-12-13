@@ -3,7 +3,7 @@ export { iterateReadableStream, type ChannelBroker, type ChannelCodec } from './
 export { getEnvOptional, initEnv } from './env.ts';
 export { getExternalResourceFetcher, initExternalResourceFetcher, type ExternalResourceFetcher } from './external-resource-fetcher.ts';
 export { getFetch, getHttpContentDecoders, initFetch, type HttpContentDecoders } from './fetch.ts';
-export { getFileStore, initFileStore, type FileStore } from './file-store.ts';
+export { getFileStore, initFileStore, type FileStore, type FileStorePutStreamOptions } from './file-store.ts';
 export { getImageCacheStore, IMAGE_CACHE_POLICY, initImageCacheStore, type ImageCachePolicy, type ImageCacheStore } from './image-cache-store.ts';
 export {
   dimensionsFromBytes,

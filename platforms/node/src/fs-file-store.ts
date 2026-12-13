@@ -1,8 +1,10 @@
 import { mkdirSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, writeFile, type FileHandle } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve, sep } from 'node:path';
 
-import type { FileStore } from '@floway-dev/platform';
+import type { FileStore, FileStorePutStreamOptions } from '@floway-dev/platform';
+
+const READ_CHUNK_SIZE = 64 * 1024;
 
 // Filesystem-backed FileStore. Every key resolves to a path under `root`.
 // Keys use forward-slash POSIX separators (matching R2's surface) and are
@@ -35,6 +37,69 @@ export class FsFileStore implements FileStore {
     await writeFile(path, body);
   }
 
+  async putStream(
+    key: string,
+    body: ReadableStream<Uint8Array>,
+    options?: FileStorePutStreamOptions,
+  ): Promise<void> {
+    const path = this.pathFor(key);
+    const expectedLength = options?.contentLength;
+    if (expectedLength !== undefined && (!Number.isSafeInteger(expectedLength) || expectedLength < 0)) {
+      throw new RangeError(`FsFileStore: invalid contentLength (${expectedLength})`);
+    }
+    await mkdir(dirname(path), { recursive: true });
+    const handle = await open(path, 'w');
+    const reader = body.getReader();
+    let written = 0;
+    let succeeded = false;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!(value instanceof Uint8Array)) {
+          throw new TypeError('FsFileStore: putStream yielded a non-Uint8Array chunk');
+        }
+        written += value.byteLength;
+        if (expectedLength !== undefined && written > expectedLength) {
+          throw new RangeError(`FsFileStore: stream exceeded declared contentLength (${expectedLength})`);
+        }
+        let offset = 0;
+        while (offset < value.byteLength) {
+          const { bytesWritten } = await handle.write(value, offset, value.byteLength - offset);
+          if (bytesWritten === 0) {
+            throw new Error(`FsFileStore: short write for key=${key}`);
+          }
+          offset += bytesWritten;
+        }
+      }
+      if (expectedLength !== undefined && written !== expectedLength) {
+        throw new RangeError(`FsFileStore: stream ended at ${written} bytes, expected ${expectedLength}`);
+      }
+      succeeded = true;
+    } catch (error) {
+      try {
+        await reader.cancel(error);
+      } catch {
+        // Preserve the causal stream or write failure.
+      }
+      throw error;
+    } finally {
+      reader.releaseLock();
+      let closeError: unknown;
+      try {
+        await handle.close();
+      } catch (error) {
+        closeError = error;
+      }
+      if (!succeeded) {
+        await rm(path, { force: true }).catch(() => {});
+      } else if (closeError !== undefined) {
+        await rm(path, { force: true }).catch(() => {});
+        throw closeError;
+      }
+    }
+  }
+
   async get(key: string): Promise<Uint8Array | null> {
     try {
       return new Uint8Array(await readFile(this.pathFor(key)));
@@ -42,6 +107,65 @@ export class FsFileStore implements FileStore {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw e;
     }
+  }
+
+  async getStream(key: string): Promise<ReadableStream<Uint8Array> | null> {
+    let handle: FileHandle;
+    try {
+      handle = await open(this.pathFor(key), 'r');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw e;
+    }
+
+    let cancelled = false;
+    let activeRead: Promise<unknown> | null = null;
+    let closePromise: Promise<void> | null = null;
+
+    const closeHandle = (): Promise<void> => {
+      closePromise ??= (async () => {
+        if (activeRead !== null) {
+          await activeRead.catch(() => {});
+        }
+        await handle.close();
+      })();
+      return closePromise;
+    };
+
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (cancelled) return;
+        const buffer = new Uint8Array(READ_CHUNK_SIZE);
+        const readPromise = handle.read(buffer, 0, buffer.byteLength, null);
+        activeRead = readPromise;
+        let bytesRead: number;
+        try {
+          ({ bytesRead } = await readPromise);
+        } catch (error) {
+          if (activeRead === readPromise) activeRead = null;
+          await closeHandle().catch(() => {});
+          if (!cancelled) controller.error(error);
+          return;
+        }
+        if (activeRead === readPromise) activeRead = null;
+        if (cancelled) return;
+        if (bytesRead === 0) {
+          try {
+            await closeHandle();
+          } catch (error) {
+            if (!cancelled) controller.error(error);
+            return;
+          }
+          if (!cancelled) controller.close();
+          return;
+        }
+        controller.enqueue(bytesRead === buffer.byteLength ? buffer : buffer.slice(0, bytesRead));
+      },
+      async cancel() {
+        cancelled = true;
+        await closeHandle();
+      },
+    }, { highWaterMark: 0 });
   }
 
   async deleteKeys(keys: readonly string[]): Promise<void> {
