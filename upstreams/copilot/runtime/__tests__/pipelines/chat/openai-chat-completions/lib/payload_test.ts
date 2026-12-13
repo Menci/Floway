@@ -6,9 +6,19 @@ import {
   splitGeminiToolCallContent,
 } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/payload.ts';
 import type { ImageProcessor } from '@floway-dev/platform';
+import {
+  createLazyText,
+  encodeBase64,
+  encodeHex,
+  isLazyText,
+  lazy,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantMessageEx,
   OpenAIChatCompletionsMessage,
+  OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsToolCall,
 } from '@floway-dev/protocols/openai-chat-completions';
@@ -24,7 +34,7 @@ const toolCall: OpenAIChatCompletionsToolCall = {
   function: { name: 'check_job', arguments: '{}' },
 };
 
-const markedIndexes = (messages: readonly OpenAIChatCompletionsMessage[]): number[] =>
+const markedIndexes = (messages: readonly OpenAIChatCompletionsMessageEx<TextValue>[]): number[] =>
   messages.flatMap((m, i) => ((m as { copilot_cache_control?: unknown }).copilot_cache_control ? [i] : []));
 
 test('compressChatCompletionsInlineImages rewrites base64 image_url copy-on-write across all message roles', async () => {
@@ -154,4 +164,73 @@ test('attachCacheControlMarkers tags first two systems and last two non-systems 
     ],
   };
   assert(attachCacheControlMarkers(emptyPayload) === emptyPayload);
+});
+
+test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyText Gemini assistant messages, and attach cache markers to LazyText messages', async () => {
+  const rawBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 8, 7, 6]);
+  const base64 = encodeBase64(rawBytes);
+  const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', rawBytes)));
+  const fileKey = 'blobs/chat-img.bin';
+  const fileStore: LazyTextBlobStore = {
+    get: async key => (key === fileKey ? rawBytes : null),
+    getStream: async key => (key === fileKey
+      ? new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(rawBytes);
+            controller.close();
+          },
+        })
+      : null),
+  };
+  const lazyUrl = lazy`data:image/png;base64,${createLazyText([{
+    kind: 'blob',
+    blob: {
+      fileKey,
+      encoding: 'base64-binary',
+      rawByteLength: rawBytes.byteLength,
+      textByteLength: base64.length,
+      jsonEscapedByteLength: base64.length,
+      sha256: digest,
+      jsonEscapedPolyHash: { hash: 5n, byteLength: base64.length },
+    },
+  }])}`;
+
+  const imgPayload: OpenAIChatCompletionsPayloadEx<TextValue> = {
+    messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: lazyUrl } }] }],
+  };
+  await expect(compressChatCompletionsInlineImages(imgPayload, 'gpt-test', fixedProcessor))
+    .rejects.toThrow('Cannot unspill LazyText without a fileStore');
+
+  const compressed = await compressChatCompletionsInlineImages(imgPayload, 'gpt-test', fixedProcessor, fileStore);
+  const parts = compressed.messages[0]!.content;
+  if (!Array.isArray(parts) || parts[0]?.type !== 'image_url') throw new Error('expected image_url part');
+  assertEquals(parts[0].image_url.url, 'data:image/webp;base64,AQID');
+
+  const lazyText = createLazyText([{
+    kind: 'blob',
+    blob: {
+      fileKey: 'blobs/chat-text.txt',
+      encoding: 'utf8',
+      rawByteLength: 20,
+      textByteLength: 20,
+      jsonEscapedByteLength: 20,
+      sha256: 'e'.repeat(64),
+      jsonEscapedPolyHash: { hash: 6n, byteLength: 20 },
+    },
+  }]);
+
+  const split = splitGeminiToolCallContent({
+    messages: [{ role: 'assistant', content: lazyText, tool_calls: [toolCall] }],
+  }, 'gemini-4-neon');
+  expect(split.messages).toHaveLength(2);
+  expect(isLazyText(split.messages[0]!.content)).toBe(true);
+  expect(split.messages[1]!.content).toBeNull();
+
+  const cached = attachCacheControlMarkers({
+    messages: [
+      { role: 'system', content: lazyText },
+      { role: 'user', content: lazyText },
+    ],
+  });
+  assertEquals(markedIndexes(cached.messages), [0, 1]);
 });

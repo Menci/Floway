@@ -14,6 +14,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
@@ -41,7 +42,7 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
         defineTerminal({
           name: 'test:emit-messages',
           request: {
-            payload: required<AnthropicMessagesPayload>(),
+            payload: required<AnthropicMessagesPayload<TextValue>>(),
           },
           response: {
             response: required<ProtocolOperationResult<'anthropicMessages'>>(),

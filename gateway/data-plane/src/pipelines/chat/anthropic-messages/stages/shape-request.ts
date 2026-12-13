@@ -7,6 +7,7 @@ import {
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Target-side request shaping: stateless, infallible, and `services`-free
@@ -23,10 +24,10 @@ export const shapeAnthropicMessagesRequestStage = defineStep({
     needs: {
       candidate: required<GatewayModelCandidate>(),
       model: required<UpstreamModel>(),
-      payload: required<AnthropicMessagesPayloadEx>(),
+      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
     },
     provides: {
-      payload: required<AnthropicMessagesPayloadEx>(),
+      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
     },
   },
   execute: async (req, scope) => {

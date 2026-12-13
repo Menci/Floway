@@ -1,4 +1,4 @@
-import type { TextValue } from '@floway-dev/protocols/common';
+import { isLazyText, type TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   ClientOpenAIResponsesReasoning,
@@ -71,8 +71,11 @@ export type ResponseResourceRequestDefaults = Omit<CanonicalOpenAIResponsesPaylo
 export const extractResponseResourceRequestDefaults = (
   request: CanonicalOpenAIResponsesPayload<TextValue>,
 ): ResponseResourceRequestDefaults => {
-  const { input: _input, ...defaults } = request;
-  return defaults;
+  const { input: _input, instructions, ...rest } = request;
+  if (isLazyText(instructions)) {
+    throw new TypeError('Response resource request defaults cannot retain spilled LazyText instructions');
+  }
+  return instructions === undefined ? rest : { ...rest, instructions };
 };
 
 export interface ResponseResourceSources {

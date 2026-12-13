@@ -1,30 +1,39 @@
 import type { IRJSONObject } from '../../../ir/common/json.ts';
 import type { ReplayContent } from '../../../round-trip/reference/types.ts';
 import type { SidecarOccurrence } from '../../../round-trip/resolve.ts';
-import { collectTextGroups, collectTextPlacementIndex, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
+import { collectTextGroups, collectTextPlacementIndex, collectTextValueGroups, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
 import { createTurnDigestComputer, createTurnDigestVerifier, replayMaterialsByType, type TurnDigestMaterialProjector } from '../../../round-trip/turn-digest.ts';
-import type { CanonicalOpenAIResponsesInputItem, OpenAIResponsesInputContent, OpenAIResponsesOutputContentBlock, OpenAIResponsesOutputItemEx, OpenAIResponsesOutputReasoning } from '@floway-dev/protocols/openai-responses';
+import { isTextValue, type TextValue } from '@floway-dev/protocols/common';
+import type { CanonicalOpenAIResponsesInputItem, OpenAIResponsesAssistantInputContent, OpenAIResponsesInputContent, OpenAIResponsesOutputContentBlock, OpenAIResponsesOutputItemEx, OpenAIResponsesOutputReasoning } from '@floway-dev/protocols/openai-responses';
 
-type OpenAIResponsesMessagePart = OpenAIResponsesInputContent | OpenAIResponsesOutputContentBlock;
+type OpenAIResponsesMessagePart<TText extends TextValue = string> =
+  | OpenAIResponsesInputContent<TText>
+  | OpenAIResponsesAssistantInputContent<TText>
+  | OpenAIResponsesOutputContentBlock;
 type OpenAIResponsesMessageTextGroup = 'input_text' | 'output_text' | 'refusal';
 
-const responsesMessageTextGroup = (part: OpenAIResponsesMessagePart): TextContribution<OpenAIResponsesMessageTextGroup> | undefined => {
+const responsesMessageTextGroup = <TText extends TextValue = string>(
+  part: OpenAIResponsesMessagePart<TText>,
+): TextContribution<OpenAIResponsesMessageTextGroup, string | TText> | undefined => {
   if (part.type === 'input_text' || part.type === 'output_text') return { channel: part.type, field: 'text', text: part.text };
   if (part.type === 'refusal') return { channel: part.type, field: 'refusal', text: part.refusal };
   return undefined;
 };
 
-const responsesReasoningTextGroup = <Part extends { readonly text: string }>(part: Part): TextContribution<'text'> =>
-  ({ channel: 'text', field: 'text', text: part.text });
+const responsesReasoningTextGroup = <TText extends TextValue = string>(
+  part: { readonly text: TText },
+): TextContribution<'text', TText> => ({ channel: 'text', field: 'text', text: part.text });
 
-export type OpenAIResponsesSourceAssistantItem = CanonicalOpenAIResponsesInputItem | OpenAIResponsesOutputItemEx;
-export type OpenAIResponsesSourceAssistantTurn = OpenAIResponsesSourceAssistantItem[];
+export type OpenAIResponsesSourceAssistantItem<TText extends TextValue = string> = CanonicalOpenAIResponsesInputItem<TText> | OpenAIResponsesOutputItemEx;
+export type OpenAIResponsesSourceAssistantTurn<TText extends TextValue = string> = OpenAIResponsesSourceAssistantItem<TText>[];
 
 export type OpenAIResponsesSidecarItem = OpenAIResponsesOutputReasoning & { summary: []; encrypted_content: string };
 
 type TypedReplayMaterial = IRJSONObject & { type: string };
 
-export const isOpenAIResponsesEncryptedReasoning = (item: OpenAIResponsesSourceAssistantItem): item is Extract<OpenAIResponsesSourceAssistantItem, { type: 'reasoning' }> & { encrypted_content: string } =>
+export const isOpenAIResponsesEncryptedReasoning = <TText extends TextValue = string>(
+  item: OpenAIResponsesSourceAssistantItem<TText>,
+): item is Extract<OpenAIResponsesSourceAssistantItem<TText>, { type: 'reasoning' }> & { encrypted_content: string } =>
   item.type === 'reasoning' && typeof item.encrypted_content === 'string';
 
 const responseMessageMaterials = (content: string | OpenAIResponsesMessagePart[]): [string, TypedReplayMaterial[]][] => {
@@ -102,32 +111,34 @@ const responsesTurnDigestMaterial: TurnDigestMaterialProjector<OpenAIResponsesSo
   );
 };
 
-export const findOpenAIResponsesSidecarOccurrences = (turn: OpenAIResponsesSourceAssistantTurn): SidecarOccurrence<OpenAIResponsesSourceAssistantTurn>[] =>
+export const findOpenAIResponsesSidecarOccurrences = <Item extends OpenAIResponsesSourceAssistantItem<TextValue>>(
+  turn: readonly Item[],
+): SidecarOccurrence<Item[]>[] =>
   turn.flatMap((item, itemIndex) => !isOpenAIResponsesEncryptedReasoning(item) ? [] : [{
     data: item.encrypted_content,
     withoutSidecar: () => {
       const { encrypted_content: _encryptedContent, ...body } = item;
       return turn.flatMap((value, index) => index !== itemIndex ? [value]
-        : item.summary.length === 0 && (item.content == null || item.content.length === 0) ? [] : [body]);
+        : item.summary.length === 0 && (item.content == null || item.content.length === 0) ? [] : [body as unknown as Item]);
     },
   }]);
 
 export const computeOpenAIResponsesTurnDigest = createTurnDigestComputer(responsesTurnDigestMaterial);
 
-export const collectOpenAIResponsesReplayContents = (turn: OpenAIResponsesSourceAssistantTurn): ReplayContent[] => {
+export const collectOpenAIResponsesReplayContents = (turn: OpenAIResponsesSourceAssistantTurn<TextValue>): ReplayContent[] => {
   const candidates: ReplayContent[] = [];
   for (const item of turn) {
     if (item.type === 'message') {
-      if (typeof item.content === 'string') candidates.push(item.content);
-      else for (const channel of collectTextGroups(item.content, responsesMessageTextGroup).values()) candidates.push(channel.text);
+      if (isTextValue(item.content)) candidates.push(item.content);
+      else for (const text of collectTextValueGroups<OpenAIResponsesMessagePart<TextValue>, OpenAIResponsesMessageTextGroup>(item.content, responsesMessageTextGroup).values()) candidates.push(text);
     } else if (item.type === 'reasoning') {
-      const summary = collectTextGroups(item.summary, responsesReasoningTextGroup).get('text');
-      const content = collectTextGroups(item.content ?? [], responsesReasoningTextGroup).get('text');
-      if (summary !== undefined) candidates.push(summary.text);
-      if (content !== undefined) candidates.push(content.text);
+      const summary = collectTextValueGroups(item.summary, responsesReasoningTextGroup).get('text');
+      const content = collectTextValueGroups(item.content ?? [], responsesReasoningTextGroup).get('text');
+      if (summary !== undefined) candidates.push(summary);
+      if (content !== undefined) candidates.push(content);
     } else if (item.type === 'function_call') candidates.push(item.arguments);
     else if (item.type === 'custom_tool_call') candidates.push(item.input);
-    else if (item.type === 'image_generation_call' && typeof item.result === 'string') candidates.push(item.result);
+    else if (item.type === 'image_generation_call' && isTextValue(item.result)) candidates.push(item.result);
   }
   return candidates;
 };
@@ -141,11 +152,11 @@ export const createOpenAIResponsesSidecarItem = (id: string, data: string): Open
   encrypted_content: data,
 });
 
-export const collectOpenAIResponsesTextPlacements = (turn: OpenAIResponsesSourceAssistantTurn): TextPlacementIndex => {
+export const collectOpenAIResponsesTextPlacements = (turn: readonly OpenAIResponsesSourceAssistantItem[]): TextPlacementIndex => {
   const views: TextPlacementIndex = new Map();
   for (const item of turn) {
     if (item.type === 'message' && Array.isArray(item.content)) {
-      collectTextPlacementIndex(collectTextGroups(item.content, responsesMessageTextGroup), views);
+      collectTextPlacementIndex(collectTextGroups<OpenAIResponsesMessagePart, OpenAIResponsesMessageTextGroup>(item.content, responsesMessageTextGroup), views);
     } else if (item.type === 'reasoning') {
       collectTextPlacementIndex(collectTextGroups(item.summary, responsesReasoningTextGroup), views);
       if (item.content !== undefined) collectTextPlacementIndex(collectTextGroups(item.content, responsesReasoningTextGroup), views);

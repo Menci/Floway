@@ -1,20 +1,29 @@
 import type { IRJSONObject, IRJSONValue } from '../../../ir/common/json.ts';
 import type { ReplayContent } from '../../../round-trip/reference/types.ts';
 import type { SidecarOccurrence } from '../../../round-trip/resolve.ts';
-import { collectTextGroups, collectTextPlacementIndex, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
+import { collectTextGroups, collectTextPlacementIndex, collectTextValueGroups, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
 import { createTurnDigestComputer, createTurnDigestVerifier } from '../../../round-trip/turn-digest.ts';
-import type { OpenAIChatCompletionsAssistantExtensions, OpenAIChatCompletionsAssistantMessage, OpenAIChatCompletionsAssistantOutputMessage, OpenAIChatCompletionsToolCallEx } from '@floway-dev/protocols/openai-chat-completions';
+import { isTextValue, type TextValue } from '@floway-dev/protocols/common';
+import type {
+  OpenAIChatCompletionsAssistantContentPart,
+  OpenAIChatCompletionsAssistantExtensions,
+  OpenAIChatCompletionsAssistantMessage,
+  OpenAIChatCompletionsAssistantOutputMessage,
+  OpenAIChatCompletionsToolCallEx,
+} from '@floway-dev/protocols/openai-chat-completions';
 
-type OpenAIChatCompletionsReplayPart = NonNullable<Exclude<OpenAIChatCompletionsSourceAssistantTurn['content'], string>>[number];
 type OpenAIChatCompletionsTextGroup = 'text' | 'refusal';
 
-const chatCompletionsTextGroup = (part: OpenAIChatCompletionsReplayPart): TextContribution<OpenAIChatCompletionsTextGroup> =>
+const chatCompletionsTextGroup = <TText extends TextValue = string>(
+  part: OpenAIChatCompletionsAssistantContentPart<TText>,
+): TextContribution<OpenAIChatCompletionsTextGroup, TText> =>
   part.type === 'text'
     ? { channel: part.type, field: 'text', text: part.text }
     : { channel: part.type, field: 'refusal', text: part.refusal };
 
-export type OpenAIChatCompletionsSourceAssistantTurn = (OpenAIChatCompletionsAssistantMessage | OpenAIChatCompletionsAssistantOutputMessage)
-  & Pick<OpenAIChatCompletionsAssistantExtensions, 'reasoning' | 'reasoning_text' | 'reasoning_content' | 'reasoning_details'>;
+export type OpenAIChatCompletionsSourceAssistantTurn<TText extends TextValue = string> =
+  (OpenAIChatCompletionsAssistantMessage<TText> | OpenAIChatCompletionsAssistantOutputMessage)
+  & Pick<OpenAIChatCompletionsAssistantExtensions<TText>, 'reasoning' | 'reasoning_text' | 'reasoning_content' | 'reasoning_details'>;
 
 export type OpenAIChatCompletionsSidecarDetail = { type: 'reasoning.encrypted'; data: string; format: 'unknown'; index: 1 };
 
@@ -22,7 +31,8 @@ const reasoningFields = ['reasoning', 'reasoning_text', 'reasoning_content'] as 
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const reasoningDetails = (turn: OpenAIChatCompletionsSourceAssistantTurn): unknown[] => Array.isArray(turn.reasoning_details) ? turn.reasoning_details : [];
+const reasoningDetails = <TText extends TextValue = string>(turn: OpenAIChatCompletionsSourceAssistantTurn<TText>): unknown[] =>
+  Array.isArray(turn.reasoning_details) ? turn.reasoning_details : [];
 
 const reasoningDetailsMaterial = (turn: OpenAIChatCompletionsSourceAssistantTurn): IRJSONObject[] => {
   const materials: IRJSONObject[] = [];
@@ -82,7 +92,9 @@ const chatTurnDigestMaterialV2 = (turn: OpenAIChatCompletionsSourceAssistantTurn
   reasoningDetails: reasoningDetailsMaterial(turn),
 });
 
-export const findOpenAIChatCompletionsSidecarOccurrences = (turn: OpenAIChatCompletionsSourceAssistantTurn): SidecarOccurrence<OpenAIChatCompletionsSourceAssistantTurn>[] => {
+export const findOpenAIChatCompletionsSidecarOccurrences = <TText extends TextValue = string>(
+  turn: OpenAIChatCompletionsSourceAssistantTurn<TText>,
+): SidecarOccurrence<OpenAIChatCompletionsSourceAssistantTurn<TText>>[] => {
   const details = reasoningDetails(turn);
   return details.flatMap((detail, detailIndex) => !isRecord(detail) || detail.type !== 'reasoning.encrypted' || typeof detail.data !== 'string' ? [] : [{
     data: detail.data,
@@ -92,22 +104,22 @@ export const findOpenAIChatCompletionsSidecarOccurrences = (turn: OpenAIChatComp
 
 export const computeOpenAIChatCompletionsTurnDigest = createTurnDigestComputer(chatTurnDigestMaterialV2);
 
-export const collectOpenAIChatCompletionsReplayContents = (turn: OpenAIChatCompletionsSourceAssistantTurn): ReplayContent[] => {
+export const collectOpenAIChatCompletionsReplayContents = (turn: OpenAIChatCompletionsSourceAssistantTurn<TextValue>): ReplayContent[] => {
   const candidates: ReplayContent[] = [];
-  const collectString = (value: string | null | undefined): void => {
-    if (typeof value === 'string') candidates.push(value);
+  const collectText = (value: TextValue | null | undefined): void => {
+    if (isTextValue(value)) candidates.push(value);
   };
-  if (typeof turn.content === 'string') collectString(turn.content);
+  if (isTextValue(turn.content)) collectText(turn.content);
   else if (Array.isArray(turn.content)) {
-    for (const channel of collectTextGroups(turn.content, chatCompletionsTextGroup).values()) candidates.push(channel.text);
+    for (const text of collectTextValueGroups(turn.content, chatCompletionsTextGroup).values()) candidates.push(text);
   }
-  collectString(turn.refusal);
-  for (const field of reasoningFields) collectString(turn[field]);
+  collectText(turn.refusal);
+  for (const field of reasoningFields) collectText(turn[field]);
   for (const value of reasoningDetails(turn)) {
-    if (isRecord(value) && value.type === 'reasoning.summary' && typeof value.summary === 'string') candidates.push(value.summary);
+    if (isRecord(value) && value.type === 'reasoning.summary' && isTextValue(value.summary)) candidates.push(value.summary);
   }
-  if (turn.function_call != null) collectString(turn.function_call.arguments);
-  for (const call of turn.tool_calls ?? []) collectString(call.type === 'function' ? call.function.arguments : call.custom.input);
+  if (turn.function_call != null) collectText(turn.function_call.arguments);
+  for (const call of turn.tool_calls ?? []) collectText(call.type === 'function' ? call.function.arguments : call.custom.input);
   return candidates;
 };
 

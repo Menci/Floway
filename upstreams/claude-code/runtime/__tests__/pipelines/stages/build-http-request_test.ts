@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
+import { isClaudeCodeShapedRequest } from '../../../src/detection.ts';
 import { CLAUDE_CODE_HEADERS_HAIKU, CLAUDE_CODE_HEADERS_SONNET_OPUS } from '../../../src/headers.ts';
 import {
   ANTHROPIC_MESSAGES_ENDPOINT,
@@ -13,7 +14,15 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import {
+  createLazyText,
+  encodeHex,
+  isLazyText,
+  unspillAllLazyText,
+  type HttpRequestBody,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
@@ -57,7 +66,8 @@ const upstreamSnapshot = toUpstreamSnapshot({
 const runBuild = async (args: {
   readonly model?: typeof sonnetModel;
   readonly headers?: HttpHeaders;
-  readonly payload: AnthropicMessagesPayload;
+  readonly payload: AnthropicMessagesPayload<TextValue>;
+  readonly fileStore?: LazyTextBlobStore;
 }) => {
   let capturedUrl = '';
   let capturedMethod = '';
@@ -104,7 +114,7 @@ const runBuild = async (args: {
       payload: args.payload,
       'outbound.http.headers': args.headers ?? [],
     },
-    stubUpstreamServices(),
+    stubUpstreamServices(args.fileStore === undefined ? {} : { fileStore: args.fileStore }),
   );
 
   return {
@@ -218,5 +228,129 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
     const wireValue = (out.body as { readonly kind: 'json'; readonly value: Record<string, unknown> }).value;
     expect(wireValue.model).toBe('claude-haiku-4-5-20251001');
     expect(wireValue.system).toBeUndefined();
+  });
+
+  test('mimicry derives identical session_id and cc_version fingerprint for LazyText user and system prompts while keeping outbound LazyText intact', async () => {
+    const encoder = new TextEncoder();
+    const userText = 'Explain why Turn 1 and Turn 2 must derive identical Claude Code session fingerprints.';
+    const systemText = 'You are an expert reviewer operating inside a lazy-text translated session.';
+    const userBytes = encoder.encode(userText);
+    const systemBytes = encoder.encode(systemText);
+    const userSha = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', userBytes)));
+    const systemSha = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', systemBytes)));
+
+    const blobs = new Map<string, Uint8Array>([
+      ['blobs/cc-user.txt', userBytes],
+      ['blobs/cc-system.txt', systemBytes],
+    ]);
+    const fileStore: LazyTextBlobStore = {
+      get: async key => blobs.get(key) ?? null,
+      getStream: async key => {
+        const bytes = blobs.get(key);
+        if (bytes === undefined) return null;
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes);
+            controller.close();
+          },
+        });
+      },
+    };
+    const getSpy = vi.spyOn(fileStore, 'get');
+
+    const lazyUser = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'blobs/cc-user.txt',
+        encoding: 'utf8',
+        rawByteLength: userBytes.byteLength,
+        textByteLength: userBytes.byteLength,
+        jsonEscapedByteLength: userBytes.byteLength,
+        sha256: userSha,
+        jsonEscapedPolyHash: { hash: 11n, byteLength: userBytes.byteLength },
+      },
+    }]);
+    const lazySystem = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'blobs/cc-system.txt',
+        encoding: 'utf8',
+        rawByteLength: systemBytes.byteLength,
+        textByteLength: systemBytes.byteLength,
+        jsonEscapedByteLength: systemBytes.byteLength,
+        sha256: systemSha,
+        jsonEscapedPolyHash: { hash: 12n, byteLength: systemBytes.byteLength },
+      },
+    }]);
+
+    await expect(runBuild({
+      payload: {
+        max_tokens: 128,
+        messages: [{ role: 'user', content: lazyUser }],
+      },
+    })).rejects.toThrow('Cannot unspill LazyText without a fileStore');
+
+    expect(isClaudeCodeShapedRequest({
+      headers: new Headers({
+        'user-agent': 'claude-cli/2.1.280 (external, cli)',
+        'x-app': 'cli',
+        'anthropic-version': '2023-06-01',
+        'anthropic-beta': 'oauth-2025-04-20',
+      }),
+      body: {
+        max_tokens: 128,
+        system: lazySystem,
+        metadata: { user_id: JSON.stringify({ device_id: 'dev-1', account_uuid: '', session_id: 'sess-1' }) },
+        messages: [{ role: 'user', content: lazyUser }],
+      },
+      upstreamModelId: 'claude-sonnet-4-5-20250929',
+    })).toBe(false);
+
+    const flatWithSystem = await runBuild({
+      payload: {
+        max_tokens: 128,
+        system: [{ type: 'text', text: systemText }],
+        messages: [{ role: 'user', content: userText }],
+      },
+    });
+    const lazyWithSystem = await runBuild({
+      fileStore,
+      payload: {
+        max_tokens: 128,
+        system: [{ type: 'text', text: lazySystem }],
+        messages: [{ role: 'user', content: lazyUser }],
+      },
+    });
+
+    // Only the first user message blob was read for session_id; the hoisted system prompt stayed unread.
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).toHaveBeenCalledWith('blobs/cc-user.txt');
+
+    const flatValue = (flatWithSystem.body as { readonly kind: 'json'; readonly value: Record<string, unknown> }).value;
+    const lazyValue = (lazyWithSystem.body as { readonly kind: 'json'; readonly value: Record<string, unknown> }).value;
+    expect(lazyValue.metadata).toEqual(flatValue.metadata);
+    expect(lazyValue.system).toEqual(flatValue.system);
+
+    const lazyMessages = lazyValue.messages as Array<{ content: unknown }>;
+    expect(isLazyText((lazyMessages[0]!.content as Array<{ text: unknown }>)[0]!.text)).toBe(true);
+    expect(isLazyText(lazyMessages[2]!.content)).toBe(true);
+    expect(await unspillAllLazyText(lazyValue, fileStore)).toEqual(flatValue);
+
+    // Without system prompt, fingerprint also matches Turn 1 plain text identically.
+    getSpy.mockClear();
+    const flatNoSystem = await runBuild({
+      payload: { max_tokens: 128, messages: [{ role: 'user', content: userText }] },
+    });
+    const lazyNoSystem = await runBuild({
+      fileStore,
+      payload: { max_tokens: 128, messages: [{ role: 'user', content: lazyUser }] },
+    });
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    const flatNoSysValue = (flatNoSystem.body as { readonly kind: 'json'; readonly value: Record<string, unknown> }).value;
+    const lazyNoSysValue = (lazyNoSystem.body as { readonly kind: 'json'; readonly value: Record<string, unknown> }).value;
+    expect(lazyNoSysValue.metadata).toEqual(flatNoSysValue.metadata);
+    expect(lazyNoSysValue.system).toEqual(flatNoSysValue.system);
+    expect(isLazyText((lazyNoSysValue.messages as Array<{ content: unknown }>)[0]!.content)).toBe(true);
+    expect(await unspillAllLazyText(lazyNoSysValue, fileStore)).toEqual(flatNoSysValue);
   });
 });

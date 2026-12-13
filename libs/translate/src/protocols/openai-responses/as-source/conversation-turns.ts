@@ -1,12 +1,13 @@
+import type { TextValue } from '@floway-dev/protocols/common';
 import { isOpenAIResponsesAssistantInputItem, type CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
 export type OpenAIResponsesConversationTurn = {
   readonly role: 'assistant' | 'client';
-  readonly items: CanonicalOpenAIResponsesInputItem[];
+  readonly items: CanonicalOpenAIResponsesInputItem<TextValue>[];
 };
 
-export const partitionOpenAIResponsesTurns = (input: readonly CanonicalOpenAIResponsesInputItem[]): OpenAIResponsesConversationTurn[] => {
-  const turns: { role: 'assistant' | 'client'; items: CanonicalOpenAIResponsesInputItem[] }[] = [];
+export const partitionOpenAIResponsesTurns = (input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[]): OpenAIResponsesConversationTurn[] => {
+  const turns: { role: 'assistant' | 'client'; items: CanonicalOpenAIResponsesInputItem<TextValue>[] }[] = [];
   for (const item of input) {
     // `agent_message` can appear as model output in Responses, while in input
     // cross-protocol translation lowers it into a framed user-role slot.

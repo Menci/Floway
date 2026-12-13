@@ -7,6 +7,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesToolUseBlock,
 } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { assertEquals, assertFalse, assertRejects } from '@floway-dev/test-utils';
 
@@ -18,7 +19,7 @@ function mkPayload(
   return { stream: true, ...overrides };
 }
 
-function assistantBlocks(result: AnthropicMessagesPayload, msgIndex = 0): AnthropicMessagesAssistantContentBlock[] {
+function assistantBlocks(result: AnthropicMessagesPayload<TextValue>, msgIndex = 0): AnthropicMessagesAssistantContentBlock[] {
   const msg = result.messages[msgIndex];
   assertEquals(msg.role, 'assistant');
   return msg.content as AnthropicMessagesAssistantContentBlock[];

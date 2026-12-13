@@ -11,8 +11,11 @@ import {
   type OpaqueBlobIngressAction,
 } from '../../common/index.ts';
 import {
+  isTextValue,
+  isTextValueNonEmpty,
   OPAQUE_BLOB_AFFINITY,
   type OpaqueBlobCompatibilityIdentity,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantMessageEx,
@@ -35,7 +38,7 @@ const REASONING_FIELDS = [
   'thinking_blocks',
 ] as const;
 
-const hasAssistantAffinityAnnotation = (message: OpenAIChatCompletionsMessageEx): boolean => {
+const hasAssistantAffinityAnnotation = (message: OpenAIChatCompletionsMessageEx<TextValue>): boolean => {
   if (message.role !== 'assistant') return false;
   if (OPAQUE_BLOB_AFFINITY in message) return true;
   if (!Array.isArray(message.reasoning_details)) return false;
@@ -43,10 +46,10 @@ const hasAssistantAffinityAnnotation = (message: OpenAIChatCompletionsMessageEx)
     isEncryptedReasoningDetail(detail) && OPAQUE_BLOB_AFFINITY in detail);
 };
 
-export const unwrapOpenAIChatCompletionsAffinity = async (
-  payload: OpenAIChatCompletionsPayloadEx,
+export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
   codec: AffinityCodec,
-): Promise<AffinityUnwrapResult<OpenAIChatCompletionsPayloadEx>> => {
+): Promise<AffinityUnwrapResult<OpenAIChatCompletionsPayloadEx<TText>>> => {
   const locations: Array<{
     readonly index: number;
     readonly opaque: DecodedAffinityBlob | undefined;
@@ -83,14 +86,14 @@ export const unwrapOpenAIChatCompletionsAffinity = async (
   }
 
   const locationsByMessage = new Map(locations.map(location => [location.index, location]));
-  const annotatedMessages = payload.messages.map((message, index): OpenAIChatCompletionsMessageEx => {
+  const annotatedMessages = payload.messages.map((message, index): OpenAIChatCompletionsMessageEx<TText> => {
     const location = locationsByMessage.get(index);
     if (location === undefined || message.role !== 'assistant') return message;
     const ownedOpaque = location.opaque?.kind === 'owned' ? location.opaque : undefined;
     const hasOwnedDetails = [...location.details.values()].some(blob => blob.kind === 'owned');
     if (ownedOpaque === undefined && !hasOwnedDetails) return message;
 
-    const next: OpenAIChatCompletionsAssistantMessageEx = {
+    const next: OpenAIChatCompletionsAssistantMessageEx<TText> = {
       ...message,
       ...(ownedOpaque !== undefined
         ? { [OPAQUE_BLOB_AFFINITY]: { reasoning_opaque: toOpaqueBlobAffinity(ownedOpaque) } }
@@ -123,7 +126,9 @@ export const unwrapOpenAIChatCompletionsAffinity = async (
       const message = payload.messages[index];
       const hasReasoning = message?.role === 'assistant' && REASONING_FIELDS.some(field => {
         const value = message[field];
-        return value != null && value !== '' && (!Array.isArray(value) || value.length > 0);
+        return isTextValue(value)
+          ? isTextValueNonEmpty(value)
+          : value != null && (!Array.isArray(value) || value.length > 0);
       });
       return {
         degrades: (dropsReasoning && hasReasoning)
@@ -145,13 +150,13 @@ export const unwrapOpenAIChatCompletionsAffinity = async (
   };
 };
 
-export const projectOpenAIChatCompletionsAffinityIngress = (
-  payload: OpenAIChatCompletionsPayloadEx,
+export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
   target: OpaqueBlobCompatibilityIdentity,
-): OpenAIChatCompletionsPayloadEx => {
+): OpenAIChatCompletionsPayloadEx<TText> => {
   if (!payload.messages.some(hasAssistantAffinityAnnotation)) return payload;
 
-  const nextMessages = payload.messages.map((message): OpenAIChatCompletionsMessageEx => {
+  const nextMessages = payload.messages.map((message): OpenAIChatCompletionsMessageEx<TText> => {
     if (message.role !== 'assistant' || !hasAssistantAffinityAnnotation(message)) return message;
     const opaqueAffinity = message[OPAQUE_BLOB_AFFINITY]?.reasoning_opaque;
     const opaqueAction = opaqueAffinity === undefined
@@ -174,13 +179,13 @@ export const projectOpenAIChatCompletionsAffinityIngress = (
     const { [OPAQUE_BLOB_AFFINITY]: _affinity, ...cleanAssistant } = message;
 
     if (actions.some(isIncompatibleAffinityProjection)) {
-      const cleaned: OpenAIChatCompletionsAssistantMessageEx = { ...cleanAssistant };
+      const cleaned: OpenAIChatCompletionsAssistantMessageEx<TText> = { ...cleanAssistant };
       delete cleaned.reasoning_opaque;
       for (const field of REASONING_FIELDS) delete cleaned[field];
       return cleaned;
     }
 
-    const next: OpenAIChatCompletionsAssistantMessageEx = { ...cleanAssistant };
+    const next: OpenAIChatCompletionsAssistantMessageEx<TText> = { ...cleanAssistant };
     if (opaqueAction?.kind === 'preserve') {
       next.reasoning_opaque = opaqueAction.value;
     } else if (opaqueAction?.kind === 'remove') {

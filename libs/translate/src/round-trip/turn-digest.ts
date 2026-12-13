@@ -1,6 +1,7 @@
 import { hashRoundTripContent } from './hash.ts';
 import { isSupportedSidecarVersion, ROUND_TRIP_SIDECAR_VERSION, type RoundTripSidecarVersion } from './sidecar.ts';
 import type { IRJSONObject, IRJSONValue } from '../ir/common/json.ts';
+import { containsLazyText } from '@floway-dev/protocols/common';
 
 export type RoundTripTurnDigest = Uint8Array;
 
@@ -19,6 +20,9 @@ export const replayMaterialsByType = <Material extends IRJSONObject & { readonly
 };
 
 const stringifyReplayMaterial = (material: IRJSONValue): string => {
+  if (containsLazyText(material)) {
+    throw new TypeError('Replay material contains spilled LazyText; unspill before computing turn digest');
+  }
   const text = JSON.stringify(material);
   if (text === undefined) throw new TypeError('Replay material is not JSON-serializable');
   return text;
@@ -37,11 +41,20 @@ export type TurnDigestMaterialProjector<Turn> = (turn: Turn, version: RoundTripS
 /** Protocols provide native digest material; the shared digest format owns version selection. */
 export const createTurnDigestComputer = <Turn>(
   materialOf: TurnDigestMaterialProjector<Turn>,
-): (turn: Turn) => Promise<RoundTripTurnDigest> => turn => computeRoundTripTurnDigest(materialOf(turn, ROUND_TRIP_SIDECAR_VERSION));
+): (turn: Turn) => Promise<RoundTripTurnDigest> => async turn => {
+  if (containsLazyText(turn)) {
+    throw new TypeError('Turn contains spilled LazyText; unspill before computing turn digest');
+  }
+  return await computeRoundTripTurnDigest(materialOf(turn, ROUND_TRIP_SIDECAR_VERSION));
+};
 
 export const createTurnDigestVerifier = <Turn>(
   materialOf: TurnDigestMaterialProjector<Turn>,
-): (turn: Turn, sourceTurnDigest: RoundTripTurnDigest, version: number) => Promise<boolean> => (turn, sourceTurnDigest, version) =>
-  isSupportedSidecarVersion(version)
-    ? verifyRoundTripTurnDigest(materialOf(turn, version), sourceTurnDigest)
-    : Promise.resolve(false);
+): (turn: Turn, sourceTurnDigest: RoundTripTurnDigest, version: number) => Promise<boolean> => async (turn, sourceTurnDigest, version) => {
+  if (containsLazyText(turn)) {
+    throw new TypeError('Turn contains spilled LazyText; unspill before verifying turn digest');
+  }
+  return isSupportedSidecarVersion(version)
+    ? await verifyRoundTripTurnDigest(materialOf(turn, version), sourceTurnDigest)
+    : false;
+};

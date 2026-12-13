@@ -12,6 +12,7 @@ import {
 } from '../../../../../src/pipelines/chat/anthropic-messages/lib/headers.ts';
 import { getHeader, hasHeader } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import { createLazyText, type TextValue } from '@floway-dev/protocols/common';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const COMPACT_LAST_MESSAGE_TEXT =
@@ -19,7 +20,7 @@ const COMPACT_LAST_MESSAGE_TEXT =
   'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n' +
   'Pending Tasks:\n- finish refactor\n\nCurrent Work:\n- reviewing diff';
 
-const basePayload = (overrides: Partial<AnthropicMessagesPayload> = {}): AnthropicMessagesPayload => ({
+const basePayload = (overrides: Partial<AnthropicMessagesPayload<TextValue>> = {}): AnthropicMessagesPayload<TextValue> => ({
   max_tokens: 10,
   messages: [{ role: 'user', content: 'hi' }],
   ...overrides,
@@ -164,4 +165,33 @@ test('deriveAnthropicMessagesWireHeaders and applyAnthropicClaudeCodeIdentityHea
     assertEquals(getHeader(opus48, 'copilot-integration-id'), 'vscode-chat');
     assertEquals(getHeader(opus48, 'x-interaction-id'), 'abe633f3-a47a-4758-974e-abe9160daf36');
   }
+});
+
+test('deriveAnthropicMessagesWireHeaders handles LazyText message content and system blocks without throwing', () => {
+  const lazy = createLazyText([{
+    kind: 'blob',
+    blob: {
+      fileKey: 'blobs/hdr.txt',
+      encoding: 'utf8',
+      rawByteLength: 12,
+      textByteLength: 12,
+      jsonEscapedByteLength: 12,
+      sha256: 'd'.repeat(64),
+      jsonEscapedPolyHash: { hash: 3n, byteLength: 12 },
+    },
+  }]);
+
+  const stringContentPayload = basePayload({
+    system: [{ type: 'text', text: lazy }],
+    messages: [{ role: 'user', content: lazy }],
+  });
+  const headers1 = deriveAnthropicMessagesWireHeaders(stringContentPayload, stringContentPayload);
+  assertEquals(getHeader(headers1, 'x-initiator'), 'user');
+
+  const blockContentPayload = basePayload({
+    system: lazy,
+    messages: [{ role: 'user', content: [{ type: 'text', text: lazy }] }],
+  });
+  const headers2 = deriveAnthropicMessagesWireHeaders(blockContentPayload, blockContentPayload);
+  assertEquals(getHeader(headers2, 'x-initiator'), 'user');
 });

@@ -29,7 +29,6 @@ import {
 } from '../../dispatch.ts';
 import { describeOpenAIResponsesSessionError } from '../../lib/errors.ts';
 import { extractResponseResourceRequestDefaults } from '../../lib/response-resource.ts';
-import { openaiResponsesSessionSpace } from '../../lib/session/link.ts';
 import type { OpenAIResponsesWebSocketSession } from '../../lib/session/store.ts';
 import {
   createOpenAIResponsesTurnCommitter,
@@ -58,7 +57,6 @@ export const openaiResponsesWebSocketTurnPipeline = compose({
     gatewaySpace,
     protocolOpSpaces.openaiResponses,
     chatTranslationSpace,
-    openaiResponsesSessionSpace,
   ],
   request: {
     ...GATEWAY_CORE_REQUEST,

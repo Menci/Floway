@@ -4,11 +4,12 @@ import { readOpenAIResponsesRequest } from './as-source/input-to.ts';
 import { createRandomOpenAIResponsesResponseId } from './as-source/response-id.ts';
 import { collectOpenAIResponsesReplayContents, findOpenAIResponsesSidecarOccurrences, verifyOpenAIResponsesTurnDigest } from './as-source/round-trip.ts';
 import type { SourceProtocol } from '../../composition/index.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 /** Preserve grouped callable identity as namespace and name for source event restoration. */
 export const openaiResponsesSourceProtocol: SourceProtocol<
-  'openaiResponses', CanonicalOpenAIResponsesPayload, OpenAIResponsesStreamEventEx
+  'openaiResponses', CanonicalOpenAIResponsesPayload<TextValue>, OpenAIResponsesStreamEventEx
 > = {
   name: 'openaiResponses',
   read: readOpenAIResponsesRequest,

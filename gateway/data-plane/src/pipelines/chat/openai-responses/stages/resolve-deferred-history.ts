@@ -1,12 +1,12 @@
 import {
   responsesPrefixHashKeyFor,
+  type DeferredOpenAIResponsesHistory,
   type GatewayServices,
 } from '../../../common/index.ts';
 import type { UpstreamTranslationMeta } from '../../common/index.ts';
 import {
   canUseOpenAIResponsesUpstreamLink,
   expandDeferredOpenAIResponsesHistory,
-  type DeferredOpenAIResponsesHistory,
 } from '../lib/session/link.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {

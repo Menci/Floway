@@ -251,6 +251,13 @@ describe('LazyText pure-data rope', () => {
     expect(resolved.wrapped).toEqual([`<tag>${utf8Text}</tag>`]);
     expect(getSpy).toHaveBeenCalledTimes(2);
 
+    // Sharing a blobCache across sequential unspillAllLazyText calls reuses resolved blobs with 0 extra reads.
+    getSpy.mockClear();
+    const sharedCache = new Map<string, Promise<string>>();
+    expect(await unspillAllLazyText(tree, store, sharedCache)).toEqual(resolved);
+    expect(await unspillAllLazyText(lazyUtf8, undefined, sharedCache)).toBe(`<tag>${utf8Text}</tag>`);
+    expect(getSpy).toHaveBeenCalledTimes(2);
+
     expectTypeOf<UnspilledText<CanonicalOpenAIResponsesPayload<TextValue>>>()
       .toExtend<CanonicalOpenAIResponsesPayload>();
     expectTypeOf<UnspilledText<[LazyText, number, Uint8Array]>>()

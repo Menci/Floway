@@ -16,7 +16,7 @@ import { roundTripAssistantTurn, type SidecarRecognition } from '../../src/round
 import type { SourceAssistantTurnFor } from '../../src/round-trip/source-assistant-turn.ts';
 import type { TranslateOptions } from '../../src/types.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
+import type { ProtocolFrame, TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -55,11 +55,14 @@ const resolveReadingTurns = async <
   SrcName extends AssistantTurnProtocol,
   TgtName extends AssistantTurnProtocol,
 >(
-  source: { readonly name: SrcName; readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<SrcName>> },
+  source: {
+    readonly name: SrcName;
+    readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<SrcName, TextValue>>;
+  },
   target: { readonly name: TgtName },
-  reading: SourceReading<SourceAssistantTurnFor<SrcName>>,
+  reading: SourceReading<SourceAssistantTurnFor<SrcName, TextValue>>,
   options: TranslateOptions,
-): Promise<(IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<TgtName>>)[]> =>
+): Promise<(IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<TgtName, TextValue>>)[]> =>
   await resolveReading(reading, turn => roundTripAssistantTurn(
     source.name, target.name, turn.assistantTurn, options.sidecarCodec, source.sidecarRecognition,
   ));
@@ -72,7 +75,7 @@ export const buildTargetPayloadFor = async <
   target: TargetProtocol<TgtName, TgtPayload, TgtEvent, Context>,
   payload: SrcPayload,
   options: TranslateOptions,
-  reading: SourceReading<SourceAssistantTurnFor<SrcName>> = source.read(payload),
+  reading: SourceReading<SourceAssistantTurnFor<SrcName, TextValue>> = source.read(payload),
 ): Promise<TgtPayload> =>
   target.write(reading.request, await resolveReadingTurns(source, target, reading, options), options).payload;
 

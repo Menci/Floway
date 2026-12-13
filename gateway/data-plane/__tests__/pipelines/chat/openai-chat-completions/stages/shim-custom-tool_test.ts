@@ -1,10 +1,14 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { getCompiledDataPlane } from '../../../../../src/pipelines/compiled.ts';
-import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
+import { createTestPipelineEnv, makeTestApiKey } from '../../../common/test-fixtures.ts';
 import { invokeHttpEntry, seedUpstreamModel, withStubResponses } from '../../openai-responses/fixtures.ts';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
+import { SqlRepo } from '@floway-dev/gateway-repo';
+import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
+import { isLazyText, type TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, MemoryFileStore } from '@floway-dev/test-utils';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -60,7 +64,7 @@ test('translated Responses -> Chat Completions forwards native custom tools when
     }],
   });
 
-  const capturedNative: OpenAIChatCompletionsPayloadEx[] = [];
+  const capturedNative: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
   const nativeRes = await withStubResponses({
     onChatCompletions: async ({ payload }) => {
       capturedNative.push(payload);
@@ -112,7 +116,7 @@ test('translated Responses -> Chat Completions forwards native custom tools when
     input: '*** Patch',
   }));
 
-  const capturedShimmed: OpenAIChatCompletionsPayloadEx[] = [];
+  const capturedShimmed: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
   const shimmedRes = await withStubResponses({
     onChatCompletions: async ({ payload }) => {
       capturedShimmed.push(payload);
@@ -169,4 +173,94 @@ test('translated Responses -> Chat Completions forwards native custom tools when
     name: 'apply_patch',
     input: '*** Shimmed Patch',
   }));
+});
+
+test('shimOpenAIChatCompletionsCustomToolStage unspills only LazyText custom.input while leaving user LazyText intact', async () => {
+  const db = await createSqliteTestDb();
+  const files = new MemoryFileStore();
+  const repo = new SqlRepo(db, files);
+  const apiKey = makeTestApiKey({ id: 'key_chat_shim_lazy', key: 'sk-chat-shim-lazy', serverSecret: '46'.repeat(32) });
+  await repo.apiKeys.save(apiKey);
+  await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+  const env = createTestPipelineEnv({
+    repo,
+    fileStore: files,
+    auth: {
+      apiKey,
+      clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+    },
+  });
+  await seedUpstreamModel(repo, {
+    model: {
+      id: 'chat-shimmed-lazy',
+      endpoints: { openaiChatCompletions: {} },
+      options: stubUpstreamOptions({ openaiChatCompletionsCustomTools: 'shim' }),
+    },
+  });
+
+  const largeUserText = `Huge user prompt ${'u'.repeat(40_000)}`;
+  const largeCustomInput = `*** Begin Patch\n${'+diff-line\n'.repeat(4_000)}*** End Patch`;
+  const captured: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
+
+  await withStubResponses({
+    onChatCompletions: async ({ payload }) => {
+      captured.push(payload);
+      return [{
+        id: `chatcmpl_${captured.length}`,
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'chat-shimmed-lazy',
+        choices: [{
+          index: 0,
+          delta: captured.length === 1
+            ? {
+                role: 'assistant',
+                tool_calls: [{ index: 0, id: 'call_lazy_1', type: 'function', function: { name: 'apply_patch', arguments: JSON.stringify({ input: largeCustomInput }) } }],
+              }
+            : { role: 'assistant', content: 'done' },
+          finish_reason: captured.length === 1 ? 'tool_calls' : 'stop',
+        }],
+      }];
+    },
+  }, async () => {
+    const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      body: {
+        model: 'chat-shimmed-lazy',
+        stream: false,
+        store: true,
+        input: [{ type: 'message', role: 'user', content: largeUserText }],
+        tools: [{ type: 'custom', name: 'apply_patch' }],
+      },
+    });
+    expect(t1.response.status, t1.bodyText).toBe(200);
+    const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+
+    const getSpy = vi.spyOn(files, 'get');
+    const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      body: {
+        model: 'chat-shimmed-lazy',
+        stream: false,
+        store: true,
+        previous_response_id: t1Id,
+        input: [{ type: 'custom_tool_call_output', call_id: 'call_lazy_1', output: 'ok' }],
+        tools: [{ type: 'custom', name: 'apply_patch' }],
+      },
+    });
+    expect(t2.response.status, t2.bodyText).toBe(200);
+    // Only the custom_tool_call.input blob is read; the user prompt blob stays unread.
+    const readKeys = new Set(getSpy.mock.calls.map(([key]) => key));
+    expect(readKeys.size).toBe(1);
+    const userContent = captured[1]!.messages[0]!.content;
+    if (!isLazyText(userContent) || userContent.chunks[0]?.kind !== 'blob') {
+      throw new Error('Expected user message content to remain a LazyText with a leading blob chunk');
+    }
+    expect(readKeys.has(userContent.chunks[0].blob.fileKey)).toBe(false);
+  });
+
+  expect(captured).toHaveLength(2);
+  const assistantCalls = (captured[1]!.messages[1] as { tool_calls?: Array<{ type: string; function?: { arguments: string } }> }).tool_calls;
+  expect(assistantCalls?.[0]).toMatchObject({
+    type: 'function',
+    function: { arguments: JSON.stringify({ input: largeCustomInput }) },
+  });
 });

@@ -1,6 +1,7 @@
 import type { GatewayAuth, GatewayServices, GatewayWebSocketServices } from './services.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import type { TelemetryModelIdentity, UsageQuantities } from '@floway-dev/gateway-contracts';
+import type { StoredResponsesUpstreamLink } from '@floway-dev/gateway-repo';
 import {
   defineSpace,
   required,
@@ -91,6 +92,14 @@ export interface InboundWebSocketResponse {
   'inbound.ws.response': InboundWebSocketResponseValue;
 }
 
+// Pure immutable data carried in pipeline space when an OpenAI Responses turn's
+// `previous_response_id` matched a live responses upstream link and historical
+// items have not yet been loaded.
+export interface DeferredOpenAIResponsesHistory {
+  readonly previousResponseId: string;
+  readonly link: StoredResponsesUpstreamLink;
+}
+
 export interface GatewayRequest extends InboundHttpRequest {
   stream: boolean;
   modelId: string;
@@ -98,6 +107,7 @@ export interface GatewayRequest extends InboundHttpRequest {
   candidate: GatewayModelCandidate;
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
+  'openaiResponses.stateful.deferredHistory': DeferredOpenAIResponsesHistory;
 }
 
 interface GatewayResponse extends InboundHttpResponse {

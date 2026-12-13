@@ -110,7 +110,7 @@ export type OpenAIResponsesAction = 'generate' | 'compact';
 //   or union).
 export interface ProtocolOpMap {
   readonly openaiChatCompletions: {
-    readonly request: { payload: OpenAIChatCompletionsPayloadEx };
+    readonly request: { payload: OpenAIChatCompletionsPayloadEx<TextValue> };
     readonly response: Stream<OpenAIChatCompletionsStreamEventEx, OperationStreamError>;
     readonly error: OpenAIErrorBodyEx;
   };
@@ -125,7 +125,7 @@ export interface ProtocolOpMap {
   };
   readonly anthropicMessages: {
     readonly request: {
-      payload: AnthropicMessagesPayloadEx;
+      payload: AnthropicMessagesPayloadEx<TextValue>;
       anthropicBeta: readonly string[];
     };
     readonly response: Stream<AnthropicMessagesStreamEventEx, OperationStreamError>;
@@ -133,19 +133,19 @@ export interface ProtocolOpMap {
   };
   readonly anthropicMessagesCountTokens: {
     readonly request: {
-      payload: AnthropicMessagesPayloadEx;
+      payload: AnthropicMessagesPayloadEx<TextValue>;
       anthropicBeta: readonly string[];
     };
     readonly response: AnthropicMessagesCountTokensResultEx;
     readonly error: AnthropicErrorBodyEx;
   };
   readonly geminiGenerateContent: {
-    readonly request: { payload: GeminiGenerateContentPayloadEx };
+    readonly request: { payload: GeminiGenerateContentPayloadEx<TextValue> };
     readonly response: Stream<GeminiGenerateContentStreamEvent, OperationStreamError>;
     readonly error: GeminiGenerateContentErrorResponse;
   };
   readonly geminiGenerateContentCountTokens: {
-    readonly request: { payload: GeminiGenerateContentPayloadEx };
+    readonly request: { payload: GeminiGenerateContentPayloadEx<TextValue> };
     readonly response: GeminiGenerateContentCountTokensResult;
     readonly error: GeminiGenerateContentErrorResponse;
   };

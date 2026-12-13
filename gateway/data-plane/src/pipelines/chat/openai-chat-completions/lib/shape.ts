@@ -1,8 +1,8 @@
 import { chatTargetPicker } from '../../common/index.ts';
+import { concatTextValues, isTextValue, type TextValue } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantDeltaEx,
-  OpenAIChatCompletionsAssistantMessageEx,
-  OpenAIChatCompletionsMessage,
+  OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsReasoningItemEx,
   OpenAIChatCompletionsStreamEvent,
@@ -18,22 +18,22 @@ export const openaiChatCompletionsTargetPicker = chatTargetPicker([
 
 // ── Target request shaping (shared by native and translated requests) ─────────
 
-const hasForcedToolChoice = (payload: OpenAIChatCompletionsPayloadEx): boolean => {
+const hasForcedToolChoice = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): boolean => {
   const toolChoice = payload.tool_choice;
   if (toolChoice === undefined || toolChoice === null) return false;
   if (typeof toolChoice === 'string') return toolChoice === 'required';
   return true;
 };
 
-export const shapeOpenAIChatCompletionsRequestPayload = (
-  sourcePayload: OpenAIChatCompletionsPayloadEx,
+export const shapeOpenAIChatCompletionsRequestPayload = <TText extends TextValue = string>(
+  sourcePayload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,
-): OpenAIChatCompletionsPayloadEx => {
+): OpenAIChatCompletionsPayloadEx<TText> => {
   // Always enable `stream_options.include_usage: true` upstream so billing and
   // non-streaming reassembly receive usage frames; `encode-protocol-response`
   // strips the usage-only chunk if the client did not request it.
   // https://platform.openai.com/docs/api-reference/chat/create
-  let next: OpenAIChatCompletionsPayloadEx = {
+  let next: OpenAIChatCompletionsPayloadEx<TText> = {
     ...sourcePayload,
     stream_options: sourcePayload.stream_options
       ? { ...sourcePayload.stream_options, include_usage: true }
@@ -58,10 +58,10 @@ export const shapeOpenAIChatCompletionsRequestPayload = (
 
 // ── Target role compatibility & vendor dialect normalizers ────────────────────
 
-export const applyOpenAIChatRoleCompatibility = (
-  payload: OpenAIChatCompletionsPayloadEx,
+export const applyOpenAIChatRoleCompatibility = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,
-): OpenAIChatCompletionsPayloadEx => {
+): OpenAIChatCompletionsPayloadEx<TText> => {
   const instructionRole = options.instructionRole;
   const rewriteMidConvSystemToUser = options.inlineSystem === 'rewrite-all';
   if (instructionRole === 'preserve' && !rewriteMidConvSystemToUser) return payload;
@@ -69,8 +69,8 @@ export const applyOpenAIChatRoleCompatibility = (
   let crossedLeadingSystemRun = false;
   return {
     ...payload,
-    messages: payload.messages.map(message => {
-      let mapped: OpenAIChatCompletionsMessage = message;
+    messages: payload.messages.map((message): OpenAIChatCompletionsMessageEx<TText> => {
+      let mapped: OpenAIChatCompletionsMessageEx<TText> = message;
       if (instructionRole === 'developer' && mapped.role === 'system') mapped = { ...mapped, role: 'developer' };
       else if (instructionRole === 'system' && mapped.role === 'developer') mapped = { ...mapped, role: 'system' };
       if (!crossedLeadingSystemRun && mapped.role !== 'system') crossedLeadingSystemRun = true;
@@ -85,31 +85,33 @@ export const applyOpenAIChatRoleCompatibility = (
 // DeepSeek normalizer:
 // https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
 // https://api-docs.deepseek.com/quick_start/agent_integrations/oh_my_pi
-const synthesizeReasoningFromItems = (
-  items: OpenAIChatCompletionsReasoningItemEx[] | null | undefined,
-): string | undefined => {
+const synthesizeReasoningFromItems = <TText extends TextValue = string>(
+  items: OpenAIChatCompletionsReasoningItemEx<TText>[] | null | undefined,
+): TText | undefined => {
   if (!items?.length) return undefined;
   const parts = items.flatMap(item => item.summary?.map(summary => summary.text) ?? []);
-  return parts.length > 0 ? parts.join('') : undefined;
+  return parts.length > 0 ? concatTextValues(...parts) as TText : undefined;
 };
 
-const rewriteDeepSeekOutboundMessage = (message: OpenAIChatCompletionsMessage): OpenAIChatCompletionsMessage => {
+const rewriteDeepSeekOutboundMessage = <TText extends TextValue = string>(
+  message: OpenAIChatCompletionsMessageEx<TText>,
+): OpenAIChatCompletionsMessageEx<TText> => {
   if (message.role !== 'assistant') return message;
-  const { reasoning_text, reasoning_opaque: _opaque, reasoning_items, ...rest } = message as OpenAIChatCompletionsAssistantMessageEx;
-  const text = typeof reasoning_text === 'string'
+  const { reasoning_text, reasoning_opaque: _opaque, reasoning_items, ...rest } = message;
+  const text = isTextValue(reasoning_text)
     ? reasoning_text
-    : synthesizeReasoningFromItems(reasoning_items as OpenAIChatCompletionsReasoningItemEx[] | null | undefined);
-  if (text === undefined) return rest as OpenAIChatCompletionsMessage;
-  return { ...rest, reasoning_content: text } as OpenAIChatCompletionsMessage;
+    : synthesizeReasoningFromItems(reasoning_items as OpenAIChatCompletionsReasoningItemEx<TText>[] | null | undefined);
+  if (text === undefined) return rest;
+  return { ...rest, reasoning_content: text };
 };
 
-export const normalizeVendorDeepSeekOutbound = (
-  payload: OpenAIChatCompletionsPayloadEx,
-): OpenAIChatCompletionsPayloadEx => {
+export const normalizeVendorDeepSeekOutbound = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
+): OpenAIChatCompletionsPayloadEx<TText> => {
   let next = payload;
   if (next.reasoning_effort === 'none') {
     const { reasoning_effort: _stripped, ...rest } = next;
-    next = { ...rest, thinking: { type: 'disabled' as const } } as OpenAIChatCompletionsPayloadEx;
+    next = { ...rest, thinking: { type: 'disabled' as const } } as OpenAIChatCompletionsPayloadEx<TText>;
   }
   if (next.response_format?.type === 'json_schema') {
     next = { ...next, response_format: { type: 'json_object' } };
@@ -142,12 +144,12 @@ export const rewriteDeepSeekInboundDeltas = (
 
 // Qwen normalizer:
 // https://www.alibabacloud.com/help/en/model-studio/deep-thinking
-export const normalizeVendorQwenOutbound = (
-  payload: OpenAIChatCompletionsPayloadEx,
-): OpenAIChatCompletionsPayloadEx => {
+export const normalizeVendorQwenOutbound = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
+): OpenAIChatCompletionsPayloadEx<TText> => {
   if (payload.reasoning_effort !== 'none') return payload;
   const { reasoning_effort: _stripped, ...rest } = payload;
-  return { ...rest, enable_thinking: false } as OpenAIChatCompletionsPayloadEx;
+  return { ...rest, enable_thinking: false } as OpenAIChatCompletionsPayloadEx<TText>;
 };
 
 // Mistral normalizer (pydantic `extra=forbid`):
@@ -191,22 +193,22 @@ const narrowChild = (parent: Record<string, unknown>, key: string, allowed: Read
 const narrowMistralToolCall = (toolCall: unknown): unknown =>
   isRecord(toolCall) ? narrowChild(pickAllowed(toolCall, MISTRAL_TOOL_CALL_FIELDS), 'function', MISTRAL_FUNCTION_CALL_FIELDS) : toolCall;
 
-const narrowMistralMessage = (message: OpenAIChatCompletionsMessage): OpenAIChatCompletionsMessage => {
+const narrowMistralMessage = <TText extends TextValue>(message: OpenAIChatCompletionsMessageEx<TText>): OpenAIChatCompletionsMessageEx<TText> => {
   const allowed = MISTRAL_MESSAGE_FIELDS_BY_ROLE[message.role];
   if (allowed === undefined) return message;
   const narrowed = pickAllowed(message, allowed);
   if (message.role === 'assistant' && Array.isArray(narrowed.tool_calls)) {
     narrowed.tool_calls = narrowed.tool_calls.map(narrowMistralToolCall);
   }
-  return { ...narrowed, role: message.role } as OpenAIChatCompletionsMessage;
+  return { ...narrowed, role: message.role } as OpenAIChatCompletionsMessageEx<TText>;
 };
 
 const narrowMistralTool = (tool: unknown): unknown =>
   isRecord(tool) ? narrowChild(pickAllowed(tool, MISTRAL_TOOL_FIELDS), 'function', MISTRAL_FUNCTION_FIELDS) : tool;
 
-export const normalizeVendorMistralOutbound = (
-  payload: OpenAIChatCompletionsPayloadEx,
-): OpenAIChatCompletionsPayloadEx => {
+export const normalizeVendorMistralOutbound = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
+): OpenAIChatCompletionsPayloadEx<TText> => {
   const narrowed = pickAllowed(payload, MISTRAL_REQUEST_FIELDS);
   if (narrowed.max_tokens === undefined && payload.max_completion_tokens !== undefined) {
     narrowed.max_tokens = payload.max_completion_tokens;

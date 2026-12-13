@@ -36,7 +36,7 @@ import {
   type AnthropicMessagesWebSearchResultBlock,
   type AnthropicMessagesWebSearchToolResultError,
 } from '@floway-dev/protocols/anthropic-messages';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject, isTextValue, type TextValue } from '@floway-dev/protocols/common';
 import type {
   OperationError,
   OperationStreamError,
@@ -256,7 +256,7 @@ const decodeOwnedReplayToolResult = (
 };
 
 const collectOwnedReplayResultsByServerToolUseId = (
-  content: readonly AnthropicMessagesAssistantInputContentBlock[],
+  content: readonly AnthropicMessagesAssistantInputContentBlock<TextValue>[],
 ): Map<string, OwnedReplayToolResult> => {
   const pairedServerToolUseIds = new Set(
     content.flatMap(block => (block.type === 'server_tool_use' && block.name === WEB_SEARCH_TOOL_NAME ? [block.id] : [])),
@@ -270,7 +270,7 @@ const collectOwnedReplayResultsByServerToolUseId = (
   return owned;
 };
 
-const messageHasOwnedReplayMarkers = (message: AnthropicMessagesMessage): boolean => {
+const messageHasOwnedReplayMarkers = (message: AnthropicMessagesMessage<TextValue>): boolean => {
   if (message.role !== 'assistant' || !Array.isArray(message.content)) return false;
   return collectOwnedReplayResultsByServerToolUseId(message.content).size > 0
     || message.content.some(block => {
@@ -301,9 +301,9 @@ const decodeOwnedReplayCitation = (
 };
 
 const collectForeignSearchResultOwnership = (
-  content: string | readonly AnthropicMessagesUserContentBlock[],
+  content: TextValue | readonly AnthropicMessagesUserContentBlock<TextValue>[],
 ): SearchResultOwnership[] => {
-  if (typeof content === 'string') return [];
+  if (isTextValue(content)) return [];
   return content.flatMap(block => {
     if (block.type !== 'tool_result' || !Array.isArray(block.content)) return [];
     return block.content.flatMap(contentBlock => (contentBlock.type === 'search_result' ? ['foreign' as const] : []));
@@ -312,16 +312,16 @@ const collectForeignSearchResultOwnership = (
 
 interface PreparedAnthropicMessagesWebSearchReplay {
   readonly hasOwnedReplay: boolean;
-  readonly messages: AnthropicMessagesMessage[];
+  readonly messages: AnthropicMessagesMessage<TextValue>[];
   readonly priorSearchUseCount: number;
   readonly requestSearchResultOwnership: SearchResultOwnership[];
 }
 
 const prepareAnthropicMessagesWebSearchReplay = (
-  messages: readonly AnthropicMessagesMessage[],
+  messages: readonly AnthropicMessagesMessage<TextValue>[],
 ): PreparedAnthropicMessagesWebSearchReplay => {
   const hasOwnedReplay = messages.some(messageHasOwnedReplayMarkers);
-  const rewrittenMessages: AnthropicMessagesMessage[] = [];
+  const rewrittenMessages: AnthropicMessagesMessage<TextValue>[] = [];
   const requestSearchResultOwnership: SearchResultOwnership[] = [];
   let pendingOwnedReplayToolResults: OwnedReplayToolResult[] = [];
   let priorSearchUseCount = 0;
@@ -380,7 +380,7 @@ const prepareAnthropicMessagesWebSearchReplay = (
       pendingOwnedReplayToolResults.push(ownedReplayResult);
     }
 
-    const rewrittenContent = message.content.flatMap((block): AnthropicMessagesAssistantInputContentBlock[] => {
+    const rewrittenContent = message.content.flatMap((block): AnthropicMessagesAssistantInputContentBlock<TextValue>[] => {
       if (block.type === 'server_tool_use' && ownedReplayResultsByServerToolUseId.has(block.id)) {
         return [{
           type: 'tool_use',
@@ -419,7 +419,7 @@ const prepareAnthropicMessagesWebSearchReplay = (
 };
 
 const validateNativeWebSearchToolDefinitions = (
-  payload: AnthropicMessagesPayloadEx,
+  payload: AnthropicMessagesPayloadEx<TextValue>,
 ): { readonly type: 'ok'; readonly nativeTool?: AnthropicMessagesNativeWebSearchTool }
   | { readonly type: 'invalid-request'; readonly message: string } => {
   const nativeToolEntries = (payload.tools ?? []).flatMap((tool, index) =>
@@ -491,7 +491,7 @@ const buildAnthropicMessagesWebSearchShimState = (
 };
 
 export const prepareAnthropicMessagesWebSearchShimRequest = (
-  payload: AnthropicMessagesPayloadEx,
+  payload: AnthropicMessagesPayloadEx<TextValue>,
 ) => {
   const validated = validateNativeWebSearchToolDefinitions(payload);
   if (validated.type !== 'ok') return validated;

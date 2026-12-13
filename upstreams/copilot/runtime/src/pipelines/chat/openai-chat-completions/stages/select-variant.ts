@@ -3,10 +3,11 @@ import {
   defineStep,
   required,
 } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-const chatReasoningEffort = (body: OpenAIChatCompletionsPayloadEx): string | undefined =>
+const chatReasoningEffort = (body: OpenAIChatCompletionsPayloadEx<TextValue>): string | undefined =>
   body.reasoning_effort && body.reasoning_effort !== 'none' ? body.reasoning_effort : undefined;
 
 // Resolves the `/chat/completions`-capable raw Copilot variant using reasoning
@@ -18,7 +19,7 @@ export const copilotOpenAIChatCompletionsSelectVariantStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<OpenAIChatCompletionsPayloadEx>(),
+      payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
     },
     provides: {
       model: required<UpstreamModel>(),

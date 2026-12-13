@@ -10,7 +10,7 @@ import type {
   LoweringStreamRestorer,
   LowerRequestResult,
 } from '../types.ts';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject, isLazyText, type TextValue } from '@floway-dev/protocols/common';
 import {
   isOpenAIChatCompletionsErrorEvent,
   isOpenAIChatCompletionsTerminalFinishReason,
@@ -39,8 +39,8 @@ interface OpenAIChatCompletionsCustomToolLoweringPlan {
   readonly originalByWire: ReadonlyMap<string, string>;
 }
 
-export type LowerOpenAIChatCompletionsCustomToolsResult = LowerRequestResult<
-  OpenAIChatCompletionsPayloadEx,
+export type LowerOpenAIChatCompletionsCustomToolsResult<TText extends TextValue = string> = LowerRequestResult<
+  OpenAIChatCompletionsPayloadEx<TText>,
   OpenAIChatCompletionsStreamEventEx
 >;
 
@@ -53,7 +53,7 @@ const hasCustomToolChoice = (choice: OpenAIChatCompletionsToolChoice | undefined
   return false;
 };
 
-const hasCustomToolSurface = (payload: OpenAIChatCompletionsPayloadEx): boolean =>
+const hasCustomToolSurface = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): boolean =>
   (payload.tools?.some(tool => tool.type === 'custom') ?? false)
   || hasCustomToolChoice(payload.tool_choice)
   || payload.messages.some(message =>
@@ -80,7 +80,7 @@ const parseChatCustomToolFormat = (
   throw new CustomToolLoweringError(`Cannot lower an unrecognized custom tool format at '${path}'.`, path);
 };
 
-const buildLoweringPlan = (payload: OpenAIChatCompletionsPayloadEx): {
+const buildLoweringPlan = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): {
   readonly wireByOriginal: Map<string, string>;
   readonly declaredFunctionNames: Set<string>;
   readonly plan: OpenAIChatCompletionsCustomToolLoweringPlan;
@@ -176,16 +176,19 @@ const lowerToolChoice = (
   return lowerSelector(choice, 'tool_choice') as OpenAIChatCompletionsToolChoice;
 };
 
-const lowerMessage = (
-  message: OpenAIChatCompletionsMessageEx,
+const lowerMessage = <TText extends TextValue>(
+  message: OpenAIChatCompletionsMessageEx<TText>,
   wireByOriginal: ReadonlyMap<string, string>,
-): OpenAIChatCompletionsMessageEx => {
+): OpenAIChatCompletionsMessageEx<TText> => {
   if (message.role !== 'assistant' || !Array.isArray(message.tool_calls)) return message;
   if (!message.tool_calls.some(call => call.type === 'custom')) return message;
-  const toolCalls: OpenAIChatCompletionsToolCallEx[] = message.tool_calls.map(call => {
+  const toolCalls: OpenAIChatCompletionsToolCallEx<TText>[] = message.tool_calls.map(call => {
     if (call.type !== 'custom') return call;
     const wireName = wireByOriginal.get(call.custom.name)!;
     const { type: _type, custom, ...rest } = call;
+    if (isLazyText(custom.input)) {
+      throw new TypeError('Custom tool call input contains spilled LazyText; unspill before lowering');
+    }
     return {
       ...rest,
       type: 'function',
@@ -198,16 +201,16 @@ const lowerMessage = (
   return { ...message, tool_calls: toolCalls };
 };
 
-export const lowerOpenAIChatCompletionsCustomTools = (
-  payload: OpenAIChatCompletionsPayloadEx,
-): LowerOpenAIChatCompletionsCustomToolsResult => {
+export const lowerOpenAIChatCompletionsCustomTools = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
+): LowerOpenAIChatCompletionsCustomToolsResult<TText> => {
   if (!hasCustomToolSurface(payload)) {
     return { kind: 'unchanged' };
   }
 
   const { wireByOriginal, declaredFunctionNames, plan } = buildLoweringPlan(payload);
   try {
-    const rewrittenPayload: OpenAIChatCompletionsPayloadEx = {
+    const rewrittenPayload: OpenAIChatCompletionsPayloadEx<TText> = {
       ...payload,
       ...(Array.isArray(payload.tools) ? { tools: payload.tools.map((tool, index) => lowerTool(tool, index, wireByOriginal)) } : {}),
       ...(payload.tool_choice === undefined ? {} : { tool_choice: lowerToolChoice(payload.tool_choice, wireByOriginal, declaredFunctionNames) }),

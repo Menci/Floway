@@ -1,4 +1,5 @@
 import { chatTargetPicker } from '../../common/index.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPart,
   GeminiGenerateContentPayloadEx,
@@ -13,10 +14,10 @@ export const geminiGenerateContentGenerateTargetPicker = chatTargetPicker([
   'openaiResponses',
 ]);
 
-const stripUnsupportedPartFieldsFromParts = (
-  parts: readonly GeminiGenerateContentPart[],
-): GeminiGenerateContentPart[] => {
-  const out: GeminiGenerateContentPart[] = [];
+const stripUnsupportedPartFieldsFromParts = <TPart extends GeminiGenerateContentPart<TextValue>>(
+  parts: readonly TPart[],
+): TPart[] => {
+  const out: TPart[] = [];
   for (const part of parts) {
     if (
       part.fileData === undefined
@@ -33,15 +34,15 @@ const stripUnsupportedPartFieldsFromParts = (
       ...remaining
     } = part;
     if (Object.keys(remaining).length > 0) {
-      out.push(remaining as GeminiGenerateContentPart);
+      out.push(remaining as TPart);
     }
   }
   return out;
 };
 
-export const stripUnsupportedPartFieldsFromPayload = (
-  payload: GeminiGenerateContentPayloadEx,
-): GeminiGenerateContentPayloadEx => {
+export const stripUnsupportedPartFieldsFromPayload = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayloadEx<TText>,
+): GeminiGenerateContentPayloadEx<TText> => {
   let contentsChanged = false;
   const contents = payload.contents.map(content => {
     if (content.parts === undefined) return content;
@@ -101,9 +102,9 @@ const stripUnsupportedToolCapabilities = (
   return remaining;
 };
 
-export const stripUnsupportedToolsFromPayload = (
-  payload: GeminiGenerateContentPayloadEx,
-): GeminiGenerateContentPayloadEx => {
+export const stripUnsupportedToolsFromPayload = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayloadEx<TText>,
+): GeminiGenerateContentPayloadEx<TText> => {
   if (payload.tools === undefined) return payload;
   const tools = payload.tools.flatMap(tool => {
     const cleaned = stripUnsupportedToolCapabilities(tool);
@@ -118,17 +119,17 @@ export const stripUnsupportedToolsFromPayload = (
   return same ? payload : { ...payload, tools };
 };
 
-export const stripSafetySettingsFromPayload = (
-  payload: GeminiGenerateContentPayloadEx,
-): GeminiGenerateContentPayloadEx => {
+export const stripSafetySettingsFromPayload = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayloadEx<TText>,
+): GeminiGenerateContentPayloadEx<TText> => {
   if (payload.safetySettings === undefined) return payload;
   const { safetySettings: _safetySettings, ...rest } = payload;
   return rest;
 };
 
-export const shapeGeminiTranslatedPayload = (
-  payload: GeminiGenerateContentPayloadEx,
-): GeminiGenerateContentPayloadEx =>
+export const shapeGeminiTranslatedPayload = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayloadEx<TText>,
+): GeminiGenerateContentPayloadEx<TText> =>
   stripSafetySettingsFromPayload(
     stripUnsupportedToolsFromPayload(
       stripUnsupportedPartFieldsFromPayload(payload),
@@ -138,10 +139,10 @@ export const shapeGeminiTranslatedPayload = (
 // GenerateContent rejects setting `thinkingBudget` and `thinkingLevel` simultaneously,
 // so disabling reasoning replaces `thinkingConfig` with `{ thinkingBudget: 0 }`.
 // https://ai.google.dev/api/generate-content#ThinkingConfig
-export const disableGeminiGenerateContentReasoningOnForcedToolChoice = (
-  payload: GeminiGenerateContentPayloadEx,
+export const disableGeminiGenerateContentReasoningOnForcedToolChoice = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayloadEx<TText>,
   options: UpstreamOptionValues,
-): GeminiGenerateContentPayloadEx => {
+): GeminiGenerateContentPayloadEx<TText> => {
   if (!options.disableReasoningOnForcedToolChoice) return payload;
   if (payload.toolConfig?.functionCallingConfig?.mode !== 'ANY') return payload;
   return {
@@ -153,10 +154,10 @@ export const disableGeminiGenerateContentReasoningOnForcedToolChoice = (
   };
 };
 
-export const normalizeGeminiGenerateContentEmptyToolsToolChoice = (
-  payload: GeminiGenerateContentPayloadEx,
+export const normalizeGeminiGenerateContentEmptyToolsToolChoice = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayloadEx<TText>,
   options: UpstreamOptionValues,
-): GeminiGenerateContentPayloadEx => {
+): GeminiGenerateContentPayloadEx<TText> => {
   if (!options.emptyToolsToolChoiceNone) return payload;
   if (!Array.isArray(payload.tools) || payload.tools.length !== 0) return payload;
   return {

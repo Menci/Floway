@@ -1,6 +1,7 @@
 import type { IRJSONObject } from '../../../ir/common/json.ts';
-import type { ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule, JSONRule } from '../../../round-trip/reference/types.ts';
+import type { LazyRestoreSchema, ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule, JSONRule } from '../../../round-trip/reference/types.ts';
 import type { ToolArgumentsEnvelope } from '../../../shared/tool-schema-envelope.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentContent, GeminiGenerateContentFunctionCall, GeminiGenerateContentPart } from '@floway-dev/protocols/gemini-generate-content';
 
 type GenerateContentPartRule = {
@@ -24,10 +25,25 @@ type GenerateContentPartState<States extends ReferenceStateLeaves> =
   | ReferenceState<GeminiGenerateContentPart, GenerateContentPartRule, States>
   | { functionCall: { args: States['json'] | ToolArgumentsEnvelope<States['json']> | { input: States['text'] } } };
 
-export type GeminiGenerateContentInputAssistantTurn = Array<
-  Omit<GeminiGenerateContentContent, 'role' | 'parts'> & {
+export const geminiGenerateContentLazyRestoreSchema: LazyRestoreSchema = {
+  items: {
+    fields: {
+      parts: {
+        items: {
+          fields: {
+            text: true,
+            inlineData: { fields: { data: true } },
+          },
+        },
+      },
+    },
+  },
+};
+
+export type GeminiGenerateContentInputAssistantTurn<TText extends TextValue = string> = Array<
+  Omit<GeminiGenerateContentContent<TText>, 'role' | 'parts'> & {
     role: 'model';
-    parts: GeminiGenerateContentPart[];
+    parts: GeminiGenerateContentPart<TText>[];
   }
 >;
 export type GeminiGenerateContentReferenceableInputAssistantTurn<Reference> = Array<

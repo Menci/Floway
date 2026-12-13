@@ -1,4 +1,7 @@
-import type { GatewayServices } from '../../../../common/index.ts';
+import type {
+  DeferredOpenAIResponsesHistory,
+  GatewayServices,
+} from '../../../../common/index.ts';
 import { affinityCodecFor } from '../../../common/index.ts';
 import { selectAffinityCandidates } from '../../../common/lib/affinity.ts';
 import { hostedToolShimWillActivate } from '../../stages/run-hosted-tools/index.ts';
@@ -11,7 +14,7 @@ import {
 import { openaiResponsesTargetPicker } from '../shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import type { StoredResponsesUpstreamLink } from '@floway-dev/gateway-repo';
-import { defineSpace, type Err } from '@floway-dev/pipeline';
+import type { Err } from '@floway-dev/pipeline';
 import type { PolyHashKey } from '@floway-dev/poly-hash';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type {
@@ -26,21 +29,6 @@ import {
   type UpstreamModel,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
-
-// Pure immutable data carried in pipeline space when a turn's
-// `previous_response_id` matched a live responses upstream link and
-// historical items have not yet been loaded.
-export interface DeferredOpenAIResponsesHistory {
-  readonly previousResponseId: string;
-  readonly link: StoredResponsesUpstreamLink;
-}
-
-export const openaiResponsesSessionSpace = defineSpace<
-  {
-    readonly 'openaiResponses.stateful.deferredHistory': DeferredOpenAIResponsesHistory;
-  },
-  Record<never, never>
->();
 
 const candidateMatchesLink = (
   upstream: UpstreamSnapshot,

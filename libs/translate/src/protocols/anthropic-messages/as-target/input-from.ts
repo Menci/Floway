@@ -2,7 +2,7 @@ import type { IRInputAssistantItemWithCallIds, IRInputTurnWithCallIds } from '..
 import { requireStreaming } from '../../../ir/input/streaming.ts';
 import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputDocument, IRInputMedia, IRInputTextPart, IRInputToolResultContentPart, IRInputClientItem } from '../../../ir/input/types.ts';
 import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
-import { isDataURL, parseDataURL, type ParsedDataURL } from '../../../shared/data-url.ts';
+import { isDataURL, parseDataURL, urlScheme, type ParsedDataURL } from '../../../shared/data-url.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { type TranslateOptions } from '../../../types.ts';
 import type {
@@ -18,7 +18,14 @@ import type {
   AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
 import { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS } from '@floway-dev/protocols/anthropic-messages';
-import { isFastServiceTier, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import {
+  concatTextValues,
+  isFastServiceTier,
+  isTextValue,
+  isTextValueNonEmpty,
+  parseJSONWithRawNumbers,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 
 const requiredMediaType = (media: ParsedDataURL): string => media.media_type ?? 'application/octet-stream';
 
@@ -27,17 +34,18 @@ const inlineMedia = (media: Extract<IRInputMedia, { source_kind: 'data' | 'base6
   return isDataURL(media.data) ? parseDataURL(media.data) : { data: media.data };
 };
 
-const imageSource = (media: IRInputMedia): AnthropicMessagesImageSource => {
+const imageSource = (media: IRInputMedia): AnthropicMessagesImageSource<TextValue> => {
   switch (media.source_kind) {
   case 'url': {
     if (isDataURL(media.url)) {
       const inline = parseDataURL(media.url);
-      return { type: 'base64', media_type: requiredMediaType(inline) as Extract<AnthropicMessagesImageSource, { type: 'base64' }>['media_type'], data: inline.data };
+      return { type: 'base64', media_type: requiredMediaType(inline) as Extract<AnthropicMessagesImageSource<TextValue>, { type: 'base64' }>['media_type'], data: inline.data };
     }
     // Messages remote images require HTTP(S) URLs; invalid schemes are translation input errors.
-    const scheme = media.url.slice(0, media.url.indexOf(':')).toLowerCase();
+    const scheme = urlScheme(media.url);
     if (scheme !== 'http' && scheme !== 'https') {
-      throw new TranslateInputException(`Messages image input requires an http or https URL, got '${media.url}'.`);
+      const rendered = typeof media.url === 'string' ? media.url : '<lazy-text>';
+      throw new TranslateInputException(`Messages image input requires an http or https URL, got '${rendered}'.`);
     }
     return { type: 'url', url: media.url };
   }
@@ -45,18 +53,18 @@ const imageSource = (media: IRInputMedia): AnthropicMessagesImageSource => {
   case 'data':
   case 'base64': {
     const inline = inlineMedia(media);
-    return { type: 'base64', media_type: requiredMediaType(inline) as Extract<AnthropicMessagesImageSource, { type: 'base64' }>['media_type'], data: inline.data };
+    return { type: 'base64', media_type: requiredMediaType(inline) as Extract<AnthropicMessagesImageSource<TextValue>, { type: 'base64' }>['media_type'], data: inline.data };
   }
   }
 };
 
-const imageBlock = (media: IRInputMedia): AnthropicMessagesImageBlock => ({ type: 'image', source: imageSource(media) });
+const imageBlock = (media: IRInputMedia): AnthropicMessagesImageBlock<TextValue> => ({ type: 'image', source: imageSource(media) });
 
 /**
  * Inline documents remain bytes. The target requires a media type, so an
  * untyped raw base64 value receives the generic binary type at this boundary.
  */
-const mediaDocumentBlock = (media: IRInputMedia): Extract<AnthropicMessagesUserContentBlock, { type: 'document' }> => {
+const mediaDocumentBlock = (media: IRInputMedia): Extract<AnthropicMessagesUserContentBlock<TextValue>, { type: 'document' }> => {
   switch (media.source_kind) {
   case 'url': {
     if (!isDataURL(media.url)) return { type: 'document', source: { type: 'url', url: media.url } };
@@ -72,7 +80,7 @@ const mediaDocumentBlock = (media: IRInputMedia): Extract<AnthropicMessagesUserC
   }
 };
 
-const documentBlock = (document: IRInputDocument): Extract<AnthropicMessagesUserContentBlock, { type: 'document' }> => {
+const documentBlock = (document: IRInputDocument): Extract<AnthropicMessagesUserContentBlock<TextValue>, { type: 'document' }> => {
   const source = document.source;
   const properties = {
     ...(document.title === undefined ? {} : { title: document.title }),
@@ -91,7 +99,7 @@ const documentBlock = (document: IRInputDocument): Extract<AnthropicMessagesUser
       content: source.content.map(part => part.type === 'text'
         ? {
             type: 'text' as const, text: part.text,
-            ...(part.citations === undefined ? {} : { citations: part.citations as Exclude<AnthropicMessagesTextBlockParam['citations'], undefined> }),
+            ...(part.citations === undefined ? {} : { citations: part.citations as Exclude<AnthropicMessagesTextBlockParam<TextValue>['citations'], undefined> }),
             ...(part.cache_control === undefined ? {} : { cache_control: part.cache_control }),
           }
         : {
@@ -104,12 +112,12 @@ const documentBlock = (document: IRInputDocument): Extract<AnthropicMessagesUser
   };
 };
 
-const systemContent = (content: readonly IRInputTextPart[]): AnthropicMessagesTextBlockParam[] => content.map(part => ({ type: 'text', text: part.text }));
+const systemContent = (content: readonly IRInputTextPart[]): AnthropicMessagesTextBlockParam<TextValue>[] => content.map(part => ({ type: 'text', text: part.text }));
 
 const userContent = (
   item: Extract<IRInputClientItem, { type: 'message'; role: 'user' }>,
-): AnthropicMessagesUserContentBlock[] => {
-  const blocks: AnthropicMessagesUserContentBlock[] = [];
+): AnthropicMessagesUserContentBlock<TextValue>[] => {
+  const blocks: AnthropicMessagesUserContentBlock<TextValue>[] = [];
   for (const part of item.content) {
     switch (part.type) {
     case 'text': blocks.push({ type: 'text', text: part.text }); break;
@@ -128,10 +136,10 @@ const userContent = (
 };
 
 const toolResultContent = (
-  output: string | readonly IRInputToolResultContentPart[],
-): string | AnthropicMessagesToolResultContentBlock[] => {
-  if (typeof output === 'string') return output;
-  const blocks: AnthropicMessagesToolResultContentBlock[] = [];
+  output: TextValue | readonly IRInputToolResultContentPart[],
+): TextValue | AnthropicMessagesToolResultContentBlock<TextValue>[] => {
+  if (isTextValue(output)) return output;
+  const blocks: AnthropicMessagesToolResultContentBlock<TextValue>[] = [];
   for (const part of output) {
     if (part.type === 'text') { blocks.push({ type: 'text', text: part.text }); continue; }
     if (part.type === 'file') { blocks.push(mediaDocumentBlock(part.file)); continue; }
@@ -142,19 +150,19 @@ const toolResultContent = (
   return blocks.length === 0 ? '' : blocks;
 };
 
-const assistantBlocks = (items: readonly IRInputAssistantItemWithCallIds[]): AnthropicMessagesAssistantInputContentBlock[] => {
-  const blocks = items.flatMap<AnthropicMessagesAssistantInputContentBlock>(item => {
+const assistantBlocks = (items: readonly IRInputAssistantItemWithCallIds[]): AnthropicMessagesAssistantInputContentBlock<TextValue>[] => {
+  const blocks = items.flatMap<AnthropicMessagesAssistantInputContentBlock<TextValue>>(item => {
     switch (item.type) {
     case 'message':
       // An empty content list still represents an explicitly empty assistant
       // message, so it emits one empty text block.
       if (item.content.length === 0) return [{ type: 'text', text: '' }];
-      return item.content.map((part): AnthropicMessagesAssistantInputContentBlock => part.type === 'text'
+      return item.content.map((part): AnthropicMessagesAssistantInputContentBlock<TextValue> => part.type === 'text'
         ? { type: 'text', text: part.text }
         : { type: 'text', text: part.refusal });
     case 'reasoning': {
       // Project readable reasoning summaries into Messages thinking blocks; opaque signed replay state uses sidecars.
-      return item.summary === undefined ? [] : [{ type: 'thinking', thinking: item.summary.join(''), signature: '' }];
+      return item.summary === undefined ? [] : [{ type: 'thinking', thinking: concatTextValues(...item.summary), signature: '' }];
     }
     case 'function_call':
       return [{
@@ -163,7 +171,7 @@ const assistantBlocks = (items: readonly IRInputAssistantItemWithCallIds[]): Ant
         name: item.name,
         // Messages requires input; an absent argument object is written as {}.
         input: item.arguments === undefined ? {} : parseArguments(item.arguments),
-      }] as AnthropicMessagesAssistantInputContentBlock[];
+      }] as AnthropicMessagesAssistantInputContentBlock<TextValue>[];
     case 'custom_tool_call':
       // Messages has no freeform tool call; the wrapper schema a custom tool is
       // declared with takes one `input` string, so the call is projected onto it.
@@ -234,23 +242,23 @@ const toolChoiceForTools = (choice: IRInputToolChoice | undefined, tools: readon
  * restored assistant turn.
  */
 interface AnthropicMessagesConversation {
-  readonly messages: AnthropicMessagesMessage[];
-  readonly system: AnthropicMessagesTextBlockParam[];
+  readonly messages: AnthropicMessagesMessage<TextValue>[];
+  readonly system: AnthropicMessagesTextBlockParam<TextValue>[];
 }
 
 type AnthropicMessagesClientTailSegment =
-  | { readonly role: 'user'; readonly blocks: AnthropicMessagesUserContentBlock[] }
-  | AnthropicMessagesSystemMessage;
+  | { readonly role: 'user'; readonly blocks: AnthropicMessagesUserContentBlock<TextValue>[] }
+  | AnthropicMessagesSystemMessage<TextValue>;
 
 export const anthropicMessagesConversationFromIR = (
   turns: readonly IRInputTurnWithCallIds[],
   leading: boolean,
 ): AnthropicMessagesConversation => {
-  const system: AnthropicMessagesTextBlockParam[] = [];
+  const system: AnthropicMessagesTextBlockParam<TextValue>[] = [];
   let hoisting = leading;
-  const messages: AnthropicMessagesMessage[] = [];
+  const messages: AnthropicMessagesMessage<TextValue>[] = [];
 
-  const userMessage = (blocks: AnthropicMessagesUserContentBlock[]): AnthropicMessagesMessage => ({
+  const userMessage = (blocks: AnthropicMessagesUserContentBlock<TextValue>[]): AnthropicMessagesMessage<TextValue> => ({
     role: 'user',
     content: blocks.length === 1 && blocks[0].type === 'text' ? blocks[0].text : blocks,
   });
@@ -263,11 +271,11 @@ export const anthropicMessagesConversationFromIR = (
       // merge into the previous message. An explicitly empty text item is not
       // dropped: `assistantBlocks` emitted one empty block for it.
       if (blocks.length === 0) continue;
-      const content = blocks.length === 1 && blocks[0].type === 'text' && blocks[0].text === '' ? '' : blocks;
+      const content = blocks.length === 1 && blocks[0].type === 'text' && !isTextValueNonEmpty(blocks[0].text) ? '' : blocks;
       messages.push({ role: 'assistant', content });
       continue;
     }
-    const toolResultBlocks: AnthropicMessagesUserContentBlock[] = [];
+    const toolResultBlocks: AnthropicMessagesUserContentBlock<TextValue>[] = [];
     const tailSegments: AnthropicMessagesClientTailSegment[] = [];
     for (const item of turn.items) {
       if (item.type === 'instruction' || (item.type === 'message' && item.role !== 'user')) {

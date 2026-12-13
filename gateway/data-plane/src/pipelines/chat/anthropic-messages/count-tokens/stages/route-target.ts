@@ -19,6 +19,7 @@ import type {
   AnthropicMessagesCountTokensResultEx,
   AnthropicMessagesPayloadEx,
 } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/translate';
 import type {
@@ -36,7 +37,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
   services: service<GatewayServices>(),
   request: {
     model: required<UpstreamModel>(),
-    payload: required<AnthropicMessagesPayloadEx>(),
+    payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
   },
   shortCircuit: {
     response: required<ProtocolOperationResult<'anthropicMessagesCountTokens'>>(),
@@ -45,7 +46,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
     self: {},
     geminiGenerateContent: {
       request: {
-        provides: { payload: required<GeminiGenerateContentPayloadEx>() },
+        provides: { payload: required<GeminiGenerateContentPayloadEx<TextValue>>() },
       },
       response: chatTranslatedResponseEdge<'anthropicMessagesCountTokens', 'geminiGenerateContentCountTokens'>(),
     },

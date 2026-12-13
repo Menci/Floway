@@ -67,28 +67,28 @@ const fixtureSidecar = <Turn>(candidates: SidecarOccurrence<Turn>[], data = 'opa
 };
 
 const verifyChatTurn = (
-  turn: Parameters<typeof findOpenAIChatCompletionsSidecarOccurrences>[0],
+  turn: Parameters<typeof verifyOpenAIChatCompletionsTurnDigest>[0],
   sourceTurnDigest: Parameters<typeof verifyOpenAIChatCompletionsTurnDigest>[1],
   data = 'opaque-sidecar',
   version = 2,
 ) => verifyOpenAIChatCompletionsTurnDigest(fixtureSidecar(findOpenAIChatCompletionsSidecarOccurrences(turn), data).turn, sourceTurnDigest, version);
 
 const verifyResponsesTurn = (
-  turn: Parameters<typeof findOpenAIResponsesSidecarOccurrences>[0],
+  turn: Parameters<typeof verifyOpenAIResponsesTurnDigest>[0],
   sourceTurnDigest: Parameters<typeof verifyOpenAIResponsesTurnDigest>[1],
   data = 'opaque-sidecar',
   version = ROUND_TRIP_SIDECAR_VERSION,
 ) => verifyOpenAIResponsesTurnDigest(fixtureSidecar(findOpenAIResponsesSidecarOccurrences(turn), data).turn, sourceTurnDigest, version);
 
 const verifyMessagesTurn = (
-  turn: Parameters<typeof findAnthropicMessagesSidecarOccurrences>[0],
+  turn: Parameters<typeof verifyAnthropicMessagesTurnDigest>[0],
   sourceTurnDigest: Parameters<typeof verifyAnthropicMessagesTurnDigest>[1],
   data = 'opaque-sidecar',
   version = 1,
 ) => verifyAnthropicMessagesTurnDigest(fixtureSidecar(findAnthropicMessagesSidecarOccurrences(turn), data).turn, sourceTurnDigest, version);
 
 const verifyGeminiTurn = (
-  turn: Parameters<typeof findGeminiGenerateContentSidecarOccurrences>[0],
+  turn: Parameters<typeof verifyGeminiGenerateContentTurnDigest>[0],
   sourceTurnDigest: Parameters<typeof verifyGeminiGenerateContentTurnDigest>[1],
   data = 'opaque-sidecar',
   version = 1,

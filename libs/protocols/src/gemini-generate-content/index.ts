@@ -1,12 +1,13 @@
+import type { TextValue } from '../common/lazy-text.ts';
 import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 
 // Developer REST wire types; SDK-only and Vertex-only configuration stay outside this contract.
 // https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
 // https://github.com/googleapis/js-genai/blob/ca5690c0999f499f69bb69ea6187ef29d26ddfef/src/types.ts
 
-export interface GeminiGenerateContentPayload {
-  contents: GeminiGenerateContentContent[];
-  systemInstruction?: GeminiGenerateContentContent;
+export interface GeminiGenerateContentPayload<TText extends TextValue = string> {
+  contents: GeminiGenerateContentContent<TText>[];
+  systemInstruction?: GeminiGenerateContentContent<TText>;
   tools?: GeminiGenerateContentToolGroup[];
   toolConfig?: GeminiGenerateContentToolConfig;
   generationConfig?: GeminiGenerateContentGenerationConfig;
@@ -16,16 +17,16 @@ export interface GeminiGenerateContentPayload {
   labels?: Record<string, string>;
   store?: boolean;
 }
-export interface GeminiGenerateContentPayloadEx extends Omit<GeminiGenerateContentPayload, 'contents'> {
-  contents: GeminiGenerateContentContentEx[];
+export interface GeminiGenerateContentPayloadEx<TText extends TextValue = string> extends Omit<GeminiGenerateContentPayload<TText>, 'contents'> {
+  contents: GeminiGenerateContentContentEx<TText>[];
 }
-export interface GeminiCountTokensPayload {
-  contents?: GeminiGenerateContentContent[];
-  generateContentRequest?: GeminiGenerateContentPayload & { model: string };
+export interface GeminiCountTokensPayload<TText extends TextValue = string> {
+  contents?: GeminiGenerateContentContent<TText>[];
+  generateContentRequest?: GeminiGenerateContentPayload<TText> & { model: string };
 }
-export interface GeminiGenerateContentContent { role?: 'user' | 'model' | (string & {}); parts?: GeminiGenerateContentPart[] }
-export interface GeminiGenerateContentContentEx extends Omit<GeminiGenerateContentContent, 'parts'> {
-  parts?: GeminiGenerateContentPartEx[];
+export interface GeminiGenerateContentContent<TText extends TextValue = string> { role?: 'user' | 'model' | (string & {}); parts?: GeminiGenerateContentPart<TText>[] }
+export interface GeminiGenerateContentContentEx<TText extends TextValue = string> extends Omit<GeminiGenerateContentContent<TText>, 'parts'> {
+  parts?: GeminiGenerateContentPartEx<TText>[];
 }
 export interface GeminiGenerateContentPartMetadata {
   thought?: boolean;
@@ -38,18 +39,18 @@ export interface GeminiGenerateContentPartMetadata {
   audioTranscription?: { text: string; speakerLabel?: string; words?: { word: string; startOffset?: string; endOffset?: string }[] };
 }
 export interface GeminiGenerateContentFunctionCall { name: string; args?: Record<string, unknown>; id?: string }
-export interface GeminiGenerateContentFunctionResponse { name: string; response: Record<string, unknown>; id?: string; parts?: GeminiGenerateContentFunctionResponsePart[]; willContinue?: boolean; scheduling?: string }
-export interface GeminiGenerateContentFunctionResponseBlob { mimeType: string; data: string }
-export interface GeminiGenerateContentFunctionResponsePart { inlineData: GeminiGenerateContentFunctionResponseBlob }
-export interface GeminiGenerateContentBlob { mimeType: string; data: string; displayName?: string }
+export interface GeminiGenerateContentFunctionResponse<TText extends TextValue = string> { name: string; response: Record<string, unknown>; id?: string; parts?: GeminiGenerateContentFunctionResponsePart<TText>[]; willContinue?: boolean; scheduling?: string }
+export interface GeminiGenerateContentFunctionResponseBlob<TText extends TextValue = string> { mimeType: string; data: TText }
+export interface GeminiGenerateContentFunctionResponsePart<TText extends TextValue = string> { inlineData: GeminiGenerateContentFunctionResponseBlob<TText> }
+export interface GeminiGenerateContentBlob<TText extends TextValue = string> { mimeType: string; data: TText; displayName?: string }
 export interface GeminiGenerateContentToolCall { toolType: string; id?: string; toolName?: string; args?: Record<string, unknown> }
 export interface GeminiGenerateContentToolResponse { toolType: string; id?: string; response?: Record<string, unknown> }
-export interface GeminiGenerateContentPartData {
-  text?: string;
-  inlineData?: GeminiGenerateContentBlob;
-  fileData?: { fileUri: string; mimeType?: string; displayName?: string };
+export interface GeminiGenerateContentPartData<TText extends TextValue = string> {
+  text?: TText;
+  inlineData?: GeminiGenerateContentBlob<TText>;
+  fileData?: { fileUri: TText; mimeType?: string; displayName?: string };
   functionCall?: GeminiGenerateContentFunctionCall;
-  functionResponse?: GeminiGenerateContentFunctionResponse;
+  functionResponse?: GeminiGenerateContentFunctionResponse<TText>;
   executableCode?: { language: string; code: string; id?: string };
   codeExecutionResult?: { outcome: string; output?: string; id?: string };
   toolCall?: GeminiGenerateContentToolCall;
@@ -57,11 +58,11 @@ export interface GeminiGenerateContentPartData {
 }
 // A Part may carry only metadata, including a standalone thoughtSignature.
 // https://github.com/googleapis/js-genai/blob/ca5690c0999f499f69bb69ea6187ef29d26ddfef/test/unit/types_test.ts#L125-L140
-export type GeminiGenerateContentPart = GeminiGenerateContentPartMetadata & (
-  | { [Key in keyof GeminiGenerateContentPartData]-?: Required<Pick<GeminiGenerateContentPartData, Key>> & Partial<Record<Exclude<keyof GeminiGenerateContentPartData, Key>, never>> }[keyof GeminiGenerateContentPartData]
-  | Partial<Record<keyof GeminiGenerateContentPartData, never>>
+export type GeminiGenerateContentPart<TText extends TextValue = string> = GeminiGenerateContentPartMetadata & (
+  | { [Key in keyof GeminiGenerateContentPartData<TText>]-?: Required<Pick<GeminiGenerateContentPartData<TText>, Key>> & Partial<Record<Exclude<keyof GeminiGenerateContentPartData<TText>, Key>, never>> }[keyof GeminiGenerateContentPartData<TText>]
+  | Partial<Record<keyof GeminiGenerateContentPartData<TText>, never>>
 );
-export type GeminiGenerateContentPartEx = GeminiGenerateContentPart & WithOpaqueBlobAffinity<'thoughtSignature'>;
+export type GeminiGenerateContentPartEx<TText extends TextValue = string> = GeminiGenerateContentPart<TText> & WithOpaqueBlobAffinity<'thoughtSignature'>;
 export interface GeminiGenerateContentSchema {
   type: string;
   format?: string; title?: string; description?: string; nullable?: boolean;

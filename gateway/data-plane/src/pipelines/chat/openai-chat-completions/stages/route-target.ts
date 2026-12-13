@@ -12,6 +12,7 @@ import {
   service,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -31,7 +32,7 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
   services: service<GatewayServices>(),
   request: {
     model: required<UpstreamModel>(),
-    payload: required<OpenAIChatCompletionsPayloadEx>(),
+    payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
   },
   shortCircuit: {
     response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
@@ -41,7 +42,7 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     anthropicMessages: {
       request: {
         provides: {
-          payload: required<AnthropicMessagesPayloadEx>(),
+          payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
           anthropicBeta: required<readonly string[]>(),
         },
       },
@@ -50,7 +51,7 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     openaiResponses: {
       request: {
         provides: {
-          payload: required<CanonicalOpenAIResponsesPayload>(),
+          payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
           action: required<OpenAIResponsesAction>(),
         },
       },
@@ -59,7 +60,7 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     geminiGenerateContent: {
       request: {
         provides: {
-          payload: required<GeminiGenerateContentPayloadEx>(),
+          payload: required<GeminiGenerateContentPayloadEx<TextValue>>(),
         },
       },
       response: chatTranslatedResponseEdge<'openaiChatCompletions', 'geminiGenerateContent'>(),

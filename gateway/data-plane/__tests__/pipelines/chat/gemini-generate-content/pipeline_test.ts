@@ -38,6 +38,7 @@ import {
 import {
   serializeSseFrame,
   type HttpRequestBody,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
@@ -149,8 +150,8 @@ describe('chat/gemini-generate-content pipeline', () => {
       makeTestUpstreamModel({ id: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {} } }),
     ]);
 
-    let observedGeneratePayload: GeminiGenerateContentPayload | undefined;
-    let observedCountPayload: GeminiGenerateContentPayload | undefined;
+    let observedGeneratePayload: GeminiGenerateContentPayload<TextValue> | undefined;
+    let observedCountPayload: GeminiGenerateContentPayload<TextValue> | undefined;
     await withUpstreamHandlers({
       custom: {
         geminiGenerateContent: async (req, scope) => {
@@ -554,7 +555,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     ]);
 
-    const observedPayloads: GeminiGenerateContentPayload[] = [];
+    const observedPayloads: GeminiGenerateContentPayload<TextValue>[] = [];
     await withUpstreamHandlers({
       custom: {
         geminiGenerateContent: async (req, scope) => {

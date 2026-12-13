@@ -1,11 +1,9 @@
 import {
   responsesPrefixHashKeyFor,
+  type DeferredOpenAIResponsesHistory,
   type GatewayServices,
 } from '../../../common/index.ts';
-import {
-  prioritizeOpenAIResponsesLinkedCandidates,
-  type DeferredOpenAIResponsesHistory,
-} from '../lib/session/link.ts';
+import { prioritizeOpenAIResponsesLinkedCandidates } from '../lib/session/link.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
   defineStep,

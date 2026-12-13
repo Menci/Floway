@@ -30,6 +30,8 @@ export const BLOB_SPILL_THRESHOLD_BYTES = 32 * 1024;
 // strings spill as external blobs; this cap only triggers when the remaining
 // inline descriptor exceeds the limit.
 const INLINE_PAYLOAD_LIMIT_BYTES = 64 * 1024;
+const MAX_INLINE_DATA_URL_HEADER_CHARS = 256;
+const URL_SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]{0,63}:(?:\/\/)?/;
 const OPENAI_RESPONSES_ITEMS_FILE_ROOT = 'responses-items/v2/objects/';
 const OPENAI_RESPONSES_ITEM_BLOBS_FILE_ROOT = 'responses-items/v2/blobs/';
 const LAZY_TEXT_SENTINEL_KEY = '$flowayLazyText';
@@ -168,6 +170,18 @@ const spillUtf8Text = async (
   };
 };
 
+const extractInlineUrlPrefix = (value: string): string | null => {
+  if (value.length >= 5 && value.slice(0, 5).toLowerCase() === 'data:') {
+    const comma = value.indexOf(',');
+    if (comma !== -1 && comma < MAX_INLINE_DATA_URL_HEADER_CHARS) {
+      return value.slice(0, comma + 1);
+    }
+    return value.slice(0, 5);
+  }
+  const schemeMatch = URL_SCHEME_PREFIX.exec(value);
+  return schemeMatch === null ? null : schemeMatch[0];
+};
+
 const trySpillStringToChunks = async (
   value: string,
   ctx: SpillContext,
@@ -196,6 +210,18 @@ const trySpillStringToChunks = async (
 
   const utf8Bytes = encoder.encode(value);
   if (utf8Bytes.byteLength < BLOB_SPILL_THRESHOLD_BYTES) return null;
+
+  // Preserve short `data:` headers and RFC 3986 URL schemes inline so
+  // downstream `isDataURL` / `urlScheme` / image checks work in O(1) without
+  // reading the spilled UTF-8 blob.
+  const prefix = extractInlineUrlPrefix(value);
+  if (prefix !== null && prefix.length < value.length) {
+    const tail = value.slice(prefix.length);
+    const tailUtf8 = encoder.encode(tail);
+    const blob = await spillUtf8Text(ctx, tail, tailUtf8);
+    return [prefix, blob];
+  }
+
   const blob = await spillUtf8Text(ctx, value, utf8Bytes);
   return [blob];
 };

@@ -5,6 +5,7 @@ import {
   required,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
 const createAnthropicSelectVariantStage = (options: {
@@ -16,7 +17,7 @@ const createAnthropicSelectVariantStage = (options: {
     request: {
       needs: {
         model: required<UpstreamModel>(),
-        payload: required<AnthropicMessagesPayload>(),
+        payload: required<AnthropicMessagesPayload<TextValue>>(),
         anthropicBeta: required<readonly string[]>(),
       },
       provides: {

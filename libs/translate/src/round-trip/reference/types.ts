@@ -1,4 +1,5 @@
 import type { IRJSONObject } from '../../ir/common/json.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 
 export type ContentReferenceSegment = number | [hashIndex: number, start: number, endExclusive: number];
 
@@ -42,4 +43,12 @@ export type ReferenceState<T, Rule, States extends ReferenceStateLeaves> = T ext
         } extends infer State extends object ? keyof State extends never ? never : State : never : never
           : never;
 
-export type ReplayContent = string | IRJSONObject;
+export type LazyRestoreSchema =
+  | true
+  | {
+    readonly text?: true;
+    readonly items?: LazyRestoreSchema;
+    readonly fields?: Readonly<Record<string, LazyRestoreSchema>>;
+  };
+
+export type ReplayContent<TText extends TextValue = TextValue> = TText | IRJSONObject;

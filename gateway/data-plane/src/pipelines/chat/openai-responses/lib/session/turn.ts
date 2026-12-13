@@ -1,4 +1,3 @@
-import type { DeferredOpenAIResponsesHistory } from './link.ts';
 import {
   createOpenAIResponsesHttpStore,
   expandPreviousResponseId,
@@ -6,7 +5,11 @@ import {
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWebSocketSession,
 } from './store.ts';
-import { responsesPrefixHashKeyFor, type GatewayServices } from '../../../../common/index.ts';
+import {
+  responsesPrefixHashKeyFor,
+  type DeferredOpenAIResponsesHistory,
+  type GatewayServices,
+} from '../../../../common/index.ts';
 import { containsCompactionTrigger } from '../compact.ts';
 import type { OpenAIResponsesSessionError } from '../errors.ts';
 import {
