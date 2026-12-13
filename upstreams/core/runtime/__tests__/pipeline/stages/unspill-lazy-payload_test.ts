@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, test, vi } from 'vitest';
 
 import {
-  createInlineOpenAIResponsesPayloadStage,
-  createInlineOpenAIResponsesPayloadWhenStage,
+  createUnspillOpenAIResponsesPayloadStage,
+  createUnspillOpenAIResponsesPayloadWhenStage,
   protocolOpSpaces,
   upstreamSpace,
   type OpenAIResponsesAction,
@@ -49,21 +49,21 @@ const makeLazyText = async (put: (key: string, bytes: Uint8Array) => void, key: 
   }])}`;
 };
 
-describe('inline OpenAI Responses payload stages', () => {
-  test('createInlineOpenAIResponsesPayloadWhenStage inlines req.payload only when `when` matches', async () => {
+describe('unspill OpenAI Responses payload stages', () => {
+  test('createUnspillOpenAIResponsesPayloadWhenStage unspills req.payload only when `when` matches', async () => {
     const { store: fileStore, put } = makeStore();
     const getSpy = vi.spyOn(fileStore, 'get');
     const lazyContent = await makeLazyText(put, 'lazy-stage-1', 'hello-compact');
 
     const observed: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const pipeline = compose({
-      name: 'test:inline-lazy-when',
+      name: 'test:unspill-lazy-when',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: { payload: required, action: required },
       response: {},
       stages: [
-        createInlineOpenAIResponsesPayloadWhenStage({
-          name: 'test:inline-compact-only',
+        createUnspillOpenAIResponsesPayloadWhenStage({
+          name: 'test:unspill-compact-only',
           when: req => req.action === 'compact',
         }),
         defineTerminal({
@@ -92,7 +92,7 @@ describe('inline OpenAI Responses payload stages', () => {
     expect(observed[0]).toBe(payload);
     expect(observed[0]?.input[0]?.type === 'message' && isLazyText(observed[0].input[0].content)).toBe(true);
 
-    // Inlines when predicate is true.
+    // Unspills when predicate is true.
     await runPipeline(
       pipeline,
       { payload, action: 'compact' satisfies OpenAIResponsesAction },
@@ -104,31 +104,31 @@ describe('inline OpenAI Responses payload stages', () => {
     });
   });
 
-  test('createInlineOpenAIResponsesPayloadStage updates both payload and inlinedPayload to the same pure-string reference', async () => {
+  test('createUnspillOpenAIResponsesPayloadStage updates both payload and unspilledPayload to the same pure-string reference', async () => {
     const { store: fileStore, put } = makeStore();
-    const lazyContent = await makeLazyText(put, 'lazy-stage-2', 'hello-inlined');
+    const lazyContent = await makeLazyText(put, 'lazy-stage-2', 'hello-unspilled');
 
     let capturedPayload: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
-    let capturedInlined: CanonicalOpenAIResponsesPayload | undefined;
+    let capturedUnspilled: CanonicalOpenAIResponsesPayload | undefined;
 
     const pipeline = compose({
-      name: 'test:inline-lazy-all',
+      name: 'test:unspill-lazy-all',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: { payload: required },
       response: {},
       stages: [
-        createInlineOpenAIResponsesPayloadStage('test:inline-all'),
+        createUnspillOpenAIResponsesPayloadStage('test:unspill-all'),
         defineTerminal({
-          name: 'test:capture-inlined',
+          name: 'test:capture-unspilled',
           request: {
             payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-            inlinedPayload: required<CanonicalOpenAIResponsesPayload>(),
+            unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
           },
           response: {},
           execute: async req => {
-            expectTypeOf(req.inlinedPayload).toEqualTypeOf<CanonicalOpenAIResponsesPayload>();
+            expectTypeOf(req.unspilledPayload).toEqualTypeOf<CanonicalOpenAIResponsesPayload>();
             capturedPayload = req.payload;
-            capturedInlined = req.inlinedPayload;
+            capturedUnspilled = req.unspilledPayload;
             return {};
           },
         }),
@@ -140,15 +140,15 @@ describe('inline OpenAI Responses payload stages', () => {
       { payload: { input: [{ type: 'message', role: 'user', content: lazyContent }] } },
       stubUpstreamServices({ fileStore }),
     );
-    expect(capturedInlined).toEqual({
-      input: [{ type: 'message', role: 'user', content: 'prefix:hello-inlined' }],
+    expect(capturedUnspilled).toEqual({
+      input: [{ type: 'message', role: 'user', content: 'prefix:hello-unspilled' }],
     });
-    expect(capturedPayload).toBe(capturedInlined);
+    expect(capturedPayload).toBe(capturedUnspilled);
 
     await expect(runPipeline(
       pipeline,
       { payload: { input: [{ type: 'message', role: 'user', content: lazyContent }] } },
       stubUpstreamServices(),
-    )).rejects.toThrow('Cannot inline LazyText without a fileStore');
+    )).rejects.toThrow('Cannot unspill LazyText without a fileStore');
   });
 });

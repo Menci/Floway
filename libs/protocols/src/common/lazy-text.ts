@@ -26,7 +26,7 @@ export interface LazyText {
 
 export type TextValue = string | LazyText;
 
-export type InlinedText<T> =
+export type UnspilledText<T> =
   0 extends (1 & T)
     ? T
     : T extends LazyText
@@ -36,7 +36,7 @@ export type InlinedText<T> =
         : T extends Uint8Array | ((...args: never[]) => unknown)
           ? T
           : T extends object
-            ? { [K in keyof T]: InlinedText<T[K]> }
+            ? { [K in keyof T]: UnspilledText<T[K]> }
             : T;
 
 export interface LazyTextBlobStore {
@@ -309,12 +309,12 @@ const readCachedBlobString = (
 
 const requireBlobStore = (blobStore: LazyTextBlobStore | undefined): LazyTextBlobStore => {
   if (blobStore === undefined) {
-    throw new Error('Cannot inline LazyText without a fileStore');
+    throw new Error('Cannot unspill LazyText without a fileStore');
   }
   return blobStore;
 };
 
-export const inlineLazyText = async (
+export const unspillLazyText = async (
   value: TextValue,
   fileStore: LazyTextBlobStore | undefined,
   blobCache: Map<string, Promise<string>> = new Map(),
@@ -328,19 +328,19 @@ export const inlineLazyText = async (
   return resolved.join('');
 };
 
-const inlineAllWithCache = async (
+const unspillAllWithCache = async (
   value: unknown,
   fileStore: LazyTextBlobStore | undefined,
   blobCache: Map<string, Promise<string>>,
 ): Promise<unknown> => {
   if (value === null || typeof value !== 'object') return value;
-  if (isLazyText(value)) return await inlineLazyText(value, fileStore, blobCache);
+  if (isLazyText(value)) return await unspillLazyText(value, fileStore, blobCache);
   if (isOpaqueLeafObject(value)) return value;
   if (Array.isArray(value)) {
     let changed = false;
     const next = await Promise.all(value.map(async entry => {
       if (entry === null || typeof entry !== 'object') return entry;
-      const resolved = await inlineAllWithCache(entry, fileStore, blobCache);
+      const resolved = await unspillAllWithCache(entry, fileStore, blobCache);
       if (resolved !== entry) changed = true;
       return resolved;
     }));
@@ -353,7 +353,7 @@ const inlineAllWithCache = async (
   await Promise.all(keys.map(async key => {
     const entry = record[key];
     if (entry === null || typeof entry !== 'object') return;
-    const resolved = await inlineAllWithCache(entry, fileStore, blobCache);
+    const resolved = await unspillAllWithCache(entry, fileStore, blobCache);
     if (resolved !== entry) changedEntries.set(key, resolved);
   }));
   if (changedEntries.size === 0) return value;
@@ -365,15 +365,15 @@ const inlineAllWithCache = async (
   return clone;
 };
 
-export const inlineAllLazyText = async <T>(
+export const unspillAllLazyText = async <T>(
   value: T,
   fileStore: LazyTextBlobStore | undefined,
-): Promise<InlinedText<T>> => {
-  if (!containsLazyText(value)) return value as InlinedText<T>;
-  return await inlineAllWithCache(value, requireBlobStore(fileStore), new Map()) as InlinedText<T>;
+): Promise<UnspilledText<T>> => {
+  if (!containsLazyText(value)) return value as UnspilledText<T>;
+  return await unspillAllWithCache(value, requireBlobStore(fileStore), new Map()) as UnspilledText<T>;
 };
 
-const inlineMatchingFieldsWithCache = async (
+const unspillMatchingFieldsWithCache = async (
   value: unknown,
   fileStore: LazyTextBlobStore | undefined,
   match: (parent: Record<string, unknown>, key: string) => boolean,
@@ -388,7 +388,7 @@ const inlineMatchingFieldsWithCache = async (
       if (entry === null || typeof entry !== 'object' || isLazyText(entry) || isOpaqueLeafObject(entry)) {
         return entry;
       }
-      const resolved = await inlineMatchingFieldsWithCache(entry, fileStore, match, blobCache);
+      const resolved = await unspillMatchingFieldsWithCache(entry, fileStore, match, blobCache);
       if (resolved !== entry) changed = true;
       return resolved;
     }));
@@ -402,8 +402,8 @@ const inlineMatchingFieldsWithCache = async (
     const entry = record[key];
     if (entry === null || typeof entry !== 'object' || isOpaqueLeafObject(entry)) return;
     const resolved = match(record, key)
-      ? await inlineAllWithCache(entry, fileStore, blobCache)
-      : await inlineMatchingFieldsWithCache(entry, fileStore, match, blobCache);
+      ? await unspillAllWithCache(entry, fileStore, blobCache)
+      : await unspillMatchingFieldsWithCache(entry, fileStore, match, blobCache);
     if (resolved !== entry) changedEntries.set(key, resolved);
   }));
   if (changedEntries.size === 0) return value;
@@ -415,11 +415,11 @@ const inlineMatchingFieldsWithCache = async (
   return clone;
 };
 
-export const inlineLazyFields = async <T>(
+export const unspillLazyFields = async <T>(
   value: T,
   fileStore: LazyTextBlobStore | undefined,
   match: (parent: Record<string, unknown>, key: string) => boolean,
 ): Promise<T> => {
   if (!containsLazyText(value)) return value;
-  return await inlineMatchingFieldsWithCache(value, fileStore, match, new Map()) as T;
+  return await unspillMatchingFieldsWithCache(value, fileStore, match, new Map()) as T;
 };

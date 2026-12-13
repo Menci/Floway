@@ -11,16 +11,16 @@ import {
   isTextValue,
   isTextValueNonEmpty,
   lazy,
-  inlineAllLazyText,
-  inlineLazyFields,
-  inlineLazyText,
+  unspillAllLazyText,
+  unspillLazyFields,
+  unspillLazyText,
   matchInlineDataUrlPrefix,
   parseJSONWithRawNumbers,
   writeJsonStringContent,
   type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
-  type InlinedText,
+  type UnspilledText,
   type TextValue,
 } from '../../src/common/index.ts';
 import type { CanonicalOpenAIResponsesPayload } from '../../src/openai-responses/index.ts';
@@ -181,7 +181,7 @@ describe('LazyText pure-data rope', () => {
     }
   });
 
-  it('inlines utf8 and base64-binary blobs, deduplicates repeated keys, preserves untouched references and JSON.rawJSON, and fails fast on missing/corrupt blobs', async () => {
+  it('unspills utf8 and base64-binary blobs, deduplicates repeated keys, preserves untouched references and JSON.rawJSON, and fails fast on missing/corrupt blobs', async () => {
     const utf8Text = 'hello "world"\n中文😀';
     const pngBytes = new Uint8Array(96);
     for (let i = 0; i < pngBytes.length; i++) pngBytes[i] = i & 0xff;
@@ -203,18 +203,18 @@ describe('LazyText pure-data rope', () => {
       ['k-b64', pngBytes],
     ]);
 
-    expect(await inlineLazyText('plain', undefined)).toBe('plain');
-    await expect(inlineLazyText(lazyUtf8, undefined)).rejects.toThrow('Cannot inline LazyText without a fileStore');
-    expect(await inlineLazyText(lazyUtf8, store)).toBe(`<tag>${utf8Text}</tag>`);
-    expect(await inlineLazyText(lazyImg, store)).toBe(`data:image/png;base64,${b64Entry.base64}`);
+    expect(await unspillLazyText('plain', undefined)).toBe('plain');
+    await expect(unspillLazyText(lazyUtf8, undefined)).rejects.toThrow('Cannot unspill LazyText without a fileStore');
+    expect(await unspillLazyText(lazyUtf8, store)).toBe(`<tag>${utf8Text}</tag>`);
+    expect(await unspillLazyText(lazyImg, store)).toBe(`data:image/png;base64,${b64Entry.base64}`);
 
     // Untouched value returns exact reference without calling store.get or requiring a store.
     getSpy.mockClear();
     const rawBytes = new Uint8Array([1, 2, 3, 4]);
     const plain = { untouched: { a: [1, 'two', parseJSONWithRawNumbers('1.00'), rawBytes] } };
     expect(containsLazyText(plain)).toBe(false);
-    expect(await inlineAllLazyText(plain, undefined)).toBe(plain);
-    expect(await inlineAllLazyText(plain, store)).toBe(plain);
+    expect(await unspillAllLazyText(plain, undefined)).toBe(plain);
+    expect(await unspillAllLazyText(plain, store)).toBe(plain);
     expect(getSpy).toHaveBeenCalledTimes(0);
 
     // Deduplicates repeated references to the same blob key within one call and keeps untouched sibling references.
@@ -225,8 +225,8 @@ describe('LazyText pure-data rope', () => {
       second: lazyImg,
       wrapped: [lazyUtf8],
     };
-    await expect(inlineAllLazyText(tree, undefined)).rejects.toThrow('Cannot inline LazyText without a fileStore');
-    const resolved = await inlineAllLazyText(tree, store);
+    await expect(unspillAllLazyText(tree, undefined)).rejects.toThrow('Cannot unspill LazyText without a fileStore');
+    const resolved = await unspillAllLazyText(tree, store);
     expect(resolved.untouchedSibling).toBe(untouchedSibling);
     expect(resolved.untouchedSibling.bytes).toBe(rawBytes);
     expect(resolved.first).toBe(`data:image/png;base64,${b64Entry.base64}`);
@@ -234,23 +234,23 @@ describe('LazyText pure-data rope', () => {
     expect(resolved.wrapped).toEqual([`<tag>${utf8Text}</tag>`]);
     expect(getSpy).toHaveBeenCalledTimes(2);
 
-    expectTypeOf<InlinedText<CanonicalOpenAIResponsesPayload<TextValue>>>()
+    expectTypeOf<UnspilledText<CanonicalOpenAIResponsesPayload<TextValue>>>()
       .toExtend<CanonicalOpenAIResponsesPayload>();
-    expectTypeOf<InlinedText<[LazyText, number, Uint8Array]>>()
+    expectTypeOf<UnspilledText<[LazyText, number, Uint8Array]>>()
       .toEqualTypeOf<[string, number, Uint8Array]>();
-    expectTypeOf<InlinedText<readonly [TextValue, boolean]>>()
+    expectTypeOf<UnspilledText<readonly [TextValue, boolean]>>()
       .toEqualTypeOf<readonly [string, boolean]>();
 
     const emptyStore = makeStore([]).store;
-    await expect(inlineLazyText(lazyUtf8, emptyStore)).rejects.toThrow('missing');
+    await expect(unspillLazyText(lazyUtf8, emptyStore)).rejects.toThrow('missing');
 
     const truncatedStore = makeStore([['k-utf8', utf8Entry.bytes.subarray(0, 3)]]).store;
-    await expect(inlineLazyText(lazyUtf8, truncatedStore)).rejects.toThrow('size mismatch');
+    await expect(unspillLazyText(lazyUtf8, truncatedStore)).rejects.toThrow('size mismatch');
 
     const corrupted = new Uint8Array(utf8Entry.bytes);
     corrupted[0] ^= 0xff;
     const corruptStore = makeStore([['k-utf8', corrupted]]).store;
-    await expect(inlineLazyText(lazyUtf8, corruptStore)).rejects.toThrow('hash mismatch');
+    await expect(unspillLazyText(lazyUtf8, corruptStore)).rejects.toThrow('hash mismatch');
 
     const invalidUtf8Bytes = new Uint8Array([0xff, 0xfe, 0x80, 0xc0]);
     const invalidUtf8Lazy = createLazyText([{
@@ -266,10 +266,10 @@ describe('LazyText pure-data rope', () => {
       },
     }]) as LazyText;
     const invalidUtf8Store = makeStore([['k-invalid-utf8', invalidUtf8Bytes]]).store;
-    await expect(inlineLazyText(invalidUtf8Lazy, invalidUtf8Store)).rejects.toThrow(TypeError);
+    await expect(unspillLazyText(invalidUtf8Lazy, invalidUtf8Store)).rejects.toThrow(TypeError);
   });
 
-  it('inlines only matched fields and subtrees via inlineLazyFields while preserving unmatched LazyText and untouched references', async () => {
+  it('unspills only matched fields and subtrees via unspillLazyFields while preserving unmatched LazyText and untouched references', async () => {
     const imgBytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
     const textEntry = await makeUtf8Blob('k-text', 'keep-lazy');
     const imgEntry = await makeBase64Blob('k-img', imgBytes);
@@ -291,15 +291,15 @@ describe('LazyText pure-data rope', () => {
     };
 
     // No match returns exact reference without requiring a fileStore.
-    expect(await inlineLazyFields(payload, undefined, () => false)).toBe(payload);
+    expect(await unspillLazyFields(payload, undefined, () => false)).toBe(payload);
 
     // Matching a LazyText without a fileStore throws explicitly.
     await expect(
-      inlineLazyFields(payload, undefined, (parent, key) => parent.type === 'input_image' && key === 'image_url'),
-    ).rejects.toThrow('Cannot inline LazyText without a fileStore');
+      unspillLazyFields(payload, undefined, (parent, key) => parent.type === 'input_image' && key === 'image_url'),
+    ).rejects.toThrow('Cannot unspill LazyText without a fileStore');
 
     // Loading matched leaf + matched subtree deduplicates shared blob reads and leaves untouched branches alone.
-    const loaded = await inlineLazyFields(
+    const loaded = await unspillLazyFields(
       payload,
       store,
       (parent, key) =>

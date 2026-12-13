@@ -21,7 +21,7 @@ import {
 } from '@floway-dev/pipeline';
 import {
   containsLazyText,
-  inlineAllLazyText,
+  unspillAllLazyText,
   type LazyTextBlobStore,
 } from '@floway-dev/protocols/common';
 
@@ -387,7 +387,7 @@ export const sendHttp = async (
   if (body.kind === 'json' && containsLazyText(body.value)) {
     body = {
       kind: 'json',
-      value: await inlineAllLazyText(body.value, options.fileStore),
+      value: await unspillAllLazyText(body.value, options.fileStore),
     };
     if (options.signal.aborted) {
       return { ok: false, error: abortedHttpTransportFailure(options.signal) };

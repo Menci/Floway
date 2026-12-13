@@ -15,19 +15,19 @@ export const chatgptOpenAIResponsesShapePayloadStage = defineStep({
   name: 'chatgpt:shape-openai-responses-payload',
   request: {
     needs: {
-      inlinedPayload: required<CanonicalOpenAIResponsesPayload>(),
+      unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
       'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
     },
     provides: {
-      inlinedPayload: required<CanonicalOpenAIResponsesPayload>(),
+      unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   execute: async (req, scope) => {
-    const stripped = stripChatGPTUnsupportedFields(req.inlinedPayload);
+    const stripped = stripChatGPTUnsupportedFields(req.unspilledPayload);
     const shaped = injectChatGPTDefaultInstructions(stripped, req['chatgpt.responsesContext'].responsesLite);
     return await scope.next({
       ...req,
-      inlinedPayload: shaped,
+      unspilledPayload: shaped,
     });
   },
 });

@@ -48,7 +48,7 @@ import {
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   createFilterInboundHeadersStage,
-  createInlineOpenAIResponsesPayloadStage,
+  createUnspillOpenAIResponsesPayloadStage,
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
@@ -125,18 +125,18 @@ export const chatgptPipelines = {
         allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
       }),
       chatgptLoadAccountStage,
-      createInlineOpenAIResponsesPayloadStage(`chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:inline-lazy-payload`),
+      createUnspillOpenAIResponsesPayloadStage(`chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:unspill-lazy-payload`),
       chatgptOpenAIResponsesDeriveContextStage,
       chatgptOpenAIResponsesShapePayloadStage,
       chatgptOpenAIResponsesLiteMembraneStage,
       createBuildHttpRequestStage('openaiResponses', {
         name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
         needs: {
-          inlinedPayload: required<CanonicalOpenAIResponsesPayload>(),
+          unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
           'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
         },
-        consumes: ['inlinedPayload', 'chatgpt.responsesContext'],
-        build: ({ model, action, inlinedPayload: payload, 'chatgpt.responsesContext': context }) => {
+        consumes: ['unspilledPayload', 'chatgpt.responsesContext'],
+        build: ({ model, action, unspilledPayload: payload, 'chatgpt.responsesContext': context }) => {
           const isCompact = action === 'compact';
           const turnMetadata = buildChatGPTTurnMetadataJson(
             context.identity,

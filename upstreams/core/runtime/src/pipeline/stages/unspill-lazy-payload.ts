@@ -5,14 +5,14 @@ import {
   required,
   service,
 } from '@floway-dev/pipeline';
-import { inlineAllLazyText, type TextValue } from '@floway-dev/protocols/common';
+import { unspillAllLazyText, type TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
-// Inlines every `LazyText` value in `req.payload`, updating both `payload` and
-// the pure-string `inlinedPayload` slot to the same object reference so
+// Unspills every `LazyText` value in `req.payload`, updating both `payload` and
+// the pure-string `unspilledPayload` slot to the same object reference so
 // downstream stages receive compile-time string payloads without retaining a
 // stale lazy copy.
-export const createInlineOpenAIResponsesPayloadStage = (name: string) =>
+export const createUnspillOpenAIResponsesPayloadStage = (name: string) =>
   defineStep({
     name,
     services: service<UpstreamServices>(),
@@ -22,22 +22,22 @@ export const createInlineOpenAIResponsesPayloadStage = (name: string) =>
       },
       provides: {
         payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-        inlinedPayload: required<CanonicalOpenAIResponsesPayload>(),
+        unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
       },
     },
     execute: async (req, scope) => {
-      const inlinedPayload = await inlineAllLazyText(req.payload, scope.services.fileStore);
+      const unspilledPayload = await unspillAllLazyText(req.payload, scope.services.fileStore);
       return await scope.next({
         ...req,
-        payload: inlinedPayload,
-        inlinedPayload,
+        payload: unspilledPayload,
+        unspilledPayload,
       });
     },
   });
 
-// Conditionally inlines `req.payload` in place when `when(req)` returns true,
+// Conditionally unspills `req.payload` in place when `when(req)` returns true,
 // leaving non-matching actions free of `FileStore` reads.
-export const createInlineOpenAIResponsesPayloadWhenStage = (options: {
+export const createUnspillOpenAIResponsesPayloadWhenStage = (options: {
   readonly name: string;
   readonly when: (req: {
     readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
@@ -58,7 +58,7 @@ export const createInlineOpenAIResponsesPayloadWhenStage = (options: {
     },
     execute: async (req, scope) => {
       if (!options.when(req)) return await scope.next(req);
-      const payload = await inlineAllLazyText(req.payload, scope.services.fileStore);
+      const payload = await unspillAllLazyText(req.payload, scope.services.fileStore);
       return await scope.next(payload === req.payload ? req : { ...req, payload });
     },
   });

@@ -40,7 +40,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  inlineAllLazyText,
+  unspillAllLazyText,
   isEventStreamMediaType,
   type BufferedHttpBody,
   type TextValue,
@@ -339,7 +339,7 @@ export const createDecodeOpenAIResponsesStage = (
           ? customCompactDecoder(body, {
               req: {
                 model: req.model,
-                payload: await inlineAllLazyText(req.payload, scope.services.fileStore),
+                payload: await unspillAllLazyText(req.payload, scope.services.fileStore),
               },
               head,
             })

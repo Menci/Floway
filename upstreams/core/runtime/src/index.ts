@@ -99,9 +99,9 @@ export type { DecodeOpenAIResponsesCompactFn } from './pipeline/stages/decode-pr
 
 export { deriveUpstreamResponsesPrefixHashKey } from './pipeline/lib/openai-responses-session.ts';
 export {
-  createInlineOpenAIResponsesPayloadStage,
-  createInlineOpenAIResponsesPayloadWhenStage,
-} from './pipeline/stages/inline-lazy-payload.ts';
+  createUnspillOpenAIResponsesPayloadStage,
+  createUnspillOpenAIResponsesPayloadWhenStage,
+} from './pipeline/stages/unspill-lazy-payload.ts';
 export { createManageOpenAIResponsesSessionStage } from './pipeline/stages/manage-openai-responses-session.ts';
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';
