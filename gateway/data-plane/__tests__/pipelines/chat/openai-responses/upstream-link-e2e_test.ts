@@ -1243,15 +1243,14 @@ describe('OpenAI Responses direct upstream-link stateful chaining', () => {
       expect(fetchCount).toBe(0);
       expect(await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).toBeNull();
 
-      await repo.openaiResponsesUpstreamLinks.upsert({
+      await repo.openaiResponsesUpstreamLinks.insert({
         apiKeyId: apiKey.id,
         downstreamResponseId: t1Id,
         upstreamId: 'up_miss',
-        upstreamSessionKey: 'v2:dummy',
+        upstreamSessionKey: 'v1:dummy',
         upstreamModelId: 'gpt-test-wire',
         upstreamResponseId: 'resp_miss_1',
         expiresAt: Date.now() + 60_000,
-        createdAt: Date.now(),
       });
       const t2NoStore = await runResponses(makeEnv(), {
         body: { model: 'gpt-test', stream: false, store: false, previous_response_id: t1Id, input: 'Follow-up no-store' },

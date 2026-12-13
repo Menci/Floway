@@ -260,25 +260,23 @@ test('sweepUpstreamResponsesState drains expired rows and expired responses upst
     itemIds: ['item_1'],
     refreshedAt: 0,
   });
-  await repo.openaiResponsesUpstreamLinks.upsert({
+  await repo.openaiResponsesUpstreamLinks.insert({
     apiKeyId: 'key_1',
     downstreamResponseId: 'down_exp',
     upstreamId: 'up_a',
-    upstreamSessionKey: 'v2:scope',
+    upstreamSessionKey: 'v1:scope',
     upstreamModelId: 'gpt-test',
     upstreamResponseId: 'r_e1',
     expiresAt: 1_500,
-    createdAt: 500,
   });
-  await repo.openaiResponsesUpstreamLinks.upsert({
+  await repo.openaiResponsesUpstreamLinks.insert({
     apiKeyId: 'key_1',
     downstreamResponseId: 'down_live',
     upstreamId: 'up_a',
-    upstreamSessionKey: 'v2:scope',
+    upstreamSessionKey: 'v1:scope',
     upstreamModelId: 'gpt-test',
     upstreamResponseId: 'r_live',
     expiresAt: 10_000,
-    createdAt: 500,
   });
 
   expect(await sweepUpstreamResponsesState(2_000)).toBe(2);

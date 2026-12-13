@@ -10,7 +10,6 @@ CREATE TABLE responses_upstream_links (
   upstream_model_id      TEXT    NOT NULL,
   upstream_response_id   TEXT    NOT NULL,
   expires_at             INTEGER NOT NULL,
-  created_at             INTEGER NOT NULL,
   PRIMARY KEY (api_key_id, downstream_response_id),
   FOREIGN KEY (downstream_response_id, api_key_id)
     REFERENCES responses_snapshots (id, api_key_id) ON DELETE CASCADE,

@@ -32,6 +32,7 @@ const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 export const UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN = 'floway:egress-prefix:v2';
 const UPSTREAM_RESPONSES_SESSION_KEY_DOMAIN = 'floway:egress-session-key:v1';
 const PREFIX_HASH_OUTPUT_PREFIX = 'v2:';
+const SESSION_KEY_OUTPUT_PREFIX = 'v1:';
 
 export const deriveUpstreamResponsesPrefixHashKey = (
   secret: string | Uint8Array,
@@ -599,7 +600,7 @@ export const computeUpstreamResponsesSessionKey = (
 ): string => {
   const hasher = createPolyHasher(key);
   writeCanonicalJsonToPolyHasher([UPSTREAM_RESPONSES_SESSION_KEY_DOMAIN, scopeKey], hasher);
-  return formatUpstreamResponsesPrefixHash(key, hasher.digest());
+  return `${SESSION_KEY_OUTPUT_PREFIX}${finalizePolyHashHex(key, hasher.digest())}`;
 };
 
 export const advanceUpstreamResponsesPrefixHashMany = (

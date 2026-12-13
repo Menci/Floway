@@ -38,7 +38,6 @@ export const canUseOpenAIResponsesUpstreamLink = (options: {
   readonly prefixHashKey: PolyHashKey;
 }): boolean => {
   const { upstream, model, payload, link, prefixHashKey } = options;
-  if (payload.background === true || payload.truncation === 'auto') return false;
   if (!candidateMatchesLink(upstream, model, link, prefixHashKey)) return false;
   if (payload.input.some(isOpenAIResponsesCompactShimItem)) return false;
   if (hostedToolShimWillActivate(payload, model.options)) return false;

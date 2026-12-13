@@ -1851,19 +1851,21 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     }
   }
 
-  verifyManyByIds(
+  async verifyManyByIds(
     apiKeyId: string,
     ids: readonly string[],
     earliestVisibleCutoff: number,
   ): Promise<{ readonly minRefreshedAt: number } | null> {
     const unique = [...new Set(ids)];
-    if (unique.length === 0) return Promise.resolve({ minRefreshedAt: 0 });
+    if (unique.length === 0) {
+      throw new RangeError('verifyManyByIds requires at least one item id');
+    }
     const existing = unique.map(id => this.store.get(scopedOpenAIResponsesKey(apiKeyId, id)));
     if (existing.some(item => item === undefined || item.refreshedAt < earliestVisibleCutoff)) {
-      return Promise.resolve(null);
+      return null;
     }
     const present = existing as StoredOpenAIResponsesItem[];
-    return Promise.resolve({ minRefreshedAt: Math.min(...present.map(item => item.refreshedAt)) });
+    return { minRefreshedAt: Math.min(...present.map(item => item.refreshedAt)) };
   }
 
   async refreshManyByIds(
@@ -1873,8 +1875,10 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     earliestVisibleCutoff: number,
   ): Promise<{ readonly minRefreshedAt: number } | null> {
     const unique = [...new Set(ids)];
+    if (unique.length === 0) {
+      throw new RangeError('refreshManyByIds requires at least one item id');
+    }
     const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
-    if (unique.length === 0) return { minRefreshedAt: quantizedRefreshedAt };
 
     const existing = unique.map(id => this.store.get(scopedOpenAIResponsesKey(apiKeyId, id)));
     if (existing.some(item => item === undefined || item.refreshedAt < earliestVisibleCutoff)) {
@@ -2034,7 +2038,7 @@ class MemoryOpenAIResponsesUpstreamLinksRepo implements OpenAIResponsesUpstreamL
     return Promise.resolve({ ...row });
   }
 
-  upsert(record: StoredOpenAIResponsesUpstreamLink): Promise<void> {
+  insert(record: StoredOpenAIResponsesUpstreamLink): Promise<void> {
     if (
       !this.apiKeys.has(record.apiKeyId)
       || !this.upstreams.has(record.upstreamId)
@@ -2043,9 +2047,10 @@ class MemoryOpenAIResponsesUpstreamLinksRepo implements OpenAIResponsesUpstreamL
       return Promise.reject(new Error('FOREIGN KEY constraint failed'));
     }
     const k = this.key(record.apiKeyId, record.downstreamResponseId);
-    const existing = this.rows.get(k);
-    if (existing !== undefined && record.expiresAt < existing.expiresAt) {
-      return Promise.resolve();
+    if (this.rows.has(k)) {
+      return Promise.reject(new Error(
+        'UNIQUE constraint failed: responses_upstream_links.api_key_id, responses_upstream_links.downstream_response_id',
+      ));
     }
     this.rows.set(k, { ...record });
     return Promise.resolve();

@@ -391,7 +391,9 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     earliestVisibleCutoff: number,
   ): Promise<{ readonly minRefreshedAt: number } | null> {
     const unique = [...new Set(ids)];
-    if (unique.length === 0) return { minRefreshedAt: 0 };
+    if (unique.length === 0) {
+      throw new RangeError('verifyManyByIds requires at least one item id');
+    }
     const checks: Promise<{ count: number; min_refreshed_at: number | null } | null>[] = [];
     for (let index = 0; index < unique.length; index += OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE) {
       const chunk = unique.slice(index, index + OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE);
@@ -428,8 +430,10 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     earliestVisibleCutoff: number,
   ): Promise<{ readonly minRefreshedAt: number } | null> {
     const unique = [...new Set(ids)];
+    if (unique.length === 0) {
+      throw new RangeError('refreshManyByIds requires at least one item id');
+    }
     const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
-    if (unique.length === 0) return { minRefreshedAt: quantizedRefreshedAt };
 
     const statements: SqlPreparedStatement[] = [];
     for (let index = 0; index < unique.length; index += OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE) {

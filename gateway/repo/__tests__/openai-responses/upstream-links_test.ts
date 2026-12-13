@@ -59,11 +59,10 @@ const link = (overrides: Partial<StoredOpenAIResponsesUpstreamLink> = {}): Store
   apiKeyId: 'key_1',
   downstreamResponseId: 'resp_down_1',
   upstreamId: 'up_a',
-  upstreamSessionKey: 'v2:session-a',
+  upstreamSessionKey: 'v1:session-a',
   upstreamModelId: 'gpt-5-wire',
   upstreamResponseId: 'resp_up_1',
   expiresAt: 20_000,
-  createdAt: 1_000,
   ...overrides,
 });
 
@@ -92,13 +91,13 @@ const seedFixtures = async (repo: Repo): Promise<void> => {
 
 const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
   describe(`OpenAIResponsesUpstreamLinksRepo (${label})`, () => {
-    test('upsert and lookup enforce API key scoping, strict expiry boundary, monotonic expiresAt, and snapshot FK', async () => {
+    test('insert and lookup enforce API key scoping, strict expiry boundary, unique PK, and snapshot FK', async () => {
       const repo = await createRepo();
       await seedFixtures(repo);
       const store = repo.openaiResponsesUpstreamLinks;
 
-      // Upsert rejects when no matching downstream snapshot exists.
-      await expect(store.upsert(link({ downstreamResponseId: 'resp_missing_snap' }))).rejects.toThrow();
+      // Insert rejects when no matching downstream snapshot exists.
+      await expect(store.insert(link({ downstreamResponseId: 'resp_missing_snap' }))).rejects.toThrow();
 
       await seedSnapshot(repo, 'key_1', 'resp_1');
       await seedSnapshot(repo, 'key_2', 'resp_1');
@@ -109,8 +108,8 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
         upstreamResponseId: 'up_resp_1',
         expiresAt: 20_000,
       });
-      await store.upsert(rec1);
-      await store.upsert(link({
+      await store.insert(rec1);
+      await store.insert(link({
         apiKeyId: 'key_2',
         downstreamResponseId: 'resp_1',
         upstreamResponseId: 'up_resp_other_key',
@@ -121,19 +120,12 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await store.lookup('key_1', 'resp_1', 20_000)).toBeNull();
       expect((await store.lookup('key_2', 'resp_1', 25_000))?.upstreamResponseId).toBe('up_resp_other_key');
 
-      await store.upsert({
+      await expect(store.insert({
         ...rec1,
-        upstreamResponseId: 'up_resp_stale',
-        expiresAt: 15_000,
-      });
-      expect((await store.lookup('key_1', 'resp_1', 1_000))?.upstreamResponseId).toBe('up_resp_1');
-
-      await store.upsert({
-        ...rec1,
-        upstreamResponseId: 'up_resp_new',
+        upstreamResponseId: 'up_resp_dup',
         expiresAt: 25_000,
-      });
-      expect((await store.lookup('key_1', 'resp_1', 1_000))?.upstreamResponseId).toBe('up_resp_new');
+      })).rejects.toThrow();
+      expect(await store.lookup('key_1', 'resp_1', 1_000)).toEqual(rec1);
 
       expect(await store.delete('key_1', 'resp_1')).toBe(true);
       expect(await store.delete('key_1', 'resp_1')).toBe(false);
@@ -148,9 +140,9 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       await seedSnapshot(repo, 'key_1', 'e1');
       await seedSnapshot(repo, 'key_1', 'e2');
       await seedSnapshot(repo, 'key_1', 'live');
-      await store.upsert(link({ downstreamResponseId: 'e1', expiresAt: 1_000 }));
-      await store.upsert(link({ downstreamResponseId: 'e2', expiresAt: 2_000 }));
-      await store.upsert(link({ downstreamResponseId: 'live', expiresAt: 10_000 }));
+      await store.insert(link({ downstreamResponseId: 'e1', expiresAt: 1_000 }));
+      await store.insert(link({ downstreamResponseId: 'e2', expiresAt: 2_000 }));
+      await store.insert(link({ downstreamResponseId: 'live', expiresAt: 10_000 }));
 
       expect(await store.deleteExpiredBatch(2_000, 1)).toBe(1);
       expect(await store.lookup('key_1', 'e1', 0)).toBeNull();
@@ -167,8 +159,8 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
 
       await seedSnapshot(repo, 'key_1', 'snap_old', atDay(1));
       await seedSnapshot(repo, 'key_1', 'snap_fresh', atDay(4));
-      await store.upsert(link({ downstreamResponseId: 'snap_old', upstreamResponseId: 'u_old', expiresAt: atDay(30) }));
-      await store.upsert(link({ downstreamResponseId: 'snap_fresh', upstreamResponseId: 'u_fresh', expiresAt: atDay(30) }));
+      await store.insert(link({ downstreamResponseId: 'snap_old', upstreamResponseId: 'u_old', expiresAt: atDay(30) }));
+      await store.insert(link({ downstreamResponseId: 'snap_fresh', upstreamResponseId: 'u_fresh', expiresAt: atDay(30) }));
 
       // Refreshing snap_fresh updates in place (ON CONFLICT DO UPDATE in SQL), preserving its upstream link.
       await seedSnapshot(repo, 'key_1', 'snap_fresh', atDay(5));
@@ -179,7 +171,7 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       expect((await store.lookup('key_1', 'snap_fresh', atDay(5)))?.upstreamResponseId).toBe('u_fresh');
 
       await seedSnapshot(repo, 'key_2', 'snap_k2', atDay(5));
-      await store.upsert(link({ apiKeyId: 'key_2', downstreamResponseId: 'snap_k2', expiresAt: atDay(30) }));
+      await store.insert(link({ apiKeyId: 'key_2', downstreamResponseId: 'snap_k2', expiresAt: atDay(30) }));
       await repo.openaiResponsesSnapshots.deleteAll();
       expect(await store.lookup('key_2', 'snap_k2', 0)).toBeNull();
     });
@@ -191,8 +183,8 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
 
       await seedSnapshot(repo, 'key_1', 'r_up_a');
       await seedSnapshot(repo, 'key_1', 'r_up_b');
-      await store.upsert(link({ apiKeyId: 'key_1', downstreamResponseId: 'r_up_a', upstreamId: 'up_a' }));
-      await store.upsert(link({ apiKeyId: 'key_1', downstreamResponseId: 'r_up_b', upstreamId: 'up_b' }));
+      await store.insert(link({ apiKeyId: 'key_1', downstreamResponseId: 'r_up_a', upstreamId: 'up_a' }));
+      await store.insert(link({ apiKeyId: 'key_1', downstreamResponseId: 'r_up_b', upstreamId: 'up_b' }));
 
       expect(await repo.upstreams.delete('up_a')).toBe(true);
       expect(await store.lookup('key_1', 'r_up_a', 0)).toBeNull();
@@ -202,7 +194,7 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await store.lookup('key_1', 'r_up_b', 0)).toBeNull();
 
       await saveUpstreamForTest(repo.upstreams, makeUpstream('up_a'));
-      await store.upsert(link({ apiKeyId: 'key_1', downstreamResponseId: 'r_up_b', upstreamId: 'up_a' }));
+      await store.insert(link({ apiKeyId: 'key_1', downstreamResponseId: 'r_up_b', upstreamId: 'up_a' }));
       await repo.apiKeys.deleteAll();
       expect(await store.lookup('key_1', 'r_up_b', 0)).toBeNull();
     });

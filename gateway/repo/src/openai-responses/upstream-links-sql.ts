@@ -13,7 +13,6 @@ interface OpenAIResponsesUpstreamLinkRow {
   upstream_model_id: string;
   upstream_response_id: string;
   expires_at: number;
-  created_at: number;
 }
 
 const toStoredLink = (row: OpenAIResponsesUpstreamLinkRow): StoredOpenAIResponsesUpstreamLink => ({
@@ -24,7 +23,6 @@ const toStoredLink = (row: OpenAIResponsesUpstreamLinkRow): StoredOpenAIResponse
   upstreamModelId: row.upstream_model_id,
   upstreamResponseId: row.upstream_response_id,
   expiresAt: row.expires_at,
-  createdAt: row.created_at,
 });
 
 export class SqlOpenAIResponsesUpstreamLinksRepo implements OpenAIResponsesUpstreamLinksRepo {
@@ -44,8 +42,7 @@ export class SqlOpenAIResponsesUpstreamLinksRepo implements OpenAIResponsesUpstr
            upstream_session_key,
            upstream_model_id,
            upstream_response_id,
-           expires_at,
-           created_at
+           expires_at
          FROM responses_upstream_links
          WHERE api_key_id = ?
            AND downstream_response_id = ?
@@ -56,7 +53,7 @@ export class SqlOpenAIResponsesUpstreamLinksRepo implements OpenAIResponsesUpstr
     return row === null ? null : toStoredLink(row);
   }
 
-  async upsert(record: StoredOpenAIResponsesUpstreamLink): Promise<void> {
+  async insert(record: StoredOpenAIResponsesUpstreamLink): Promise<void> {
     await this.db
       .prepare(
         `INSERT INTO responses_upstream_links (
@@ -66,18 +63,9 @@ export class SqlOpenAIResponsesUpstreamLinksRepo implements OpenAIResponsesUpstr
            upstream_session_key,
            upstream_model_id,
            upstream_response_id,
-           expires_at,
-           created_at
+           expires_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (api_key_id, downstream_response_id) DO UPDATE SET
-           upstream_id = excluded.upstream_id,
-           upstream_session_key = excluded.upstream_session_key,
-           upstream_model_id = excluded.upstream_model_id,
-           upstream_response_id = excluded.upstream_response_id,
-           expires_at = excluded.expires_at,
-           created_at = excluded.created_at
-         WHERE excluded.expires_at >= responses_upstream_links.expires_at`,
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         record.apiKeyId,
@@ -87,7 +75,6 @@ export class SqlOpenAIResponsesUpstreamLinksRepo implements OpenAIResponsesUpstr
         record.upstreamModelId,
         record.upstreamResponseId,
         record.expiresAt,
-        record.createdAt,
       )
       .run();
   }

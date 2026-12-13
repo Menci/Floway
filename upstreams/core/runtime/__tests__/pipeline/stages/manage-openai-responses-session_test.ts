@@ -1228,6 +1228,7 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     expect(seenPayloads[0]!.input).toEqual([{ type: 'message', role: 'user', content: 'Suffix only' }]);
     expect(lastLinkTarget).toMatchObject({
       upstreamId: 'up_1',
+      upstreamSessionKey: expect.stringMatching(/^v1:[0-9a-f]{64}$/),
       upstreamModelId: 'gpt-test-wire',
       retentionSeconds: 3600,
     });

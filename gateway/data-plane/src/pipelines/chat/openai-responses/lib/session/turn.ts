@@ -285,16 +285,14 @@ export const createOpenAIResponsesTurnCommitter = (
         && lastUpstreamStore !== false
         && lastUpstreamResponseId !== undefined
       ) {
-        const nowMs = Date.now();
-        await gatewayRepo.openaiResponsesUpstreamLinks.upsert({
+        await gatewayRepo.openaiResponsesUpstreamLinks.insert({
           apiKeyId: store.apiKeyId,
           downstreamResponseId: responseId,
           upstreamId: upstreamLinkTarget.upstreamId,
           upstreamSessionKey: upstreamLinkTarget.upstreamSessionKey,
           upstreamModelId: upstreamLinkTarget.upstreamModelId,
           upstreamResponseId: lastUpstreamResponseId,
-          expiresAt: computeUpstreamResponsesExpiresAt(nowMs, upstreamLinkTarget.retentionSeconds),
-          createdAt: nowMs,
+          expiresAt: computeUpstreamResponsesExpiresAt(Date.now(), upstreamLinkTarget.retentionSeconds),
         });
       }
     },

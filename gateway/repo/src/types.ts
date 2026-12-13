@@ -635,7 +635,6 @@ export interface StoredOpenAIResponsesUpstreamLink {
   readonly upstreamModelId: string;
   readonly upstreamResponseId: string;
   readonly expiresAt: number;
-  readonly createdAt: number;
 }
 
 export interface OpenAIResponsesUpstreamLinksRepo {
@@ -644,7 +643,7 @@ export interface OpenAIResponsesUpstreamLinksRepo {
     downstreamResponseId: string,
     nowMs: number,
   ): Promise<StoredOpenAIResponsesUpstreamLink | null>;
-  upsert(record: StoredOpenAIResponsesUpstreamLink): Promise<void>;
+  insert(record: StoredOpenAIResponsesUpstreamLink): Promise<void>;
   delete(apiKeyId: string, downstreamResponseId: string): Promise<boolean>;
   deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
 }

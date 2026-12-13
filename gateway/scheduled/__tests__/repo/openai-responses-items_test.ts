@@ -501,5 +501,7 @@ describe.each(backends)('%s OpenAI Responses verifyManyByIds and refreshManyById
     expect(
       await repo.openaiResponsesItems.refreshManyByIds('key-a', [older.id, 'msg-missing'], atDay(6), atDay(5)),
     ).toBeNull();
+    await expect(repo.openaiResponsesItems.verifyManyByIds('key-a', [], atDay(1))).rejects.toThrow(RangeError);
+    await expect(repo.openaiResponsesItems.refreshManyByIds('key-a', [], atDay(6), atDay(5))).rejects.toThrow(RangeError);
   });
 });
