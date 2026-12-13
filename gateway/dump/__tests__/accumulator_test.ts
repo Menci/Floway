@@ -193,3 +193,60 @@ test('DumpAccumulator selects the last exchange matching winning upstreamId for 
     expect(textDecoder.decode(record.response.upstream.body.body)).toBe('{"winner":"turn2"}');
   }
 });
+
+test('DumpAccumulator awaits streaming httpCapture request bodies before persisting', async () => {
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  const dump = new DumpAccumulator(
+    buildApiKey(),
+    makeSnapshot(),
+    new Uint8Array([123, 125]),
+    Date.now(),
+    { repo: makeUpstreamLookup(), dumpStore: stubs.store, dumpBroker: stubs.broker },
+  );
+
+  let releaseSecondChunk!: () => void;
+  const secondChunkGate = new Promise<void>(resolve => { releaseSecondChunk = resolve; });
+  let step = 0;
+  const recorder = dump.httpCapture({
+    upstreamId: 'up_stream',
+    url: 'https://up.example.com/v1/chat',
+    method: 'POST',
+    headers: [['content-type', 'application/json']],
+    body: new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        step += 1;
+        if (step === 1) {
+          controller.enqueue(textEncoder.encode('{"part":1,'));
+          return;
+        }
+        if (step === 2) {
+          await secondChunkGate;
+          controller.enqueue(textEncoder.encode('"part":2}'));
+          return;
+        }
+        controller.close();
+      },
+    }),
+  });
+  recorder.recordResponse({ status: 200, headers: [['content-type', 'application/json']] });
+  recorder.recordChunk(textEncoder.encode('{"ok":true}'));
+  recorder.finish();
+
+  const writePromise = dump.writeCaptured({
+    status: 200,
+    headers: [['content-type', 'application/json']],
+    rawCaptured: true,
+    streamed: false,
+    bytes: textEncoder.encode('{"ok":true}'),
+    payloadBytes: 11,
+    streamError: null,
+  });
+  releaseSecondChunk();
+  await writePromise;
+
+  expect(stubs.stored).toHaveLength(1);
+  expect(stubs.stored[0]!.record.capture?.exchanges[0]?.request.body).toEqual({
+    encoding: 'utf8',
+    data: '{"part":1,"part":2}',
+  });
+});

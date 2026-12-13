@@ -31,6 +31,98 @@ export const encodeBodyForWire = (bytes: Uint8Array, contentType: string): DumpB
   return { encoding: 'base64', data: encodeBase64(bytes) };
 };
 
+const tryDecodeUtf8Stream = async (stream: ReadableStream<Uint8Array>): Promise<string | null> => {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  let text = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value.byteLength > 0) {
+        try {
+          text += decoder.decode(value, { stream: true });
+        } catch {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+      }
+    }
+    try {
+      text += decoder.decode();
+      return text;
+    } catch {
+      return null;
+    }
+  } catch (error) {
+    await reader.cancel(error).catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+};
+
+const encodeBase64Stream = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
+  const reader = stream.getReader();
+  const parts: string[] = [];
+  let carry = new Uint8Array(0);
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value.byteLength === 0) continue;
+
+      let offset = 0;
+      if (carry.byteLength > 0) {
+        const needed = 3 - carry.byteLength;
+        if (value.byteLength < needed) {
+          const nextCarry = new Uint8Array(carry.byteLength + value.byteLength);
+          nextCarry.set(carry, 0);
+          nextCarry.set(value, carry.byteLength);
+          carry = nextCarry;
+          continue;
+        }
+        const triplet = new Uint8Array(3);
+        triplet.set(carry, 0);
+        triplet.set(value.subarray(0, needed), carry.byteLength);
+        parts.push(encodeBase64(triplet));
+        carry = new Uint8Array(0);
+        offset = needed;
+      }
+
+      const remaining = value.byteLength - offset;
+      const aligned = remaining - (remaining % 3);
+      if (aligned > 0) {
+        parts.push(encodeBase64(value.subarray(offset, offset + aligned)));
+        offset += aligned;
+      }
+      if (offset < value.byteLength) {
+        carry = value.slice(offset);
+      }
+    }
+    if (carry.byteLength > 0) {
+      parts.push(encodeBase64(carry));
+    }
+    return parts.join('');
+  } catch (error) {
+    await reader.cancel(error).catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+};
+
+export const encodeBodyStreamForWire = async (
+  openStream: () => ReadableStream<Uint8Array>,
+  contentType: string,
+): Promise<DumpBody> => {
+  if (isTextualMediaType(contentType)) {
+    const utf8 = await tryDecodeUtf8Stream(openStream());
+    if (utf8 !== null) return { encoding: 'utf8', data: utf8 };
+  }
+  return { encoding: 'base64', data: await encodeBase64Stream(openStream()) };
+};
+
 const responseBodyToWire = (body: StoredDumpResponseBody, contentType: string): DumpResponseBody => {
   switch (body.type) {
   case 'stream': return { type: 'stream', events: body.events };
