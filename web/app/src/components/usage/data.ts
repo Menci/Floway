@@ -10,7 +10,7 @@ import type {
 import { api, callApi, type ApiResult } from '../../api/client';
 import { dashboardFixedRangeQuery } from '../telemetry/dashboard-time';
 import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot, sameTelemetryBucketGrid, sameTelemetryScope } from '../telemetry/snapshot';
-import type { SearchUsageByKeyResponse, SearchUsageByUserResponse, TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
+import { sortApiKeysByName, type SearchUsageByKeyResponse, type SearchUsageByUserResponse, type TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
 
 const userBucketId = (userId: number) => `user-${userId}`;
 
@@ -20,7 +20,7 @@ const searchUsageForDisplay = (data: SearchUsageByKeyResponse | SearchUsageByUse
         records: data.records.map(({ userId, ...record }) => ({ ...record, keyId: userBucketId(userId) })),
         keys: data.users.map(user => ({ id: userBucketId(user.id), name: user.username })),
       }
-    : { records: data.records, keys: data.keys };
+    : { records: data.records, keys: sortApiKeysByName(data.keys) };
 
 export const buildUsageOverviewQuery = (
   range: UsageRange,

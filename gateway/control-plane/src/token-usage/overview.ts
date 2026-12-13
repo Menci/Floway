@@ -1,6 +1,6 @@
 import type { tokenUsageOverviewQuery } from '../schemas.ts';
-import { loadTelemetryOverviewIdentity, planTelemetrySlices, readTelemetryOverviewWindow, shiftTelemetryHour, telemetryIdentityError, telemetryIdentityMetadata, telemetryOverviewVisibility, telemetryUpstreamMetadata, type TelemetryOverviewWindow } from '../shared/telemetry-overview.ts';
-import type { TokenUsageOverviewResponse, UsageOverviewGroupBy } from '@floway-dev/gateway-contracts';
+import { compareOwnedKeyGroup, loadTelemetryOverviewIdentity, planTelemetrySlices, readTelemetryOverviewWindow, shiftTelemetryHour, telemetryIdentityError, telemetryIdentityMetadata, telemetryOverviewVisibility, telemetryUpstreamMetadata, type TelemetryOverviewWindow } from '../shared/telemetry-overview.ts';
+import { sortApiKeyIdsByName, type TokenUsageOverviewResponse, type UsageOverviewGroupBy } from '@floway-dev/gateway-contracts';
 import { getRepo, overviewBucketKey, type OverviewBucket } from '@floway-dev/gateway-repo';
 import type { CtxWithQuery } from '@floway-dev/gateway-runtime';
 import { parseTelemetryHour, telemetryBucketHours, usageUpstreamFromDimensionValue } from '@floway-dev/protocols/common';
@@ -88,8 +88,14 @@ export const tokenUsageOverview = async (c: Ctx) => {
     bucket: overviewBucketKey(queryBucket, firstHour),
     start: firstHour,
     end: shiftTelemetryHour(lastHour, 1),
-    axes,
-    dimensionValues,
+    axes: {
+      ...axes,
+      keyId: axes.keyId.toSorted((left, right) => compareOwnedKeyGroup(identity, left.group, right.group)),
+    },
+    dimensionValues: {
+      ...dimensionValues,
+      keyIds: sortApiKeyIdsByName(dimensionValues.keyIds, identity.ownedKeyNames),
+    },
   }))
     .sort((left, right) => left.start.localeCompare(right.start));
   const metadata = telemetryIdentityMetadata(identity, buckets.flatMap(value => value.dimensionValues.userIds));

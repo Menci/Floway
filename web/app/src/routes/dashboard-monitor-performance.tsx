@@ -42,6 +42,7 @@ import { changeTelemetryFilter, changeTelemetryGroupBy, scopeTelemetryIdentity }
 import { TelemetryTimeRange } from '../components/telemetry/time-range';
 import { useTelemetryPolling } from '../components/telemetry/use-poll';
 import { useUserPreferences } from '../stores/use-preferences';
+import { sortApiKeyIdsByName } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatCount, formatTokenRateFromTpot, useEntryRewrite } from '@floway-dev/web-lib';
 import {
@@ -398,7 +399,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
             ? t('monitoring.controls.currentUserOnly')
             : t('monitoring.performance.filters.selected', { count: values.length }),
         },
-        { key: 'keyId', groupLabel: t('monitoring.performance.groupBy.keyId'), filterLabel: t('monitoring.performance.filters.keyId'), allLabel: t('monitoring.performance.filters.all.keyId'), options: overview.dimensionValues.keyIds.map(value => ({ value, label: labels.keys.get(value) ?? value })) },
+        { key: 'keyId', groupLabel: t('monitoring.performance.groupBy.keyId'), filterLabel: t('monitoring.performance.filters.keyId'), allLabel: t('monitoring.performance.filters.all.keyId'), options: sortApiKeyIdsByName(overview.dimensionValues.keyIds, labels.keys).map(value => ({ value, label: labels.keys.get(value) ?? value })) },
       ];
       const availableDimensions = dimensions.filter(dimension => (
         (dimension.key !== 'runtimeLocation' || regionAvailable)

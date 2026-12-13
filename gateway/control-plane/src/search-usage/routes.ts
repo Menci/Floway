@@ -9,8 +9,7 @@ import type { webSearchUsageQuery } from '../schemas.ts';
 import { buildKeyToUserMap } from '../shared/key-to-user.ts';
 import { loadTelemetryOverviewIdentity, telemetryIdentityMetadata, telemetryRecordVisible } from '../shared/telemetry-overview.ts';
 import { resolveUsageView } from '../shared/usage-view.ts';
-import type { SearchUsageByKeyResponse, SearchUsageByUserResponse } from '@floway-dev/gateway-contracts';
-import { WEB_SEARCH_BACKEND_NAMES, isWebSearchBackendName } from '@floway-dev/gateway-contracts';
+import { compareApiKeysByName, isWebSearchBackendName, WEB_SEARCH_BACKEND_NAMES, type SearchUsageByKeyResponse, type SearchUsageByUserResponse } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { CtxWithQuery } from '@floway-dev/gateway-runtime';
 
@@ -81,7 +80,7 @@ export const webSearchUsage = async (c: CtxWithQuery<typeof webSearchUsageQuery>
     if (!k) throw new Error(`telemetry row references unknown key ${r.keyId} for user ${resolved.scopeUserId}`);
     return { ...r, keyName: k.name, keyCreatedAt: k.createdAt };
   });
-  const keyMetadata = keys.map(k => ({ id: k.id, name: k.name, createdAt: k.createdAt })).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const keyMetadata = keys.map(k => ({ id: k.id, name: k.name, createdAt: k.createdAt })).sort(compareApiKeysByName);
 
   return c.json({
     view: 'self-by-key',

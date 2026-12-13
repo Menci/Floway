@@ -309,4 +309,49 @@ describe('Performance table state', () => {
     expect(overviewPanel!.contains(screen.getByText(chartTitle({ ttft: 'p95' })))).toBe(true);
     expect(tablePanel!.contains(screen.getByRole('table', { name: i18n.t('monitoring.performance.groupBy.model') }))).toBe(true);
   });
+
+  it('orders API key filter options and breakdown table rows by key name', async () => {
+    const keyOverview: PerformanceOverviewView = {
+      ...overview,
+      series: [record('id-a'), record('id-b'), record('id-z')],
+      rows: [
+        record('id-a', { requests: 5 }),
+        record('id-b', { requests: 5 }),
+        record('id-z', { requests: 5 }),
+      ],
+      dimensionValues: {
+        ...overview.dimensionValues,
+        keyIds: ['id-a', 'id-b', 'id-z'],
+      },
+      keys: [
+        { id: 'id-a', name: 'Zulu', createdAt: '' },
+        { id: 'id-b', name: 'key-10', createdAt: '' },
+        { id: 'id-z', name: 'Key-2', createdAt: '' },
+      ],
+    };
+
+    const { unmount } = renderPage('', keyOverview);
+    fireEvent.click(screen.getByRole('combobox', { name: i18n.t('monitoring.performance.filters.keyId') }));
+    expect(screen.getAllByRole('menuitemcheckbox').map(option => option.textContent)).toEqual([
+      i18n.t('monitoring.performance.filters.all.keyId'),
+      'Key-2',
+      'key-10',
+      'Zulu',
+    ]);
+    unmount();
+
+    renderPage('g=keyId&tab=keyId', keyOverview);
+    const rowNames = () => screen.getAllByRole('row').slice(1).map(row => row.querySelector('td')?.textContent);
+    expect(rowNames()).toEqual(['Key-2', 'key-10', 'Zulu']);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('columnheader', { name: i18n.t('monitoring.performance.filters.keyId') }));
+    });
+    expect(rowNames()).toEqual(['Key-2', 'key-10', 'Zulu']);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('columnheader', { name: i18n.t('monitoring.performance.filters.keyId') }));
+    });
+    expect(rowNames()).toEqual(['Zulu', 'key-10', 'Key-2']);
+  });
 });

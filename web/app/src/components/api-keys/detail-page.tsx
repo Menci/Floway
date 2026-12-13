@@ -27,7 +27,7 @@ import {
 import { ClientSettingsSectionHeader } from '../client-settings/section-header';
 import { reachableModels } from '../models/reachability';
 import { UpstreamAccessControl } from '../upstreams/access-control';
-import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
+import { sortApiKeysByName, type ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import { canonicalJson, pageNavigation, slideBackNavigation, useEntryRewrite } from '@floway-dev/web-lib';
 import {
   ConfirmDialog,
@@ -211,7 +211,7 @@ export function ApiKeyDetailPage({
   );
 
   const switcherItems = useMemo(() => {
-    const source = storedKeys ?? (savedKey ? [savedKey] : []);
+    const source = sortApiKeysByName(storedKeys ?? (savedKey ? [savedKey] : []));
     return source.map(item => ({
       id: item.id,
       label: item.name,

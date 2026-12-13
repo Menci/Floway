@@ -1,6 +1,7 @@
 import type { UsageGroupBy, UsageOverviewResponse, UsageUpstream } from './types';
 import type { TFunction } from '../../i18n/translation';
 import type { TelemetryDimension } from '../telemetry/dimension-controls';
+import { sortApiKeyIdsByName } from '@floway-dev/gateway-contracts';
 import { tokenUsageUnattributedUserId, usageUpstreamDimensionValue, usageUpstreamFromDimensionValue } from '@floway-dev/protocols/common';
 
 const requiredLabel = (labels: ReadonlyMap<string, string>, value: string, dimension: string) => {
@@ -39,7 +40,7 @@ export const usageDimensions = ({ usage, upstreams, currentUserId, t }: {
         ? t('monitoring.controls.currentUserOnly')
         : t('monitoring.usage.filters.selected', { count: values.length }),
     },
-    { key: 'keyId', groupLabel: t('monitoring.usage.groupBy.keyId'), filterLabel: t('monitoring.usage.filters.keyId'), allLabel: t('monitoring.usage.filters.all.keyId'), options: usage.dimensionValues.keyIds.map(value => ({ value, label: requiredLabel(keys, value, 'API key') })) },
+    { key: 'keyId', groupLabel: t('monitoring.usage.groupBy.keyId'), filterLabel: t('monitoring.usage.filters.keyId'), allLabel: t('monitoring.usage.filters.all.keyId'), options: sortApiKeyIdsByName(usage.dimensionValues.keyIds, keys).map(value => ({ value, label: requiredLabel(keys, value, 'API key') })) },
   ];
   return dimensions;
 };
