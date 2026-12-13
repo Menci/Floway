@@ -287,5 +287,7 @@ describe('workspace package dependency audit', () => {
     expect(cfClosure?.has('@floway-dev/gateway-contracts')).toBe(true);
     expect(webClosure?.has('@floway-dev/web-ui')).toBe(true);
     expect(webClosure?.has('@floway-dev/gateway')).toBe(false);
-  });
+    // Parsing every TypeScript file across all workspace packages exceeds
+    // Vitest's 5s default under CI shard contention.
+  }, 30_000);
 });
