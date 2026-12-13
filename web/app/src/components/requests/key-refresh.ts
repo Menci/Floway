@@ -1,5 +1,6 @@
 import type { ApiResult } from '../../api/client';
 import type { ApiKey } from '../../api/types';
+import { sortApiKeysByName } from '@floway-dev/gateway-contracts';
 
 export const refreshRequestKeys = async ({
   currentKeys,
@@ -23,7 +24,7 @@ export const refreshRequestKeys = async ({
     return;
   }
 
-  const keys = result.data.filter(key => key.dump_retention_seconds !== null);
+  const keys = sortApiKeysByName(result.data.filter(key => key.dump_retention_seconds !== null));
   const nextSelectedKeyId = keys.some(key => key.id === selectedKeyId)
     ? selectedKeyId
     : keys[0]?.id ?? null;

@@ -178,3 +178,56 @@ test('telemetry overviews reject invalid or reversed custom timestamps', async (
     }
   }
 });
+
+test('/api/performance/overview sorts keys, keyId facets, and keyId rows by key name in both formats', async () => {
+  const { repo, adminSession } = await setupAppTest();
+  const keys = [
+    { id: 'key_a_id', name: 'Zulu', key: 'raw_zulu', serverSecret: '11'.repeat(32), createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'key_z_id', name: 'alpha', key: 'raw_alpha', serverSecret: '22'.repeat(32), createdAt: '2026-05-01T00:00:00.000Z' },
+    { id: 'key_b_id', name: 'key-10', key: 'raw_10', serverSecret: '33'.repeat(32), createdAt: '2026-02-01T00:00:00.000Z' },
+    { id: 'key_m_id', name: 'Key-2', key: 'raw_2', serverSecret: '44'.repeat(32), createdAt: '2026-04-01T00:00:00.000Z' },
+  ];
+  const sample = {
+    hour: '2026-04-30T10',
+    model: 'gpt-5',
+    upstream: 'copilot:1',
+    operation: 'chat' as const,
+    runtimeLocation: 'LOCAL',
+    ttftMs: 100,
+    tpotUs: 500,
+    success: true,
+  };
+  for (const key of keys) {
+    await repo.apiKeys.save({
+      ...key,
+      userId: 1,
+      upstreamIds: null,
+      enabled: true,
+      deletedAt: null,
+      dumpRetentionSeconds: null,
+    });
+    await repo.performance.recordSample({ ...sample, keyId: key.id });
+  }
+
+  const expectedIds = ['key_z_id', 'key_m_id', 'key_b_id', 'key_a_id'];
+  const expectedNames = ['alpha', 'Key-2', 'key-10', 'Zulu'];
+
+  const bucketsRes = await requestApp('/api/performance/overview?format=buckets&start=2026-04-30T00&end=2026-05-01T00&bucket=day&group_by=keyId', {
+    headers: { 'x-floway-session': adminSession },
+  });
+  assertEquals(bucketsRes.status, 200);
+  const bucketsBody = await bucketsRes.json();
+  assertEquals(bucketsBody.keys.map((k: { name: string }) => k.name), expectedNames);
+  assertEquals(bucketsBody.buckets[0].dimensionValues.keyIds, expectedIds);
+  assertEquals(bucketsBody.buckets[0].rows.map((r: { group: string }) => r.group), expectedIds);
+
+  const overviewRes = await requestApp('/api/performance/overview?start=2026-04-30T00&end=2026-05-01T00&group_by=keyId', {
+    headers: { 'x-floway-session': adminSession },
+  });
+  assertEquals(overviewRes.status, 200);
+  const overviewBody = await overviewRes.json();
+  assertEquals(overviewBody.keys.map((k: { name: string }) => k.name), expectedNames);
+  assertEquals(overviewBody.dimensionValues.keyIds, expectedIds);
+  assertEquals(overviewBody.axes.keyId.map((r: { group: string }) => r.group), expectedIds);
+  assertEquals(overviewBody.series.map((r: { group: string }) => r.group), expectedIds);
+});

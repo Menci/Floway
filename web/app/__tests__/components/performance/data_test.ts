@@ -161,3 +161,56 @@ it('merges raw histograms before percentile evaluation for model variants and vi
   expect(ranking.labelByGroup?.get('claude-sonnet')).toBe('Claude-Sonnet');
   expect(ranking.membersByGroup?.get('claude-sonnet')).toEqual(['anthropic/Claude-Sonnet', 'bedrock/claude-sonnet']);
 });
+
+it('orders performance API key metadata, facets, ranking rows, and chart series by key name', async () => {
+  const hour = '2026-11-26T10';
+  const keyQuery: PerformanceQuery = { ...query, groupBy: 'keyId' };
+  const response: PerformanceSlicesResponse = {
+    ...first,
+    buckets: [{
+      start: hour,
+      end: '2026-11-26T11',
+      bucket: hour,
+      rows: [
+        { group: 'id-a', requests: 10, errors: 0, ttftSamples: 10, tpotSamples: 10, neutral: 0, ttft: [[0, 10]], tpot: [] },
+        { group: 'id-b', requests: 10, errors: 0, ttftSamples: 10, tpotSamples: 10, neutral: 0, ttft: [[0, 10]], tpot: [] },
+        { group: 'id-z', requests: 10, errors: 0, ttftSamples: 10, tpotSamples: 10, neutral: 0, ttft: [[0, 10]], tpot: [] },
+      ],
+      dimensionValues: {
+        models: [], upstreams: [], operations: [], runtimeLocations: [], userIds: [],
+        keyIds: ['id-a', 'id-b', 'id-z'],
+      },
+    }],
+    keys: [
+      { id: 'id-a', name: 'Zulu', createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'id-b', name: 'key-10', createdAt: '2026-02-01T00:00:00.000Z' },
+      { id: 'id-z', name: 'Key-2', createdAt: '2026-03-01T00:00:00.000Z' },
+    ],
+  };
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(response)));
+  const dataset = (await createPerformanceLoader().load(keyQuery, 'keyId', now)).data!;
+  const overview = performanceOverviewForDisplay(dataset);
+  expect(overview.keys.map(k => k.name)).toEqual(['Key-2', 'key-10', 'Zulu']);
+  expect(overview.dimensionValues.keyIds).toEqual(['id-z', 'id-b', 'id-a']);
+  expect(overview.rows.map(row => row.group)).toEqual(['id-z', 'id-b', 'id-a']);
+
+  const labels: PerformanceLabels = {
+    upstreams: new Map(),
+    upstreamHues: new Map(),
+    users: new Map(),
+    keys: new Map(overview.keys.map(k => [k.id, k.name])),
+  };
+  const chartData = buildPerformanceChartData({
+    dataset,
+    buckets: dashboardChartBuckets('today', now),
+    groupBy: 'keyId',
+    metric: 'ttft',
+    mergeModelVariants: false,
+    foldSmallSeries: false,
+    hidden: new Set(),
+    labels,
+    otherLabel: 'Other',
+  });
+  expect([...chartData.seriesByGroup.keys()]).toEqual(['id-z', 'id-b', 'id-a']);
+  expect(chartData.series.map(row => row.group)).toEqual(['id-z', 'id-b', 'id-a']);
+});

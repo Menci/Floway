@@ -101,6 +101,7 @@ import {
 } from '@floway-dev/gateway-agent-setup';
 import {
   assertWebSearchBackendName,
+  compareApiKeysByName,
   normalizeClientSettingsOverrides,
   parseClientSettingsOverrides,
   resolveClientSettings,
@@ -522,19 +523,19 @@ class MemoryApiKeyRepo implements ApiKeyRepo {
   }
 
   list(): Promise<ApiKey[]> {
-    return Promise.resolve(this.keys.filter(k => k.deletedAt === null).map(k => ({ ...k })));
+    return Promise.resolve(this.keys.filter(k => k.deletedAt === null).map(k => ({ ...k })).sort(compareApiKeysByName));
   }
 
   listIncludingDeleted(): Promise<ApiKey[]> {
-    return Promise.resolve(this.keys.map(k => ({ ...k })));
+    return Promise.resolve(this.keys.map(k => ({ ...k })).sort(compareApiKeysByName));
   }
 
   listByUserId(userId: number): Promise<ApiKey[]> {
-    return Promise.resolve(this.keys.filter(k => k.userId === userId && k.deletedAt === null).map(k => ({ ...k })));
+    return Promise.resolve(this.keys.filter(k => k.userId === userId && k.deletedAt === null).map(k => ({ ...k })).sort(compareApiKeysByName));
   }
 
   listByUserIdIncludingDeleted(userId: number): Promise<ApiKey[]> {
-    return Promise.resolve(this.keys.filter(k => k.userId === userId).map(k => ({ ...k })));
+    return Promise.resolve(this.keys.filter(k => k.userId === userId).map(k => ({ ...k })).sort(compareApiKeysByName));
   }
 
   findByRawKey(rawKey: string): Promise<ApiKey | null> {

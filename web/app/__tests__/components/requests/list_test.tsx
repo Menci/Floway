@@ -84,4 +84,38 @@ describe('RequestListPanel presentation', () => {
     fireEvent.focus(badge);
     expect(screen.queryByText('chatgpt, up-chatgpt-1')).toBeNull();
   });
+
+  it('lists API key selector options sorted by name', () => {
+    const keys: ApiKey[] = [
+      { ...apiKey, id: 'k1', name: 'Zulu', key: 'sk-0001' },
+      { ...apiKey, id: 'k2', name: 'key-10', key: 'sk-0002' },
+      { ...apiKey, id: 'k3', name: 'alpha', key: 'sk-0003' },
+      { ...apiKey, id: 'k4', name: 'Key-2', key: 'sk-0004' },
+    ];
+    renderInApp(
+      <MemoryRouter>
+        <RequestListPanel
+          addressOfRecord={id => `?record=${id}`}
+          apiKeys={keys}
+          error={null}
+          hasOlder={false}
+          onDismissError={vi.fn()}
+          onKeyChange={vi.fn()}
+          onLoadOlder={vi.fn()}
+          onRecordChange={vi.fn()}
+          records={[]}
+          selectedKeyId="k3"
+          selectedRecordId={null}
+        />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole('combobox', { name: i18n.t('requests.apiKey') }));
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
+      'alpha (0003)',
+      'Key-2 (0004)',
+      'key-10 (0002)',
+      'Zulu (0001)',
+    ]);
+  });
 });

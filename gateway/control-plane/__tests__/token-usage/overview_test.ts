@@ -166,3 +166,24 @@ test('rejects a legacy Usage overview request before loading its query scope or 
   expect(listUpstreams).not.toHaveBeenCalled();
   expect(query).not.toHaveBeenCalled();
 });
+
+test('/api/token-usage/overview sorts keys, keyId facets, and keyId axis rows by key name', async () => {
+  const { repo, adminSession } = await setupAppTest();
+  const zuluKey: ApiKey = { ...adminKey, id: 'key_a_id', name: 'Zulu', key: 'raw_zulu', serverSecret: '11'.repeat(32), createdAt: '2026-01-01T00:00:00.000Z' };
+  const alphaKey: ApiKey = { ...adminKey, id: 'key_z_id', name: 'alpha', key: 'raw_alpha', serverSecret: '22'.repeat(32), createdAt: '2026-05-01T00:00:00.000Z' };
+  const midKey: ApiKey = { ...adminKey, id: 'key_m_id', name: 'Beta-2', key: 'raw_beta2', serverSecret: '33'.repeat(32), createdAt: '2026-04-01T00:00:00.000Z' };
+  const mid10Key: ApiKey = { ...adminKey, id: 'key_b_id', name: 'beta-10', key: 'raw_beta10', serverSecret: '44'.repeat(32), createdAt: '2026-02-01T00:00:00.000Z' };
+  for (const key of [zuluKey, alphaKey, midKey, mid10Key]) {
+    await repo.apiKeys.save(key);
+    await seedUsage(repo, { keyId: key.id, model: 'gpt-5', upstream: 'up-a', hour: '2026-04-30T10', requests: 1 });
+  }
+
+  const response = await requestApp('/api/token-usage/overview?format=fixed-buckets&start=2026-04-30T00&end=2026-05-01T00&group_by=keyId', {
+    headers: { 'x-floway-session': adminSession },
+  });
+  assertEquals(response.status, 200);
+  const body = await response.json() as TokenUsageOverviewResponse;
+  assertEquals(body.keys.map(key => key.name), ['alpha', 'Beta-2', 'beta-10', 'Zulu']);
+  assertEquals(body.buckets[0]!.dimensionValues.keyIds, ['key_z_id', 'key_m_id', 'key_b_id', 'key_a_id']);
+  assertEquals(body.buckets[0]!.axes.keyId.map(row => row.group), ['key_z_id', 'key_m_id', 'key_b_id', 'key_a_id']);
+});

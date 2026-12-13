@@ -12,7 +12,7 @@ import { api, callApi, type ApiResult } from '../../api/client';
 import { dashboardFixedRangeQuery, type ChartBucket } from '../telemetry/dashboard-time';
 import { groupModelNames } from '../telemetry/model-grouping';
 import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot, sameTelemetryBucketGrid, sameTelemetryScope } from '../telemetry/snapshot';
-import type { PerformanceSlice, PerformanceSliceRow, PerformanceSlicesResponse } from '@floway-dev/gateway-contracts';
+import { compareApiKeysByName, sortApiKeyIdsByName, sortApiKeysByName, type PerformanceSlice, type PerformanceSliceRow, type PerformanceSlicesResponse } from '@floway-dev/gateway-contracts';
 import { percentileFromBuckets, type HistogramBucket } from '@floway-dev/protocols/common';
 import { type ChartSectionOther, OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, type SeriesLegendEntry, stableSeriesHues } from '@floway-dev/web-charts';
 
@@ -126,7 +126,20 @@ const addHistogram = (accumulator: HistogramBucket[], delta: readonly HistogramB
   }
 };
 
-const sumDecodedRows = (items: Iterable<{ bucket: string; row: DecodedRow }>): PerformanceDisplayRecord[] => {
+const compareKeyGroup = (left: string, right: string, keyNames: ReadonlyMap<string, string>): number => {
+  if (left === right) return 0;
+  if (left === OTHER_SERIES_ID) return 1;
+  if (right === OTHER_SERIES_ID) return -1;
+  return compareApiKeysByName(
+    { id: left, name: keyNames.get(left) ?? left },
+    { id: right, name: keyNames.get(right) ?? right },
+  );
+};
+
+const sumDecodedRows = (
+  items: Iterable<{ bucket: string; row: DecodedRow }>,
+  keyNames?: ReadonlyMap<string, string>,
+): PerformanceDisplayRecord[] => {
   const sums = new Map<string, DecodedRow & { bucket: string }>();
   for (const { bucket, row } of items) {
     const key = JSON.stringify([bucket, row.group]);
@@ -147,20 +160,30 @@ const sumDecodedRows = (items: Iterable<{ bucket: string; row: DecodedRow }>): P
     ...counters,
     ttftMsP50: percentileFromBuckets(ttft, 0.5), ttftMsP95: percentileFromBuckets(ttft, 0.95), ttftMsP99: percentileFromBuckets(ttft, 0.99),
     tpotUsP50: percentileFromBuckets(tpot, 0.5), tpotUsP95: percentileFromBuckets(tpot, 0.95), tpotUsP99: percentileFromBuckets(tpot, 0.99),
-  })).sort((a, b) => a.bucket.localeCompare(b.bucket) || a.group.localeCompare(b.group));
+  })).sort((a, b) => a.bucket.localeCompare(b.bucket) || (
+    keyNames !== undefined ? compareKeyGroup(a.group, b.group, keyNames) : a.group.localeCompare(b.group)
+  ));
 };
 
-const sum = (buckets: readonly DecodedSlice[], mode: 'series' | 'rows' | 'total'): PerformanceDisplayRecord[] => {
+const sum = (
+  buckets: readonly DecodedSlice[],
+  mode: 'series' | 'rows' | 'total',
+  keyNames?: ReadonlyMap<string, string>,
+): PerformanceDisplayRecord[] => {
   const items: Array<{ bucket: string; row: DecodedRow }> = [];
   for (const slice of buckets) {
     const bucket = mode === 'series' ? slice.bucket : 'all';
     const rows = mode === 'total' ? (slice.total === undefined ? [] : [slice.total]) : slice.rows;
     for (const row of rows) items.push({ bucket, row });
   }
-  return sumDecodedRows(items);
+  return sumDecodedRows(items, mode === 'total' ? undefined : keyNames);
 };
 
-export const performanceRanking = ({ snapshot }: PerformanceDataset): PerformanceDisplayRecord[] => sum(snapshot.buckets, 'rows');
+export const performanceRanking = ({ request, snapshot }: PerformanceDataset): PerformanceDisplayRecord[] => sum(
+  snapshot.buckets,
+  'rows',
+  request.dimension === 'keyId' ? new Map(snapshot.keys.map(key => [key.id, key.name])) : undefined,
+);
 
 export interface PerformanceRankingView {
   rows: PerformanceDisplayRecord[];
@@ -252,9 +275,12 @@ export const buildPerformanceChartData = ({
     }
   }
 
+  const orderedIds = groupBy === 'keyId'
+    ? sortApiKeyIdsByName([...baselineRequests.keys()], labels.keys)
+    : [...baselineRequests.keys()].sort();
   const presentItems: Array<{ id: string; label: string; members?: readonly string[] | undefined }> = groupedModels !== null
     ? groupedModels.groups.map(entry => ({ id: entry.id, label: entry.label, members: entry.members }))
-    : [...baselineRequests.keys()].sort().map(id => ({
+    : orderedIds.map(id => ({
         id,
         label: resolvePerformanceGroup(id, groupBy, labels),
       }));
@@ -275,7 +301,7 @@ export const buildPerformanceChartData = ({
     }
   }
 
-  const series = sumDecodedRows(plotItems);
+  const series = sumDecodedRows(plotItems, groupBy === 'keyId' ? labels.keys : undefined);
   const seriesByGroup = new Map<string, SeriesLegendEntry>(top.map(item => [item.id, {
     id: item.id,
     label: item.label,
@@ -294,24 +320,28 @@ export const buildPerformanceChartData = ({
   return { series, seriesByGroup, other: otherSeriesGroup(otherItems) };
 };
 
-export const performanceOverviewForDisplay = ({ snapshot }: PerformanceDataset): PerformanceOverviewView => {
+export const performanceOverviewForDisplay = ({ request, snapshot }: PerformanceDataset): PerformanceOverviewView => {
   const { buckets, globalSummary } = snapshot;
+  const keys = sortApiKeysByName(snapshot.keys);
+  const keyNames = new Map(keys.map(key => [key.id, key.name]));
   const collect = <T>(values: (facets: PerformanceSlice['dimensionValues']) => T[], compare?: (a: T, b: T) => number) =>
     [...new Set(buckets.flatMap(bucket => values(bucket.dimensionValues)))].sort(compare);
   const dimensionValues = {
     models: collect(values => values.models), upstreams: collect(values => values.upstreams),
     operations: collect(values => values.operations), runtimeLocations: collect(values => values.runtimeLocations),
-    keyIds: collect(values => values.keyIds), userIds: collect(values => values.userIds, (a, b) => a - b),
+    keyIds: sortApiKeyIdsByName([...new Set(buckets.flatMap(bucket => bucket.dimensionValues.keyIds))], keyNames),
+    userIds: collect(values => values.userIds, (a, b) => a - b),
   };
   const userIds = new Set([...snapshot.metadataVisibility.userIds, ...dimensionValues.userIds]);
   const upstreamIds = new Set([...snapshot.metadataVisibility.upstreamIds, ...dimensionValues.upstreams]);
+  const rowKeyNames = request.dimension === 'keyId' ? keyNames : undefined;
   return {
-    series: sum(buckets, 'series'),
-    rows: sum(buckets, 'rows'),
+    series: sum(buckets, 'series', rowKeyNames),
+    rows: sum(buckets, 'rows', rowKeyNames),
     summary: globalSummary === undefined ? sum(buckets, 'total')[0] ?? null : globalSummary,
     dimensionValues,
     users: snapshot.users.filter(row => userIds.has(row.id)),
     upstreams: snapshot.upstreams.filter(row => upstreamIds.has(row.id)),
-    keys: snapshot.keys,
+    keys,
   };
 };

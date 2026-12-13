@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { KeyIcon } from './key-icons';
 import type { ApiKey, UpstreamOption } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
+import { sortApiKeysByName } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, relativeTime, shortDate, slideForwardNavigation, useNow } from '@floway-dev/web-lib';
 import {
@@ -109,6 +110,7 @@ export function ApiKeysList({
   const styles = useStyles();
   const locale = useLocale();
   const now = useNow(RELATIVE_REFRESH_MS);
+  const sortedKeys = useMemo(() => sortApiKeysByName(keys), [keys]);
   const upstreamById = useMemo(
     () => new Map(upstreams.map(upstream => [upstream.id, upstream])),
     [upstreams],
@@ -122,11 +124,11 @@ export function ApiKeysList({
       to="/dashboard/services/api-keys/new"
     />
 
-    {keys.length === 0
+    {sortedKeys.length === 0
       ? <div className={styles.emptyInline}>
           <Text block className="text-fui-fg2">{t('apiKeys.empty')}</Text>
         </div>
-      : keys.map(apiKey => (
+      : sortedKeys.map(apiKey => (
           <ApiKeyCardRow
             apiKey={apiKey}
             busy={busyIds.has(apiKey.id)}

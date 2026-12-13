@@ -1,7 +1,12 @@
 export {
+  compareApiKeyNames,
+  compareApiKeysByName,
   CUSTOM_API_KEY_MAX_LENGTH,
   KEY_SOURCES,
+  sortApiKeyIdsByName,
+  sortApiKeysByName,
   type KeySource,
+  type NamedApiKey,
 } from './api-key.ts';
 export {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
