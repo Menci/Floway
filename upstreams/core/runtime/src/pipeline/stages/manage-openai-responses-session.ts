@@ -28,6 +28,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { PolyHashDigest, PolyHashKey } from '@floway-dev/poly-hash';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
   isOpenAIResponsesCompactionItem,
@@ -54,10 +55,10 @@ interface UpstreamSessionWriteContext {
   readonly retentionSeconds: number;
 }
 
-const hasExternalStateReference = (payload: CanonicalOpenAIResponsesPayload): boolean =>
+const hasExternalStateReference = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
   payload.previous_response_id != null || payload.conversation != null || payload.prompt != null;
 
-const isRetainedCompactionPrefixItem = (item: CanonicalOpenAIResponsesInputItem): boolean =>
+const isRetainedCompactionPrefixItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean =>
   item.type === 'reasoning'
   || (item.type === 'message' && item.role === 'user')
   || isOpenAIResponsesCompactionItem(item);
@@ -185,11 +186,11 @@ export const createManageOpenAIResponsesSessionStage = (
       needs: {
         upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
-        payload: required<CanonicalOpenAIResponsesPayload>(),
+        payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
         action: required<OpenAIResponsesAction>(),
       },
       provides: {
-        payload: required<CanonicalOpenAIResponsesPayload>(),
+        payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       },
     },
     response: {

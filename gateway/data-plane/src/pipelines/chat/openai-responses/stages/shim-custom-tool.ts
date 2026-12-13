@@ -1,6 +1,8 @@
+import type { GatewayServices } from '../../../common/index.ts';
 import { restoreLoweredStream } from '../../common/index.ts';
 import { openaiResponsesInputError } from '../lib/errors.ts';
-import { defineStep, required } from '@floway-dev/pipeline';
+import { defineStep, required, service } from '@floway-dev/pipeline';
+import { unspillLazyFields, type TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesCustomTools } from '@floway-dev/translate/lowering';
 import {
@@ -11,13 +13,14 @@ import {
 
 export const shimOpenAIResponsesCustomToolStage = defineStep({
   name: 'gateway:openai-responses:shim-custom-tool',
+  services: service<GatewayServices>(),
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
     provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
   },
   response: {
@@ -30,7 +33,13 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
   execute: async (req, scope) => {
     if (req.model.options.openaiResponsesCustomTools !== 'shim') return await scope.next(req);
 
-    const rewritten = lowerOpenAIResponsesCustomTools(req.payload);
+    const payload = await unspillLazyFields(
+      req.payload,
+      scope.services.fileStore,
+      (parent, key) => parent.type === 'custom_tool_call' && key === 'input',
+    );
+
+    const rewritten = lowerOpenAIResponsesCustomTools(payload);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return {

@@ -12,7 +12,7 @@ import {
   type TestPipelineEnv,
   type UpstreamHandlerMap,
 } from '../../common/test-fixtures.ts';
-import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
+import type { Repo } from '@floway-dev/gateway-repo';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
@@ -25,6 +25,7 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type {
@@ -53,7 +54,7 @@ import {
 } from '@floway-dev/upstream';
 
 export const seedUpstreamModel = async (
-  repo: InMemoryRepo,
+  repo: Repo,
   options: {
     readonly upstreamId?: string;
     readonly kind?: UpstreamKind;
@@ -107,7 +108,7 @@ export interface StubResponsesHandlers {
   readonly onGenerate?: (args: {
     readonly upstreamId: string;
     readonly model: UpstreamModel;
-    readonly payload: CanonicalOpenAIResponsesPayload;
+    readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
     readonly headers: HttpHeaders;
   }) => Promise<
     | {
@@ -124,7 +125,7 @@ export interface StubResponsesHandlers {
   readonly onCompact?: (args: {
     readonly upstreamId: string;
     readonly model: UpstreamModel;
-    readonly payload: CanonicalOpenAIResponsesPayload;
+    readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
     readonly headers: HttpHeaders;
   }) => Promise<{
     readonly response: Result<OperationOk<OpenAIResponsesCompactionResultEx>, ProtocolOperationError<'openaiResponses'>>;
@@ -422,7 +423,7 @@ export const withStubResponses = async <T>(
 
 export const mountHttpEntryApp = (
   compiled: CompiledGatewayHttpRoute,
-  env: TestPipelineEnv,
+  env: TestPipelineEnv<Repo>,
   options: {
     readonly path?: string;
     readonly bg: Promise<unknown>[];
@@ -447,7 +448,7 @@ export const mountHttpEntryApp = (
 
 export const invokeHttpEntry = async (
   compiled: CompiledGatewayHttpRoute,
-  env: TestPipelineEnv,
+  env: TestPipelineEnv<Repo>,
   options: {
     readonly path?: string;
     readonly body: unknown;

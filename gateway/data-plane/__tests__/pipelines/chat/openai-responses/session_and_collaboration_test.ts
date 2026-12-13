@@ -10,6 +10,7 @@ import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { ok } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesOutputItemEx,
@@ -26,7 +27,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     await env.repo.apiKeys.save(env.services.auth.apiKey);
     await seedUpstreamModel(env.repo);
 
-    const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    const seenPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenPayloads.push(payload);
@@ -250,7 +251,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       },
     });
 
-    const capturedPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    const capturedPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const res = await withStubResponses({
       onGenerate: async ({ payload }) => {
         capturedPayloads.push(payload);

@@ -50,6 +50,7 @@ export const sendHttpStage = defineTerminal({
       fetcher: scope.services.http.fetcher(req.upstream),
       signal: scope.signal,
       ...(scope.services.http.capture === undefined ? {} : { capture: scope.services.http.capture }),
+      ...(scope.services.fileStore === undefined ? {} : { fileStore: scope.services.fileStore }),
     });
 
     if (!sent.ok) {

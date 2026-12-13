@@ -1,5 +1,5 @@
 import { unwrapCopilotItemId, wrapCopilotItemId } from './item-id-carrier.ts';
-import { encodeHex } from '@floway-dev/protocols/common';
+import { encodeHex, type TextValue } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesInputItem,
@@ -32,7 +32,7 @@ const COPILOT_OUTPUT_ITEM_POLICIES = {
 } as const;
 
 type CopilotOutputItemType = keyof typeof COPILOT_OUTPUT_ITEM_POLICIES;
-type CarrierItem = CanonicalOpenAIResponsesInputItem | OpenAIResponsesOutputItemEx;
+type CarrierItem = CanonicalOpenAIResponsesInputItem<TextValue> | OpenAIResponsesOutputItemEx;
 
 const copilotOutputItemType = (item: OpenAIResponsesOutputItemEx): CopilotOutputItemType => {
   if (isOpenAIResponsesCompactionItem(item)) return 'compaction';
@@ -79,7 +79,9 @@ const mapCarrierValues = <TItem extends CarrierItem>(
   }
 };
 
-const restoreInputItem = (item: CanonicalOpenAIResponsesInputItem): CanonicalOpenAIResponsesInputItem => {
+const restoreInputItem = <TItem extends CanonicalOpenAIResponsesInputItem<TextValue>>(
+  item: TItem,
+): TItem => {
   const upstreamItemIds = new Set<string>();
   const restored = mapCarrierValues(item, value => {
     const decoded = unwrapCopilotItemId(value);
@@ -92,10 +94,10 @@ const restoreInputItem = (item: CanonicalOpenAIResponsesInputItem): CanonicalOpe
   if (upstreamItemIds.size > 1) {
     throw new TypeError('Copilot OpenAI Responses item carries conflicting upstream ids');
   }
-  return { ...restored, id: [...upstreamItemIds][0] } as CanonicalOpenAIResponsesInputItem;
+  return { ...restored, id: [...upstreamItemIds][0] } as TItem;
 };
 
-export const restoreInputItemIds = <TPayload extends { input: CanonicalOpenAIResponsesInputItem[] }>(
+export const restoreInputItemIds = <TPayload extends { input: CanonicalOpenAIResponsesInputItem<TextValue>[] }>(
   payload: TPayload,
 ): TPayload => ({
   ...payload,

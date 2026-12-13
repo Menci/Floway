@@ -14,6 +14,8 @@ import type {
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
 } from '@floway-dev/gateway-repo';
+import type { PolyHashKey } from '@floway-dev/poly-hash';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -27,14 +29,15 @@ interface OpenAIResponsesStatefulItemLookup {
 
 interface OpenAIResponsesStatefulBacking {
   lookupItems(query: OpenAIResponsesStatefulItemLookup): Promise<StoredOpenAIResponsesItem[]>;
-  insertItems(items: readonly StoredOpenAIResponsesItem[]): Promise<void>;
-  refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number): Promise<void>;
+  insertItems(items: readonly StoredOpenAIResponsesItem[], polyHashKey: PolyHashKey): Promise<void>;
+  refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number, polyHashKey: PolyHashKey): Promise<void>;
   lookupSnapshot(apiKeyId: string, id: string): Promise<StoredOpenAIResponsesSnapshot | null>;
   insertSnapshot(snapshot: StoredOpenAIResponsesSnapshot): Promise<void>;
 }
 
 interface LayeredOpenAIResponsesStatefulStoreOptions {
   readonly apiKeyId: string;
+  readonly polyHashKey: PolyHashKey;
   readonly reads: readonly OpenAIResponsesStatefulBacking[];
   readonly writes: readonly OpenAIResponsesStatefulBacking[];
 }
@@ -43,14 +46,15 @@ type OpenAIResponsesSnapshotMode = 'append' | 'replace';
 
 export interface OpenAIResponsesStatefulStore {
   readonly apiKeyId: string;
+  readonly polyHashKey: PolyHashKey;
   readonly writesState: boolean;
   loadSnapshot(id: string): Promise<StoredOpenAIResponsesSnapshot | null>;
   loadInputItems(
-    sourceItems: readonly CanonicalOpenAIResponsesInputItem[],
-    inputItemsToStage: readonly CanonicalOpenAIResponsesInputItem[],
+    sourceItems: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
+    inputItemsToStage: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   ): Promise<void>;
   getItemById(id: string): StoredOpenAIResponsesItem | undefined;
-  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem[]): Promise<void>;
+  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[]): void;
   persistOutputItem(row: StoredOpenAIResponsesItem): Promise<void>;
   commitSnapshot(
     responseId: string,
@@ -65,12 +69,16 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
   private readonly stagedInputItemIds: string[] = [];
   private previousSnapshotItemIds: string[] = [];
   private readonly committedItemIds = new Set<string>();
-  private readonly inputItemHashes = new WeakMap<CanonicalOpenAIResponsesInputItem, string>();
+  private readonly inputItemHashes = new WeakMap<CanonicalOpenAIResponsesInputItem<TextValue>, string>();
 
   constructor(private readonly options: LayeredOpenAIResponsesStatefulStoreOptions) {}
 
   get apiKeyId(): string {
     return this.options.apiKeyId;
+  }
+
+  get polyHashKey(): PolyHashKey {
+    return this.options.polyHashKey;
   }
 
   get writesState(): boolean {
@@ -89,7 +97,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
         await this.commitItems(items);
         const staleItems = items.filter(item => item.refreshedAt < refreshedAt);
         await Promise.all(this.options.writes.map(async write => {
-          if (staleItems.length > 0) await write.refreshItems(staleItems, refreshedAt);
+          if (staleItems.length > 0) await write.refreshItems(staleItems, refreshedAt, this.polyHashKey);
           await write.insertSnapshot({ ...snapshot, refreshedAt });
         }));
         for (const item of items) {
@@ -104,8 +112,8 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
   }
 
   async loadInputItems(
-    sourceItems: readonly CanonicalOpenAIResponsesInputItem[],
-    inputItemsToStage: readonly CanonicalOpenAIResponsesInputItem[],
+    sourceItems: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
+    inputItemsToStage: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   ): Promise<void> {
     const ids = new Set<string>();
     for (const item of sourceItems) {
@@ -116,7 +124,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     for (const item of this.writesState ? inputItemsToStage : []) {
       if (item.type === 'item_reference' || item.type === 'compaction_trigger') continue;
       if (openaiResponsesItemId(item) !== null) continue;
-      itemHashes.add(await this.hashInputItem(item));
+      itemHashes.add(this.hashInputItem(item));
     }
     await this.loadItems({ ids: [...ids], itemHashes: [...itemHashes] });
   }
@@ -126,9 +134,9 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     return row === undefined ? undefined : cloneStoredOpenAIResponsesItem(row);
   }
 
-  async stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem[]): Promise<void> {
+  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[]): void {
     if (!this.writesState) return;
-    for (const item of items) await this.stageInputItem(item);
+    for (const item of items) this.stageInputItem(item);
   }
 
   async persistOutputItem(row: StoredOpenAIResponsesItem): Promise<void> {
@@ -160,7 +168,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     const refreshedAt = quantizeOpenAIResponsesRefreshedAt(Date.now());
     const staleRows = uniqueRows.filter(row => row.refreshedAt < refreshedAt);
     if (staleRows.length > 0) {
-      await Promise.all(this.options.writes.map(write => write.refreshItems(staleRows, refreshedAt)));
+      await Promise.all(this.options.writes.map(write => write.refreshItems(staleRows, refreshedAt, this.polyHashKey)));
       for (const row of staleRows) {
         if (row.refreshedAt < refreshedAt) row.refreshedAt = refreshedAt;
       }
@@ -185,7 +193,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     }
   }
 
-  private async stageInputItem(item: CanonicalOpenAIResponsesInputItem): Promise<void> {
+  private stageInputItem(item: CanonicalOpenAIResponsesInputItem<TextValue>): void {
     if (item.type === 'compaction_trigger') return;
     if (item.type === 'item_reference') {
       const row = this.loadedItems.get(item.id);
@@ -206,7 +214,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
         id,
         apiKeyId: this.apiKeyId,
         payload: { item },
-        itemHash: await this.hashInputItem(item),
+        itemHash: this.hashInputItem(item),
         refreshedAt: quantizeOpenAIResponsesRefreshedAt(Date.now()),
       };
       this.stagedInputItemIds.push(id);
@@ -214,7 +222,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
       return;
     }
 
-    const itemHash = await this.hashInputItem(item);
+    const itemHash = this.hashInputItem(item);
     const existing = this.loadedByItemHash.get(itemHash);
     if (existing !== undefined) {
       this.stagedInputItemIds.push(existing.id);
@@ -232,10 +240,10 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     this.rememberItem(row);
   }
 
-  private async hashInputItem(item: CanonicalOpenAIResponsesInputItem): Promise<string> {
+  private hashInputItem(item: CanonicalOpenAIResponsesInputItem<TextValue>): string {
     const cached = this.inputItemHashes.get(item);
     if (cached !== undefined) return cached;
-    const hash = await hashOpenAIResponsesItem(item);
+    const hash = hashOpenAIResponsesItem(item, this.polyHashKey);
     this.inputItemHashes.set(item, hash);
     return hash;
   }
@@ -256,11 +264,11 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
       if (!this.committedItemIds.has(row.id)) return [row];
       const committed = this.loadedItems.get(row.id);
       if (committed === undefined) throw new Error(`Committed OpenAI Responses item disappeared from request state: ${row.id}`);
-      assertSameStoredOpenAIResponsesItem(row, committed);
+      assertSameStoredOpenAIResponsesItem(row, committed, this.polyHashKey);
       return [];
     });
     if (pending.length === 0) return;
-    for (const write of this.options.writes) await write.insertItems(pending);
+    for (const write of this.options.writes) await write.insertItems(pending, this.polyHashKey);
     for (const row of pending) this.committedItemIds.add(row.id);
   }
 }
@@ -286,12 +294,12 @@ class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacki
     return [...rows.values()];
   }
 
-  async insertItems(items: readonly StoredOpenAIResponsesItem[]): Promise<void> {
-    await this.repo.openaiResponsesItems.insertMany(items, this.earliestVisibleCutoff);
+  async insertItems(items: readonly StoredOpenAIResponsesItem[], polyHashKey: PolyHashKey): Promise<void> {
+    await this.repo.openaiResponsesItems.insertMany(items, this.earliestVisibleCutoff, polyHashKey);
   }
 
-  async refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number): Promise<void> {
-    await this.repo.openaiResponsesItems.refreshMany(items, refreshedAt, this.earliestVisibleCutoff);
+  async refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number, polyHashKey: PolyHashKey): Promise<void> {
+    await this.repo.openaiResponsesItems.refreshMany(items, refreshedAt, this.earliestVisibleCutoff, polyHashKey);
   }
 
   async lookupSnapshot(apiKeyId: string, id: string): Promise<StoredOpenAIResponsesSnapshot | null> {
@@ -316,7 +324,7 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
       .toSorted(compareOpenAIResponsesItemsByFreshness));
   }
 
-  async insertItems(items: readonly StoredOpenAIResponsesItem[]): Promise<void> {
+  async insertItems(items: readonly StoredOpenAIResponsesItem[], polyHashKey: PolyHashKey): Promise<void> {
     const quantizedItems = items.map(item => ({
       ...item,
       refreshedAt: quantizeOpenAIResponsesRefreshedAt(item.refreshedAt),
@@ -325,7 +333,7 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
     for (const item of quantizedItems) {
       const key = scopedOpenAIResponsesKey(item.apiKeyId, item.id);
       const existing = pending.get(key) ?? this.items.get(key);
-      if (existing !== undefined) assertSameStoredOpenAIResponsesItem(item, existing);
+      if (existing !== undefined) assertSameStoredOpenAIResponsesItem(item, existing, polyHashKey);
       else pending.set(key, item);
     }
     for (const [key, item] of pending) this.items.set(key, cloneStoredOpenAIResponsesItem(item));
@@ -335,7 +343,7 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
     }
   }
 
-  async refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number): Promise<void> {
+  async refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number, polyHashKey: PolyHashKey): Promise<void> {
     const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
     const existing = items.map(item => this.items.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id)));
     const missingIndex = existing.findIndex(item => item === undefined);
@@ -343,7 +351,7 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
       throw new Error(`OpenAI Responses item disappeared before retention refresh: ${items[missingIndex]!.id}`);
     }
     for (let index = 0; index < existing.length; index += 1) {
-      assertSameStoredOpenAIResponsesItem(items[index]!, existing[index]!);
+      assertSameStoredOpenAIResponsesItem(items[index]!, existing[index]!, polyHashKey);
       if (existing[index]!.refreshedAt < quantizedRefreshedAt) existing[index]!.refreshedAt = quantizedRefreshedAt;
     }
   }
@@ -375,6 +383,7 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
 interface OpenAIResponsesStatePolicy {
   readonly apiKeyId: string;
   readonly retentionSeconds: number;
+  readonly polyHashKey: PolyHashKey;
 }
 
 const createDurableBacking = (
@@ -400,6 +409,7 @@ export const createOpenAIResponsesHttpStore = (
   const durable = createDurableBacking(repo, policy, requestStartedAt);
   return new LayeredOpenAIResponsesStatefulStore({
     apiKeyId: policy.apiKeyId,
+    polyHashKey: policy.polyHashKey,
     reads: durable === null ? [] : [durable],
     writes: durable !== null && httpSessionWritesState(policy.retentionSeconds, store) ? [durable] : [],
   });
@@ -424,6 +434,7 @@ export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocke
       const writes = store === false || durable === null ? [local] : [local, durable];
       return new LayeredOpenAIResponsesStatefulStore({
         apiKeyId: policy.apiKeyId,
+        polyHashKey: policy.polyHashKey,
         reads: durable === null ? [local] : [local, durable],
         writes,
       });
@@ -436,7 +447,7 @@ export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocke
 
 // OpenAI's verbatim previous_response_not_found envelope. Codex compares this
 export const expandPreviousResponseId = async <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id'>,
 >(
   payload: TPayload,
   store: OpenAIResponsesStatefulStore,
@@ -465,12 +476,12 @@ export const expandPreviousResponseId = async <
 };
 
 export const hydrateOpenAIResponsesPayload = <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input'>,
 >(
   payload: TPayload,
   store: OpenAIResponsesStatefulStore,
 ): { readonly ok: true; readonly payload: TPayload } | { readonly ok: false; readonly itemId: string } => {
-  const hydrated: CanonicalOpenAIResponsesInputItem[] = [];
+  const hydrated: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
   let changed = false;
   for (const item of payload.input) {
     const id = openaiResponsesItemId(item);
@@ -484,7 +495,7 @@ export const hydrateOpenAIResponsesPayload = <
       hydrated.push(item);
       continue;
     }
-    hydrated.push(stored.payload.item as CanonicalOpenAIResponsesInputItem);
+    hydrated.push(stored.payload.item as CanonicalOpenAIResponsesInputItem<TextValue>);
     changed = true;
   }
   return {

@@ -1,4 +1,5 @@
 import { openaiResponsesInputError } from './errors.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -23,20 +24,20 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const toolInventories = (
-  payload: CanonicalOpenAIResponsesPayload,
-): Array<readonly OpenAIResponsesTool[] | null | undefined> => [
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
+): Array<readonly OpenAIResponsesTool<TextValue>[] | null | undefined> => [
   payload.tools,
   ...payload.input.flatMap(item =>
     item.type === 'additional_tools' || item.type === 'tool_search_output' ? [item.tools] : []),
 ];
 
-const hasCollaborationNamespace = (payload: CanonicalOpenAIResponsesPayload): boolean =>
+const hasCollaborationNamespace = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
   toolInventories(payload).some(tools =>
     (tools ?? []).some(tool => tool.type === 'namespace' && tool.name === CLIENT_NAMESPACE))
   || payload.input.some(item =>
     (item.type === 'function_call' || item.type === 'custom_tool_call') && item.namespace === CLIENT_NAMESPACE);
 
-const namespaceNames = (payload: CanonicalOpenAIResponsesPayload): Set<string> => {
+const namespaceNames = (payload: CanonicalOpenAIResponsesPayload<TextValue>): Set<string> => {
   const names = new Set<string>();
   const reserve = (value: object): void => {
     const { name, namespace } = value as { name?: unknown; namespace?: unknown };
@@ -86,11 +87,11 @@ const stripMessageEncryption = <T extends OpenAIResponsesTool>(tool: T): T => {
   };
 };
 
-const rewriteTools = (
-  tools: readonly OpenAIResponsesTool[],
+const rewriteTools = <TText extends TextValue>(
+  tools: readonly OpenAIResponsesTool<TText>[],
   fromNamespace: string,
   toNamespace: string,
-): OpenAIResponsesTool[] => tools.map(tool => {
+): OpenAIResponsesTool<TText>[] => tools.map(tool => {
   if (tool.type !== 'namespace' || tool.name !== fromNamespace) return tool;
   return {
     ...tool,
@@ -146,16 +147,16 @@ const rewriteToolChoice = (
     : rewritten) as OpenAIResponsesToolChoice;
 };
 
-type ProjectRequestItemResult =
-  | { readonly ok: true; readonly item: CanonicalOpenAIResponsesInputItem }
+type ProjectRequestItemResult<TText extends TextValue = string> =
+  | { readonly ok: true; readonly item: CanonicalOpenAIResponsesInputItem<TText> }
   | { readonly ok: false; readonly message: string };
 
-const projectRequestItem = (
-  item: CanonicalOpenAIResponsesInputItem,
+const projectRequestItem = <TText extends TextValue>(
+  item: CanonicalOpenAIResponsesInputItem<TText>,
   targetNamespace: string,
   names: ReadonlySet<string>,
   flatNames: ReadonlySet<string>,
-): ProjectRequestItemResult => {
+): ProjectRequestItemResult<TText> => {
   if (item.type === 'additional_tools' || item.type === 'tool_search_output') {
     return {
       ok: true,
@@ -353,8 +354,8 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
   };
 };
 
-export const rewriteCollaborationShimPayload = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const rewriteCollaborationShimPayload = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
 ) => {
   if (options.openaiResponsesCollaboration !== 'shim') {
@@ -383,7 +384,7 @@ export const rewriteCollaborationShimPayload = (
   }
 
   const targetNamespace = upstreamNamespace(namespaceNames(payload));
-  const projectedInput: CanonicalOpenAIResponsesInputItem[] = [];
+  const projectedInput: CanonicalOpenAIResponsesInputItem<TText>[] = [];
   for (const item of payload.input) {
     const projected = projectRequestItem(item, targetNamespace, names, flatNames);
     if (!projected.ok) {
@@ -400,7 +401,7 @@ export const rewriteCollaborationShimPayload = (
   }
 
   const { tools, tool_choice: toolChoice } = payload;
-  const rewrittenPayload: CanonicalOpenAIResponsesPayload = {
+  const rewrittenPayload: CanonicalOpenAIResponsesPayload<TText> = {
     ...payload,
     ...(tools == null ? {} : { tools: rewriteTools(tools, CLIENT_NAMESPACE, targetNamespace) }),
     ...(toolChoice === undefined

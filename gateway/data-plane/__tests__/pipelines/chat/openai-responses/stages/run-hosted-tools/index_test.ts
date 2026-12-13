@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createGatewayServices } from '../../../../../../src/pipelines/common/services.ts';
 import { getCompiledDataPlane } from '../../../../../../src/pipelines/compiled.ts';
-import { createTestPipelineEnv } from '../../../../common/test-fixtures.ts';
+import { createTestPipelineEnv, makeTestApiKey } from '../../../../common/test-fixtures.ts';
 import {
   invokeHttpEntry,
   makeSimpleResponseEvents,
@@ -10,10 +10,13 @@ import {
   seedUpstreamModel,
   withStubResponses,
 } from '../../fixtures.ts';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
+import { hashOpenAIResponsesJson, quantizeOpenAIResponsesRefreshedAt, SqlRepo } from '@floway-dev/gateway-repo';
+import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { createHostScope, createStream, err, ok, type Result } from '@floway-dev/pipeline';
-import { sseFrame } from '@floway-dev/protocols/common';
+import { encodeBase64, sseFrame, type TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -21,8 +24,13 @@ import type {
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import { operationOk, transportError, type OperationStreamError } from '@floway-dev/upstream';
+import { jsonResponse, MemoryFileStore, withMockedFetch } from '@floway-dev/test-utils';
+import {
+  deriveUpstreamResponsesPrefixHashKey,
+  operationOk,
+  transportError,
+  type OperationStreamError,
+} from '@floway-dev/upstream';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const makeFunctionCallTurnEvents = (args: {
@@ -136,7 +144,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     const localSearchQueries: string[] = [];
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     let alphaCalls = 0;
 
     const { response, bodyText } = await withStubResponses({
@@ -615,7 +623,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       ],
     });
 
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
@@ -716,7 +724,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     const tinyGifDataUrl = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     let editCalls = 0;
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
@@ -828,7 +836,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     });
 
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
@@ -922,7 +930,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     });
 
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({
       signal: new AbortController().signal,
@@ -1062,5 +1070,139 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(frames.some(f => f.event === 'response.failed')).toBe(true);
     expect(frames.some(f => f.event === 'response.completed')).toBe(false);
     expect(frames.at(-1)?.data).toBe('[DONE]');
+  });
+
+  it('deduplicates shared LazyText blobs across image_generation edit sources and loads LazyText revised_prompt', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_img_lazy', key: 'sk-img-lazy', serverSecret: '55'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+    await seedUpstreamModel(repo, {
+      model: {
+        id: 'gpt-img-lazy',
+        endpoints: { openaiResponses: {} },
+        options: stubUpstreamOptions({ openaiResponsesImageGeneration: 'shim' }),
+      },
+    });
+
+    const pngBytes = new Uint8Array(36 * 1024);
+    pngBytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    for (let i = 8; i < pngBytes.length; i++) pngBytes[i] = (i * 19 + 7) & 0xff;
+    const largeImageUrl = `data:image/png;base64,${encodeBase64(pngBytes)}`;
+    const revisedPromptText = `A detailed sunset over alpine peaks\n${'prompt-detail-line '.repeat(2_000)}`;
+
+    const polyKey = deriveUpstreamResponsesPrefixHashKey(
+      Uint8Array.from({ length: 32 }, (_, i) => Number.parseInt(apiKey.serverSecret.slice(i * 2, i * 2 + 2), 16)),
+    );
+    const refreshedAt = quantizeOpenAIResponsesRefreshedAt(Date.now());
+    const imgItem = {
+      type: 'message',
+      id: 'msg_lazy_img',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: largeImageUrl }],
+    };
+    const priorCallItem = {
+      type: 'image_generation_call',
+      id: 'ig_prior_lazy',
+      status: 'completed',
+      result: null,
+      revised_prompt: revisedPromptText,
+    };
+    await repo.openaiResponsesItems.insertMany([
+      {
+        id: 'msg_lazy_img',
+        apiKeyId: apiKey.id,
+        payload: { item: imgItem },
+        itemHash: hashOpenAIResponsesJson(imgItem, polyKey),
+        refreshedAt,
+      },
+      {
+        id: 'ig_prior_lazy',
+        apiKeyId: apiKey.id,
+        payload: { item: priorCallItem },
+        itemHash: hashOpenAIResponsesJson(priorCallItem, polyKey),
+        refreshedAt,
+      },
+    ], 0, polyKey);
+    await repo.openaiResponsesSnapshots.insert({
+      id: 'resp_prior_lazy',
+      apiKeyId: apiKey.id,
+      // Reference `msg_lazy_img` twice so two hydrated `input_image` parts share one blob `fileKey`.
+      itemIds: ['msg_lazy_img', 'msg_lazy_img', 'ig_prior_lazy'],
+      refreshedAt,
+    });
+    expect((await db.prepare('SELECT COUNT(*) AS count FROM responses_item_blobs').first<{ count: number }>())?.count).toBe(2);
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const getSpy = vi.spyOn(files, 'get');
+    let forwardedWithTool: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
+    const withToolRes = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        forwardedWithTool = payload;
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-img-lazy', text: 'done' }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      body: {
+        model: 'gpt-img-lazy',
+        stream: false,
+        store: false,
+        previous_response_id: 'resp_prior_lazy',
+        tools: [{ type: 'image_generation', action: 'edit' }],
+        input: 'Edit this',
+      },
+    }));
+    expect(withToolRes.response.status, withToolRes.bodyText).toBe(200);
+    // Duplicate references to `msg_lazy_img` collapse to 1 read (+ 1 read for `revised_prompt`).
+    expect(getSpy).toHaveBeenCalledTimes(2);
+    const synthesizedCall = forwardedWithTool!.input.find(item => item.type === 'function_call');
+    expect(synthesizedCall?.type).toBe('function_call');
+    if (synthesizedCall?.type === 'function_call') {
+      expect(JSON.parse(synthesizedCall.arguments)).toEqual({ prompt: revisedPromptText });
+    }
+
+    // Replay-only turn (no hosted image_generation tool) still loads `revised_prompt` without reading input images.
+    getSpy.mockClear();
+    let forwardedReplayOnly: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
+    const replayOnlyRes = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        forwardedReplayOnly = payload;
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-img-lazy', text: 'done' }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      body: {
+        model: 'gpt-img-lazy',
+        stream: false,
+        store: false,
+        previous_response_id: 'resp_prior_lazy',
+        input: 'Continue without image tool',
+      },
+    }));
+    expect(replayOnlyRes.response.status, replayOnlyRes.bodyText).toBe(200);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    const replayCall = forwardedReplayOnly!.input.find(item => item.type === 'function_call');
+    expect(replayCall?.type).toBe('function_call');
+    if (replayCall?.type === 'function_call') {
+      expect(JSON.parse(replayCall.arguments)).toEqual({ prompt: revisedPromptText });
+    }
   });
 });

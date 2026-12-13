@@ -18,6 +18,7 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCustomTool,
@@ -69,17 +70,17 @@ const baseResponse = (
 });
 
 const runCustomToolShim = async (args: {
-  readonly payload: CanonicalOpenAIResponsesPayload;
+  readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly model?: Partial<UpstreamModel>;
-  readonly onDownstream?: (payload: CanonicalOpenAIResponsesPayload) => readonly OpenAIResponsesStreamEventEx[];
+  readonly onDownstream?: (payload: CanonicalOpenAIResponsesPayload<TextValue>) => readonly OpenAIResponsesStreamEventEx[];
 }): Promise<{
-  readonly downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
+  readonly downstreamPayload: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
   readonly downstreamCalled: boolean;
   readonly status: number | undefined;
   readonly errorBody: unknown;
   readonly events: OpenAIResponsesStreamEventEx[];
 }> => {
-  let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
+  let downstreamPayload: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
   let downstreamCalled = false;
 
   const pipeline = compose({
@@ -93,7 +94,7 @@ const runCustomToolShim = async (args: {
         name: 'test:emit-responses',
         request: {
           model: required<UpstreamModel>(),
-          payload: required<CanonicalOpenAIResponsesPayload>(),
+          payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
         },
         response: {
           response: required<OperationResponse<'openaiResponses'>['response']>(),

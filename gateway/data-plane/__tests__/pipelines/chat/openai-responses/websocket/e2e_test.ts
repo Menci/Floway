@@ -7,10 +7,12 @@ import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/pipelines/
 import { app, buildMockUpstreamRecord, mockModelsResponse, setupAppTest, sseResponse, sseOpenAIResponsesResponse, warmModelsForTest } from '../../../../test-utils/app.ts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
+import { serverSecretBytes } from '@floway-dev/gateway-repo';
 import { initBackgroundSchedulerResolver } from '@floway-dev/gateway-runtime';
 import { FakeTime, trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { installWorkerWebSocketRuntime, type TestWorkerWebSocket } from '@floway-dev/gateway-runtime/testing';
 import { assert, assertEquals, assertExists, assertStringIncludes, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { deriveUpstreamResponsesPrefixHashKey } from '@floway-dev/upstream';
 
 const waitForMessages = async (
   socket: TestWorkerWebSocket,
@@ -727,8 +729,9 @@ test('OpenAI Responses WebSocket store:false keeps session snapshots without dur
         && (message as { item?: { type?: unknown } }).item?.type === 'message') as { item?: { id?: string } } | undefined;
       assertExists(firstOutput?.item?.id);
       assertEquals(await repo.openaiResponsesItems.lookupMany(apiKey.id, [firstOutput.item.id], 0), []);
+      const polyHashKey = deriveUpstreamResponsesPrefixHashKey(serverSecretBytes(apiKey.serverSecret));
       assertEquals(
-        await repo.openaiResponsesItems.lookupManyByItemHash(apiKey.id, [await hashOpenAIResponsesItem({ type: 'message', role: 'user', content: 'first question' })], 0),
+        await repo.openaiResponsesItems.lookupManyByItemHash(apiKey.id, [hashOpenAIResponsesItem({ type: 'message', role: 'user', content: 'first question' }, polyHashKey)], 0),
         [],
       );
 

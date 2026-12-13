@@ -8,8 +8,11 @@ import {
   makeTestCustomUpstreamConfig,
 } from '../../common/test-fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
+import { SqlRepo } from '@floway-dev/gateway-repo';
+import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
+import { encodeBase64 } from '@floway-dev/protocols/common';
 import type { OpenAIResponsesOutputItemEx } from '@floway-dev/protocols/openai-responses';
-import { jsonResponse, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { jsonResponse, MemoryFileStore, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 
 const sseFor = (options: {
   readonly responseId: string;
@@ -358,6 +361,204 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(chat2.response.status, chat2.bodyText).toBe(200);
       expect(wireBodies[3]!.previous_response_id).toBe('resp_up_3');
       expect(wireBodies[3]!.input).toEqual([{ type: 'message', role: 'user', content: 'Chat turn 2' }]);
+    });
+  });
+
+  it('matches Mode 2 stateful prefix with 0 FileStore reads on lazy v2 items and loads byte-identically on mismatch fallback', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_lazy_e2e', key: 'sk-lazy-e2e', serverSecret: '33'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+    await seedUpstreamModel(repo, { config: statefulConfig(3600) });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    // > 32 KiB canonical Base64 PNG payload + > 32 KiB UTF-8 text with escapes & multibyte chars.
+    const pngBytes = new Uint8Array(36 * 1024);
+    pngBytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    for (let i = 8; i < pngBytes.length; i++) pngBytes[i] = (i * 37 + 13) & 0xff;
+    const largeImageUrl = `data:image/png;base64,${encodeBase64(pngBytes)}`;
+    const largeUtf8Text = `Header "quoted" \\ path\n中文😀\t${'large-lazy-context-line\n'.repeat(2_000)}`;
+
+    const wireBodies: Record<string, unknown>[] = [];
+    const getSpy = vi.spyOn(files, 'get');
+
+    await withMockedFetch(async request => {
+      const parsed = await request.json() as Record<string, unknown>;
+      wireBodies.push(parsed);
+      const n = wireBodies.length;
+      if (n === 3) {
+        return jsonResponse({
+          error: {
+            message: "Previous response with id 'resp_up_2' not found.",
+            type: 'invalid_request_error',
+            param: 'previous_response_id',
+            code: 'previous_response_not_found',
+          },
+        }, 400);
+      }
+      const prev = typeof parsed.previous_response_id === 'string' ? parsed.previous_response_id : undefined;
+      return sseFor({
+        responseId: `resp_up_${n}`,
+        output: [textMessage(`msg_up_${n}`, `Reply ${n}`)],
+        ...(prev !== undefined ? { previousResponseId: prev } : {}),
+      });
+    }, async () => {
+      // Turn 1: large image + large UTF-8 text stored via responses_items v2 blobs & chained upstream.
+      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          input: [{
+            type: 'message',
+            role: 'user',
+            content: [
+              { type: 'input_image', image_url: largeImageUrl },
+              { type: 'input_text', text: largeUtf8Text },
+            ],
+          }],
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect(wireBodies).toHaveLength(1);
+      expect(wireBodies[0]!.previous_response_id).toBeUndefined();
+
+      // Verify blobs were spilled to FileStore and adopted in responses_item_blobs.
+      const blobCount = (await db.prepare('SELECT COUNT(*) AS count FROM responses_item_blobs').first<{ count: number }>())?.count;
+      expect(blobCount).toBe(2);
+
+      // Turn 2: Mode 2 stateful hit must perform ZERO FileStore reads!
+      getSpy.mockClear();
+      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t1Id,
+          input: 'Tiny follow-up 2',
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      const t2Id = (JSON.parse(t2.bodyText) as { id: string }).id;
+      expect(getSpy).toHaveBeenCalledTimes(0);
+      expect(wireBodies).toHaveLength(2);
+      expect(wireBodies[1]!.previous_response_id).toBe('resp_up_1');
+      expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'Tiny follow-up 2' }]);
+
+      // Turn 3: Upstream previous_response_not_found triggers stateless retry,
+      // reading spilled blobs from FileStore and sending exact byte-identical full payload!
+      getSpy.mockClear();
+      const t3 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t2Id,
+          input: 'Follow-up after eviction 3',
+        },
+      });
+      expect(t3.response.status, t3.bodyText).toBe(200);
+      expect(wireBodies).toHaveLength(4);
+      // Attempt 1 hit upstream with resp_up_2 and tiny delta (400 mismatch).
+      expect(wireBodies[2]!.previous_response_id).toBe('resp_up_2');
+      expect(wireBodies[2]!.input).toEqual([{ type: 'message', role: 'user', content: 'Follow-up after eviction 3' }]);
+      // Attempt 2 fell back statelessly, loaded both blobs, and sent exact original bytes!
+      expect(getSpy).toHaveBeenCalledTimes(2);
+      expect(wireBodies[3]!.previous_response_id).toBeUndefined();
+      const retryInput = wireBodies[3]!.input as Array<{
+        type: string;
+        role?: string;
+        content?: unknown;
+      }>;
+      expect(retryInput).toHaveLength(5);
+      expect(retryInput[0]!.content).toEqual([
+        { type: 'input_image', image_url: largeImageUrl },
+        { type: 'input_text', text: largeUtf8Text },
+      ]);
+      expect(retryInput[4]).toEqual({ type: 'message', role: 'user', content: 'Follow-up after eviction 3' });
+    });
+  });
+
+  it('loads hydrated LazyText items at route-target before cross-protocol translation to Chat Completions', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_lazy_xproto', key: 'sk-lazy-xproto', serverSecret: '44'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+    await seedUpstreamModel(repo, {
+      config: statefulConfig(0),
+      model: {
+        id: 'gpt-chat-only',
+        upstreamModelId: 'gpt-chat-only-wire',
+        endpoints: { openaiChatCompletions: {} },
+      },
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const largeText = `Cross-protocol lazy body 中文\n${'segment-content-line\n'.repeat(2_000)}`;
+    const seenChatBodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+
+    await withMockedFetch(async request => {
+      const parsed = await request.json() as { messages: Array<{ role: string; content: unknown }> };
+      seenChatBodies.push(parsed);
+      const n = seenChatBodies.length;
+      const chunk = {
+        id: `chatcmpl_${n}`,
+        object: 'chat.completion.chunk',
+        created: 1_700_000_000,
+        model: 'gpt-chat-only-wire',
+        choices: [{ index: 0, delta: { role: 'assistant', content: `Chat reply ${n}` }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+      };
+      return sseResponse(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+    }, async () => {
+      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-chat-only',
+          stream: false,
+          store: true,
+          input: largeText,
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect((await db.prepare('SELECT COUNT(*) AS count FROM responses_item_blobs').first<{ count: number }>())?.count).toBe(1);
+
+      const getSpy = vi.spyOn(files, 'get');
+      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-chat-only',
+          stream: false,
+          store: true,
+          previous_response_id: t1Id,
+          input: 'Follow-up across protocol',
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(seenChatBodies).toHaveLength(2);
+      expect(seenChatBodies[1]!.messages[0]).toEqual({ role: 'user', content: largeText });
+      expect(seenChatBodies[1]!.messages.at(-1)).toEqual({ role: 'user', content: 'Follow-up across protocol' });
     });
   });
 });

@@ -4,6 +4,7 @@ import {
   service,
 } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
+import type { LazyTextBlobStore } from '@floway-dev/protocols/common';
 import type {
   UpstreamModel,
   UpstreamServices,
@@ -21,6 +22,7 @@ export const createCopilotCompressImagesStage = <Payload>(options: {
     payload: Payload,
     upstreamModelId: string,
     imageProcessor: ImageProcessor,
+    fileStore?: LazyTextBlobStore,
   ) => Promise<Payload>;
 }) =>
   defineStep({
@@ -41,6 +43,7 @@ export const createCopilotCompressImagesStage = <Payload>(options: {
         req.payload,
         req.model.upstreamModelId,
         scope.services.imageProcessor,
+        scope.services.fileStore,
       ),
     }),
   });

@@ -1,5 +1,6 @@
 import { hashOpenAIResponsesJson } from '@floway-dev/gateway-repo';
-import { encodeHex } from '@floway-dev/protocols/common';
+import type { PolyHashKey } from '@floway-dev/poly-hash';
+import { encodeHex, type TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   OpenAIResponsesAssistantInputContent,
@@ -25,8 +26,8 @@ export const openaiResponsesItemId = (item: object): string | null => {
   return typeof id === 'string' && id.length > 0 ? id : null;
 };
 
-export const hashOpenAIResponsesItem = async (item: unknown): Promise<string> =>
-  await hashOpenAIResponsesJson(item);
+export const hashOpenAIResponsesItem = (item: unknown, polyHashKey: PolyHashKey): string =>
+  hashOpenAIResponsesJson(item, polyHashKey);
 
 export const createOpenAIResponsesStorageKey = (): string => {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -38,10 +39,10 @@ export const createOpenAIResponsesStorageKey = (): string => {
 // `type: 'input_text'` rather than `type: 'output_text'`, then refuse those same
 // items when echoed back as input. Normalize assistant `input_text` -> `output_text`
 // while leaving user/system/developer messages untouched.
-const normalizeAssistantContentBlocks = (
-  content: string | OpenAIResponsesAssistantInputContent[],
-): string | OpenAIResponsesAssistantInputContent[] => {
-  if (typeof content === 'string') return content;
+const normalizeAssistantContentBlocks = <TText extends TextValue>(
+  content: TText | OpenAIResponsesAssistantInputContent<TText>[],
+): TText | OpenAIResponsesAssistantInputContent<TText>[] => {
+  if (!Array.isArray(content)) return content;
   let mutated = false;
   const next = content.map(block => {
     if (block.type !== 'input_text') return block;
@@ -51,22 +52,22 @@ const normalizeAssistantContentBlocks = (
   return mutated ? next : content;
 };
 
-const normalizeAssistantItem = (
-  item: CanonicalOpenAIResponsesInputItem,
-): CanonicalOpenAIResponsesInputItem => {
+const normalizeAssistantItem = <TText extends TextValue>(
+  item: CanonicalOpenAIResponsesInputItem<TText>,
+): CanonicalOpenAIResponsesInputItem<TText> => {
   if (item.type !== 'message' || item.role !== 'assistant') return item;
   const next = normalizeAssistantContentBlocks(item.content);
-  return next === item.content ? item : { ...item, content: next } as CanonicalOpenAIResponsesInputItem;
+  return next === item.content ? item : { ...item, content: next } as CanonicalOpenAIResponsesInputItem<TText>;
 };
 
-export const normalizeAssistantInputText = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
-): CanonicalOpenAIResponsesInputItem[] => {
+export const normalizeAssistantInputText = <TText extends TextValue = string>(
+  input: readonly CanonicalOpenAIResponsesInputItem<TText>[],
+): CanonicalOpenAIResponsesInputItem<TText>[] => {
   let mutated = false;
   const next = input.map(item => {
     const replaced = normalizeAssistantItem(item);
     if (replaced !== item) mutated = true;
     return replaced;
   });
-  return mutated ? next : (input as CanonicalOpenAIResponsesInputItem[]);
+  return mutated ? next : (input as CanonicalOpenAIResponsesInputItem<TText>[]);
 };

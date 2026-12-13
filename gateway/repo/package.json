@@ -25,6 +25,7 @@
     "@floway-dev/gateway-agent-setup": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/platform": "workspace:*",
+    "@floway-dev/poly-hash": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@noble/hashes": "^2.2.0",

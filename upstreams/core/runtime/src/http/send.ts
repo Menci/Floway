@@ -19,6 +19,11 @@ import {
   unwrapSecret,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
+import {
+  containsLazyText,
+  unspillAllLazyText,
+  type LazyTextBlobStore,
+} from '@floway-dev/protocols/common';
 
 const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
   headers.map(([name, value]): [string, string] => [name, unwrapSecret(value)]);
@@ -350,6 +355,7 @@ export interface SendHttpOptions {
   readonly fetcher: Fetcher;
   readonly signal: AbortSignal;
   readonly capture?: HttpCapture;
+  readonly fileStore?: LazyTextBlobStore;
 }
 
 export type SendHttpResult =
@@ -377,7 +383,18 @@ export const sendHttp = async (
     return { ok: false, error: abortedHttpTransportFailure(options.signal) };
   }
 
-  const serialized = serializeHttpRequestBody(req.body, req.headers);
+  let body = req.body;
+  if (body.kind === 'json' && containsLazyText(body.value)) {
+    body = {
+      kind: 'json',
+      value: await unspillAllLazyText(body.value, options.fileStore),
+    };
+    if (options.signal.aborted) {
+      return { ok: false, error: abortedHttpTransportFailure(options.signal) };
+    }
+  }
+
+  const serialized = serializeHttpRequestBody(body, req.headers);
   let wireBody: FetchInit['body'] = serialized.body;
   let recorder: HttpCaptureRecorder | undefined;
   let bodyTee: ReplayableBodyTee | undefined;

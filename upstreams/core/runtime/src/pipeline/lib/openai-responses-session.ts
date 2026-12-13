@@ -8,8 +8,16 @@ import {
   type PolyHashKey,
 } from '@floway-dev/poly-hash';
 import {
+  concatTextValues,
   isJsonObject,
+  isJsonOmittedValue,
   isOpenAIErrorBody,
+  isTextValue,
+  isTextValueNonEmpty,
+  writeCanonicalJsonToPolyHasher,
+  writeCanonicalObjectToPolyHasher,
+  writePolyHashJsonString,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
@@ -24,120 +32,18 @@ const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 export const UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN = 'floway:egress-prefix:v2';
 const PREFIX_HASH_OUTPUT_PREFIX = 'v2:';
 
-const JSON_STRING_ESCAPE_CHUNK_CHARS = 32 * 1024;
-
 export const deriveUpstreamResponsesPrefixHashKey = (
   secret: string | Uint8Array,
 ): PolyHashKey => derivePolyHashKey(secret, UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN);
 
-// Strings without quotes, backslashes, ASCII control chars, or UTF-16 surrogates
-// need no JSON escaping and can be framed directly without copying multi-MB values.
-const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f\ud800-\udfff]/;
-
-const writeJsonString = (value: string, write: (chunk: string) => void): void => {
-  if (!NEEDS_JSON_ESCAPE_PATTERN.test(value)) {
-    write('"');
-    write(value);
-    write('"');
-    return;
-  }
-  if (value.length < JSON_STRING_ESCAPE_CHUNK_CHARS) {
-    write(JSON.stringify(value));
-    return;
-  }
-  write('"');
-  for (let offset = 0; offset < value.length;) {
-    let end = Math.min(value.length, offset + JSON_STRING_ESCAPE_CHUNK_CHARS);
-    if (end < value.length) {
-      const lastCode = value.charCodeAt(end - 1);
-      const nextCode = value.charCodeAt(end);
-      if (lastCode >= 0xd800 && lastCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
-        end += 1;
-      }
-    }
-    const escaped = JSON.stringify(value.slice(offset, end));
-    write(escaped.slice(1, -1));
-    offset = end;
-  }
-  write('"');
+const digestWith = (
+  key: PolyHashKey,
+  emit: (hasher: PolyHasher) => void,
+): PolyHashDigest => {
+  const hasher = createPolyHasher(key);
+  emit(hasher);
+  return hasher.digest();
 };
-
-const isJsonOmittedValue = (value: unknown): boolean =>
-  value === undefined || typeof value === 'function' || typeof value === 'symbol';
-
-const writeCanonicalObject = (
-  obj: Readonly<Record<string, unknown>>,
-  write: (chunk: string) => void,
-  keepKey?: (key: string, value: unknown) => boolean,
-  writeValue?: (key: string, value: unknown, write: (chunk: string) => void) => void,
-): void => {
-  const keys = Object.keys(obj);
-  if (keys.length > 1) keys.sort();
-  write('{');
-  let first = true;
-  for (const key of keys) {
-    const entry = obj[key];
-    if (isJsonOmittedValue(entry)) continue;
-    if (keepKey !== undefined && !keepKey(key, entry)) continue;
-    if (!first) write(',');
-    first = false;
-    writeJsonString(key, write);
-    write(':');
-    if (writeValue !== undefined) {
-      writeValue(key, entry, write);
-    } else {
-      writeCanonicalJson(entry, write);
-    }
-  }
-  write('}');
-};
-
-// Streams deterministic key-sorted JSON directly from immutable JS values
-// without allocating cloned objects, mutating keys, or creating generator frames.
-const writeCanonicalJson = (value: unknown, write: (chunk: string) => void): void => {
-  if (typeof value === 'string') {
-    writeJsonString(value, write);
-    return;
-  }
-  if (typeof value === 'number') {
-    write(Number.isFinite(value) ? String(value) : 'null');
-    return;
-  }
-  if (typeof value === 'boolean') {
-    write(value ? 'true' : 'false');
-    return;
-  }
-  if (value === null || typeof value !== 'object') {
-    write('null');
-    return;
-  }
-  if (Array.isArray(value)) {
-    write('[');
-    for (let index = 0; index < value.length; index++) {
-      if (index > 0) write(',');
-      const entry = value[index];
-      if (isJsonOmittedValue(entry)) {
-        write('null');
-      } else {
-        writeCanonicalJson(entry, write);
-      }
-    }
-    write(']');
-    return;
-  }
-  writeCanonicalObject(value as Readonly<Record<string, unknown>>, write);
-};
-
-const stringifyWith = (emit: (write: (chunk: string) => void) => void): string => {
-  let out = '';
-  emit(chunk => {
-    out += chunk;
-  });
-  return out;
-};
-
-const stringifyCanonicalJson = (value: unknown): string =>
-  stringifyWith(write => writeCanonicalJson(value, write));
 
 // Canonical JSON serialization escapes every ASCII control character (including
 // `\n`), so newline-delimiting records inside one associative Poly130 byte
@@ -152,24 +58,24 @@ export const formatUpstreamResponsesPrefixHash = (
 // Wrap parsed vs unparseable upstream-emitted JSON strings in disjoint objects
 // so semantically identical JSON re-serialized with different whitespace or key
 // order converges without colliding with raw invalid JSON strings.
-const writeStringifiedJsonCanonical = (raw: string, write: (chunk: string) => void): void => {
+const writeStringifiedJsonCanonical = (raw: string, hasher: PolyHasher): void => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    write('{"raw":');
-    writeJsonString(raw, write);
-    write('}');
+    hasher.updateUtf8String('{"raw":');
+    writePolyHashJsonString(raw, hasher);
+    hasher.updateUtf8String('}');
     return;
   }
-  write('{"parsed":');
-  writeCanonicalJson(parsed, write);
-  write('}');
+  hasher.updateUtf8String('{"parsed":');
+  writeCanonicalJsonToPolyHasher(parsed, hasher);
+  hasher.updateUtf8String('}');
 };
 
 type PureTextPart =
-  | { readonly type: 'output_text' | 'input_text'; readonly field: 'text'; readonly value: string }
-  | { readonly type: 'refusal'; readonly field: 'refusal'; readonly value: string };
+  | { readonly type: 'output_text' | 'input_text'; readonly field: 'text'; readonly value: TextValue }
+  | { readonly type: 'refusal'; readonly field: 'refusal'; readonly value: TextValue };
 
 const effectiveContentPartType = (
   part: Readonly<Record<string, unknown>>,
@@ -212,7 +118,7 @@ const extractNormalizedPureTextPart = (
   }
   const field = effectiveType === 'refusal' ? 'refusal' : 'text';
   const textValue = part[field];
-  if (typeof textValue !== 'string') return null;
+  if (!isTextValue(textValue)) return null;
 
   for (const key in part) {
     if (!Object.hasOwn(part, key) || key === 'type' || key === field) continue;
@@ -226,44 +132,44 @@ const extractNormalizedPureTextPart = (
     : { type: effectiveType, field: 'text', value: textValue };
 };
 
-const writePureTextPart = (part: PureTextPart, write: (chunk: string) => void): void => {
+const writePureTextPart = (part: PureTextPart, hasher: PolyHasher): void => {
   if (part.field === 'text') {
-    write('{"text":');
-    writeJsonString(part.value, write);
-    write(',"type":');
-    writeJsonString(part.type, write);
-    write('}');
+    hasher.updateUtf8String('{"text":');
+    writePolyHashJsonString(part.value, hasher);
+    hasher.updateUtf8String(',"type":');
+    writePolyHashJsonString(part.type, hasher);
+    hasher.updateUtf8String('}');
   } else {
-    write('{"refusal":');
-    writeJsonString(part.value, write);
-    write(',"type":"refusal"}');
+    hasher.updateUtf8String('{"refusal":');
+    writePolyHashJsonString(part.value, hasher);
+    hasher.updateUtf8String(',"type":"refusal"}');
   }
 };
 
 const writeNormalizedContentPart = (
   part: unknown,
   isAssistant: boolean,
-  write: (chunk: string) => void,
+  hasher: PolyHasher,
 ): void => {
   if (!isJsonObject(part)) {
-    writeCanonicalJson(part, write);
+    writeCanonicalJsonToPolyHasher(part, hasher);
     return;
   }
   const effectiveType = effectiveContentPartType(part, isAssistant);
-  writeCanonicalObject(
+  writeCanonicalObjectToPolyHasher(
     part,
-    write,
+    hasher,
     (key, value) => keepContentPartKey(effectiveType, key, value),
     (key, value, out) => {
-      writeCanonicalJson(key === 'type' ? effectiveType : value, out);
+      writeCanonicalJsonToPolyHasher(key === 'type' ? effectiveType : value, out);
     },
   );
 };
 
 const mergePureTextParts = (left: PureTextPart, right: PureTextPart): PureTextPart =>
   left.field === 'refusal'
-    ? { type: 'refusal', field: 'refusal', value: left.value + right.value }
-    : { type: left.type, field: 'text', value: left.value + right.value };
+    ? { type: 'refusal', field: 'refusal', value: concatTextValues(left.value, right.value) }
+    : { type: left.type, field: 'text', value: concatTextValues(left.value, right.value) };
 
 // Stream coalesced content parts directly without cloning parts or allocating
 // an intermediate array: adjacent plain text parts of the same type merge and
@@ -272,9 +178,9 @@ const mergePureTextParts = (left: PureTextPart, right: PureTextPart): PureTextPa
 const writeCoalescedContentParts = (
   parts: readonly unknown[],
   isAssistant: boolean,
-  write: (chunk: string) => void,
+  hasher: PolyHasher,
 ): void => {
-  write('[');
+  hasher.updateUtf8String('[');
   let first = true;
   let pendingPure: PureTextPart | null = null;
 
@@ -282,37 +188,37 @@ const writeCoalescedContentParts = (
     const pure = extractNormalizedPureTextPart(rawPart, isAssistant);
     if (pure === null) {
       if (pendingPure !== null) {
-        if (!first) write(',');
+        if (!first) hasher.updateUtf8String(',');
         first = false;
-        writePureTextPart(pendingPure, write);
+        writePureTextPart(pendingPure, hasher);
         pendingPure = null;
       }
-      if (!first) write(',');
+      if (!first) hasher.updateUtf8String(',');
       first = false;
-      writeNormalizedContentPart(rawPart, isAssistant, write);
+      writeNormalizedContentPart(rawPart, isAssistant, hasher);
       continue;
     }
-    if (pure.value === '') continue;
+    if (!isTextValueNonEmpty(pure.value)) continue;
     if (pendingPure !== null && pendingPure.type === pure.type) {
       pendingPure = mergePureTextParts(pendingPure, pure);
     } else {
       if (pendingPure !== null) {
-        if (!first) write(',');
+        if (!first) hasher.updateUtf8String(',');
         first = false;
-        writePureTextPart(pendingPure, write);
+        writePureTextPart(pendingPure, hasher);
       }
       pendingPure = pure;
     }
   }
   if (pendingPure !== null) {
-    if (!first) write(',');
-    writePureTextPart(pendingPure, write);
+    if (!first) hasher.updateUtf8String(',');
+    writePureTextPart(pendingPure, hasher);
   }
-  write(']');
+  hasher.updateUtf8String(']');
 };
 
 const keepItemKey = (
-  type: CanonicalOpenAIResponsesInputItem['type'],
+  type: CanonicalOpenAIResponsesInputItem<TextValue>['type'],
   key: string,
   value: unknown,
 ): boolean => {
@@ -346,21 +252,21 @@ const keepItemKey = (
 
 const writeShellCallOutputEntries = (
   entries: readonly unknown[],
-  write: (chunk: string) => void,
+  hasher: PolyHasher,
 ): void => {
-  write('[');
+  hasher.updateUtf8String('[');
   for (let index = 0; index < entries.length; index++) {
-    if (index > 0) write(',');
+    if (index > 0) hasher.updateUtf8String(',');
     const entry = entries[index];
     if (isJsonOmittedValue(entry)) {
-      write('null');
+      hasher.updateUtf8String('null');
     } else if (isJsonObject(entry)) {
-      writeCanonicalObject(entry, write, key => key !== 'created_by');
+      writeCanonicalObjectToPolyHasher(entry, hasher, key => key !== 'created_by');
     } else {
-      writeCanonicalJson(entry, write);
+      writeCanonicalJsonToPolyHasher(entry, hasher);
     }
   }
-  write(']');
+  hasher.updateUtf8String(']');
 };
 
 // Fingerprint-only streaming item canonicalization (never sent upstream and
@@ -368,25 +274,25 @@ const writeShellCallOutputEntries = (
 // keys via `keepItemKey`, normalizes `function_call.arguments` as semantic
 // JSON, and streams coalesced content parts directly into the hash sink.
 const writeCanonicalItem = (
-  item: CanonicalOpenAIResponsesInputItem,
-  write: (chunk: string) => void,
+  item: CanonicalOpenAIResponsesInputItem<TextValue>,
+  hasher: PolyHasher,
 ): void => {
   const type = item.type;
   const record = item as unknown as Readonly<Record<string, unknown>>;
-  writeCanonicalObject(
+  writeCanonicalObjectToPolyHasher(
     record,
-    write,
+    hasher,
     (key, value) => keepItemKey(type, key, value),
     (key, value, out) => {
       if (type === 'message' && key === 'content') {
         const isAssistant = record.role === 'assistant';
-        if (typeof value === 'string') {
-          if (value === '') {
-            out('[]');
+        if (isTextValue(value)) {
+          if (!isTextValueNonEmpty(value)) {
+            out.updateUtf8String('[]');
           } else {
-            out('[');
+            out.updateUtf8String('[');
             writePureTextPart({ type: isAssistant ? 'output_text' : 'input_text', field: 'text', value }, out);
-            out(']');
+            out.updateUtf8String(']');
           }
           return;
         }
@@ -404,24 +310,25 @@ const writeCanonicalItem = (
         writeShellCallOutputEntries(value, out);
         return;
       }
-      writeCanonicalJson(value, out);
+      writeCanonicalJsonToPolyHasher(value, out);
     },
   );
 };
 
 type NormalizedContentPart =
   | { readonly kind: 'pure'; readonly part: PureTextPart }
-  | { readonly kind: 'canonical-json'; readonly json: string };
+  | { readonly kind: 'canonical-digest'; readonly digest: PolyHashDigest };
 
-type CanonicalFieldEntry = readonly [key: string, canonicalJson: string];
+type CanonicalFieldEntry = readonly [key: string, canonicalDigest: PolyHashDigest];
 
 const EMPTY_CONTENT_PARTS: readonly NormalizedContentPart[] = [];
 const EMPTY_EXTRA_ENTRIES: readonly CanonicalFieldEntry[] = [];
 const FIXED_ASSISTANT_KEYS = ['content', 'role', 'type'] as const;
 
-// Scalar-only representation of a buffered assistant message so
-// `UpstreamResponsesPrefixState` retains zero references to request payloads
-// while supporting associative cross-boundary merging.
+// Buffered assistant message holding precomputed digests and immutable
+// `TextValue`s detached from request payload containers so
+// `UpstreamResponsesPrefixState` supports associative cross-boundary merging
+// without retaining outer request objects.
 interface PendingAssistantMessage {
   readonly extraEntries: readonly CanonicalFieldEntry[];
   readonly extraKey: string;
@@ -429,6 +336,7 @@ interface PendingAssistantMessage {
 }
 
 const coalesceNormalizedContentParts = (
+  key: PolyHashKey,
   rawParts: readonly unknown[],
   isAssistant: boolean,
 ): readonly NormalizedContentPart[] => {
@@ -437,12 +345,12 @@ const coalesceNormalizedContentParts = (
     const pure = extractNormalizedPureTextPart(rawPart, isAssistant);
     if (pure === null) {
       coalesced.push({
-        kind: 'canonical-json',
-        json: stringifyWith(write => writeNormalizedContentPart(rawPart, isAssistant, write)),
+        kind: 'canonical-digest',
+        digest: digestWith(key, hasher => writeNormalizedContentPart(rawPart, isAssistant, hasher)),
       });
       continue;
     }
-    if (pure.value === '') continue;
+    if (!isTextValueNonEmpty(pure.value)) continue;
     const prev = coalesced.at(-1);
     if (prev?.kind === 'pure' && prev.part.type === pure.type) {
       coalesced[coalesced.length - 1] = {
@@ -475,6 +383,7 @@ const mergeNormalizedContentParts = (
 };
 
 const extractAssistantExtraEntries = (
+  polyKey: PolyHashKey,
   record: Readonly<Record<string, unknown>>,
 ): { readonly extraEntries: readonly CanonicalFieldEntry[]; readonly extraKey: string } => {
   let extraKeys: string[] | null = null;
@@ -489,93 +398,100 @@ const extractAssistantExtraEntries = (
     return { extraEntries: EMPTY_EXTRA_ENTRIES, extraKey: '' };
   }
   if (extraKeys.length > 1) extraKeys.sort();
-  const extraEntries: CanonicalFieldEntry[] = extraKeys.map(key => [key, stringifyCanonicalJson(record[key])]);
-  const extraKey = stringifyWith(write => {
-    for (let index = 0; index < extraEntries.length; index++) {
-      if (index > 0) write(',');
-      writeJsonString(extraEntries[index]![0], write);
-      write(':');
-      write(extraEntries[index]![1]);
-    }
-  });
+  const extraEntries: CanonicalFieldEntry[] = extraKeys.map(key => [
+    key,
+    digestWith(polyKey, hasher => writeCanonicalJsonToPolyHasher(record[key], hasher)),
+  ]);
+  const extraKey = finalizePolyHashHex(
+    polyKey,
+    digestWith(polyKey, hasher => {
+      for (let index = 0; index < extraEntries.length; index++) {
+        if (index > 0) hasher.updateUtf8String(',');
+        writePolyHashJsonString(extraEntries[index]![0], hasher);
+        hasher.updateUtf8String(':');
+        hasher.updateDigest(extraEntries[index]![1]);
+      }
+    }),
+  );
   return { extraEntries, extraKey };
 };
 
 const toPendingAssistantMessage = (
-  item: CanonicalOpenAIResponsesInputItem,
+  key: PolyHashKey,
+  item: CanonicalOpenAIResponsesInputItem<TextValue>,
 ): PendingAssistantMessage | null => {
   if (item.type !== 'message') return null;
   const record = item as unknown as Readonly<Record<string, unknown>>;
   if (record.role !== 'assistant') return null;
   let content: readonly NormalizedContentPart[];
-  if (typeof record.content === 'string') {
-    content = record.content === ''
+  if (isTextValue(record.content)) {
+    content = !isTextValueNonEmpty(record.content)
       ? EMPTY_CONTENT_PARTS
       : [{ kind: 'pure', part: { type: 'output_text', field: 'text', value: record.content } }];
   } else if (Array.isArray(record.content)) {
-    content = coalesceNormalizedContentParts(record.content, true);
+    content = coalesceNormalizedContentParts(key, record.content, true);
   } else {
     return null;
   }
-  const { extraEntries, extraKey } = extractAssistantExtraEntries(record);
+  const { extraEntries, extraKey } = extractAssistantExtraEntries(key, record);
   return { extraEntries, extraKey, content };
 };
 
 const writeNormalizedContentParts = (
   parts: readonly NormalizedContentPart[],
-  write: (chunk: string) => void,
+  hasher: PolyHasher,
 ): void => {
-  write('[');
+  hasher.updateUtf8String('[');
   for (let index = 0; index < parts.length; index++) {
-    if (index > 0) write(',');
+    if (index > 0) hasher.updateUtf8String(',');
     const entry = parts[index]!;
     if (entry.kind === 'pure') {
-      writePureTextPart(entry.part, write);
+      writePureTextPart(entry.part, hasher);
     } else {
-      write(entry.json);
+      hasher.updateDigest(entry.digest);
     }
   }
-  write(']');
+  hasher.updateUtf8String(']');
 };
 
 const writePendingAssistantMessage = (
   pending: PendingAssistantMessage,
-  write: (chunk: string) => void,
+  hasher: PolyHasher,
 ): void => {
   if (pending.extraEntries.length === 0) {
-    write('{"content":');
-    writeNormalizedContentParts(pending.content, write);
-    write(',"role":"assistant","type":"message"}');
+    hasher.updateUtf8String('{"content":');
+    writeNormalizedContentParts(pending.content, hasher);
+    hasher.updateUtf8String(',"role":"assistant","type":"message"}');
     return;
   }
-  write('{');
+  hasher.updateUtf8String('{');
   let extraIndex = 0;
   let fixedIndex = 0;
   let first = true;
   while (extraIndex < pending.extraEntries.length || fixedIndex < FIXED_ASSISTANT_KEYS.length) {
-    if (!first) write(',');
+    if (!first) hasher.updateUtf8String(',');
     first = false;
     const extra = pending.extraEntries[extraIndex];
     const fixedKey = FIXED_ASSISTANT_KEYS[fixedIndex];
     if (extra !== undefined && (fixedKey === undefined || extra[0] < fixedKey)) {
-      writeJsonString(extra[0], write);
-      write(':');
-      write(extra[1]);
+      writePolyHashJsonString(extra[0], hasher);
+      hasher.updateUtf8String(':');
+      hasher.updateDigest(extra[1]);
       extraIndex += 1;
     } else {
-      writeJsonString(fixedKey!, write);
-      write(':');
+      writePolyHashJsonString(fixedKey!, hasher);
+      hasher.updateUtf8String(':');
       if (fixedKey === 'content') {
-        writeNormalizedContentParts(pending.content, write);
+        writeNormalizedContentParts(pending.content, hasher);
       } else if (fixedKey === 'role') {
-        write('"assistant"');
+        hasher.updateUtf8String('"assistant"');
       } else {
-        write('"message"');
+        hasher.updateUtf8String('"message"');
       }
       fixedIndex += 1;
     }
   }
-  write('}');
+  hasher.updateUtf8String('}');
 };
 
 // Incremental Poly130 prefix state that buffers a trailing canonical assistant
@@ -598,23 +514,21 @@ const flushPendingAssistantToHasher = (
   pending: PendingAssistantMessage | null,
 ): null => {
   if (pending !== null) {
-    const write = (chunk: string): void => {
-      hasher.updateUtf8String(chunk);
-    };
-    writePendingAssistantMessage(pending, write);
+    writePendingAssistantMessage(pending, hasher);
     hasher.updateUtf8String(RECORD_DELIMITER);
   }
   return null;
 };
 
 const feedItemToPrefixHasher = (
+  key: PolyHashKey,
   hasher: PolyHasher,
   pending: PendingAssistantMessage | null,
-  item: CanonicalOpenAIResponsesInputItem,
+  item: CanonicalOpenAIResponsesInputItem<TextValue>,
 ): PendingAssistantMessage | null => {
   if (item.type === 'reasoning') return pending;
 
-  const assistant = toPendingAssistantMessage(item);
+  const assistant = toPendingAssistantMessage(key, item);
   if (assistant !== null) {
     if (pending !== null && pending.extraKey === assistant.extraKey) {
       return {
@@ -628,10 +542,7 @@ const feedItemToPrefixHasher = (
   }
 
   flushPendingAssistantToHasher(hasher, pending);
-  const write = (chunk: string): void => {
-    hasher.updateUtf8String(chunk);
-  };
-  writeCanonicalItem(item, write);
+  writeCanonicalItem(item, hasher);
   hasher.updateUtf8String(RECORD_DELIMITER);
   return null;
 };
@@ -639,13 +550,13 @@ const feedItemToPrefixHasher = (
 export const advanceUpstreamResponsesPrefixStateMany = (
   key: PolyHashKey,
   initialState: UpstreamResponsesPrefixState,
-  items: readonly CanonicalOpenAIResponsesInputItem[],
+  items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): UpstreamResponsesPrefixState => {
   if (items.length === 0) return initialState;
   const hasher = createPolyHasher(key, initialState.sealedDigest);
   let pending = initialState.pendingAssistantMessage;
   for (const item of items) {
-    pending = feedItemToPrefixHasher(hasher, pending, item);
+    pending = feedItemToPrefixHasher(key, hasher, pending, item);
   }
   return {
     sealedDigest: hasher.digest(),
@@ -674,9 +585,7 @@ export const computeUpstreamResponsesPrefixSeed = (
   upstreamModelId: string,
 ): PolyHashDigest => {
   const hasher = createPolyHasher(key);
-  writeCanonicalJson([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, scopeKey, upstreamModelId], chunk => {
-    hasher.updateUtf8String(chunk);
-  });
+  writeCanonicalJsonToPolyHasher([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, scopeKey, upstreamModelId], hasher);
   hasher.updateUtf8String(RECORD_DELIMITER);
   return hasher.digest();
 };
@@ -684,7 +593,7 @@ export const computeUpstreamResponsesPrefixSeed = (
 export const advanceUpstreamResponsesPrefixHashMany = (
   key: PolyHashKey,
   seedDigest: PolyHashDigest,
-  items: readonly CanonicalOpenAIResponsesInputItem[],
+  items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): string =>
   finalizeUpstreamResponsesPrefixHash(
     key,
@@ -705,7 +614,7 @@ export interface UpstreamResponsesPrefixScan {
 }
 
 const findOpenAIResponsesBoundaryIndices = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): number[] => {
   const boundaries: number[] = [];
   let sawNonReasoningInRun = false;
@@ -730,7 +639,7 @@ const findOpenAIResponsesBoundaryIndices = (
 export const scanOpenAIResponsesPrefixCandidates = (
   key: PolyHashKey,
   seedDigest: PolyHashDigest,
-  input: readonly CanonicalOpenAIResponsesInputItem[],
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): UpstreamResponsesPrefixScan => {
   const initialState = createUpstreamResponsesPrefixState(seedDigest);
   const boundariesAsc = findOpenAIResponsesBoundaryIndices(input);
@@ -748,7 +657,7 @@ export const scanOpenAIResponsesPrefixCandidates = (
   const hasher = createPolyHasher(key, seedDigest);
   let pending: PendingAssistantMessage | null = null;
   for (let index = 0; index < maxSplit; index++) {
-    pending = feedItemToPrefixHasher(hasher, pending, input[index]!);
+    pending = feedItemToPrefixHasher(key, hasher, pending, input[index]!);
     const nextLength = index + 1;
     if (boundarySet.has(nextLength)) {
       // `input[nextLength]` is guaranteed non-boundary (neither assistant
@@ -787,7 +696,7 @@ export const outputItemsToReplayableInputItems = (
 };
 
 export const findLastCompactionIndex = (
-  items: readonly CanonicalOpenAIResponsesInputItem[],
+  items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): number => {
   for (let index = items.length - 1; index >= 0; index--) {
     if (isOpenAIResponsesCompactionItem(items[index]!)) return index;

@@ -9,7 +9,7 @@ import {
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWebSocketSession,
 } from './session-store.ts';
-import { protocolError, type GatewayServices } from '../../../common/index.ts';
+import { protocolError, responsesPrefixHashKeyFor, type GatewayServices } from '../../../common/index.ts';
 import type { StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
 import {
   createStream,
@@ -19,7 +19,8 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
+import type { PolyHashKey } from '@floway-dev/poly-hash';
+import type { OpenAIErrorBodyEx, TextValue } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
@@ -77,23 +78,24 @@ const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   }
 };
 
-const finalizedRowForItem = async (
+const finalizedRowForItem = (
   apiKeyId: string,
   item: OpenAIResponsesOutputItemEx,
-): Promise<StoredOpenAIResponsesItem> => {
+  polyHashKey: PolyHashKey,
+): StoredOpenAIResponsesItem => {
   const id = openaiResponsesItemId(item);
   if (id === null) throw new TypeError(`OpenAI Responses ${item.type} output has no id`);
   return {
     id,
     apiKeyId,
     payload: { item },
-    itemHash: await hashOpenAIResponsesItem(item),
+    itemHash: hashOpenAIResponsesItem(item, polyHashKey),
     refreshedAt: Date.now(),
   };
 };
 
 export const resolveSessionInput = async <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id' | 'store'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id' | 'store'>,
 >(
   originalPayload: TPayload,
   services: GatewayServices,
@@ -111,6 +113,7 @@ export const resolveSessionInput = async <
   const statePolicy = {
     apiKeyId: services.auth.apiKey.id,
     retentionSeconds: services.auth.clientSettings.openaiResponsesRetentionSeconds.value,
+    polyHashKey: responsesPrefixHashKeyFor(services.auth),
   };
   const store = wsSession !== undefined
     ? wsSession.createStore(
@@ -147,7 +150,7 @@ export const resolveSessionInput = async <
 
   // Stage user-supplied items from the original payload (not the expanded
   // `item_reference` prefix) so the next snapshot appends only new user items.
-  await store.stageInputItems(originalPayload.input);
+  store.stageInputItems(originalPayload.input);
 
   return {
     ok: true,
@@ -186,7 +189,7 @@ export const createOpenAIResponsesTurnCommitter = (
       if (!store.writesState) return;
       if (isOpenAIResponsesCompactionItem(item)) sawCompactionItem = true;
       if (finalizedOutputIds.has(outputIndex)) return;
-      const row = await finalizedRowForItem(store.apiKeyId, item);
+      const row = finalizedRowForItem(store.apiKeyId, item, store.polyHashKey);
       await store.persistOutputItem(row);
       finalizedOutputIds.set(outputIndex, row.id);
     },

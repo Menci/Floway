@@ -27,7 +27,7 @@ export const CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS = [
 ] as const;
 
 // Derives deterministic Codex session identity, cleaned client metadata, turn
-// metadata overrides, and Lite mode from the caller's unmodified payload and
+// metadata overrides, and Lite mode from the caller's unspilled payload and
 // filtered hint headers. Runs ahead of Standard default-instruction injection
 // so Standard and Lite models hash identically when instructions are omitted.
 export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
@@ -35,7 +35,7 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
       'chatgpt.account': required<ChatGPTActiveAccount>(),
       'outbound.http.headers': required<HttpHeaders>(),
     },
@@ -44,18 +44,19 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
     },
   },
   execute: async (req, scope) => {
+    const payload = req['payload.unspilled'];
     const headers = req['outbound.http.headers'];
     const responsesLite = chatgptModelUsesResponsesLite(req.model);
 
-    const clientMetadata = { ...clientChatGPTClientMetadata(req.payload) };
+    const clientMetadata = { ...clientChatGPTClientMetadata(payload) };
     delete clientMetadata[CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY];
     const clientTurnMetadata = callerTurnMetadata(headers, clientMetadata);
 
     const identity = buildChatGPTRequestIdentity({
       headers,
       openaiDeviceId: req['chatgpt.account'].account.openaiDeviceId,
-      input: req.payload.input,
-      instructions: req.payload.instructions,
+      input: payload.input,
+      instructions: payload.instructions,
       clientMetadata,
       clientTurnMetadata,
     });

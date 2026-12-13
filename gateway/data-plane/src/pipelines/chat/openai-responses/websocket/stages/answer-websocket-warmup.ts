@@ -12,6 +12,7 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   openaiResponsesResultToEvents,
   type CanonicalOpenAIResponsesPayload,
@@ -38,7 +39,7 @@ export const answerOpenAIResponsesWebSocketWarmupStage = defineStep({
     needs: {
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
   },
   shortCircuit: {

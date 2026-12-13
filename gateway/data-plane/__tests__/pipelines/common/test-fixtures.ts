@@ -12,7 +12,8 @@ import { installDumpStubs, type DumpStubHandle } from '@floway-dev/gateway-dump/
 import type { ApiKey, Repo, User } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { initGatewayRuntimeBindingsResolver, type GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
-import { createInMemoryImageProcessor } from '@floway-dev/test-utils';
+import type { FileStore } from '@floway-dev/platform';
+import { createInMemoryImageProcessor, MemoryFileStore } from '@floway-dev/test-utils';
 import {
   upstreamRegistry,
   type ProtocolOp,
@@ -104,25 +105,32 @@ export const makeTestCandidate = (overrides: {
   ...(overrides.rules !== undefined ? { rules: overrides.rules } : {}),
 });
 
-export interface TestPipelineEnv {
-  readonly repo: InMemoryRepo;
+export interface TestPipelineEnv<TRepo extends Repo = InMemoryRepo> {
+  readonly repo: TRepo;
+  readonly fileStore: FileStore;
   readonly dumpStubs: DumpStubHandle;
   readonly bindings: GatewayRuntimeBindings;
   readonly services: GatewayServices;
 }
 
-export const createTestPipelineEnv = (options: {
+interface TestPipelineEnvBaseOptions {
   readonly auth?: Partial<GatewayAuth>;
   readonly dump?: DumpAccumulator | null;
   readonly runtimeLocation?: string;
-  readonly repo?: InMemoryRepo;
-} = {}): TestPipelineEnv => {
+  readonly fileStore?: FileStore;
+}
+
+export function createTestPipelineEnv<TRepo extends Repo>(options: TestPipelineEnvBaseOptions & { readonly repo: TRepo }): TestPipelineEnv<TRepo>;
+export function createTestPipelineEnv(options?: TestPipelineEnvBaseOptions): TestPipelineEnv<InMemoryRepo>;
+export function createTestPipelineEnv(options: TestPipelineEnvBaseOptions & { readonly repo?: Repo } = {}): TestPipelineEnv<Repo> {
   installMockUpstreamRegistrations();
   resetCompiledDataPlaneForTesting();
   const repo = options.repo ?? new InMemoryRepo();
+  const fileStore = options.fileStore ?? new MemoryFileStore();
   const dumpStubs = installDumpStubs(() => {}, () => {});
   const bindings: GatewayRuntimeBindings = {
-    repo: repo as Repo,
+    repo,
+    fileStore,
     imageProcessor: createInMemoryImageProcessor(),
     externalResourceFetcher: async () => new Response(null, { status: 404 }),
     dumpStore: dumpStubs.store,
@@ -136,8 +144,8 @@ export const createTestPipelineEnv = (options: {
     bindings,
     dump: options.dump ?? null,
   });
-  return { repo, dumpStubs, bindings, services };
-};
+  return { repo, fileStore, dumpStubs, bindings, services };
+}
 
 export const makeTestUpstreamRegistration = (
   kind: UpstreamRegistration['kind'],

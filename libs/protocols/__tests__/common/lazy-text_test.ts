@@ -1,0 +1,317 @@
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+
+import {
+  concatTextValues,
+  containsLazyText,
+  createLazyText,
+  encodeBase64,
+  encodeHex,
+  isJsonObject,
+  isLazyText,
+  isTextValue,
+  isTextValueNonEmpty,
+  lazy,
+  unspillAllLazyText,
+  unspillLazyFields,
+  unspillLazyText,
+  matchInlineDataUrlPrefix,
+  parseJSONWithRawNumbers,
+  writeJsonStringContent,
+  type ExternalBlobRef,
+  type LazyText,
+  type LazyTextBlobStore,
+  type UnspilledText,
+  type TextValue,
+} from '../../src/common/index.ts';
+import type { CanonicalOpenAIResponsesPayload } from '../../src/openai-responses/index.ts';
+import {
+  createPolyHasher,
+  derivePolyHashKey,
+  hashUtf8String,
+} from '@floway-dev/poly-hash';
+
+const TEST_KEY = derivePolyHashKey('lazy-text-test-secret', 'floway:test:v2');
+const textEncoder = new TextEncoder();
+
+const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
+  const copy = new Uint8Array(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', copy);
+  return encodeHex(new Uint8Array(digest));
+};
+
+const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: ExternalBlobRef; bytes: Uint8Array }> => {
+  const bytes = textEncoder.encode(text);
+  const hasher = createPolyHasher(TEST_KEY);
+  writeJsonStringContent(text, chunk => {
+    hasher.updateUtf8String(chunk);
+  });
+  const digest = hasher.digest();
+  return {
+    bytes,
+    blob: {
+      fileKey,
+      encoding: 'utf8',
+      rawByteLength: bytes.byteLength,
+      textByteLength: bytes.byteLength,
+      jsonEscapedByteLength: digest.byteLength,
+      sha256: await sha256Hex(bytes),
+      jsonEscapedPolyHash: digest,
+    },
+  };
+};
+
+const makeBase64Blob = async (fileKey: string, raw: Uint8Array): Promise<{ blob: ExternalBlobRef; base64: string }> => {
+  const base64 = encodeBase64(raw);
+  const digest = hashUtf8String(TEST_KEY, base64);
+  return {
+    base64,
+    blob: {
+      fileKey,
+      encoding: 'base64-binary',
+      rawByteLength: raw.byteLength,
+      textByteLength: base64.length,
+      jsonEscapedByteLength: base64.length,
+      sha256: await sha256Hex(raw),
+      jsonEscapedPolyHash: digest,
+    },
+  };
+};
+
+const makeStore = (entries: ReadonlyArray<readonly [string, Uint8Array]>): {
+  store: LazyTextBlobStore;
+  getSpy: ReturnType<typeof vi.fn<(key: string) => Promise<Uint8Array | null>>>;
+} => {
+  const map = new Map(entries);
+  const getSpy = vi.fn(async (key: string) => map.get(key) ?? null);
+  return {
+    store: { get: getSpy },
+    getSpy,
+  };
+};
+
+describe('LazyText pure-data rope', () => {
+  it('normalizes inline chunks, collapses blob-free values to plain strings, and rejects inconsistent digest lengths', async () => {
+    expect(createLazyText([])).toBe('');
+    expect(createLazyText([{ kind: 'inline', text: '' }])).toBe('');
+    expect(createLazyText([
+      { kind: 'inline', text: 'hel' },
+      { kind: 'inline', text: '' },
+      { kind: 'inline', text: 'lo' },
+    ])).toBe('hello');
+
+    const { blob } = await makeUtf8Blob('blob-1', 'world');
+    const lazy = createLazyText([
+      { kind: 'inline', text: '' },
+      { kind: 'inline', text: 'a' },
+      { kind: 'inline', text: 'b' },
+      { kind: 'blob', blob },
+      { kind: 'inline', text: '' },
+      { kind: 'inline', text: 'c' },
+      { kind: 'inline', text: 'd' },
+    ]);
+
+    expect(isLazyText(lazy)).toBe(true);
+    expect(isTextValue(lazy)).toBe(true);
+    expect(isJsonObject(lazy)).toBe(false);
+    expect(isTextValueNonEmpty(lazy)).toBe(true);
+    expect((lazy as LazyText).chunks).toEqual([
+      { kind: 'inline', text: 'ab' },
+      { kind: 'blob', blob },
+      { kind: 'inline', text: 'cd' },
+    ]);
+
+    expect(() => createLazyText([{
+      kind: 'blob',
+      blob: { ...blob, jsonEscapedByteLength: blob.jsonEscapedByteLength + 1 },
+    }])).toThrow(RangeError);
+  });
+
+  it('assembles strings and LazyText ropes via concatTextValues and lazy tagged templates without loading blobs', async () => {
+    expect(concatTextValues()).toBe('');
+    expect(concatTextValues('foo', 'bar')).toBe('foobar');
+    expect(lazy`plain literal`).toBe('plain literal');
+    expect(lazy`prefix-${'mid'}-suffix`).toBe('prefix-mid-suffix');
+    expect(isLazyText(lazy`prefix-${'mid'}-suffix`)).toBe(false);
+
+    const { blob } = await makeUtf8Blob('blob-concat', 'payload');
+    const middle = createLazyText([{ kind: 'blob', blob }]) as LazyText;
+    const wrapped = concatTextValues('<external_tool>', middle, '</external_tool>');
+    const templated = lazy`<external_tool>${middle}</external_tool>`;
+
+    expect(isLazyText(wrapped)).toBe(true);
+    expect((wrapped as LazyText).chunks).toEqual([
+      { kind: 'inline', text: '<external_tool>' },
+      { kind: 'blob', blob },
+      { kind: 'inline', text: '</external_tool>' },
+    ]);
+    expect(isLazyText(templated)).toBe(true);
+    expect((templated as LazyText).chunks).toEqual((wrapped as LazyText).chunks);
+    expect((lazy`data:${'image/png'};base64,${middle}` as LazyText).chunks).toEqual([
+      { kind: 'inline', text: 'data:image/png;base64,' },
+      { kind: 'blob', blob },
+    ]);
+  });
+
+  it('matches inline base64 data URL prefixes without loading blob payloads', async () => {
+    const raw = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+    const { blob } = await makeBase64Blob('img-1', raw);
+    const dataUrl = createLazyText([
+      { kind: 'inline', text: 'data:image/png;base64,' },
+      { kind: 'blob', blob },
+    ]);
+
+    const match = matchInlineDataUrlPrefix(dataUrl);
+    expect(match).not.toBeNull();
+    expect(match?.header).toBe('data:image/png;base64,');
+    expect(match?.mimeType).toBe('image/png');
+    expect(isLazyText(match?.rest)).toBe(true);
+
+    expect(matchInlineDataUrlPrefix('https://example.com/a.png')).toBeNull();
+    expect(matchInlineDataUrlPrefix(createLazyText([{ kind: 'blob', blob }]))).toBeNull();
+  });
+
+  it('matches JSON.stringify escaping across quotes, controls, emojis, lone surrogates, and 32 KiB chunk boundaries', () => {
+    const boundaryStr = `${'a'.repeat(32 * 1024 - 1)}😀\n"\\${'\u0000\u001f\ud800\udfff'}中文`;
+    for (const sample of ['', 'plain-ascii', 'line1\n"quote"\\slash\t\r\b\f', boundaryStr]) {
+      let out = '';
+      writeJsonStringContent(sample, chunk => {
+        out += chunk;
+      });
+      expect(out).toBe(JSON.stringify(sample).slice(1, -1));
+    }
+  });
+
+  it('unspills utf8 and base64-binary blobs, deduplicates repeated keys, preserves untouched references and JSON.rawJSON, and fails fast on missing/corrupt blobs', async () => {
+    const utf8Text = 'hello "world"\n中文😀';
+    const pngBytes = new Uint8Array(96);
+    for (let i = 0; i < pngBytes.length; i++) pngBytes[i] = i & 0xff;
+
+    const utf8Entry = await makeUtf8Blob('k-utf8', utf8Text);
+    const b64Entry = await makeBase64Blob('k-b64', pngBytes);
+    const lazyUtf8 = createLazyText([
+      { kind: 'inline', text: '<tag>' },
+      { kind: 'blob', blob: utf8Entry.blob },
+      { kind: 'inline', text: '</tag>' },
+    ]) as LazyText;
+    const lazyImg = createLazyText([
+      { kind: 'inline', text: 'data:image/png;base64,' },
+      { kind: 'blob', blob: b64Entry.blob },
+    ]) as LazyText;
+
+    const { store, getSpy } = makeStore([
+      ['k-utf8', utf8Entry.bytes],
+      ['k-b64', pngBytes],
+    ]);
+
+    expect(await unspillLazyText('plain', undefined)).toBe('plain');
+    await expect(unspillLazyText(lazyUtf8, undefined)).rejects.toThrow('Cannot unspill LazyText without a fileStore');
+    expect(await unspillLazyText(lazyUtf8, store)).toBe(`<tag>${utf8Text}</tag>`);
+    expect(await unspillLazyText(lazyImg, store)).toBe(`data:image/png;base64,${b64Entry.base64}`);
+
+    // Untouched value returns exact reference without calling store.get or requiring a store.
+    getSpy.mockClear();
+    const rawBytes = new Uint8Array([1, 2, 3, 4]);
+    const plain = { untouched: { a: [1, 'two', parseJSONWithRawNumbers('1.00'), rawBytes] } };
+    expect(containsLazyText(plain)).toBe(false);
+    expect(await unspillAllLazyText(plain, undefined)).toBe(plain);
+    expect(await unspillAllLazyText(plain, store)).toBe(plain);
+    expect(getSpy).toHaveBeenCalledTimes(0);
+
+    // Deduplicates repeated references to the same blob key within one call and keeps untouched sibling references.
+    const untouchedSibling = { keep: true, rawNum: parseJSONWithRawNumbers('1e25'), bytes: rawBytes };
+    const tree = {
+      untouchedSibling,
+      first: lazyImg,
+      second: lazyImg,
+      wrapped: [lazyUtf8],
+    };
+    await expect(unspillAllLazyText(tree, undefined)).rejects.toThrow('Cannot unspill LazyText without a fileStore');
+    const resolved = await unspillAllLazyText(tree, store);
+    expect(resolved.untouchedSibling).toBe(untouchedSibling);
+    expect(resolved.untouchedSibling.bytes).toBe(rawBytes);
+    expect(resolved.first).toBe(`data:image/png;base64,${b64Entry.base64}`);
+    expect(resolved.second).toBe(`data:image/png;base64,${b64Entry.base64}`);
+    expect(resolved.wrapped).toEqual([`<tag>${utf8Text}</tag>`]);
+    expect(getSpy).toHaveBeenCalledTimes(2);
+
+    expectTypeOf<UnspilledText<CanonicalOpenAIResponsesPayload<TextValue>>>()
+      .toExtend<CanonicalOpenAIResponsesPayload>();
+    expectTypeOf<UnspilledText<[LazyText, number, Uint8Array]>>()
+      .toEqualTypeOf<[string, number, Uint8Array]>();
+    expectTypeOf<UnspilledText<readonly [TextValue, boolean]>>()
+      .toEqualTypeOf<readonly [string, boolean]>();
+
+    const emptyStore = makeStore([]).store;
+    await expect(unspillLazyText(lazyUtf8, emptyStore)).rejects.toThrow('missing');
+
+    const truncatedStore = makeStore([['k-utf8', utf8Entry.bytes.subarray(0, 3)]]).store;
+    await expect(unspillLazyText(lazyUtf8, truncatedStore)).rejects.toThrow('size mismatch');
+
+    const corrupted = new Uint8Array(utf8Entry.bytes);
+    corrupted[0] ^= 0xff;
+    const corruptStore = makeStore([['k-utf8', corrupted]]).store;
+    await expect(unspillLazyText(lazyUtf8, corruptStore)).rejects.toThrow('hash mismatch');
+
+    const invalidUtf8Bytes = new Uint8Array([0xff, 0xfe, 0x80, 0xc0]);
+    const invalidUtf8Lazy = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'k-invalid-utf8',
+        encoding: 'utf8',
+        rawByteLength: invalidUtf8Bytes.byteLength,
+        textByteLength: invalidUtf8Bytes.byteLength,
+        jsonEscapedByteLength: invalidUtf8Bytes.byteLength,
+        sha256: await sha256Hex(invalidUtf8Bytes),
+        jsonEscapedPolyHash: { hash: 1n, byteLength: invalidUtf8Bytes.byteLength },
+      },
+    }]) as LazyText;
+    const invalidUtf8Store = makeStore([['k-invalid-utf8', invalidUtf8Bytes]]).store;
+    await expect(unspillLazyText(invalidUtf8Lazy, invalidUtf8Store)).rejects.toThrow(TypeError);
+  });
+
+  it('unspills only matched fields and subtrees via unspillLazyFields while preserving unmatched LazyText and untouched references', async () => {
+    const imgBytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
+    const textEntry = await makeUtf8Blob('k-text', 'keep-lazy');
+    const imgEntry = await makeBase64Blob('k-img', imgBytes);
+    const lazyText = createLazyText([{ kind: 'blob', blob: textEntry.blob }]) as LazyText;
+    const lazyImg = lazy`data:image/png;base64,${createLazyText([{ kind: 'blob', blob: imgEntry.blob }])}` as LazyText;
+
+    const { store, getSpy } = makeStore([
+      ['k-text', textEntry.bytes],
+      ['k-img', imgBytes],
+    ]);
+
+    const untouchedItem = { type: 'message', content: [{ type: 'input_text', text: lazyText }] };
+    const payload = {
+      tools: [{ type: 'image_generation', input_image_mask: { image_url: lazyImg } }],
+      input: [
+        untouchedItem,
+        { type: 'input_image', image_url: lazyImg },
+      ],
+    };
+
+    // No match returns exact reference without requiring a fileStore.
+    expect(await unspillLazyFields(payload, undefined, () => false)).toBe(payload);
+
+    // Matching a LazyText without a fileStore throws explicitly.
+    await expect(
+      unspillLazyFields(payload, undefined, (parent, key) => parent.type === 'input_image' && key === 'image_url'),
+    ).rejects.toThrow('Cannot unspill LazyText without a fileStore');
+
+    // Loading matched leaf + matched subtree deduplicates shared blob reads and leaves untouched branches alone.
+    const loaded = await unspillLazyFields(
+      payload,
+      store,
+      (parent, key) =>
+        (parent.type === 'input_image' && key === 'image_url')
+        || (parent.type === 'image_generation' && key === 'input_image_mask'),
+    );
+    expect(loaded).not.toBe(payload);
+    expect(loaded.input[0]).toBe(untouchedItem);
+    expect(isLazyText(untouchedItem.content[0]!.text)).toBe(true);
+    expect(loaded.input[1]).toEqual({ type: 'input_image', image_url: `data:image/png;base64,${imgEntry.base64}` });
+    expect(loaded.tools[0]!.input_image_mask.image_url).toBe(`data:image/png;base64,${imgEntry.base64}`);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).toHaveBeenCalledWith('k-img');
+  });
+});

@@ -2,13 +2,14 @@ import type { Context } from 'hono';
 
 import type { DumpBroker, DumpStore } from '@floway-dev/gateway-dump';
 import type { Repo } from '@floway-dev/gateway-repo';
-import type { ExternalResourceFetcher, ImageProcessor } from '@floway-dev/platform';
+import type { ExternalResourceFetcher, FileStore, ImageProcessor } from '@floway-dev/platform';
 
 // Platform-provided runtime singletons resolved per host/request and read by
 // gateway data-plane hosts. Placed under `runtime/` so host entrypoints and
 // `app.ts` depend solely on the gateway runtime boundary.
 export interface GatewayRuntimeBindings {
   readonly repo: Repo;
+  readonly fileStore: FileStore;
   readonly imageProcessor: ImageProcessor;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly dumpStore: DumpStore;

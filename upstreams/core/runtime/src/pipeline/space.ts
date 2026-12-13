@@ -23,7 +23,8 @@ import {
   type Result,
   type Space,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import type { HttpRequestBody, LazyTextBlobStore } from '@floway-dev/protocols/common';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamSnapshot, UpstreamModel } from '@floway-dev/upstream-shared';
 
 // Direct HTTP service composition: `fetcher(upstream)` provides pure
@@ -38,6 +39,7 @@ export interface UpstreamServices {
   readonly http: UpstreamHttpService;
   readonly repo: UpstreamRuntimeRepo;
   readonly responsesSession?: UpstreamResponsesSessionStore;
+  readonly fileStore?: LazyTextBlobStore;
 }
 
 interface UpstreamRequest {
@@ -75,28 +77,33 @@ interface ProtocolOpResponseSlot<Op extends ProtocolOp> {
 export const upstreamSpace: Space<UpstreamRequest, UpstreamResponse, UpstreamServices> =
   defineSpace<UpstreamRequest, UpstreamResponse, UpstreamServices>();
 
+type ProtocolOpSpaceRequest<Op extends ProtocolOp> =
+  Op extends 'openaiResponses'
+    ? ProtocolOpMap['openaiResponses']['request'] & { 'payload.unspilled': CanonicalOpenAIResponsesPayload }
+    : ProtocolOpMap[Op]['request'];
+
 type ProtocolOpSpaceMap = {
-  readonly [Op in ProtocolOp]: Space<ProtocolOpMap[Op]['request'], ProtocolOpResponseSlot<Op>>;
+  readonly [Op in ProtocolOp]: Space<ProtocolOpSpaceRequest<Op>, ProtocolOpResponseSlot<Op>>;
 };
 
 // Pure service-free protocol op vocabularies (`payload`, op-specific sibling
 // fields such as `anthropicBeta`, and `response`), shared by upstream and
 // gateway pipelines.
 export const protocolOpSpaces: ProtocolOpSpaceMap = Object.freeze({
-  openaiChatCompletions: defineSpace<ProtocolOpMap['openaiChatCompletions']['request'], ProtocolOpResponseSlot<'openaiChatCompletions'>>(),
-  openaiResponses: defineSpace<ProtocolOpMap['openaiResponses']['request'], ProtocolOpResponseSlot<'openaiResponses'>>(),
-  anthropicMessages: defineSpace<ProtocolOpMap['anthropicMessages']['request'], ProtocolOpResponseSlot<'anthropicMessages'>>(),
-  anthropicMessagesCountTokens: defineSpace<ProtocolOpMap['anthropicMessagesCountTokens']['request'], ProtocolOpResponseSlot<'anthropicMessagesCountTokens'>>(),
-  geminiGenerateContent: defineSpace<ProtocolOpMap['geminiGenerateContent']['request'], ProtocolOpResponseSlot<'geminiGenerateContent'>>(),
-  geminiGenerateContentCountTokens: defineSpace<ProtocolOpMap['geminiGenerateContentCountTokens']['request'], ProtocolOpResponseSlot<'geminiGenerateContentCountTokens'>>(),
-  openaiCompletions: defineSpace<ProtocolOpMap['openaiCompletions']['request'], ProtocolOpResponseSlot<'openaiCompletions'>>(),
-  openaiEmbeddings: defineSpace<ProtocolOpMap['openaiEmbeddings']['request'], ProtocolOpResponseSlot<'openaiEmbeddings'>>(),
-  openaiImagesGenerations: defineSpace<ProtocolOpMap['openaiImagesGenerations']['request'], ProtocolOpResponseSlot<'openaiImagesGenerations'>>(),
-  openaiImagesEdits: defineSpace<ProtocolOpMap['openaiImagesEdits']['request'], ProtocolOpResponseSlot<'openaiImagesEdits'>>(),
-  openaiAudioTranscriptions: defineSpace<ProtocolOpMap['openaiAudioTranscriptions']['request'], ProtocolOpResponseSlot<'openaiAudioTranscriptions'>>(),
-  rerank: defineSpace<ProtocolOpMap['rerank']['request'], ProtocolOpResponseSlot<'rerank'>>(),
-  decision: defineSpace<ProtocolOpMap['decision']['request'], ProtocolOpResponseSlot<'decision'>>(),
-  alphaSearch: defineSpace<ProtocolOpMap['alphaSearch']['request'], ProtocolOpResponseSlot<'alphaSearch'>>(),
+  openaiChatCompletions: defineSpace<ProtocolOpSpaceRequest<'openaiChatCompletions'>, ProtocolOpResponseSlot<'openaiChatCompletions'>>(),
+  openaiResponses: defineSpace<ProtocolOpSpaceRequest<'openaiResponses'>, ProtocolOpResponseSlot<'openaiResponses'>>(),
+  anthropicMessages: defineSpace<ProtocolOpSpaceRequest<'anthropicMessages'>, ProtocolOpResponseSlot<'anthropicMessages'>>(),
+  anthropicMessagesCountTokens: defineSpace<ProtocolOpSpaceRequest<'anthropicMessagesCountTokens'>, ProtocolOpResponseSlot<'anthropicMessagesCountTokens'>>(),
+  geminiGenerateContent: defineSpace<ProtocolOpSpaceRequest<'geminiGenerateContent'>, ProtocolOpResponseSlot<'geminiGenerateContent'>>(),
+  geminiGenerateContentCountTokens: defineSpace<ProtocolOpSpaceRequest<'geminiGenerateContentCountTokens'>, ProtocolOpResponseSlot<'geminiGenerateContentCountTokens'>>(),
+  openaiCompletions: defineSpace<ProtocolOpSpaceRequest<'openaiCompletions'>, ProtocolOpResponseSlot<'openaiCompletions'>>(),
+  openaiEmbeddings: defineSpace<ProtocolOpSpaceRequest<'openaiEmbeddings'>, ProtocolOpResponseSlot<'openaiEmbeddings'>>(),
+  openaiImagesGenerations: defineSpace<ProtocolOpSpaceRequest<'openaiImagesGenerations'>, ProtocolOpResponseSlot<'openaiImagesGenerations'>>(),
+  openaiImagesEdits: defineSpace<ProtocolOpSpaceRequest<'openaiImagesEdits'>, ProtocolOpResponseSlot<'openaiImagesEdits'>>(),
+  openaiAudioTranscriptions: defineSpace<ProtocolOpSpaceRequest<'openaiAudioTranscriptions'>, ProtocolOpResponseSlot<'openaiAudioTranscriptions'>>(),
+  rerank: defineSpace<ProtocolOpSpaceRequest<'rerank'>, ProtocolOpResponseSlot<'rerank'>>(),
+  decision: defineSpace<ProtocolOpSpaceRequest<'decision'>, ProtocolOpResponseSlot<'decision'>>(),
+  alphaSearch: defineSpace<ProtocolOpSpaceRequest<'alphaSearch'>, ProtocolOpResponseSlot<'alphaSearch'>>(),
 });
 
 export const UPSTREAM_REQUEST = {
