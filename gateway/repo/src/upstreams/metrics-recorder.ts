@@ -1,4 +1,4 @@
-import type { Repo } from './types.ts';
+import type { Repo } from '../types.ts';
 import type { UpstreamMetricLabels } from '@floway-dev/upstream';
 
 export const createUpstreamMetricsRecorder = (repo: Repo) => async (upstreamId: string, name: string, labels: UpstreamMetricLabels, value: number, timestamp: number): Promise<void> => {

@@ -4,7 +4,7 @@ import {
   extractResponseResourceRequestDefaults,
   type ResponseResourceSources,
 } from '../lib/response-resource.ts';
-import { httpSessionWritesState } from '../lib/session-store.ts';
+import { httpSessionWritesState } from '../lib/session/store.ts';
 import {
   createStream,
   defineStep,

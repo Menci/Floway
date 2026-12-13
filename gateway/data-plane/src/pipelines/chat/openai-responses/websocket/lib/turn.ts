@@ -28,12 +28,12 @@ import {
   serializeOpenAIResponsesStreamItemsStage,
 } from '../../dispatch.ts';
 import { extractResponseResourceRequestDefaults } from '../../lib/response-resource.ts';
-import type { OpenAIResponsesWebSocketSession } from '../../lib/session-store.ts';
+import type { OpenAIResponsesWebSocketSession } from '../../lib/session/store.ts';
 import {
   createOpenAIResponsesTurnCommitter,
   describeOpenAIResponsesSessionError,
   resolveSessionInput,
-} from '../../lib/session.ts';
+} from '../../lib/session/turn.ts';
 import { answerOpenAIResponsesWebSocketWarmupStage } from '../stages/answer-websocket-warmup.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {

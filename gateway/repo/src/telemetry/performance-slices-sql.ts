@@ -1,6 +1,6 @@
 import { overviewGroupSql, performanceCoordinateSql, performanceFiltersSql, performanceRangeBinds, performanceVisibilitySql, scopedRange } from './performance-overview-sql.ts';
 import { overviewBucketBinds, overviewBucketSql, type OverviewBucketId } from './telemetry-bucket-sql.ts';
-import type { PerformanceSliceQuery } from './types.ts';
+import type { PerformanceSliceQuery } from '../types.ts';
 import type { PerformanceQuerySlice } from '@floway-dev/gateway-contracts';
 import { parsePerformanceOperation } from '@floway-dev/gateway-contracts';
 import type { SqlDatabase } from '@floway-dev/platform';

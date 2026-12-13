@@ -1,14 +1,16 @@
 import { SqlExpirationSweepsRepo } from './expiration-sweeps-sql.ts';
 import { decodeAliasTargets, decodeAnnouncedMetadata, encodeAliasTargets, encodeAnnouncedMetadata } from './model-alias-codecs.ts';
-import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses-state-sql.ts';
-import { bucketForTtftMs, bucketForTpotUs } from './performance-histogram.ts';
-import { querySqlPerformanceOverview } from './performance-overview-sql.ts';
-import { querySqlPerformanceSlices } from './performance-slices-sql.ts';
+import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses/state-sql.ts';
+import { SqlUpstreamResponsesStateRepo } from './openai-responses/upstream-state-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { parseServerSecret } from './server-secret.ts';
 import { generateSessionToken } from './session-tokens.ts';
 import { SqlSpilledFilesRepo } from './spilled-files-sql.ts';
 import { runStatements } from './sql-batch.ts';
+import { bucketForTtftMs, bucketForTpotUs } from './telemetry/performance-histogram.ts';
+import { querySqlPerformanceOverview } from './telemetry/performance-overview-sql.ts';
+import { querySqlPerformanceSlices } from './telemetry/performance-slices-sql.ts';
+import { querySqlUsageOverview } from './telemetry/usage-overview-sql.ts';
 import type {
   AccessRecordsRepo,
   ApiKey,
@@ -51,10 +53,8 @@ import type {
   UserPreferencesRepo,
   UsersRepo,
 } from './types.ts';
-import { SqlUpstreamMetricsRepo } from './upstream-metrics-sql.ts';
-import { SqlUpstreamModelsRepo, SqlUpstreamRepo } from './upstream-models-sql.ts';
-import { SqlUpstreamResponsesStateRepo } from './upstream-responses-state-sql.ts';
-import { querySqlUsageOverview } from './usage-overview-sql.ts';
+import { SqlUpstreamMetricsRepo } from './upstreams/metrics-sql.ts';
+import { SqlUpstreamModelsRepo, SqlUpstreamRepo } from './upstreams/models-sql.ts';
 import {
   accessScopeDepth,
   accessScopeKey,
