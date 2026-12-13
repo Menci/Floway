@@ -21,10 +21,8 @@ const baseKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   createdAt: '2026-06-19T00:00:00.000Z',
   upstreamIds: null,
   enabled: true,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
   ...overrides,
 });
 
@@ -90,16 +88,12 @@ test('[sql] targeted API key updates use SQLite-bindable scalar values', async (
     key: 'updated_raw_key',
     enabled: false,
     upstreamIds: ['upstream-a'],
-    randomizeUpstreams: true,
     dumpRetentionSeconds: 3600,
-    openaiResponsesRetentionSeconds: 7 * 24 * 60 * 60,
   });
 
   assertEquals(updated?.name, 'Updated key');
   assertEquals(updated?.key, 'updated_raw_key');
   assertEquals(updated?.enabled, false);
   assertEquals(updated?.upstreamIds, ['upstream-a']);
-  assertEquals(updated?.randomizeUpstreams, true);
   assertEquals(updated?.dumpRetentionSeconds, 3600);
-  assertEquals(updated?.openaiResponsesRetentionSeconds, 7 * 24 * 60 * 60);
 });

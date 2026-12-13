@@ -22,10 +22,8 @@ const testApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   createdAt: '2026-03-15T00:00:00.000Z',
   upstreamIds: null,
   enabled: true,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
   ...overrides,
 });
 

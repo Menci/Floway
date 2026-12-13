@@ -43,10 +43,19 @@ const useStyles = makeStyles({
   contentBody: { height: 'fit-content', minHeight: 0 },
 });
 
-export function ExpanderRegion({ open, children, onCollapsed }: { open: boolean; children: ReactNode; onCollapsed?: (() => void) | undefined }) {
+export function ExpanderRegion({ open, children, onCollapsed, onExpanded }: {
+  open: boolean;
+  children: ReactNode;
+  onCollapsed?: (() => void) | undefined;
+  onExpanded?: (() => void) | undefined;
+}) {
   const styles = useStyles();
   return <div className={mergeClasses(styles.contentFrame, open && styles.contentFrameOpen)} inert={!open}
-    onTransitionEnd={event => { if (event.target === event.currentTarget && !open) onCollapsed?.(); }}>
+    onTransitionEnd={event => {
+      if (event.target !== event.currentTarget) return;
+      if (open) onExpanded?.();
+      else onCollapsed?.();
+    }}>
     <div className={styles.contentBody}>{children}</div>
   </div>;
 }

@@ -8,6 +8,7 @@ import {
 } from './fixtures.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { ok } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -19,7 +20,7 @@ import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => {
   it('dispatches native /v1/responses/compact without a dummy stream flag, strips store/stream, meters usage, and replaces session snapshot', async () => {
     const env = createTestPipelineEnv({
-      auth: { apiKey: { ...createTestPipelineEnv().services.auth.apiKey, openaiResponsesRetentionSeconds: 86400 } },
+      auth: { clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }) },
     });
     await env.repo.apiKeys.save(env.services.auth.apiKey);
     await seedUpstreamModel(env.repo, {

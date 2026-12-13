@@ -7,6 +7,7 @@ import {
   makeTestApiKey,
   makeTestCustomUpstreamConfig,
 } from '../../common/test-fixtures.ts';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import type { OpenAIResponsesOutputItemEx } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 
@@ -72,11 +73,17 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     makeTestCustomUpstreamConfig({ openaiResponsesRetentionSeconds: retentionSeconds });
 
   it('scopes state per API key, decouples store:false read/write, and scrubs injected upstream previous_response_id for stateless and ingress-stateful clients', async () => {
-    const keyA = makeTestApiKey({ id: 'key_a', key: 'sk-a', openaiResponsesRetentionSeconds: 86400 });
+    const keyA = makeTestApiKey({ id: 'key_a', key: 'sk-a' });
     const keyB = makeTestApiKey({ id: 'key_b', key: 'sk-b' });
-    const envA = createTestPipelineEnv({ auth: { apiKey: keyA } });
+    const envA = createTestPipelineEnv({
+      auth: {
+        apiKey: keyA,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+    });
     const envB = createTestPipelineEnv({ auth: { apiKey: keyB }, repo: envA.repo });
     await envA.repo.apiKeys.save(keyA);
+    await envA.repo.clientSettings.save('key', keyA.id, { openaiResponsesRetentionSeconds: 86400 });
     await seedUpstreamModel(envA.repo, { config: statefulConfig(3600) });
 
     const wireBodies: Record<string, unknown>[] = [];
@@ -231,9 +238,15 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
   });
 
   it('re-anchors chain root after inline compaction with ingress stateful chaining and activates stateful egress for translated Chat Completions', async () => {
-    const apiKey = makeTestApiKey({ openaiResponsesRetentionSeconds: 86400 });
-    const env = createTestPipelineEnv({ auth: { apiKey } });
+    const apiKey = makeTestApiKey();
+    const env = createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+    });
     await env.repo.apiKeys.save(apiKey);
+    await env.repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
     await seedUpstreamModel(env.repo, { config: statefulConfig(3600) });
 
     const wireBodies: Record<string, unknown>[] = [];

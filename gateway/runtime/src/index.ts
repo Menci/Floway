@@ -13,6 +13,7 @@ export {
   authenticateRequest,
   type AuthFailure,
   type AuthVars,
+  clientSettingsFromContext,
   controlPlaneAuthMiddleware,
   effectiveUpstreamIdsFromContext,
   resolveAuthenticatedApiKey,

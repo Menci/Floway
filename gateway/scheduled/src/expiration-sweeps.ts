@@ -1,3 +1,4 @@
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { getDumpStore } from '@floway-dev/gateway-dump';
 import { getRepo, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS } from '@floway-dev/gateway-repo';
 import type { ExpirationDomain, ExpirationSweepCompletion } from '@floway-dev/gateway-repo';
@@ -21,7 +22,11 @@ interface ExpirationAdapter {
 const findNextOpenAIResponsesCleanupAt = async (keyId: string): Promise<number | null> => {
   const repo = getRepo();
   const key = await repo.apiKeys.getById(keyId);
-  if (key === null || key.openaiResponsesRetentionSeconds === 0) return null;
+  if (key === null) return null;
+  const retentionSeconds = resolveClientSettings(
+    await repo.clientSettings.getEffectiveLayers(key.userId, key.id),
+  ).openaiResponsesRetentionSeconds.value;
+  if (retentionSeconds === 0) return null;
   const [itemRefresh, snapshotRefresh] = await Promise.all([
     repo.openaiResponsesItems.findOldestRefreshedAt(keyId),
     repo.openaiResponsesSnapshots.findOldestRefreshedAt(keyId),
@@ -29,7 +34,7 @@ const findNextOpenAIResponsesCleanupAt = async (keyId: string): Promise<number |
   const oldest = [itemRefresh, snapshotRefresh].filter((value): value is number => value !== null);
   return oldest.length === 0
     ? null
-    : Math.min(...oldest) + key.openaiResponsesRetentionSeconds * 1000 + OPENAI_RESPONSES_REFRESH_GRANULARITY_MS + 1;
+    : Math.min(...oldest) + retentionSeconds * 1000 + OPENAI_RESPONSES_REFRESH_GRANULARITY_MS + 1;
 };
 
 const openaiResponsesAdapter: ExpirationAdapter = {

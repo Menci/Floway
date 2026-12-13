@@ -1,21 +1,53 @@
 import type InputMask from 'imask/esm/controls/input';
 import IMask from 'imask/esm/imask';
-import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 
 import { Combobox, LISTBOX_POSITIONING } from './fluent-form-controls';
-import { MaskedRetention, type DurationUnit, type FormatDuration, type MaskedRetentionOptions, type MaskedRetentionValue } from './retention-mask';
+import {
+  durationPartsForSeconds,
+  MaskedRetention,
+  type DurationUnit,
+  type FormatDuration,
+  type MaskedRetentionOptions,
+} from './retention-mask';
+import { useTranslation } from './translation';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Option } = fluentComponents;
+
+type UiTFunction = ReturnType<typeof useTranslation>['t'];
+
+const DURATION_UNIT_KEYS = {
+  s: 'ui.retention.units.second',
+  m: 'ui.retention.units.minute',
+  h: 'ui.retention.units.hour',
+  d: 'ui.retention.units.day',
+} as const;
+
+const formatRetentionDuration = (draft: string, unit: DurationUnit, t: UiTFunction): string => {
+  const count = /^\d+$/.test(draft) ? Number(draft) : 2;
+  return `${draft} ${t(DURATION_UNIT_KEYS[unit], { count })}`;
+};
+
+export const useFormatRetentionSeconds = (): ((seconds: number) => string) => {
+  const { t } = useTranslation();
+  return useCallback(
+    seconds => {
+      const { draft, unit } = durationPartsForSeconds(seconds);
+      return formatRetentionDuration(draft, unit, t);
+    },
+    [t],
+  );
+};
 
 export interface RetentionPreset {
   readonly seconds: number;
 }
 
-export type RetentionComboboxValue = number | 'off' | 'invalid';
+export type RetentionComboboxValue = number | 'off' | 'inherit' | 'invalid';
 
 type RetentionInputMask = InputMask<{ mask: MaskedRetention }>;
-type Choice = 'off' | 'custom' | `seconds:${number}`;
+type Choice = 'inherit' | 'off' | 'custom' | `seconds:${number}`;
 
 interface EditorState {
   choice: Choice;
@@ -27,6 +59,7 @@ interface EditorState {
 
 const choiceFor = (value: RetentionComboboxValue, presets: readonly RetentionPreset[]): Choice => {
   if (value === 'invalid') return 'custom';
+  if (value === 'inherit') return 'inherit';
   if (value === 'off') return 'off';
   return presets.some(preset => preset.seconds === value) ? `seconds:${value}` : 'custom';
 };
@@ -43,6 +76,23 @@ const editorStateFor = (
   publishedValue: null,
 });
 
+type RetentionComboboxProps = {
+  align?: 'start' | 'end' | undefined;
+  ariaDescribedBy?: string | undefined;
+  className?: string | undefined;
+  defaultUnit: DurationUnit;
+  disabled: boolean;
+  invalid: boolean;
+  label: string;
+  offLabel: string;
+  onChange: (value: RetentionComboboxValue) => RetentionComboboxValue;
+  presets: readonly RetentionPreset[];
+  value: RetentionComboboxValue;
+} & (
+  | { inheritLabel: string; placeholder?: never }
+  | { inheritLabel?: never; placeholder: string }
+);
+
 // IMask owns the text and selection while Fluent owns the options and popup.
 // Keeping that bridge here gives every retention field the same editing model.
 export function RetentionCombobox({
@@ -51,8 +101,7 @@ export function RetentionCombobox({
   className = '!w-auto flex-none',
   defaultUnit,
   disabled,
-  formatDuration,
-  formatSeconds,
+  inheritLabel,
   invalid,
   label,
   offLabel,
@@ -60,22 +109,13 @@ export function RetentionCombobox({
   placeholder,
   presets,
   value,
-}: {
-  align?: 'start' | 'end' | undefined;
-  ariaDescribedBy?: string | undefined;
-  className?: string | undefined;
-  defaultUnit: DurationUnit;
-  disabled: boolean;
-  formatDuration: FormatDuration;
-  formatSeconds: (seconds: number) => string;
-  invalid: boolean;
-  label: string;
-  offLabel: string;
-  onChange: (value: MaskedRetentionValue) => RetentionComboboxValue;
-  placeholder: string;
-  presets: readonly RetentionPreset[];
-  value: RetentionComboboxValue;
-}) {
+}: RetentionComboboxProps) {
+  const { t } = useTranslation();
+  const formatDuration = useCallback<FormatDuration>(
+    (draft, unit) => formatRetentionDuration(draft, unit, t),
+    [t],
+  );
+  const formatSeconds = useFormatRetentionSeconds();
   const valueDisplay = value === 'off' ? offLabel : typeof value === 'number' ? formatSeconds(value) : '';
   const [editor, setEditor] = useState(() => editorStateFor(value, presets, valueDisplay));
   const [input, setInput] = useState<HTMLInputElement | null>(null);
@@ -90,8 +130,9 @@ export function RetentionCombobox({
   }
 
   const publishMask = (mask: RetentionInputMask, notify: boolean) => {
-    const masked = mask.typedValue;
-    const next = notify ? onChange(masked) : value;
+    const parsed: RetentionComboboxValue = mask.typedValue
+      ?? (inheritLabel !== undefined && mask.displayValue === '' ? 'inherit' : 'invalid');
+    const next = notify ? onChange(parsed) : value;
     setEditor(current => ({
       ...current,
       value: next,
@@ -149,6 +190,12 @@ export function RetentionCombobox({
           mask.history.clear();
           mask.updateControl();
         }
+      } else if (value === 'inherit') {
+        if (mask.displayValue !== '') {
+          mask.value = '';
+          mask.history.clear();
+          mask.updateControl();
+        }
       } else if (mask.typedValue !== value) {
         mask.typedValue = value;
         mask.history.clear();
@@ -164,8 +211,15 @@ export function RetentionCombobox({
     const mask = inputMask.current;
     if (mask === null) throw new Error('Retention option selected before its input mask mounted');
     setOpen(false);
+    if (choice === 'inherit') {
+      mask.value = '';
+      return;
+    }
     mask.typedValue = choice === 'off' ? 'off' : Number(choice.slice('seconds:'.length));
   };
+
+  const effectivePlaceholder = inheritLabel ?? placeholder;
+  const visibleChars = Math.max(editor.custom.length, effectivePlaceholder.length);
 
   return <Combobox
     aria-describedby={ariaDescribedBy}
@@ -179,17 +233,18 @@ export function RetentionCombobox({
     // ownership of DOM value, selection diff, composition and undo history.
     // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-combobox/library/src/components/Combobox/useCombobox.tsx#L43-L74
     // https://github.com/uNmAnNeR/imaskjs/blob/a02a14b642f70b335e24789e8a187857473a21a5/packages/imask/src/controls/input.ts#L322-L360
-    input={{ size: editor.custom.length + 1, value: undefined }}
+    input={{ size: visibleChars + 1, value: undefined }}
     listWidth="content"
     onOpenChange={(_, data) => setOpen(data.open)}
     onOptionSelect={(_, data) => data.optionValue !== undefined && selectChoice(data.optionValue as Exclude<Choice, 'custom'>)}
     open={open}
-    placeholder={placeholder}
+    placeholder={effectivePlaceholder}
     positioning={{ ...LISTBOX_POSITIONING, align }}
     selectedOptions={editor.choice === 'custom' ? [] : [editor.choice]}
     ref={setInput}
     value={editor.custom}
   >
+    {inheritLabel !== undefined && <Option value="inherit">{inheritLabel}</Option>}
     <Option value="off">{offLabel}</Option>
     {presets.map(preset => <Option key={preset.seconds} value={`seconds:${preset.seconds}`}>{formatSeconds(preset.seconds)}</Option>)}
   </Combobox>;

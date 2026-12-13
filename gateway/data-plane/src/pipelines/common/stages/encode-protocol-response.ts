@@ -11,6 +11,7 @@ import type {
   InboundHttpFramedValue,
   InboundProtocolResponse,
 } from '../space.ts';
+import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import {
   carryResources,
   defineStep,
@@ -68,7 +69,7 @@ type EncodeProtocolResponseStageOptions<
   readonly encodeScalar?: (value: TScalar) => BufferedHttpBody;
   readonly okHeaders?: (headers: HttpHeaders) => HttpHeaders;
   readonly sseStatus?: number;
-  readonly keepAliveFrame?: SseWritableFrame;
+  readonly keepAliveFrame?: SseWritableFrame | ((clientSettings: ResolvedClientSettings) => SseWritableFrame | undefined);
   readonly createSseHandlers?: (
     request: PickTypedSpec<ReqNeeds>,
     producer: StageScope<GatewayServices>,
@@ -149,13 +150,16 @@ const buildProtocolResponseEncoder = <
         body as Stream<TEvent, OperationStreamError>,
         producer => createSseHandlers(neededInput, producer),
       );
+      const keepAliveFrame = typeof options.keepAliveFrame === 'function'
+        ? options.keepAliveFrame(scope.services.auth.clientSettings)
+        : options.keepAliveFrame;
       return carryResources(
         {
           head: { status: options.sseStatus ?? head.status, headers },
           body: {
             kind: 'sse' as const,
             stream: sseStream,
-            ...(options.keepAliveFrame === undefined ? {} : { keepAliveFrame: options.keepAliveFrame }),
+            ...(keepAliveFrame === undefined ? {} : { keepAliveFrame }),
           },
         },
         sseStream,

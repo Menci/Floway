@@ -3,6 +3,7 @@ import {
   openaiResponsesRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from './dispatch.ts';
+import { operationErrorToOpenAIResponsesErrorEvent } from './lib/errors.ts';
 import {
   collectOpenAIResponsesCompactStreamStage,
   collectOpenAIResponsesStreamStage,
@@ -16,6 +17,7 @@ import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.t
 import { parseOpenAIResponsesCompactHttpStage } from './stages/parse-compact-http.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import {
+  createInboundEarlyStreamStage,
   defineHttpRoute,
   encodeHttpStage,
   gatewaySpace,
@@ -23,10 +25,7 @@ import {
   INBOUND_HTTP_RESPONSE,
 } from '../../common/index.ts';
 import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
-import {
-  chatStreamSpace,
-  chatTranslationSpace,
-} from '../common/index.ts';
+import { chatTranslationSpace } from '../common/index.ts';
 import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
@@ -36,7 +35,6 @@ export const openaiResponsesRoute = defineHttpRoute(
     spaces: [
       gatewaySpace,
       protocolOpSpaces.openaiResponses,
-      chatStreamSpace,
       chatTranslationSpace,
     ],
     request: INBOUND_HTTP_REQUEST,
@@ -45,6 +43,9 @@ export const openaiResponsesRoute = defineHttpRoute(
       parseOpenAIResponsesHttpStage,
       encodeHttpStage,
       encodeOpenAIResponsesResponseStage,
+      createInboundEarlyStreamStage('openaiResponses', {
+        toErrorEvent: operationErrorToOpenAIResponsesErrorEvent,
+      }),
       collectOpenAIResponsesStreamStage,
       completeOpenAIResponsesResourceStage,
       manageOpenAIResponsesHttpSessionStage,

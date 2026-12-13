@@ -42,7 +42,7 @@ export const createResolveCandidatesStage = <TError>(
       const { candidates, sawModel } = await enumerateModelCandidates({
         subject: scope.services.auth.user,
         upstreamIds: scope.services.auth.upstreamIds,
-        randomizeUpstreams: scope.services.auth.randomizeUpstreams,
+        randomizeUpstreams: scope.services.auth.clientSettings.randomizeUpstreams.value,
         model: modelId,
         kind: options.kind,
         repo: scope.services.gatewayRepo,

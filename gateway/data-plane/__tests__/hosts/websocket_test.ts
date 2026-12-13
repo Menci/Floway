@@ -93,6 +93,7 @@ describe('servePipelineWebSocket (protocol-agnostic host)', () => {
     app.use('*', async (c, next) => {
       c.set('apiKey', env.services.auth.apiKey);
       c.set('user', env.services.auth.user);
+      c.set('clientSettings', env.services.auth.clientSettings);
       return await next();
     });
     app.get('/ws', c => servePipelineWebSocket(c, {
@@ -185,6 +186,7 @@ describe('servePipelineWebSocket (protocol-agnostic host)', () => {
     app.use('*', async (c, next) => {
       c.set('apiKey', env.services.auth.apiKey);
       c.set('user', env.services.auth.user);
+      c.set('clientSettings', env.services.auth.clientSettings);
       return await next();
     });
     app.get('/ws', c => servePipelineWebSocket(c, { entry }));

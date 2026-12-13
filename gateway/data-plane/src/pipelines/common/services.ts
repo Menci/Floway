@@ -1,3 +1,4 @@
+import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import {
   createOnDemandFetcherFactory,
   type SharedProxyCatalog,
@@ -38,7 +39,7 @@ export interface GatewayAuth {
   readonly user: User;
   readonly apiKey: ApiKey;
   readonly upstreamIds: readonly string[] | null;
-  readonly randomizeUpstreams: boolean;
+  readonly clientSettings: ResolvedClientSettings;
 }
 
 export interface GatewayServices extends UpstreamServices {

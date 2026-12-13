@@ -42,6 +42,10 @@ export const openaiResponsesTarget = compose({
       isInBandError: event => event.type === 'error' || event.type === 'response.failed',
       usage: openaiResponsesUsageOptions,
     }),
+    // Final stateless gateway shaping pass (canonical input normalization +
+    // `model.options` + `candidate.rules`); semantic shims and
+    // client-policy transforms sit before it. Keep placement comments
+    // synchronized across the four chat targets.
     shapeOpenAIResponsesRequestStage,
     normalizeOpenAIResponsesUsageStage,
     createEnforceStreamCompletenessStage('openaiResponses', {

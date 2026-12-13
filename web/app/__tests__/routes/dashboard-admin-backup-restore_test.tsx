@@ -24,6 +24,7 @@ const validBackup = (overrides: Record<string, unknown> = {}) => JSON.stringify(
     performanceIncluded: false,
     searchConfig: null,
     siteSettings: { siteName: null },
+    clientSettings: [],
   },
   ...overrides,
 });
@@ -80,6 +81,7 @@ describe('backup and restore operation surfaces', () => {
         performanceIncluded: false,
         searchConfig: null,
         siteSettings: { siteName: null },
+        clientSettings: [],
       },
     }));
     expect(await screen.findByText(i18n.t('backupRestore.import.errorInvalidStructure'))).toBeTruthy();

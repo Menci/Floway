@@ -1,10 +1,18 @@
-import { panicHttpStatus, protocolError, type HostErrorRenderer } from './errors.ts';
+import {
+  bufferedBodyText,
+  panicHttpStatus,
+  protocolError,
+  renderOperationErrorResponse,
+  type HostErrorRenderer,
+  type HttpOperationError,
+} from './errors.ts';
 import { jsonErrorHttpResponse } from './http-response.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../shared/internal-error.ts';
 import type { GatewayServices } from '../space.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
   eventFrame,
+  isJsonObject,
   openaiErrorBody,
   sseFrame,
   type OpenAIErrorBodyEx,
@@ -74,4 +82,15 @@ export const encodeOpenAISseFailure = (
   const payload = openaiInternalErrorPayload(error);
   dump?.frame(eventFrame(payload));
   return sseFrame(JSON.stringify(payload));
+};
+
+export const operationErrorToOpenAIErrorEvent = (
+  error: HttpOperationError,
+): OpenAIErrorBodyEx => {
+  const rendered = renderOperationErrorResponse(error, { wrapNonJson: wrapNonJsonApiError });
+  const parsed = rendered.body.kind === 'json' ? rendered.body.value : null;
+  if (isJsonObject(parsed) && isJsonObject(parsed.error)) {
+    return parsed as unknown as OpenAIErrorBodyEx;
+  }
+  return wrapNonJsonApiError(bufferedBodyText(rendered.body), rendered.head.status);
 };

@@ -9,7 +9,7 @@
 // with the same care as a DB backup.
 
 import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
-import { type exportQuery, type importBody } from '../schemas.ts';
+import { EXPORT_VERSION, type exportQuery, type importBody } from '../schemas.ts';
 import { saveUpstreams } from '../shared/save-upstreams.ts';
 import { serializeUpstreamFull } from '../upstreams/serialize.ts';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
@@ -21,7 +21,7 @@ import type {
 } from '@floway-dev/gateway-contracts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import { groupNameKey, getRepo, DIRECT_FALLBACK_IDS } from '@floway-dev/gateway-repo';
-import type { ApiKey, Group, SiteSettings, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
+import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
 import { backgroundSchedulerFromContext, type CtxWithJson, type CtxWithQuery, getRuntimeLocation } from '@floway-dev/gateway-runtime';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigDefault, parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
@@ -33,7 +33,7 @@ import type {
 } from '@floway-dev/upstream-control-plane';
 
 interface ExportPayload<SerializedUpstream> {
-  version: 29;
+  version: typeof EXPORT_VERSION;
   exportedAt: string;
   data: {
     users: User[];
@@ -50,10 +50,9 @@ interface ExportPayload<SerializedUpstream> {
     performanceIncluded: boolean;
     searchConfig: WebSearchConfig;
     siteSettings: SiteSettings;
+    clientSettings: ClientSettingsRecord[];
   };
 }
-
-const EXPORT_VERSION = 29;
 
 const validateApiKeyIdentities = (records: readonly ApiKey[], existing: readonly ApiKey[], mode: 'merge' | 'replace'): string | null => {
   const ids = new Map<string, number>();
@@ -124,7 +123,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     const includePerformance = c.req.valid('query').include_performance === '1';
     const memberships = await repo.groups.listMemberships();
 
-    const [users, userPreferences, groups, accessRecords, apiKeys, usage, webSearchUsage, upstreamMetrics, performance, rawWebSearchConfig, upstreams, proxies, siteSettings] = await Promise.all([
+    const [users, userPreferences, groups, accessRecords, apiKeys, usage, webSearchUsage, upstreamMetrics, performance, rawWebSearchConfig, upstreams, proxies, siteSettings, clientSettings] = await Promise.all([
       repo.users.listIncludingDeleted(),
       repo.userPreferences.listAll(),
       repo.groups.listIncludingDeleted(),
@@ -138,6 +137,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       repo.upstreams.list(),
       repo.proxies.list(),
       repo.siteSettings.get(),
+      repo.clientSettings.listAll(),
     ]);
 
     const manualModelsByUpstream = await repo.upstreamModels.listManualModelsByUpstreams(
@@ -161,6 +161,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
         performanceIncluded: includePerformance,
         searchConfig: rawWebSearchConfig === null ? parseWebSearchConfigDefault() : parseWebSearchConfigStrict(rawWebSearchConfig),
         siteSettings,
+        clientSettings,
       },
     };
     if (includePerformance) payload.data.performance = performance;
@@ -172,7 +173,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     const { mode, data: rawData } = c.req.valid('json');
     const parsed = parseImportData(rawData, registry);
     if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
-    const { users, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings } = parsed.data;
+    const { users, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, clientSettings } = parsed.data;
 
     const repo = getRepo();
     // Merge mode needs each key's prior dump policy to identify transitions that
@@ -220,6 +221,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
         repo.openaiResponsesSnapshots.deleteAll(),
         repo.openaiResponsesItems.deleteAll(),
         repo.userPreferences.deleteAll(),
+        repo.clientSettings.deleteAll(),
         repo.accessRecords.deleteAll(),
         repo.groups.deleteAll(),
         repo.users.deleteAll(),
@@ -263,6 +265,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     }))));
     for (const record of performance) await repo.performance.set(record);
     await repo.siteSettings.save(siteSettings);
+    for (const record of clientSettings) await repo.clientSettings.save(record.scope, record.scopeId, record.settings);
     await repo.webSearchConfig.save(searchConfig);
 
     return c.json({

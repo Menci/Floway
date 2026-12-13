@@ -25,6 +25,7 @@ export const parseOpenAICompletionsHttpStage = defineStep({
       includeUsage: required<boolean>(),
       modelId: required<string>(),
       payload: required<OpenAICompletionsPayload>(),
+      stream: required<boolean>(),
     },
   },
   shortCircuit: {
@@ -60,6 +61,7 @@ export const parseOpenAICompletionsHttpStage = defineStep({
       includeUsage: streamOptions?.include_usage === true,
       modelId: model,
       payload: bodyWithoutModel,
+      stream: bodyWithoutModel.stream === true,
     });
   },
 });

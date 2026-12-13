@@ -11,7 +11,9 @@ import type {
 } from '../space.ts';
 import {
   defineStep,
+  optional,
   required,
+  setHeader,
 } from '@floway-dev/pipeline';
 
 export const encodeHttpStage = defineStep({
@@ -19,25 +21,36 @@ export const encodeHttpStage = defineStep({
   response: {
     needs: {
       'inbound.http.framed': required<InboundHttpFramedValue>(),
+      'inbound.http.earlyStreamCommitted': optional<boolean>(),
     },
-    consumes: ['inbound.http.framed'],
+    consumes: ['inbound.http.framed', 'inbound.http.earlyStreamCommitted'],
     provides: {
       'inbound.http.response': required<InboundHttpResponseValue>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { 'inbound.http.framed': framed, ...rest } = res;
+    const {
+      'inbound.http.framed': framed,
+      'inbound.http.earlyStreamCommitted': earlyStreamCommitted,
+      ...rest
+    } = res;
     const { head, body } = framed;
 
     if (body.kind === 'sse') {
+      const sseHeaders = sseResponseHeaders(head);
+      const headers = earlyStreamCommitted === true
+        ? setHeader(sseHeaders, 'x-accel-buffering', 'no')
+        : sseHeaders;
       return {
         ...rest,
         'inbound.http.response': inboundHttpResponseValue(
-          { status: head.status, headers: sseResponseHeaders(head) },
+          { status: head.status, headers },
           {
             kind: 'sse',
-            stream: withSseKeepAlive(scope, body.stream, body.keepAliveFrame),
+            stream: withSseKeepAlive(scope, body.stream, body.keepAliveFrame, {
+              flushOnStart: earlyStreamCommitted === true,
+            }),
           },
         ),
       };

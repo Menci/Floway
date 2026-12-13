@@ -1,21 +1,14 @@
-import { useCallback, useId } from 'react';
+import { useId } from 'react';
 import type { ReactNode } from 'react';
 
 import { useDangerTextClass } from './danger';
 import { RetentionCombobox, type RetentionComboboxValue, type RetentionPreset } from './retention-combobox';
-import { durationPartsForSeconds, type DurationUnit, type FormatDuration, type MaskedRetentionValue } from './retention-mask';
+import type { DurationUnit } from './retention-mask';
 import { SettingsCard } from './settings-card';
 import { useTranslation } from './translation';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Text } = fluentComponents;
-
-const UNIT_KEYS = {
-  s: 'ui.retention.units.second',
-  m: 'ui.retention.units.minute',
-  h: 'ui.retention.units.hour',
-  d: 'ui.retention.units.day',
-} as const;
 
 // `null` and `0` both mean "off" depending on the field; the gateway
 // distinguishes them, so the caller says which one this control emits.
@@ -66,24 +59,16 @@ export function RetentionDurationControl({
   value,
 }: RetentionDurationControlProps) {
   const { t } = useTranslation();
-  const formatDuration = useCallback<FormatDuration>((draft, unit) => {
-    const count = /^\d+$/.test(draft) ? Number(draft) : 2;
-    return `${draft} ${t(UNIT_KEYS[unit], { count })}`;
-  }, [t]);
-  const formatSeconds = useCallback((seconds: number) => {
-    const { draft, unit } = durationPartsForSeconds(seconds);
-    return formatDuration(draft, unit);
-  }, [formatDuration]);
 
-  const retentionValueFor = (masked: MaskedRetentionValue): RetentionValue => {
-    if (masked === 'off') return offValue;
-    if (masked === null
-      || masked < minimumSeconds
-      || masked % multipleOfSeconds !== 0
-      || maximumSeconds !== undefined && masked > maximumSeconds) {
+  const retentionValueFor = (raw: RetentionComboboxValue): RetentionValue => {
+    if (raw === 'off') return offValue;
+    if (typeof raw !== 'number'
+      || raw < minimumSeconds
+      || raw % multipleOfSeconds !== 0
+      || maximumSeconds !== undefined && raw > maximumSeconds) {
       return 'invalid';
     }
-    return masked;
+    return raw;
   };
 
   const invalid = value === 'invalid';
@@ -94,13 +79,11 @@ export function RetentionDurationControl({
     className={className}
     defaultUnit={defaultUnit}
     disabled={disabled}
-    formatDuration={formatDuration}
-    formatSeconds={formatSeconds}
     invalid={invalid}
     label={label}
     offLabel={offLabel}
-    onChange={masked => {
-      const next = retentionValueFor(masked);
+    onChange={raw => {
+      const next = retentionValueFor(raw);
       onChange(next);
       return comboboxValueFor(next, offValue);
     }}

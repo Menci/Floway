@@ -72,6 +72,7 @@ export {
 } from './resource-list';
 export {
   RetentionCombobox,
+  useFormatRetentionSeconds,
   type RetentionComboboxValue,
   type RetentionPreset,
 } from './retention-combobox';
@@ -95,7 +96,7 @@ export { RowTitleButton } from './row-title';
 export { SearchableMenuFlyout } from './searchable-menu-flyout';
 export { SecretInput } from './secret-input';
 export { SectionHeader } from './section-header';
-export { SettingsCard, SettingsExpander, SettingsSwitch } from './settings-card';
+export { SettingsCard, SettingsExpander, SettingsExpanderItem, SettingsSwitch } from './settings-card';
 export { StatusBadge, useStatusHue, type BadgeTone } from './status-badge';
 export { SwitchSetting } from './switch-setting';
 export {
