@@ -20,6 +20,7 @@ import {
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
 } from '../src/pipeline/stages/decode-protocol-response.ts';
+import { createManageOpenAIResponsesSessionStage } from '../src/pipeline/stages/manage-openai-responses-session.ts';
 import { readHttpResponseStage } from '../src/pipeline/stages/read-http-response.ts';
 import { sendHttpStage } from '../src/pipeline/stages/send-http.ts';
 import {
@@ -57,6 +58,7 @@ export interface MockUpstreamConfig {
     readonly endpoint?: string;
   };
   readonly codexMetadata?: Record<string, CodexModelMetadata>;
+  readonly openaiResponsesRetentionSeconds?: number;
 }
 
 export interface MockModelListItem {
@@ -171,6 +173,17 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
     request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [
+      createManageOpenAIResponsesSessionStage({
+        name: `${namePrefix}:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
+        resolveRetentionSeconds: (upstream, model) =>
+          model.options.openaiResponsesStore === 'force-false'
+            ? 0
+            : (readMockConfig(upstream.config).openaiResponsesRetentionSeconds ?? 0),
+        resolveScopeKey: upstream => {
+          const config = readMockConfig(upstream.config);
+          return JSON.stringify([joinBaseAndPath(config.baseUrl, '/responses'), config.apiKey ?? '']);
+        },
+      }),
       buildMockHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
         const isCompact = action === 'compact';
         return {

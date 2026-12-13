@@ -193,6 +193,8 @@ const zhHansCN = {
         documentTitleCopy: '复制上游',
         unsaved: '有未保存更改',
         pathOverridesHint: '留空时使用对应的默认 /v1 路径。',
+        openaiResponsesRetentionHint: '上游为 `previous_response_id` 续接保留已存储 OpenAI Responses 响应的时长。若上游不保留响应，请保持不启用。',
+        openaiResponsesRetentionOff: '不启用',
         disabledModelsHint: '禁用后的模型不会出现在目录中，也不会参与路由；其元数据仍可编辑。',
         disabledModelsPlaceholder: '搜索模型…',
         disabledModelsSelected_other: '已禁用 {{count, number}} 个模型',
@@ -229,6 +231,7 @@ const zhHansCN = {
           catalogPath: '模型目录路径',
           defaultEndpoints: '默认 LLM API',
           pathOverrides: '路径覆盖',
+          openaiResponsesRetention: 'OpenAI Responses 保留时长',
         },
         auth: {
           bearer: 'Bearer Auth',
@@ -441,7 +444,7 @@ const zhHansCN = {
             openaiResponsesStore: {
               label: '上游响应留存',
               description: '透传客户端的 `store` 字段，或始终向上游发送 `store: false`',
-              details: '作用于发往上游的 OpenAI Responses 请求。\nFloway 自行管理响应状态，不依赖上游有状态存储。选择**强制无状态**后会忽略客户端传参并始终发送 `store: false`，既可兼容仅支持无状态模式的上游，也有助于控制上游数据留存。',
+              details: '作用于发往上游的 OpenAI Responses 请求。\n选择**强制无状态**后会忽略客户端传参、始终发送 `store: false` 并禁用上游 `previous_response_id` 会话续链，既可兼容仅支持无状态模式的上游，也有助于控制上游数据留存。',
               values: {
                 preserve: '遵循客户端',
                 'force-false': '强制无状态',

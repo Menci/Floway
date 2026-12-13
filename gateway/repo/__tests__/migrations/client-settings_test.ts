@@ -2,9 +2,9 @@ import { expect, test } from 'vitest';
 
 import { createSqlJsDatabase, migrationSqlByFilename } from '../test-sqlite.ts';
 
-const MIGRATION = '0110_client_settings.sql';
+const MIGRATION = '0111_client_settings.sql';
 
-test('migration 0110 migrates api_keys randomize and retention settings, drops old columns, preserves enabled, and enforces constraints', async () => {
+test('migration 0111 migrates api_keys randomize and retention settings, drops old columns, preserves enabled, and enforces constraints', async () => {
   const db = await createSqlJsDatabase();
   try {
     for (const [filename, sql] of migrationSqlByFilename) {
@@ -82,7 +82,7 @@ test('migration 0110 migrates api_keys randomize and retention settings, drops o
   }
 });
 
-test('migration 0110 triggers schedule responses expiration sweeps across global, user, and key scopes', async () => {
+test('migration 0111 triggers schedule responses expiration sweeps across global, user, and key scopes', async () => {
   const db = await createSqlJsDatabase();
   try {
     for (const [, sql] of migrationSqlByFilename) db.run(sql);

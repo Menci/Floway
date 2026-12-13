@@ -13,6 +13,7 @@ import {
 } from '@floway-dev/upstream-control-plane';
 import {
   assertCustomUpstreamRecord,
+  CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   customUpstreamRegistration,
   validateCustomManualModels,
   type CustomUpstreamConfig as StoredCustomUpstreamConfig,
@@ -20,7 +21,7 @@ import {
 
 type CustomConfigFields = Pick<
   StoredCustomUpstreamConfig,
-  'baseUrl' | 'endpoints' | 'ingressHeadersRules' | 'modelsFetch' | 'pathOverrides'
+  'baseUrl' | 'endpoints' | 'ingressHeadersRules' | 'modelsFetch' | 'openaiResponsesRetentionSeconds' | 'pathOverrides'
 >;
 
 type CustomUpstreamConfig = CustomConfigFields & {
@@ -57,6 +58,9 @@ const customConfigSchema = z.object({
     authStyle: z.enum(['bearer', 'x-api-key', 'x-goog-api-key']),
     endpoint: z.string().exactOptional(),
   }).exactOptional(),
+  // Seconds this upstream promises to retain stored Responses API items for
+  // `previous_response_id` chaining (0 disables stateful Responses egress).
+  openaiResponsesRetentionSeconds: z.number().int().min(0).max(CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS).exactOptional(),
 });
 
 const customManualModelsSchema = z.array(upstreamModelSchema);
@@ -89,6 +93,7 @@ export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistra
         ...(config.pathOverrides !== undefined ? { pathOverrides: cloneValue(config.pathOverrides) } : {}),
         ingressHeadersRules: cloneValue(config.ingressHeadersRules),
         modelsFetch: cloneValue(config.modelsFetch),
+        openaiResponsesRetentionSeconds: config.openaiResponsesRetentionSeconds,
         apiKeySet: hasSecret(config.apiKey),
       },
       manual_models: cloneValue([...manualModels]),
@@ -118,6 +123,7 @@ export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistra
       endpoints: { openaiChatCompletions: {} },
       ingressHeadersRules: [],
       modelsFetch: { enabled: true, authStyle: 'bearer' },
+      openaiResponsesRetentionSeconds: 0,
     } satisfies StoredCustomUpstreamConfig,
     manual_models: [] as UpstreamModelConfig[],
     state: null,

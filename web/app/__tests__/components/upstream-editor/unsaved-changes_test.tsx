@@ -23,6 +23,7 @@ const customRecord = (
     endpoints: { openaiChatCompletions: {} },
     ingressHeadersRules: [],
     modelsFetch: { authStyle: 'bearer', ...modelsFetch },
+    openaiResponsesRetentionSeconds: 0,
   },
   manual_models: [],
   state: null,

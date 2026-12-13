@@ -97,6 +97,8 @@ export {
 } from './pipeline/stages/decode-protocol-response.ts';
 export type { DecodeOpenAIResponsesCompactFn } from './pipeline/stages/decode-protocol-response.ts';
 
+export { createManageOpenAIResponsesSessionStage } from './pipeline/stages/manage-openai-responses-session.ts';
+
 export { PROTOCOL_OPS } from './pipeline/ops.ts';
 export type {
   DecodeProtocolStreamFn,
@@ -128,6 +130,12 @@ export type {
   UpstreamPipelineMap,
   UpstreamServices,
 } from './pipeline/space.ts';
+
+export type {
+  UpstreamResponsesSessionMatch,
+  UpstreamResponsesSessionRecord,
+  UpstreamResponsesSessionStore,
+} from './responses-session.ts';
 
 export type {
   CodexModelMetadata,

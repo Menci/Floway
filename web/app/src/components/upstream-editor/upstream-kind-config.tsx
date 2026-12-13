@@ -15,7 +15,7 @@ import { ChatGPTImportForm } from './chatgpt-import';
 import { ClaudeCodeAccountCard } from './claude-code-account-card';
 import { CopilotQuotaCard } from './copilot-quota-card';
 import { CustomIngressHeaderRules } from './custom-ingress-header-rules';
-import type { UpstreamEditorValues } from './data';
+import type { CustomEditorConfig, UpstreamEditorValues } from './data';
 import { isPersisted, previewRecord } from './data';
 import { CHAT_ENDPOINT_KEYS, endpointOptionsFor, PATH_OVERRIDE_OPTIONS } from './endpoints';
 import { KimiCodeUsageCard } from './kimi-code-usage-card';
@@ -28,6 +28,7 @@ import type { DeviceFlowStart, UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { isOllamaCloudBaseUrl } from '../upstreams/ollama-usage';
 import { UpstreamKindIcon, upstreamKindLabel } from '../upstreams/upstream-kind-badge';
+import { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS } from '@floway-dev/upstream-custom-shared';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import { errorMessage } from '@floway-dev/web-lib';
 import {
@@ -39,6 +40,7 @@ import {
   CHECKBOX_LIST_CLASS,
   TWO_COLUMN_FORM_CLASS,
   OutcomeMessageBar,
+  RetentionDurationControl,
   SecretInput,
   SwitchSetting,
   TooltipIconButton,
@@ -68,12 +70,19 @@ const {
 // one kind, so it states that kind and gets its own config's paths and value
 // types back.
 type ValuesForKind<K extends UpstreamKind> = Omit<UpstreamEditorValues, 'config'> & {
-  config: Extract<UpstreamRecord, { kind: K }>['config'];
+  config: K extends 'custom' ? CustomEditorConfig : Extract<UpstreamRecord, { kind: K }>['config'];
 };
 
 // OAuth 2.0 device flow slow_down increases the current polling interval by five seconds.
 // https://www.rfc-editor.org/rfc/rfc8628#section-3.5
 const DEVICE_FLOW_SLOW_DOWN_SECONDS = 5;
+
+const CUSTOM_OPENAI_RESPONSES_RETENTION_PRESETS = [
+  { seconds: 3600 },
+  { seconds: 24 * 3600 },
+  { seconds: 7 * 86400 },
+  { seconds: 30 * 86400 },
+] as const;
 
 export function UpstreamKindConfigSection({
   readOnly = false,
@@ -179,6 +188,39 @@ function CustomConfig({ readOnly }: { readOnly: boolean }) {
           <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={modelsFetchAuthStyle === 'x-goog-api-key' ? '/v1beta/models' : '/v1/models'} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
         </Field>
       )}
+      <Controller
+        control={control}
+        name="config.openaiResponsesRetentionSeconds"
+        render={({ field }) => {
+          const invalid = field.value === 'invalid';
+          return (
+            <Field
+              label={{
+                children: infoLabelSlot(
+                  t('upstreams.editor.fields.openaiResponsesRetention'),
+                  <InlineMarkdown>{t('upstreams.editor.openaiResponsesRetentionHint')}</InlineMarkdown>,
+                ),
+              }}
+              {...(invalid ? { validationMessage: t('ui.retention.invalid'), validationState: 'error' as const } : {})}
+            >
+              <RetentionDurationControl
+                align="start"
+                className="!w-full"
+                defaultUnit="d"
+                disabled={readOnly}
+                label={t('upstreams.editor.fields.openaiResponsesRetention')}
+                maximumSeconds={CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS}
+                minimumSeconds={1}
+                offLabel={t('upstreams.editor.openaiResponsesRetentionOff')}
+                offValue={0}
+                presets={CUSTOM_OPENAI_RESPONSES_RETENTION_PRESETS}
+                value={field.value}
+                onChange={field.onChange}
+              />
+            </Field>
+          );
+        }}
+      />
       <CustomIngressHeaderRules readOnly={readOnly} />
     </div>
   );

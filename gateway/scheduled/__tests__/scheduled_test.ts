@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { runScheduledMaintenance } from '../src/index.ts';
+import { sweepUpstreamResponsesState } from '../src/upstream-responses-state.ts';
 import type { DumpWriteRecord } from '@floway-dev/gateway-contracts';
 import { FileDumpStore, initDumpStore } from '@floway-dev/gateway-dump';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
@@ -198,6 +199,7 @@ test('final heartbeat and release failures are both preserved', async () => {
   vi.spyOn(repo.scheduledMaintenance, 'renew')
     .mockResolvedValueOnce()
     .mockResolvedValueOnce()
+    .mockResolvedValueOnce()
     .mockRejectedValueOnce(renewalError);
   const releaseError = new Error('release failed');
   vi.spyOn(repo.scheduledMaintenance, 'release').mockRejectedValueOnce(releaseError);
@@ -210,4 +212,34 @@ test('final heartbeat and release failures are both preserved', async () => {
 
   expect(error).toBeInstanceOf(AggregateError);
   expect((error as AggregateError).errors).toEqual([renewalError, releaseError]);
+});
+
+test('sweepUpstreamResponsesState drains expired rows while keeping live rows', async () => {
+  const repo = new SqlRepo(await createSqliteTestDb());
+  initRepo(repo);
+
+  await repo.upstreamResponsesState.upsert({
+    upstreamId: 'up_a',
+    apiKeyId: 'key_1',
+    prefixHash: 'exp_1',
+    responseId: 'r_e1',
+    parentPrefixHash: null,
+    expiresAt: 1_000,
+  });
+  await repo.upstreamResponsesState.upsert({
+    upstreamId: 'up_a',
+    apiKeyId: 'key_1',
+    prefixHash: 'live',
+    responseId: 'r_live',
+    parentPrefixHash: null,
+    expiresAt: 10_000,
+  });
+
+  expect(await sweepUpstreamResponsesState(2_000)).toBe(1);
+  expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_a', 'key_1', ['exp_1'], 0)).toBeNull();
+  expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_a', 'key_1', ['live'], 2_000)).toEqual({
+    prefixHash: 'live',
+    responseId: 'r_live',
+    expiresAt: 10_000,
+  });
 });

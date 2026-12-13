@@ -59,11 +59,26 @@ const makeTestAuth = (overrides: Partial<GatewayAuth> = {}): GatewayAuth => {
   };
 };
 
+export const makeTestCustomUpstreamConfig = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  baseUrl: 'https://custom.example.com',
+  apiKey: '',
+  endpoints: {
+    openaiChatCompletions: {},
+    openaiResponses: {},
+    anthropicMessages: {},
+    geminiGenerateContent: {},
+  },
+  ingressHeadersRules: [],
+  modelsFetch: { enabled: false, authStyle: 'bearer' },
+  openaiResponsesRetentionSeconds: 0,
+  ...overrides,
+});
+
 export const makeTestUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}): UpstreamSnapshot => ({
   id: 'up_test_1',
   kind: 'custom',
   version: 1,
-  config: {},
+  config: makeTestCustomUpstreamConfig(),
   proxyFallbackList: [],
   ...overrides,
 });

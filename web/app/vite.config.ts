@@ -245,35 +245,7 @@ const browserCssCompatibility = (): Plugin => ({
 
 export default defineConfig({
   build: legacyCssBuild,
-  // React Router discovers route modules lazily. Pre-bundle their browser
-  // dependencies at startup so the first visit to a route never makes Vite
-  // re-optimize and reload the already-mounted dashboard.
   optimizeDeps: {
-    include: [
-      '@floway-dev/web-charts > d3-shape',
-      '@floway-dev/web-i18n > react-i18next',
-      '@floway-dev/web-ui > overlayscrollbars',
-      '@floway-dev/web-ui > prismjs/components/prism-core',
-      '@floway-dev/web-ui > remark-gfm',
-      '@fluentui/react-charts',
-      '@fluentui/react-components',
-      '@fluentui/react-icons',
-      '@hookform/resolvers/zod',
-      'hono/client',
-      'i18next',
-      'monaco-editor',
-      'monaco-yaml',
-      'react',
-      'react-dom/client',
-      'react-hook-form',
-      'react-markdown',
-      'react-router',
-      'react-window',
-      'remend',
-      'yaml',
-      'zod',
-      'zustand',
-    ],
     // The language scripts web/ui/src/prism.ts registers, which the
     // prism-components-esm plugin below rewrites into modules. The dependency
     // optimizer does not run plugin transforms, so pre-bundling them -- which
