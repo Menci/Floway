@@ -11,13 +11,15 @@ import {
   geminiGenerateContentUnsupportedModelError,
 } from './lib/errors.ts';
 import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
-import { adaptGeminiGenerateContentTranslatedStage } from './stages/adapt-translated.ts';
 import { collectGeminiGenerateContentStreamStage } from './stages/collect-stream.ts';
 import { encodeGeminiGenerateContentResponseStage } from './stages/encode-protocol-response.ts';
+import { filterGeminiGenerateContentModalityCandidatesStage } from './stages/filter-modality-candidates.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
+import { runGeminiGenerateContentHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
+import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
 import {
   createInboundEarlyStreamStage,
@@ -29,6 +31,10 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
+import {
+  openaiImagesEditsTarget,
+  openaiImagesGenerationsTarget,
+} from '../../image/openai-images/index.ts';
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
@@ -61,11 +67,15 @@ const geminiGenerateContentGeneratePipeline = compose({
     }),
     collectGeminiGenerateContentStreamStage,
     createResolveCandidatesStage({
-      kind: 'chat',
-      supports: candidate => geminiGenerateContentGenerateTargetPicker.canServe(candidate.model.endpoints),
+      kind: ['chat', 'image'],
+      supports: candidate => candidate.model.kind === 'image'
+        ? (candidate.model.endpoints.openaiImagesGenerations !== undefined
+          || candidate.model.endpoints.openaiImagesEdits !== undefined)
+        : geminiGenerateContentGenerateTargetPicker.canServe(candidate.model.endpoints),
       missingModelError: geminiGenerateContentMissingModelError,
       unsupportedModelError: geminiGenerateContentUnsupportedModelError('generate'),
     }),
+    filterGeminiGenerateContentModalityCandidatesStage,
     createUnwrapAffinityStage('geminiGenerateContent', {
       unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services)),
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
@@ -76,12 +86,15 @@ const geminiGenerateContentGeneratePipeline = compose({
       project: projectGeminiGenerateContentAffinityIngress,
     }),
     stampGeminiGenerateContentAffinityEgressStage,
-    adaptGeminiGenerateContentTranslatedStage,
+    runGeminiGenerateContentHostedToolsStage,
+    suppressGeminiGenerateContentThoughtsStage,
     routeGeminiGenerateContentTargetStage.to({
       self: geminiGenerateContentTarget,
       openaiChatCompletions: openaiChatCompletionsTarget,
       anthropicMessages: anthropicMessagesTarget,
       openaiResponses: openaiResponsesTarget,
+      openaiImagesGenerations: openaiImagesGenerationsTarget,
+      openaiImagesEdits: openaiImagesEditsTarget,
     }),
   ],
 });

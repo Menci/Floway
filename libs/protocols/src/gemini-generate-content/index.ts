@@ -78,7 +78,7 @@ export interface GeminiGenerateContentGenerationConfig {
   responseMimeType?: string; responseSchema?: GeminiGenerateContentSchema; responseJsonSchema?: unknown;
   responseModalities?: string[]; responseLogprobs?: boolean; logprobs?: number; mediaResolution?: string;
   thinkingConfig?: GeminiGenerateContentThinkingConfig;
-  imageConfig?: { aspectRatio?: string; imageSize?: string };
+  imageConfig?: { aspectRatio?: string; imageSize?: string; background?: string };
   speechConfig?: { languageCode?: string; voiceConfig?: GeminiGenerateContentVoiceConfig; multiSpeakerVoiceConfig?: { speakerVoiceConfigs: { speaker: string; voiceConfig: GeminiGenerateContentVoiceConfig }[] } };
   enableAffectiveDialog?: boolean; enableEnhancedCivicAnswers?: boolean;
   translationConfig?: { targetLanguageCode: string; echoTargetLanguage?: boolean };
@@ -90,7 +90,7 @@ export interface GeminiGenerateContentFunctionCallingConfig { mode?: 'MODE_UNSPE
 export interface GeminiGenerateContentToolConfig { functionCallingConfig?: GeminiGenerateContentFunctionCallingConfig; retrievalConfig?: { latLng?: { latitude?: number; longitude?: number }; languageCode?: string }; includeServerSideToolInvocations?: boolean }
 export interface GeminiGenerateContentToolGroup {
   functionDeclarations?: GeminiGenerateContentFunctionDeclaration[];
-  googleSearch?: { timeRangeFilter?: { startTime?: string; endTime?: string }; searchTypes?: { imageSearch?: Record<string, never>; webSearch?: Record<string, never> } };
+  googleSearch?: { timeRangeFilter?: { startTime?: string; endTime?: string }; searchTypes?: { imageSearch?: Record<string, never>; webSearch?: Record<string, never> }; excludeDomains?: string[] };
   googleSearchRetrieval?: { dynamicRetrievalConfig?: { mode?: string; dynamicThreshold?: number } };
   codeExecution?: Record<string, never>;
   computerUse?: { environment: string; excludedPredefinedFunctions?: string[]; disabledSafetyPolicies?: string[]; enablePromptInjectionDetection?: boolean };

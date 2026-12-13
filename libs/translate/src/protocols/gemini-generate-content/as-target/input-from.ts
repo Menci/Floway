@@ -431,6 +431,7 @@ const thinkingLevelFromEffort = (effort: string): string => {
   case 'medium': return 'MEDIUM';
   case 'high': return 'HIGH';
   case 'xhigh': return 'XHIGH';
+  case 'max': return 'MAX';
   default: return effort;
   }
 };

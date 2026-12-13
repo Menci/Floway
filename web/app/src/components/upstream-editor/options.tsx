@@ -12,6 +12,7 @@ import {
   ImageSparkle24Regular,
   KeyReset24Regular,
   LightbulbFilament24Regular,
+  Link24Regular,
   PeopleTeam24Regular,
   PersonSwap24Regular,
   PlugConnectedSettings24Regular,
@@ -334,6 +335,8 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   openaiResponsesStore: Database24Regular,
   anthropicMessagesWebSearch: GlobeSearch24Regular,
   anthropicMessagesStripBillingAttribution: Receipt24Regular,
+  geminiGenerateContentWebSearch: GlobeSearch24Regular,
+  geminiGenerateContentUrlContext: Link24Regular,
 };
 
 const OPTIONS_BY_GROUP: Record<UpstreamOptionGroupId, readonly UpstreamOptionId[]> = {
@@ -342,6 +345,7 @@ const OPTIONS_BY_GROUP: Record<UpstreamOptionGroupId, readonly UpstreamOptionId[
   openaiChatCompletions: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'openaiChatCompletions'),
   openaiResponses: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'openaiResponses'),
   anthropicMessages: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'anthropicMessages'),
+  geminiGenerateContent: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'geminiGenerateContent'),
 };
 
 export function UpstreamOptionsEditor({

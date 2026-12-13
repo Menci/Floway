@@ -12,6 +12,7 @@ import { SidecarTaggedValue, type SidecarCodec } from '@floway-dev/translate';
 export enum SidecarDomain {
   TranslatedAssistantTurn = 0,
   OpenAIResponsesHostedToolCall = 1,
+  GeminiGenerateContentHostedToolCall = 2,
 }
 
 export interface SidecarCodecFactory {

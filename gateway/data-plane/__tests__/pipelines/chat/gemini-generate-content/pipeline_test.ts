@@ -2,11 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { renderGeminiGenerateContentError } from '../../../../src/pipelines/chat/gemini-generate-content/lib/errors.ts';
 import {
-  stripSafetySettingsFromPayload,
-  stripUnsupportedPartFieldsFromPayload,
-  stripUnsupportedToolsFromPayload,
-} from '../../../../src/pipelines/chat/gemini-generate-content/lib/shape.ts';
-import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
@@ -447,42 +442,13 @@ describe('chat/gemini-generate-content pipeline', () => {
     });
   });
 
-  it('immutably strips unsupported parts/tools/safetySettings (preserving JSON.rawJSON) and suppresses thought parts on translated targets', async () => {
-    const rawNum = (JSON as typeof JSON & { rawJSON: (text: string) => unknown }).rawJSON('1.0');
-    const frozenPayload: GeminiGenerateContentPayload = Object.freeze({
-      contents: Object.freeze([
-        Object.freeze({
-          role: 'user' as const,
-          parts: Object.freeze([
-            Object.freeze({ text: 'keep' }),
-            Object.freeze({ fileData: { fileUri: 'gs://bucket/a.png' } }),
-            Object.freeze({ functionCall: { name: 'fn', args: { num: rawNum } } }),
-          ]),
-        }),
-      ]) as GeminiGenerateContentPayload['contents'],
-      tools: [
-        { googleSearch: {} },
-        { googleSearch: {}, functionDeclarations: [{ name: 'fn' }] },
-      ],
-      safetySettings: [{ category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' }],
-    });
-
-    const cleaned = stripSafetySettingsFromPayload(
-      stripUnsupportedToolsFromPayload(stripUnsupportedPartFieldsFromPayload(frozenPayload)),
-    );
-    expect(cleaned.safetySettings).toBeUndefined();
-    expect(cleaned.tools).toEqual([{ functionDeclarations: [{ name: 'fn' }] }]);
-    expect(cleaned.contents[0]?.parts).toHaveLength(2);
-    // Preserves JSON.rawJSON leaf by identity via immutable copy-on-write.
-    expect((cleaned.contents[0]?.parts?.[1] as { functionCall?: { args?: { num?: unknown } } }).functionCall?.args?.num).toBe(rawNum);
-
-    // End-to-end translated Gemini -> OpenAI Chat Completions suppresses thought parts unless includeThoughts is true.
+  it('rejects unsupported tools and parts at translation, preserves safetySettings, and suppresses thought parts on translated targets', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_chat_for_gem' }), [
       makeTestUpstreamModel({ id: 'gpt-for-gem', endpoints: { openaiChatCompletions: {} } }),
     ]);
 
-    const res = await withUpstreamHandlers({
+    await withUpstreamHandlers({
       custom: {
         openaiChatCompletions: async (_req, scope) => {
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
@@ -506,14 +472,45 @@ describe('chat/gemini-generate-content pipeline', () => {
           };
         },
       },
-    }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
-      url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
-      body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
-    }));
-    expect(res.status).toBe(200);
-    const body = JSON.parse(res.bodyText) as { candidates: Array<{ content: { parts: Array<{ text?: string; thought?: boolean }> } }> };
-    expect(body.candidates[0]?.content.parts.some(p => p.thought === true)).toBe(false);
-    expect(body.candidates[0]?.content.parts.some(p => p.text === 'visible answer')).toBe(true);
+    }, async () => {
+      // Unsupported tools (like codeExecution) are rejected at translation instead of silently stripped.
+      const unsupportedToolRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'run python' }] }],
+          tools: [{ codeExecution: {} }],
+        }),
+      });
+      expect(unsupportedToolRes.status).toBe(400);
+      expect(JSON.parse(unsupportedToolRes.bodyText)).toMatchObject({
+        error: { code: 400, status: 'INVALID_ARGUMENT', message: expect.stringContaining('codeExecution') },
+      });
+
+      // Unsupported parts (like fileData) are rejected at translation instead of silently dropped.
+      const unsupportedPartRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'describe' }, { fileData: { fileUri: 'gs://bucket/a.png' } }] }],
+        }),
+      });
+      expect(unsupportedPartRes.status).toBe(400);
+      expect(JSON.parse(unsupportedPartRes.bodyText)).toMatchObject({
+        error: { code: 400, status: 'INVALID_ARGUMENT' },
+      });
+
+      // safetySettings are tolerated and thought parts are suppressed unless includeThoughts is true.
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+          safetySettings: [{ category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' }],
+        }),
+      });
+      expect(res.status).toBe(200);
+      const body = JSON.parse(res.bodyText) as { candidates: Array<{ content: { parts: Array<{ text?: string; thought?: boolean }> } }> };
+      expect(body.candidates[0]?.content.parts.some(p => p.thought === true)).toBe(false);
+      expect(body.candidates[0]?.content.parts[0]?.text).toBe('visible answer');
+    });
   });
 
   it('translates Gemini countTokens through Anthropic Messages without billing', async () => {
@@ -628,6 +625,40 @@ describe('chat/gemini-generate-content pipeline', () => {
       expect(translatedRes.status).toBe(200);
       expect(observedPayloads[2]?.toolConfig).toEqual({ functionCallingConfig: { mode: 'ANY' } });
       expect(observedPayloads[2]?.generationConfig?.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    });
+  });
+
+  it('coalesces multi-chunk text and trailing thoughtSignature into a single part[0] on non-streaming :generateContent', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_gem_coalesce' }), [
+      makeTestUpstreamModel({ id: 'gpt-4o-coalesce', endpoints: { openaiChatCompletions: {} } }),
+    ]);
+
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({ id: 'chatcmpl_c', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o-coalesce', choices: [{ index: 0, delta: { role: 'assistant', content: 'The exact title ' }, finish_reason: null }] });
+            yield ok({ id: 'chatcmpl_c', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o-coalesce', choices: [{ index: 0, delta: { content: 'is Example ' }, finish_reason: null }] });
+            yield ok({ id: 'chatcmpl_c', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o-coalesce', choices: [{ index: 0, delta: { content: 'Domain.' }, finish_reason: 'stop' }] });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gpt-4o-coalesce:generateContent',
+        body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      });
+      expect(res.status).toBe(200);
+      const body = JSON.parse(res.bodyText) as {
+        candidates: Array<{ content: { parts: Array<{ text?: string; thoughtSignature?: string }> } }>;
+      };
+      const parts = body.candidates[0]?.content.parts ?? [];
+      expect(parts).toHaveLength(1);
+      expect(parts[0]?.text).toBe('The exact title is Example Domain.');
+      expect(typeof parts[0]?.thoughtSignature).toBe('string');
+      expect(parts[0]!.thoughtSignature!.length).toBeGreaterThan(0);
     });
   });
 });

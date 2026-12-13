@@ -7,6 +7,7 @@ import {
   encodeHttpStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
+  GATEWAY_TARGET_REQUEST,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -19,9 +20,29 @@ import {
 } from '../../../common/lib/openai-errors.ts';
 import { openaiImagesUsageOptions } from '../lib/usage.ts';
 import { createEncodeOpenAIImagesResponseStage } from '../stages/encode-protocol-response.ts';
-import { compose } from '@floway-dev/pipeline';
+import { compose, optional } from '@floway-dev/pipeline';
 import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
+
+export const openaiImagesEditsTarget = compose({
+  name: 'gateway:openai-images-edits:target',
+  spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],
+  request: {
+    ...GATEWAY_TARGET_REQUEST,
+    candidate: optional,
+  },
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [
+    createRecordMeteringStage('openaiImagesEdits', {
+      operation: 'image_edit',
+      isInBandError: item => isOpenAIImagesErrorEvent(item.event),
+      usage: openaiImagesUsageOptions,
+    }),
+    createDispatchUpstreamStage('openaiImagesEdits', {
+      unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiImagesEdits'),
+    }),
+  ],
+});
 
 const openaiImagesEditsCore = compose({
   name: 'gateway:openai-images-edits:core',
@@ -38,14 +59,7 @@ const openaiImagesEditsCore = compose({
         localApiError(400, `Model ${modelId} does not support the /images/edits endpoint.`, { code: 'model_not_supported' }),
     }),
     runFailoverStage,
-    createRecordMeteringStage('openaiImagesEdits', {
-      operation: 'image_edit',
-      isInBandError: item => isOpenAIImagesErrorEvent(item.event),
-      usage: openaiImagesUsageOptions,
-    }),
-    createDispatchUpstreamStage('openaiImagesEdits', {
-      unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiImagesEdits'),
-    }),
+    openaiImagesEditsTarget,
   ],
 });
 

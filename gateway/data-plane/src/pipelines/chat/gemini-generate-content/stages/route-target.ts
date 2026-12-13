@@ -4,6 +4,12 @@ import {
   executePairwiseTranslation,
 } from '../../common/index.ts';
 import { geminiGenerateContentInputError } from '../lib/errors.ts';
+import {
+  buildGeminiImageGenerationRequest,
+  geminiImageInputError,
+  openAIImagesBodyToGeminiStream,
+  translateOpenAIImagesErrorToGemini,
+} from '../lib/image-generation.ts';
 import { geminiGenerateContentGenerateTargetPicker } from '../lib/shape.ts';
 import {
   defineBranch,
@@ -14,16 +20,21 @@ import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import type {
+  OpenAIImagesEditsRequest,
+  OpenAIImagesGenerationsPayload,
+} from '@floway-dev/protocols/openai-images';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   routeGeminiGenerateContentViaAnthropicMessages,
   routeGeminiGenerateContentViaOpenAIChatCompletions,
   routeGeminiGenerateContentViaOpenAIResponses,
 } from '@floway-dev/translate';
-import type {
-  OpenAIResponsesAction,
-  ProtocolOperationResult,
-  UpstreamModel,
+import {
+  operationOk,
+  type OpenAIResponsesAction,
+  type ProtocolOperationResult,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 export const routeGeminiGenerateContentTargetStage = defineBranch({
@@ -64,8 +75,59 @@ export const routeGeminiGenerateContentTargetStage = defineBranch({
       },
       response: chatTranslatedResponseEdge<'geminiGenerateContent', 'openaiResponses'>(),
     },
+    openaiImagesGenerations: {
+      request: {
+        provides: {
+          payload: required<OpenAIImagesGenerationsPayload>(),
+        },
+      },
+      response: chatTranslatedResponseEdge<'geminiGenerateContent', 'openaiImagesGenerations'>(),
+    },
+    openaiImagesEdits: {
+      request: {
+        provides: {
+          payload: required<OpenAIImagesEditsRequest>(),
+        },
+      },
+      response: chatTranslatedResponseEdge<'geminiGenerateContent', 'openaiImagesEdits'>(),
+    },
   },
   execute: async (req, scope) => {
+    if (req.model.kind === 'image') {
+      const built = await buildGeminiImageGenerationRequest(req.payload, scope.services);
+      if (!built.ok) {
+        return { response: geminiImageInputError(built.message) };
+      }
+
+      if (built.kind === 'generate') {
+        const targetRes = await scope.to.openaiImagesGenerations({ ...req, payload: built.payload });
+        if (!targetRes.response.ok) {
+          return {
+            ...targetRes,
+            response: translateOpenAIImagesErrorToGemini(targetRes.response.error),
+          };
+        }
+        const { head, body } = targetRes.response.value;
+        return {
+          ...targetRes,
+          response: operationOk(head, openAIImagesBodyToGeminiStream(scope, body, req.model.id)),
+        };
+      }
+
+      const targetRes = await scope.to.openaiImagesEdits({ ...req, payload: built.payload });
+      if (!targetRes.response.ok) {
+        return {
+          ...targetRes,
+          response: translateOpenAIImagesErrorToGemini(targetRes.response.error),
+        };
+      }
+      const { head, body } = targetRes.response.value;
+      return {
+        ...targetRes,
+        response: operationOk(head, openAIImagesBodyToGeminiStream(scope, body, req.model.id)),
+      };
+    }
+
     const targetApi = geminiGenerateContentGenerateTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'geminiGenerateContent') {
       return await scope.to.self(req);

@@ -207,6 +207,7 @@ const en = {
             openaiChatCompletions: 'OpenAI Chat Completions',
             openaiResponses: 'OpenAI Responses',
             anthropicMessages: 'Anthropic Messages',
+            geminiGenerateContent: 'Gemini GenerateContent',
           },
           entries: {
             vendorDialect: {
@@ -373,6 +374,24 @@ const en = {
               label: 'Remove Claude Code billing attribution',
               description: 'Strip Claude Code billing headers and beta flag from Anthropic requests',
               details: 'Claude Code injects `x-anthropic-billing-header` lines and `cch=<hex>` markers into `system` and sends the `claude-code-20250219` `anthropic-beta` flag so Anthropic bills requests against a Claude Code subscription.\nKeep this **on** for every upstream except a Claude Code subscription (including Anthropic API with an API key): elsewhere these markers break prompt prefix caching, and on API-key Anthropic accounts they cause requests to fail with “credit balance is too low” because Max/Team monthly API credits do not cover Claude Code billing.\nKeep this **off** for Claude Code subscription upstreams, otherwise requests stop counting against subscription quota.',
+            },
+            geminiGenerateContentWebSearch: {
+              label: 'Google Search grounding',
+              description: 'Forward `googleSearch` / `googleSearchRetrieval` tools to the upstream or execute them in Floway',
+              details: '**Native** forwards Gemini `googleSearch` and `googleSearchRetrieval` tool declarations directly to the upstream.\n**Floway handled** lowers search grounding into a function tool executed by Floway’s configured search backend and returns standard `groundingMetadata` on the response. Target endpoints other than Gemini GenerateContent always use **Floway handled**.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
+            },
+            geminiGenerateContentUrlContext: {
+              label: 'URL context',
+              description: 'Forward `urlContext` tools to the upstream or fetch pages in Floway',
+              details: '**Native** forwards Gemini `urlContext` tool declarations directly to the upstream.\n**Floway handled** lowers `urlContext` into a function tool backed by Floway’s configured page-fetch backend and attaches standard `urlContextMetadata` to the response. Target endpoints other than Gemini GenerateContent always use **Floway handled**.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
             },
           },
         },
