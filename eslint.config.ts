@@ -8,6 +8,7 @@ import stylisticPlugin from '@stylistic/eslint-plugin';
 import type { Linter } from 'eslint';
 
 import { monospaceEslintPlugin } from './tools/src/eslint-monospace.ts';
+import { pipelineEslintPlugin } from './tools/src/eslint-pipeline.ts';
 import { isEslintCliRun, requireNamedLintFiles } from './tools/src/verification-scope.ts';
 import { discoverWorkspaceTsconfigs } from './tools/src/workspace.ts';
 
@@ -570,6 +571,49 @@ const config: Linter.Config[] = [
         selector: 'NewExpression[callee.name="Blob"]',
         message: 'Blob is a Node BaseObject rooted in the realm, and Blob.prototype.stream() never releases the source buffer, so the bytes are retained for the process lifetime and stay invisible to heapUsed. Build a ReadableStream directly — gateway/repo/src/gzip.ts shows the shape. https://github.com/nodejs/node/issues/63574',
       }],
+    },
+  },
+  {
+    files: ['**/*.{ts,tsx}'],
+    ignores: [
+      '**/__tests__/**',
+      'libs/test-utils/**',
+      'tools/**',
+    ],
+    plugins: {
+      pipeline: pipelineEslintPlugin as any,
+    },
+    rules: {
+      'pipeline/define-space-allowlist': 'error',
+      'pipeline/compile-allowlist': 'error',
+      'pipeline/pure-space-values': 'error',
+      'pipeline/dial-started-at-allowlist': 'error',
+      'pipeline/stage-discipline': 'error',
+    },
+  },
+  {
+    // Server-side production sources run under pipeline StageScope where
+    // `scope.signal.aborted` is the sole cancellation authority; browser web
+    // packages use native fetch + AbortController directly.
+    files: ['**/*.{ts,tsx}'],
+    ignores: [
+      '**/__tests__/**',
+      'libs/test-utils/**',
+      'tools/**',
+      ...WEB_FILES,
+    ],
+    rules: {
+      'pipeline/no-is-abort-error': 'error',
+    },
+  },
+  {
+    files: [
+      'gateway/data-plane/src/pipelines/common/**/*.ts',
+      'upstreams/core/runtime/src/http/**/*.ts',
+    ],
+    ignores: ['**/__tests__/**'],
+    rules: {
+      'pipeline/no-common-protocol-hardcoding': 'error',
     },
   },
   {
