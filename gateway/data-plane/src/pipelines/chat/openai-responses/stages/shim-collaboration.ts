@@ -9,6 +9,7 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesStreamEventEx,
@@ -31,10 +32,10 @@ export const shimOpenAIResponsesCollaborationStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
     provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
   },
   response: {

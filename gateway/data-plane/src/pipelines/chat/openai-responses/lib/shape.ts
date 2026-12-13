@@ -1,4 +1,5 @@
 import { chatTargetPicker } from '../../common/index.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,
@@ -15,10 +16,10 @@ export const openaiResponsesTargetPicker = chatTargetPicker([
   'geminiGenerateContent',
 ]);
 
-export const applyOpenAIResponsesRoleCompatibility = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const applyOpenAIResponsesRoleCompatibility = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload => {
+): CanonicalOpenAIResponsesPayload<TText> => {
   const instructionRole = options.instructionRole;
   const rewriteMidConvSystemToUser = options.inlineSystem === 'rewrite-all';
   if (instructionRole === 'preserve' && !rewriteMidConvSystemToUser) {
@@ -28,7 +29,7 @@ export const applyOpenAIResponsesRoleCompatibility = (
   let crossedLeadingSystemRun = false;
   let mutated = false;
   const input = payload.input.map(item => {
-    let mapped: CanonicalOpenAIResponsesInputItem = item;
+    let mapped: CanonicalOpenAIResponsesInputItem<TText> = item;
     if (mapped.type === 'message' && instructionRole === 'developer' && mapped.role === 'system') {
       mapped = { ...mapped, role: 'developer' };
     } else if (mapped.type === 'message' && instructionRole === 'system' && mapped.role === 'developer') {
@@ -48,10 +49,10 @@ export const applyOpenAIResponsesRoleCompatibility = (
 // Responses can reject a bare function_call when its name only appears in
 // previously loaded namespaces. Explicit `namespace: null` preserves it.
 // https://github.com/github/copilot-cli/issues/5400
-export const nullOpenAIResponsesUnresolvedFunctionCallNamespace = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const nullOpenAIResponsesUnresolvedFunctionCallNamespace = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload => {
+): CanonicalOpenAIResponsesPayload<TText> => {
   if (!options.openaiResponsesNullUnresolvedFunctionCallNamespace) {
     return payload;
   }
@@ -83,36 +84,36 @@ export const nullOpenAIResponsesUnresolvedFunctionCallNamespace = (
   return mutated ? { ...payload, input } : payload;
 };
 
-const hasForcedToolChoice = (payload: CanonicalOpenAIResponsesPayload): boolean => {
+const hasForcedToolChoice = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean => {
   const toolChoice = payload.tool_choice;
   if (toolChoice === undefined || toolChoice === null) return false;
   if (typeof toolChoice === 'string') return toolChoice === 'required';
   return true;
 };
 
-export const disableOpenAIResponsesReasoningOnForcedToolChoice = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const disableOpenAIResponsesReasoningOnForcedToolChoice = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload => {
+): CanonicalOpenAIResponsesPayload<TText> => {
   if (!options.disableReasoningOnForcedToolChoice) return payload;
   if (!hasForcedToolChoice(payload)) return payload;
   return { ...payload, reasoning: { effort: 'none' } };
 };
 
-export const normalizeOpenAIResponsesEmptyToolsToolChoice = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const normalizeOpenAIResponsesEmptyToolsToolChoice = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload => {
+): CanonicalOpenAIResponsesPayload<TText> => {
   if (!options.emptyToolsToolChoiceNone) return payload;
   if (!Array.isArray(payload.tools) || payload.tools.length !== 0) return payload;
   if (collectOpenAIResponsesTools(payload).length !== 0) return payload;
   return { ...payload, tool_choice: 'none' };
 };
 
-export const stripOpenAIResponsesPromptCacheKey = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const stripOpenAIResponsesPromptCacheKey = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload => {
+): CanonicalOpenAIResponsesPayload<TText> => {
   if (!options.stripPromptCacheKey) return payload;
   if (payload.prompt_cache_key === undefined) return payload;
   const { prompt_cache_key: _stripped, ...restPayload } = payload;
@@ -120,10 +121,10 @@ export const stripOpenAIResponsesPromptCacheKey = (
 };
 
 // https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
-export const normalizeOpenAIResponsesVendorDeepSeek = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const normalizeOpenAIResponsesVendorDeepSeek = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload => {
+): CanonicalOpenAIResponsesPayload<TText> => {
   if (options.vendorDialect !== 'deepseek') return payload;
   if (payload.reasoning?.effort !== 'none') return payload;
   const { reasoning: _stripped, ...restPayload } = payload;
@@ -132,10 +133,10 @@ export const normalizeOpenAIResponsesVendorDeepSeek = (
 };
 
 // https://www.alibabacloud.com/help/en/model-studio/deep-thinking
-export const normalizeOpenAIResponsesVendorQwen = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const normalizeOpenAIResponsesVendorQwen = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload => {
+): CanonicalOpenAIResponsesPayload<TText> => {
   if (options.vendorDialect !== 'qwen') return payload;
   if (payload.reasoning?.effort !== 'none') return payload;
   const { reasoning: _stripped, ...restPayload } = payload;
@@ -143,10 +144,10 @@ export const normalizeOpenAIResponsesVendorQwen = (
   return next;
 };
 
-export const forceOpenAIResponsesStoreFalse = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const forceOpenAIResponsesStoreFalse = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
-): CanonicalOpenAIResponsesPayload => {
+): CanonicalOpenAIResponsesPayload<TText> => {
   if (options.openaiResponsesStore !== 'force-false') return payload;
   if (payload.store === false) return payload;
   return { ...payload, store: false };

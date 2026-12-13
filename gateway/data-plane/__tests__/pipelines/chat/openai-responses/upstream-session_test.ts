@@ -364,7 +364,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     });
   });
 
-  it('matches Mode 2 stateful prefix with 0 FileStore reads on lazy v2 items and materializes byte-identically on mismatch fallback', async () => {
+  it('matches Mode 2 stateful prefix with 0 FileStore reads on lazy v2 items and loads byte-identically on mismatch fallback', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
@@ -473,7 +473,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       // Attempt 1 hit upstream with resp_up_2 and tiny delta (400 mismatch).
       expect(wireBodies[2]!.previous_response_id).toBe('resp_up_2');
       expect(wireBodies[2]!.input).toEqual([{ type: 'message', role: 'user', content: 'Follow-up after eviction 3' }]);
-      // Attempt 2 fell back statelessly, materialized both blobs, and sent exact original bytes!
+      // Attempt 2 fell back statelessly, loaded both blobs, and sent exact original bytes!
       expect(getSpy).toHaveBeenCalledTimes(2);
       expect(wireBodies[3]!.previous_response_id).toBeUndefined();
       const retryInput = wireBodies[3]!.input as Array<{
@@ -490,7 +490,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     });
   });
 
-  it('materializes hydrated LazyText items at route-target before cross-protocol translation to Chat Completions', async () => {
+  it('loads hydrated LazyText items at route-target before cross-protocol translation to Chat Completions', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);

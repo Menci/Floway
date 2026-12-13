@@ -10,6 +10,7 @@ import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { ok } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCompactionResultEx,
@@ -27,8 +28,8 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       model: { id: 'gpt-compact-native', endpoints: { openaiResponses: {} } },
     });
 
-    const seenCompactPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    const seenGenPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    const seenCompactPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+    const seenGenPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
 
     await withStubResponses({
       onGenerate: async ({ payload }) => {
@@ -154,7 +155,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       },
     });
 
-    const seenGenPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    const seenGenPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenGenPayloads.push(payload);
@@ -290,7 +291,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       },
     });
 
-    const seenCompactPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    const seenCompactPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     await withStubResponses({
       onCompact: async req => {
         seenCompactPayloads.push(req.payload);
@@ -363,7 +364,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       },
     });
 
-    const seenCompactPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    const seenCompactPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
 
     await withStubResponses({
       onCompact: async ({ payload }) => {

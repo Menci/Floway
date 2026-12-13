@@ -26,6 +26,7 @@ import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';
 import { ok } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesResultEx,
@@ -149,7 +150,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     await env.repo.apiKeys.save(apiKey);
     await seedUpstreamModel(env.repo);
 
-    const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    const seenPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenPayloads.push(payload);
@@ -240,7 +241,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     await env.repo.apiKeys.save(apiKey);
     await seedUpstreamModel(env.repo);
 
-    const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    const seenPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     let releasePause: (() => void) | undefined;
     await withStubResponses({
       onGenerate: async ({ payload }) => {

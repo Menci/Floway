@@ -21,7 +21,7 @@ import {
 } from '@floway-dev/pipeline';
 import {
   containsLazyText,
-  materializeLazyTextInValue,
+  loadAllLazyText,
   type LazyTextBlobStore,
 } from '@floway-dev/protocols/common';
 
@@ -385,12 +385,9 @@ export const sendHttp = async (
 
   let body = req.body;
   if (body.kind === 'json' && containsLazyText(body.value)) {
-    if (options.fileStore === undefined) {
-      throw new Error('Cannot serialize LazyText JSON body without a fileStore');
-    }
     body = {
       kind: 'json',
-      value: await materializeLazyTextInValue(body.value, options.fileStore),
+      value: await loadAllLazyText(body.value, options.fileStore),
     };
     if (options.signal.aborted) {
       return { ok: false, error: abortedHttpTransportFailure(options.signal) };

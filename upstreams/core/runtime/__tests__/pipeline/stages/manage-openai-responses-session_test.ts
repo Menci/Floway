@@ -54,6 +54,7 @@ import {
   encodeBase64,
   writeJsonStringContent,
   type ExternalBlobRef,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   toOpenAIResponsesInputItem,
@@ -569,7 +570,7 @@ describe('OpenAI Responses upstream-session helpers', () => {
 });
 
 describe('createManageOpenAIResponsesSessionStage', () => {
-  type Handler = (payload: CanonicalOpenAIResponsesPayload) =>
+  type Handler = (payload: CanonicalOpenAIResponsesPayload<TextValue>) =>
     | { readonly kind: 'events'; readonly events: readonly OpenAIResponsesStreamEventEx[] }
     | { readonly kind: 'error'; readonly error: ProtocolOperationError<'openaiResponses'> };
 
@@ -578,11 +579,11 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     readonly resolveScopeKey?: (upstream: ReturnType<typeof stubUpstreamSnapshot>) => string;
     readonly handler: Handler;
   }) => {
-    const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    const seenPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const terminal = defineTerminal({
       name: 'test:upstream:terminal',
       request: {
-        payload: required<CanonicalOpenAIResponsesPayload>(),
+        payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       },
       response: {
         response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -1117,13 +1118,13 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       },
     ];
 
-    const lazyItems: CanonicalOpenAIResponsesInputItem[] = [
+    const lazyItems: CanonicalOpenAIResponsesInputItem<TextValue>[] = [
       {
         type: 'message',
         role: 'user',
         content: [
-          { type: 'input_image', image_url: lazyDataUrl as unknown as string },
-          { type: 'input_text', text: lazyWrappedToolText as unknown as string },
+          { type: 'input_image', image_url: lazyDataUrl },
+          { type: 'input_text', text: lazyWrappedToolText },
         ],
       },
       {
@@ -1131,10 +1132,10 @@ describe('createManageOpenAIResponsesSessionStage', () => {
         role: 'assistant',
         content: [
           { type: 'output_text', text: 'Prefix: ' },
-          { type: 'output_text', text: lazyAssistantText as unknown as string },
-          { type: 'output_text', text: lazyAssistantText as unknown as string, prompt_cache_breakpoint: { mode: 'explicit' } },
+          { type: 'output_text', text: lazyAssistantText },
+          { type: 'output_text', text: lazyAssistantText, prompt_cache_breakpoint: { mode: 'explicit' } },
         ],
-      } as unknown as CanonicalOpenAIResponsesInputItem,
+      } as unknown as CanonicalOpenAIResponsesInputItem<TextValue>,
       {
         type: 'message',
         role: 'assistant',

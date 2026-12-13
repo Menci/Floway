@@ -31,6 +31,7 @@ import {
   type OpenAIErrorBodyEx,
   type ProtocolStreamError,
   type SseReadableFrame,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   parseDecisionResponse,
@@ -114,7 +115,7 @@ export interface ProtocolOpMap {
   };
   readonly openaiResponses: {
     readonly request: {
-      payload: CanonicalOpenAIResponsesPayload;
+      payload: CanonicalOpenAIResponsesPayload<TextValue>;
       action: OpenAIResponsesAction;
     };
     readonly response: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>;

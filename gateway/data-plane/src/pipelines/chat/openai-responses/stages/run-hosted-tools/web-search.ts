@@ -35,7 +35,7 @@ import {
   type WebSearchFilters,
   type WebSearchOperation,
 } from '@floway-dev/gateway-web-search';
-import { isJsonObject, type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
+import { isJsonObject, type OpenAIErrorBodyEx, type TextValue } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesToolEntries,
   createRandomOpenAIResponsesItemId,
@@ -499,7 +499,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
   readonly sessionId: string;
   readonly commands: Record<string, unknown>;
   readonly settings: Record<string, unknown>;
-  readonly input: readonly CanonicalOpenAIResponsesInputItem[];
+  readonly input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
   readonly action: OpenAIResponsesWebSearchAction;
 }): Promise<WebSearchSlotResolution> => {
   const { producerCtx, sessionId, commands, settings, input, action } = args;
@@ -612,7 +612,7 @@ const planShimSlot = (args: {
   readonly passthroughAlpha: boolean;
   readonly sessionId: string;
   readonly settings: Record<string, unknown>;
-  readonly currentInput: readonly CanonicalOpenAIResponsesInputItem[];
+  readonly currentInput: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
   readonly producerCtx: HostedToolProducerContext;
 }): { readonly id: string; readonly resolve: () => Promise<WebSearchSlotResolution> } => {
   const {
