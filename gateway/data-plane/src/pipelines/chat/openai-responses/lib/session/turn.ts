@@ -5,7 +5,13 @@ import {
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWebSocketSession,
 } from './store.ts';
-import { protocolError, responsesPrefixHashKeyFor, type GatewayServices } from '../../../../common/index.ts';
+import {
+  responsesPrefixHashKeyFor,
+  type DeferredOpenAIResponsesHistory,
+  type GatewayServices,
+} from '../../../../common/index.ts';
+import { containsCompactionTrigger } from '../compact.ts';
+import type { OpenAIResponsesSessionError } from '../errors.ts';
 import {
   hashOpenAIResponsesItem,
   openaiResponsesItemId,
@@ -14,63 +20,24 @@ import type { StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
 import {
   createStream,
   ok,
-  type Err,
   type Result,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import type { PolyHashKey } from '@floway-dev/poly-hash';
-import type { OpenAIErrorBodyEx, TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { OperationError, OperationStreamError } from '@floway-dev/upstream';
-
-type OpenAIResponsesSessionError =
-  | { readonly kind: 'previous_response_not_found'; readonly previousResponseId: string }
-  | { readonly kind: 'item_not_found'; readonly itemId: string };
-
-// Structured domain error descriptors matching OpenAI Responses wire status and
-// error fields byte-for-byte so HTTP and WebSocket render from one source.
-// - https://github.com/cline/cline/issues/9399
-// - https://github.com/microsoft/semantic-kernel/issues/13128
-// - https://github.com/router-for-me/CLIProxyAPI/issues/999
-// - https://github.com/openai/openai-agents-python/issues/2020
-export const describeOpenAIResponsesSessionError = (
-  error: OpenAIResponsesSessionError,
-): { readonly status: 400 | 404; readonly error: OpenAIErrorBodyEx['error'] } => (
-  error.kind === 'previous_response_not_found'
-    ? {
-        status: 400,
-        error: {
-          message: `Previous response with id '${error.previousResponseId}' not found.`,
-          type: 'invalid_request_error',
-          param: 'previous_response_id',
-          code: 'previous_response_not_found',
-        },
-      }
-    : {
-        status: 404,
-        error: {
-          message: `Item with id '${error.itemId}' not found.`,
-          type: 'invalid_request_error',
-          param: 'input',
-          code: null,
-        },
-      }
-);
-
-export const sessionErrorToOperationError = (
-  error: OpenAIResponsesSessionError,
-): Err<OperationError<OpenAIResponsesErrorBodyEx>> => {
-  const described = describeOpenAIResponsesSessionError(error);
-  return protocolError(described.status, { error: described.error });
-};
+import {
+  computeUpstreamResponsesExpiresAt,
+  type OpenAIResponsesUpstreamLinkTarget,
+  type OperationStreamError,
+} from '@floway-dev/upstream';
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -94,18 +61,42 @@ const finalizedRowForItem = (
   };
 };
 
+interface DeferredSnapshotExpanderEntry {
+  readonly expand: () => Promise<readonly StoredOpenAIResponsesItem[] | null>;
+  promise: Promise<readonly StoredOpenAIResponsesItem[] | null> | null;
+}
+
+const deferredSnapshotExpanders = new WeakMap<DeferredOpenAIResponsesHistory, DeferredSnapshotExpanderEntry>();
+
+export const expandDeferredOpenAIResponsesSnapshot = async (
+  deferredHistory: DeferredOpenAIResponsesHistory,
+): Promise<readonly StoredOpenAIResponsesItem[] | null> => {
+  const entry = deferredSnapshotExpanders.get(deferredHistory);
+  if (entry === undefined) {
+    throw new Error(
+      `Invariant broken: no deferred OpenAI Responses snapshot expander registered for "${deferredHistory.previousResponseId}"`,
+    );
+  }
+  entry.promise ??= entry.expand();
+  return await entry.promise;
+};
+
 export const resolveSessionInput = async <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id' | 'store'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id' | 'store' | 'conversation' | 'prompt'>,
 >(
   originalPayload: TPayload,
   services: GatewayServices,
-  wsSession?: OpenAIResponsesWebSocketSession,
+  options: {
+    readonly allowDeferredHistory: boolean;
+    readonly wsSession?: OpenAIResponsesWebSocketSession;
+  },
 ): Promise<
   | {
     readonly ok: true;
     readonly session: {
       readonly store: OpenAIResponsesStatefulStore;
       readonly hydratedPayload: TPayload;
+      readonly deferredHistory?: DeferredOpenAIResponsesHistory;
     };
   }
   | { readonly ok: false; readonly error: OpenAIResponsesSessionError }
@@ -115,6 +106,7 @@ export const resolveSessionInput = async <
     retentionSeconds: services.auth.clientSettings.openaiResponsesRetentionSeconds.value,
     polyHashKey: responsesPrefixHashKeyFor(services.auth),
   };
+  const { allowDeferredHistory, wsSession } = options;
   const store = wsSession !== undefined
     ? wsSession.createStore(
         services.gatewayRepo,
@@ -128,6 +120,69 @@ export const resolveSessionInput = async <
         services.startedAt,
         originalPayload.store ?? undefined,
       );
+
+  const previousResponseId = originalPayload.previous_response_id;
+  const canAttemptDeferredHistory = allowDeferredHistory
+    && typeof previousResponseId === 'string'
+    && previousResponseId.length > 0
+    && originalPayload.conversation == null
+    && originalPayload.prompt == null
+    && !originalPayload.input.some(item => item.type === 'item_reference')
+    && !containsCompactionTrigger(originalPayload.input);
+
+  if (canAttemptDeferredHistory) {
+    const link = await services.gatewayRepo.openaiResponsesUpstreamLinks.lookup(
+      statePolicy.apiKeyId,
+      previousResponseId,
+      Date.now(),
+    );
+    if (link !== null) {
+      const deferred = await store.prepareDeferredSnapshot(previousResponseId);
+      if (deferred === 'missing') {
+        await services.gatewayRepo.openaiResponsesUpstreamLinks.delete(
+          statePolicy.apiKeyId,
+          previousResponseId,
+        );
+        services.dump?.error('gateway');
+        return {
+          ok: false,
+          error: { kind: 'previous_response_not_found', previousResponseId },
+        };
+      }
+      if (deferred === 'deferred') {
+        await store.loadInputItems(originalPayload.input, originalPayload.input);
+        const { previous_response_id: _previous, ...suffixWithoutPrevious } = originalPayload;
+        const hydratedSuffix = hydrateOpenAIResponsesPayload(suffixWithoutPrevious as TPayload, store);
+        if (!hydratedSuffix.ok) {
+          throw new Error(
+            `Invariant broken: deferred suffix unexpectedly contained unresolved item_reference "${hydratedSuffix.itemId}"`,
+          );
+        }
+        store.stageInputItems(originalPayload.input);
+        const deferredHistory: DeferredOpenAIResponsesHistory = {
+          previousResponseId,
+          link,
+        };
+        if (deferredSnapshotExpanders.has(deferredHistory)) {
+          throw new Error(
+            `Invariant broken: deferred OpenAI Responses snapshot expander already registered for "${previousResponseId}"`,
+          );
+        }
+        deferredSnapshotExpanders.set(deferredHistory, {
+          expand: () => store.expandDeferredSnapshot(),
+          promise: null,
+        });
+        return {
+          ok: true,
+          session: {
+            store,
+            hydratedPayload: hydratedSuffix.payload,
+            deferredHistory,
+          },
+        };
+      }
+    }
+  }
 
   const expanded = await expandPreviousResponseId(originalPayload, store);
   if (!expanded.ok) {
@@ -163,24 +218,39 @@ export const resolveSessionInput = async <
 
 // Shared per-turn output item & snapshot committer used by both the HTTP
 // session stream wrapper and the WebSocket session state machine. Complete
-// output items become reusable at their first `output_item.done` frame, while
-// the response snapshot commits before the terminal frame (or on interrupt) so
-// an immediate follow-up `previous_response_id` observes the committed state.
+// output items become reusable at their first `output_item.done` frame; the
+// response snapshot commits before the terminal frame (or on interrupt), while
+// the responses upstream link commits only before `response.completed` on
+// durable turns so an immediate follow-up `previous_response_id` observes it.
 export const createOpenAIResponsesTurnCommitter = (
   store: OpenAIResponsesStatefulStore,
   responseId: string,
+  gatewayRepo: GatewayServices['gatewayRepo'],
+  upstreamLinkTarget?: OpenAIResponsesUpstreamLinkTarget,
 ) => {
   const finalizedOutputIds = new Map<number, string>();
   let sawCompactionItem = false;
   let committedTerminal = false;
+  let lastUpstreamResponseId: string | undefined;
+  let lastUpstreamStore: boolean | undefined;
 
   const orderedOutputIds = (): string[] =>
     [...finalizedOutputIds]
       .sort(([left], [right]) => left - right)
       .map(([, id]) => id);
 
+  const observeResponseLifecycle = (response: OpenAIResponsesResultEx): void => {
+    if (typeof response.id === 'string' && response.id.length > 0) {
+      lastUpstreamResponseId = response.id;
+    }
+    if (typeof response.store === 'boolean') {
+      lastUpstreamStore = response.store;
+    }
+  };
+
   return {
     writesState: store.writesState,
+    observeResponseLifecycle,
     observeOutputItemAdded: (item: OpenAIResponsesOutputItemEx): void => {
       requireMessageId(item);
     },
@@ -193,7 +263,8 @@ export const createOpenAIResponsesTurnCommitter = (
       await store.persistOutputItem(row);
       finalizedOutputIds.set(outputIndex, row.id);
     },
-    commitNormalTerminal: async (response: OpenAIResponsesResultEx): Promise<void> => {
+    commitNormalTerminal: async (response: OpenAIResponsesResultEx, completed: boolean): Promise<void> => {
+      observeResponseLifecycle(response);
       response.output.forEach(requireMessageId);
       if (!store.writesState || committedTerminal) return;
       const finalizedIds = new Set(finalizedOutputIds.values());
@@ -206,7 +277,24 @@ export const createOpenAIResponsesTurnCommitter = (
         }
       });
       committedTerminal = true;
-      await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', orderedOutputIds());
+      const { durable } = await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', orderedOutputIds());
+      if (
+        durable
+        && completed
+        && upstreamLinkTarget !== undefined
+        && lastUpstreamStore !== false
+        && lastUpstreamResponseId !== undefined
+      ) {
+        await gatewayRepo.openaiResponsesUpstreamLinks.insert({
+          apiKeyId: store.apiKeyId,
+          downstreamResponseId: responseId,
+          upstreamId: upstreamLinkTarget.upstreamId,
+          upstreamSessionKey: upstreamLinkTarget.upstreamSessionKey,
+          upstreamModelId: upstreamLinkTarget.upstreamModelId,
+          upstreamResponseId: lastUpstreamResponseId,
+          expiresAt: computeUpstreamResponsesExpiresAt(Date.now(), upstreamLinkTarget.retentionSeconds),
+        });
+      }
     },
     commitInterrupted: async () => {
       if (!store.writesState || committedTerminal) return;
@@ -254,6 +342,7 @@ export const applyOpenAIResponsesSessionEvent = async (
     || rawEvent.type === 'response.created'
     || rawEvent.type === 'response.in_progress'
   ) {
+    committer.observeResponseLifecycle(rawEvent.response);
     return {
       event: { ...rawEvent, response: withResponseId(rawEvent.response) },
       terminal: false,
@@ -271,7 +360,7 @@ export const applyOpenAIResponsesSessionEvent = async (
   }
 
   if (rawEvent.type === 'response.completed' || rawEvent.type === 'response.incomplete') {
-    await committer.commitNormalTerminal(rawEvent.response);
+    await committer.commitNormalTerminal(rawEvent.response, rawEvent.type === 'response.completed');
     return {
       event: { ...rawEvent, response: withResponseId(rawEvent.response) },
       terminal: true,
@@ -288,20 +377,26 @@ export const applyOpenAIResponsesSessionEvent = async (
   return { event: rawEvent, terminal: false };
 };
 
-export const wrapOpenAIResponsesSessionOutputStream = <S>(
+export const wrapOpenAIResponsesSessionOutputStream = <S extends Pick<GatewayServices, 'gatewayRepo'>>(
   scope: StageScope<S>,
   source: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
   options: {
     readonly store: OpenAIResponsesStatefulStore;
     readonly responseId: string;
+    readonly upstreamLinkTarget?: OpenAIResponsesUpstreamLinkTarget;
   },
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
-  const { store, responseId } = options;
+  const { store, responseId, upstreamLinkTarget } = options;
 
   return createStream(scope, producer =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
       const reader = producer.open(source);
-      const committer = createOpenAIResponsesTurnCommitter(store, responseId);
+      const committer = createOpenAIResponsesTurnCommitter(
+        store,
+        responseId,
+        producer.services.gatewayRepo,
+        upstreamLinkTarget,
+      );
       let sawTerminal = false;
 
       try {

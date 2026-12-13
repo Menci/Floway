@@ -466,3 +466,42 @@ test('SQL hydration retries with every current item identity column after a repl
 
   expect(await repo.openaiResponsesItems.lookupMany(replacement.apiKeyId, [replacement.id], 0)).toEqual([replacement]);
 });
+
+describe.each(backends)('%s OpenAI Responses verifyManyByIds and refreshManyByIds', (_backend, makeRepo) => {
+  test('verifies and updates refreshed_at by ID and returns null when an ID is missing', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(atDay(1));
+    const repo = await makeRepo();
+    await saveKeyWithRetention(repo, 7 * RETENTION_SECONDS);
+
+    const older = storedItem('msg-older-refresh', atDay(1), 'older');
+    const newer = storedItem('msg-newer-refresh', atDay(2), 'newer');
+    await repo.openaiResponsesItems.insertMany([older, newer], 0, TEST_POLY_KEY);
+
+    expect(await repo.openaiResponsesItems.verifyManyByIds('key-a', [older.id, newer.id], atDay(1)))
+      .toEqual({ minRefreshedAt: atDay(1) });
+    expect(await repo.openaiResponsesItems.verifyManyByIds('key-a', [older.id, 'msg-missing'], atDay(1)))
+      .toBeNull();
+
+    vi.setSystemTime(atDay(5, 12_345));
+    const refreshed = await repo.openaiResponsesItems.refreshManyByIds(
+      'key-a',
+      [older.id, newer.id],
+      atDay(5, 12_345),
+      atDay(1),
+    );
+    expect(refreshed).toEqual({ minRefreshedAt: atDay(5) });
+
+    const visible = await repo.openaiResponsesItems.lookupMany('key-a', [older.id, newer.id], atDay(5));
+    expect(visible.map(item => [item.id, item.refreshedAt])).toEqual([
+      [older.id, atDay(5)],
+      [newer.id, atDay(5)],
+    ]);
+
+    expect(
+      await repo.openaiResponsesItems.refreshManyByIds('key-a', [older.id, 'msg-missing'], atDay(6), atDay(5)),
+    ).toBeNull();
+    await expect(repo.openaiResponsesItems.verifyManyByIds('key-a', [], atDay(1))).rejects.toThrow(RangeError);
+    await expect(repo.openaiResponsesItems.refreshManyByIds('key-a', [], atDay(6), atDay(5))).rejects.toThrow(RangeError);
+  });
+});

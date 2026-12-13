@@ -144,7 +144,7 @@ export class DumpAccumulator {
     }
   }
 
-  beginFailoverAttempt(): void {
+  clearUpstreamAttemptError(): void {
     this.attemptUpstreamErrorId = null;
   }
 

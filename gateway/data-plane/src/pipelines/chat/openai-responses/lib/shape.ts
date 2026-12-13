@@ -19,6 +19,7 @@ export const openaiResponsesTargetPicker = chatTargetPicker([
 export const applyOpenAIResponsesRoleCompatibility = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
   options: UpstreamOptionValues,
+  isContinuation: boolean,
 ): CanonicalOpenAIResponsesPayload<TText> => {
   const instructionRole = options.instructionRole;
   const rewriteMidConvSystemToUser = options.inlineSystem === 'rewrite-all';
@@ -26,7 +27,7 @@ export const applyOpenAIResponsesRoleCompatibility = <TText extends TextValue = 
     return payload;
   }
 
-  let crossedLeadingSystemRun = false;
+  let crossedLeadingSystemRun = isContinuation;
   let mutated = false;
   const input = payload.input.map(item => {
     let mapped: CanonicalOpenAIResponsesInputItem<TText> = item;

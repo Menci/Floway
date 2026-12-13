@@ -20,15 +20,28 @@ import {
   createEnforceStreamCompletenessStage,
   isOpenAIResponsesFirstOutputToken,
 } from '../common/index.ts';
-import { compose, required } from '@floway-dev/pipeline';
+import { compose, defineStep, optional, required } from '@floway-dev/pipeline';
 import { OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE } from '@floway-dev/protocols/openai-responses';
-import { protocolOpSpaces, type OpenAIResponsesAction } from '@floway-dev/upstream';
+import {
+  classifyOpenAIResponsesPreviousResponseMismatch,
+  protocolOpSpaces,
+  type OpenAIResponsesAction,
+  type OpenAIResponsesUpstreamLinkTarget,
+  type OpenAIResponsesUpstreamSessionMode,
+  type ProtocolOperationResult,
+} from '@floway-dev/upstream';
 
-export const openaiResponsesTarget = compose({
-  name: 'gateway:openai-responses:target',
+export const openaiResponsesSessionTarget = compose({
+  name: 'gateway:openai-responses:session-target',
   spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
-  request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
-  response: GATEWAY_CORE_RESPONSE,
+  request: {
+    ...CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
+    'openaiResponses.stateful.upstreamMode': optional,
+  },
+  response: {
+    ...GATEWAY_CORE_RESPONSE,
+    'openaiResponses.stateful.linkTarget': optional,
+  },
   stages: [
     shimOpenAIResponsesAgentMessageStage,
     shimOpenAIResponsesStandaloneToolOutputStage,
@@ -36,10 +49,16 @@ export const openaiResponsesTarget = compose({
     shimOpenAIResponsesCustomToolStage,
     createRecordMeteringStage('openaiResponses', {
       operation: 'chat',
-      needs: { action: required<OpenAIResponsesAction>() },
+      needs: {
+        action: required<OpenAIResponsesAction>(),
+        'openaiResponses.stateful.upstreamMode': optional<OpenAIResponsesUpstreamSessionMode>(),
+      },
       measureStreamingTiming: req => req.action !== 'compact',
       isFirstOutputToken: isOpenAIResponsesFirstOutputToken,
       isInBandError: event => event.type === 'error' || event.type === 'response.failed',
+      skipErrorMetering: (error, req) =>
+        req['openaiResponses.stateful.upstreamMode']?.kind === 'direct'
+        && classifyOpenAIResponsesPreviousResponseMismatch(error) !== 'none',
       usage: openaiResponsesUsageOptions,
     }),
     // Final stateless gateway shaping pass (canonical input normalization +
@@ -55,5 +74,34 @@ export const openaiResponsesTarget = compose({
     createDispatchUpstreamStage('openaiResponses', {
       unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponses'),
     }),
+  ],
+});
+
+const discardOpenAIResponsesLinkTargetStage = defineStep({
+  name: 'gateway:openai-responses:discard-link-target',
+  response: {
+    needs: {
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
+      'openaiResponses.stateful.linkTarget': optional<OpenAIResponsesUpstreamLinkTarget>(),
+    },
+    consumes: ['openaiResponses.stateful.linkTarget'],
+    provides: {
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
+    },
+  },
+  execute: async (req, scope) => {
+    const { 'openaiResponses.stateful.linkTarget': _discarded, ...rest } = await scope.next(req);
+    return rest;
+  },
+});
+
+export const openaiResponsesTarget = compose({
+  name: 'gateway:openai-responses:target',
+  spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
+  request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [
+    discardOpenAIResponsesLinkTargetStage,
+    openaiResponsesSessionTarget,
   ],
 });

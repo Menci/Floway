@@ -57,6 +57,7 @@ export {
   INBOUND_HTTP_RESPONSE,
   INBOUND_WS_REQUEST,
   INBOUND_WS_RESPONSE,
+  type DeferredOpenAIResponsesHistory,
   type GatewayAuth,
   type GatewayCoreOutput,
   type GatewayRequest,

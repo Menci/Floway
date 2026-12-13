@@ -385,6 +385,74 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     }
   }
 
+  async verifyManyByIds(
+    apiKeyId: string,
+    ids: readonly string[],
+    earliestVisibleCutoff: number,
+  ): Promise<{ readonly minRefreshedAt: number } | null> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) {
+      throw new RangeError('verifyManyByIds requires at least one item id');
+    }
+    const checks: Promise<{ count: number; min_refreshed_at: number | null } | null>[] = [];
+    for (let index = 0; index < unique.length; index += OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE) {
+      const chunk = unique.slice(index, index + OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      checks.push(this.db
+        .prepare(
+          `SELECT COUNT(*) AS count, MIN(refreshed_at) AS min_refreshed_at
+           FROM responses_items
+           WHERE api_key_id = ?
+             AND refreshed_at >= ?
+             AND id IN (${placeholders})`,
+        )
+        .bind(apiKeyId, earliestVisibleCutoff, ...chunk)
+        .first<{ count: number; min_refreshed_at: number | null }>());
+    }
+    const results = await Promise.all(checks);
+    let totalCount = 0;
+    let minRefreshedAt = Number.POSITIVE_INFINITY;
+    for (const row of results) {
+      if (row === null) throw new Error('OpenAI Responses item existence aggregate returned no row');
+      totalCount += row.count;
+      if (row.min_refreshed_at !== null && row.min_refreshed_at < minRefreshedAt) {
+        minRefreshedAt = row.min_refreshed_at;
+      }
+    }
+    if (totalCount !== unique.length) return null;
+    return { minRefreshedAt };
+  }
+
+  async refreshManyByIds(
+    apiKeyId: string,
+    ids: readonly string[],
+    refreshedAt: number,
+    earliestVisibleCutoff: number,
+  ): Promise<{ readonly minRefreshedAt: number } | null> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) {
+      throw new RangeError('refreshManyByIds requires at least one item id');
+    }
+    const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
+
+    const statements: SqlPreparedStatement[] = [];
+    for (let index = 0; index < unique.length; index += OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE) {
+      const chunk = unique.slice(index, index + OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      statements.push(this.db
+        .prepare(
+          `UPDATE responses_items SET refreshed_at = ?
+           WHERE api_key_id = ?
+             AND refreshed_at >= ?
+             AND refreshed_at < ?
+             AND id IN (${placeholders})`,
+        )
+        .bind(quantizedRefreshedAt, apiKeyId, earliestVisibleCutoff, quantizedRefreshedAt, ...chunk));
+    }
+    await runStatements(this.db, statements);
+    return await this.verifyManyByIds(apiKeyId, unique, earliestVisibleCutoff);
+  }
+
   async deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number> {
     // D1 derives meta.changes from total_changes(), so payload retirement
     // triggers can inflate it. RETURNING counts only OpenAI Responses item rows.

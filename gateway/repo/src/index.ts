@@ -79,6 +79,7 @@ export type {
   SiteSettings,
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
+  StoredOpenAIResponsesUpstreamLink,
   StoredUpstreamMeta,
   StoredUpstreamRecord,
   StoredUpstreamResponsesState,
