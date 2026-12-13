@@ -37,7 +37,7 @@ import {
   isTextValue,
   isTextValueNonEmpty,
   lazy,
-  loadLazyFields,
+  unspillLazyFields,
   mediaTypeEssence,
   type OpenAIErrorBodyEx,
   type TextValue,
@@ -116,10 +116,10 @@ const editSupportedMime = (mime: string): EditMime | null => {
 const editFileExt = (mime: EditMime): string =>
   (mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png');
 
-const isHostedImageGenerationTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesImageGenerationTool =>
+const isHostedImageGenerationTool = <TText extends TextValue>(tool: OpenAIResponsesTool<TText>): tool is OpenAIResponsesImageGenerationTool<TText> =>
   tool.type === 'image_generation';
 
-const recognizeImageGenerationTool = (raw: OpenAIResponsesTool): OpenAIResponsesImageGenerationTool | undefined =>
+const recognizeImageGenerationTool = <TText extends TextValue>(raw: OpenAIResponsesTool<TText>): OpenAIResponsesImageGenerationTool<TText> | undefined =>
   (isHostedImageGenerationTool(raw) ? raw : undefined);
 
 interface ImageSource {
@@ -320,7 +320,7 @@ const integerInRange = (value: unknown, param: string, min: number, max: number)
 
 // https://developers.openai.com/api/docs/guides/tools-image-generation
 const validateHostedImageGenerationEntry = (
-  tool: OpenAIResponsesImageGenerationTool,
+  tool: OpenAIResponsesImageGenerationTool<TextValue>,
   toolPath: string,
 ): PrepareConfigResult => {
   const path = (field: string): string => `${toolPath}.${field}`;
@@ -436,7 +436,7 @@ const validateHostedImageGenerationEntry = (
 };
 
 const prepareImageGenerationConfig = (
-  tools: readonly OpenAIResponsesTool[],
+  tools: readonly OpenAIResponsesTool<TextValue>[],
   paths: readonly string[] = tools.map((_, index) => `tools[${index}]`),
 ): PrepareConfigResult => {
   let config: ImageGenerationConfig | undefined;
@@ -453,7 +453,7 @@ const prepareImageGenerationConfig = (
 };
 
 const buildImageGenerationFunctionTool = (
-  _canonical: OpenAIResponsesImageGenerationTool,
+  _canonical: OpenAIResponsesImageGenerationTool<TextValue>,
   name: string,
 ): OpenAIResponsesFunctionTool => ({
   type: 'function',
@@ -1255,7 +1255,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
   const hasReplayInput = payload.input.some(item => item.type === 'image_generation_call');
   if (!hasHostedTool && !hasReplayInput) return { type: 'inactive' };
 
-  const loadedPayload = await loadLazyFields(
+  const unspilledPayload = await unspillLazyFields(
     payload,
     scope.services.fileStore,
     (parent, key) => {
@@ -1268,7 +1268,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
       );
     },
   );
-  const loadedPayloadField = loadedPayload === payload ? {} : { payload: loadedPayload };
+  const unspilledPayloadField = unspilledPayload === payload ? {} : { payload: unspilledPayload };
   const expandHistoryItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>, replay?: { readonly data: unknown }) =>
     (item.type === 'image_generation_call' ? expandImageGenerationCall(item, replay) : undefined);
 
@@ -1276,12 +1276,12 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
     return {
       type: 'active',
       baseToolName: SHIM_TOOL_NAME,
-      ...loadedPayloadField,
+      ...unspilledPayloadField,
       expandHistoryItem,
     };
   }
 
-  const declarations = collectOpenAIResponsesToolEntries(loadedPayload);
+  const declarations = collectOpenAIResponsesToolEntries(unspilledPayload);
   const tools = declarations.map(entry => entry.tool);
   const prepared = prepareImageGenerationConfig(tools, declarations.map(entry => entry.path));
   if (!prepared.ok) {
@@ -1294,7 +1294,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
   }
   const config = prepared.config;
   const inspectSources = createImageSourceInspector();
-  const initialInspection = inspectSources(loadedPayload.input);
+  const initialInspection = inspectSources(unspilledPayload.input);
   const initialOperation = resolveImageOperation(config, initialInspection);
   if (!initialOperation.ok) {
     return {
@@ -1361,7 +1361,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
   return {
     type: 'active',
     baseToolName: SHIM_TOOL_NAME,
-    ...loadedPayloadField,
+    ...unspilledPayloadField,
     expandHistoryItem,
     hosted: {
       hostedTypes: ['image_generation'],

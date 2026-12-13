@@ -25,7 +25,7 @@ import {
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { MemoryFileStore, runPipeline } from '@floway-dev/test-utils';
 import {
-  createLoadLazyPayloadStage,
+  createUnspillOpenAIResponsesPayloadStage,
   protocolOpSpaces,
   upstreamSpace,
 } from '@floway-dev/upstream';
@@ -86,20 +86,17 @@ const runDeriveContext = async (args: {
     },
     response: {},
     stages: [
-      createLoadLazyPayloadStage({
-        name: 'test:chatgpt-load-lazy-payload',
-        into: 'chatgpt.payload',
-      }),
+      createUnspillOpenAIResponsesPayloadStage('test:chatgpt-unspill-lazy-payload'),
       chatgptOpenAIResponsesDeriveContextStage,
       defineTerminal({
         name: 'test:capture-context',
         request: {
-          'chatgpt.payload': required<CanonicalOpenAIResponsesPayload>(),
+          unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
           'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
         },
         response: {},
         execute: async req => {
-          observedPayload = req['chatgpt.payload'];
+          observedPayload = req.unspilledPayload;
           observedContext = req['chatgpt.responsesContext'];
           return {};
         },
@@ -163,7 +160,7 @@ describe('chatgptOpenAIResponsesDeriveContextStage', () => {
     expect(context.clientMetadata).toEqual({ retained: 'yes' });
   });
 
-  test('loads hydrated LazyText inputs into chatgpt.payload before deriving sessionId so Turn 2 matches Turn 1 without BigInt serialization error', async () => {
+  test('unspills hydrated LazyText inputs into unspilledPayload before deriving sessionId so Turn 2 matches Turn 1 without BigInt serialization error', async () => {
     const promptBody = 'hydrated lazy prompt body with unicode 中文';
     const bytes = new TextEncoder().encode(promptBody);
     const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));

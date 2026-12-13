@@ -25,7 +25,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const toolInventories = (
   payload: CanonicalOpenAIResponsesPayload<TextValue>,
-): Array<readonly OpenAIResponsesTool[] | null | undefined> => [
+): Array<readonly OpenAIResponsesTool<TextValue>[] | null | undefined> => [
   payload.tools,
   ...payload.input.flatMap(item =>
     item.type === 'additional_tools' || item.type === 'tool_search_output' ? [item.tools] : []),
@@ -87,11 +87,11 @@ const stripMessageEncryption = <T extends OpenAIResponsesTool>(tool: T): T => {
   };
 };
 
-const rewriteTools = (
-  tools: readonly OpenAIResponsesTool[],
+const rewriteTools = <TText extends TextValue>(
+  tools: readonly OpenAIResponsesTool<TText>[],
   fromNamespace: string,
   toNamespace: string,
-): OpenAIResponsesTool[] => tools.map(tool => {
+): OpenAIResponsesTool<TText>[] => tools.map(tool => {
   if (tool.type !== 'namespace' || tool.name !== fromNamespace) return tool;
   return {
     ...tool,
