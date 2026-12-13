@@ -1,7 +1,4 @@
-export {
-  configureFluentComponents,
-  fluentComponents,
-} from './fluent';
+export { fluentComponents } from './fluent';
 export { monospaceStack } from './font-stacks';
 export {
   CALENDAR_DRILL_IN_MS,
@@ -26,5 +23,9 @@ export {
 } from './winui/motion';
 export { NavSelectionIndicator } from './winui/nav-selection-indicator';
 export { PAGE_LEAVE_ANIMATIONS } from './winui/page-transition.css';
+export {
+  FloatingFreezeExemptContext,
+  setFloatingSurfaceFreeze,
+} from './winui/floating-freeze';
+export { setOptionTextNormalizer } from './winui/option-text';
 export { winuiDarkTheme, winuiLightTheme } from './winui/theme';
-export { wrapFluent, type PropCarrier } from './winui/wrap';

@@ -3,6 +3,8 @@ import { defaultKeyMarkerChannel } from './core/markers';
 
 export const setUiTextEditorTrackingActive = defaultKeyMarkerChannel.setTrackingActive;
 export const withoutUiTextEditorMarkers = defaultKeyMarkerChannel.withoutMarkers;
+export const stripUiTextEditorMarkers = (text: string): string =>
+  defaultKeyMarkerChannel.mayContain(text) ? defaultKeyMarkerChannel.strip(text) : text;
 
 export const UI_TEXT_EDITOR_POST_PROCESSOR_NAME = 'flowayUiTextEditor';
 
