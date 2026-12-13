@@ -91,12 +91,12 @@ const runDeriveContext = async (args: {
       defineTerminal({
         name: 'test:capture-context',
         request: {
-          unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
+          'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
           'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
         },
         response: {},
         execute: async req => {
-          observedPayload = req.unspilledPayload;
+          observedPayload = req['payload.unspilled'];
           observedContext = req['chatgpt.responsesContext'];
           return {};
         },
@@ -160,7 +160,7 @@ describe('chatgptOpenAIResponsesDeriveContextStage', () => {
     expect(context.clientMetadata).toEqual({ retained: 'yes' });
   });
 
-  test('unspills hydrated LazyText inputs into unspilledPayload before deriving sessionId so Turn 2 matches Turn 1 without BigInt serialization error', async () => {
+  test('unspills hydrated LazyText inputs into payload.unspilled before deriving sessionId so Turn 2 matches Turn 1 without BigInt serialization error', async () => {
     const promptBody = 'hydrated lazy prompt body with unicode 中文';
     const bytes = new TextEncoder().encode(promptBody);
     const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
