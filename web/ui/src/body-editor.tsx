@@ -9,7 +9,7 @@ import { TooltipIconButton } from './tooltip-icon-button';
 import { useTranslation } from './translation';
 import { copyOutcomeIcon, useCopyLabel, useCopyToClipboard } from './use-copy-to-clipboard';
 import { DARK_SCHEME_QUERY, useMediaQuery } from '@floway-dev/web-lib';
-import { fluentComponents, monospaceStack } from '@floway-dev/web-winui';
+import { fluentComponents, monoEditorFont } from '@floway-dev/web-winui';
 
 const { Button, Menu, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger } = fluentComponents;
 
@@ -30,8 +30,7 @@ export function BodyEditor({ text, json, label, toolbarStart, emptyText }: { tex
     const style = getComputedStyle(container);
     const editor = monaco.editor.create(container, {
       automaticLayout: true,
-      fontFamily: monospaceStack,
-      fontSize: Number.parseFloat(style.getPropertyValue('--floway-font-size-mono')),
+      ...monoEditorFont(300),
       padding: { top: Number.parseFloat(style.getPropertyValue('--spacingVerticalS')), bottom: Number.parseFloat(style.getPropertyValue('--spacingVerticalS')) },
       minimap: { enabled: false },
       readOnly: true,

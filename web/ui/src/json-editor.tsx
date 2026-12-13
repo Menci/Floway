@@ -3,7 +3,7 @@ import './monaco-workers';
 import { useLayoutEffect, useRef } from 'react';
 
 import { DARK_SCHEME_QUERY, useMediaQuery } from '@floway-dev/web-lib';
-import { monospaceStack } from '@floway-dev/web-winui';
+import { monoEditorFont } from '@floway-dev/web-winui';
 
 export function JsonEditor({ active, invalid, label, onChange, readOnly = false, value }: {
   active: boolean;
@@ -24,14 +24,11 @@ export function JsonEditor({ active, invalid, label, onChange, readOnly = false,
   useLayoutEffect(() => { onChangeRef.current = onChange; }, [onChange]);
   useLayoutEffect(() => {
     const container = containerRef.current!;
-    const style = getComputedStyle(container);
     const model = monaco.editor.createModel(initialValueRef.current, 'json');
     const editor = monaco.editor.create(container, {
       automaticLayout: true,
       ariaLabel: initialLabelRef.current,
-      fontFamily: monospaceStack,
-      fontSize: Number.parseFloat(style.getPropertyValue('--floway-font-size-mono')),
-      lineHeight: 20,
+      ...monoEditorFont(300),
       formatOnPaste: true,
       formatOnType: true,
       minimap: { enabled: false },

@@ -65,7 +65,7 @@ export function ChatGPTAccountCard({ readOnly = false, record }: {
           {accountId === null
             ? <Text size={200} className="text-fui-fg3">{t('upstreamVendors.chatgpt.editor.unknownAccountId')}</Text>
             : <TruncationTooltip content={accountId} relationship="description">
-                {measureRef => <Text size={200} className="winui-focus-rect text-fui-fg3 font-mono mono-size-xs" ref={measureRef} tabIndex={0}>{shortAccountId(accountId)}</Text>}
+                {measureRef => <Text size={200} className="winui-focus-rect text-fui-fg3 font-mono" ref={measureRef} tabIndex={0}>{shortAccountId(accountId)}</Text>}
               </TruncationTooltip>}
         </div>
       </div>

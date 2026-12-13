@@ -487,10 +487,10 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
         </div>
         {modelsError.upstreamResponse !== null && <ScrollArea
           axes="vertical"
-          className="flex flex-col max-h-48 min-w-0 rounded-[var(--winui-control-corner-radius)] border border-solid border-fui-stroke1 bg-fui-bg2"
+          className="flex flex-col max-h-48 min-w-0 rounded-[var(--winui-control-corner-radius)] border border-solid border-fui-stroke1 bg-fui-bg2 text-fui-base200 leading-[var(--lineHeightBase200)]"
           viewportClassName="flex-auto min-h-0"
         >
-          <pre className="m-0 whitespace-pre-wrap break-all p-3 font-mono text-xs">
+          <pre className="m-0 whitespace-pre-wrap break-all p-3">
             {`HTTP ${modelsError.upstreamResponse.status}\n${modelsError.upstreamResponse.headers.map(([name, value]) => `${name}: ${value}`).join('\n')}\n\n${modelErrorExcerpt(modelsError.upstreamResponse.body, MODEL_ERROR_EDITOR_LENGTH)}`}
           </pre>
         </ScrollArea>}

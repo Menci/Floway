@@ -13,6 +13,7 @@ import { fieldCss } from './controls/field.css';
 import { listCss } from './controls/list.css';
 import { menuCss } from './controls/menu.css';
 import { messageBarCss } from './controls/message-bar.css';
+import { monospaceCss } from './controls/monospace.css';
 import { navCss } from './controls/nav.css';
 import { popoverCss } from './controls/popover.css';
 import { progressCss } from './controls/progress.css';
@@ -54,6 +55,7 @@ export const winuiCss = [
   listCss,
   menuCss,
   messageBarCss,
+  monospaceCss,
   navCss,
   popoverCss,
   progressCss,

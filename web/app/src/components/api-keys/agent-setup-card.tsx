@@ -158,7 +158,7 @@ function AgentConfigSnippets({ agent, apiKey, clipboard, configuration, onPlatfo
     const snippet = buildAgentClaudeSnippet(origin, apiKey, configuration.claudeCode);
     return <div className="grid gap-2 border-t border-t-solid border-fui-divider pt-4">
       <Text size={200} className="text-fui-fg2">
-        <Trans components={{ path: <code className="font-mono mono-size-xs" /> }} i18nKey="apiKeys.configuration.claudeHint" />
+        <Trans components={{ path: <code /> }} i18nKey="apiKeys.configuration.claudeHint" />
       </Text>
       <CodeBlock code={snippet} copyOutcome={clipboard.outcomeFor('agent-snippet-claude')} language="json" onCopy={() => clipboard.copy(snippet, 'agent-snippet-claude')} />
     </div>;
@@ -173,7 +173,7 @@ function AgentConfigSnippets({ agent, apiKey, clipboard, configuration, onPlatfo
   const tabs = <PlatformTabs onChange={onPlatformChange} platform={platform} />;
   return <div className="grid gap-3 border-t border-t-solid border-fui-divider pt-4">
     <Text size={200} className="text-fui-fg2">
-      <Trans components={{ path: <code className="font-mono mono-size-xs" /> }} i18nKey={platform === 'windows' ? 'apiKeys.configuration.codexConfigHintWindows' : 'apiKeys.configuration.codexConfigHint'} />
+      <Trans components={{ path: <code /> }} i18nKey={platform === 'windows' ? 'apiKeys.configuration.codexConfigHintWindows' : 'apiKeys.configuration.codexConfigHint'} />
     </Text>
     <CodeBlock code={config} copyOutcome={clipboard.outcomeFor(configTag)} header={tabs} language="toml" onCopy={() => clipboard.copy(config, configTag)} />
     <Text size={200} className="text-fui-fg2">{t('apiKeys.configuration.codexAuthHint')}</Text>

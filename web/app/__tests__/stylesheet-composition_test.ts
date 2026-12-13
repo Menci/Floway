@@ -6,6 +6,7 @@ import UnoCSS from '@unocss/postcss';
 import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 
+import { assertMonospaceCss } from '../css-compatibility';
 import { criticalCss } from '../src/critical.css';
 import { winuiCss } from '../src/winui.css';
 
@@ -72,5 +73,39 @@ describe('the stylesheet layers', () => {
     expect(result.css).toContain('.tracking-\\[0\\.25em\\]{');
     // Comment prose from `.css.ts` modules must stay excluded.
     expect(result.css).not.toContain('shrink-to-fit');
+    // `.font-mono` belongs to winuiCss rather than UnoCSS.
+    expect(result.css).not.toContain('.font-mono{');
+    expect(() => assertMonospaceCss('global.css', result.css)).not.toThrow();
+  });
+
+  it('passes assertMonospaceCss on winuiCss and rejects raw unreduced monospace rules', () => {
+    expect(() => assertMonospaceCss('winui.css', winuiCss)).not.toThrow();
+    expect(() => assertMonospaceCss('valid.css', `
+      @font-face { font-family: 'Meslo LG S'; src: url('/font.woff2'); }
+      .editor { font-family: var(--fontFamilyMonospace); font-size: var(--floway-font-size-mono-300); }
+      .inline { font-family: var(--fontFamilyMonospace); font-size: calc(1em - 1px); }
+      .monaco-hover code { font-family: var(--monaco-monospace-font); }
+      .monaco-editor .tokens-inspect-widget .tm-token { font-family: var(--monaco-monospace-font); }
+    `)).not.toThrow();
+
+    expect(() => assertMonospaceCss('monaco-explicit-size.css', `
+      .monaco-editor .tokens-inspect-widget .tm-token { font-family: var(--monaco-monospace-font); font-size: 14px; }
+    `)).toThrow(/font-size: 14px/);
+
+    expect(() => assertMonospaceCss('raw-family.css', `
+      .leak { font-family: var(--fontFamilyMonospace); }
+    `)).toThrow(/Monospace CSS rules violating the -1px invariant/);
+
+    expect(() => assertMonospaceCss('full-size.css', `
+      .leak { font-family: var(--fontFamilyMonospace); font-size: var(--fontSizeBase300); }
+    `)).toThrow(/font-size: var\(--fontSizeBase300\)/);
+
+    expect(() => assertMonospaceCss('pixel-size.css', `
+      .leak { font-family: monospace; font-size: 14px; }
+    `)).toThrow(/font-size: 14px/);
+
+    expect(() => assertMonospaceCss('orphan-font-mono.css', `
+      .font-mono { font-family: var(--fontFamilyMonospace); }
+    `)).toThrow(/without its companion -1px font-size rule/);
   });
 });

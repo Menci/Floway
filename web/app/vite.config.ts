@@ -6,7 +6,7 @@ import { reactRouter } from '@react-router/dev/vite';
 import MagicString from 'magic-string';
 import { defineConfig, runnerImport, type Plugin } from 'vite';
 
-import { assertLegacyCss, legacyCssBuild } from './css-compatibility.ts';
+import { assertLegacyCss, assertMonospaceCss, legacyCssBuild } from './css-compatibility.ts';
 import { VITE_PROXIED_GATEWAY_PATHS } from '@floway-dev/gateway-contracts';
 import { SUPPORTED_LANGUAGES as supportedLanguages } from '@floway-dev/protocols/common';
 
@@ -239,6 +239,7 @@ const browserCssCompatibility = (): Plugin => ({
       if (output.type !== 'asset' || !output.fileName.endsWith('.css')) continue;
       const css = typeof output.source === 'string' ? output.source : new TextDecoder().decode(output.source);
       await assertLegacyCss(output.fileName, css);
+      assertMonospaceCss(output.fileName, css);
     }
   },
 });

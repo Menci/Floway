@@ -1,5 +1,10 @@
 export { fluentComponents } from './fluent';
-export { monospaceStack } from './font-stacks';
+export {
+  monoCss,
+  monoEditorFont,
+  monoTextStyle,
+  type MonoTypeStep,
+} from './monospace';
 export {
   CALENDAR_DRILL_IN_MS,
   CALENDAR_DRILL_OUT_MS,

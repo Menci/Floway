@@ -7,6 +7,7 @@ import stylisticPlugin from '@stylistic/eslint-plugin';
 
 import type { Linter } from 'eslint';
 
+import { monospaceEslintPlugin } from './tools/src/eslint-monospace.ts';
 import { isEslintCliRun, requireNamedLintFiles } from './tools/src/verification-scope.ts';
 import { discoverWorkspaceTsconfigs } from './tools/src/workspace.ts';
 
@@ -725,6 +726,7 @@ const config: Linter.Config[] = [
     // would leave rules-of-hooks unenforced exactly where it matters most.
     files: WEB_FILES,
     plugins: {
+      floway: monospaceEslintPlugin as any,
       react: reactPlugin,
       'react-hooks': reactHooksPlugin,
     },
@@ -739,6 +741,7 @@ const config: Linter.Config[] = [
     },
     rules: {
       ...reactHooksPlugin.configs.recommended.rules,
+      'floway/monospace-sizing': 'error',
       'react/jsx-key': 'error',
       'react/jsx-no-target-blank': 'error',
       'react/no-danger-with-children': 'error',
@@ -809,6 +812,29 @@ const config: Linter.Config[] = [
           WEB_NO_VENDOR_UPSTREAMS_PATTERN,
         ],
       }],
+    },
+  },
+  {
+    files: [
+      'web/winui/src/font-stacks.ts',
+      'web/winui/src/theme.ts',
+      'web/winui/src/monospace-scale.ts',
+      'web/winui/src/monospace.ts',
+      'web/winui/src/winui/controls/monospace.css.ts',
+      'web/winui/__tests__/monospace_test.tsx',
+      'web/app/__tests__/stylesheet-composition_test.ts',
+    ],
+    rules: {
+      'floway/monospace-sizing': 'off',
+    },
+  },
+  {
+    // HTTP method/status badges are the one intentional exception to the -1px
+    // monospace ramp: they keep the badge's own 12px Caption size inside the
+    // 24px pill (see web/ui/src/http-badge.tsx).
+    files: ['web/ui/src/http-badge.tsx'],
+    rules: {
+      'floway/monospace-sizing': 'off',
     },
   },
   {
