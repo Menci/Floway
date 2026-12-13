@@ -5,17 +5,17 @@ import {
   type ImageSizeCalculator,
   type SizeCaps,
 } from '@floway-dev/platform';
-import { base64ToBytes, bytesToBase64, parseBase64ImageDataUrl } from '@floway-dev/protocols/common';
+import { decodeForgivingBase64, encodeBase64, parseBase64ImageDataUrl } from '@floway-dev/protocols/common';
 
 const compressBase64ImageToWebp = async (
   base64: string,
   calculator: ImageSizeCalculator,
   imageProcessor: ImageProcessor,
 ): Promise<string> => {
-  const bytes = base64ToBytes(base64);
+  const bytes = decodeForgivingBase64(base64);
   const source = dimensionsFromBytes(bytes);
   const target = source ? calculator(source) : null;
-  return bytesToBase64(await imageProcessor.compressToWebp(bytes, target));
+  return encodeBase64(await imageProcessor.compressToWebp(bytes, target));
 };
 
 // Recompresses a `data:image/*;base64,...` URL to a WebP data URL. Returns the

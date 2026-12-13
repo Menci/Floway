@@ -1,4 +1,4 @@
-// TypeScript 5.9 does not yet ship lib definitions for the TC39 Stage 4
+// TypeScript 5.9 does not ship lib definitions for the TC39 Stage 4
 // Uint8Array Base64/Hex methods available natively in Node 26, workerd, and
 // current browsers.
 // https://tc39.es/proposal-arraybuffer-base64/spec/
@@ -24,29 +24,6 @@ interface Uint8ArrayWithBase64 extends Uint8Array {
 
 const uint8Array = Uint8Array as Uint8ArrayBase64Constructor;
 
-const ASCII_WHITESPACE = /[\t\n\f\r ]/g;
-const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-const BASE64_BODY = /^[A-Za-z0-9+/]*$/;
-
-export const normalizeForgivingBase64 = (value: string): string => {
-  // https://infra.spec.whatwg.org/#forgiving-base64-decode
-  let normalized = value.replace(ASCII_WHITESPACE, '');
-  if (normalized.length % 4 === 0) {
-    normalized = normalized.endsWith('==')
-      ? normalized.slice(0, -2)
-      : normalized.endsWith('=') ? normalized.slice(0, -1) : normalized;
-  }
-  const remainder = normalized.length % 4;
-  if (remainder === 1) throw new Error('Invalid base64 length');
-  if (!BASE64_BODY.test(normalized)) throw new Error('Invalid base64 character');
-  if (remainder === 2 || remainder === 3) {
-    const index = BASE64_ALPHABET.indexOf(normalized.at(-1)!);
-    const canonical = BASE64_ALPHABET[index & (remainder === 2 ? 0x30 : 0x3c)]!;
-    normalized = `${normalized.slice(0, -1)}${canonical}`;
-  }
-  return normalized.padEnd(normalized.length + (4 - remainder) % 4, '=');
-};
-
 export const decodeForgivingBase64 = (value: string): Uint8Array<ArrayBuffer> =>
   uint8Array.fromBase64(value, { alphabet: 'base64', lastChunkHandling: 'loose' });
 
@@ -64,11 +41,11 @@ export const decodeHex = (value: string): Uint8Array<ArrayBuffer> => uint8Array.
 
 // Strict TC39 `fromBase64` rejects invalid symbols, unpadded tails, and
 // non-zero trailing bits, but still skips ASCII whitespace (`\t\n\f\r `).
-// Because strict mode requires the non-whitespace stream length to be a
-// multiple of 4, any skipped whitespace removes at least 4 characters
-// (reducing decoded output by >= 3 bytes), whereas trailing `=` accounts for
-// at most 2 bytes. Comparing `bytes.length` against `(length >>> 2) * 3 - padding`
-// rejects all whitespace in O(1) without a regex scan or round-trip re-encode.
+// When both `value.length` and the strict non-whitespace stream are multiples
+// of 4, any skipped whitespace removes a multiple of 4 characters (>= 3 decoded
+// bytes), whereas trailing `=` accounts for at most 2 bytes, so matching
+// `bytes.length` against `(length >>> 2) * 3 - padding` rejects all whitespace
+// in O(1).
 export const decodeCanonicalBase64 = (value: string): Uint8Array<ArrayBuffer> | null => {
   const { length } = value;
   if ((length & 3) !== 0) return null;
