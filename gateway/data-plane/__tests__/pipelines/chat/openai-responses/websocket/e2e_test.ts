@@ -721,6 +721,11 @@ test('OpenAI Responses WebSocket store:false keeps session snapshots without dur
       }));
       const firstMessages = await firstTerminal;
       const firstResponseId = terminalResponseId(firstMessages);
+      for (const message of firstMessages) {
+        if ('response' in message && message.response && typeof message.response === 'object') {
+          assertEquals((message.response as { store?: unknown }).store, false);
+        }
+      }
 
       assert(firstResponseId !== 'resp_ws_store_false_1', 'expected the source boundary to replace the upstream response id');
       assertEquals(await repo.openaiResponsesSnapshots.lookup(apiKey.id, firstResponseId, 0), null);
@@ -748,6 +753,11 @@ test('OpenAI Responses WebSocket store:false keeps session snapshots without dur
       }));
       const secondMessages = await followupTerminal;
       const secondResponseId = terminalResponseId(secondMessages);
+      for (const message of secondMessages) {
+        if ('response' in message && message.response && typeof message.response === 'object') {
+          assertEquals((message.response as { store?: unknown }).store, false);
+        }
+      }
       assertEquals(await repo.openaiResponsesSnapshots.lookup(apiKey.id, secondResponseId, 0), null);
 
       const secondBody = upstreamBodies[1] as { previous_response_id?: unknown; input: Array<{ type: string; role?: string; content?: unknown }> };
@@ -828,9 +838,10 @@ test('OpenAI Responses WebSocket answers a Codex generate:false prewarm locally 
       }));
       const prewarmMessages = await prewarmTerminal;
       const prewarmResponseId = terminalResponseId(prewarmMessages);
-      const prewarmCompleted = prewarmMessages.find(isTerminalResponseEvent) as { type?: unknown; response?: { status?: unknown; output?: Array<{ type: string }> } };
+      const prewarmCompleted = prewarmMessages.find(isTerminalResponseEvent) as { type?: unknown; response?: { status?: unknown; store?: unknown; output?: Array<{ type: string }> } };
       assertEquals(prewarmCompleted.type, 'response.completed');
       assertEquals(prewarmCompleted.response?.status, 'completed');
+      assertEquals(prewarmCompleted.response?.store, false);
       // Nothing was generated; the only item is the affinity carrier every
       // routed turn states.
       assertEquals(prewarmCompleted.response?.output?.map(item => item.type), ['reasoning']);
@@ -1415,7 +1426,9 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, store
         type: 'response.create',
         response: { model: 'gpt-ws-linked', store: true, input: 'WS turn 1' },
       }));
-      const t1Id = terminalResponseId(await t1Done);
+      const t1Messages = await t1Done;
+      const t1Id = terminalResponseId(t1Messages);
+      expect((t1Messages.at(-1) as { response?: { store?: unknown } }).response?.store).toBe(true);
       expect((await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_link_1');
 
       const t1Snapshot = (await repo.openaiResponsesSnapshots.lookup(apiKey.id, t1Id, 0))!;
@@ -1444,7 +1457,9 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, store
         type: 'response.create',
         response: { model: 'gpt-ws-linked', store: false, previous_response_id: t1Id, input: 'WS no-store turn 2' },
       }));
-      const ns2Id = terminalResponseId(await ns2Done);
+      const ns2Messages = await ns2Done;
+      const ns2Id = terminalResponseId(ns2Messages);
+      expect((ns2Messages.at(-1) as { response?: { store?: unknown } }).response?.store).toBe(false);
 
       const ns3Done = waitForMessages(socket2, messages => messages.some(isTerminalResponseEvent));
       socket2.send(JSON.stringify({
@@ -1453,6 +1468,19 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, store
       }));
       const ns3Messages = await ns3Done;
       expect(ns3Messages.at(-1)?.type).toBe('response.completed');
+      expect((ns3Messages.at(-1) as { response?: { store?: unknown } }).response?.store).toBe(false);
+
+      // Durable retention disabled (`0`): even explicit `store: true` echoes `store: false`
+      // while connection-local state keeps working.
+      await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 0 });
+      const zeroRetentionDone = waitForMessages(socket2, messages => messages.some(isTerminalResponseEvent));
+      socket2.send(JSON.stringify({
+        type: 'response.create',
+        response: { model: 'gpt-ws-linked', store: true, input: 'WS retention 0' },
+      }));
+      const zeroRetentionMessages = await zeroRetentionDone;
+      expect((zeroRetentionMessages.at(-1) as { response?: { store?: unknown } }).response?.store).toBe(false);
+      await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 7 * 86400 });
 
       // Connection 1 on Day 10 (past 7-day durable retention while local state and
       // the 30-day upstream link remain live): falls back from deferral and
