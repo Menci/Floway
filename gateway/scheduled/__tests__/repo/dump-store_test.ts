@@ -189,3 +189,41 @@ test('FileDumpStore filters all retained history before applying the page limit'
   expect(await store.list('key_x', { q: "' OR 1=1 --", limit: 1 })).toEqual([]);
   expect(await store.list('other-key', { q: 'needle', limit: 1 })).toEqual([]);
 });
+
+test('FileDumpStore streams gzip writes through putStream and gunzip reads through getStream', async () => {
+  const db = await openDb();
+  const files = new MemoryFileStore();
+  const putStreamSpy = vi.spyOn(files, 'putStream');
+  const getStreamSpy = vi.spyOn(files, 'getStream');
+  const store = new FileDumpStore(db, files);
+
+  const record = baseRecord('streamed-dump', Date.now());
+  record.response = {
+    status: 200,
+    headers: [['content-type', 'text/event-stream']],
+    body: { type: 'stream', events: [{ ts: 5, frame: { type: 'event', event: { text: 'hi' } } }, { ts: 10, frame: { type: 'done' } }] },
+  };
+  record.capture = {
+    exchanges: [{
+      upstreamId: 'up_1',
+      request: { url: 'https://up.test/v1/chat', method: 'POST', headers: [], body: { encoding: 'utf8', data: '{"prompt":"hello"}' } },
+      response: { status: 200, headers: [], body: { encoding: 'utf8', data: 'data: hi\n\n' }, complete: true, error: null },
+      error: null,
+    }],
+  };
+
+  await store.put('key_x', record);
+  // Request (identity), response (stream events), and capture envelope all stream via putStream.
+  expect(putStreamSpy).toHaveBeenCalledTimes(3);
+
+  const loaded = await store.get('key_x', record.meta.id);
+  expect(getStreamSpy).toHaveBeenCalledTimes(3);
+  expect(loaded?.request.body).toEqual(requestBody);
+  expect(loaded?.response.body).toEqual(record.response.body);
+  expect(loaded?.capture).toEqual(record.capture);
+
+  // Missing file key from getStream surfaces an explicit error.
+  const firstKey = putStreamSpy.mock.calls[0]![0];
+  await files.deleteKeys([firstKey]);
+  await expect(store.get('key_x', record.meta.id)).rejects.toThrow(firstKey);
+});

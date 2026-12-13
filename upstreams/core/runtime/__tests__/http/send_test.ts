@@ -110,14 +110,14 @@ describe('sendHttp', () => {
     expect(captureSpy.events).toEqual(['start', 'response:201']);
   });
 
-  test('streams JSON and multipart bodies as ReplayableBody without capture and materializes once when capture is attached', async () => {
+  test('streams JSON and multipart bodies as ReplayableBody with and without capture via lockstep tee', async () => {
     const multipartParts = [
       { name: 'file', value: { name: 'clip.wav', mediaType: 'audio/wav', bytes: new Uint8Array([9, 8, 7]) } },
       { name: 'model', value: 'whisper-1' },
     ] as const;
 
     for (const body of [
-      { kind: 'json', value: { stream: true, items: [1, 2, 3] } } as const,
+      { kind: 'json', value: { stream: true, items: [1, 2, 3], payload: 'x'.repeat(20_000) } } as const,
       { kind: 'multipart', parts: multipartParts } as const,
     ]) {
       let streamingInitBody: unknown;
@@ -144,8 +144,12 @@ describe('sendHttp', () => {
         expect(second).toEqual(first);
       }
 
-      const captureSpy = makeCaptureSpy();
+      const captureChunks: Uint8Array[] = [];
+      let captureDone: Promise<void> | null = null;
+      let capturedBytesBeforeFetcher = -1;
       let capturedInitBody: unknown;
+      let wireBytes: Uint8Array | null = null;
+
       const capturedRes = await sendHttp({
         upstreamId: 'up-capture',
         url: 'https://api.example.test/v1/capture',
@@ -155,22 +159,291 @@ describe('sendHttp', () => {
       }, {
         fetcher: async (_url, init) => {
           capturedInitBody = init.body;
+          // Capture must NOT have eagerly materialized bytes before fetcher opens the wire body.
+          capturedBytesBeforeFetcher = captureChunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+          if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody on wire with capture');
+          wireBytes = await readReplayableBody(init.body);
           return new Response('ok', { status: 200 });
         },
         signal: new AbortController().signal,
-        capture: captureSpy.capture,
+        capture: request => {
+          expect(request.body).toBeInstanceOf(ReadableStream);
+          const reader = (request.body as ReadableStream<Uint8Array>).getReader();
+          captureDone = (async () => {
+            try {
+              for (;;) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                captureChunks.push(value.slice());
+              }
+            } finally {
+              reader.releaseLock();
+            }
+          })();
+          return {
+            recordResponse: () => {},
+            recordChunk: () => {},
+            finish: () => {},
+            cancel: () => {},
+            fail: () => {},
+          };
+        },
       });
 
       expect(capturedRes.ok).toBe(true);
-      expect(isReplayableBody(capturedInitBody)).toBe(false);
-      expect(capturedInitBody).toBeInstanceOf(Uint8Array);
-      expect(capturedInitBody).toBe(captureSpy.request?.body);
+      expect(isReplayableBody(capturedInitBody)).toBe(true);
+      expect(capturedBytesBeforeFetcher).toBe(0);
+      await captureDone!;
+      const capturedBytes = new Uint8Array(captureChunks.reduce((sum, chunk) => sum + chunk.byteLength, 0));
+      let offset = 0;
+      for (const chunk of captureChunks) {
+        capturedBytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      expect(capturedBytes).toEqual(wireBytes);
+      if (isReplayableBody(capturedInitBody)) {
+        expect(capturedBytes.byteLength).toBe(capturedInitBody.contentLength);
+      }
       if (body.kind === 'json') {
-        expect(capturedInitBody).toEqual(textEncoder.encode('{"stream":true,"items":[1,2,3]}'));
-      } else if (capturedInitBody instanceof Uint8Array) {
-        expect(new TextDecoder().decode(capturedInitBody)).toContain('name="model"\r\n\r\nwhisper-1');
+        expect(new TextDecoder().decode(capturedBytes)).toBe(JSON.stringify(body.value));
+      } else {
+        expect(new TextDecoder().decode(capturedBytes)).toContain('name="model"\r\n\r\nwhisper-1');
       }
     }
+  });
+
+  test('tee handles proxy retry re-opens, unopened wire on dial failure, abort cleanup, and unlocked metadata spies', async () => {
+    const largeValue = { items: Array.from({ length: 400 }, (_, i) => `item-${i}-${'a'.repeat(40)}`) };
+    const expectedJson = JSON.stringify(largeValue);
+
+    // 1. Proxy retry: attempt 1 reads 1 chunk then cancels; attempt 2 reads the full body.
+    // Capture still receives the complete body exactly once.
+    let retryCapturePromise: Promise<string> | null = null;
+    let attempt2Text = '';
+    const retryRes = await sendHttp({
+      upstreamId: 'up-retry',
+      url: 'https://api.example.test/v1/retry',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: largeValue },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        const firstReader = init.body.open().getReader();
+        const firstChunk = await firstReader.read();
+        expect(firstChunk.done).toBe(false);
+        await firstReader.cancel(new Error('proxy 1 died mid-upload'));
+        firstReader.releaseLock();
+
+        attempt2Text = new TextDecoder().decode(await readReplayableBody(init.body));
+        return new Response('ok', { status: 200 });
+      },
+      signal: new AbortController().signal,
+      capture: request => {
+        retryCapturePromise = new Response(request.body as ReadableStream<Uint8Array>).text();
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      },
+    });
+    expect(retryRes.ok).toBe(true);
+    expect(attempt2Text).toBe(expectedJson);
+    expect(await retryCapturePromise!).toBe(expectedJson);
+
+    // 2. Dial failure before opening wireBody still lets active capture drain the attempted body.
+    let dialFailCapturePromise: Promise<string> | null = null;
+    const dialErr = new HttpTransportError(new Error('ECONNREFUSED'));
+    const dialFailRes = await sendHttp({
+      upstreamId: 'up-dial-fail',
+      url: 'https://api.example.test/v1/dial-fail',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: largeValue },
+    }, {
+      fetcher: async () => { throw dialErr; },
+      signal: new AbortController().signal,
+      capture: request => {
+        dialFailCapturePromise = new Response(request.body as ReadableStream<Uint8Array>).text();
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      },
+    });
+    expect(dialFailRes.ok).toBe(false);
+    expect(await dialFailCapturePromise!).toBe(expectedJson);
+
+    // 2b. Fetcher opens wireBody and rejects with a transport error without cancelling the
+    // wire stream: capture still detaches cleanly and drains the complete body without hanging.
+    let uncancelledFailCapturePromise: Promise<string> | null = null;
+    const uncancelledFailErr = new HttpTransportError(new Error('socket reset mid-upload'));
+    const uncancelledFailRes = await sendHttp({
+      upstreamId: 'up-open-fail',
+      url: 'https://api.example.test/v1/open-fail',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: largeValue },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        const reader = init.body.open().getReader();
+        const first = await reader.read();
+        expect(first.done).toBe(false);
+        reader.releaseLock();
+        throw uncancelledFailErr;
+      },
+      signal: new AbortController().signal,
+      capture: request => {
+        uncancelledFailCapturePromise = new Response(request.body as ReadableStream<Uint8Array>).text();
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      },
+    });
+    expect(uncancelledFailRes.ok).toBe(false);
+    expect(await uncancelledFailCapturePromise!).toBe(expectedJson);
+
+    // 2c. Fetcher opens wireBody (e.g. directFetcher + mocked fetch) and resolves without
+    // reading or cancelling wireStream: capture drains immediately, and a late reader on
+    // wireStream still receives the complete body.
+    let unpulledWireStream: ReadableStream<Uint8Array> | null = null;
+    let unpulledCapturePromise: Promise<string> | null = null;
+    const unpulledRes = await sendHttp({
+      upstreamId: 'up-open-unpulled',
+      url: 'https://api.example.test/v1/open-unpulled',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: largeValue },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        unpulledWireStream = init.body.open();
+        return new Response('ok', { status: 200 });
+      },
+      signal: new AbortController().signal,
+      capture: request => {
+        unpulledCapturePromise = new Response(request.body as ReadableStream<Uint8Array>).text();
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      },
+    });
+    expect(unpulledRes.ok).toBe(true);
+    expect(await unpulledCapturePromise!).toBe(expectedJson);
+    expect(await new Response(unpulledWireStream!).text()).toBe(expectedJson);
+
+    // 2d. Fetcher pulls one chunk and returns an early response (e.g. 413) without cancelling
+    // wireStream: finishing the recorder detaches wire so capture drains the rest cleanly.
+    let earlyRespCapturePromise: Promise<string> | null = null;
+    const earlyRespRes = await sendHttp({
+      upstreamId: 'up-early-resp',
+      url: 'https://api.example.test/v1/early-resp',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: largeValue },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        const reader = init.body.open().getReader();
+        const first = await reader.read();
+        expect(first.done).toBe(false);
+        reader.releaseLock();
+        return new Response('too large', { status: 413 });
+      },
+      signal: new AbortController().signal,
+      capture: request => {
+        earlyRespCapturePromise = new Response(request.body as ReadableStream<Uint8Array>).text();
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      },
+    });
+    expect(earlyRespRes.ok).toBe(true);
+    if (earlyRespRes.ok) {
+      earlyRespRes.recorder?.finish();
+    }
+    expect(await earlyRespCapturePromise!).toBe(expectedJson);
+
+    // 3. Mid-upload abort closes capture cleanly without hanging or leaking rejections.
+    const abortController = new AbortController();
+    const abortReason = new DOMException('client disconnected', 'AbortError');
+    let abortCaptureDone: Promise<Uint8Array> | null = null;
+    const abortEvents: string[] = [];
+    const abortRes = await sendHttp({
+      upstreamId: 'up-abort',
+      url: 'https://api.example.test/v1/abort',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: largeValue },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        const reader = init.body.open().getReader();
+        await reader.read();
+        abortController.abort(abortReason);
+        reader.releaseLock();
+        throw abortReason;
+      },
+      signal: abortController.signal,
+      capture: request => {
+        abortCaptureDone = new Response(request.body as ReadableStream<Uint8Array>).arrayBuffer().then(b => new Uint8Array(b));
+        return {
+          recordResponse: () => { abortEvents.push('response'); },
+          recordChunk: () => { abortEvents.push('chunk'); },
+          finish: () => { abortEvents.push('finish'); },
+          cancel: () => { abortEvents.push('cancel'); },
+          fail: () => { abortEvents.push('fail'); },
+        };
+      },
+    });
+    expect(abortRes.ok).toBe(false);
+    expect(abortEvents).toEqual(['cancel']);
+    const partialCaptured = await abortCaptureDone!;
+    expect(partialCaptured.byteLength).toBeGreaterThan(0);
+    expect(partialCaptured.byteLength).toBeLessThan(expectedJson.length);
+
+    // 4. Metadata-only spy that ignores request.body does not deadlock wire streaming,
+    // and reading request.body lazily after sendHttp still yields the complete body.
+    const spy = makeCaptureSpy();
+    let spyWireText = '';
+    const spyRes = await sendHttp({
+      upstreamId: 'up-spy',
+      url: 'https://api.example.test/v1/spy',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: largeValue },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        spyWireText = new TextDecoder().decode(await readReplayableBody(init.body));
+        return new Response('ok', { status: 200 });
+      },
+      signal: new AbortController().signal,
+      capture: spy.capture,
+    });
+    expect(spyRes.ok).toBe(true);
+    expect(spyWireText).toBe(expectedJson);
+    expect(spy.request?.body).toBeInstanceOf(ReadableStream);
+    expect(await new Response(spy.request!.body as ReadableStream<Uint8Array>).text()).toBe(expectedJson);
   });
 
   test('returns aborted failure without dialStartedAt on pre-aborted signal without invoking capture or fetcher', async () => {

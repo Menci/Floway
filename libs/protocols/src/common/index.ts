@@ -31,8 +31,6 @@ export {
   type JsonObject,
 } from './json.ts';
 export {
-  base64ToBytes,
-  bytesToBase64,
   isBase64ImageDataUrl,
   parseBase64ImageDataUrl,
 } from './image-data-url.ts';

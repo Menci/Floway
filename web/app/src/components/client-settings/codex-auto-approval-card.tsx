@@ -95,7 +95,6 @@ const useStyles = makeStyles({
   },
   matchedSlug: {
     color: 'var(--winui-text-fill-primary)',
-    fontFamily: 'var(--fontFamilyMonospace)',
   },
 });
 
@@ -333,7 +332,7 @@ export function CodexAutoApprovalCard({
     return (
       <Text className={styles.caption} role="status" size={200}>
         {t('settings.client.codexAutoApproval.matched')}{' '}
-        <span className={styles.matchedSlug}>{matched.slug}</span>
+        <code className={styles.matchedSlug}>{matched.slug}</code>
       </Text>
     );
   };

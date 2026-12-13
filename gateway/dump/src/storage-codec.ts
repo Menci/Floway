@@ -48,8 +48,14 @@ export const encodeDumpBodyDescriptor = (descriptor: DumpBodyDescriptor, context
 export const decodeDumpBodyDescriptor = (text: string, context: string): DumpBodyDescriptor =>
   parseJson(text, context, dumpBodyDescriptorSchema);
 
-export const encodeDumpStreamEvents = (events: DumpStreamEvent[], context: string): string =>
-  encodeJson(events, context, dumpStreamEventsSchema);
+export const validateDumpStreamEvents = (events: DumpStreamEvent[], context: string): DumpStreamEvent[] => {
+  try {
+    return dumpStreamEventsSchema.parse(events);
+  } catch (cause) {
+    const detail = cause instanceof Error ? `: ${cause.message}` : '';
+    throw new Error(`Invalid ${context}${detail}`, { cause });
+  }
+};
 
 export const decodeDumpStreamEvents = (text: string, context: string): DumpStreamEvent[] =>
   parseJson(text, context, dumpStreamEventsSchema);

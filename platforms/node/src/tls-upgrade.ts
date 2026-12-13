@@ -97,8 +97,8 @@ export const startNodeTls = async (
     }
   });
 
-  // Teardown needs no `close()` here: cancelling `readable` destroys the
-  // TLS socket through its pipeline, and aborting `writable` destroys it
-  // directly, so both halves already reach the transport.
+  // Teardown needs no `close()` here: cancelling `readable` or aborting
+  // `writable` destroys the TLS socket directly, so both halves already reach
+  // the transport.
   return { readable, writable };
 };

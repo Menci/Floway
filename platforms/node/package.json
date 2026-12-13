@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "engines": {
-    "node": ">=22.19"
+    "node": ">=26.13"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -32,7 +32,7 @@
     "@floway-dev/test-utils": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@peculiar/x509": "^1.14.3",
-    "@types/node": "^22",
+    "@types/node": "^26",
     "@types/ws": "^8.18.1",
     "jsonc-parser": "^3.3.1"
   }

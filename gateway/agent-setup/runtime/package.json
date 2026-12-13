@@ -21,6 +21,6 @@
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*",
-    "@types/node": "^22"
+    "@types/node": "^26"
   }
 }

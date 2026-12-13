@@ -21,11 +21,13 @@ interface AgentContentFields {
   detail?: unknown;
 }
 
-const escapeXmlText = (value: string): string =>
-  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-
 const escapeXmlAttribute = (value: string): string =>
-  escapeXmlText(value).replaceAll('"', '&quot;').replaceAll("'", '&apos;');
+  value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
 
 const pushText = (content: OpenAIResponsesInputContent[], text: string): void => {
   const last = content.at(-1);
@@ -36,16 +38,20 @@ const pushText = (content: OpenAIResponsesInputContent[], text: string): void =>
   content.push({ type: 'input_text', text });
 };
 
-const pushTypedTextPart = (content: OpenAIResponsesInputContent[], type: string, text: string): void => {
-  pushText(content, `\n<content type="${escapeXmlAttribute(type)}">${escapeXmlText(text)}</content>`);
+const pushTypedTextPart = (
+  content: OpenAIResponsesInputContent[],
+  type: 'summary_text' | 'reasoning_text' | 'refusal',
+  text: string,
+): void => {
+  pushText(content, `\n<content type="${type}">${text}</content>`);
 };
 
 const pushTypedImagePart = (
   content: OpenAIResponsesInputContent[],
-  type: string,
+  type: 'computer_screenshot',
   part: OpenAIResponsesInputImage,
 ): void => {
-  pushText(content, `\n<content type="${escapeXmlAttribute(type)}">`);
+  pushText(content, `\n<content type="${type}">`);
   content.push(part);
   pushText(content, '</content>');
 };
@@ -82,8 +88,8 @@ const lowerAgentInputImage = (
 };
 
 // Chat protocols carry external agent input under a user-role wire slot. Keep
-// that transport role from granting user authority by framing the escaped
-// payload as an explicitly non-user agent message.
+// that transport role from granting user authority by framing the payload as
+// an explicitly non-user agent message.
 // https://github.com/openai/codex/blob/95637f7056835fea66bdd0044414af480fc0fd74/codex-rs/core/tests/suite/subagent_notifications.rs#L1555-L1630
 // https://www.npmjs.com/package/@anthropic-ai/claude-code/v/2.1.220
 export const lowerOpenAIResponsesAgentMessageContent = (
@@ -116,7 +122,7 @@ export const lowerOpenAIResponsesAgentMessageContent = (
       if (typeof text !== 'string') {
         return { ok: false, message: `Invalid type for '${path}.text': expected a string.`, param: `${path}.text` };
       }
-      pushText(content, escapeXmlText(text));
+      pushText(content, text);
       break;
     }
     case 'summary_text':

@@ -1,6 +1,6 @@
 import { readVertexUpstreamState, type VertexAccessTokenEntry, type VertexUpstreamState } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { base64ToBytes, bytesToBase64, type BufferedHttpBody } from '@floway-dev/protocols/common';
+import { decodeForgivingBase64, encodeBase64url, type BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   createOAuthFlightRegistry,
   formatBufferedBodySnippet,
@@ -148,10 +148,7 @@ export const credentialsRequestHeaders = (credentials: VertexCredentials, projec
     ? [['x-goog-user-project', credentials.quotaProjectId ?? projectId]]
     : [];
 
-const base64Url = (bytes: Uint8Array): string =>
-  bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-const base64UrlJson = (value: object): string => base64Url(textEncoder.encode(JSON.stringify(value)));
+const base64UrlJson = (value: object): string => encodeBase64url(textEncoder.encode(JSON.stringify(value)));
 
 // Maximum service-account JWT assertion lifetime Google accepts (1 hour).
 // https://developers.google.com/identity/protocols/oauth2/service-account#httprest
@@ -161,7 +158,7 @@ const serviceAccountAssertion = async (credentials: Extract<VertexCredentials, {
   const body = PKCS8_PEM.exec(credentials.privateKey.trim())![1]!.replace(/\s+/g, '');
   const key = await crypto.subtle.importKey(
     'pkcs8',
-    base64ToBytes(body),
+    decodeForgivingBase64(body),
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
     false,
     ['sign'],
@@ -177,7 +174,7 @@ const serviceAccountAssertion = async (credentials: Extract<VertexCredentials, {
     exp: nowSeconds + JWT_LIFETIME_SECONDS,
   })}`;
   const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, textEncoder.encode(signingInput));
-  return `${signingInput}.${base64Url(new Uint8Array(signature))}`;
+  return `${signingInput}.${encodeBase64url(new Uint8Array(signature))}`;
 };
 
 const tokenRequestBody = async (credentials: VertexCredentials, nowSeconds: number): Promise<URLSearchParams> => {
