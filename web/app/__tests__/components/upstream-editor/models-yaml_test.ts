@@ -2,20 +2,28 @@ import { describe, expect, it } from 'vitest';
 
 import { parseModels, serializeModels } from '../../../src/components/upstream-editor/models-yaml';
 import type { TFunction } from '../../../src/i18n/translation';
+import {
+  createMockUpstreamWebRegistration,
+  withMockUpstreamWebRegistrations,
+} from '@floway-dev/upstream-web/testing';
 
 const RERANK_MODEL = { upstreamModelId: 'rerank-v2', kind: 'rerank', endpoints: { rerank: {} }, rerankTarget: { protocol: 'cohere-v2' } } as const;
 
-const stubT = ((key: string, values?: Record<string, unknown>) => {
-  if (key === 'models.editor.vertexModelIdInvalid') return 'Enter a bare model ID or `publisher/model`.';
-  if (key === 'models.editor.vertexAnthropicPublisher') return 'Requires an `anthropic/` publisher prefix.';
-  return values ? `${key}:${JSON.stringify(values)}` : key;
-}) as unknown as TFunction;
+const stubT = ((key: string, values?: Record<string, unknown>) =>
+  values ? `${key}:${JSON.stringify(values)}` : key) as unknown as TFunction;
 
 describe('models YAML rejection', () => {
-  it('rejects a rerank model on an upstream that cannot host one with a localized key', () => {
-    const rejected = parseModels(serializeModels([{ ...RERANK_MODEL }]), 'azure', stubT);
-    expect(rejected).toEqual({ ok: false, message: 'models.editor.yamlErrors.rerankRequiresCustom' });
-    expect(parseModels(serializeModels([{ ...RERANK_MODEL }]), 'custom', stubT).ok).toBe(true);
+  it('rejects a rerank model on an upstream whose registration omits rerank from supportedModelKinds', () => {
+    const withoutRerank = createMockUpstreamWebRegistration('azure', { supportedModelKinds: ['chat'] });
+    const withRerank = createMockUpstreamWebRegistration('custom', { supportedModelKinds: ['chat', 'rerank'] });
+
+    withMockUpstreamWebRegistrations([withoutRerank, withRerank], () => {
+      expect(parseModels(serializeModels([{ ...RERANK_MODEL }]), 'azure', stubT)).toEqual({
+        ok: false,
+        message: 'models.editor.yamlErrors.rerankRequiresCustom',
+      });
+      expect(parseModels(serializeModels([{ ...RERANK_MODEL }]), 'custom', stubT).ok).toBe(true);
+    });
   });
 
   it('localizes YAML syntax, non-array, and schema item errors without leaking internal prefixes or ===', () => {
@@ -52,23 +60,23 @@ describe('models YAML rejection', () => {
     });
   });
 
-  it('enforces Vertex AI model kind, endpoint, and publisher constraints using localized keys', () => {
-    expect(parseModels(serializeModels([{ upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { geminiGenerateContent: {}, openaiChatCompletions: {} } }]), 'vertex', stubT).ok).toBe(true);
-    expect(parseModels(serializeModels([{ upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { openaiResponses: {} } }]), 'vertex', stubT)).toEqual({
-      ok: false,
-      message: 'models.editor.yamlErrors.invalidItem:{"path":"models[0].endpoints","reason":"models.editor.vertexEndpointsInvalid"}',
+  it('delegates provider-specific YAML validation to the owning registration', () => {
+    const registration = createMockUpstreamWebRegistration('custom', {
+      validateModelsYaml: (models, t) =>
+        models.some(model => model.kind !== 'chat') ? t('mock.chatOnly') : null,
     });
-    expect(parseModels(serializeModels([{ upstreamModelId: 'text-embedding-005', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }]), 'vertex', stubT)).toEqual({
-      ok: false,
-      message: 'models.editor.yamlErrors.invalidItem:{"path":"models[0].kind","reason":"models.editor.vertexChatOnly"}',
-    });
-    expect(parseModels(serializeModels([{ upstreamModelId: 'google/gemini-2.5-pro', kind: 'chat', endpoints: { anthropicMessages: {} } }]), 'vertex', stubT)).toEqual({
-      ok: false,
-      message: 'models.editor.yamlErrors.invalidItem:{"path":"models[0].endpoints","reason":"Requires an anthropic/ publisher prefix."}',
-    });
-    expect(parseModels(serializeModels([{ upstreamModelId: 'a/b/c', kind: 'chat', endpoints: { geminiGenerateContent: {} } }]), 'vertex', stubT)).toEqual({
-      ok: false,
-      message: 'models.editor.yamlErrors.invalidItem:{"path":"models[0].upstreamModelId","reason":"Enter a bare model ID or publisher/model."}',
+
+    withMockUpstreamWebRegistrations([registration], () => {
+      expect(parseModels(
+        serializeModels([{ upstreamModelId: 'embed-1', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }]),
+        'custom',
+        stubT,
+      )).toEqual({ ok: false, message: 'mock.chatOnly' });
+      expect(parseModels(
+        serializeModels([{ upstreamModelId: 'chat-1', kind: 'chat', endpoints: { openaiChatCompletions: {} } }]),
+        'custom',
+        stubT,
+      ).ok).toBe(true);
     });
   });
 });

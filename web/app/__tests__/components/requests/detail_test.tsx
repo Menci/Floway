@@ -72,7 +72,7 @@ describe('request details dialog metadata and localized errors', () => {
 
     fireEvent.click(screen.getByRole('button', { name: i18n.t('requests.metadata') }));
     expect(screen.getByText(i18n.t('requests.upstreamKind'))).toBeTruthy();
-    expect(screen.getByText(i18n.t('upstreams.kinds.chatgpt.label'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('upstreamVendors.chatgpt.kind.label'))).toBeTruthy();
     expect(screen.getByText(i18n.t('requests.upstreamId'))).toBeTruthy();
     const idNode = screen.getByText('up-chatgpt-1');
     expect(idNode.className).toContain('font-mono');

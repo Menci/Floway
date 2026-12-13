@@ -9,13 +9,14 @@ import { type ModelValidationField, modelValidationIssues } from './model-valida
 import { UpstreamOptionsEditor } from './options';
 import { PricingEditor } from './pricing-editor';
 import { RerankTargetEditor } from './rerank-target-editor';
-import { EditorSection } from './section';
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
+import { upstreamWebRegistry } from '../../upstreams';
 import { ModelInputFields } from '../models/input-modalities';
 import { pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
 import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import { EditorSection } from '@floway-dev/upstream-web';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import {
   Checkbox,
@@ -161,9 +162,13 @@ export function ModelDetail({
                 {modelKindsFor(record.kind).map(kind => <Option key={kind} value={kind}>{modelKindLabel(kind)}</Option>)}
               </Dropdown>
             </Field>
-            {record.kind !== 'kimi-code' && <Field className="min-w-0" label={record.kind === 'azure' ? t('models.editor.deployment') : t('models.editor.upstreamId')} validationMessage={upstreamIdError} validationState={upstreamIdError ? 'error' : 'none'}>
-              <Input className="!w-full font-mono" placeholder={record.kind === 'azure' ? t('models.editor.deploymentPlaceholder') : undefined} readOnly={fieldsReadOnly || row.hasAuto} ref={upstreamIdRef} value={row.config.upstreamModelId} onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)} onChange={(_, data) => patch({ upstreamModelId: data.value })} />
-            </Field>}
+            {(() => {
+              const idField = upstreamWebRegistry.get(record.kind).upstreamIdField;
+              if (idField?.visible === false) return null;
+              return <Field className="min-w-0" label={t(idField?.labelKey ?? 'models.editor.upstreamId')} validationMessage={upstreamIdError} validationState={upstreamIdError ? 'error' : 'none'}>
+                <Input className="!w-full font-mono" placeholder={idField?.placeholderKey !== undefined ? t(idField.placeholderKey) : undefined} readOnly={fieldsReadOnly || row.hasAuto} ref={upstreamIdRef} value={row.config.upstreamModelId} onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)} onChange={(_, data) => patch({ upstreamModelId: data.value })} />
+              </Field>;
+            })()}
             <Field className="min-w-0" label={t('models.editor.publicId')}>
               <Input className="!w-full font-mono" placeholder={row.config.upstreamModelId || undefined} readOnly={fieldsReadOnly} value={row.config.publicModelId ?? ''} onChange={(_, data) => patch({ publicModelId: data.value || undefined })} />
             </Field>
@@ -218,7 +223,7 @@ export function ModelDetail({
           <RerankTargetEditor readOnly={fieldsReadOnly} value={row.config.rerankTarget} onChange={rerankTarget => patch({ rerankTarget })} />
         </EditorSection>}
 
-        {row.config.kind === 'decision' && record.kind === 'custom' && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
+        {row.config.kind === 'decision' && upstreamWebRegistry.get(record.kind).supportsDecisionTarget === true && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
           <DecisionTargetEditor readOnly={fieldsReadOnly} value={row.config.decisionTarget ?? { protocol: 'typesafe-systemone' }} onChange={decisionTarget => patch({ decisionTarget })} />
         </EditorSection>}
 

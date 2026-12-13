@@ -9,7 +9,6 @@ import {
   type ClaudeCodeAccessTokenEntry,
   type ClaudeCodeAccountCredential,
   type ClaudeCodeAccountIdentity,
-  type ClaudeCodeQuotaSnapshot,
   type ClaudeCodeQuotaSnapshotEntry as StoredClaudeCodeQuotaSnapshotEntry,
   type ClaudeCodeQuotaWindow,
   type ClaudeCodeUpstreamConfig as StoredClaudeCodeUpstreamConfig,
@@ -32,7 +31,6 @@ type ClaudeCodeAccessTokenSummary = Omit<ClaudeCodeAccessTokenEntry, 'token'> & 
   token?: string;
 };
 
-export type ClaudeCodeQuotaSnapshotData = ClaudeCodeQuotaSnapshot;
 type ClaudeCodeQuotaSnapshotEntry = StoredClaudeCodeQuotaSnapshotEntry;
 
 export type ClaudeCodeAccountCredentialSummary = Pick<
@@ -50,7 +48,7 @@ interface ClaudeCodeUpstreamState {
   accounts: ClaudeCodeAccountCredentialSummary[];
 }
 
-type ClaudeCodeDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
+export type ClaudeCodeDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   kind: 'claude-code';
   config: ClaudeCodeUpstreamConfig;
   state: ClaudeCodeUpstreamState;
@@ -115,3 +113,5 @@ export const claudeCodeControlPlaneRegistration = defineUpstreamControlPlaneRegi
   }),
   createRoutes: createClaudeCodeControlPlaneRoutes,
 });
+
+export type ClaudeCodeControlPlaneRoutes = ReturnType<typeof createClaudeCodeControlPlaneRoutes>;

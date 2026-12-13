@@ -73,7 +73,7 @@ it('keeps Full-only values focusable and selectable in a models-only editor', ()
   expect(prefix.readOnly).toBe(true);
   expect(prefix.disabled).toBe(false);
   expect(baseUrl.closest('[inert]')).toBeNull();
-  const catalogSwitch = screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('upstreams.editor.fields.fetchModels') });
+  const catalogSwitch = screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('upstreamVendors.custom.editor.fields.fetchModels') });
   expect(catalogSwitch.hasAttribute('disabled')).toBe(false);
   expect(catalogSwitch.getAttribute('aria-readonly')).toBe('true');
   expect(catalogSwitch.checked).toBe(true);
@@ -103,7 +103,7 @@ describe('upstream editor dirtiness across an edit and its undo', () => {
 
   it('settles clean when a draft ingress header rule is typed and cleared', () => {
     renderInApp(<ConfigProbe record={customRecord({ enabled: true })} />);
-    const key = screen.getByLabelText(i18n.t('upstreams.editor.headers.keyForRow', { number: 1 }));
+    const key = screen.getByLabelText(i18n.t('upstreamVendors.custom.editor.headers.keyForRow', { number: 1 }));
     fireEvent.change(key, { target: { value: 'x-route' } });
     expect(dirty()).toBe('true');
     fireEvent.change(key, { target: { value: '' } });

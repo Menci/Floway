@@ -272,7 +272,7 @@ function SearchSettings({ config, models, upstreams }: {
             <SecretInput
               contentAfter={<TooltipIconButton
                 icon={secretVisible ? <EyeOffRegular /> : <EyeRegular />}
-                label={secretVisible ? t('upstreams.editor.actions.hideSecret') : t('upstreams.editor.actions.showSecret')}
+                label={secretVisible ? t('upstreamWeb.editor.actions.hideSecret') : t('upstreamWeb.editor.actions.showSecret')}
                 onClick={() => setSecretVisible(value => !value)}
               />}
               disabled={activeOption === undefined || draft.backend === 'disabled'}
@@ -317,7 +317,7 @@ function SearchSettings({ config, models, upstreams }: {
                 {eligibleUpstreams.map(upstream => (
                   <Option key={upstream.id} text={upstream.name} value={upstream.id}>
                     <DescribedOptionLabel
-                      description={t(`upstreams.kinds.${upstream.kind}.description`)}
+                      description={t(`upstreamVendors.${upstream.kind}.kind.description`)}
                       label={upstream.name}
                     />
                   </Option>

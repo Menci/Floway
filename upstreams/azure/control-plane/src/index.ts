@@ -21,7 +21,7 @@ type AzureUpstreamConfig = Omit<StoredAzureUpstreamConfig, 'apiKey'> & {
   apiKeySet?: boolean;
 };
 
-type AzureDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
+export type AzureDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   kind: 'azure';
   config: AzureUpstreamConfig;
   manual_models: UpstreamModelConfig[];

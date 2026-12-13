@@ -28,7 +28,7 @@ interface UpstreamAccessRow {
   name: string;
   selected: boolean;
   unavailable: boolean;
-  upstream: { hue: number; kind: UpstreamOption['kind'] };
+  upstream: { hue: number; kind: UpstreamOption['kind'] | null };
 }
 
 export function UpstreamAccessControl({
@@ -158,7 +158,7 @@ const accessRows = (
         name: id,
         selected: true,
         unavailable: true,
-        upstream: { hue: 0, kind: 'custom' },
+        upstream: { hue: 0, kind: null },
       }];
     }),
     ...available.filter(upstream => !selected.has(upstream.id)).map(upstream => rowFor(upstream, false)),

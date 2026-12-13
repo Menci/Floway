@@ -28,7 +28,7 @@ type CustomUpstreamConfig = CustomConfigFields & {
   apiKeySet?: boolean;
 };
 
-type CustomDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
+export type CustomDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   kind: 'custom';
   config: CustomUpstreamConfig;
   manual_models: UpstreamModelConfig[];

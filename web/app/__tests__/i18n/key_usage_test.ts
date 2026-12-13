@@ -15,6 +15,8 @@ import {
 import { isPlural, leafKeys, pluralBase } from '@floway-dev/web-i18n/testing';
 
 const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const REPO_ROOT = resolve(WEB_ROOT, '..');
+const UPSTREAMS_ROOT = join(REPO_ROOT, 'upstreams');
 
 const isLocalesDir = (dir: string): boolean =>
   dir.endsWith('/locales') || dir.endsWith('\\locales');
@@ -26,12 +28,20 @@ const sourceFilesIn = (dir: string): string[] =>
     return /\.tsx?$/.test(entry.name) ? [path] : [];
   });
 
-const sourceFiles = (): string[] =>
-  readdirSync(WEB_ROOT, { withFileTypes: true }).flatMap(entry => {
+const sourceFiles = (): string[] => [
+  ...readdirSync(WEB_ROOT, { withFileTypes: true }).flatMap(entry => {
     if (!entry.isDirectory()) return [];
     const srcDir = join(WEB_ROOT, entry.name, 'src');
     return readdirSync(join(WEB_ROOT, entry.name)).includes('src') ? sourceFilesIn(srcDir) : [];
-  });
+  }),
+  ...readdirSync(UPSTREAMS_ROOT, { withFileTypes: true }).flatMap(entry => {
+    if (!entry.isDirectory()) return [];
+    const webDir = join(UPSTREAMS_ROOT, entry.name, 'web');
+    if (!readdirSync(join(UPSTREAMS_ROOT, entry.name)).includes('web')) return [];
+    const srcDir = join(webDir, 'src');
+    return readdirSync(webDir).includes('src') ? sourceFilesIn(srcDir) : [];
+  }),
+];
 
 // A key reaches i18next three ways: `t('a.b')`, `<Trans i18nKey="a.b">`, and a
 // literal sitting behind a ternary inside either. Anchoring on `t(` alone
@@ -48,7 +58,7 @@ const sourceFiles = (): string[] =>
 // and stays out of scope; the resources suite still guarantees both locales
 // agree on whatever exists.
 const NAMESPACES = Object.keys(en.translation);
-const LITERAL_KEY = new RegExp(`['"\`]((?:${NAMESPACES.join('|')})\\.[a-zA-Z][a-zA-Z0-9_.]*)['"\`]`, 'g');
+const LITERAL_KEY = new RegExp(`['"\`]((?:${NAMESPACES.join('|')})\\.[a-zA-Z][a-zA-Z0-9_.-]*)['"\`]`, 'g');
 
 // The reverse direction needs a wider net than `t(...)`. A key reaches the
 // call site through whatever the source does with it -- held in a const, in a
@@ -64,14 +74,14 @@ const LITERAL_KEY = new RegExp(`['"\`]((?:${NAMESPACES.join('|')})\\.[a-zA-Z][a-
 // direction for a test whose failure means "delete this". A key it wrongly
 // clears stays in the file; a key it wrongly accuses would fail a build over a
 // string that is genuinely in use.
-const ANY_STRING = /['"`]([a-zA-Z][a-zA-Z0-9_.]*)['"`]/g;
+const ANY_STRING = /['"`]([a-zA-Z][a-zA-Z0-9_.-]*)['"`]/g;
 
 // A template key is recognised by its own shape -- rooted in a namespace, like
 // `LITERAL_KEY` -- rather than by sitting at a `t(` or `i18nKey=`. The call
 // site is free to build the key first and hand it over later, which is how
 // `proxies.validation.timeout.${error}`, assigned to a field of a
 // validation result, came to be accused of orphaning both strings under it.
-const TEMPLATE_KEY_PREFIX = new RegExp(`\`((?:${NAMESPACES.join('|')})\\.(?:[a-zA-Z0-9_.]*\\.)?)\\$\\{`, 'g');
+const TEMPLATE_KEY_PREFIX = new RegExp(`\`((?:${NAMESPACES.join('|')})\\.(?:[a-zA-Z0-9_.-]*\\.)?)\\$\\{`, 'g');
 
 // Both scans are evidence about call sites, so both must read code only. A
 // comment is prose: a word quoted in a sentence is not a translation key.
@@ -104,7 +114,7 @@ describe('translation key usage', () => {
         // A literal that names no leaf but prefixes one is a stem the call site
         // completes -- `t(`${prefix}Disable`)` passes the stem and appends.
         if (resolves(key) || [...defined].some(leaf => leaf.startsWith(`${key}.`) || leaf.startsWith(key))) continue;
-        unresolved.push(`${key} (${file.slice(WEB_ROOT.length + 1)})`);
+        unresolved.push(`${key} (${file.slice(REPO_ROOT.length + 1)})`);
       }
     }
     // An unresolved key renders as the key itself, which reads as a broken
@@ -151,7 +161,7 @@ describe('translation key usage', () => {
         ...(spec.kind === 'enum' ? spec.values.map(choice => `${id}.values.${choice}`) : []),
       ];
     })],
-    ['upstreams.kinds', ALL_UPSTREAM_KINDS.flatMap(kind => [`${kind}.label`, `${kind}.description`])],
+    ['upstreamVendors', ALL_UPSTREAM_KINDS.flatMap(kind => [`${kind}.kind.label`, `${kind}.kind.description`])],
     // The badge's own union. Reached only as `i18nKey={`…badges.${badge.limit}`}`,
     // so no literal spells these and neither direction of the scan above can see
     // them -- deleting all three once passed every check and shipped three raw

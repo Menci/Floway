@@ -47,13 +47,14 @@ describe('the stylesheet layers', () => {
     }
   });
 
-  it('emit UnoCSS utilities from web/app and sibling web packages while excluding .css.ts prose', async () => {
+  it('emit UnoCSS utilities from web/app, sibling web packages, and upstreams/*/web while excluding .css.ts prose', async () => {
     const globalCssPath = resolve(webAppDir, 'src/global.css');
     const globalCss = readFileSync(globalCssPath, 'utf8');
     const result = await postcss([UnoCSS({ cwd: webAppDir })]).process(globalCss, { from: globalCssPath });
 
-    // `dashboard-page` is referenced only under `web/app/src`; sibling classes
-    // verify `web/charts` and `web/ui-text-editor` are scanned in the same pass.
+    // `dashboard-page` is referenced only under `web/app/src`; sibling and
+    // upstream web classes verify every workspace UI package is scanned in the
+    // same pass.
     const dependencyFiles = result.messages
       .filter((m): m is typeof m & { file: string } => m.type === 'dependency' && typeof m.file === 'string')
       .map(m => m.file);
@@ -61,11 +62,14 @@ describe('the stylesheet layers', () => {
     expect(dependencyFiles.some(file => file.includes('/web/ui/src/'))).toBe(true);
     expect(dependencyFiles.some(file => file.includes('/web/charts/src/'))).toBe(true);
     expect(dependencyFiles.some(file => file.includes('/web/ui-text-editor/src/'))).toBe(true);
+    expect(dependencyFiles.some(file => file.includes('/upstreams/core/web/src/'))).toBe(true);
+    expect(dependencyFiles.some(file => /\/upstreams\/(?!core\/)[^/]+\/web\/src\//.test(file))).toBe(true);
     expect(dependencyFiles.some(file => file.endsWith('.css.ts'))).toBe(false);
 
     expect(result.css).toContain('.dashboard-page{');
     expect(result.css).toContain('.mx-\\[4px\\]{');
     expect(result.css).toContain('.w-\\[min\\(320px\\,calc\\(100vw-32px\\)\\)\\]{');
+    expect(result.css).toContain('.tracking-\\[0\\.25em\\]{');
     // Comment prose from `.css.ts` modules must stay excluded.
     expect(result.css).not.toContain('shrink-to-fit');
   });
