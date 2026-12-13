@@ -16,7 +16,7 @@ import { roundTripAssistantTurn, type SidecarRecognition } from '../../src/round
 import type { SourceAssistantTurnFor } from '../../src/round-trip/source-assistant-turn.ts';
 import type { TranslateOptions } from '../../src/types.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
+import type { ProtocolFrame, TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -59,7 +59,7 @@ const resolveReadingTurns = async <
   target: { readonly name: TgtName },
   reading: SourceReading<SourceAssistantTurnFor<SrcName>>,
   options: TranslateOptions,
-): Promise<(IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<TgtName>>)[]> =>
+): Promise<(IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<TgtName, TextValue>>)[]> =>
   await resolveReading(reading, turn => roundTripAssistantTurn(
     source.name, target.name, turn.assistantTurn, options.sidecarCodec, source.sidecarRecognition,
   ));

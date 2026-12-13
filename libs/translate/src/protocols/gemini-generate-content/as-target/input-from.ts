@@ -303,7 +303,7 @@ const appendModelContent = (
 };
 
 const buildConversation = (
-  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>)[],
+  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>)[],
   matchedToolResults: GeminiGenerateContentToolResultLookup,
 ): { readonly systemParts: GeminiGenerateContentPart<TextValue>[]; readonly contents: NormalizedContent[] } => {
   const systemParts: GeminiGenerateContentPart<TextValue>[] = [];
@@ -508,7 +508,7 @@ const generationConfigFromIR = (
 
 export const geminiGenerateContentPayloadFromIR = (
   request: IRInputRequestHeader,
-  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>)[],
+  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>)[],
   matchedToolResults: GeminiGenerateContentToolResultLookup,
 ): GeminiGenerateContentPayload<TextValue> => {
   requireStreaming(request.settings);

@@ -31,8 +31,7 @@ import {
 import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
-import { createLazyText, isLazyText } from '@floway-dev/protocols/common';
+import { createLazyText, isLazyText, serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsStreamEventEx,
@@ -315,10 +314,12 @@ describe('chat/openai-chat-completions pipeline', () => {
     }]);
     const deepseekLazyOut = normalizeVendorDeepSeekOutbound({
       messages: [
-        { role: 'assistant', content: null, reasoning_text: lazyReasoning } as never,
+        { role: 'assistant', content: null, reasoning_text: lazyReasoning },
       ],
     });
-    expect(isLazyText((deepseekLazyOut.messages[0] as unknown as Record<string, unknown>).reasoning_content)).toBe(true);
+    const deepseekLazyMessage = deepseekLazyOut.messages[0];
+    if (deepseekLazyMessage?.role !== 'assistant') throw new Error('Expected assistant message');
+    expect(isLazyText(deepseekLazyMessage.reasoning_content)).toBe(true);
 
     // Composed pipeline check: DeepSeek inbound reasoning_content -> reasoning_text + affinity round-trip + role compat + strip-prompt-cache-key
     const env = createTestPipelineEnv();

@@ -12,7 +12,7 @@ import type { CanonicalOpenAIResponsesInputItem, CanonicalOpenAIResponsesPayload
  */
 export const openaiResponsesPayloadFromSegments = (
   request: IRInputRequestHeader,
-  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<readonly CanonicalOpenAIResponsesInputItem[]>)[],
+  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<readonly CanonicalOpenAIResponsesInputItem<TextValue>[]>)[],
 ): CanonicalOpenAIResponsesPayload<TextValue> => {
   const input: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
   let instructions: TextValue | undefined;

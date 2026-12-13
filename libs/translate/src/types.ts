@@ -3,8 +3,9 @@ import type { LazyTextBlobStore, ProtocolFrame } from '@floway-dev/protocols/com
 
 export interface TranslateOptions {
   readonly sidecarCodec: SidecarCodec;
-  // Backing blob store used only when an authenticated round-trip sidecar must
-  // verify or slice a turn whose replayed text was spilled to `LazyText`.
+  // Backing blob store used when translation must unspill `LazyText` values
+  // (authenticated round-trip sidecar verification/slicing, non-canonical
+  // `data:` URLs, and Gemini tool-result text parsed as JSON).
   readonly fileStore?: LazyTextBlobStore | undefined;
   // The upstream's own output limit, when the operator knows it. A target that
   // requires a ceiling uses it when the source stated none.

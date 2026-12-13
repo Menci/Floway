@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AnthropicMessagesReferenceableInputAssistantTurn } from '../../../src/protocols/anthropic-messages/as-target/assistant-turn.ts';
+import type { GeminiGenerateContentReferenceableInputAssistantTurn } from '../../../src/protocols/gemini-generate-content/as-target/assistant-turn.ts';
 import type { OpenAIChatCompletionsReferenceableInputAssistantTurn } from '../../../src/protocols/openai-chat-completions/as-target/assistant-turn.ts';
 import { hashRoundTripContent } from '../../../src/round-trip/hash.ts';
 import { restoreAssistantTurn } from '../../../src/round-trip/reference/restore.ts';
@@ -119,4 +120,53 @@ describe('restoreAssistantTurn', () => {
     expect(toolBlock.input).toEqual({ answer: 'lazy' });
   });
 
+  it('keeps string-only wire slots (arguments, audioTranscription) as plain strings when matching a spilled LazyText candidate', async () => {
+    const unspilled = '{"query":"lazy"}';
+    const rawLazy = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'blobs/restore-args.txt',
+        encoding: 'utf8',
+        rawByteLength: unspilled.length,
+        textByteLength: unspilled.length,
+        jsonEscapedByteLength: unspilled.length + 4,
+        sha256: 'c'.repeat(64),
+        jsonEscapedPolyHash: { hash: 3n, byteLength: unspilled.length + 4 },
+      },
+    }]);
+    const hash = await hashRoundTripContent(unspilled);
+
+    const chatTurn: OpenAIChatCompletionsReferenceableInputAssistantTurn<ContentReference> = {
+      role: 'assistant',
+      content: new ContentReference('text', [0]),
+      function_call: { name: 'legacy_search', arguments: new ContentReference('text', [0]) },
+      tool_calls: [
+        { id: 'call_fn', type: 'function', function: { name: 'search', arguments: new ContentReference('text', [0]) } },
+        { id: 'call_custom', type: 'custom', custom: { name: 'patch', input: new ContentReference('text', [0]) } },
+      ],
+    };
+    const chatHydrated = await restoreAssistantTurn('openaiChatCompletions', [unspilled], chatTurn, [hash], [rawLazy]);
+    if (!chatHydrated.ok) throw new Error('Expected Chat Completions restoration');
+    expect(isLazyText(chatHydrated.value.content)).toBe(true);
+    expect(chatHydrated.value.content).toStrictEqual(rawLazy);
+    expect(chatHydrated.value.function_call?.arguments).toBe(unspilled);
+    const [fnCall, customCall] = chatHydrated.value.tool_calls ?? [];
+    if (fnCall?.type !== 'function' || customCall?.type !== 'custom') throw new Error('Expected function and custom tool calls');
+    expect(fnCall.function.arguments).toBe(unspilled);
+    expect(isLazyText(customCall.custom.input)).toBe(true);
+    expect(customCall.custom.input).toStrictEqual(rawLazy);
+
+    const geminiTurn: GeminiGenerateContentReferenceableInputAssistantTurn<ContentReference> = [{
+      role: 'model',
+      parts: [
+        { text: new ContentReference('text', [0]) },
+        { audioTranscription: { text: new ContentReference('text', [0]) } },
+      ],
+    }];
+    const geminiHydrated = await restoreAssistantTurn('geminiGenerateContent', [unspilled], geminiTurn, [hash], [rawLazy]);
+    if (!geminiHydrated.ok) throw new Error('Expected Gemini restoration');
+    expect(isLazyText(geminiHydrated.value[0]?.parts[0]?.text)).toBe(true);
+    expect(geminiHydrated.value[0]?.parts[0]?.text).toStrictEqual(rawLazy);
+    expect(geminiHydrated.value[0]?.parts[1]?.audioTranscription?.text).toBe(unspilled);
+  });
 });

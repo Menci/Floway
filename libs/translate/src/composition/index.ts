@@ -13,7 +13,7 @@ import type { SourceAssistantTurnFor } from '../round-trip/source-assistant-turn
 import type { RoundTripWriter } from '../round-trip/writer.ts';
 import { TranslateInputException } from '../shared/input-error.ts';
 import type { TranslateOptions, Translator } from '../types.ts';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
+import type { ProtocolFrame, TextValue } from '@floway-dev/protocols/common';
 
 export interface SourceProtocol<Name extends AssistantTurnProtocol, Payload, Event> {
   readonly name: Name;
@@ -46,7 +46,7 @@ export interface TargetProtocol<Name extends AssistantTurnProtocol, Payload, Eve
   readonly unspillLazy?: UnspillIRLazyOptions;
   readonly write: (
     request: IRInputRequestHeader,
-    turns: readonly (IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<Name>>)[],
+    turns: readonly (IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<Name, TextValue>>)[],
     options: TranslateOptions,
   ) => { readonly payload: Payload; readonly context: Context };
   /** Where request writing allocates names, this context preserves their logical identities for event reading. */

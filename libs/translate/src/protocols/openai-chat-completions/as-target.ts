@@ -10,7 +10,7 @@ import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 
-type ChatRestoredAssistantTurn = InputAssistantTurnFor<'openaiChatCompletions'>;
+type ChatRestoredAssistantTurn = InputAssistantTurnFor<'openaiChatCompletions', TextValue>;
 
 interface ChatRestoredCall extends PendingCall {
   readonly legacy?: true;

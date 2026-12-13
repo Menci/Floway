@@ -1,4 +1,5 @@
 import type { ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule } from '../../../round-trip/reference/types.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import { toOpenAIChatCompletionsInputAssistantMessage, type OpenAIChatCompletionsAssistantOutputMessageEx, type OpenAIChatCompletionsAssistantMessageEx } from '@floway-dev/protocols/openai-chat-completions';
 
 type OpenAIChatCompletionsAssistantRule = {
@@ -13,7 +14,7 @@ type OpenAIChatCompletionsAssistantRule = {
 
 export type OpenAIChatCompletionsReferenceableInputAssistantTurn<Reference> = ReferenceableValue<OpenAIChatCompletionsAssistantMessageEx, OpenAIChatCompletionsAssistantRule, Reference>;
 export type OpenAIChatCompletionsOutputAssistantTurn = OpenAIChatCompletionsAssistantOutputMessageEx;
-export type OpenAIChatCompletionsInputAssistantTurn = OpenAIChatCompletionsAssistantMessageEx;
+export type OpenAIChatCompletionsInputAssistantTurn<TText extends TextValue = string> = OpenAIChatCompletionsAssistantMessageEx<TText>;
 export type OpenAIChatCompletionsInputAssistantTurnState<States extends ReferenceStateLeaves> = ReferenceState<OpenAIChatCompletionsInputAssistantTurn, OpenAIChatCompletionsAssistantRule, States>;
 export type OpenAIChatCompletionsOutputAssistantTurnState<States extends ReferenceStateLeaves> = ReferenceState<OpenAIChatCompletionsOutputAssistantTurn, OpenAIChatCompletionsAssistantRule, States>;
 

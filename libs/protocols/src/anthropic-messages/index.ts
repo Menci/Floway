@@ -146,7 +146,7 @@ export type AnthropicMessagesRefusalCategory = AnthropicMessagesRefusalStopDetai
 
 export type AnthropicMessagesUserContentBlock<TText extends TextValue = string> = AnthropicMessagesInputContentBlock<TText>;
 
-export type AnthropicMessagesAssistantContentBlock = OpenWire<Native.ContentBlock | Beta.BetaContentBlock>;
+export type AnthropicMessagesAssistantContentBlock<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.ContentBlock | Beta.BetaContentBlock>, TText>;
 export type AnthropicMessagesAssistantInputContentBlock<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.ContentBlockParam | Beta.BetaContentBlockParam>, TText>;
 export type AnthropicMessagesAssistantInputContentBlockEx<TText extends TextValue = string> = AnnotateAnthropicOpaqueBlocks<AnthropicMessagesAssistantInputContentBlock<TText>>;
 export type AnthropicMessagesInputContentBlock<TText extends TextValue = string> =

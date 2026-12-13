@@ -5,9 +5,9 @@ import type { ReplayContent } from './reference/types.ts';
 import { decodeRoundTripSidecar, hasRoundTripTarget, type AnyRoundTripSidecar } from './sidecar.ts';
 import type { RoundTripTurnDigest } from './turn-digest.ts';
 import {
-  containsLazyText,
   unspillAllLazyText,
   type LazyTextBlobStore,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 
 export interface SidecarOccurrence<Turn> {
@@ -28,7 +28,7 @@ export const roundTripAssistantTurn = async <Source extends keyof InputAssistant
   codec: SidecarCodec,
   recognition: SidecarRecognition<SourceTurn>,
   fileStore?: LazyTextBlobStore,
-): Promise<InputAssistantTurnFor<Target> | undefined> => {
+): Promise<InputAssistantTurnFor<Target, TextValue> | undefined> => {
   const { inspect, verify, collectCandidates } = recognition;
   let selected: { carrier: SidecarOccurrence<SourceTurn>; sidecar: AnyRoundTripSidecar } | undefined;
   for (const carrier of inspect(turn)) {
@@ -39,7 +39,6 @@ export const roundTripAssistantTurn = async <Source extends keyof InputAssistant
   }
   if (selected === undefined || !hasRoundTripTarget(selected.sidecar, target)) return undefined;
   const rawSourceTurn = selected.carrier.withoutSidecar();
-  const hasLazy = containsLazyText(rawSourceTurn);
   const sourceTurn = await unspillAllLazyText(rawSourceTurn, fileStore) as SourceTurn;
   if (!(await verify(sourceTurn, selected.sidecar.sourceTurnDigest, selected.sidecar.v))) return undefined;
   const resolved = await restoreAssistantTurn(
@@ -47,7 +46,7 @@ export const roundTripAssistantTurn = async <Source extends keyof InputAssistant
     collectCandidates(sourceTurn),
     selected.sidecar.targetTurn,
     selected.sidecar.referencedContentHashes,
-    hasLazy ? collectCandidates(rawSourceTurn) : undefined,
+    sourceTurn !== rawSourceTurn ? collectCandidates(rawSourceTurn) : undefined,
   );
   if (!resolved.ok) throw new Error(`Authenticated assistant-turn sidecar restoration failed: ${resolved.reason}`);
   return resolved.value;

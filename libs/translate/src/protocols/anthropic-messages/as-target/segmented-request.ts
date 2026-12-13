@@ -14,7 +14,7 @@ import type { TextValue } from '@floway-dev/protocols/common';
  */
 export const anthropicMessagesPayloadFromSegments = (
   request: IRInputRequestHeader,
-  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<AnthropicMessagesMessage>)[],
+  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<AnthropicMessagesMessage<TextValue>>)[],
   options: Pick<TranslateOptions, 'fallbackMaxOutputTokens'>,
 ): AnthropicMessagesPayload<TextValue> => {
   const system: AnthropicMessagesTextBlockParam<TextValue>[] = [];

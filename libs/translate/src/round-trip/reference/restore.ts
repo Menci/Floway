@@ -48,10 +48,11 @@ const restoreValue = (
   value: unknown,
   referencedContentHashes: readonly Uint8Array[] | undefined,
   textsByHash: ReadonlyMap<string, IndexedReplayText>,
+  preserveLazy = true,
 ): RestoreResult<unknown> => {
   if (rawJSON.isRawJSON(value) || value instanceof Uint8Array) return { ok: true, value };
   if (value instanceof ContentReference) {
-    const text = referencedText(value.parts, referencedContentHashes, textsByHash, value.kind === 'text');
+    const text = referencedText(value.parts, referencedContentHashes, textsByHash, preserveLazy && value.kind === 'text');
     if (text === undefined) return { ok: false, reason: 'missing-reference' };
     return {
       ok: true,
@@ -60,7 +61,12 @@ const restoreValue = (
   }
   if (typeof value === 'object' && value !== null) {
     for (const [key, child] of Object.entries(value)) {
-      const resolved = restoreValue(child, referencedContentHashes, textsByHash);
+      const resolved = restoreValue(
+        child,
+        referencedContentHashes,
+        textsByHash,
+        preserveLazy && key !== 'arguments' && key !== 'audioTranscription',
+      );
       if (!resolved.ok) return resolved;
       if (resolved.value !== child) Reflect.set(value, key, resolved.value);
     }
@@ -69,13 +75,27 @@ const restoreValue = (
 };
 
 /** Consumes the exclusively owned turn decoded by the sidecar codec. */
-export const restoreAssistantTurn = async <Protocol extends keyof InputAssistantTurnByProtocol>(
+export function restoreAssistantTurn<Protocol extends keyof InputAssistantTurnByProtocol>(
+  protocol: Protocol,
+  candidates: readonly ReplayContent[],
+  targetTurn: ReferenceableInputAssistantTurnFor<Protocol, ContentReference>,
+  referencedContentHashes?: readonly Uint8Array[],
+  rawCandidates?: undefined,
+): Promise<RestoreResult<InputAssistantTurnFor<Protocol>>>;
+export function restoreAssistantTurn<Protocol extends keyof InputAssistantTurnByProtocol>(
+  protocol: Protocol,
+  candidates: readonly ReplayContent[],
+  targetTurn: ReferenceableInputAssistantTurnFor<Protocol, ContentReference>,
+  referencedContentHashes: readonly Uint8Array[] | undefined,
+  rawCandidates: readonly ReplayContent[] | undefined,
+): Promise<RestoreResult<InputAssistantTurnFor<Protocol, TextValue>>>;
+export async function restoreAssistantTurn<Protocol extends keyof InputAssistantTurnByProtocol>(
   _protocol: Protocol,
   candidates: readonly ReplayContent[],
   targetTurn: ReferenceableInputAssistantTurnFor<Protocol, ContentReference>,
   referencedContentHashes?: readonly Uint8Array[],
   rawCandidates?: readonly ReplayContent[],
-): Promise<RestoreResult<InputAssistantTurnFor<Protocol>>> => {
+): Promise<RestoreResult<InputAssistantTurnFor<Protocol, TextValue>>> {
   const textsByHash = new Map<string, IndexedReplayText>();
   if (referencedContentHashes !== undefined) {
     if (rawCandidates !== undefined && rawCandidates.length !== candidates.length) {
@@ -94,6 +114,6 @@ export const restoreAssistantTurn = async <Protocol extends keyof InputAssistant
   }
   const result = restoreValue(targetTurn, referencedContentHashes, textsByHash);
   return result.ok
-    ? { ok: true, value: result.value as InputAssistantTurnFor<Protocol> }
+    ? { ok: true, value: result.value as InputAssistantTurnFor<Protocol, TextValue> }
     : result;
-};
+}

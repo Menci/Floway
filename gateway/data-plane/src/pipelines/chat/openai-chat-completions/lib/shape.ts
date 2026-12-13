@@ -85,31 +85,33 @@ export const applyOpenAIChatRoleCompatibility = <TText extends TextValue = strin
 // DeepSeek normalizer:
 // https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
 // https://api-docs.deepseek.com/quick_start/agent_integrations/oh_my_pi
-const synthesizeReasoningFromItems = (
-  items: OpenAIChatCompletionsReasoningItemEx<TextValue>[] | null | undefined,
-): TextValue | undefined => {
+const synthesizeReasoningFromItems = <TText extends TextValue = string>(
+  items: OpenAIChatCompletionsReasoningItemEx<TText>[] | null | undefined,
+): TText | undefined => {
   if (!items?.length) return undefined;
   const parts = items.flatMap(item => item.summary?.map(summary => summary.text) ?? []);
-  return parts.length > 0 ? concatTextValues(...parts) : undefined;
+  return parts.length > 0 ? concatTextValues(...parts) as TText : undefined;
 };
 
-const rewriteDeepSeekOutboundMessage = (message: OpenAIChatCompletionsMessageEx<TextValue>): OpenAIChatCompletionsMessageEx<TextValue> => {
+const rewriteDeepSeekOutboundMessage = <TText extends TextValue = string>(
+  message: OpenAIChatCompletionsMessageEx<TText>,
+): OpenAIChatCompletionsMessageEx<TText> => {
   if (message.role !== 'assistant') return message;
   const { reasoning_text, reasoning_opaque: _opaque, reasoning_items, ...rest } = message;
   const text = isTextValue(reasoning_text)
     ? reasoning_text
-    : synthesizeReasoningFromItems(reasoning_items as OpenAIChatCompletionsReasoningItemEx<TextValue>[] | null | undefined);
+    : synthesizeReasoningFromItems(reasoning_items as OpenAIChatCompletionsReasoningItemEx<TText>[] | null | undefined);
   if (text === undefined) return rest;
   return { ...rest, reasoning_content: text };
 };
 
-export const normalizeVendorDeepSeekOutbound = (
-  payload: OpenAIChatCompletionsPayloadEx<TextValue>,
-): OpenAIChatCompletionsPayloadEx<TextValue> => {
+export const normalizeVendorDeepSeekOutbound = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
+): OpenAIChatCompletionsPayloadEx<TText> => {
   let next = payload;
   if (next.reasoning_effort === 'none') {
     const { reasoning_effort: _stripped, ...rest } = next;
-    next = { ...rest, thinking: { type: 'disabled' as const } } as OpenAIChatCompletionsPayloadEx<TextValue>;
+    next = { ...rest, thinking: { type: 'disabled' as const } } as OpenAIChatCompletionsPayloadEx<TText>;
   }
   if (next.response_format?.type === 'json_schema') {
     next = { ...next, response_format: { type: 'json_object' } };

@@ -13,7 +13,7 @@ import type { AnthropicMessagesMessage, AnthropicMessagesPayload, AnthropicMessa
 import type { TextValue } from '@floway-dev/protocols/common';
 
 // Restored tool calls supply IDs for matching later results.
-const callsOf = ({ turn }: RestoredAssistantTurn<Extract<AnthropicMessagesMessage, { role: 'assistant' }>>): readonly PendingCall[] =>
+const callsOf = ({ turn }: RestoredAssistantTurn<Extract<AnthropicMessagesMessage<TextValue>, { role: 'assistant' }>>): readonly PendingCall[] =>
   Array.isArray(turn.content)
     ? turn.content.flatMap(block => block.type === 'tool_use' || block.type === 'server_tool_use' ? [{ callId: block.id, name: block.name }] : [])
     : [];
@@ -23,7 +23,7 @@ export const anthropicMessagesTargetProtocol: TargetProtocol<
 > = {
   name: 'anthropicMessages',
   unspillLazy: { nonCanonicalDataUrls: true },
-  write: (request: IRInputRequestHeader, turns: readonly (IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<'anthropicMessages'>>)[], options: TranslateOptions) => {
+  write: (request: IRInputRequestHeader, turns: readonly (IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<'anthropicMessages', TextValue>>)[], options: TranslateOptions) => {
     // This wire addresses a callable by one bare name, so every grouped
     // declaration and call is stated under the flat spelling it computes.
     const assigned = assignCallIds(turns, callsOf);

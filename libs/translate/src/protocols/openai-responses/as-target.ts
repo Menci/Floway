@@ -7,7 +7,7 @@ import { assignCallIds, type PendingCall } from '../../composition/request/call-
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload, CanonicalOpenAIResponsesInputItem, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
-type ResponsesRestoredAssistantTurn = readonly CanonicalOpenAIResponsesInputItem[];
+type ResponsesRestoredAssistantTurn = readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
 
 // Responses call and result IDs accept at most 64 characters.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json
