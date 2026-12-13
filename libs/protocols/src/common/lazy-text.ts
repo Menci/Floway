@@ -35,13 +35,9 @@ export type LoadedText<T> =
         ? T
         : T extends Uint8Array | ((...args: never[]) => unknown)
           ? T
-          : T extends readonly (infer U)[]
-            ? T extends (infer M)[]
-              ? LoadedText<M>[]
-              : readonly LoadedText<U>[]
-            : T extends object
-              ? { [K in keyof T]: LoadedText<T[K]> }
-              : T;
+          : T extends object
+            ? { [K in keyof T]: LoadedText<T[K]> }
+            : T;
 
 export interface LazyTextBlobStore {
   get(key: string): Promise<Uint8Array | null>;
@@ -61,7 +57,8 @@ const INLINE_BASE64_DATA_URL_PREFIX = /^data:([!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$
 const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const jsonWithRawCheck = JSON as typeof JSON & { isRawJSON?: (value: unknown) => boolean };
 
-const isRawJson = (value: unknown): boolean => jsonWithRawCheck.isRawJSON?.(value) === true;
+const isOpaqueLeafObject = (value: object): boolean =>
+  jsonWithRawCheck.isRawJSON?.(value) === true || ArrayBuffer.isView(value);
 
 const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
   const view = bytes.buffer instanceof ArrayBuffer
@@ -158,9 +155,9 @@ export const lazy = (
     }
   }
   if (!hasLazy) {
-    let out = strings[0] ?? '';
+    let out = strings[0]!;
     for (let index = 0; index < values.length; index++) {
-      out += (values[index] as string) + (strings[index + 1] ?? '');
+      out += (values[index] as string) + strings[index + 1]!;
     }
     return out;
   }
@@ -254,7 +251,7 @@ export const writeJsonStringContent = (
 export const containsLazyText = (value: unknown): boolean => {
   if (value === null || typeof value !== 'object') return false;
   if (isLazyText(value)) return true;
-  if (isRawJson(value)) return false;
+  if (isOpaqueLeafObject(value)) return false;
   if (Array.isArray(value)) {
     for (const entry of value) {
       if (containsLazyText(entry)) return true;
@@ -338,7 +335,7 @@ const loadAllWithCache = async (
 ): Promise<unknown> => {
   if (value === null || typeof value !== 'object') return value;
   if (isLazyText(value)) return await loadLazyText(value, fileStore, blobCache);
-  if (isRawJson(value)) return value;
+  if (isOpaqueLeafObject(value)) return value;
   if (Array.isArray(value)) {
     let changed = false;
     const next = await Promise.all(value.map(async entry => {
@@ -382,13 +379,13 @@ const loadMatchingFieldsWithCache = async (
   match: (parent: Record<string, unknown>, key: string) => boolean,
   blobCache: Map<string, Promise<string>>,
 ): Promise<unknown> => {
-  if (value === null || typeof value !== 'object' || isLazyText(value) || isRawJson(value)) {
+  if (value === null || typeof value !== 'object' || isLazyText(value) || isOpaqueLeafObject(value)) {
     return value;
   }
   if (Array.isArray(value)) {
     let changed = false;
     const next = await Promise.all(value.map(async entry => {
-      if (entry === null || typeof entry !== 'object' || isLazyText(entry) || isRawJson(entry)) {
+      if (entry === null || typeof entry !== 'object' || isLazyText(entry) || isOpaqueLeafObject(entry)) {
         return entry;
       }
       const resolved = await loadMatchingFieldsWithCache(entry, fileStore, match, blobCache);
@@ -403,7 +400,7 @@ const loadMatchingFieldsWithCache = async (
   const changedEntries = new Map<string, unknown>();
   await Promise.all(keys.map(async key => {
     const entry = record[key];
-    if (entry === null || typeof entry !== 'object' || isRawJson(entry)) return;
+    if (entry === null || typeof entry !== 'object' || isOpaqueLeafObject(entry)) return;
     const resolved = match(record, key)
       ? await loadAllWithCache(entry, fileStore, blobCache)
       : await loadMatchingFieldsWithCache(entry, fileStore, match, blobCache);

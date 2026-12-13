@@ -64,7 +64,7 @@ export type LowerOpenAIResponsesCustomToolsResult<TText extends TextValue = stri
 
 const toolListsOf = (
   payload: CanonicalOpenAIResponsesPayload<TextValue>,
-): Array<{ readonly tools: readonly OpenAIResponsesTool[]; readonly path: string }> => [
+): Array<{ readonly tools: readonly OpenAIResponsesTool<TextValue>[]; readonly path: string }> => [
   ...(Array.isArray(payload.tools) ? [{ tools: payload.tools, path: 'tools' }] : []),
   ...payload.input.flatMap((item, index) =>
     item.type === 'additional_tools' || item.type === 'tool_search_output'
@@ -72,7 +72,7 @@ const toolListsOf = (
       : []),
 ];
 
-const hasCustomToolInList = (tools: readonly OpenAIResponsesTool[]): boolean =>
+const hasCustomToolInList = (tools: readonly OpenAIResponsesTool<TextValue>[]): boolean =>
   tools.some(tool =>
     tool.type === 'custom'
     || (tool.type === 'namespace' && tool.tools.some(child => child.type === 'custom')));
@@ -232,11 +232,11 @@ const lowerCustomToolDeclaration = (
   };
 };
 
-const lowerTools = (
-  tools: readonly OpenAIResponsesTool[],
+const lowerTools = <TText extends TextValue>(
+  tools: readonly OpenAIResponsesTool<TText>[],
   plan: OpenAIResponsesCustomToolLoweringPlan,
   basePath: string,
-): OpenAIResponsesTool[] => tools.map((tool, index) => {
+): OpenAIResponsesTool<TText>[] => tools.map((tool, index) => {
   const path = `${basePath}[${index}]`;
   if (tool.type === 'custom') {
     const entry = plan.loweredByOriginal.get(scopeNameKey(undefined, tool.name))!;

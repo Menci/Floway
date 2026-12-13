@@ -210,14 +210,15 @@ describe('LazyText pure-data rope', () => {
 
     // Untouched value returns exact reference without calling store.get or requiring a store.
     getSpy.mockClear();
-    const plain = { untouched: { a: [1, 'two', parseJSONWithRawNumbers('1.00')] } };
+    const rawBytes = new Uint8Array([1, 2, 3, 4]);
+    const plain = { untouched: { a: [1, 'two', parseJSONWithRawNumbers('1.00'), rawBytes] } };
     expect(containsLazyText(plain)).toBe(false);
     expect(await loadAllLazyText(plain, undefined)).toBe(plain);
     expect(await loadAllLazyText(plain, store)).toBe(plain);
     expect(getSpy).toHaveBeenCalledTimes(0);
 
     // Deduplicates repeated references to the same blob key within one call and keeps untouched sibling references.
-    const untouchedSibling = { keep: true, rawNum: parseJSONWithRawNumbers('1e25') };
+    const untouchedSibling = { keep: true, rawNum: parseJSONWithRawNumbers('1e25'), bytes: rawBytes };
     const tree = {
       untouchedSibling,
       first: lazyImg,
@@ -227,6 +228,7 @@ describe('LazyText pure-data rope', () => {
     await expect(loadAllLazyText(tree, undefined)).rejects.toThrow('Cannot load LazyText without a fileStore');
     const resolved = await loadAllLazyText(tree, store);
     expect(resolved.untouchedSibling).toBe(untouchedSibling);
+    expect(resolved.untouchedSibling.bytes).toBe(rawBytes);
     expect(resolved.first).toBe(`data:image/png;base64,${b64Entry.base64}`);
     expect(resolved.second).toBe(`data:image/png;base64,${b64Entry.base64}`);
     expect(resolved.wrapped).toEqual([`<tag>${utf8Text}</tag>`]);
@@ -234,6 +236,10 @@ describe('LazyText pure-data rope', () => {
 
     expectTypeOf<LoadedText<CanonicalOpenAIResponsesPayload<TextValue>>>()
       .toExtend<CanonicalOpenAIResponsesPayload>();
+    expectTypeOf<LoadedText<[LazyText, number, Uint8Array]>>()
+      .toEqualTypeOf<[string, number, Uint8Array]>();
+    expectTypeOf<LoadedText<readonly [TextValue, boolean]>>()
+      .toEqualTypeOf<readonly [string, boolean]>();
 
     const emptyStore = makeStore([]).store;
     await expect(loadLazyText(lazyUtf8, emptyStore)).rejects.toThrow('missing');

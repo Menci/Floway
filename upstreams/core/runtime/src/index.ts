@@ -99,10 +99,6 @@ export type { DecodeOpenAIResponsesCompactFn } from './pipeline/stages/decode-pr
 
 export { deriveUpstreamResponsesPrefixHashKey } from './pipeline/lib/openai-responses-session.ts';
 export { createLoadLazyPayloadStage } from './pipeline/stages/load-lazy-payload.ts';
-export type {
-  LoadLazyPayloadInPlaceOptions,
-  LoadLazyPayloadIntoOptions,
-} from './pipeline/stages/load-lazy-payload.ts';
 export { createManageOpenAIResponsesSessionStage } from './pipeline/stages/manage-openai-responses-session.ts';
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';

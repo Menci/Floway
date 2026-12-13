@@ -261,7 +261,7 @@ test('SQL v2 multi-blob items adopt N blobs, lookup without FileStore reads, ref
     (await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'owned'").first<{ count: number }>())?.count,
   ).toBe(3);
 
-  // Materializing the loaded lazy item reproduces the original item verbatim.
+  // Loading the lazy item reproduces the original item verbatim.
   expect(await loadAllLazyText(byId[0]!.payload, files)).toEqual(item.payload);
   expect(getSpy).toHaveBeenCalledTimes(3);
 

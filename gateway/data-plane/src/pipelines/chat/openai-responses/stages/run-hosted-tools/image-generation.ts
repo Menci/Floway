@@ -116,10 +116,10 @@ const editSupportedMime = (mime: string): EditMime | null => {
 const editFileExt = (mime: EditMime): string =>
   (mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png');
 
-const isHostedImageGenerationTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesImageGenerationTool =>
+const isHostedImageGenerationTool = <TText extends TextValue>(tool: OpenAIResponsesTool<TText>): tool is OpenAIResponsesImageGenerationTool<TText> =>
   tool.type === 'image_generation';
 
-const recognizeImageGenerationTool = (raw: OpenAIResponsesTool): OpenAIResponsesImageGenerationTool | undefined =>
+const recognizeImageGenerationTool = <TText extends TextValue>(raw: OpenAIResponsesTool<TText>): OpenAIResponsesImageGenerationTool<TText> | undefined =>
   (isHostedImageGenerationTool(raw) ? raw : undefined);
 
 interface ImageSource {
@@ -320,7 +320,7 @@ const integerInRange = (value: unknown, param: string, min: number, max: number)
 
 // https://developers.openai.com/api/docs/guides/tools-image-generation
 const validateHostedImageGenerationEntry = (
-  tool: OpenAIResponsesImageGenerationTool,
+  tool: OpenAIResponsesImageGenerationTool<TextValue>,
   toolPath: string,
 ): PrepareConfigResult => {
   const path = (field: string): string => `${toolPath}.${field}`;
@@ -436,7 +436,7 @@ const validateHostedImageGenerationEntry = (
 };
 
 const prepareImageGenerationConfig = (
-  tools: readonly OpenAIResponsesTool[],
+  tools: readonly OpenAIResponsesTool<TextValue>[],
   paths: readonly string[] = tools.map((_, index) => `tools[${index}]`),
 ): PrepareConfigResult => {
   let config: ImageGenerationConfig | undefined;
@@ -453,7 +453,7 @@ const prepareImageGenerationConfig = (
 };
 
 const buildImageGenerationFunctionTool = (
-  _canonical: OpenAIResponsesImageGenerationTool,
+  _canonical: OpenAIResponsesImageGenerationTool<TextValue>,
   name: string,
 ): OpenAIResponsesFunctionTool => ({
   type: 'function',
