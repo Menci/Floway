@@ -157,7 +157,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       return;
     }
 
-    const { store, hydratedPayload, deferredHistory } = resolvedSession.session;
+    const { store, hydratedPayload, inputRequiresExpandedFutureHistory, deferredHistory } = resolvedSession.session;
     const resourceSources = {
       request: extractResponseResourceRequestDefaults(payload),
       createdAt,
@@ -215,12 +215,15 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       return;
     }
 
-    const committer = createOpenAIResponsesTurnCommitter(
+    const committer = createOpenAIResponsesTurnCommitter({
       store,
-      turn.responseId,
-      turnServices.gatewayRepo,
-      res['openaiResponses.stateful.linkTarget'],
-    );
+      responseId: turn.responseId,
+      gatewayRepo: turnServices.gatewayRepo,
+      inputRequiresExpandedFutureHistory,
+      ...(res['openaiResponses.stateful.linkTarget'] !== undefined
+        ? { upstreamLinkTarget: res['openaiResponses.stateful.linkTarget'] }
+        : {}),
+    });
 
     reader = ctx.scope.open(res.response.value.body);
     await deliverWebSocketTurnStream({

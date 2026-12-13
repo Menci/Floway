@@ -86,7 +86,7 @@ const hasCustomToolChoice = (choice: OpenAIResponsesToolChoice | null | undefine
   return false;
 };
 
-const hasCustomToolSurface = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
+export const hasOpenAIResponsesCustomToolSurface = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
   toolListsOf(payload).some(({ tools }) => hasCustomToolInList(tools))
   || payload.input.some(item => item.type === 'custom_tool_call' || item.type === 'custom_tool_call_output')
   || hasCustomToolChoice(payload.tool_choice);
@@ -663,7 +663,7 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
 export const lowerOpenAIResponsesCustomTools = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
 ): LowerOpenAIResponsesCustomToolsResult<TText> => {
-  if (!hasCustomToolSurface(payload)) {
+  if (!hasOpenAIResponsesCustomToolSurface(payload)) {
     return { kind: 'unchanged' };
   }
 

@@ -1001,12 +1001,16 @@ describe('OpenAI Responses direct upstream-link stateful chaining', () => {
       expect(await totalErrorsNoOutput()).toBe(1);
 
       failureKind = 'unsupported';
+      const lookupPrefixSpy = vi.spyOn(repo.upstreamResponsesState, 'lookupLongestPrefix');
       const upsertStateSpy = vi.spyOn(repo.upstreamResponsesState, 'upsert');
+      const callsBeforeUnsupported = callCount;
       const t2c = await runResponses(makeEnv(), {
         body: { model: 'gpt-test', stream: false, store: true, previous_response_id: t2aId, input: 'Meter turn 2c' },
       });
       expect(t2c.response.status, t2c.bodyText).toBe(200);
       const t2cId = (JSON.parse(t2c.bodyText) as { id: string }).id;
+      expect(callCount - callsBeforeUnsupported).toBe(2);
+      expect(lookupPrefixSpy).toHaveBeenCalledTimes(0);
       expect(await totalErrorsNoOutput()).toBe(1);
       expect(upsertStateSpy).toHaveBeenCalledTimes(0);
       expect(await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t2cId, Date.now())).toBeNull();
@@ -1258,6 +1262,345 @@ describe('OpenAI Responses direct upstream-link stateful chaining', () => {
       expect(t2NoStore.response.status).toBe(400);
       expect(fetchCount).toBe(0);
       expect(await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).toBeNull();
+    });
+  });
+
+  it('suppresses direct upstream links for snapshots retaining additional_tools or tool_search_output until compaction replaces them', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_link_dyn_tools', key: 'sk-link-dyn', serverSecret: '77'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_dyn',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://dyn.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+      model: {
+        options: stubUpstreamOptions({
+          emptyToolsToolChoiceNone: true,
+          openaiResponsesCustomTools: 'shim',
+          openaiResponsesCollaboration: 'shim',
+          openaiResponsesNullUnresolvedFunctionCallNamespace: true,
+          openaiResponsesCompaction: 'native',
+        }),
+      },
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const wireBodies: Record<string, unknown>[] = [];
+    await withMockedFetch(async request => {
+      const body = await request.json() as Record<string, unknown>;
+      wireBodies.push(body);
+      const n = wireBodies.length;
+      if (n === 2) {
+        return sseFor({
+          responseId: 'resp_dyn_2',
+          output: [
+            {
+              type: 'function_call',
+              id: 'fc_dyn_custom',
+              call_id: 'call_dyn_custom',
+              name: 'run_sql_dyn',
+              arguments: JSON.stringify({ input: 'SELECT 42' }),
+              status: 'completed',
+            },
+            {
+              type: 'function_call',
+              id: 'fc_dyn_collab',
+              call_id: 'call_dyn_collab',
+              namespace: 'collaboration-optimize',
+              name: 'spawn_agent',
+              arguments: JSON.stringify({ message: { text: 'hi' } }),
+              status: 'completed',
+            },
+          ],
+        });
+      }
+      if (n === 3) {
+        return sseFor({
+          responseId: 'resp_dyn_3',
+          output: [{
+            type: 'compaction',
+            id: 'cmp_dyn_3',
+            encrypted_content: 'COMPACTED_DYN_STATE',
+          }],
+        });
+      }
+      if (n === 5) {
+        return sseFor({
+          responseId: 'resp_dyn_5',
+          output: [
+            {
+              type: 'tool_search_output',
+              id: 'tso_dyn_5',
+              status: 'completed',
+              tools: [{ type: 'custom', name: 'late_custom', description: 'Late custom tool' }],
+            },
+            textMessage('msg_dyn_5', 'Loaded late_custom'),
+          ],
+        });
+      }
+      return sseFor({
+        responseId: `resp_dyn_${n}`,
+        output: [textMessage(`msg_dyn_${n}`, `Reply ${n}`)],
+      });
+    }, async () => {
+      const t1 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          tools: [],
+          input: [
+            {
+              type: 'additional_tools',
+              tools: [
+                { type: 'custom', name: 'run_sql_dyn', description: 'Dynamic SQL' },
+                {
+                  type: 'namespace',
+                  name: 'collaboration',
+                  description: 'Collab',
+                  tools: [{ type: 'function', name: 'spawn_agent', parameters: { type: 'object', properties: { message: { type: 'object', properties: { text: { type: 'string' } } } } } }],
+                },
+                {
+                  type: 'namespace',
+                  name: 'mcp_ns',
+                  description: 'MCP',
+                  tools: [{ type: 'function', name: 'search_docs', parameters: { type: 'object', properties: {} } }],
+                },
+              ],
+            },
+            { type: 'message', role: 'user', content: 'Remember dynamic tools' },
+          ],
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect(await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).toBeNull();
+
+      // Turn 2 expands Turn 1 so all shims and shapers see Turn 1's additional_tools,
+      // while prefix-hash matching still sends only Turn 2's suffix over the wire.
+      const t2 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          tools: [],
+          previous_response_id: t1Id,
+          input: [
+            { type: 'message', role: 'user', content: 'Call dynamic tools now' },
+            { type: 'function_call', call_id: 'call_bare_1', name: 'search_docs', arguments: '{}' },
+            { type: 'function_call_output', call_id: 'call_bare_1', output: 'ok' },
+          ],
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      const t2Body = JSON.parse(t2.bodyText) as { id: string; output: Array<{ type: string; name?: string; namespace?: string; input?: string }> };
+      expect(wireBodies[1]!.previous_response_id).toBe('resp_dyn_1');
+      expect(wireBodies[1]!.tool_choice).not.toBe('none');
+      const bareCall = (wireBodies[1]!.input as Array<{ type?: string; name?: string; namespace?: unknown }>)
+        .find(item => item.type === 'function_call' && item.name === 'search_docs');
+      expect(bareCall?.namespace).toBeNull();
+      expect(t2Body.output.some(item => item.type === 'custom_tool_call' && item.name === 'run_sql_dyn' && item.input === 'SELECT 42')).toBe(true);
+      expect(t2Body.output.some(item => item.type === 'function_call' && item.namespace === 'collaboration' && item.name === 'spawn_agent')).toBe(true);
+      expect(await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t2Body.id, Date.now())).toBeNull();
+
+      // Compaction replaces history without additional_tools/tool_search_output, re-enabling direct links.
+      const t3Compact = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t2Body.id,
+          input: [{ type: 'compaction_trigger' }],
+        },
+      });
+      expect(t3Compact.response.status, t3Compact.bodyText).toBe(200);
+      const t3Id = (JSON.parse(t3Compact.bodyText) as { id: string }).id;
+      expect((await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t3Id, Date.now()))?.upstreamResponseId).toBe('resp_dyn_3');
+
+      const t4Direct = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t3Id,
+          input: 'After compaction',
+        },
+      });
+      expect(t4Direct.response.status, t4Direct.bodyText).toBe(200);
+      const t4Id = (JSON.parse(t4Direct.bodyText) as { id: string }).id;
+      expect(wireBodies[3]!.previous_response_id).toBe('resp_dyn_3');
+
+      // Upstream-emitted tool_search_output in output also suppresses link write for that turn.
+      const t5OutputDecl = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t4Id,
+          input: 'Search tools',
+        },
+      });
+      expect(t5OutputDecl.response.status, t5OutputDecl.bodyText).toBe(200);
+      const t5Id = (JSON.parse(t5OutputDecl.bodyText) as { id: string }).id;
+      expect(await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t5Id, Date.now())).toBeNull();
+    });
+  });
+
+  it('bypasses direct upstream linking when custom-tool or collaboration shims activate so historical collision checks remain exact without unspilling blobs', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_link_shims', key: 'sk-link-shims', serverSecret: '78'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_shims',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://shims.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+      model: {
+        options: stubUpstreamOptions({
+          openaiResponsesCustomTools: 'shim',
+          openaiResponsesCollaboration: 'shim',
+        }),
+      },
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const largeImageUrl = makeLargePngDataUrl(9);
+    const wireBodies: Record<string, unknown>[] = [];
+    const getStreamSpy = vi.spyOn(files, 'getStream');
+
+    await withMockedFetch(async request => {
+      const body = await request.json() as Record<string, unknown>;
+      wireBodies.push(body);
+      const n = wireBodies.length;
+      if (n === 1) {
+        return sseFor({
+          responseId: 'resp_shim_1',
+          output: [{
+            type: 'function_call',
+            id: 'fc_exec_1',
+            call_id: 'call_exec_1',
+            name: 'exec',
+            arguments: '{"cmd":"ls"}',
+            status: 'completed',
+          }],
+        });
+      }
+      if (n === 3) {
+        return sseFor({
+          responseId: 'resp_shim_3',
+          output: [{
+            type: 'function_call',
+            id: 'fc_col_occ',
+            call_id: 'call_col_occ',
+            namespace: 'collaboration-optimize',
+            name: 'existing_fn',
+            arguments: '{}',
+            status: 'completed',
+          }],
+        });
+      }
+      return sseFor({
+        responseId: `resp_shim_${n}`,
+        output: [textMessage(`msg_shim_${n}`, `Reply ${n}`)],
+      });
+    }, async () => {
+      const t1 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          tools: [
+            { type: 'function', name: 'exec', parameters: { type: 'object', properties: { cmd: { type: 'string' } } } },
+          ],
+          input: [{
+            type: 'message',
+            role: 'user',
+            content: [
+              { type: 'input_image', image_url: largeImageUrl },
+              { type: 'input_text', text: 'Run exec' },
+            ],
+          }],
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect((await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now()))?.upstreamResponseId).toBe('resp_shim_1');
+
+      getStreamSpy.mockClear();
+      // Turn 2 introduces a custom tool named `exec` on top of a live link:
+      // custom-tool shim bypasses direct link so it inspects Turn 1's `exec`
+      // call and allocates `exec_2` while prefix-hash matching sends only the
+      // suffix with zero blob reads.
+      const t2 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t1Id,
+          tools: [{ type: 'custom', name: 'exec', description: 'Custom exec' }],
+          input: [{ type: 'function_call_output', call_id: 'call_exec_1', output: 'ok' }],
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      expect(getStreamSpy).toHaveBeenCalledTimes(0);
+      expect(wireBodies[1]!.previous_response_id).toBe('resp_shim_1');
+      expect((wireBodies[1]!.input as unknown[]).length).toBe(1);
+      expect((wireBodies[1]!.tools as Array<{ type: string; name: string }>)[0]!.name).toBe('exec_2');
+
+      // Turn 3's output contains a `collaboration-optimize` call, suppressing
+      // direct link creation so Turn 4's collaboration shim avoids colliding.
+      const t3 = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: true, input: 'Occupy collaboration-optimize' },
+      });
+      expect(t3.response.status, t3.bodyText).toBe(200);
+      const t3Id = (JSON.parse(t3.bodyText) as { id: string }).id;
+      expect(await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t3Id, Date.now())).toBeNull();
+
+      const t4 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t3Id,
+          tools: [{
+            type: 'namespace',
+            name: 'collaboration',
+            description: 'Collab',
+            tools: [{ type: 'function', name: 'spawn_agent', parameters: { type: 'object', properties: {} } }],
+          }],
+          input: [{ type: 'function_call_output', call_id: 'call_col_occ', output: 'ok' }],
+        },
+      });
+      expect(t4.response.status, t4.bodyText).toBe(200);
+      expect(wireBodies[3]!.previous_response_id).toBe('resp_shim_3');
+      expect((wireBodies[3]!.tools as Array<{ type: string; name: string }>)[0]!.name).toBe('collaboration-optimize-2');
     });
   });
 });

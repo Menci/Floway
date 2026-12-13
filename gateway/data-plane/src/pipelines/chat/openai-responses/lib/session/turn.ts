@@ -10,6 +10,7 @@ import {
   type DeferredOpenAIResponsesHistory,
   type GatewayServices,
 } from '../../../../common/index.ts';
+import { isCollaborationLinkSensitiveItem } from '../collaboration-shim.ts';
 import { containsCompactionTrigger } from '../compact.ts';
 import type { OpenAIResponsesSessionError } from '../errors.ts';
 import {
@@ -38,6 +39,18 @@ import {
   type OpenAIResponsesUpstreamLinkTarget,
   type OperationStreamError,
 } from '@floway-dev/upstream';
+
+// Items that must remain visible in expanded history for downstream request
+// shapers and shims on later turns: dynamic tool declarations (`additional_tools`,
+// `tool_search_output`) and collaboration-shim-sensitive calls.
+const requiresExpandedHistoryForFutureTurns = (item: {
+  readonly type: string;
+  readonly name?: unknown;
+  readonly namespace?: unknown;
+}): boolean =>
+  item.type === 'additional_tools'
+  || item.type === 'tool_search_output'
+  || isCollaborationLinkSensitiveItem(item);
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -96,6 +109,7 @@ export const resolveSessionInput = async <
     readonly session: {
       readonly store: OpenAIResponsesStatefulStore;
       readonly hydratedPayload: TPayload;
+      readonly inputRequiresExpandedFutureHistory: boolean;
       readonly deferredHistory?: DeferredOpenAIResponsesHistory;
     };
   }
@@ -177,6 +191,7 @@ export const resolveSessionInput = async <
           session: {
             store,
             hydratedPayload: hydratedSuffix.payload,
+            inputRequiresExpandedFutureHistory: hydratedSuffix.payload.input.some(requiresExpandedHistoryForFutureTurns),
             deferredHistory,
           },
         };
@@ -212,6 +227,7 @@ export const resolveSessionInput = async <
     session: {
       store,
       hydratedPayload: hydrated.payload,
+      inputRequiresExpandedFutureHistory: hydrated.payload.input.some(requiresExpandedHistoryForFutureTurns),
     },
   };
 };
@@ -222,14 +238,17 @@ export const resolveSessionInput = async <
 // response snapshot commits before the terminal frame (or on interrupt), while
 // the responses upstream link commits only before `response.completed` on
 // durable turns so an immediate follow-up `previous_response_id` observes it.
-export const createOpenAIResponsesTurnCommitter = (
-  store: OpenAIResponsesStatefulStore,
-  responseId: string,
-  gatewayRepo: GatewayServices['gatewayRepo'],
-  upstreamLinkTarget?: OpenAIResponsesUpstreamLinkTarget,
-) => {
+export const createOpenAIResponsesTurnCommitter = (options: {
+  readonly store: OpenAIResponsesStatefulStore;
+  readonly responseId: string;
+  readonly gatewayRepo: GatewayServices['gatewayRepo'];
+  readonly inputRequiresExpandedFutureHistory: boolean;
+  readonly upstreamLinkTarget?: OpenAIResponsesUpstreamLinkTarget;
+}) => {
+  const { store, responseId, gatewayRepo, inputRequiresExpandedFutureHistory, upstreamLinkTarget } = options;
   const finalizedOutputIds = new Map<number, string>();
   let sawCompactionItem = false;
+  let sawOutputExpandedHistoryRequirement = false;
   let committedTerminal = false;
   let lastUpstreamResponseId: string | undefined;
   let lastUpstreamStore: boolean | undefined;
@@ -258,6 +277,7 @@ export const createOpenAIResponsesTurnCommitter = (
       requireMessageId(item);
       if (!store.writesState) return;
       if (isOpenAIResponsesCompactionItem(item)) sawCompactionItem = true;
+      if (requiresExpandedHistoryForFutureTurns(item)) sawOutputExpandedHistoryRequirement = true;
       if (finalizedOutputIds.has(outputIndex)) return;
       const row = finalizedRowForItem(store.apiKeyId, item, store.polyHashKey);
       await store.persistOutputItem(row);
@@ -278,9 +298,16 @@ export const createOpenAIResponsesTurnCommitter = (
       });
       committedTerminal = true;
       const { durable } = await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', orderedOutputIds());
+      // Snapshots retaining dynamic tool declarations or collaboration-sensitive
+      // calls require full history inspection on later turns, so omit direct
+      // linking until a compaction replaces them.
+      const snapshotRequiresExpandedHistory = sawCompactionItem
+        ? sawOutputExpandedHistoryRequirement
+        : (inputRequiresExpandedFutureHistory || sawOutputExpandedHistoryRequirement);
       if (
         durable
         && completed
+        && !snapshotRequiresExpandedHistory
         && upstreamLinkTarget !== undefined
         && lastUpstreamStore !== false
         && lastUpstreamResponseId !== undefined
@@ -383,20 +410,22 @@ export const wrapOpenAIResponsesSessionOutputStream = <S extends Pick<GatewaySer
   options: {
     readonly store: OpenAIResponsesStatefulStore;
     readonly responseId: string;
+    readonly inputRequiresExpandedFutureHistory: boolean;
     readonly upstreamLinkTarget?: OpenAIResponsesUpstreamLinkTarget;
   },
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
-  const { store, responseId, upstreamLinkTarget } = options;
+  const { store, responseId, inputRequiresExpandedFutureHistory, upstreamLinkTarget } = options;
 
   return createStream(scope, producer =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
       const reader = producer.open(source);
-      const committer = createOpenAIResponsesTurnCommitter(
+      const committer = createOpenAIResponsesTurnCommitter({
         store,
         responseId,
-        producer.services.gatewayRepo,
-        upstreamLinkTarget,
-      );
+        gatewayRepo: producer.services.gatewayRepo,
+        inputRequiresExpandedFutureHistory,
+        ...(upstreamLinkTarget !== undefined ? { upstreamLinkTarget } : {}),
+      });
       let sawTerminal = false;
 
       try {

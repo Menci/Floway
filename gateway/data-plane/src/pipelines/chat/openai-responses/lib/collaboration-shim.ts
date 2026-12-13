@@ -37,6 +37,18 @@ const hasCollaborationNamespace = (payload: CanonicalOpenAIResponsesPayload<Text
   || payload.input.some(item =>
     (item.type === 'function_call' || item.type === 'custom_tool_call') && item.namespace === CLIENT_NAMESPACE);
 
+export const isCollaborationLinkSensitiveItem = (item: {
+  readonly type: string;
+  readonly name?: unknown;
+  readonly namespace?: unknown;
+}): boolean => {
+  if (item.type !== 'function_call' && item.type !== 'custom_tool_call') return false;
+  if (item.namespace === CLIENT_NAMESPACE) return true;
+  if (typeof item.namespace === 'string' && item.namespace.startsWith(UPSTREAM_NAMESPACE)) return true;
+  if (typeof item.name === 'string' && item.name.startsWith(UPSTREAM_NAMESPACE)) return true;
+  return false;
+};
+
 const namespaceNames = (payload: CanonicalOpenAIResponsesPayload<TextValue>): Set<string> => {
   const names = new Set<string>();
   const reserve = (value: object): void => {

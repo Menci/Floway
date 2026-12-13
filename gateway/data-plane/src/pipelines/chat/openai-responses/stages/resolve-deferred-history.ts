@@ -141,7 +141,7 @@ export const resolveOpenAIResponsesDeferredHistoryStage = defineStep({
         deferredHistory.link.upstreamResponseId,
       );
       if (mismatch === 'unsupported') {
-        fallbackMode = { kind: 'no-write' };
+        fallbackMode = { kind: 'bypass' };
       }
       scope.services.dump?.clearUpstreamAttemptError();
     }

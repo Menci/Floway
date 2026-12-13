@@ -72,6 +72,7 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
     const wrappedStream = wrapOpenAIResponsesSessionOutputStream(scope, body, {
       store: resolved.session.store,
       responseId: createOpenAIResponsesResponseId(),
+      inputRequiresExpandedFutureHistory: resolved.session.inputRequiresExpandedFutureHistory,
       ...(upstreamLinkTarget !== undefined ? { upstreamLinkTarget } : {}),
     });
     return {

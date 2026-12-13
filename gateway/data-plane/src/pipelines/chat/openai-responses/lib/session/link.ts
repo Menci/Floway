@@ -6,6 +6,7 @@ import type { StoredOpenAIResponsesUpstreamLink } from '@floway-dev/gateway-repo
 import type { PolyHashKey } from '@floway-dev/poly-hash';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { hasOpenAIResponsesCustomToolSurface } from '@floway-dev/translate/lowering';
 import {
   computeUpstreamResponsesSessionKey,
   upstreamRegistry,
@@ -41,6 +42,7 @@ export const canUseOpenAIResponsesUpstreamLink = (options: {
   if (!candidateMatchesLink(upstream, model, link, prefixHashKey)) return false;
   if (payload.input.some(isOpenAIResponsesCompactShimItem)) return false;
   if (hostedToolShimWillActivate(payload, model.options)) return false;
+  if (model.options.openaiResponsesCustomTools === 'shim' && hasOpenAIResponsesCustomToolSurface(payload)) return false;
   return true;
 };
 

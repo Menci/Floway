@@ -1170,12 +1170,16 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     expect(lazyScan.candidatesDesc).toEqual(flatScan.candidatesDesc);
   });
 
-  it('direct upstream link skips prefix upsert, forwards previous_response_id, emits linkTarget, respects no-write, and returns pre-stream rejections without internal retry', async () => {
+  it('direct upstream link skips prefix upsert, forwards previous_response_id, emits linkTarget, respects bypass, and returns pre-stream rejections without internal retry', async () => {
+    let lookupCalls = 0;
     let upsertCalls = 0;
     const baseStore = createMemorySessionStore();
     const store: UpstreamResponsesSessionStore = {
       prefixHashKey: baseStore.prefixHashKey,
-      lookupLongestPrefix: (...args) => baseStore.lookupLongestPrefix(...args),
+      lookupLongestPrefix: (...args) => {
+        lookupCalls += 1;
+        return baseStore.lookupLongestPrefix(...args);
+      },
       upsert: async record => {
         upsertCalls += 1;
         await baseStore.upsert(record);
@@ -1244,16 +1248,39 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     );
     expect(lastLinkTarget).toBeUndefined();
 
+    // Seed a normal prefix entry first so `{ kind: 'bypass' }` proves it skips
+    // both prefix lookup and upsert even when an ancestor exists in the store.
     await invoke(
-      { input: [{ type: 'message', role: 'user', content: 'No write fallback' }] },
+      { input: [{ type: 'message', role: 'user', content: 'Seed prefix' }] },
+      store,
+    );
+    expect(upsertCalls).toBe(1);
+    lookupCalls = 0;
+    upsertCalls = 0;
+    lastLinkTarget = undefined;
+
+    await invoke(
+      {
+        input: [
+          { type: 'message', role: 'user', content: 'Seed prefix' },
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'output_text', text: 'Direct linked reply' }],
+          },
+          { type: 'message', role: 'user', content: 'Bypass fallback' },
+        ],
+      },
       store,
       {
-        upstreamMode: { kind: 'no-write' },
+        upstreamMode: { kind: 'bypass' },
         onLinkTarget: target => { lastLinkTarget = target; },
       },
     );
     expect(lastLinkTarget).toBeUndefined();
+    expect(lookupCalls).toBe(0);
     expect(upsertCalls).toBe(0);
+    expect(seenPayloads.at(-1)!.previous_response_id).toBeUndefined();
 
     responseKind = 'not_found';
     const beforeReject = seenPayloads.length;

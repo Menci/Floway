@@ -22,7 +22,7 @@ export interface UpstreamResponsesSessionRecord {
 
 export type OpenAIResponsesUpstreamSessionMode =
   | { readonly kind: 'direct'; readonly previousResponseId: string }
-  | { readonly kind: 'no-write' };
+  | { readonly kind: 'bypass' };
 
 export interface OpenAIResponsesUpstreamLinkTarget {
   readonly upstreamId: string;

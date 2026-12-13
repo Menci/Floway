@@ -181,17 +181,20 @@ const wrapUpstreamSessionStream = (
 //   so the gateway can expand deferred history and re-enter cleanly, and emits
 //   `'openaiResponses.stateful.linkTarget'` on persistable responses without
 //   wrapping the stream.
+// - Bypass (`upstreamMode.kind === 'bypass'`): forwards the request statelessly
+//   without probing or updating upstream session state (used after a direct
+//   probe learns the upstream does not support `previous_response_id`).
 // - Prefix-matched session (decoupled read/write):
 //   - Read probes recent output boundaries whenever the upstream promises
 //     positive retention (including `store: false` turns). On a pre-stream
 //     mismatch it cancels the delta attempt, cascade-deletes ancestors, and
 //     retries once statelessly so both attempts remain in HTTP capture.
 //   - Write: when persistable (`store !== false`, `truncation !== 'auto'`,
-//     `background !== true`, no external state ref, not suppressed via
-//     `upstreamMode.kind === 'no-write'` or an `unsupported` rejection), emits
-//     `'openaiResponses.stateful.linkTarget'` pre-stream and wraps the stream
-//     to persist the prefix hash before yielding `response.completed` when the
-//     output ends on a replayable boundary and `response.store !== false`.
+//     `background !== true`, no external state ref, not suppressed via an
+//     `unsupported` rejection), emits `'openaiResponses.stateful.linkTarget'`
+//     pre-stream and wraps the stream to persist the prefix hash before
+//     yielding `response.completed` when the output ends on a replayable
+//     boundary and `response.store !== false`.
 export const createManageOpenAIResponsesSessionStage = (
   options: ManageOpenAIResponsesSessionOptions,
 ) =>
@@ -243,6 +246,10 @@ export const createManageOpenAIResponsesSessionStage = (
         retentionSeconds,
       });
 
+      if (upstreamMode?.kind === 'bypass') {
+        return await scope.next(req);
+      }
+
       if (upstreamMode?.kind === 'direct') {
         const directRes = await scope.next({
           ...req,
@@ -266,7 +273,7 @@ export const createManageOpenAIResponsesSessionStage = (
       let scan: UpstreamResponsesPrefixScan | null = null;
       let matchedHit: UpstreamResponsesPrefixCandidate | null = null;
       let finalRes: Awaited<ReturnType<typeof scope.next>> | null = null;
-      let suppressWrite = upstreamMode?.kind === 'no-write';
+      let suppressWrite = false;
 
       if (canRead) {
         const prefixHashKey = session.prefixHashKey;

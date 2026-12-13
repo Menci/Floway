@@ -11,6 +11,7 @@ export {
 } from './openai-responses/standalone-tool-output.ts';
 
 export {
+  hasOpenAIResponsesCustomToolSurface,
   lowerOpenAIResponsesCustomTools,
 } from './openai-responses/custom-tool.ts';
 
