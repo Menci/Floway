@@ -206,7 +206,7 @@ export const serializeHttpRequestBody = (
         : setHeader(headers, 'content-type', 'application/json'),
     };
   case 'multipart': {
-    const encoded = encodeMultipartBody(body.parts);
+    const encoded = encodeMultipartBody(body.parts, fileStore);
     return {
       body: encoded.body,
       headers: setHeader(headers, 'content-type', encoded.contentType),
