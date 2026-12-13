@@ -1090,7 +1090,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(frames.at(-1)?.data).toBe('[DONE]');
   });
 
-  it('deduplicates shared LazyText blobs across image_generation edit sources and loads LazyText revised_prompt', async () => {
+  it('deduplicates shared LazyText blobs across image_generation edit sources and unspills LazyText revised_prompt', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
@@ -1187,7 +1187,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     }));
     expect(withToolRes.response.status, withToolRes.bodyText).toBe(200);
     // Spilled image sources stay lazy (0 get / 0 getStream reads when the tool is not invoked);
-    // only `revised_prompt` is loaded.
+    // only `revised_prompt` is unspilled.
     expect(getSpy).toHaveBeenCalledTimes(1);
     expect(getStreamSpy).toHaveBeenCalledTimes(0);
     const synthesizedCall = forwardedWithTool!.input.find(item => item.type === 'function_call');
@@ -1196,7 +1196,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       expect(JSON.parse(synthesizedCall.arguments)).toEqual({ prompt: revisedPromptText });
     }
 
-    // Replay-only turn (no hosted image_generation tool) still loads `revised_prompt` without reading input images.
+    // Replay-only turn (no hosted image_generation tool) still unspills `revised_prompt` without reading input images.
     getSpy.mockClear();
     getStreamSpy.mockClear();
     let forwardedReplayOnly: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
@@ -1518,7 +1518,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(streamedFormFiles[2]!.bytes).toEqual(jpegBytes);
     expect(streamedFormFiles[3]!.bytes).toEqual(webpBytes);
 
-    // ChatGPT JSON edits preserved LazyText ropes directly without loading.
+    // ChatGPT JSON edits preserved LazyText ropes directly without unspilling.
     const chatgptImages = (chatgptJsonPayload!.images as Array<{ image_url: unknown }>);
     expect(chatgptImages).toHaveLength(4);
     for (const [idx, expectedPrefix] of [
@@ -1534,7 +1534,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       });
     }
 
-    // 2. Spilled unsupported GIF source: header sniff detects GIF, loads & transcodes ONCE
+    // 2. Spilled unsupported GIF source: header sniff detects GIF, unspills & transcodes ONCE
     // for duplicate references, and uploads eager image/webp bytes.
     getSpy.mockClear();
     getStreamSpy.mockClear();
@@ -1743,7 +1743,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     // 3c. Mislabeled `data:image/png;base64,<GIF>` overrides MIME via header sniff and transcodes to WebP;
-    // line-wrapped utf8-spilled PNG takes load fallback and uploads as eager PNG.
+    // line-wrapped utf8-spilled PNG takes unspill fallback and uploads as eager PNG.
     getSpy.mockClear();
     streamReads.length = 0;
     transcodeSpy.mockClear();
@@ -1812,7 +1812,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       expect(secondMixed.file.mediaType).toBe('image/png');
       expect(secondMixed.file.bytes).toEqual(pngBytes);
     } else {
-      throw new Error('expected eager loaded PNG from utf8-spilled line-wrapped base64');
+      throw new Error('expected eager unspilled PNG from utf8-spilled line-wrapped base64');
     }
   });
 });

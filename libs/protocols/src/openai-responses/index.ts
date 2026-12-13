@@ -114,28 +114,28 @@ export type CanonicalOpenAIResponsesInputItem<TText extends TextValue = string> 
   | OpenAIResponsesConfigurationUpdate
   | OpenAIResponsesItemReference
   | OpenAIResponsesInputWebSearchCall
-  | OpenAIResponsesFileSearchCallItem
+  | OpenAIResponsesFileSearchCallItem<TText>
   | OpenAIResponsesComputerCallItem
-  | OpenAIResponsesComputerCallOutputItem
+  | OpenAIResponsesComputerCallOutputItem<TText>
   | OpenAIResponsesToolSearchCallItem
-  | OpenAIResponsesToolSearchOutputItem
-  | OpenAIResponsesInputAdditionalToolsItem
-  | OpenAIResponsesProgramItemEx
-  | OpenAIResponsesProgramOutputItemEx
+  | OpenAIResponsesToolSearchOutputItem<TText>
+  | OpenAIResponsesInputAdditionalToolsItem<TText>
+  | OpenAIResponsesProgramItemEx<TText>
+  | OpenAIResponsesProgramOutputItemEx<TText>
   | OpenAIResponsesInputAgentMessageItemEx<TText>
   | OpenAIResponsesInputMultiAgentCallItem
-  | OpenAIResponsesInputMultiAgentCallOutputItem
+  | OpenAIResponsesInputMultiAgentCallOutputItem<TText>
   | OpenAIResponsesInputCompactionItemEx
   | OpenAIResponsesCompactionTriggerItem
   | OpenAIResponsesInputImageGenerationCall<TText>
-  | OpenAIResponsesCodeInterpreterCallItem
+  | OpenAIResponsesCodeInterpreterCallItem<TText>
   | OpenAIResponsesLocalShellCallItem
-  | OpenAIResponsesLocalShellCallOutputItem
+  | OpenAIResponsesLocalShellCallOutputItem<TText>
   | OpenAIResponsesShellCallItem
-  | OpenAIResponsesShellCallOutputItem
-  | OpenAIResponsesApplyPatchCallItem
-  | OpenAIResponsesApplyPatchCallOutputItem
-  | OpenAIResponsesMcpCallItem
+  | OpenAIResponsesShellCallOutputItem<TText>
+  | OpenAIResponsesApplyPatchCallItem<TText>
+  | OpenAIResponsesApplyPatchCallOutputItem<TText>
+  | OpenAIResponsesMcpCallItem<TText>
   | OpenAIResponsesMcpListToolsItem
   | OpenAIResponsesMcpApprovalRequestItem
   | OpenAIResponsesMcpApprovalResponseItem;
@@ -337,7 +337,9 @@ export type OpenAIResponsesInputWebSearchCall = Omit<OpenAIResponsesOutputWebSea
   status?: OpenAIResponsesOutputWebSearchCall['status'];
 };
 
-export type OpenAIResponsesFileSearchCallItem = OpenWire<Official.ResponseFileSearchToolCall>;
+export type OpenAIResponsesFileSearchCallItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseFileSearchToolCall>, 'results'> & {
+  results?: Array<Omit<OpenWire<Official.ResponseFileSearchToolCall.Result>, 'text'> & { text?: TText }> | null;
+};
 
 export type OpenAIResponsesComputerAction = OpenWire<Official.ComputerAction>;
 
@@ -363,22 +365,28 @@ export type OpenAIResponsesComputerCallItem = OpenAIResponsesComputerCallFields 
 
 // History replays the output item's `created_by`.
 // https://github.com/openai/openai-node/blob/f57c9651c8d22ae82cacca27317cfa7126491011/src/lib/responses/ResponseInputItems.ts#L41-L67
-export type OpenAIResponsesComputerCallOutputItem = OpenWire<Official.ResponseInputItem.ComputerCallOutput> & Pick<OpenWire<Official.ResponseComputerToolCallOutputItem>, 'created_by'>;
+export type OpenAIResponsesComputerCallOutputItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.ComputerCallOutput>, 'output'> & Pick<OpenWire<Official.ResponseComputerToolCallOutputItem>, 'created_by'> & {
+  output: Omit<OpenWire<Official.ResponseComputerToolCallOutputScreenshot>, 'image_url'> & { image_url?: TText };
+};
 
 export type OpenAIResponsesToolSearchCallItem = OpenWire<Official.ResponseInputItem.ToolSearchCall> & Pick<OpenWire<Official.ResponseToolSearchCall>, 'created_by'> & CodexInternalChatMessageMetadata;
 
-export type OpenAIResponsesToolSearchOutputItem = Omit<OpenWire<Official.ResponseToolSearchOutputItemParam>, 'tools'> & Pick<OpenWire<Official.ResponseToolSearchOutputItem>, 'created_by'> & CodexInternalChatMessageMetadata & {
-  tools: OpenAIResponsesTool[];
+export type OpenAIResponsesToolSearchOutputItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseToolSearchOutputItemParam>, 'tools'> & Pick<OpenWire<Official.ResponseToolSearchOutputItem>, 'created_by'> & CodexInternalChatMessageMetadata & {
+  tools: OpenAIResponsesTool<TText>[];
 };
 
-export type OpenAIResponsesInputAdditionalToolsItem = Omit<OpenWire<Official.ResponseInputItem.AdditionalTools>, 'tools'> & {
-  tools: OpenAIResponsesTool[];
+export type OpenAIResponsesInputAdditionalToolsItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.AdditionalTools>, 'tools'> & {
+  tools: OpenAIResponsesTool<TText>[];
 };
 
-export type OpenAIResponsesProgramItem = OpenWire<Official.ResponseInputItem.Program>;
-export type OpenAIResponsesProgramItemEx = OpenAIResponsesProgramItem & WithOpaqueBlobAffinity<'encrypted_content' | 'fingerprint'>;
-export type OpenAIResponsesProgramOutputItem = OpenWire<Official.ResponseInputItem.ProgramOutput>;
-export type OpenAIResponsesProgramOutputItemEx = OpenAIResponsesProgramOutputItem & WithOpaqueBlobAffinity<'encrypted_content'>;
+export type OpenAIResponsesProgramItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.Program>, 'code'> & {
+  code: TText;
+};
+export type OpenAIResponsesProgramItemEx<TText extends TextValue = string> = OpenAIResponsesProgramItem<TText> & WithOpaqueBlobAffinity<'encrypted_content' | 'fingerprint'>;
+export type OpenAIResponsesProgramOutputItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.ProgramOutput>, 'result'> & {
+  result: TText;
+};
+export type OpenAIResponsesProgramOutputItemEx<TText extends TextValue = string> = OpenAIResponsesProgramOutputItem<TText> & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 // Multi-agent items are official beta contracts. History replays an output agent
 // message as input, so input content admits both directions' parts. Codex also
@@ -392,22 +400,21 @@ type AnnotateOpenAIResponsesAgentMessageContent<TContent> =
     ? TContent & WithOpaqueBlobAffinity<'encrypted_content'>
     : TContent;
 type ParameterizeAgentMessageContent<TPart, TText extends TextValue> =
-  TPart extends { type: 'encrypted_content' }
-    ? TPart
-    : TPart extends object
-      ? {
-          [P in keyof TPart]: P extends 'text' | 'refusal' | 'image_url' | 'file_data' | 'file_url' | 'audio_url'
-            ? (string extends TPart[P] ? Exclude<TPart[P], string> | TText : TPart[P])
-            : TPart[P];
-        }
-      : TPart;
+  TPart extends object
+    ? {
+        [P in keyof TPart]: P extends 'text' | 'refusal' | 'image_url' | 'file_data' | 'file_url'
+          ? (string extends TPart[P] ? Exclude<TPart[P], string> | TText : TPart[P])
+          : TPart[P];
+      }
+    : TPart;
 type OpenAIResponsesOfficialAgentMessageScreenshot = Extract<OpenAIResponsesOfficialAgentMessageContent, { type: 'computer_screenshot' }>;
-export type OpenAIResponsesAgentMessageContent<TText extends TextValue = string> = ParameterizeAgentMessageContent<
-  | Exclude<OpenAIResponsesOfficialAgentMessageContent, { type: 'computer_screenshot' }>
-  | (Omit<OpenAIResponsesOfficialAgentMessageScreenshot, 'detail'> & { detail?: OpenAIResponsesOfficialAgentMessageScreenshot['detail'] })
-  | OpenAIResponsesInputAudio<TText>,
-  TText
->;
+export type OpenAIResponsesAgentMessageContent<TText extends TextValue = string> =
+  | ParameterizeAgentMessageContent<
+    | Exclude<OpenAIResponsesOfficialAgentMessageContent, { type: 'computer_screenshot' }>
+    | (Omit<OpenAIResponsesOfficialAgentMessageScreenshot, 'detail'> & { detail?: OpenAIResponsesOfficialAgentMessageScreenshot['detail'] }),
+    TText
+  >
+  | OpenAIResponsesInputAudio<TText>;
 
 export type OpenAIResponsesAgentMessageContentEx<TText extends TextValue = string> = AnnotateOpenAIResponsesAgentMessageContent<OpenAIResponsesAgentMessageContent<TText>>;
 
@@ -419,7 +426,9 @@ export type OpenAIResponsesInputAgentMessageItemEx<TText extends TextValue = str
   content: OpenAIResponsesAgentMessageContentEx<TText>[];
 };
 export type OpenAIResponsesInputMultiAgentCallItem = OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCall>;
-export type OpenAIResponsesInputMultiAgentCallOutputItem = OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCallOutput>;
+export type OpenAIResponsesInputMultiAgentCallOutputItem<TText extends TextValue = string> = Omit<OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCallOutput>, 'output'> & {
+  output: Array<Omit<OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCallOutput.Output>, 'text'> & { text: TText }>;
+};
 
 // Codex also sends the compaction state under its alias and as a
 // context-compaction item whose encrypted content may be absent.
@@ -444,16 +453,23 @@ export type OpenAIResponsesInputImageGenerationCall<TText extends TextValue = st
   revised_prompt?: TText | null;
 };
 
-export type OpenAIResponsesCodeInterpreterCallItem = OpenWire<Official.ResponseCodeInterpreterToolCall>;
+export type OpenAIResponsesCodeInterpreterCallItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseCodeInterpreterToolCall>, 'code' | 'outputs'> & {
+  code: TText | null;
+  outputs: Array<
+    | (Omit<OpenWire<Official.ResponseCodeInterpreterToolCall.Logs>, 'logs'> & { logs: TText })
+    | (Omit<OpenWire<Official.ResponseCodeInterpreterToolCall.Image>, 'url'> & { url: TText })
+  > | null;
+};
 
 export type OpenAIResponsesLocalShellCallItem = OpenWire<Official.ResponseInputItem.LocalShellCall> & CodexInternalChatMessageMetadata;
 
 // Legacy local-shell output is opaque text correlated by `call_id`; modern
 // shell output uses structured stdout/stderr/outcome chunks below.
 // https://github.com/openai/openai-agents-python/blob/2fa463571e76dae8ff267622f1018eaf06ffeb9f/tests/test_local_shell_tool.py#L46-L92
-export type OpenAIResponsesLocalShellCallOutputItem = Omit<OpenWire<Official.ResponseInputItem.LocalShellCallOutput>, 'id'> & {
+export type OpenAIResponsesLocalShellCallOutputItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.LocalShellCallOutput>, 'id' | 'output'> & {
   id?: string | null;
   call_id: string;
+  output: TText;
 };
 
 // History replays the output item's `created_by` on the call and on each
@@ -461,18 +477,26 @@ export type OpenAIResponsesLocalShellCallOutputItem = Omit<OpenWire<Official.Res
 // https://github.com/openai/openai-node/blob/f57c9651c8d22ae82cacca27317cfa7126491011/src/lib/responses/ResponseInputItems.ts#L41-L67
 export type OpenAIResponsesShellCallItem = OpenWire<Official.ResponseInputItem.ShellCall> & Pick<OpenWire<Official.ResponseFunctionShellToolCall>, 'created_by'>;
 
-export type OpenAIResponsesShellCallOutputItem = Omit<OpenWire<Official.ResponseInputItem.ShellCallOutput>, 'output'> & Pick<OpenWire<Official.ResponseFunctionShellToolCallOutput>, 'created_by'> & {
-  output: OpenWire<Official.ResponseFunctionShellToolCallOutput.Output>[];
+export type OpenAIResponsesShellCallOutputItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.ShellCallOutput>, 'output'> & Pick<OpenWire<Official.ResponseFunctionShellToolCallOutput>, 'created_by'> & {
+  output: Array<Omit<OpenWire<Official.ResponseFunctionShellToolCallOutput.Output>, 'stdout' | 'stderr'> & { stdout: TText; stderr: TText }>;
 };
 
-export type OpenAIResponsesApplyPatchCallItem = OpenWire<Official.ResponseInputItem.ApplyPatchCall> & Pick<OpenWire<Official.ResponseApplyPatchToolCall>, 'created_by'>;
+export type OpenAIResponsesApplyPatchCallItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.ApplyPatchCall>, 'operation'> & Pick<OpenWire<Official.ResponseApplyPatchToolCall>, 'created_by'> & {
+  operation:
+    | (Omit<OpenWire<Official.ResponseInputItem.ApplyPatchCall.CreateFile>, 'diff'> & { diff: TText })
+    | OpenWire<Official.ResponseInputItem.ApplyPatchCall.DeleteFile>
+    | (Omit<OpenWire<Official.ResponseInputItem.ApplyPatchCall.UpdateFile>, 'diff'> & { diff: TText });
+};
 
-export type OpenAIResponsesApplyPatchCallOutputItem = OpenWire<Official.ResponseInputItem.ApplyPatchCallOutput> & Pick<OpenWire<Official.ResponseApplyPatchToolCallOutput>, 'created_by'>;
+export type OpenAIResponsesApplyPatchCallOutputItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.ApplyPatchCallOutput>, 'output'> & Pick<OpenWire<Official.ResponseApplyPatchToolCallOutput>, 'created_by'> & {
+  output?: TText | null;
+};
 
 // Earlier SDK revisions declared the MCP call error as a plain string.
 // https://github.com/openai/openai-node/blob/39a15b412fc129df15339ebd6e3e6547854aa81f/src/resources/responses/responses.ts#L4876-L4880
-export type OpenAIResponsesMcpCallItem = Omit<OpenWire<Official.ResponseInputItem.McpCall>, 'error'> & {
-  error?: OpenWire<Official.McpToolCallError> | string | null;
+export type OpenAIResponsesMcpCallItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.McpCall>, 'output' | 'error'> & {
+  output?: TText | null;
+  error?: OpenWire<Official.McpToolCallError> | TText | null;
 };
 
 export type OpenAIResponsesMcpListToolsItem = OpenWire<Official.ResponseInputItem.McpListTools>;
@@ -516,12 +540,17 @@ export type OpenAIResponsesWebSearchTool = Omit<OpenWire<Official.WebSearchTool 
   allowed_callers?: OpenWire<'direct' | 'shell' | 'code_interpreter'>[];
 };
 
-export type OpenAIResponsesImageGenerationTool = OpenWire<Official.Tool.ImageGeneration>;
+export type OpenAIResponsesImageGenerationTool<TText extends TextValue = string> = Omit<OpenWire<Official.Tool.ImageGeneration>, 'input_image_mask'> & {
+  input_image_mask?: Omit<OpenWire<Official.Tool.ImageGeneration.InputImageMask>, 'image_url'> & { image_url?: TText };
+};
 
 export type OpenAIResponsesToolSearchTool = OpenWire<Official.ToolSearchTool>;
 
 // Hosted tools the gateway can execute through server-tool shims.
-export type OpenAIResponsesHostedTool = OpenAIResponsesWebSearchTool | OpenAIResponsesImageGenerationTool | OpenAIResponsesToolSearchTool;
+export type OpenAIResponsesHostedTool<TText extends TextValue = string> =
+  | OpenAIResponsesWebSearchTool
+  | OpenAIResponsesImageGenerationTool<TText>
+  | OpenAIResponsesToolSearchTool;
 
 export type OpenAIResponsesHostedToolType = OpenAIResponsesHostedTool['type'];
 
@@ -535,9 +564,9 @@ export type OpenAIResponsesLocalShellTool = OpenWire<Official.Tool.LocalShell>;
 export type OpenAIResponsesShellTool = OpenWire<Official.FunctionShellTool>;
 export type OpenAIResponsesApplyPatchTool = OpenWire<Official.ApplyPatchTool>;
 
-export type OpenAIResponsesTool =
+export type OpenAIResponsesTool<TText extends TextValue = string> =
   | OpenAIResponsesFunctionTool
-  | OpenAIResponsesHostedTool
+  | OpenAIResponsesHostedTool<TText>
   | OpenAIResponsesCustomTool
   | OpenAIResponsesNamespaceTool
   | OpenAIResponsesProgrammaticTool

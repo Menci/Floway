@@ -6,7 +6,7 @@ import type { ImageProcessor } from '@floway-dev/platform';
 import {
   isBase64ImageDataUrl,
   isTextValue,
-  loadLazyText,
+  unspillLazyText,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/protocols/common';
@@ -27,18 +27,18 @@ import {
 // part. Stamp the generated URL non-enumerably on our freshly cloned copy so
 // re-entry skips lossy WebP re-encoding without mutating caller inputs.
 const compressedImageUrl = Symbol('compressedImageUrl');
-type CompressibleImagePart<TText extends TextValue = TextValue> = OpenAIResponsesInputImage<TText> & {
-  image_url: TText;
+type CompressibleImagePart = OpenAIResponsesInputImage<TextValue> & {
+  image_url: TextValue;
   [compressedImageUrl]?: string;
 };
 
-export const compressResponsesInlineImages = async <TText extends TextValue = string>(
-  input: CanonicalOpenAIResponsesInputItem<TText>[],
+export const compressResponsesInlineImages = async (
+  input: CanonicalOpenAIResponsesInputItem<TextValue>[],
   upstreamModelId: string,
   imageProcessor: ImageProcessor,
   fileStore?: LazyTextBlobStore,
-): Promise<CanonicalOpenAIResponsesInputItem<TText>[]> => {
-  const targets: Array<{ part: CompressibleImagePart<TText>; imageUrl: TextValue }> = [];
+): Promise<CanonicalOpenAIResponsesInputItem<TextValue>[]> => {
+  const targets: Array<{ part: CompressibleImagePart; imageUrl: TextValue }> = [];
   for (const item of input) {
     const parts = item.type === 'message'
       ? item.content
@@ -46,7 +46,7 @@ export const compressResponsesInlineImages = async <TText extends TextValue = st
     if (!Array.isArray(parts)) continue;
     for (const part of parts) {
       if (part.type !== 'input_image' || !isTextValue(part.image_url)) continue;
-      const imagePart = part as CompressibleImagePart<TText>;
+      const imagePart = part as CompressibleImagePart;
       const rawUrl: TextValue = imagePart.image_url;
       if (imagePart[compressedImageUrl] === rawUrl || !isBase64ImageDataUrl(rawUrl)) continue;
       targets.push({ part: imagePart, imageUrl: rawUrl });
@@ -56,24 +56,24 @@ export const compressResponsesInlineImages = async <TText extends TextValue = st
   if (targets.length === 0) return input;
 
   const compress = memoizedDataUrlCompressor(targetSizeForOpenAIResponsesChat(upstreamModelId), imageProcessor);
-  const compressedUrls = new Map<CompressibleImagePart<TText>, string>();
+  const compressedUrls = new Map<CompressibleImagePart, string>();
   const blobCache = new Map<string, Promise<string>>();
   await Promise.all(
     targets.map(async target => {
-      const imageUrl = await loadLazyText(target.imageUrl, fileStore, blobCache);
+      const imageUrl = await unspillLazyText(target.imageUrl, fileStore, blobCache);
       compressedUrls.set(target.part, await compress(imageUrl));
     }),
   );
 
   const hasCompressedImage = (
-    part: OpenAIResponsesInputContent<TText> | OpenAIResponsesAssistantInputContent<TText>,
-  ): part is CompressibleImagePart<TText> =>
-    part.type === 'input_image' && compressedUrls.has(part as CompressibleImagePart<TText>);
+    part: OpenAIResponsesInputContent<TextValue> | OpenAIResponsesAssistantInputContent<TextValue>,
+  ): part is CompressibleImagePart =>
+    part.type === 'input_image' && compressedUrls.has(part as CompressibleImagePart);
 
-  const rewriteImage = (part: CompressibleImagePart<TText>): CompressibleImagePart<TText> => {
+  const rewriteImage = (part: CompressibleImagePart): CompressibleImagePart => {
     const imageUrl = compressedUrls.get(part);
     if (imageUrl === undefined) throw new Error('Missing compressed OpenAI Responses image URL');
-    const rewritten: CompressibleImagePart<TText> = { ...part, image_url: imageUrl as TText };
+    const rewritten: CompressibleImagePart = { ...part, image_url: imageUrl };
     Object.defineProperty(rewritten, compressedImageUrl, {
       configurable: true,
       value: imageUrl,
@@ -82,7 +82,7 @@ export const compressResponsesInlineImages = async <TText extends TextValue = st
     return rewritten;
   };
 
-  const rewriteParts = <TPart extends OpenAIResponsesInputContent<TText> | OpenAIResponsesAssistantInputContent<TText> | OpenAIResponsesToolOutputContent<TText>>(
+  const rewriteParts = <TPart extends OpenAIResponsesInputContent<TextValue> | OpenAIResponsesAssistantInputContent<TextValue> | OpenAIResponsesToolOutputContent<TextValue>>(
     parts: TPart[],
   ): TPart[] =>
     parts.map(part => (hasCompressedImage(part) ? rewriteImage(part) as TPart : part));
@@ -90,7 +90,7 @@ export const compressResponsesInlineImages = async <TText extends TextValue = st
   return input.map(item => {
     if (item.type === 'message' && Array.isArray(item.content)) {
       return item.content.some(hasCompressedImage)
-        ? { ...item, content: rewriteParts(item.content) } as CanonicalOpenAIResponsesInputItem<TText>
+        ? { ...item, content: rewriteParts(item.content) } as CanonicalOpenAIResponsesInputItem<TextValue>
         : item;
     }
     if ((item.type === 'function_call_output' || item.type === 'custom_tool_call_output') && Array.isArray(item.output)) {
@@ -133,7 +133,7 @@ export const stripServiceTier = <TText extends TextValue = string>(
 // Copilot rejects public `image_generation` tools on `/responses`.
 // https://developers.openai.com/api/docs/guides/tools-image-generation
 // https://github.com/caozhiyuan/copilot-api/blob/5d37d5b1ac6566c935a5c26d046396ee5fa423cc/src/routes/responses/handler.ts#L187-L204
-const isImageGenerationTool = (tool: OpenAIResponsesTool): boolean => tool.type === 'image_generation';
+const isImageGenerationTool = (tool: OpenAIResponsesTool<TextValue>): boolean => tool.type === 'image_generation';
 
 const isImageGenerationToolChoice = (choice: OpenAIResponsesToolChoice | null | undefined): boolean =>
   typeof choice === 'object' && choice !== null && choice.type === 'image_generation';

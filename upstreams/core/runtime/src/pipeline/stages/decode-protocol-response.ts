@@ -40,8 +40,8 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
+  unspillAllLazyText,
   isEventStreamMediaType,
-  loadAllLazyText,
   type BufferedHttpBody,
   type TextValue,
 } from '@floway-dev/protocols/common';
@@ -268,7 +268,10 @@ export const createDecodeProtocolResponseStage = <Op extends Exclude<ProtocolOp,
   });
 };
 
-const decodeDefaultCompactionResult: DecodeOpenAIResponsesCompactFn = (body, { head }) => {
+const decodeDefaultCompactionResult = (
+  body: BufferedHttpBody,
+  head: HttpResponseHead,
+): Result<OpenAIResponsesCompactionResultEx, ProtocolOperationError<'openaiResponses'>> => {
   const parsed = decodeJsonObjectFromBufferedBody<OpenAIResponsesCompactionResultEx>(body, head);
   return parsed.ok ? parsed : transportError(parsed.error, head);
 };
@@ -281,7 +284,7 @@ export const createDecodeOpenAIResponsesStage = (
   options?: DecodeOpenAIResponsesStageOptions,
 ) => {
   const stageName = options?.name ?? `upstream:${PROTOCOL_OPS.openaiResponses.slug}:decode-protocol-response`;
-  const compactDecoder = options?.compact ?? decodeDefaultCompactionResult;
+  const customCompactDecoder = options?.compact;
 
   return defineStep({
     name: stageName,
@@ -332,11 +335,15 @@ export const createDecodeOpenAIResponsesStage = (
           };
         }
 
-        const loadedPayload = await loadAllLazyText(req.payload, scope.services.fileStore);
-        const decoded = compactDecoder(body, {
-          req: { model: req.model, payload: loadedPayload },
-          head,
-        });
+        const decoded = customCompactDecoder !== undefined
+          ? customCompactDecoder(body, {
+              req: {
+                model: req.model,
+                payload: await unspillAllLazyText(req.payload, scope.services.fileStore),
+              },
+              head,
+            })
+          : decodeDefaultCompactionResult(body, head);
         if (!decoded.ok) {
           return {
             ...rest,

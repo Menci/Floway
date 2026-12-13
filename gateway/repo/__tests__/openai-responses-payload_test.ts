@@ -11,7 +11,7 @@ import { derivePolyHashKey } from '@floway-dev/poly-hash';
 import {
   encodeBase64,
   isLazyText,
-  loadAllLazyText,
+  unspillAllLazyText,
   type LazyText,
 } from '@floway-dev/protocols/common';
 import { MemoryFileStore } from '@floway-dev/test-utils';
@@ -112,7 +112,7 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   expect(isLazyText(item.content[2]!.file_data)).toBe(true);
   expect(isLazyText(item.content[3]!.text)).toBe(true);
 
-  const loaded = await loadAllLazyText(parsed!, files);
+  const loaded = await unspillAllLazyText(parsed!, files);
   expect(loaded).toEqual(original);
   expect(getSpy).toHaveBeenCalledTimes(4);
 
@@ -124,7 +124,7 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   }
   await writePreparedStoredOpenAIResponsesPayload(restaged, files);
   const parsedCopy = await parseStoredOpenAIResponsesPayload('msg_copied', restaged.payloadJson, null, files);
-  expect(await loadAllLazyText(parsedCopy!, files)).toEqual(original);
+  expect(await unspillAllLazyText(parsedCopy!, files)).toEqual(original);
 });
 
 test('large structural skeletons still spill to an external skeleton file with integrity checks and per-request fileStore isolation', async () => {

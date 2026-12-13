@@ -40,11 +40,11 @@ import {
   isTextValue,
   isTextValueNonEmpty,
   lazy,
-  loadLazyFields,
-  loadLazyText,
   matchInlineDataUrlPrefix,
   mediaTypeEssence,
   strictBinaryLazyBase64DecodedByteLength,
+  unspillLazyFields,
+  unspillLazyText,
   type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
@@ -129,10 +129,10 @@ const editFileExt = (mime: EditMime): string =>
 const outputFormatMime = (outputFormat: string | null | undefined): string =>
   (outputFormat === 'jpeg' ? 'image/jpeg' : outputFormat === 'webp' ? 'image/webp' : 'image/png');
 
-const isHostedImageGenerationTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesImageGenerationTool =>
+const isHostedImageGenerationTool = <TText extends TextValue>(tool: OpenAIResponsesTool<TText>): tool is OpenAIResponsesImageGenerationTool<TText> =>
   tool.type === 'image_generation';
 
-const recognizeImageGenerationTool = (raw: OpenAIResponsesTool): OpenAIResponsesImageGenerationTool | undefined =>
+const recognizeImageGenerationTool = <TText extends TextValue>(raw: OpenAIResponsesTool<TText>): OpenAIResponsesImageGenerationTool<TText> | undefined =>
   (isHostedImageGenerationTool(raw) ? raw : undefined);
 
 interface EagerImageSource {
@@ -334,7 +334,7 @@ const readVerifiedBinaryBlobBytes = async (
   return owned;
 };
 
-const loadLazyImageBytes = async (
+const unspillLazyImageBytes = async (
   lazyBase64: LazyText,
   fileStore: LazyTextBlobStore,
 ): Promise<Uint8Array<ArrayBuffer>> => {
@@ -342,7 +342,7 @@ const loadLazyImageBytes = async (
   if (singleBlob !== null) {
     return await readVerifiedBinaryBlobBytes(singleBlob, fileStore);
   }
-  const base64 = await loadLazyText(lazyBase64, fileStore);
+  const base64 = await unspillLazyText(lazyBase64, fileStore);
   return toOwnedBytes(decodeForgivingBase64(base64));
 };
 
@@ -409,7 +409,7 @@ const prepareEditSources = async (
         keyPromise = (async () => {
           const bytes = source.kind === 'eager'
             ? source.bytes
-            : await loadLazyImageBytes(source.lazyBase64, fileStore);
+            : await unspillLazyImageBytes(source.lazyBase64, fileStore);
           const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
           return { key: `${effectiveMime}\u0000${digest}`, bytes };
         })();
@@ -453,7 +453,7 @@ const tryLazyImageSource = (lazyBase64: LazyText, mimeType: string): LazyImageSo
 type LazyInputImageParse =
   | { readonly kind: 'lazy'; readonly source: LazyImageSource }
   | { readonly kind: 'error'; readonly failure: Exclude<InputImageDecodeResult, { readonly ok: true }> }
-  | { readonly kind: 'load' };
+  | { readonly kind: 'unspill' };
 
 const inspectLazyInputImageUrl = (imageUrl: LazyText): LazyInputImageParse => {
   const first = imageUrl.chunks[0];
@@ -461,15 +461,15 @@ const inspectLazyInputImageUrl = (imageUrl: LazyText): LazyInputImageParse => {
   if (first.kind === 'blob') {
     return first.blob.encoding === 'base64-binary'
       ? { kind: 'error', failure: { ok: false, reason: 'invalid_format' } }
-      : { kind: 'load' };
+      : { kind: 'unspill' };
   }
 
-  if (/^https?:\/\//i.test(first.text)) return { kind: 'load' };
+  if (/^https?:\/\//i.test(first.text)) return { kind: 'unspill' };
   const comma = first.text.indexOf(',');
   if (comma === -1) {
     const second = imageUrl.chunks[1];
     if (second?.kind === 'blob' && second.blob.encoding === 'utf8') {
-      return { kind: 'load' };
+      return { kind: 'unspill' };
     }
     return { kind: 'error', failure: { ok: false, reason: 'invalid_format' } };
   }
@@ -491,25 +491,25 @@ const inspectLazyInputImageUrl = (imageUrl: LazyText): LazyInputImageParse => {
 
   const rest = splitLazyDataUrlTail(imageUrl, first.text, comma);
   const lazySource = tryLazyImageSource(rest, mimeType);
-  return lazySource === null ? { kind: 'load' } : { kind: 'lazy', source: lazySource };
+  return lazySource === null ? { kind: 'unspill' } : { kind: 'lazy', source: lazySource };
 };
 
 type LazyInlineImageParse =
   | { readonly kind: 'lazy'; readonly source: LazyImageSource }
   | { readonly kind: 'invalid' }
-  | { readonly kind: 'load' };
+  | { readonly kind: 'unspill' };
 
 const inspectLazyInlineImage = (value: LazyText, fallbackMime: string): LazyInlineImageParse => {
   const first = value.chunks[0];
   if (first === undefined) return { kind: 'invalid' };
   if (first.kind === 'inline') {
-    if (/^https?:\/\//i.test(first.text)) return { kind: 'load' };
+    if (/^https?:\/\//i.test(first.text)) return { kind: 'unspill' };
     if (/^data:/i.test(first.text)) {
       const comma = first.text.indexOf(',');
       if (comma === -1) {
         const second = value.chunks[1];
         return second?.kind === 'blob' && second.blob.encoding === 'utf8'
-          ? { kind: 'load' }
+          ? { kind: 'unspill' }
           : { kind: 'invalid' };
       }
       const header = first.text.slice(0, comma + 1);
@@ -518,11 +518,11 @@ const inspectLazyInlineImage = (value: LazyText, fallbackMime: string): LazyInli
       const mimeType = mediaTypeEssence(parsedHeader.suppliedMimeType) ?? fallbackMime;
       const rest = splitLazyDataUrlTail(value, first.text, comma);
       const lazySource = tryLazyImageSource(rest, mimeType);
-      return lazySource === null ? { kind: 'load' } : { kind: 'lazy', source: lazySource };
+      return lazySource === null ? { kind: 'unspill' } : { kind: 'lazy', source: lazySource };
     }
   }
   const lazySource = tryLazyImageSource(value, fallbackMime);
-  return lazySource === null ? { kind: 'load' } : { kind: 'lazy', source: lazySource };
+  return lazySource === null ? { kind: 'unspill' } : { kind: 'lazy', source: lazySource };
 };
 
 const decodeInlineImage = (
@@ -672,7 +672,7 @@ const integerInRange = (value: unknown, param: string, min: number, max: number)
 
 // https://developers.openai.com/api/docs/guides/tools-image-generation
 const validateHostedImageGenerationEntry = (
-  tool: OpenAIResponsesImageGenerationTool,
+  tool: OpenAIResponsesImageGenerationTool<TextValue>,
   toolPath: string,
 ): PrepareConfigResult => {
   const path = (field: string): string => `${toolPath}.${field}`;
@@ -759,7 +759,7 @@ const validateHostedImageGenerationEntry = (
       } else if (lazyMask.kind === 'invalid') {
         return { ok: false, error: invalidMaskBase64Error() };
       } else {
-        throw new Error('Unloaded LazyText in image_generation input_image_mask.image_url');
+        throw new Error('Unspilled LazyText required in image_generation input_image_mask.image_url');
       }
     } else if (/^https?:\/\//i.test(rawMaskUrl)) {
       mask = {
@@ -796,7 +796,7 @@ const validateHostedImageGenerationEntry = (
 };
 
 const prepareImageGenerationConfig = (
-  tools: readonly OpenAIResponsesTool[],
+  tools: readonly OpenAIResponsesTool<TextValue>[],
   paths: readonly string[] = tools.map((_, index) => `tools[${index}]`),
 ): PrepareConfigResult => {
   let config: ImageGenerationConfig | undefined;
@@ -813,7 +813,7 @@ const prepareImageGenerationConfig = (
 };
 
 const buildImageGenerationFunctionTool = (
-  _canonical: OpenAIResponsesImageGenerationTool,
+  _canonical: OpenAIResponsesImageGenerationTool<TextValue>,
   name: string,
 ): OpenAIResponsesFunctionTool => ({
   type: 'function',
@@ -1047,7 +1047,7 @@ const inspectImageSourcesWithCache = (
               issue: { kind: 'native', error: inputImageDecodeError(`${path}.image_url`, lazyParsed.failure) },
             };
           }
-          throw new Error(`Unloaded LazyText in image_generation ${path}.image_url`);
+          throw new Error(`Unspilled LazyText required in image_generation ${path}.image_url`);
         }
         if (/^https?:\/\//i.test(rawImageUrl)) {
           sources.push({ wireUrl: rawImageUrl, invalidUrlParam: `${path}.image_url` });
@@ -1107,7 +1107,7 @@ const inspectImageSourcesWithCache = (
               },
             };
           }
-          throw new Error(`Unloaded LazyText in image_generation input[${inputIndex}].result`);
+          throw new Error(`Unspilled LazyText required in image_generation input[${inputIndex}].result`);
         }
         const decoded = decodeInlineImage(rawResult, fallbackMime, decodedSources);
         if (decoded === null) {
@@ -1640,29 +1640,29 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
   const hasReplayInput = payload.input.some(item => item.type === 'image_generation_call');
   if (!hasHostedTool && !hasReplayInput) return { type: 'inactive' };
 
-  const loadedPayload = await loadLazyFields(
+  const unspilledPayload = await unspillLazyFields(
     payload,
     scope.services.fileStore,
     (parent, key) => {
       if (parent.type === 'image_generation_call' && key === 'revised_prompt') return true;
       if (!hasHostedTool) return false;
       if (parent.type === 'input_image' && key === 'image_url') {
-        return isLazyText(parent[key]) && inspectLazyInputImageUrl(parent[key]).kind === 'load';
+        return isLazyText(parent[key]) && inspectLazyInputImageUrl(parent[key]).kind === 'unspill';
       }
       if (parent.type === 'image_generation_call' && key === 'result') {
         const outputFormat = typeof parent.output_format === 'string' ? parent.output_format : undefined;
-        return isLazyText(parent[key]) && inspectLazyInlineImage(parent[key], outputFormatMime(outputFormat)).kind === 'load';
+        return isLazyText(parent[key]) && inspectLazyInlineImage(parent[key], outputFormatMime(outputFormat)).kind === 'unspill';
       }
       if (parent.type === 'image_generation' && key === 'input_image_mask') {
         const maskField = parent[key];
         if (typeof maskField !== 'object' || maskField === null || Array.isArray(maskField)) return false;
         const maskUrl = (maskField as { image_url?: unknown }).image_url;
-        return isLazyText(maskUrl) && inspectLazyInlineImage(maskUrl, 'image/png').kind === 'load';
+        return isLazyText(maskUrl) && inspectLazyInlineImage(maskUrl, 'image/png').kind === 'unspill';
       }
       return false;
     },
   );
-  const loadedPayloadField = loadedPayload === payload ? {} : { payload: loadedPayload };
+  const unspilledPayloadField = unspilledPayload === payload ? {} : { payload: unspilledPayload };
   const expandHistoryItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>, replay?: { readonly data: unknown }) =>
     (item.type === 'image_generation_call' ? expandImageGenerationCall(item, replay) : undefined);
 
@@ -1670,12 +1670,12 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
     return {
       type: 'active',
       baseToolName: SHIM_TOOL_NAME,
-      ...loadedPayloadField,
+      ...unspilledPayloadField,
       expandHistoryItem,
     };
   }
 
-  const declarations = collectOpenAIResponsesToolEntries(loadedPayload);
+  const declarations = collectOpenAIResponsesToolEntries(unspilledPayload);
   const tools = declarations.map(entry => entry.tool);
   const prepared = prepareImageGenerationConfig(tools, declarations.map(entry => entry.path));
   if (!prepared.ok) {
@@ -1688,7 +1688,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
   }
   const config = prepared.config;
   const inspectSources = createImageSourceInspector();
-  const initialInspection = inspectSources(loadedPayload.input);
+  const initialInspection = inspectSources(unspilledPayload.input);
   const initialOperation = resolveImageOperation(config, initialInspection);
   if (!initialOperation.ok) {
     return {
@@ -1755,7 +1755,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
   return {
     type: 'active',
     baseToolName: SHIM_TOOL_NAME,
-    ...loadedPayloadField,
+    ...unspilledPayloadField,
     expandHistoryItem,
     hosted: {
       hostedTypes: ['image_generation'],

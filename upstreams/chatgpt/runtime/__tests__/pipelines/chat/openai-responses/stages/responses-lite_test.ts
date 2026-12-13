@@ -68,18 +68,18 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     const pipeline = compose({
       name: 'test:chatgpt-lite-membrane',
       spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
-      request: { 'chatgpt.payload': required, action: required, 'chatgpt.responsesContext': required },
+      request: { unspilledPayload: required, action: required, 'chatgpt.responsesContext': required },
       response: { response: required },
       stages: [
         chatgptOpenAIResponsesLiteMembraneStage,
         defineTerminal({
           name: 'test:emit-responses',
-          request: { 'chatgpt.payload': required<CanonicalOpenAIResponsesPayload>() },
+          request: { unspilledPayload: required<CanonicalOpenAIResponsesPayload>() },
           response: {
             response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async (req, scope) => {
-            downstreamPayload = req['chatgpt.payload'];
+            downstreamPayload = req.unspilledPayload;
             const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(
               scope,
               () => (async function* () {
@@ -95,7 +95,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     await runPipeline(
       pipeline,
       {
-        'chatgpt.payload': {
+        unspilledPayload: {
           input: [],
           instructions: 'Base instructions',
           tools: [tool],
@@ -140,18 +140,18 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     const pipeline = compose({
       name: 'test:chatgpt-lite-membrane-std',
       spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
-      request: { 'chatgpt.payload': required, action: required, 'chatgpt.responsesContext': required },
+      request: { unspilledPayload: required, action: required, 'chatgpt.responsesContext': required },
       response: { response: required },
       stages: [
         chatgptOpenAIResponsesLiteMembraneStage,
         defineTerminal({
           name: 'test:emit-responses',
-          request: { 'chatgpt.payload': required<CanonicalOpenAIResponsesPayload>() },
+          request: { unspilledPayload: required<CanonicalOpenAIResponsesPayload>() },
           response: {
             response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async (req, scope) => {
-            downstreamPayload = req['chatgpt.payload'];
+            downstreamPayload = req.unspilledPayload;
             const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(
               scope,
               () => (async function* () {
@@ -167,7 +167,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     await runPipeline(
       pipeline,
       {
-        'chatgpt.payload': {
+        unspilledPayload: {
           input: [],
           instructions: 'Standard instructions',
           stream: true,
@@ -193,7 +193,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     const errorPipeline = compose({
       name: 'test:chatgpt-lite-membrane-error',
       spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
-      request: { 'chatgpt.payload': required, action: required, 'chatgpt.responsesContext': required },
+      request: { unspilledPayload: required, action: required, 'chatgpt.responsesContext': required },
       response: { response: required },
       stages: [
         chatgptOpenAIResponsesLiteMembraneStage,
@@ -216,7 +216,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     const errorOutcome = await runPipeline(
       errorPipeline,
       {
-        'chatgpt.payload': {
+        unspilledPayload: {
           input: [],
           instructions: 'Base',
           stream: true,
@@ -234,16 +234,16 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     const pipeline = compose({
       name: 'test:chatgpt-compact-lite-membrane',
       spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
-      request: { 'chatgpt.payload': required, action: required, 'chatgpt.responsesContext': required },
+      request: { unspilledPayload: required, action: required, 'chatgpt.responsesContext': required },
       response: { response: required },
       stages: [
         chatgptOpenAIResponsesLiteMembraneStage,
         defineTerminal({
           name: 'test:emit-compact',
-          request: { 'chatgpt.payload': required<CanonicalOpenAIResponsesPayload>() },
+          request: { unspilledPayload: required<CanonicalOpenAIResponsesPayload>() },
           response: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
           execute: async (req, scope) => {
-            observedPayload = req['chatgpt.payload'];
+            observedPayload = req.unspilledPayload;
             const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(
               scope,
               () => (async function* () {
@@ -259,7 +259,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     await runPipeline(
       pipeline,
       {
-        'chatgpt.payload': { input: [], instructions: 'Keep concise' },
+        unspilledPayload: { input: [], instructions: 'Keep concise' },
         action: 'compact',
         'chatgpt.responsesContext': makeContext(true),
       },
