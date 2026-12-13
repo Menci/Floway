@@ -37,7 +37,7 @@ import {
   isTextValue,
   isTextValueNonEmpty,
   lazy,
-  loadLazyFields,
+  inlineLazyFields,
   mediaTypeEssence,
   type OpenAIErrorBodyEx,
   type TextValue,
@@ -1255,7 +1255,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
   const hasReplayInput = payload.input.some(item => item.type === 'image_generation_call');
   if (!hasHostedTool && !hasReplayInput) return { type: 'inactive' };
 
-  const loadedPayload = await loadLazyFields(
+  const inlinedPayload = await inlineLazyFields(
     payload,
     scope.services.fileStore,
     (parent, key) => {
@@ -1268,7 +1268,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
       );
     },
   );
-  const loadedPayloadField = loadedPayload === payload ? {} : { payload: loadedPayload };
+  const inlinedPayloadField = inlinedPayload === payload ? {} : { payload: inlinedPayload };
   const expandHistoryItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>, replay?: { readonly data: unknown }) =>
     (item.type === 'image_generation_call' ? expandImageGenerationCall(item, replay) : undefined);
 
@@ -1276,12 +1276,12 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
     return {
       type: 'active',
       baseToolName: SHIM_TOOL_NAME,
-      ...loadedPayloadField,
+      ...inlinedPayloadField,
       expandHistoryItem,
     };
   }
 
-  const declarations = collectOpenAIResponsesToolEntries(loadedPayload);
+  const declarations = collectOpenAIResponsesToolEntries(inlinedPayload);
   const tools = declarations.map(entry => entry.tool);
   const prepared = prepareImageGenerationConfig(tools, declarations.map(entry => entry.path));
   if (!prepared.ok) {
@@ -1294,7 +1294,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
   }
   const config = prepared.config;
   const inspectSources = createImageSourceInspector();
-  const initialInspection = inspectSources(loadedPayload.input);
+  const initialInspection = inspectSources(inlinedPayload.input);
   const initialOperation = resolveImageOperation(config, initialInspection);
   if (!initialOperation.ok) {
     return {
@@ -1361,7 +1361,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
   return {
     type: 'active',
     baseToolName: SHIM_TOOL_NAME,
-    ...loadedPayloadField,
+    ...inlinedPayloadField,
     expandHistoryItem,
     hosted: {
       hostedTypes: ['image_generation'],

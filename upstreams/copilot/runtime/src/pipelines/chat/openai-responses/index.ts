@@ -22,7 +22,7 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   createDecodeOpenAIResponsesStage,
-  createLoadLazyPayloadStage,
+  createInlineOpenAIResponsesPayloadWhenStage,
   decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
   protocolOpSpaces,
@@ -72,9 +72,9 @@ export const copilotOpenAIResponsesPipeline = compose({
   stages: [
     copilotOpenAIResponsesSelectVariantStage,
     // Copilot synthesizes compaction output by echoing recent `req.payload.input`
-    // messages back to the client, so load any `LazyText` before compact dispatch.
-    createLoadLazyPayloadStage({
-      name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:load-compact-input`,
+    // messages back to the client, so inline any `LazyText` before compact dispatch.
+    createInlineOpenAIResponsesPayloadWhenStage({
+      name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:inline-compact-input`,
       when: req => req.action === 'compact',
     }),
     createCopilotCompressImagesStage({

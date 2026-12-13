@@ -1,7 +1,8 @@
 import { describe, expect, expectTypeOf, test, vi } from 'vitest';
 
 import {
-  createLoadLazyPayloadStage,
+  createInlineOpenAIResponsesPayloadStage,
+  createInlineOpenAIResponsesPayloadWhenStage,
   protocolOpSpaces,
   upstreamSpace,
   type OpenAIResponsesAction,
@@ -9,7 +10,6 @@ import {
 import { runPipeline, stubUpstreamServices } from '../helpers.ts';
 import {
   compose,
-  defineSpace,
   defineTerminal,
   required,
 } from '@floway-dev/pipeline';
@@ -49,21 +49,21 @@ const makeLazyText = async (put: (key: string, bytes: Uint8Array) => void, key: 
   }])}`;
 };
 
-describe('createLoadLazyPayloadStage', () => {
-  test('loads req.payload in place only when `when` matches', async () => {
+describe('inline OpenAI Responses payload stages', () => {
+  test('createInlineOpenAIResponsesPayloadWhenStage inlines req.payload only when `when` matches', async () => {
     const { store: fileStore, put } = makeStore();
     const getSpy = vi.spyOn(fileStore, 'get');
     const lazyContent = await makeLazyText(put, 'lazy-stage-1', 'hello-compact');
 
     const observed: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const pipeline = compose({
-      name: 'test:load-lazy-when',
+      name: 'test:inline-lazy-when',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: { payload: required, action: required },
       response: {},
       stages: [
-        createLoadLazyPayloadStage({
-          name: 'test:load-compact-only',
+        createInlineOpenAIResponsesPayloadWhenStage({
+          name: 'test:inline-compact-only',
           when: req => req.action === 'compact',
         }),
         defineTerminal({
@@ -92,7 +92,7 @@ describe('createLoadLazyPayloadStage', () => {
     expect(observed[0]).toBe(payload);
     expect(observed[0]?.input[0]?.type === 'message' && isLazyText(observed[0].input[0].content)).toBe(true);
 
-    // Loads when predicate is true.
+    // Inlines when predicate is true.
     await runPipeline(
       pipeline,
       { payload, action: 'compact' satisfies OpenAIResponsesAction },
@@ -104,30 +104,31 @@ describe('createLoadLazyPayloadStage', () => {
     });
   });
 
-  test('loads req.payload into a typed pure-string target slot when `into` is specified', async () => {
+  test('createInlineOpenAIResponsesPayloadStage updates both payload and inlinedPayload to the same pure-string reference', async () => {
     const { store: fileStore, put } = makeStore();
-    const lazyContent = await makeLazyText(put, 'lazy-stage-2', 'hello-into');
+    const lazyContent = await makeLazyText(put, 'lazy-stage-2', 'hello-inlined');
 
-    const targetSpace = defineSpace<{ 'test.loaded': CanonicalOpenAIResponsesPayload }, Record<never, never>>();
-    let captured: CanonicalOpenAIResponsesPayload | undefined;
+    let capturedPayload: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
+    let capturedInlined: CanonicalOpenAIResponsesPayload | undefined;
 
     const pipeline = compose({
-      name: 'test:load-lazy-into',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses, targetSpace],
+      name: 'test:inline-lazy-all',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: { payload: required },
       response: {},
       stages: [
-        createLoadLazyPayloadStage({
-          name: 'test:load-into-slot',
-          into: 'test.loaded',
-        }),
+        createInlineOpenAIResponsesPayloadStage('test:inline-all'),
         defineTerminal({
-          name: 'test:capture-loaded',
-          request: { 'test.loaded': required<CanonicalOpenAIResponsesPayload>() },
+          name: 'test:capture-inlined',
+          request: {
+            payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+            inlinedPayload: required<CanonicalOpenAIResponsesPayload>(),
+          },
           response: {},
           execute: async req => {
-            expectTypeOf(req['test.loaded']).toEqualTypeOf<CanonicalOpenAIResponsesPayload>();
-            captured = req['test.loaded'];
+            expectTypeOf(req.inlinedPayload).toEqualTypeOf<CanonicalOpenAIResponsesPayload>();
+            capturedPayload = req.payload;
+            capturedInlined = req.inlinedPayload;
             return {};
           },
         }),
@@ -139,14 +140,15 @@ describe('createLoadLazyPayloadStage', () => {
       { payload: { input: [{ type: 'message', role: 'user', content: lazyContent }] } },
       stubUpstreamServices({ fileStore }),
     );
-    expect(captured).toEqual({
-      input: [{ type: 'message', role: 'user', content: 'prefix:hello-into' }],
+    expect(capturedInlined).toEqual({
+      input: [{ type: 'message', role: 'user', content: 'prefix:hello-inlined' }],
     });
+    expect(capturedPayload).toBe(capturedInlined);
 
     await expect(runPipeline(
       pipeline,
       { payload: { input: [{ type: 'message', role: 'user', content: lazyContent }] } },
       stubUpstreamServices(),
-    )).rejects.toThrow('Cannot load LazyText without a fileStore');
+    )).rejects.toThrow('Cannot inline LazyText without a fileStore');
   });
 });

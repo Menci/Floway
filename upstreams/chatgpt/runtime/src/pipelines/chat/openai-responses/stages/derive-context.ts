@@ -27,7 +27,7 @@ export const CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS = [
 ] as const;
 
 // Derives deterministic Codex session identity, cleaned client metadata, turn
-// metadata overrides, and Lite mode from the caller's loaded payload and
+// metadata overrides, and Lite mode from the caller's inlined payload and
 // filtered hint headers. Runs ahead of Standard default-instruction injection
 // so Standard and Lite models hash identically when instructions are omitted.
 export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
@@ -35,7 +35,7 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      'chatgpt.payload': required<CanonicalOpenAIResponsesPayload>(),
+      inlinedPayload: required<CanonicalOpenAIResponsesPayload>(),
       'chatgpt.account': required<ChatGPTActiveAccount>(),
       'outbound.http.headers': required<HttpHeaders>(),
     },
@@ -44,7 +44,7 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const payload = req['chatgpt.payload'];
+    const payload = req.inlinedPayload;
     const headers = req['outbound.http.headers'];
     const responsesLite = chatgptModelUsesResponsesLite(req.model);
 

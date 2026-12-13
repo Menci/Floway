@@ -25,7 +25,7 @@ import {
   doneFrame,
   encodeJsonBody,
   eventFrame,
-  type LoadedText,
+  type InlinedText,
   type ProtocolFrame,
 } from '@floway-dev/protocols/common';
 import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
@@ -130,21 +130,21 @@ export const executePairwiseTranslation = async <
     readonly sourceApi: SourceOp;
     readonly targetApi: TargetOp;
     readonly model: UpstreamModel;
-    readonly payload: LoadedText<ProtocolOpMap[SourceOp]['request']['payload']>;
+    readonly payload: InlinedText<ProtocolOpMap[SourceOp]['request']['payload']>;
     readonly scope: StageScope<GatewayServices>;
     readonly translate: (
-      payload: LoadedText<ProtocolOpMap[SourceOp]['request']['payload']>,
+      payload: InlinedText<ProtocolOpMap[SourceOp]['request']['payload']>,
       options: TranslateOptions,
     ) => Promise<
       | TranslateTrip<
-        LoadedText<ProtocolOpMap[TargetOp]['request']['payload']>,
+        InlinedText<ProtocolOpMap[TargetOp]['request']['payload']>,
         ProtocolStreamEvent<SourceOp>,
         ProtocolStreamEvent<TargetOp>
       >
       | TranslateInputError
     >;
     readonly renderInputError: (error: TranslateInputError) => Err<OperationError<ProtocolError<SourceOp>>>;
-    readonly callTarget: (targetPayload: LoadedText<ProtocolOpMap[TargetOp]['request']['payload']>) => Promise<TargetRes>;
+    readonly callTarget: (targetPayload: InlinedText<ProtocolOpMap[TargetOp]['request']['payload']>) => Promise<TargetRes>;
   },
 ): Promise<
   | { readonly response: Err<OperationError<ProtocolError<SourceOp>>> }

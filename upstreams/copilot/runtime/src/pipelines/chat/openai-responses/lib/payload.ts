@@ -6,7 +6,7 @@ import type { ImageProcessor } from '@floway-dev/platform';
 import {
   isBase64ImageDataUrl,
   isTextValue,
-  loadLazyText,
+  inlineLazyText,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/protocols/common';
@@ -60,7 +60,7 @@ export const compressResponsesInlineImages = async (
   const blobCache = new Map<string, Promise<string>>();
   await Promise.all(
     targets.map(async target => {
-      const imageUrl = await loadLazyText(target.imageUrl, fileStore, blobCache);
+      const imageUrl = await inlineLazyText(target.imageUrl, fileStore, blobCache);
       compressedUrls.set(target.part, await compress(imageUrl));
     }),
   );

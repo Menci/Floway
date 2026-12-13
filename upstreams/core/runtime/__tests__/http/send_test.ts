@@ -605,7 +605,7 @@ describe('sendHttp', () => {
     }
   });
 
-  test('throws explicitly when a LazyText JSON body reaches sendHttp without fileStore, and loads blobs when fileStore is provided', async () => {
+  test('throws explicitly when a LazyText JSON body reaches sendHttp without fileStore, and inlines blobs when fileStore is provided', async () => {
     const rawText = 'lazy outbound json text';
     const bytes = textEncoder.encode(rawText);
     const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
@@ -631,7 +631,7 @@ describe('sendHttp', () => {
     }, {
       fetcher: async () => new Response('ok'),
       signal: new AbortController().signal,
-    })).rejects.toThrow('Cannot load LazyText without a fileStore');
+    })).rejects.toThrow('Cannot inline LazyText without a fileStore');
 
     const fileStore = {
       get: async (key: string) => (key === 'send-lazy-1' ? bytes : null),
