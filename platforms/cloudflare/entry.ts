@@ -41,6 +41,7 @@ export default {
     initRepo(repo);
     requestRuntimeBindings.set(req, {
       repo,
+      fileStore: platform.fileStore,
       imageProcessor: platform.imageProcessor,
       externalResourceFetcher: platform.externalResourceFetcher,
       dumpStore: platform.dumpStore,

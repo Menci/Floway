@@ -120,6 +120,7 @@ import {
   type WebSearchConfig,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import type { PolyHashKey } from '@floway-dev/poly-hash';
 import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { normalizeOptionOverrides, normalizeUpstreamMetricIdentity, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import { upstreamMetricIdentityKey } from '@floway-dev/upstream/testing';
@@ -1740,7 +1741,11 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     return Promise.resolve(rows.toSorted(compareOpenAIResponsesItemsByFreshness));
   }
 
-  async insertMany(items: readonly StoredOpenAIResponsesItem[], earliestVisibleCutoff: number): Promise<void> {
+  async insertMany(
+    items: readonly StoredOpenAIResponsesItem[],
+    earliestVisibleCutoff: number,
+    polyHashKey: PolyHashKey,
+  ): Promise<void> {
     const quantizedItems = items.map(item => ({
       ...item,
       refreshedAt: quantizeOpenAIResponsesRefreshedAt(item.refreshedAt),
@@ -1751,7 +1756,7 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
       const key = scopedOpenAIResponsesKey(item.apiKeyId, item.id);
       const existing = pending.get(key) ?? this.store.get(key);
       if (existing !== undefined && existing.refreshedAt >= earliestVisibleCutoff) {
-        assertSameStoredOpenAIResponsesItem(item, existing);
+        assertSameStoredOpenAIResponsesItem(item, existing, polyHashKey);
       } else {
         pending.set(key, item);
       }
@@ -1781,7 +1786,12 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     }
   }
 
-  async refreshMany(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number, earliestVisibleCutoff: number): Promise<void> {
+  async refreshMany(
+    items: readonly StoredOpenAIResponsesItem[],
+    refreshedAt: number,
+    earliestVisibleCutoff: number,
+    polyHashKey: PolyHashKey,
+  ): Promise<void> {
     const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
     const existing = items.map(item => this.store.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id)));
     const missingIndex = existing.findIndex(item =>
@@ -1791,7 +1801,7 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     }
     const dueByApiKey = new Map<string, number>();
     for (let index = 0; index < existing.length; index += 1) {
-      assertSameStoredOpenAIResponsesItem(items[index], existing[index]!);
+      assertSameStoredOpenAIResponsesItem(items[index], existing[index]!, polyHashKey);
       const nextRefreshedAt = Math.max(existing[index]!.refreshedAt, quantizedRefreshedAt);
       const dueAt = await openaiResponsesCleanupDueAt(this.apiKeys, this.clientSettings, items[index].apiKeyId, nextRefreshedAt);
       dueByApiKey.set(items[index].apiKeyId, Math.min(dueByApiKey.get(items[index].apiKeyId) ?? dueAt, dueAt));

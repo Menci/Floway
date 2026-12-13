@@ -17,6 +17,7 @@ import type {
   StoredOpenAIResponsesSnapshot,
 } from './types.ts';
 import type { FileStore, SqlDatabase, SqlPreparedStatement, SqlResult } from '@floway-dev/platform';
+import type { PolyHashKey } from '@floway-dev/poly-hash';
 
 // The schema keeps the pre-rename spelling — `responses_items`,
 // `responses_snapshots`, and the indices and triggers over them.
@@ -27,6 +28,7 @@ import type { FileStore, SqlDatabase, SqlPreparedStatement, SqlResult } from '@f
 const OPENAI_RESPONSES_ITEM_COLUMNS = 'id, api_key_id, payload_json, item_hash, payload_hash, payload_file_key, refreshed_at';
 const OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE = 80;
 const OPENAI_RESPONSES_INSERT_CHUNK_SIZE = 14;
+const OPENAI_RESPONSES_BLOB_INSERT_CHUNK_SIZE = 15;
 const OPENAI_RESPONSES_REFRESH_CHUNK_SIZE = 45;
 
 const mapSequentially = async <T, U>(values: readonly T[], mapper: (value: T) => Promise<U>): Promise<U[]> => {
@@ -35,14 +37,17 @@ const mapSequentially = async <T, U>(values: readonly T[], mapper: (value: T) =>
   return mapped;
 };
 
-const uniqueOpenAIResponsesItems = (items: readonly StoredOpenAIResponsesItem[]): StoredOpenAIResponsesItem[] => {
+const uniqueOpenAIResponsesItems = (
+  items: readonly StoredOpenAIResponsesItem[],
+  polyHashKey: PolyHashKey,
+): StoredOpenAIResponsesItem[] => {
   const unique = new Map<string, StoredOpenAIResponsesItem>();
   for (const source of items) {
     const item = { ...source, refreshedAt: quantizeOpenAIResponsesRefreshedAt(source.refreshedAt) };
     const key = scopedOpenAIResponsesKey(item.apiKeyId, item.id);
     const existing = unique.get(key);
     if (existing === undefined) unique.set(key, item);
-    else assertSameStoredOpenAIResponsesItem(item, existing);
+    else assertSameStoredOpenAIResponsesItem(item, existing, polyHashKey);
   }
   return [...unique.values()];
 };
@@ -60,13 +65,17 @@ interface OpenAIResponsesItemRow {
 const toStoredOpenAIResponsesItem = async (
   row: OpenAIResponsesItemRow,
   fileStore?: FileStore,
-): Promise<StoredOpenAIResponsesItem> => ({
-  id: row.id,
-  apiKeyId: row.api_key_id,
-  payload: await parseStoredOpenAIResponsesPayload(row.id, row.payload_json, row.payload_file_key, fileStore),
-  itemHash: row.item_hash,
-  refreshedAt: row.refreshed_at,
-});
+): Promise<StoredOpenAIResponsesItem | null> => {
+  const payload = await parseStoredOpenAIResponsesPayload(row.id, row.payload_json, row.payload_file_key, fileStore);
+  if (payload === null) return null;
+  return {
+    id: row.id,
+    apiKeyId: row.api_key_id,
+    payload,
+    itemHash: row.item_hash,
+    refreshedAt: row.refreshed_at,
+  };
+};
 
 interface PreparedOpenAIResponsesItem {
   item: StoredOpenAIResponsesItem;
@@ -116,7 +125,10 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
       queries.push(this.db
         .prepare(
           `SELECT ${OPENAI_RESPONSES_ITEM_COLUMNS} FROM responses_items
-           WHERE api_key_id = ? AND refreshed_at >= ? AND ${column} IN (${placeholders})${orderSql}`,
+           WHERE api_key_id = ?
+             AND refreshed_at >= ?
+             AND json_extract(payload_json, '$.version') = 2
+             AND ${column} IN (${placeholders})${orderSql}`,
         )
         .bind(apiKeyId, earliestVisibleCutoff, ...chunk)
         .all<OpenAIResponsesItemRow>());
@@ -139,7 +151,8 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
         const current = await this.db
           .prepare(
             `SELECT ${OPENAI_RESPONSES_ITEM_COLUMNS} FROM responses_items
-             WHERE id = ? AND api_key_id = ? AND refreshed_at >= ?`,
+             WHERE id = ? AND api_key_id = ? AND refreshed_at >= ?
+               AND json_extract(payload_json, '$.version') = 2`,
           )
           .bind(row.id, row.api_key_id, earliestVisibleCutoff)
           .first<OpenAIResponsesItemRow>();
@@ -150,19 +163,29 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     }
   }
 
-  async insertMany(items: readonly StoredOpenAIResponsesItem[], earliestVisibleCutoff: number): Promise<void> {
-    const unique = uniqueOpenAIResponsesItems(items);
+  async insertMany(
+    items: readonly StoredOpenAIResponsesItem[],
+    earliestVisibleCutoff: number,
+    polyHashKey: PolyHashKey,
+  ): Promise<void> {
+    const unique = uniqueOpenAIResponsesItems(items, polyHashKey);
     const existing = await this.lookupExistingItems(unique, earliestVisibleCutoff);
     for (const item of unique) {
       const actual = existing.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id));
-      if (actual !== undefined) assertSameStoredOpenAIResponsesItem(item, actual);
+      if (actual !== undefined) assertSameStoredOpenAIResponsesItem(item, actual, polyHashKey);
     }
 
     const pending = unique.filter(item => !existing.has(scopedOpenAIResponsesKey(item.apiKeyId, item.id)));
     const prepared = await mapSequentially(pending, async item => ({
       item,
-      payload: await prepareStoredOpenAIResponsesPayload(item.id, item.apiKeyId, item.payload),
-      payloadHash: await hashOpenAIResponsesJson(item.payload),
+      payload: await prepareStoredOpenAIResponsesPayload(
+        item.id,
+        item.apiKeyId,
+        item.payload,
+        polyHashKey,
+        this.fileStore,
+      ),
+      payloadHash: hashOpenAIResponsesJson(item.payload, polyHashKey),
     }));
     await this.stageFiles(prepared);
     for (const entry of prepared) await writePreparedStoredOpenAIResponsesPayload(entry.payload, this.fileStore);
@@ -184,7 +207,8 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
              payload_hash = excluded.payload_hash,
              payload_file_key = excluded.payload_file_key,
              refreshed_at = excluded.refreshed_at
-           WHERE responses_items.refreshed_at < ?`,
+           WHERE responses_items.refreshed_at < ?
+              OR json_extract(responses_items.payload_json, '$.version') != 2`,
         )
         .bind(
           ...chunk.flatMap(({ item, payload, payloadHash }) => [
@@ -199,35 +223,98 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
           earliestVisibleCutoff,
         ));
     }
+
+    const blobAdoptions = prepared.flatMap(({ item, payload }) =>
+      payload.blobs.map(blob => ({
+        apiKeyId: item.apiKeyId,
+        itemId: item.id,
+        blobIndex: blob.blobIndex,
+        fileKey: blob.fileKey,
+        skeletonSha256: payload.skeletonSha256,
+        payloadFileKey: payload.file?.key ?? null,
+      })));
+    for (let index = 0; index < blobAdoptions.length; index += OPENAI_RESPONSES_BLOB_INSERT_CHUNK_SIZE) {
+      const chunk = blobAdoptions.slice(index, index + OPENAI_RESPONSES_BLOB_INSERT_CHUNK_SIZE);
+      const values = chunk.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
+      statements.push(this.db
+        .prepare(
+          `WITH incoming (api_key_id, item_id, blob_index, file_key, skeleton_sha256, payload_file_key) AS (VALUES ${values})
+           INSERT INTO responses_item_blobs (api_key_id, item_id, blob_index, file_key)
+           SELECT incoming.api_key_id, incoming.item_id, incoming.blob_index, incoming.file_key
+           FROM incoming
+           JOIN responses_items
+             ON responses_items.api_key_id = incoming.api_key_id
+            AND responses_items.id = incoming.item_id
+            AND json_extract(responses_items.payload_json, '$.version') = 2
+            AND json_extract(responses_items.payload_json, '$.sha256') = incoming.skeleton_sha256
+            AND responses_items.payload_file_key IS incoming.payload_file_key`,
+        )
+        .bind(
+          ...chunk.flatMap(entry => [
+            entry.apiKeyId,
+            entry.itemId,
+            entry.blobIndex,
+            entry.fileKey,
+            entry.skeletonSha256,
+            entry.payloadFileKey,
+          ]),
+        ));
+    }
     await runStatements(this.db, statements);
 
     const persisted = await this.lookupExistingItems(unique, earliestVisibleCutoff);
     for (const item of unique) {
       const actual = persisted.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id));
       if (actual === undefined) throw new Error(`OpenAI Responses item disappeared after insert: ${item.id}`);
-      assertSameStoredOpenAIResponsesItem(item, actual);
+      assertSameStoredOpenAIResponsesItem(item, actual, polyHashKey);
     }
     const refreshGroups = Map.groupBy(unique.filter(item => {
       const actual = persisted.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id))!;
       return actual.refreshedAt < item.refreshedAt;
     }), item => item.refreshedAt);
     for (const [refreshedAt, group] of refreshGroups) {
-      await this.refreshMany(group, refreshedAt, earliestVisibleCutoff);
+      await this.refreshMany(group, refreshedAt, earliestVisibleCutoff, polyHashKey);
     }
   }
 
   private async stageFiles(prepared: readonly PreparedOpenAIResponsesItem[]): Promise<void> {
-    const files = prepared.flatMap(({ item, payload }) => payload.file === null
-      ? []
-      : [{ fileKey: payload.file.key, apiKeyId: item.apiKeyId, itemId: item.id }]);
+    const files = prepared.flatMap(({ item, payload }) => [
+      ...(payload.file === null
+        ? []
+        : [{
+            fileKey: payload.file.key,
+            ownerKind: 'responses-item',
+            apiKeyId: item.apiKeyId,
+            itemId: item.id,
+            blobIndex: null,
+          }]),
+      ...payload.blobs.map(blob => ({
+        fileKey: blob.fileKey,
+        ownerKind: 'responses-item-blob',
+        apiKeyId: item.apiKeyId,
+        itemId: item.id,
+        blobIndex: blob.blobIndex,
+      })),
+    ]);
     if (files.length === 0) return;
     await this.db
       .prepare(
         `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
          SELECT
            json_extract(value, '$.fileKey'),
-           'responses-item',
-           json_array(json_extract(value, '$.apiKeyId'), json_extract(value, '$.itemId')),
+           json_extract(value, '$.ownerKind'),
+           CASE
+             WHEN json_extract(value, '$.ownerKind') = 'responses-item-blob'
+             THEN json_array(
+               json_extract(value, '$.apiKeyId'),
+               json_extract(value, '$.itemId'),
+               CAST(json_extract(value, '$.blobIndex') AS INTEGER)
+             )
+             ELSE json_array(
+               json_extract(value, '$.apiKeyId'),
+               json_extract(value, '$.itemId')
+             )
+           END,
            'staged',
            ?
          FROM json_each(?)`,
@@ -250,6 +337,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     items: readonly StoredOpenAIResponsesItem[],
     refreshedAt: number,
     earliestVisibleCutoff: number,
+    polyHashKey: PolyHashKey,
   ): Promise<void> {
     const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
     const idsByApiKey = Map.groupBy(
@@ -258,9 +346,9 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     );
     const statements: SqlPreparedStatement[] = [];
     for (const [apiKeyId, scoped] of idsByApiKey) {
-      const expected = await mapSequentially(scoped, async item => ({
+      const expected = scoped.map(item => ({
         item,
-        payloadHash: await hashOpenAIResponsesJson(item.payload),
+        payloadHash: hashOpenAIResponsesJson(item.payload, polyHashKey),
       }));
       for (let index = 0; index < expected.length; index += OPENAI_RESPONSES_REFRESH_CHUNK_SIZE) {
         const chunk = expected.slice(index, index + OPENAI_RESPONSES_REFRESH_CHUNK_SIZE);
@@ -272,6 +360,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
              WHERE api_key_id = ?
                AND refreshed_at >= ?
                AND refreshed_at < ?
+               AND json_extract(payload_json, '$.version') = 2
                AND EXISTS (
                  SELECT 1 FROM expected
                  WHERE expected.id = responses_items.id
@@ -292,7 +381,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     const missing = items.find(item => !persisted.has(scopedOpenAIResponsesKey(item.apiKeyId, item.id)));
     if (missing !== undefined) throw new Error(`OpenAI Responses item disappeared before retention refresh: ${missing.id}`);
     for (const item of items) {
-      assertSameStoredOpenAIResponsesItem(item, persisted.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id))!);
+      assertSameStoredOpenAIResponsesItem(item, persisted.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id))!, polyHashKey);
     }
   }
 

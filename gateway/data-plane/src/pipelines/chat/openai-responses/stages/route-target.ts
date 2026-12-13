@@ -11,6 +11,7 @@ import {
   service,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import { materializeLazyTextInValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -68,12 +69,14 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
       return await scope.to.self(req);
     }
 
+    const materializedPayload = await materializeLazyTextInValue(req.payload, scope.services.fileStore);
+
     if (targetApi === 'anthropicMessages') {
       return await executePairwiseTranslation({
         sourceApi: 'openaiResponses',
         targetApi: 'anthropicMessages',
         model: req.model,
-        payload: req.payload,
+        payload: materializedPayload,
         scope,
         translate: (payload, options) => routeOpenAIResponsesViaAnthropicMessages({ ...payload, stream: true }, options),
         renderInputError: openaiResponsesInputError,
@@ -90,7 +93,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
         sourceApi: 'openaiResponses',
         targetApi: 'geminiGenerateContent',
         model: req.model,
-        payload: req.payload,
+        payload: materializedPayload,
         scope,
         translate: (payload, options) => routeOpenAIResponsesViaGeminiGenerateContent({ ...payload, stream: true }, options),
         renderInputError: openaiResponsesInputError,
@@ -102,7 +105,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
       sourceApi: 'openaiResponses',
       targetApi: 'openaiChatCompletions',
       model: req.model,
-      payload: req.payload,
+      payload: materializedPayload,
       scope,
       translate: (payload, options) => routeOpenAIResponsesViaOpenAIChatCompletions({ ...payload, stream: true }, options),
       renderInputError: error => openaiResponsesInputError(error),

@@ -1,4 +1,5 @@
 import { hashOpenAIResponsesJson } from '@floway-dev/gateway-repo';
+import type { PolyHashKey } from '@floway-dev/poly-hash';
 import { encodeHex } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
@@ -25,8 +26,8 @@ export const openaiResponsesItemId = (item: object): string | null => {
   return typeof id === 'string' && id.length > 0 ? id : null;
 };
 
-export const hashOpenAIResponsesItem = async (item: unknown): Promise<string> =>
-  await hashOpenAIResponsesJson(item);
+export const hashOpenAIResponsesItem = (item: unknown, polyHashKey: PolyHashKey): string =>
+  hashOpenAIResponsesJson(item, polyHashKey);
 
 export const createOpenAIResponsesStorageKey = (): string => {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -41,7 +42,7 @@ export const createOpenAIResponsesStorageKey = (): string => {
 const normalizeAssistantContentBlocks = (
   content: string | OpenAIResponsesAssistantInputContent[],
 ): string | OpenAIResponsesAssistantInputContent[] => {
-  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return content;
   let mutated = false;
   const next = content.map(block => {
     if (block.type !== 'input_text') return block;

@@ -1,11 +1,20 @@
 import type { OpenAIResponsesLoweredContentResult } from './agent-message.ts';
 import type { LowerRequestResult } from '../types.ts';
+import {
+  concatTextValues,
+  isTextValue,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesFunctionCallOutputItem,
   OpenAIResponsesInputContent,
 } from '@floway-dev/protocols/openai-responses';
+
+// `LazyText` rides inside canonical wire slots until outbound serialization or
+// cross-protocol translation so standalone-output wrapping stays O(1).
+const asWireText = (value: TextValue): string => value as unknown as string;
 
 // Codex renders standalone additional context as a user message wrapped in
 // `<external_{name}>` markers when `untrusted_as_tool_output` is disabled.
@@ -27,18 +36,21 @@ export const lowerOpenAIResponsesStandaloneToolOutputContent = (
   }
   const open = `<external_${item.name}>`;
   const close = `</external_${item.name}>`;
-  if (typeof item.output === 'string') {
-    return { ok: true, content: [{ type: 'input_text', text: `${open}${item.output}${close}` }] };
+  if (isTextValue(item.output)) {
+    return { ok: true, content: [{ type: 'input_text', text: asWireText(concatTextValues(open, item.output, close)) }] };
   }
 
   const content: OpenAIResponsesInputContent[] = [{ type: 'input_text', text: open }];
   for (const part of item.output) {
     const last = content.at(-1);
-    if (part.type === 'input_text' && last?.type === 'input_text') last.text += part.text;
-    else content.push(part);
+    if (part.type === 'input_text' && last?.type === 'input_text') {
+      last.text = asWireText(concatTextValues(last.text, part.text));
+    } else {
+      content.push(part);
+    }
   }
   const last = content.at(-1);
-  if (last?.type === 'input_text') last.text += close;
+  if (last?.type === 'input_text') last.text = asWireText(concatTextValues(last.text, close));
   else content.push({ type: 'input_text', text: close });
   return { ok: true, content };
 };

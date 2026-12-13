@@ -21,6 +21,7 @@ import type {
   WebSearchUsageAction,
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
+import type { PolyHashKey } from '@floway-dev/poly-hash';
 import type { AliasSelection, AliasTarget, AnnouncedMetadata, ModelKind, ModelPrefixConfig, UserPreferences } from '@floway-dev/protocols/common';
 import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 
@@ -550,8 +551,17 @@ export interface StoredOpenAIResponsesItemPayload {
 export interface OpenAIResponsesItemsRepo {
   lookupMany(apiKeyId: string, ids: readonly string[], earliestVisibleCutoff: number): Promise<StoredOpenAIResponsesItem[]>;
   lookupManyByItemHash(apiKeyId: string, hashes: readonly string[], earliestVisibleCutoff: number): Promise<StoredOpenAIResponsesItem[]>;
-  insertMany(items: readonly StoredOpenAIResponsesItem[], earliestVisibleCutoff: number): Promise<void>;
-  refreshMany(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number, earliestVisibleCutoff: number): Promise<void>;
+  insertMany(
+    items: readonly StoredOpenAIResponsesItem[],
+    earliestVisibleCutoff: number,
+    polyHashKey: PolyHashKey,
+  ): Promise<void>;
+  refreshMany(
+    items: readonly StoredOpenAIResponsesItem[],
+    refreshedAt: number,
+    earliestVisibleCutoff: number,
+    polyHashKey: PolyHashKey,
+  ): Promise<void>;
   deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number>;
   findOldestRefreshedAt(apiKeyId: string): Promise<number | null>;
   deleteAll(): Promise<void>;

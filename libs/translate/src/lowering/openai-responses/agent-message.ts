@@ -1,5 +1,10 @@
 import type { LowerRequestResult } from '../types.ts';
 import {
+  concatTextValues,
+  isTextValue,
+  type TextValue,
+} from '@floway-dev/protocols/common';
+import {
   isCodexAudioReference,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
@@ -29,21 +34,25 @@ const escapeXmlAttribute = (value: string): string =>
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;');
 
-const pushText = (content: OpenAIResponsesInputContent[], text: string): void => {
+// `LazyText` rides inside canonical wire slots until outbound serialization or
+// cross-protocol translation so lowering merges adjacent parts in O(1).
+const asWireText = (value: TextValue): string => value as unknown as string;
+
+const pushText = (content: OpenAIResponsesInputContent[], text: TextValue): void => {
   const last = content.at(-1);
   if (last?.type === 'input_text') {
-    last.text += text;
+    last.text = asWireText(concatTextValues(last.text, text));
     return;
   }
-  content.push({ type: 'input_text', text });
+  content.push({ type: 'input_text', text: asWireText(text) });
 };
 
 const pushTypedTextPart = (
   content: OpenAIResponsesInputContent[],
   type: 'summary_text' | 'reasoning_text' | 'refusal',
-  text: string,
+  text: TextValue,
 ): void => {
-  pushText(content, `\n<content type="${type}">${text}</content>`);
+  pushText(content, concatTextValues(`\n<content type="${type}">`, text, '</content>'));
 };
 
 const pushTypedImagePart = (
@@ -66,11 +75,21 @@ const validateNullableString = (
   return { ok: true, value };
 };
 
+const validateNullableTextValue = (
+  value: unknown,
+  path: string,
+): { readonly ok: true; readonly value: TextValue | null | undefined } | { readonly ok: false; readonly message: string; readonly param: string } => {
+  if (value !== undefined && value !== null && !isTextValue(value)) {
+    return { ok: false, message: `Invalid type for '${path}': expected a string or null.`, param: path };
+  }
+  return { ok: true, value };
+};
+
 const lowerAgentInputImage = (
   part: AgentContentFields,
   path: string,
 ): { readonly ok: true; readonly image: OpenAIResponsesInputImage } | { readonly ok: false; readonly message: string; readonly param: string } => {
-  const imageUrl = validateNullableString(part.image_url, `${path}.image_url`);
+  const imageUrl = validateNullableTextValue(part.image_url, `${path}.image_url`);
   if (!imageUrl.ok) return imageUrl;
   const fileId = validateNullableString(part.file_id, `${path}.file_id`);
   if (!fileId.ok) return fileId;
@@ -80,7 +99,7 @@ const lowerAgentInputImage = (
     ok: true,
     image: {
       type: 'input_image',
-      ...(imageUrl.value === undefined ? {} : { image_url: imageUrl.value }),
+      ...(imageUrl.value === undefined ? {} : { image_url: imageUrl.value === null ? null : asWireText(imageUrl.value) }),
       ...(fileId.value === undefined ? {} : { file_id: fileId.value }),
       ...(detail.value === undefined ? {} : { detail: detail.value }),
     },
@@ -119,7 +138,7 @@ export const lowerOpenAIResponsesAgentMessageContent = (
     case 'output_text':
     case 'text': {
       const text = (part as AgentContentFields).text;
-      if (typeof text !== 'string') {
+      if (!isTextValue(text)) {
         return { ok: false, message: `Invalid type for '${path}.text': expected a string.`, param: `${path}.text` };
       }
       pushText(content, text);
@@ -128,7 +147,7 @@ export const lowerOpenAIResponsesAgentMessageContent = (
     case 'summary_text':
     case 'reasoning_text': {
       const text = (part as AgentContentFields).text;
-      if (typeof text !== 'string') {
+      if (!isTextValue(text)) {
         return { ok: false, message: `Invalid type for '${path}.text': expected a string.`, param: `${path}.text` };
       }
       pushTypedTextPart(content, part.type, text);
@@ -136,7 +155,7 @@ export const lowerOpenAIResponsesAgentMessageContent = (
     }
     case 'refusal': {
       const refusal = (part as AgentContentFields).refusal;
-      if (typeof refusal !== 'string') {
+      if (!isTextValue(refusal)) {
         return { ok: false, message: `Invalid type for '${path}.refusal': expected a string.`, param: `${path}.refusal` };
       }
       pushTypedTextPart(content, part.type, refusal);

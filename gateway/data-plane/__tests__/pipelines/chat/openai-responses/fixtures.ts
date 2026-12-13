@@ -12,7 +12,7 @@ import {
   type TestPipelineEnv,
   type UpstreamHandlerMap,
 } from '../../common/test-fixtures.ts';
-import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
+import type { Repo } from '@floway-dev/gateway-repo';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
@@ -53,7 +53,7 @@ import {
 } from '@floway-dev/upstream';
 
 export const seedUpstreamModel = async (
-  repo: InMemoryRepo,
+  repo: Repo,
   options: {
     readonly upstreamId?: string;
     readonly kind?: UpstreamKind;

@@ -19,6 +19,11 @@ import {
   unwrapSecret,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
+import {
+  containsLazyText,
+  materializeLazyTextInValue,
+  type LazyTextBlobStore,
+} from '@floway-dev/protocols/common';
 
 const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
   headers.map(([name, value]): [string, string] => [name, unwrapSecret(value)]);
@@ -31,6 +36,7 @@ export interface SendHttpOptions {
   readonly fetcher: Fetcher;
   readonly signal: AbortSignal;
   readonly capture?: HttpCapture;
+  readonly fileStore?: LazyTextBlobStore;
 }
 
 export type SendHttpResult =
@@ -58,7 +64,21 @@ export const sendHttp = async (
     return { ok: false, error: abortedHttpTransportFailure(options.signal) };
   }
 
-  const serialized = serializeHttpRequestBody(req.body, req.headers);
+  let body = req.body;
+  if (body.kind === 'json' && containsLazyText(body.value)) {
+    if (options.fileStore === undefined) {
+      throw new Error('Cannot serialize LazyText JSON body without a fileStore');
+    }
+    body = {
+      kind: 'json',
+      value: await materializeLazyTextInValue(body.value, options.fileStore),
+    };
+    if (options.signal.aborted) {
+      return { ok: false, error: abortedHttpTransportFailure(options.signal) };
+    }
+  }
+
+  const serialized = serializeHttpRequestBody(body, req.headers);
   let wireBody: FetchInit['body'] = serialized.body;
   let recorder: HttpCaptureRecorder | undefined;
   if (options.capture !== undefined) {

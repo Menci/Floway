@@ -1,80 +1,156 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import {
+  BLOB_SPILL_THRESHOLD_BYTES,
   parseStoredOpenAIResponsesPayload,
   prepareStoredOpenAIResponsesPayload,
   writePreparedStoredOpenAIResponsesPayload,
 } from '../src/openai-responses-payload.ts';
 import { initFileStore } from '@floway-dev/platform';
+import { derivePolyHashKey } from '@floway-dev/poly-hash';
+import {
+  encodeBase64,
+  isLazyText,
+  materializeLazyTextInValue,
+  type LazyText,
+} from '@floway-dev/protocols/common';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
-const payload = (content: string) => ({
-  item: { type: 'message', id: 'msg_payload', role: 'assistant', content },
+const POLY_KEY = derivePolyHashKey('payload-test-secret', 'floway:egress-prefix:v2');
+
+const makeLargeBase64 = (rawBytes: number, seed: number): string => {
+  const bytes = new Uint8Array(rawBytes);
+  for (let i = 0; i < rawBytes; i++) bytes[i] = (i * 17 + seed) & 0xff;
+  return encodeBase64(bytes);
+};
+
+const makeLargeIncompressibleSkeleton = (): Record<string, unknown> => ({
+  type: 'message',
+  id: 'msg_big_skeleton',
+  role: 'user',
+  // Many distinct short (< 32 KiB) high-entropy keys/values so the skeleton
+  // itself stays inline-only yet compresses above 64 KiB.
+  content: Array.from({ length: 3_500 }, (_, i) => ({
+    type: 'input_text',
+    text: `${i}:${crypto.randomUUID()}`,
+  })),
 });
 
-const largeContent = (): string => Array.from({ length: 4_096 }, () => crypto.randomUUID()).join('');
-
-test('reads a fixed inline OpenAI Responses payload in the persisted format', async () => {
+test('ignores legacy v1 OpenAI Responses payloads by returning null', async () => {
   initFileStore(new MemoryFileStore());
-  const expected = {
-    item: { type: 'message', id: 'msg_persisted', role: 'assistant', content: 'persisted' },
-  };
-  const descriptor = JSON.stringify({
+  const legacyDescriptor = JSON.stringify({
     version: 1,
     storage: 'inline',
     encoding: 'gzip',
     payload: 'H4sIAAAAAAAAE0XKOwrAMAwE0btsrRPoMsHEizHEHyw1wfjuQVXKGd5GdTbohr+TUDSapUIIao60ck0uq+bMEKzxhEoWJ3WH4B7d2R2KH57zAX61IIJZAAAA',
   });
-  await expect(parseStoredOpenAIResponsesPayload('msg_persisted', descriptor, null)).resolves.toEqual(expected);
+  await expect(parseStoredOpenAIResponsesPayload('msg_legacy', legacyDescriptor, null)).resolves.toBeNull();
 });
 
-test('large OpenAI Responses payloads use an external file whose key is not embedded in payload JSON', async () => {
+test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8 into lazy blobs while keeping excluded keys and lone surrogates inline', async () => {
   const files = new MemoryFileStore();
   initFileStore(files);
-  const expected = payload(largeContent());
-  const prepared = await prepareStoredOpenAIResponsesPayload('msg_payload', 'key-a', expected);
-  if (prepared.file === null) throw new Error('expected payload to spill');
+  const getSpy = vi.spyOn(files, 'get');
 
-  expect(prepared.payloadJson).not.toContain(prepared.file.key);
-  await writePreparedStoredOpenAIResponsesPayload(prepared);
-  await expect(parseStoredOpenAIResponsesPayload('msg_payload', prepared.payloadJson, prepared.file.key)).resolves.toEqual(expected);
-  await expect(parseStoredOpenAIResponsesPayload('msg_payload', prepared.payloadJson, null))
-    .rejects.toThrow();
+  const img1 = `data:image/png;base64,${makeLargeBase64(30 * 1024, 1)}`;
+  const img2 = `data:image/jpeg;base64,${makeLargeBase64(30 * 1024, 2)}`;
+  const rawB64 = makeLargeBase64(30 * 1024, 3);
+  const largeUtf8 = `Start "quote"\n中文😀${'hello-utf8-text\n'.repeat(3_000)}`;
+  const largeArguments = JSON.stringify({ patch: 'p'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 1024) });
+  const largeEncrypted = 'e'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 1024);
+  const largeLoneSurrogate = `\ud800${'z'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 1024)}`;
+
+  const original = {
+    item: {
+      type: 'message',
+      id: 'msg_multi_blob',
+      role: 'user',
+      arguments: largeArguments,
+      encrypted_content: largeEncrypted,
+      fingerprint: largeEncrypted,
+      loneSurrogate: largeLoneSurrogate,
+      literalSentinel: { $flowayLazyText: 'not-a-lazy-text' },
+      content: [
+        { type: 'input_image', image_url: img1 },
+        { type: 'input_image', image_url: img2 },
+        { type: 'input_file', file_data: rawB64 },
+        { type: 'input_text', text: largeUtf8 },
+      ],
+    },
+  };
+
+  const prepared = await prepareStoredOpenAIResponsesPayload('msg_multi_blob', 'key-a', original, POLY_KEY, files);
+  expect(prepared.file).toBeNull();
+  expect(prepared.blobs).toHaveLength(4);
+  await writePreparedStoredOpenAIResponsesPayload(prepared, files);
+
+  getSpy.mockClear();
+  const parsed = await parseStoredOpenAIResponsesPayload('msg_multi_blob', prepared.payloadJson, null, files);
+  expect(getSpy).toHaveBeenCalledTimes(0);
+  expect(parsed).not.toBeNull();
+
+  const item = parsed!.item as {
+    arguments: unknown;
+    encrypted_content: unknown;
+    fingerprint: unknown;
+    loneSurrogate: unknown;
+    literalSentinel: unknown;
+    content: Array<Record<string, unknown>>;
+  };
+  expect(typeof item.arguments).toBe('string');
+  expect(item.arguments).toBe(largeArguments);
+  expect(typeof item.encrypted_content).toBe('string');
+  expect(typeof item.fingerprint).toBe('string');
+  expect(typeof item.loneSurrogate).toBe('string');
+  expect(item.loneSurrogate).toBe(largeLoneSurrogate);
+  expect(item.literalSentinel).toEqual({ $flowayLazyText: 'not-a-lazy-text' });
+
+  expect(isLazyText(item.content[0]!.image_url)).toBe(true);
+  expect((item.content[0]!.image_url as LazyText).chunks[0]).toEqual({ kind: 'inline', text: 'data:image/png;base64,' });
+  expect((item.content[0]!.image_url as LazyText).chunks[1]?.kind).toBe('blob');
+  expect(isLazyText(item.content[1]!.image_url)).toBe(true);
+  expect(isLazyText(item.content[2]!.file_data)).toBe(true);
+  expect(isLazyText(item.content[3]!.text)).toBe(true);
+
+  const materialized = await materializeLazyTextInValue(parsed!, files);
+  expect(materialized).toEqual(original);
+  expect(getSpy).toHaveBeenCalledTimes(4);
+
+  // Re-staging a LazyText payload allocates fresh owned blob keys for the new item.
+  const restaged = await prepareStoredOpenAIResponsesPayload('msg_copied', 'key-a', parsed!, POLY_KEY, files);
+  expect(restaged.blobs).toHaveLength(4);
+  for (let i = 0; i < 4; i++) {
+    expect(restaged.blobs[i]!.fileKey).not.toBe(prepared.blobs[i]!.fileKey);
+  }
+  await writePreparedStoredOpenAIResponsesPayload(restaged, files);
+  const parsedCopy = await parseStoredOpenAIResponsesPayload('msg_copied', restaged.payloadJson, null, files);
+  expect(await materializeLazyTextInValue(parsedCopy!, files)).toEqual(original);
 });
 
-test('spilled payload reads verify file integrity', async () => {
-  const files = new MemoryFileStore();
-  initFileStore(files);
-  const prepared = await prepareStoredOpenAIResponsesPayload(
-    'msg_payload',
-    'key-a',
-    payload(largeContent()),
-  );
-  if (prepared.file === null) throw new Error('expected payload to spill');
-
-  await files.put(prepared.file.key, new Uint8Array([1, 2, 3]));
-  await expect(parseStoredOpenAIResponsesPayload('msg_payload', prepared.payloadJson, prepared.file.key))
-    .rejects.toThrow();
-});
-
-test('explicit per-request fileStore isolates spilled payload reads and writes from global singleton', async () => {
+test('large structural skeletons still spill to an external skeleton file with integrity checks and per-request fileStore isolation', async () => {
   const globalFiles = new MemoryFileStore();
   const requestFiles = new MemoryFileStore();
   initFileStore(globalFiles);
 
-  const original = payload(largeContent());
-  const prepared = await prepareStoredOpenAIResponsesPayload('msg_isolated', 'key-a', original);
-  if (prepared.file === null) throw new Error('expected payload to spill');
+  const original = { item: makeLargeIncompressibleSkeleton() };
+  const prepared = await prepareStoredOpenAIResponsesPayload('msg_skeleton', 'key-a', original, POLY_KEY, requestFiles);
+  if (prepared.file === null) throw new Error('expected large skeleton to spill');
+  expect(prepared.blobs).toHaveLength(0);
+  expect(prepared.payloadJson).not.toContain(prepared.file.key);
 
   await writePreparedStoredOpenAIResponsesPayload(prepared, requestFiles);
   expect(await globalFiles.get(prepared.file.key)).toBeNull();
   expect(await requestFiles.get(prepared.file.key)).not.toBeNull();
 
-  const restored = await parseStoredOpenAIResponsesPayload(
-    'msg_isolated',
-    prepared.payloadJson,
-    prepared.file.key,
-    requestFiles,
-  );
-  expect(restored).toEqual(original);
+  await expect(
+    parseStoredOpenAIResponsesPayload('msg_skeleton', prepared.payloadJson, prepared.file.key, requestFiles),
+  ).resolves.toEqual(original);
+  await expect(
+    parseStoredOpenAIResponsesPayload('msg_skeleton', prepared.payloadJson, null, requestFiles),
+  ).rejects.toThrow();
+
+  await requestFiles.put(prepared.file.key, new Uint8Array([1, 2, 3]));
+  await expect(
+    parseStoredOpenAIResponsesPayload('msg_skeleton', prepared.payloadJson, prepared.file.key, requestFiles),
+  ).rejects.toThrow();
 });

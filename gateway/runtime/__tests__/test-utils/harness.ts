@@ -256,12 +256,14 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
     const repo = new InMemoryRepo();
     initRepo(repo);
     initExternalResourceFetcher(() => Promise.resolve(new Response(null, { status: 404 })));
-    initFileStore(new MemoryFileStore());
+    const fileStore = new MemoryFileStore();
+    initFileStore(fileStore);
     initImageCacheStore(createInMemoryImageCacheStore());
     const imageProcessor = createInMemoryImageProcessor();
     installDumpStubs(initDumpStore, initDumpBroker);
     initGatewayRuntimeBindingsResolver(() => ({
       repo: getRepo(),
+      fileStore,
       imageProcessor,
       externalResourceFetcher: getExternalResourceFetcher(),
       dumpStore: getDumpStore(),

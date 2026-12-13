@@ -30,11 +30,19 @@ import {
 import { sleep } from '@floway-dev/platform';
 import { dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
 import {
+  concatTextValues,
+  createLazyText,
   decodeForgivingBase64,
   encodeHex,
   isImageMediaType,
   isJsonObject,
+  isLazyText,
+  isTextValue,
+  isTextValueNonEmpty,
+  materializeLazyText,
   mediaTypeEssence,
+  type LazyText,
+  type LazyTextBlobStore,
   type OpenAIErrorBodyEx,
 } from '@floway-dev/protocols/common';
 import {
@@ -314,9 +322,69 @@ const integerInRange = (value: unknown, param: string, min: number, max: number)
 };
 
 // https://developers.openai.com/api/docs/guides/tools-image-generation
+const resolveNonEmptyText = (
+  value: unknown,
+  materializedBlobs: ReadonlyMap<string, string>,
+): string | null => {
+  if (typeof value === 'string') return value.length > 0 ? value : null;
+  if (!isLazyText(value)) return null;
+  const parts: string[] = [];
+  for (const chunk of value.chunks) {
+    if (chunk.kind === 'inline') {
+      parts.push(chunk.text);
+    } else {
+      const resolved = materializedBlobs.get(chunk.blob.fileKey);
+      if (resolved === undefined) {
+        throw new Error(`Unmaterialized LazyText blob in image_generation edit source: ${chunk.blob.fileKey}`);
+      }
+      parts.push(resolved);
+    }
+  }
+  const joined = parts.join('');
+  return joined.length > 0 ? joined : null;
+};
+
+const materializeEditSourceBlobs = async (
+  tools: readonly OpenAIResponsesTool[],
+  input: readonly CanonicalOpenAIResponsesInputItem[],
+  fileStore: LazyTextBlobStore,
+): Promise<ReadonlyMap<string, string>> => {
+  const lazyValues: LazyText[] = [];
+  for (const tool of tools) {
+    if (!isHostedImageGenerationTool(tool)) continue;
+    const maskField = tool.input_image_mask;
+    if (typeof maskField === 'object' && maskField !== null && !Array.isArray(maskField)) {
+      const maskUrl = (maskField as { image_url?: unknown }).image_url;
+      if (isLazyText(maskUrl)) lazyValues.push(maskUrl);
+    }
+  }
+  for (const [inputIndex, item] of input.entries()) {
+    for (const { image } of inputImagesOf(item, inputIndex)) {
+      if (isLazyText(image.image_url)) lazyValues.push(image.image_url);
+    }
+    if (item.type === 'image_generation_call' && isLazyText(item.result)) {
+      lazyValues.push(item.result);
+    }
+  }
+  if (lazyValues.length === 0) return new Map();
+
+  const blobCache = new Map<string, Promise<string>>();
+  const materialized = new Map<string, string>();
+  await Promise.all(lazyValues.flatMap(lazy =>
+    lazy.chunks.flatMap(chunk => {
+      if (chunk.kind !== 'blob' || materialized.has(chunk.blob.fileKey)) return [];
+      const singleChunk = createLazyText([chunk]) as LazyText;
+      return [materializeLazyText(singleChunk, fileStore, blobCache).then(text => {
+        materialized.set(chunk.blob.fileKey, text);
+      })];
+    })));
+  return materialized;
+};
+
 const validateHostedImageGenerationEntry = (
   tool: OpenAIResponsesImageGenerationTool,
   toolPath: string,
+  materializedBlobs: ReadonlyMap<string, string>,
 ): PrepareConfigResult => {
   const path = (field: string): string => `${toolPath}.${field}`;
 
@@ -384,8 +452,8 @@ const validateHostedImageGenerationEntry = (
           code: 'unsupported_image_source',
         }
       : null;
-    const maskUrl = maskInput.image_url;
-    if (typeof maskUrl !== 'string' || maskUrl.length === 0) {
+    const maskUrl = resolveNonEmptyText(maskInput.image_url, materializedBlobs);
+    if (maskUrl === null) {
       if (fileIdError !== null) return { ok: false, error: fileIdError };
       return { ok: false, error: invalidValue(path('input_image_mask'), maskField, ['{ image_url }']) };
     }
@@ -433,11 +501,12 @@ const validateHostedImageGenerationEntry = (
 const prepareImageGenerationConfig = (
   tools: readonly OpenAIResponsesTool[],
   paths: readonly string[] = tools.map((_, index) => `tools[${index}]`),
+  materializedBlobs: ReadonlyMap<string, string> = new Map(),
 ): PrepareConfigResult => {
   let config: ImageGenerationConfig | undefined;
   for (const [i, tool] of tools.entries()) {
     if (!isHostedImageGenerationTool(tool)) continue;
-    const validated = validateHostedImageGenerationEntry(tool, paths[i]!);
+    const validated = validateHostedImageGenerationEntry(tool, paths[i]!, materializedBlobs);
     if (!validated.ok) return validated;
     config = validated.config;
   }
@@ -668,12 +737,13 @@ interface ImageSourceInspection {
 const inspectImageSourcesWithCache = (
   input: readonly CanonicalOpenAIResponsesInputItem[],
   decodedSources: Map<string, ImageSource | null>,
+  materializedBlobs: ReadonlyMap<string, string>,
 ): ImageSourceInspection => {
   const sources: ImageSourceReference[] = [];
   let issue: ImageSourceIssue | undefined;
   for (const [inputIndex, item] of input.entries()) {
     for (const { image, path } of inputImagesOf(item, inputIndex)) {
-      const imageUrl = typeof image.image_url === 'string' && image.image_url.length > 0 ? image.image_url : null;
+      const imageUrl = resolveNonEmptyText(image.image_url, materializedBlobs);
       const fileId = typeof image.file_id === 'string' && image.file_id.length > 0 ? image.file_id : null;
       if (imageUrl !== null && fileId !== null) {
         return {
@@ -729,27 +799,32 @@ const inspectImageSourcesWithCache = (
         };
       }
     }
-    if (item.type === 'image_generation_call' && typeof item.result === 'string' && item.result.length > 0) {
-      const fallbackMime = item.output_format === 'jpeg' ? 'image/jpeg' : 'image/png';
-      const decoded = decodeInlineImage(item.result, fallbackMime, decodedSources);
-      if (decoded === null) {
-        return {
-          sources,
-          issue: {
-            kind: 'invariant',
-            message: `Stored image_generation_call at input[${inputIndex}] contains invalid result bytes.`,
-          },
-        };
+    if (item.type === 'image_generation_call') {
+      const resultText = resolveNonEmptyText(item.result, materializedBlobs);
+      if (resultText !== null) {
+        const fallbackMime = item.output_format === 'jpeg' ? 'image/jpeg' : 'image/png';
+        const decoded = decodeInlineImage(resultText, fallbackMime, decodedSources);
+        if (decoded === null) {
+          return {
+            sources,
+            issue: {
+              kind: 'invariant',
+              message: `Stored image_generation_call at input[${inputIndex}] contains invalid result bytes.`,
+            },
+          };
+        }
+        sources.push(decoded);
       }
-      sources.push(decoded);
     }
   }
   return { sources, ...(issue === undefined ? {} : { issue }) };
 };
 
-const createImageSourceInspector = (): ((input: readonly CanonicalOpenAIResponsesInputItem[]) => ImageSourceInspection) => {
+const createImageSourceInspector = (
+  materializedBlobs: ReadonlyMap<string, string>,
+): ((input: readonly CanonicalOpenAIResponsesInputItem[]) => ImageSourceInspection) => {
   const decodedSources = new Map<string, ImageSource | null>();
-  return input => inspectImageSourcesWithCache(input, decodedSources);
+  return input => inspectImageSourcesWithCache(input, decodedSources, materializedBlobs);
 };
 
 const resolveImageOperation = (
@@ -1213,14 +1288,14 @@ const expandImageGenerationCall = (
     : JSON.stringify({ ok: true, status: 'completed', id });
   const feedback: HostedToolHistoryExpansion['feedback'] = [];
 
-  if (item.status !== 'failed' && typeof item.result === 'string' && item.result.length > 0) {
+  if (item.status !== 'failed' && isTextValue(item.result) && isTextValueNonEmpty(item.result)) {
     const mime = item.output_format === 'jpeg' ? 'image/jpeg' : 'image/png';
     feedback.push({
       type: 'message',
       role: 'user',
       content: [
         { type: 'input_text', text: 'Generated image:' },
-        { type: 'input_image', image_url: `data:${mime};base64,${item.result}`, detail: 'auto' },
+        { type: 'input_image', image_url: concatTextValues(`data:${mime};base64,`, item.result) as unknown as string, detail: 'auto' },
       ],
     });
   }
@@ -1258,7 +1333,8 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
     };
   }
 
-  const prepared = prepareImageGenerationConfig(tools, declarations.map(entry => entry.path));
+  const materializedBlobs = await materializeEditSourceBlobs(tools, payload.input, scope.services.fileStore);
+  const prepared = prepareImageGenerationConfig(tools, declarations.map(entry => entry.path), materializedBlobs);
   if (!prepared.ok) {
     return {
       type: 'invalid-request',
@@ -1268,7 +1344,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
     };
   }
   const config = prepared.config;
-  const inspectSources = createImageSourceInspector();
+  const inspectSources = createImageSourceInspector(materializedBlobs);
   const initialInspection = inspectSources(payload.input);
   const initialOperation = resolveImageOperation(config, initialInspection);
   if (!initialOperation.ok) {

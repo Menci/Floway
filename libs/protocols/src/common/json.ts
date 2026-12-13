@@ -1,3 +1,5 @@
+import { isLazyText } from './lazy-text.ts';
+
 export type JsonObject = Record<string, unknown>;
 
 // Preserve every number token that the parsed JavaScript value would not serialize identically.
@@ -349,4 +351,4 @@ export const jsonInteger = (value: bigint): number | { readonly rawJSON: string 
 };
 
 export const isJsonObject = (value: unknown): value is JsonObject =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+  typeof value === 'object' && value !== null && !Array.isArray(value) && !isLazyText(value);

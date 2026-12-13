@@ -15,9 +15,11 @@ import {
 import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
 import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
-import { compose, getHeader, ok } from '@floway-dev/pipeline';
+import { compose, defineStep, getHeader, ok, required, service } from '@floway-dev/pipeline';
+import { containsLazyText, materializeLazyTextInValue } from '@floway-dev/protocols/common';
 import {
   fillEmptyNamespaceDescriptions,
+  type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesResultEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
@@ -34,6 +36,8 @@ import {
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
   upstreamSpace,
   type DecodeOpenAIResponsesCompactFn,
+  type OpenAIResponsesAction,
+  type UpstreamServices,
 } from '@floway-dev/upstream';
 
 const decodeCopilotCompactionResult: DecodeOpenAIResponsesCompactFn = (
@@ -63,6 +67,36 @@ const decodeCopilotCompactionResult: DecodeOpenAIResponsesCompactFn = (
   return ok(compactionResponse(req.payload.input, raw));
 };
 
+// Copilot synthesizes compaction output by echoing recent `req.payload.input`
+// messages back to the client, so materialize any `LazyText` before compact
+// dispatch and response synthesis.
+const copilotOpenAIResponsesMaterializeCompactInputStage = defineStep({
+  name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:materialize-compact-input`,
+  services: service<UpstreamServices>(),
+  request: {
+    needs: {
+      payload: required<CanonicalOpenAIResponsesPayload>(),
+      action: required<OpenAIResponsesAction>(),
+    },
+    provides: {
+      payload: required<CanonicalOpenAIResponsesPayload>(),
+    },
+  },
+  execute: async (req, scope) => {
+    if (req.action !== 'compact' || !containsLazyText(req.payload)) {
+      return await scope.next(req);
+    }
+    const fileStore = scope.services.fileStore;
+    if (fileStore === undefined) {
+      throw new Error('Cannot materialize LazyText OpenAI Responses compact input without a fileStore');
+    }
+    return await scope.next({
+      ...req,
+      payload: await materializeLazyTextInValue(req.payload, fileStore),
+    });
+  },
+});
+
 export const copilotOpenAIResponsesPipeline = compose({
   name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}`,
   spaces: [upstreamSpace, protocolOpSpaces.openaiResponses, copilotAuthSpace],
@@ -70,6 +104,7 @@ export const copilotOpenAIResponsesPipeline = compose({
   response: OPERATION_RESPONSE,
   stages: [
     copilotOpenAIResponsesSelectVariantStage,
+    copilotOpenAIResponsesMaterializeCompactInputStage,
     createCopilotCompressImagesStage({
       name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:compress-images`,
       compress: compressResponsesPayload,

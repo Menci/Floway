@@ -15,7 +15,7 @@ import {
 import type { AuthFailure, GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
 import { createLocalWebSearchService, type LocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { Fetcher } from '@floway-dev/http';
-import type { ExternalResourceFetcher, ImageProcessor } from '@floway-dev/platform';
+import type { ExternalResourceFetcher, FileStore, ImageProcessor } from '@floway-dev/platform';
 import type { PolyHashKey } from '@floway-dev/poly-hash';
 import {
   deriveUpstreamResponsesPrefixHashKey,
@@ -31,7 +31,7 @@ import {
 // secret-derived state when the request finishes.
 const responsesPrefixHashKeyCache = new WeakMap<GatewayAuth, PolyHashKey>();
 
-const responsesPrefixHashKeyFor = (auth: GatewayAuth): PolyHashKey => {
+export const responsesPrefixHashKeyFor = (auth: GatewayAuth): PolyHashKey => {
   let key = responsesPrefixHashKeyCache.get(auth);
   if (key === undefined) {
     key = deriveUpstreamResponsesPrefixHashKey(serverSecretBytes(auth.apiKey.serverSecret));
@@ -68,6 +68,7 @@ export interface GatewayServices extends UpstreamServices {
   readonly startedAt: number;
   readonly runtimeLocation: string;
   readonly gatewayRepo: Repo;
+  readonly fileStore: FileStore;
   readonly imageProcessor: ImageProcessor;
   readonly dump: DumpAccumulator | null;
   readonly externalResourceFetcher: ExternalResourceFetcher;
@@ -150,6 +151,7 @@ export const createGatewayServices = (options: {
       () => responsesPrefixHashKeyFor(auth),
     ),
     gatewayRepo: bindings.repo,
+    fileStore: bindings.fileStore,
     imageProcessor: bindings.imageProcessor,
     dump,
     externalResourceFetcher,

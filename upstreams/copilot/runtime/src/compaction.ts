@@ -8,6 +8,7 @@
 //   https://github.com/openai/codex/blob/3d805abdf09093bfa806f359a5adc6514766c420/codex-rs/core/src/compact_remote_v2.rs#L439-L501
 //   https://github.com/openai/codex/blob/3d805abdf09093bfa806f359a5adc6514766c420/codex-rs/utils/string/src/truncate.rs#L71-L74
 
+import { isTextValue, textValueByteLength } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesCompactionItem,
@@ -34,10 +35,9 @@ const RETAINED_ROLES = new Set(['user', 'assistant', 'developer', 'system']);
 // with non-text content costing nothing.
 const RETAINED_BUDGET_TOKENS = 64_000;
 const APPROX_BYTES_PER_TOKEN = 4;
-const encoder = new TextEncoder();
 
 const normalizeContent = <Content extends OpenAIResponsesAssistantInputContent>(content: string | Content[]): (Content | OpenAIResponsesInputText)[] => {
-  if (typeof content === 'string') return [{ type: 'input_text', text: content }];
+  if (isTextValue(content)) return [{ type: 'input_text', text: content as string }];
   return content.map(part => (part.type === 'output_text' ? { ...part, type: 'input_text' } : part));
 };
 
@@ -63,7 +63,7 @@ export const compactionResponse = (input: CanonicalOpenAIResponsesInputItem[], g
       : { role: item.role, content: normalizeContent(item.content) };
     const tokens = message.content.reduce((sum, part) =>
       part.type === 'input_text'
-        ? sum + Math.ceil(encoder.encode(part.text).length / APPROX_BYTES_PER_TOKEN)
+        ? sum + Math.ceil(textValueByteLength(part.text) / APPROX_BYTES_PER_TOKEN)
         : sum, 0);
     used += Math.max(tokens, 1);
     if (used > RETAINED_BUDGET_TOKENS && kept.length > 0) break;

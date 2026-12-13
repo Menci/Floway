@@ -12,7 +12,8 @@ import { installDumpStubs, type DumpStubHandle } from '@floway-dev/gateway-dump/
 import type { ApiKey, Repo, User } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { initGatewayRuntimeBindingsResolver, type GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
-import { createInMemoryImageProcessor } from '@floway-dev/test-utils';
+import type { FileStore } from '@floway-dev/platform';
+import { createInMemoryImageProcessor, MemoryFileStore } from '@floway-dev/test-utils';
 import {
   upstreamRegistry,
   type ProtocolOp,
@@ -106,6 +107,7 @@ export const makeTestCandidate = (overrides: {
 
 export interface TestPipelineEnv {
   readonly repo: InMemoryRepo;
+  readonly fileStore: FileStore;
   readonly dumpStubs: DumpStubHandle;
   readonly bindings: GatewayRuntimeBindings;
   readonly services: GatewayServices;
@@ -115,14 +117,17 @@ export const createTestPipelineEnv = (options: {
   readonly auth?: Partial<GatewayAuth>;
   readonly dump?: DumpAccumulator | null;
   readonly runtimeLocation?: string;
-  readonly repo?: InMemoryRepo;
+  readonly repo?: Repo;
+  readonly fileStore?: FileStore;
 } = {}): TestPipelineEnv => {
   installMockUpstreamRegistrations();
   resetCompiledDataPlaneForTesting();
   const repo = options.repo ?? new InMemoryRepo();
+  const fileStore = options.fileStore ?? new MemoryFileStore();
   const dumpStubs = installDumpStubs(() => {}, () => {});
   const bindings: GatewayRuntimeBindings = {
-    repo: repo as Repo,
+    repo,
+    fileStore,
     imageProcessor: createInMemoryImageProcessor(),
     externalResourceFetcher: async () => new Response(null, { status: 404 }),
     dumpStore: dumpStubs.store,
@@ -136,7 +141,7 @@ export const createTestPipelineEnv = (options: {
     bindings,
     dump: options.dump ?? null,
   });
-  return { repo, dumpStubs, bindings, services };
+  return { repo: repo as InMemoryRepo, fileStore, dumpStubs, bindings, services };
 };
 
 export const makeTestUpstreamRegistration = (

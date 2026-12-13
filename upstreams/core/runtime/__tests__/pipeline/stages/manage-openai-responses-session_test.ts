@@ -44,10 +44,17 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
+  createPolyHasher,
   hashUtf8String,
   type PolyHashDigest,
   type PolyHashKey,
 } from '@floway-dev/poly-hash';
+import {
+  createLazyText,
+  encodeBase64,
+  writeJsonStringContent,
+  type ExternalBlobRef,
+} from '@floway-dev/protocols/common';
 import {
   toOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesInputItem,
@@ -1036,5 +1043,118 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       { type: 'message', role: 'assistant', content: `R${triggerTurn}` },
     ]);
     expect(await store.lookupLongestPrefix(upstream.id, [unmatchableTriggerHash], 0)).toBeNull();
+  });
+
+  it('produces exact same v2 prefix_hash for LazyText blobs (base64 data URLs, wrapped UTF-8, and assistant parts) as flat strings', () => {
+    const key = TEST_KEY_A;
+    const seed = computeUpstreamResponsesPrefixSeed(key, 'scope-lazy', 'gpt-5');
+
+    const pngBytes = new Uint8Array(40 * 1024);
+    for (let i = 0; i < pngBytes.length; i++) pngBytes[i] = (i * 43 + 7) & 0xff;
+    const pngBase64 = encodeBase64(pngBytes);
+    const imgBlob: ExternalBlobRef = {
+      fileKey: 'blobs/png-1.bin',
+      encoding: 'base64-binary',
+      rawByteLength: pngBytes.byteLength,
+      textByteLength: pngBase64.length,
+      jsonEscapedByteLength: pngBase64.length,
+      sha256: 'aa'.repeat(32),
+      jsonEscapedPolyHash: hashUtf8String(key, pngBase64),
+    };
+
+    const utf8Text = `Line 1 "quoted" \\ slash\nLine 2\t中文😀\r\n${'segment-'.repeat(5_000)}`;
+    const utf8Hasher = createPolyHasher(key);
+    writeJsonStringContent(utf8Text, chunk => {
+      utf8Hasher.updateUtf8String(chunk);
+    });
+    const utf8Digest = utf8Hasher.digest();
+    const utf8BytesLen = new TextEncoder().encode(utf8Text).byteLength;
+    const utf8Blob: ExternalBlobRef = {
+      fileKey: 'blobs/utf8-1.txt',
+      encoding: 'utf8',
+      rawByteLength: utf8BytesLen,
+      textByteLength: utf8BytesLen,
+      jsonEscapedByteLength: utf8Digest.byteLength,
+      sha256: 'bb'.repeat(32),
+      jsonEscapedPolyHash: utf8Digest,
+    };
+
+    const lazyDataUrl = createLazyText([
+      { kind: 'inline', text: 'data:image/png;base64,' },
+      { kind: 'blob', blob: imgBlob },
+    ]);
+    const lazyWrappedToolText = createLazyText([
+      { kind: 'inline', text: '<external_tool>' },
+      { kind: 'blob', blob: utf8Blob },
+      { kind: 'inline', text: '</external_tool>' },
+    ]);
+    const lazyAssistantText = createLazyText([
+      { kind: 'blob', blob: utf8Blob },
+    ]);
+
+    const flatItems: CanonicalOpenAIResponsesInputItem[] = [
+      {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_image', image_url: `data:image/png;base64,${pngBase64}` },
+          { type: 'input_text', text: `<external_tool>${utf8Text}</external_tool>` },
+        ],
+      },
+      {
+        type: 'message',
+        role: 'assistant',
+        content: [
+          { type: 'output_text', text: 'Prefix: ' },
+          { type: 'output_text', text: utf8Text },
+          { type: 'output_text', text: utf8Text, prompt_cache_breakpoint: { mode: 'explicit' } },
+        ],
+      } as unknown as CanonicalOpenAIResponsesInputItem,
+      {
+        type: 'message',
+        role: 'assistant',
+        content: ' tail',
+      },
+    ];
+
+    const lazyItems: CanonicalOpenAIResponsesInputItem[] = [
+      {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_image', image_url: lazyDataUrl as unknown as string },
+          { type: 'input_text', text: lazyWrappedToolText as unknown as string },
+        ],
+      },
+      {
+        type: 'message',
+        role: 'assistant',
+        content: [
+          { type: 'output_text', text: 'Prefix: ' },
+          { type: 'output_text', text: lazyAssistantText as unknown as string },
+          { type: 'output_text', text: lazyAssistantText as unknown as string, prompt_cache_breakpoint: { mode: 'explicit' } },
+        ],
+      } as unknown as CanonicalOpenAIResponsesInputItem,
+      {
+        type: 'message',
+        role: 'assistant',
+        content: ' tail',
+      },
+    ];
+
+    const flatHash = advanceUpstreamResponsesPrefixHashMany(key, seed, flatItems);
+    const lazyHash = advanceUpstreamResponsesPrefixHashMany(key, seed, lazyItems);
+    expect(lazyHash).toMatch(/^v2:[0-9a-f]{64}$/);
+    expect(lazyHash).toBe(flatHash);
+
+    const flatScan = scanOpenAIResponsesPrefixCandidates(key, seed, [
+      ...flatItems,
+      { type: 'message', role: 'user', content: 'next turn' },
+    ]);
+    const lazyScan = scanOpenAIResponsesPrefixCandidates(key, seed, [
+      ...lazyItems,
+      { type: 'message', role: 'user', content: 'next turn' },
+    ]);
+    expect(lazyScan.candidatesDesc).toEqual(flatScan.candidatesDesc);
   });
 });

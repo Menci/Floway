@@ -23,7 +23,7 @@ import {
   type Result,
   type Space,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import type { HttpRequestBody, LazyTextBlobStore } from '@floway-dev/protocols/common';
 import type { UpstreamSnapshot, UpstreamModel } from '@floway-dev/upstream-shared';
 
 // Direct HTTP service composition: `fetcher(upstream)` provides pure
@@ -38,6 +38,7 @@ export interface UpstreamServices {
   readonly http: UpstreamHttpService;
   readonly repo: UpstreamRuntimeRepo;
   readonly responsesSession?: UpstreamResponsesSessionStore;
+  readonly fileStore?: LazyTextBlobStore;
 }
 
 interface UpstreamRequest {
