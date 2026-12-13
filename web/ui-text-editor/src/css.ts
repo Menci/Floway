@@ -1,3 +1,5 @@
+import { monoCss } from '@floway-dev/web-winui/css';
+
 // WinUI 3 surfaces for the in-context UI text editor overlay, hosted inside a
 // native manual top-layer popover that re-promotes when editor surfaces open.
 export const uiTextEditorCss = `
@@ -75,9 +77,7 @@ export const uiTextEditorCss = `
   background-color: var(--winui-acrylic-in-app-fill-default);
   color: var(--winui-text-fill-primary);
   box-shadow: 0 4px 12px var(--winui-tooltip-shadow-color);
-  font-family: var(--fontFamilyMonospace);
-  font-size: calc(var(--fontSizeBase200) - 1px);
-  line-height: 16px;
+  ${monoCss(200)}
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -220,9 +220,7 @@ export const uiTextEditorCss = `
 }
 
 .floway-ui-text-editor-header-key {
-  font-family: var(--fontFamilyMonospace);
-  font-size: calc(var(--fontSizeBase300) - 1px);
-  line-height: var(--lineHeightBase300);
+  ${monoCss(300)}
   font-weight: 500;
   color: var(--winui-text-fill-primary);
   overflow: hidden;
@@ -303,9 +301,7 @@ export const uiTextEditorCss = `
 
 .floway-ui-text-editor-key-option-key {
   width: 100%;
-  font-family: var(--fontFamilyMonospace);
-  font-size: calc(var(--fontSizeBase200) - 1px);
-  line-height: 16px;
+  ${monoCss(200)}
   color: var(--winui-text-fill-secondary);
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -503,9 +499,7 @@ export const uiTextEditorCss = `
 }
 
 .floway-ui-text-editor-entry-key {
-  font-family: var(--fontFamilyMonospace);
-  font-size: calc(var(--fontSizeBase300) - 1px);
-  line-height: var(--lineHeightBase300);
+  ${monoCss(300)}
   color: var(--winui-text-fill-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -569,8 +563,7 @@ export const uiTextEditorCss = `
 }
 
 .floway-ui-text-editor-session-key {
-  font-family: var(--fontFamilyMonospace);
-  font-size: calc(var(--fontSizeBase200) - 1px);
+  ${monoCss(200)}
   color: var(--winui-text-fill-tertiary);
   margin-inline-start: 8px;
 }

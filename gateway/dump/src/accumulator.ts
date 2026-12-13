@@ -84,7 +84,8 @@ const resolveUpstreamRef = async (repo: DumpUpstreamLookup, id: string | null): 
 // response (`streamed: true`).
 export class DumpAccumulator {
   readonly exchanges: DumpCapture['exchanges'] = [];
-  readonly httpCapture: HttpCapture = createHttpCapture(this.exchanges);
+  private readonly httpCaptureSession = createHttpCapture(this.exchanges);
+  readonly httpCapture: HttpCapture = this.httpCaptureSession.capture;
   private readonly events: DumpStreamEvent[] = [];
   private _sentPayloadBytes = 0;
   private model: string | null = null;
@@ -227,6 +228,8 @@ export class DumpAccumulator {
   // Persists a response whose bytes were already captured inside the host's
   // single ReadableStream or WebSocket turn (no `response.body.tee()`).
   async writeCaptured(response: DumpResponseCaptureInput): Promise<void> {
+    await this.httpCaptureSession.finalize();
+
     // ULID-from-completedAt keeps ids increasing with row creation time; the
     // random tail provides the deterministic tie-breaker for one millisecond.
     const completedAt = Date.now();

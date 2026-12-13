@@ -89,7 +89,7 @@ describe('@floway-dev/poly-hash', () => {
     expect(hashBytes(key, new Uint8Array(0))).toEqual(EMPTY_POLY_HASH_DIGEST);
     expect(hashUtf8String(key, '')).toEqual(EMPTY_POLY_HASH_DIGEST);
 
-    const lengths = [0, 1, 2, 16, 17, 63, 64, 65, 255, 256, 257, 511, 512, 513, 1024, 4099];
+    const lengths = [0, 1, 2, 16, 17, 63, 64, 65, 255, 256, 257, 1023, 1024, 1025, 2048, 2500, 4099];
     for (const length of lengths) {
       const randomBuf = deterministicBytes(length, length * 31 + 7);
       expect(hashBytes(key, randomBuf)).toEqual(referenceHashBytes(r, randomBuf));
@@ -157,15 +157,25 @@ describe('@floway-dev/poly-hash', () => {
     expect(combinePolyHash(key, da, dd)).toEqual(da);
     expect(combinePolyHash(key, dd, da)).toEqual(da);
 
-    // Exercise exact high-32-bit exponentiation (> 2^32) and carry boundaries near p - 1.
-    const leftEdge: PolyHashDigest = { hash: REFERENCE_PRIME - 1n, byteLength: 100 };
-    const rightBigLen: PolyHashDigest = { hash: REFERENCE_PRIME - 2n, byteLength: 0x1_0000_0105 };
-    const combined = combinePolyHash(key, leftEdge, rightBigLen);
-    const expectedHash = (leftEdge.hash * referenceModPow(r, BigInt(rightBigLen.byteLength), REFERENCE_PRIME) + rightBigLen.hash) % REFERENCE_PRIME;
-    expect(combined).toEqual({
-      hash: expectedHash,
-      byteLength: leftEdge.byteLength + rightBigLen.byteLength,
-    });
+    // Exercise exact high-32-bit exponentiation (`2^32 + 1` and `2^53 - 2`, exercising bit 52
+    // and reaching `Number.MAX_SAFE_INTEGER` total byteLength) near `p - 1`.
+    const highBitLengths = [0x1_0000_0001, Number.MAX_SAFE_INTEGER - 1];
+    for (const rightLen of highBitLengths) {
+      const leftEdge: PolyHashDigest = { hash: REFERENCE_PRIME - 1n, byteLength: 1 };
+      const rightBigLen: PolyHashDigest = { hash: REFERENCE_PRIME - 2n, byteLength: rightLen };
+      const combined = combinePolyHash(key, leftEdge, rightBigLen);
+      const expectedHash = (
+        leftEdge.hash * referenceModPow(r, BigInt(rightBigLen.byteLength), REFERENCE_PRIME)
+        + rightBigLen.hash
+      ) % REFERENCE_PRIME;
+      expect(combined).toEqual({
+        hash: expectedHash,
+        byteLength: leftEdge.byteLength + rightBigLen.byteLength,
+      });
+    }
+    expect(
+      combinePolyHash(key, EMPTY_POLY_HASH_DIGEST, { hash: 42n, byteLength: Number.MAX_SAFE_INTEGER }),
+    ).toEqual({ hash: 42n, byteLength: Number.MAX_SAFE_INTEGER });
   });
 
   it('matches TextEncoder UTF-8 bytes identically including multi-byte chars and lone surrogates', () => {
@@ -252,15 +262,19 @@ describe('@floway-dev/poly-hash', () => {
       .updateUtf8String(part7);
     expect(resumed.digest()).toEqual(expected);
 
-    // Short (< 256 code units) ASCII chunks crossing the 256-byte buffer flush boundary.
-    const shortA = 'a'.repeat(200);
-    const shortB = 'b'.repeat(100);
-    expect(
-      createPolyHasher(key).updateUtf8String(shortA).updateUtf8String(shortB).digest(),
-    ).toEqual(hashUtf8String(key, `${shortA}${shortB}`));
+    // Short (< 256 code units) ASCII and 3-byte BMP chunks crossing the 1,024-byte block flush boundary.
+    const shortAsciiChunk = 'a'.repeat(220);
+    const inlineAsciiHasher = createPolyHasher(key);
+    for (let i = 0; i < 5; i++) inlineAsciiHasher.updateUtf8String(shortAsciiChunk);
+    expect(inlineAsciiHasher.digest()).toEqual(hashUtf8String(key, shortAsciiChunk.repeat(5)));
 
-    // 1-byte and 7-byte streaming splits match one-shot byte hashing.
-    const payload = deterministicBytes(600, 99);
+    const shortBmpChunk = '中'.repeat(200);
+    expect(
+      createPolyHasher(key).updateUtf8String(shortBmpChunk).updateUtf8String(shortBmpChunk).digest(),
+    ).toEqual(hashUtf8String(key, `${shortBmpChunk}${shortBmpChunk}`));
+
+    // 1-byte and 7-byte streaming splits crossing multiple 1,024-byte blocks match one-shot byte hashing.
+    const payload = deterministicBytes(2_500, 99);
     const expectedPayload = hashBytes(key, payload);
     const oneByteHasher = createPolyHasher(key);
     for (let i = 0; i < payload.byteLength; i++) {
@@ -312,7 +326,10 @@ describe('@floway-dev/poly-hash', () => {
       .not.toBe(finalizePolyHashHex(key2, EMPTY_POLY_HASH_DIGEST));
   });
 
-  it('rejects out-of-range or inconsistent digests', () => {
+  it('rejects empty secrets and out-of-range or inconsistent digests', () => {
+    expect(() => derivePolyHashKey('', 'floway:validation:v1')).toThrow(RangeError);
+    expect(() => derivePolyHashKey(new Uint8Array(0), 'floway:validation:v1')).toThrow(RangeError);
+
     const key = derivePolyHashKey('validation-secret', 'floway:validation:v1');
 
     expect(() => combinePolyHash(key, { hash: -1n, byteLength: 1 }, EMPTY_POLY_HASH_DIGEST)).toThrow(RangeError);

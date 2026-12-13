@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { dumpRecordToWire } from '../src/wire.ts';
+import { dumpRecordToWire, encodeBodyForWire, encodeBodyStreamForWire } from '../src/wire.ts';
 import type { StoredDumpRecord } from '@floway-dev/gateway-contracts';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -92,4 +92,39 @@ test('dumpRecordToWire redacts upstream credentials from exchange and legacy hea
   assertEquals(wire.capture?.exchanges[0]?.request.headers, [['authorization', '[redacted]'], ['content-type', 'application/json']]);
   assertEquals(wire.capture?.exchanges[0]?.response?.headers, [['x-api-key', '[redacted]'], ['x-request-id', 'trace']]);
   assertEquals(wire.response.upstream?.headers, [['set-cookie', '[redacted]']]);
+});
+
+test('encodeBodyStreamForWire matches encodeBodyForWire across split multi-byte UTF-8 and irregular binary chunks', async () => {
+  const streamFrom = (chunks: readonly Uint8Array[]) => (): ReadableStream<Uint8Array> => {
+    let i = 0;
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (i >= chunks.length) { controller.close(); return; }
+        controller.enqueue(chunks[i]!);
+        i += 1;
+      },
+    });
+  };
+
+  // Multi-byte UTF-8 emoji split across chunk boundary.
+  const utf8Bytes = new TextEncoder().encode('hello 🌍 world');
+  const splitUtf8 = await encodeBodyStreamForWire(
+    streamFrom([utf8Bytes.subarray(0, 8), utf8Bytes.subarray(8)]),
+    'application/json',
+  );
+  assertEquals(splitUtf8, encodeBodyForWire(utf8Bytes, 'application/json'));
+
+  // Irregular 1/1/2/5-byte binary chunks exercise carry bridging and aligned slices.
+  const binary = new Uint8Array([0xff, 0xfe, 0xfd, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]);
+  const streamedBinary = await encodeBodyStreamForWire(
+    streamFrom([
+      binary.subarray(0, 1),
+      binary.subarray(1, 2),
+      binary.subarray(2, 4),
+      binary.subarray(4, 9),
+      binary.subarray(9),
+    ]),
+    'text/plain',
+  );
+  assertEquals(streamedBinary, encodeBodyForWire(binary, 'text/plain'));
 });

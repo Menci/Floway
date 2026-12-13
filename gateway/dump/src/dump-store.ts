@@ -5,11 +5,19 @@ import {
   decodePersistedDumpMetadata,
   encodeDumpBodyDescriptor,
   encodeDumpHeaders,
-  encodeDumpStreamEvents,
   encodePersistedDumpMetadata,
+  validateDumpStreamEvents,
   type DumpBodyDescriptor,
 } from './storage-codec.ts';
 import type { DumpListOptions, DumpStore } from './store-contract.ts';
+import {
+  bytesToStream,
+  createGunzipTransform,
+  createGzipTransform,
+  jsonToStream,
+  readStreamBytes,
+  readStreamText,
+} from './stream.ts';
 import { upstreamResponseToWire } from './wire.ts';
 import type {
   DumpMetadata,
@@ -25,7 +33,6 @@ import type {
 } from '@floway-dev/gateway-contracts';
 import { dumpCaptureEnvelopeSchema } from '@floway-dev/gateway-contracts';
 import {
-  gunzipBytes,
   gzipBytes,
   parseUpstreamHue,
   parseUpstreamKind,
@@ -85,14 +92,31 @@ const hourBucket = (ms: number): string => {
 const bodyPath = (keyId: string, bucket: string, recordId: string, side: 'req' | 'resp' | 'resp.up'): string =>
   `${DUMP_FILE_PREFIX}${keyId}/${bucket}/${recordId}-${crypto.randomUUID()}.${side}.gz`;
 
+const putGzipStream = async (
+  files: FileStore,
+  key: string,
+  rawStream: ReadableStream<Uint8Array>,
+): Promise<void> => {
+  await files.putStream(key, rawStream.pipeThrough(createGzipTransform()));
+};
+
 const putRawBody = async (
   files: FileStore,
   key: string,
   rawBytes: Uint8Array,
   type: DumpBodyDescriptor['type'],
 ): Promise<DumpBodyDescriptor> => {
-  const gz = await gzipBytes(rawBytes);
-  await files.put(key, gz);
+  await putGzipStream(files, key, bytesToStream(rawBytes));
+  return { key, type };
+};
+
+const putJsonBody = async (
+  files: FileStore,
+  key: string,
+  value: unknown,
+  type: DumpBodyDescriptor['type'],
+): Promise<DumpBodyDescriptor> => {
+  await putGzipStream(files, key, jsonToStream(value));
   return { key, type };
 };
 
@@ -101,16 +125,28 @@ const putPreparedBody = async (
   key: string,
   prepared: PreparedDumpRequestBody,
 ): Promise<DumpBodyDescriptor> => {
-  const gz = prepared.encoding === 'gzip' ? prepared.bytes : await gzipBytes(prepared.bytes);
-  await files.put(key, gz);
+  if (prepared.encoding === 'gzip') {
+    await files.put(key, prepared.bytes);
+  } else {
+    await putGzipStream(files, key, bytesToStream(prepared.bytes));
+  }
   return { key, type: 'bytes' };
 };
 
-const fetchBody = async (files: FileStore, descriptor: DumpBodyDescriptor): Promise<Uint8Array> => {
-  const gz = await files.get(descriptor.key);
-  if (!gz) throw new Error(`dump body missing for key=${descriptor.key}`);
-  return await gunzipBytes(gz);
+const fetchBodyStream = async (
+  files: FileStore,
+  descriptor: DumpBodyDescriptor,
+): Promise<ReadableStream<Uint8Array>> => {
+  const gzStream = await files.getStream(descriptor.key);
+  if (!gzStream) throw new Error(`dump body missing for key=${descriptor.key}`);
+  return gzStream.pipeThrough(createGunzipTransform());
 };
+
+const fetchBody = async (files: FileStore, descriptor: DumpBodyDescriptor): Promise<Uint8Array> =>
+  await readStreamBytes(await fetchBodyStream(files, descriptor));
+
+const fetchBodyText = async (files: FileStore, descriptor: DumpBodyDescriptor): Promise<string> =>
+  await readStreamText(await fetchBodyStream(files, descriptor));
 
 export class FileDumpStore implements DumpStore {
   constructor(private readonly db: SqlDatabase, private readonly files: FileStore) {}
@@ -177,31 +213,23 @@ export class FileDumpStore implements DumpStore {
         responseDescriptor = await putRawBody(this.files, responseFileKey!, record.response.body.body, 'bytes');
       }
     } else if (record.response.body.type === 'stream') {
-      responseDescriptor = await putRawBody(
-        this.files,
-        responseFileKey!,
-        new TextEncoder().encode(encodeDumpStreamEvents(record.response.body.events, `dump record ${record.meta.id} response events`)),
-        'events',
-      );
+      const validated = validateDumpStreamEvents(record.response.body.events, `dump record ${record.meta.id} response events`);
+      responseDescriptor = await putJsonBody(this.files, responseFileKey!, validated, 'events');
     }
 
     let upstreamDescriptor: DumpBodyDescriptor | null = null;
     if (record.capture !== undefined) {
       const upstream = record.response.upstream;
       const envelope = dumpCaptureEnvelopeSchema.parse({ version: 1, capture: record.capture, ...(upstream === undefined ? {} : { upstream: upstreamResponseToWire(upstream) }) });
-      upstreamDescriptor = await putRawBody(this.files, upstreamFileKey!, new TextEncoder().encode(JSON.stringify(envelope)), 'capture');
+      upstreamDescriptor = await putJsonBody(this.files, upstreamFileKey!, envelope, 'capture');
     } else if (upstreamBody !== undefined) {
       if (upstreamBody.type === 'bytes') {
         if (upstreamBody.body.byteLength > 0) {
           upstreamDescriptor = await putRawBody(this.files, upstreamFileKey!, upstreamBody.body, 'bytes');
         }
       } else if (upstreamBody.type === 'stream') {
-        upstreamDescriptor = await putRawBody(
-          this.files,
-          upstreamFileKey!,
-          new TextEncoder().encode(encodeDumpStreamEvents(upstreamBody.events, `dump record ${record.meta.id} upstream response events`)),
-          'events',
-        );
+        const validated = validateDumpStreamEvents(upstreamBody.events, `dump record ${record.meta.id} upstream response events`);
+        upstreamDescriptor = await putJsonBody(this.files, upstreamFileKey!, validated, 'events');
       }
     }
 
@@ -313,7 +341,7 @@ export class FileDumpStore implements DumpStore {
     } else if (responseDescriptor === null) {
       responseBody = { type: 'bytes', body: new Uint8Array() };
     } else if (responseDescriptor.type === 'events') {
-      const text = new TextDecoder().decode(await fetchBody(this.files, responseDescriptor));
+      const text = await fetchBodyText(this.files, responseDescriptor);
       responseBody = {
         type: 'stream',
         events: decodeDumpStreamEvents(text, `dump record ${recordId} response events at key=${responseDescriptor.key}`),
@@ -328,7 +356,7 @@ export class FileDumpStore implements DumpStore {
     let upstream: StoredDumpUpstreamResponse | undefined;
     let capture: StoredDumpRecord['capture'];
     if (upstreamDescriptor?.type === 'capture') {
-      const envelope = dumpCaptureEnvelopeSchema.parse(JSON.parse(new TextDecoder().decode(await fetchBody(this.files, upstreamDescriptor))));
+      const envelope = dumpCaptureEnvelopeSchema.parse(JSON.parse(await fetchBodyText(this.files, upstreamDescriptor)));
       capture = envelope.capture;
       const stored = envelope.upstream;
       if (stored !== undefined) {
@@ -341,7 +369,7 @@ export class FileDumpStore implements DumpStore {
     } else if (upstreamDescriptor !== null) {
       let upstreamBody: StoredDumpResponseBody;
       if (upstreamDescriptor.type === 'events') {
-        const text = new TextDecoder().decode(await fetchBody(this.files, upstreamDescriptor));
+        const text = await fetchBodyText(this.files, upstreamDescriptor);
         upstreamBody = {
           type: 'stream',
           events: decodeDumpStreamEvents(text, `dump record ${recordId} upstream response events at key=${upstreamDescriptor.key}`),

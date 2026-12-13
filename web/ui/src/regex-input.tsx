@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, type FocusEventHandler, type InputHTMLAttributes, type Ref } from 'react';
 
 import { highlight, prismTokenStyles } from './prism';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { fluentComponents, monoTextStyle } from '@floway-dev/web-winui';
 
 const { makeStyles, mergeClasses, shorthands, useFieldControlProps_unstable, useMergedRefs } = fluentComponents;
 
@@ -57,9 +57,8 @@ const useStyles = makeStyles({
     position: 'relative',
   },
   textMetrics: {
+    ...monoTextStyle(300),
     boxSizing: 'border-box',
-    fontFamily: 'var(--fontFamilyMonospace)',
-    fontSize: 'var(--fontSizeBase300)',
     fontVariantLigatures: 'none',
     fontWeight: 'var(--fontWeightRegular)',
     letterSpacing: '0px',

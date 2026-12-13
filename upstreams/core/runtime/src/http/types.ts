@@ -21,7 +21,7 @@ export interface HttpCaptureRequest {
   readonly url: string;
   readonly method: string;
   readonly headers: HttpHeaders;
-  readonly body: Uint8Array | undefined;
+  readonly body: Uint8Array | ReadableStream<Uint8Array> | undefined;
 }
 
 export interface HttpCaptureRecorder {

@@ -13,10 +13,6 @@
       "import": "./src/css.ts",
       "types": "./src/css.ts"
     },
-    "./freeze": {
-      "import": "./src/freeze.ts",
-      "types": "./src/freeze.ts"
-    },
     "./locales/en": {
       "import": "./src/locales/en.ts",
       "types": "./src/locales/en.ts"
