@@ -1,5 +1,6 @@
 import type { GatewayServices } from '../../../common/index.ts';
 import {
+  chatTranslatedOpenAIResponsesEdge,
   chatTranslatedResponseEdge,
   executePairwiseTranslation,
 } from '../../common/index.ts';
@@ -44,7 +45,7 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
           action: required<OpenAIResponsesAction>(),
         },
       },
-      response: chatTranslatedResponseEdge<'anthropicMessages', 'openaiResponses'>(),
+      response: chatTranslatedOpenAIResponsesEdge<'anthropicMessages'>(),
     },
     openaiChatCompletions: {
       request: {
@@ -81,11 +82,14 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
           options,
         ),
         renderInputError: anthropicMessagesInputError,
-        callTarget: targetPayload => scope.to.openaiResponses({
-          ...req,
-          payload: targetPayload,
-          action: 'generate',
-        }),
+        callTarget: async targetPayload => {
+          const { 'openaiResponses.stateful.linkTarget': _discarded, ...res } = await scope.to.openaiResponses({
+            ...req,
+            payload: targetPayload,
+            action: 'generate',
+          });
+          return res;
+        },
       });
     }
 

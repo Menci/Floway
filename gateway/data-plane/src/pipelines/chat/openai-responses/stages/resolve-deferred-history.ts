@@ -4,10 +4,10 @@ import {
 } from '../../../common/index.ts';
 import type { UpstreamTranslationMeta } from '../../common/index.ts';
 import {
-  canUseOpenAIResponsesMode1,
+  canUseOpenAIResponsesUpstreamLink,
   expandDeferredOpenAIResponsesHistory,
   type DeferredOpenAIResponsesHistory,
-} from '../lib/mode1.ts';
+} from '../lib/session/link.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
   defineStep,
@@ -19,7 +19,8 @@ import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   classifyOpenAIResponsesPreviousResponseMismatch,
-  type OpenAIResponsesAction,
+  type OpenAIResponsesUpstreamLinkTarget,
+  type OpenAIResponsesUpstreamSessionMode,
   type ProtocolOperationResult,
   type UpstreamModel,
   type UpstreamSnapshot,
@@ -28,15 +29,17 @@ import {
 const deferredDispatchResponseSlots = () => ({
   response: required<ProtocolOperationResult<'openaiResponses'>>(),
   upstreamTranslation: optional<UpstreamTranslationMeta>(),
+  'openaiResponses.stateful.linkTarget': optional<OpenAIResponsesUpstreamLinkTarget>(),
 });
 
-// Per-candidate Mode 1 dispatch and on-demand history expansion boundary.
-// When the candidate matches a live Mode 1 link and no full-history stage
-// applies, dispatches only the client suffix with `mode1UpstreamResponseId`.
-// On candidate mismatch, full-history requirement, or upstream pre-stream
+// Per-candidate direct upstream-link dispatch and on-demand history expansion
+// boundary. When the candidate matches a live responses upstream link and no
+// full-history stage applies, dispatches only the client suffix with
+// `upstreamMode = { kind: 'direct', previousResponseId }`. On candidate
+// mismatch, full-history requirement, or upstream pre-stream
 // `previous_response_id` rejection, expands the deferred snapshot on demand via
-// the `mode1` deferred-history registry (`OpenAIResponsesStatefulStore`) and
-// re-enters the full target pipeline (Mode 2 -> Mode 3).
+// `services.responsesSession` and re-enters the full target pipeline
+// (prefix-matched session -> stateless replay).
 export const resolveOpenAIResponsesDeferredHistoryStage = defineStep({
   name: 'gateway:openai-responses:resolve-deferred-history',
   services: service<GatewayServices>(),
@@ -46,13 +49,12 @@ export const resolveOpenAIResponsesDeferredHistoryStage = defineStep({
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
       payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-      action: required<OpenAIResponsesAction>(),
-      deferredHistory: optional<DeferredOpenAIResponsesHistory>(),
+      'openaiResponses.stateful.deferredHistory': optional<DeferredOpenAIResponsesHistory>(),
     },
-    consumes: ['deferredHistory'],
+    consumes: ['openaiResponses.stateful.deferredHistory'],
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-      mode1UpstreamResponseId: optional<string>(),
+      'openaiResponses.stateful.upstreamMode': optional<OpenAIResponsesUpstreamSessionMode>(),
     },
   },
   response: {
@@ -61,60 +63,56 @@ export const resolveOpenAIResponsesDeferredHistoryStage = defineStep({
   },
   shortCircuit: deferredDispatchResponseSlots(),
   execute: async (req, scope) => {
-    const { deferredHistory, ...rest } = req;
+    const { 'openaiResponses.stateful.deferredHistory': deferredHistory, ...rest } = req;
     if (deferredHistory === undefined) {
       return await scope.next(rest);
     }
 
-    const mode1Eligible = canUseOpenAIResponsesMode1({
+    let fallbackMode: OpenAIResponsesUpstreamSessionMode | undefined;
+    const directLinkEligible = canUseOpenAIResponsesUpstreamLink({
       upstream: req.upstream,
       model: req.model,
       payload: req.payload,
-      action: req.action,
       link: deferredHistory.link,
       prefixHashKey: responsesPrefixHashKeyFor(scope.services.auth),
     });
 
-    if (mode1Eligible) {
-      const mode1Call = scope.next({
+    if (directLinkEligible) {
+      const directCall = scope.next({
         ...rest,
-        mode1UpstreamResponseId: deferredHistory.link.upstreamResponseId,
+        'openaiResponses.stateful.upstreamMode': {
+          kind: 'direct',
+          previousResponseId: deferredHistory.link.upstreamResponseId,
+        },
       });
-      const mode1Res = await mode1Call;
-      if (mode1Res.response.ok) {
-        scope.services.responsesSession.setMode1ChainedParent(deferredHistory.previousResponseId);
-        return mode1Res;
+      const directRes = await directCall;
+      if (directRes.response.ok) {
+        return directRes;
       }
-      const mismatch = classifyOpenAIResponsesPreviousResponseMismatch(mode1Res.response.error);
+      const mismatch = classifyOpenAIResponsesPreviousResponseMismatch(directRes.response.error);
       if (mismatch === 'none') {
-        return mode1Res;
+        return directRes;
       }
 
-      scope.cancel(mode1Call);
-      const deletedUpstreamResponseIds = await scope.services.gatewayRepo.responsesUpstreamLinks.deleteAncestors(
+      scope.cancel(directCall);
+      await scope.services.gatewayRepo.responsesUpstreamLinks.delete(
         scope.services.auth.apiKey.id,
         deferredHistory.previousResponseId,
       );
-      const upstreamResponseIds = deletedUpstreamResponseIds.length > 0
-        ? deletedUpstreamResponseIds
-        : [deferredHistory.link.upstreamResponseId];
-      await scope.services.responsesSession.deleteAncestorsByResponseIds(
+      await scope.services.responsesSession.deleteByResponseId(
         req.upstream.id,
-        upstreamResponseIds,
+        deferredHistory.link.upstreamResponseId,
       );
       if (mismatch === 'unsupported') {
-        scope.services.responsesSession.suppressWriteForUpstream(req.upstream.id);
+        fallbackMode = { kind: 'no-write' };
       }
       scope.services.dump?.beginFailoverAttempt();
-      scope.services.responsesSession.beginAttempt();
     }
 
     const expanded = await expandDeferredOpenAIResponsesHistory({
       deferredHistory,
       suffixPayload: req.payload,
       candidate: req.candidate,
-      upstream: req.upstream,
-      model: req.model,
       services: scope.services,
     });
     if (!expanded.ok) {
@@ -124,6 +122,9 @@ export const resolveOpenAIResponsesDeferredHistoryStage = defineStep({
     return await scope.next({
       ...rest,
       payload: expanded.payload,
+      ...(fallbackMode !== undefined
+        ? { 'openaiResponses.stateful.upstreamMode': fallbackMode }
+        : {}),
     });
   },
 });

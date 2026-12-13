@@ -1,10 +1,11 @@
 import {
   openaiResponsesDispatchTail,
+  openaiResponsesGenerateRoutingStages,
   openaiResponsesRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from './dispatch.ts';
 import { operationErrorToOpenAIResponsesErrorEvent } from './lib/errors.ts';
-import { openaiResponsesSessionSpace } from './lib/mode1.ts';
+import { openaiResponsesSessionSpace } from './lib/session/link.ts';
 import {
   collectOpenAIResponsesCompactStreamStage,
   collectOpenAIResponsesStreamStage,
@@ -14,9 +15,13 @@ import {
   encodeOpenAIResponsesCompactResponseStage,
   encodeOpenAIResponsesResponseStage,
 } from './stages/encode-protocol-response.ts';
-import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
+import {
+  manageOpenAIResponsesDeferredHttpSessionStage,
+  manageOpenAIResponsesHttpSessionStage,
+} from './stages/manage-session.ts';
 import { parseOpenAIResponsesCompactHttpStage } from './stages/parse-compact-http.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
+import { resolveOpenAIResponsesDeferredHistoryStage } from './stages/resolve-deferred-history.ts';
 import {
   createInboundEarlyStreamStage,
   defineHttpRoute,
@@ -50,9 +55,10 @@ export const openaiResponsesRoute = defineHttpRoute(
       }),
       collectOpenAIResponsesStreamStage,
       completeOpenAIResponsesResourceStage,
-      manageOpenAIResponsesHttpSessionStage,
-      ...openaiResponsesRoutingStages(),
+      manageOpenAIResponsesDeferredHttpSessionStage,
+      ...openaiResponsesGenerateRoutingStages(),
       serializeOpenAIResponsesStreamItemsStage,
+      resolveOpenAIResponsesDeferredHistoryStage,
       openaiResponsesDispatchTail,
     ],
   }),
@@ -66,7 +72,6 @@ export const openaiResponsesCompactRoute = defineHttpRoute(
       gatewaySpace,
       protocolOpSpaces.openaiResponses,
       chatTranslationSpace,
-      openaiResponsesSessionSpace,
     ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,

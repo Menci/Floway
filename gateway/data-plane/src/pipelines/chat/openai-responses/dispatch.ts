@@ -7,10 +7,8 @@ import {
   openaiResponsesRoutingUnavailableError,
   openaiResponsesUnsupportedModelError,
 } from './lib/errors.ts';
-import { openaiResponsesSessionSpace } from './lib/mode1.ts';
 import { openaiResponsesTargetPicker } from './lib/shape.ts';
-import { createPrioritizeOpenAIResponsesMode1CandidatesStage } from './stages/prioritize-mode1-candidates.ts';
-import { resolveOpenAIResponsesDeferredHistoryStage } from './stages/resolve-deferred-history.ts';
+import { createPrioritizeOpenAIResponsesLinkedCandidatesStage } from './stages/prioritize-linked-candidates.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { shimOpenAIResponsesCompactStage } from './stages/shim-compact.ts';
@@ -39,26 +37,36 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const serializeOpenAIResponsesStreamItemsStage = createSerializeStreamItemsStage('openaiResponses');
 
-export const openaiResponsesRoutingStages = (namePrefix?: string) => [
+const createOpenAIResponsesResolveCandidatesStage = (namePrefix?: string) =>
   createResolveCandidatesStage({
     ...(namePrefix !== undefined ? { name: `${namePrefix}:resolve-candidates` } : {}),
     kind: 'chat',
     supports: candidate => openaiResponsesTargetPicker.canServe(candidate.model.endpoints),
     missingModelError: openaiResponsesMissingModelError,
     unsupportedModelError: openaiResponsesUnsupportedModelError,
-  }),
-  createPrioritizeOpenAIResponsesMode1CandidatesStage(namePrefix),
+  });
+
+const createOpenAIResponsesUnwrapAffinityStage = (namePrefix?: string) =>
   createUnwrapAffinityStage('openaiResponses', {
     ...(namePrefix !== undefined ? { name: `${namePrefix}:unwrap-affinity` } : {}),
     unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
     routingUnavailableError: openaiResponsesRoutingUnavailableError,
-  }),
+  });
+
+export const openaiResponsesRoutingStages = (namePrefix?: string) => [
+  createOpenAIResponsesResolveCandidatesStage(namePrefix),
+  createOpenAIResponsesUnwrapAffinityStage(namePrefix),
   applyChatTranslationDumpStage,
   runFailoverStage,
-  createProjectAffinityIngressStage('openaiResponses', {
-    ...(namePrefix !== undefined ? { name: `${namePrefix}:project-affinity-ingress` } : {}),
-    project: projectOpenAIResponsesAffinityIngress,
-  }),
+  stampOpenAIResponsesAffinityEgressStage,
+] as const;
+
+export const openaiResponsesGenerateRoutingStages = (namePrefix?: string) => [
+  createOpenAIResponsesResolveCandidatesStage(namePrefix),
+  createPrioritizeOpenAIResponsesLinkedCandidatesStage(namePrefix),
+  createOpenAIResponsesUnwrapAffinityStage(namePrefix),
+  applyChatTranslationDumpStage,
+  runFailoverStage,
   stampOpenAIResponsesAffinityEgressStage,
 ] as const;
 
@@ -68,15 +76,17 @@ export const openaiResponsesDispatchTail = compose({
     gatewaySpace,
     protocolOpSpaces.openaiResponses,
     chatTranslationSpace,
-    openaiResponsesSessionSpace,
   ],
-  request: {
-    ...CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
-    deferredHistory: optional,
+  request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
+  response: {
+    ...GATEWAY_CORE_RESPONSE,
+    upstreamTranslation: optional,
+    'openaiResponses.stateful.linkTarget': optional,
   },
-  response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
   stages: [
-    resolveOpenAIResponsesDeferredHistoryStage,
+    createProjectAffinityIngressStage('openaiResponses', {
+      project: projectOpenAIResponsesAffinityIngress,
+    }),
     shimOpenAIResponsesCompactStage,
     runOpenAIResponsesHostedToolsStage,
     routeOpenAIResponsesTargetStage.to({

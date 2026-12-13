@@ -109,15 +109,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
-  it('Mode 1 happy path skips historical DB reads, blob reads, and prefix lookups, refreshes historical TTLs by ID, and preserves complete 3-turn history on Turn 3 failover', async () => {
+describe('OpenAI Responses direct upstream-link stateful chaining', () => {
+  it('skips historical DB reads, blob reads, prefix lookups, and same-day UPDATEs, refreshes cross-day TTLs by ID, and preserves complete history on failover', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(atDay(1, 1000));
 
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
-    const apiKey = makeTestApiKey({ id: 'key_mode1_happy', key: 'sk-mode1-happy', serverSecret: '11'.repeat(32) });
+    const apiKey = makeTestApiKey({ id: 'key_link_happy', key: 'sk-link-happy', serverSecret: '11'.repeat(32) });
     const retentionSeconds = 7 * 86400;
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: retentionSeconds });
@@ -151,6 +151,8 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
     let failPrimary = false;
 
     const lookupManySpy = vi.spyOn(repo.openaiResponsesItems, 'lookupMany');
+    const verifyItemsSpy = vi.spyOn(repo.openaiResponsesItems, 'verifyItemsExist');
+    const refreshByIdsSpy = vi.spyOn(repo.openaiResponsesItems, 'refreshManyByIds');
     const lookupPrefixSpy = vi.spyOn(repo.upstreamResponsesState, 'lookupLongestPrefix');
     const fileGetSpy = vi.spyOn(files, 'get');
     const fileGetStreamSpy = vi.spyOn(files, 'getStream');
@@ -169,7 +171,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
         ...(typeof body.previous_response_id === 'string' ? { previousResponseId: body.previous_response_id } : {}),
       });
     }, async () => {
-      // Turn 1 (Day 1): large spilled PNG stored in responses_item_blobs + Mode 1 link recorded.
+      // Turn 1 (Day 1): large spilled PNG stored in responses_item_blobs + upstream link recorded.
       const t1 = await runResponses(makeEnv(), {
         body: {
           model: 'gpt-test',
@@ -196,11 +198,42 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       expect(t1Link).not.toBeNull();
       expect(t1Link!.upstreamId).toBe('up_stateful');
       expect(t1Link!.upstreamResponseId).toBe('resp_up_1');
-      expect(t1Link!.parentDownstreamResponseId).toBeNull();
 
-      // Turn 2 (Day 3): Mode 1 happy path — 0 historical DB item reads, 0 FileStore reads, 0 prefix lookups!
+      const t1Snapshot = await repo.openaiResponsesSnapshots.lookup(apiKey.id, t1Body.id, 0);
+      expect(t1Snapshot).not.toBeNull();
+      const t1ItemIds = new Set(t1Snapshot!.itemIds);
+
+      // Turn 2a (same UTC day): read-only item verification, 0 UPDATEs, 0 historical DB reads, 0 blob reads, 0 prefix lookups.
+      vi.setSystemTime(atDay(1, 10 * 60 * 1000));
+      lookupManySpy.mockClear();
+      verifyItemsSpy.mockClear();
+      refreshByIdsSpy.mockClear();
+      lookupPrefixSpy.mockClear();
+      fileGetSpy.mockClear();
+      fileGetStreamSpy.mockClear();
+
+      const t2SameDay = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t1Body.id,
+          input: 'Same-day direct-link follow-up',
+        },
+      });
+      expect(t2SameDay.response.status, t2SameDay.bodyText).toBe(200);
+      expect(verifyItemsSpy).toHaveBeenCalledTimes(1);
+      expect(refreshByIdsSpy).toHaveBeenCalledTimes(0);
+      expect(lookupPrefixSpy).toHaveBeenCalledTimes(0);
+      expect(fileGetSpy).toHaveBeenCalledTimes(0);
+      expect(fileGetStreamSpy).toHaveBeenCalledTimes(0);
+      expect(seenRequests[1]!.body.previous_response_id).toBe('resp_up_1');
+
+      // Turn 2b (Day 3, cross-day): pins historical TTLs by ID at ingress without loading payloads/blobs.
       vi.setSystemTime(atDay(3, 5000));
       lookupManySpy.mockClear();
+      verifyItemsSpy.mockClear();
+      refreshByIdsSpy.mockClear();
       lookupPrefixSpy.mockClear();
       fileGetSpy.mockClear();
       fileGetStreamSpy.mockClear();
@@ -211,32 +244,30 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
           stream: false,
           store: true,
           previous_response_id: t1Body.id,
-          input: 'Mode 1 follow-up 2',
+          input: 'Cross-day direct-link follow-up',
         },
       });
       expect(t2.response.status, t2.bodyText).toBe(200);
       const t2Body = JSON.parse(t2.bodyText) as { id: string; previous_response_id: string | null };
-      expect(t2Body.id).not.toBe('resp_up_2');
+      expect(t2Body.id).not.toBe('resp_up_3');
       expect(t2Body.id).not.toBe(t1Body.id);
       expect(t2Body.previous_response_id).toBe(t1Body.id);
 
-      // Verify zero historical reads and zero prefix hashing on Turn 2!
-      // Note: insertMany for NEW Turn 2 items calls lookupMany only for those new IDs, never Turn 1 IDs.
-      const t1Snapshot = await repo.openaiResponsesSnapshots.lookup(apiKey.id, t1Body.id, 0);
-      expect(t1Snapshot).not.toBeNull();
-      const t1ItemIds = new Set(t1Snapshot!.itemIds);
+      // Verify zero historical reads and zero prefix hashing on Turn 2b.
+      // Note: insertMany for NEW Turn 2b items calls lookupMany only for those new IDs, never Turn 1 IDs.
       for (const [, queriedIds] of lookupManySpy.mock.calls) {
         for (const id of queriedIds) {
           expect(t1ItemIds.has(id)).toBe(false);
         }
       }
+      expect(refreshByIdsSpy).toHaveBeenCalledTimes(1);
       expect(lookupPrefixSpy).toHaveBeenCalledTimes(0);
       expect(fileGetSpy).toHaveBeenCalledTimes(0);
       expect(fileGetStreamSpy).toHaveBeenCalledTimes(0);
 
-      expect(seenRequests[1]!.host).toBe('stateful.example.test');
-      expect(seenRequests[1]!.body.previous_response_id).toBe('resp_up_1');
-      expect(seenRequests[1]!.body.input).toEqual([{ type: 'message', role: 'user', content: 'Mode 1 follow-up 2' }]);
+      expect(seenRequests[2]!.host).toBe('stateful.example.test');
+      expect(seenRequests[2]!.body.previous_response_id).toBe('resp_up_1');
+      expect(seenRequests[2]!.body.input).toEqual([{ type: 'message', role: 'user', content: 'Cross-day direct-link follow-up' }]);
 
       // Verify Turn 1 historical items had refreshed_at bumped to Day 3 in SQL without reading payloads.
       const refreshedRows = await db
@@ -244,16 +275,17 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
         .bind(apiKey.id)
         .all<{ id: string; refreshed_at: number }>();
       for (const row of refreshedRows.results) {
-        expect(row.refreshed_at).toBe(atDay(3));
+        if (t1ItemIds.has(row.id)) {
+          expect(row.refreshed_at).toBe(atDay(3));
+        }
       }
 
       const t2Link = await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Body.id, Date.now());
       expect(t2Link).not.toBeNull();
-      expect(t2Link!.upstreamResponseId).toBe('resp_up_2');
-      expect(t2Link!.parentDownstreamResponseId).toBe(t1Body.id);
+      expect(t2Link!.upstreamResponseId).toBe('resp_up_3');
 
-      // Turn 3 (Day 9): Day 1 would have expired under 7-day retention if Turn 2 hadn't refreshed historical IDs!
-      // Candidate 1 fails 503 -> failover expands complete 3-turn history cleanly for Candidate 2!
+      // Turn 3 (Day 9): Day 1 would have expired under 7-day retention if Turn 2b hadn't refreshed historical IDs.
+      // Candidate 1 fails 503 -> failover expands complete 3-turn history cleanly for Candidate 2.
       vi.setSystemTime(atDay(9, 1000));
       failPrimary = true;
       fileGetSpy.mockClear();
@@ -269,17 +301,17 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
         },
       });
       expect(t3.response.status, t3.bodyText).toBe(200);
-      expect(seenRequests).toHaveLength(4);
-      // Attempt 1 hit primary with Mode 1 suffix -> 503.
-      expect(seenRequests[2]!.host).toBe('stateful.example.test');
-      expect(seenRequests[2]!.body.previous_response_id).toBe('resp_up_2');
-      // Attempt 2 failed over to stateless backup -> expanded complete 3-turn history and streamed spilled PNG via getStream!
-      expect(seenRequests[3]!.host).toBe('backup.example.test');
-      expect(seenRequests[3]!.body.previous_response_id).toBeUndefined();
+      expect(seenRequests).toHaveLength(5);
+      // Attempt 1 hit primary with direct-link suffix -> 503.
+      expect(seenRequests[3]!.host).toBe('stateful.example.test');
+      expect(seenRequests[3]!.body.previous_response_id).toBe('resp_up_3');
+      // Attempt 2 failed over to stateless backup -> expanded complete 3-turn history and streamed spilled PNG via getStream.
+      expect(seenRequests[4]!.host).toBe('backup.example.test');
+      expect(seenRequests[4]!.body.previous_response_id).toBeUndefined();
       expect(fileGetSpy).toHaveBeenCalledTimes(0);
       expect(fileGetStreamSpy).toHaveBeenCalledTimes(1);
 
-      const failoverInput = seenRequests[3]!.body.input as Array<{ type: string; role?: string; content?: unknown }>;
+      const failoverInput = seenRequests[4]!.body.input as Array<{ type: string; role?: string; content?: unknown }>;
       // Synthetic affinity reasoning carriers must be stripped during on-demand expansion.
       expect(failoverInput.some(item => item.type === 'reasoning')).toBe(false);
       expect(failoverInput).toHaveLength(5);
@@ -287,18 +319,18 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
         { type: 'input_image', image_url: largeImageUrl },
         { type: 'input_text', text: 'Analyze this PNG' },
       ]);
-      expect(failoverInput[2]).toEqual({ type: 'message', role: 'user', content: 'Mode 1 follow-up 2' });
+      expect(failoverInput[2]).toEqual({ type: 'message', role: 'user', content: 'Cross-day direct-link follow-up' });
       expect(failoverInput[4]).toEqual({ type: 'message', role: 'user', content: 'Turn 3 failover question' });
     });
   });
 
-  it('Mode 1 pre-stream rejection deletes stale link, expands full history through shims, naturally runs Mode 2 -> Mode 3, and records both attempts in dump', async () => {
+  it('pre-stream direct-link rejection deletes stale link, expands full history through shims, falls through prefix-matched -> stateless replay, and records both attempts in dump', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
     const apiKey = makeTestApiKey({
-      id: 'key_mode1_reject',
-      key: 'sk-mode1-reject',
+      id: 'key_link_reject',
+      key: 'sk-link-reject',
       serverSecret: '22'.repeat(32),
       dumpRetentionSeconds: 3600,
     });
@@ -400,16 +432,16 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       expect(t2.response.status, t2.bodyText).toBe(200);
       expect(wireBodies).toHaveLength(3);
 
-      // Attempt 1 (Mode 1): shimmed suffix + previous_response_id: resp_up_1 -> 400.
+      // Attempt 1 (direct upstream link): shimmed suffix + previous_response_id: resp_up_1 -> 400.
       expect(wireBodies[1]!.previous_response_id).toBe('resp_up_1');
       expect((wireBodies[1]!.tools as Array<{ name: string }>)[0]!.name).toBe('collaboration-optimize');
       expect(wireBodies[1]!.input).toHaveLength(1);
       expect((wireBodies[1]!.input as Array<{ type: string }>)[0]!.type).toBe('message');
 
-      // Mode 2 ran naturally (not skipped) and missed after dead resp_up_1 was invalidated!
+      // Prefix-matched session lookup ran naturally and missed after dead resp_up_1 was invalidated.
       expect(lookupPrefixSpy).toHaveBeenCalledTimes(1);
 
-      // Attempt 2 (Mode 3 stateless full payload): BOTH Turn 1 and Turn 2 agent_messages lowered once, collaboration rewritten.
+      // Attempt 2 (stateless replay): BOTH Turn 1 and Turn 2 agent_messages lowered once, collaboration rewritten.
       expect(wireBodies[2]!.previous_response_id).toBeUndefined();
       expect((wireBodies[2]!.tools as Array<{ name: string }>)[0]!.name).toBe('collaboration-optimize');
       const retryInput = wireBodies[2]!.input as Array<{ type: string; role?: string; content?: unknown }>;
@@ -418,7 +450,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       expect(JSON.stringify(retryInput[0])).toContain('Turn 1 agent task');
       expect(JSON.stringify(retryInput[2])).toContain('Turn 2 agent follow-up');
 
-      // Stale Turn 1 Mode 1 link was deleted; new Turn 2 Mode 1 link points to resp_up_3.
+      // Stale Turn 1 upstream link was deleted; new Turn 2 upstream link points to resp_up_3.
       expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).toBeNull();
       const t2Id = (JSON.parse(t2.bodyText) as { id: string }).id;
       expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_up_3');
@@ -434,11 +466,11 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
     });
   });
 
-  it('Mode 1 link prioritizes its owning upstream deterministically ahead of random load balancing', async () => {
+  it('upstream link prioritizes its owning upstream deterministically ahead of random load balancing', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
-    const apiKey = makeTestApiKey({ id: 'key_mode1_affinity', key: 'sk-mode1-affinity', serverSecret: '33'.repeat(32) });
+    const apiKey = makeTestApiKey({ id: 'key_link_affinity', key: 'sk-link-affinity', serverSecret: '33'.repeat(32) });
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, {
       openaiResponsesRetentionSeconds: 86400,
@@ -511,11 +543,11 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
     });
   });
 
-  it('skips Mode 1 and expands full history when upstreamSessionKey or upstreamModelId changes, and honors store:false on Turn 2', async () => {
+  it('skips direct linking and expands full history when upstreamSessionKey or upstreamModelId changes, and honors store:false on Turn 2', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
-    const apiKey = makeTestApiKey({ id: 'key_mode1_mismatch', key: 'sk-mode1-mismatch', serverSecret: '44'.repeat(32) });
+    const apiKey = makeTestApiKey({ id: 'key_link_mismatch', key: 'sk-link-mismatch', serverSecret: '44'.repeat(32) });
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
 
@@ -561,7 +593,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       expect(t1.response.status, t1.bodyText).toBe(200);
       const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
 
-      // Turn 2 with store:false still hits Mode 1 (0 historical reads, 0 prefix lookups) without persisting Turn 2 snapshot or link.
+      // Turn 2 with store:false still hits the direct upstream link (0 historical reads, 0 prefix lookups) without persisting Turn 2 snapshot or link.
       lookupManySpy.mockClear();
       lookupPrefixSpy.mockClear();
       const t2NoStore = await runResponses(makeEnv(), {
@@ -584,7 +616,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t2NoStoreBody.id, Date.now())).toBeNull();
       expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).not.toBeNull();
 
-      // Rotate upstream apiKey (changes upstreamSessionKey) -> skips Mode 1 and expands full history.
+      // Rotate upstream apiKey (changes upstreamSessionKey) -> skips direct link and expands full history.
       const storedUp = (await repo.upstreams.getById(upstream.id))!;
       await repo.upstreams.replace({
         previous: storedUp,
@@ -610,7 +642,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       expect(wireBodies[2]!.previous_response_id).toBeUndefined();
       expect(wireBodies[2]!.input).toHaveLength(3);
 
-      // Restore apiKey, change upstreamModelId -> skips Mode 1 and expands full history.
+      // Restore apiKey, change upstreamModelId -> skips direct link and expands full history.
       const storedUp2 = (await repo.upstreams.getById(upstream.id))!;
       await repo.upstreams.replace({
         previous: storedUp2,
@@ -647,7 +679,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
-    const apiKey = makeTestApiKey({ id: 'key_mode1_expand', key: 'sk-mode1-expand', serverSecret: '55'.repeat(32) });
+    const apiKey = makeTestApiKey({ id: 'key_link_expand', key: 'sk-link-expand', serverSecret: '55'.repeat(32) });
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
 
@@ -731,7 +763,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       responsesCalls += 1;
       if (responsesCalls === 2) {
         // Hosted image_generation Turn 2 sub-turn 1: deferred history expanded ahead of
-        // run-hosted-tools while Mode 2 still chains naturally against Turn 1's prefix.
+        // run-hosted-tools while prefix-matched session still chains naturally against Turn 1's prefix.
         expect(parsed.previous_response_id).toBe('resp_exp_1');
         return sseFor({
           responseId: 'resp_img_sub1',
@@ -750,7 +782,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
         output: [textMessage(`msg_exp_${responsesCalls}`, `Responses reply ${responsesCalls}`)],
       });
     }, async () => {
-      // Turn 1: store large PNG + large text on stateful Responses upstream -> creates Mode 1 link.
+      // Turn 1: store large PNG + large text on stateful Responses upstream -> creates upstream link.
       const t1 = await runResponses(makeEnv(), {
         body: {
           model: 'gpt-multi',
@@ -770,9 +802,9 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
       expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).not.toBeNull();
 
-      // Turn 2a (hosted image_generation edit): bypasses Mode 1 (Mode 2 lookup runs),
+      // Turn 2a (hosted image_generation edit): bypasses direct linking (prefix lookup runs),
       // expands deferred history on demand, locates Turn 1's spilled 36 KiB PNG, and
-      // uploads it to /images/edits cleanly!
+      // uploads it to /images/edits cleanly.
       lookupPrefixSpy.mockClear();
       const t2ImageEdit = await runResponses(makeEnv(), {
         body: {
@@ -790,11 +822,11 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       expect(imageEditUploadedBytes).toBe(36 * 1024);
       const t2ImageEditBody = JSON.parse(t2ImageEdit.bodyText) as { id: string; output: Array<{ type: string }> };
       expect(t2ImageEditBody.output.some(item => item.type === 'image_generation_call')).toBe(true);
-      // Hosted-tool rewritten turn does not record a Mode 1 link.
+      // Hosted-tool rewritten turn does not record an upstream link.
       expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t2ImageEditBody.id, Date.now())).toBeNull();
 
       // Turn 2b (cross-protocol target): route previous_response_id: t1Id to Chat Completions-only model.
-      // Must expand deferred history, unspill LazyText, and translate full history!
+      // Must expand deferred history, unspill LazyText, and translate full history.
       const t2CrossProto = await runResponses(makeEnv(), {
         body: {
           model: 'gpt-chat-target',
@@ -812,18 +844,18 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
     });
   });
 
-  it('Mode 1 pre-stream rejection naturally hits a surviving Mode 2 prefix without falling all the way to Mode 3', async () => {
+  it('direct-link pre-stream rejection naturally hits a surviving prefix-matched session without falling back to stateless replay', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
-    const apiKey = makeTestApiKey({ id: 'key_mode1_to_mode2', key: 'sk-mode1-to-mode2', serverSecret: '66'.repeat(32) });
+    const apiKey = makeTestApiKey({ id: 'key_link_to_prefix', key: 'sk-link-to-prefix', serverSecret: '66'.repeat(32) });
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
 
     await seedUpstreamModel(repo, {
-      upstreamId: 'up_mode1_to_mode2',
+      upstreamId: 'up_link_to_prefix',
       config: makeTestCustomUpstreamConfig({
-        baseUrl: 'https://m1-to-m2.example.test',
+        baseUrl: 'https://link-to-prefix.example.test',
         openaiResponsesRetentionSeconds: 3600,
       }),
     });
@@ -844,10 +876,10 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       const body = await request.json() as Record<string, unknown>;
       wireBodies.push(body);
       const n = wireBodies.length;
-      if (body.previous_response_id === 'resp_stale_mode1_only') {
+      if (body.previous_response_id === 'resp_stale_link_only') {
         return jsonResponse({
           error: {
-            message: "Previous response with id 'resp_stale_mode1_only' not found.",
+            message: "Previous response with id 'resp_stale_link_only' not found.",
             type: 'invalid_request_error',
             param: 'previous_response_id',
             code: 'previous_response_not_found',
@@ -855,8 +887,8 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
         }, 400);
       }
       return sseFor({
-        responseId: `resp_m12_${n}`,
-        output: [textMessage(`msg_m12_${n}`, `Reply ${n}`)],
+        responseId: `resp_lp_${n}`,
+        output: [textMessage(`msg_lp_${n}`, `Reply ${n}`)],
       });
     }, async () => {
       const t1 = await runResponses(makeEnv(), {
@@ -865,12 +897,12 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       expect(t1.response.status, t1.bodyText).toBe(200);
       const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
 
-      // Simulate a stale Mode 1 link pointing to an expired upstream response while
-      // Turn 1's valid prefix (`resp_m12_1`) still survives in upstream_responses_state.
+      // Simulate a stale direct upstream link pointing to an expired upstream response while
+      // Turn 1's valid prefix (`resp_lp_1`) still survives in upstream_responses_state.
       const existingLink = (await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now()))!;
       await repo.responsesUpstreamLinks.upsert({
         ...existingLink,
-        upstreamResponseId: 'resp_stale_mode1_only',
+        upstreamResponseId: 'resp_stale_link_only',
       });
 
       lookupPrefixSpy.mockClear();
@@ -880,32 +912,32 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
           stream: false,
           store: true,
           previous_response_id: t1Id,
-          input: 'Turn 2 after stale Mode 1 link',
+          input: 'Turn 2 after stale direct link',
         },
       });
       expect(t2.response.status, t2.bodyText).toBe(200);
       expect(wireBodies).toHaveLength(3);
-      // Attempt 1 (Mode 1): sent stale upstream response id -> 400.
-      expect(wireBodies[1]!.previous_response_id).toBe('resp_stale_mode1_only');
+      // Attempt 1 (direct link): sent stale upstream response id -> 400.
+      expect(wireBodies[1]!.previous_response_id).toBe('resp_stale_link_only');
       expect(wireBodies[1]!.input).toHaveLength(1);
-      // Attempt 2 (Mode 2 natural hit!): matched surviving resp_m12_1 prefix and sent only suffix.
+      // Attempt 2 (prefix-matched natural hit): matched surviving resp_lp_1 prefix and sent only suffix.
       expect(lookupPrefixSpy).toHaveBeenCalledTimes(1);
-      expect(wireBodies[2]!.previous_response_id).toBe('resp_m12_1');
+      expect(wireBodies[2]!.previous_response_id).toBe('resp_lp_1');
       expect(wireBodies[2]!.input).toEqual([
-        { type: 'message', role: 'user', content: 'Turn 2 after stale Mode 1 link' },
+        { type: 'message', role: 'user', content: 'Turn 2 after stale direct link' },
       ]);
-      // Stale link was deleted and Turn 2 wrote a fresh Mode 1 link to resp_m12_3.
+      // Stale link was deleted and Turn 2 wrote a fresh upstream link to resp_lp_3.
       expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).toBeNull();
       const t2Id = (JSON.parse(t2.bodyText) as { id: string }).id;
-      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_m12_3');
+      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_lp_3');
     });
   });
 
-  it('HTTP SSE streaming (stream: true) Mode 1 commits snapshot and link after manage-session returns and chains Turn 3', async () => {
+  it('HTTP SSE streaming (stream: true) commits snapshot and upstream link and chains Turn 3', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
-    const apiKey = makeTestApiKey({ id: 'key_mode1_sse', key: 'sk-mode1-sse', serverSecret: '71'.repeat(32) });
+    const apiKey = makeTestApiKey({ id: 'key_link_sse', key: 'sk-link-sse', serverSecret: '71'.repeat(32) });
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
 
@@ -993,11 +1025,11 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
     });
   });
 
-  it('reuses cached expansion across multi-candidate failover after Mode 1 rejection and strips incompatible affinity blobs', async () => {
+  it('reuses cached expansion across multi-candidate failover after direct-link rejection and strips incompatible affinity blobs', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
-    const apiKey = makeTestApiKey({ id: 'key_mode1_multi_failover', key: 'sk-mode1-mf', serverSecret: '72'.repeat(32) });
+    const apiKey = makeTestApiKey({ id: 'key_link_multi_failover', key: 'sk-link-mf', serverSecret: '72'.repeat(32) });
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
 
@@ -1054,7 +1086,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       }
       if (host === 'cand1.example.test') {
         // Clear spy right as Cand 1's expanded attempt fails so we witness 0 extra
-        // historical DB reads when Cand 2 reuses the cached expansionPromise.
+        // historical DB reads when Cand 2 reuses the cached deferred expansion.
         lookupManySpy.mockClear();
         return jsonResponse({ error: { message: 'cand1 down', type: 'server_error' } }, 502);
       }
@@ -1082,14 +1114,14 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       });
       expect(t2.response.status, t2.bodyText).toBe(200);
       expect(seen).toHaveLength(4);
-      // Attempt 1: Cand 1 Mode 1 -> 400 previous_response_not_found.
+      // Attempt 1: Cand 1 direct link -> 400 previous_response_not_found.
       expect(seen[1]!.host).toBe('cand1.example.test');
       expect(seen[1]!.body.previous_response_id).toBe('resp_c1_turn1');
-      // Attempt 2: Cand 1 Mode 2/3 expanded (preserving Cand 1's encrypted_content) -> 502.
+      // Attempt 2: Cand 1 expanded replay (preserving Cand 1's encrypted_content) -> 502.
       expect(seen[2]!.host).toBe('cand1.example.test');
       expect(seen[2]!.body.previous_response_id).toBeUndefined();
       expect(JSON.stringify(seen[2]!.body.input)).toContain('cand1_encrypted_blob');
-      // Attempt 3: Cand 2 reuses cached expansionPromise (0 extra DB lookups!) and strips Cand 1's incompatible reasoning blob.
+      // Attempt 3: Cand 2 reuses cached expansion (0 extra DB lookups) and strips Cand 1's incompatible reasoning blob.
       expect(seen[3]!.host).toBe('cand2.example.test');
       expect(seen[3]!.body.previous_response_id).toBeUndefined();
       expect(JSON.stringify(seen[3]!.body.input)).not.toContain('cand1_encrypted_blob');
@@ -1098,11 +1130,11 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
     });
   });
 
-  it('skips error metering on Mode 1 mismatch probes, meters Mode 1 503s, and suppresses writes on unsupported previous_response_id', async () => {
+  it('skips error metering on direct-link mismatch probes, meters direct-link 503s, and suppresses writes on unsupported previous_response_id', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
-    const apiKey = makeTestApiKey({ id: 'key_mode1_meter', key: 'sk-mode1-meter', serverSecret: '73'.repeat(32) });
+    const apiKey = makeTestApiKey({ id: 'key_link_meter', key: 'sk-link-meter', serverSecret: '73'.repeat(32) });
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
 
@@ -1123,14 +1155,14 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       fileStore: files,
     });
 
-    let mode: 'ok' | 'missing' | 'outage' | 'unsupported' = 'ok';
+    let failureKind: 'ok' | 'missing' | 'outage' | 'unsupported' = 'ok';
     let callCount = 0;
 
     await withMockedFetch(async request => {
       const body = await request.json() as Record<string, unknown>;
       callCount += 1;
       if (body.previous_response_id !== undefined) {
-        if (mode === 'missing') {
+        if (failureKind === 'missing') {
           return jsonResponse({
             error: {
               message: `Previous response with id '${String(body.previous_response_id)}' not found.`,
@@ -1140,10 +1172,10 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
             },
           }, 400);
         }
-        if (mode === 'outage') {
+        if (failureKind === 'outage') {
           return jsonResponse({ error: { message: 'upstream overloaded', type: 'server_error' } }, 503);
         }
-        if (mode === 'unsupported') {
+        if (failureKind === 'unsupported') {
           return jsonResponse({
             error: {
               message: "Unsupported parameter: 'previous_response_id'.",
@@ -1162,7 +1194,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       const totalErrorsNoOutput = async (): Promise<number> =>
         (await repo.performance.listAll()).reduce((sum, row) => sum + row.errorsNoOutput, 0);
 
-      // Turn 1 -> Mode 1 link resp_meter_1.
+      // Turn 1 -> upstream link resp_meter_1.
       const t1 = await runResponses(makeEnv(), {
         body: { model: 'gpt-test', stream: false, store: true, input: 'Meter turn 1' },
       });
@@ -1170,8 +1202,8 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
       expect(await totalErrorsNoOutput()).toBe(0);
 
-      // Turn 2a: Mode 1 400 previous_response_not_found probe -> succeeds on fallback with 0 errorsNoOutput!
-      mode = 'missing';
+      // Turn 2a: direct-link 400 previous_response_not_found probe -> succeeds on fallback with 0 errorsNoOutput.
+      failureKind = 'missing';
       const t2a = await runResponses(makeEnv(), {
         body: { model: 'gpt-test', stream: false, store: true, previous_response_id: t1Id, input: 'Meter turn 2a' },
       });
@@ -1179,17 +1211,17 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       const t2aId = (JSON.parse(t2a.bodyText) as { id: string }).id;
       expect(await totalErrorsNoOutput()).toBe(0);
 
-      // Turn 2b: Mode 1 503 -> DOES increment errorsNoOutput!
-      mode = 'outage';
+      // Turn 2b: direct-link 503 -> DOES increment errorsNoOutput.
+      failureKind = 'outage';
       const t2b = await runResponses(makeEnv(), {
         body: { model: 'gpt-test', stream: false, store: false, previous_response_id: t2aId, input: 'Meter turn 2b' },
       });
       expect(t2b.response.status).toBe(503);
       expect(await totalErrorsNoOutput()).toBe(1);
 
-      // Turn 2c: Mode 1 unsupported_parameter -> retries statelessly, succeeds 200,
-      // does NOT increment errorsNoOutput, AND suppresses both upstream_responses_state and responses_upstream_links writes!
-      mode = 'unsupported';
+      // Turn 2c: direct-link unsupported_parameter -> retries statelessly, succeeds 200,
+      // does NOT increment errorsNoOutput, AND suppresses both upstream_responses_state and responses_upstream_links writes.
+      failureKind = 'unsupported';
       const upsertStateSpy = vi.spyOn(repo.upstreamResponsesState, 'upsert');
       const t2c = await runResponses(makeEnv(), {
         body: { model: 'gpt-test', stream: false, store: true, previous_response_id: t2aId, input: 'Meter turn 2c' },
@@ -1202,11 +1234,11 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
     });
   });
 
-  it('gives explicit client-carried suffix affinity precedence over Mode 1 link priority without stripping reasoning', async () => {
+  it('gives explicit client-carried suffix affinity precedence over upstream link priority without stripping reasoning', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
-    const apiKey = makeTestApiKey({ id: 'key_mode1_suffix_aff', key: 'sk-mode1-saff', serverSecret: '74'.repeat(32) });
+    const apiKey = makeTestApiKey({ id: 'key_link_suffix_aff', key: 'sk-link-saff', serverSecret: '74'.repeat(32) });
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
 
@@ -1260,7 +1292,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
         output: [textMessage(`msg_saff_${seen.length}`, `From ${host}`)],
       });
     }, async () => {
-      // Turn 1 anchors Mode 1 link on Cand A.
+      // Turn 1 anchors the upstream link on Cand A.
       const t1 = await runResponses(makeEnv(), {
         body: { model: 'gpt-shared', stream: false, store: true, input: 'Anchor on Cand A' },
       });
@@ -1278,8 +1310,8 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       const stampedCandBReasoning = seedBBody.output.find(item => item.type === 'reasoning')!;
       expect(stampedCandBReasoning.encrypted_content).toBeDefined();
 
-      // Turn 2 sends previous_response_id: t1Id (Mode 1 link -> Cand A) WITH Cand B's stamped reasoning in suffix.
-      // Explicit suffix affinity MUST win over Mode 1 link priority, routing directly to Cand B first!
+      // Turn 2 sends previous_response_id: t1Id (upstream link -> Cand A) WITH Cand B's stamped reasoning in suffix.
+      // Explicit suffix affinity MUST win over upstream link priority, routing directly to Cand B first.
       const t2 = await runResponses(makeEnv(), {
         body: {
           model: 'gpt-shared',
@@ -1301,11 +1333,86 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
     });
   });
 
-  it('returns pre-stream 400 previous_response_not_found and deletes orphaned Mode 1 link when a historical item is missing', async () => {
+  it('rewrites a system message at the start of a direct-linked continuation suffix when inlineSystem is rewrite-all', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
-    const apiKey = makeTestApiKey({ id: 'key_mode1_missing_item', key: 'sk-mode1-miss', serverSecret: '75'.repeat(32) });
+    const apiKey = makeTestApiKey({ id: 'key_link_role', key: 'sk-link-role', serverSecret: '76'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_inline_sys',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://inline-sys.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+      model: {
+        options: stubUpstreamOptions({
+          inlineSystem: 'rewrite-all',
+        }),
+      },
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const wireBodies: Record<string, unknown>[] = [];
+    await withMockedFetch(async request => {
+      const body = await request.json() as Record<string, unknown>;
+      wireBodies.push(body);
+      const n = wireBodies.length;
+      return sseFor({
+        responseId: `resp_sys_${n}`,
+        output: [textMessage(`msg_sys_${n}`, `Reply ${n}`)],
+      });
+    }, async () => {
+      const t1 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          input: [
+            { type: 'message', role: 'system', content: 'Leading system prompt' },
+            { type: 'message', role: 'user', content: 'Turn 1' },
+          ],
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect((wireBodies[0]!.input as Array<{ role: string }>)[0]!.role).toBe('system');
+
+      // Direct-linked Turn 2 starts its suffix with a mid-conversation `system` message.
+      // Because Turn 2 is a continuation, inlineSystem:'rewrite-all' must rewrite it to `user`.
+      const t2 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t1Id,
+          input: [
+            { type: 'message', role: 'system', content: 'Mid-conversation reminder' },
+            { type: 'message', role: 'user', content: 'Turn 2' },
+          ],
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      expect(wireBodies[1]!.previous_response_id).toBe('resp_sys_1');
+      expect((wireBodies[1]!.input as Array<{ role: string }>).map(item => item.role)).toEqual(['user', 'user']);
+    });
+  });
+
+  it('returns pre-stream 400 previous_response_not_found and deletes orphaned upstream link when a historical item is missing', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_link_missing_item', key: 'sk-link-miss', serverSecret: '75'.repeat(32) });
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
 
@@ -1343,7 +1450,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       const t1Snapshot = (await repo.openaiResponsesSnapshots.lookup(apiKey.id, t1Id, 0))!;
       expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).not.toBeNull();
 
-      // Remove one historical item directly from responses_items while leaving snapshot + Mode 1 link intact.
+      // Remove one historical item directly from responses_items while leaving snapshot + upstream link intact.
       await db.prepare('DELETE FROM responses_items WHERE api_key_id = ? AND id = ?')
         .bind(apiKey.id, t1Snapshot.itemIds[0]!)
         .run();
@@ -1372,7 +1479,6 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
         upstreamSessionKey: 'v2:dummy',
         upstreamModelId: 'gpt-test-wire',
         upstreamResponseId: 'resp_miss_1',
-        parentDownstreamResponseId: null,
         expiresAt: Date.now() + 60_000,
         createdAt: Date.now(),
       });

@@ -26,13 +26,17 @@ import {
   classifyOpenAIResponsesPreviousResponseMismatch,
   protocolOpSpaces,
   type OpenAIResponsesAction,
+  type OpenAIResponsesUpstreamSessionMode,
 } from '@floway-dev/upstream';
 
 export const openaiResponsesTarget = compose({
   name: 'gateway:openai-responses:target',
   spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
   request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
-  response: GATEWAY_CORE_RESPONSE,
+  response: {
+    ...GATEWAY_CORE_RESPONSE,
+    'openaiResponses.stateful.linkTarget': optional,
+  },
   stages: [
     shimOpenAIResponsesAgentMessageStage,
     shimOpenAIResponsesStandaloneToolOutputStage,
@@ -42,13 +46,13 @@ export const openaiResponsesTarget = compose({
       operation: 'chat',
       needs: {
         action: required<OpenAIResponsesAction>(),
-        mode1UpstreamResponseId: optional<string>(),
+        'openaiResponses.stateful.upstreamMode': optional<OpenAIResponsesUpstreamSessionMode>(),
       },
       measureStreamingTiming: req => req.action !== 'compact',
       isFirstOutputToken: isOpenAIResponsesFirstOutputToken,
       isInBandError: event => event.type === 'error' || event.type === 'response.failed',
       skipErrorMetering: (error, req) =>
-        req.mode1UpstreamResponseId !== undefined
+        req['openaiResponses.stateful.upstreamMode']?.kind === 'direct'
         && classifyOpenAIResponsesPreviousResponseMismatch(error) !== 'none',
       usage: openaiResponsesUsageOptions,
     }),

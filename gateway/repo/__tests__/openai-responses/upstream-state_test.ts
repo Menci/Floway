@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
+import { SqlRepo } from '../../src/sql.ts';
+import type { Repo } from '../../src/types.ts';
+import { InMemoryRepo } from '../memory.ts';
 import {
   createSqlJsDatabase,
   createSqliteTestDb,
   migrationSqlByFilename,
   wrapSqlJsDatabase,
-} from './test-sqlite.ts';
-import { SqlRepo } from '../src/sql.ts';
-import type { Repo } from '../src/types.ts';
+} from '../test-sqlite.ts';
 
 const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
   describe(`UpstreamResponsesStateRepo (${label})`, () => {
@@ -147,7 +147,7 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       });
     });
 
-    test('deleteAncestorsByResponseIds cascades up parent_prefix_hash for matching response IDs while preserving siblings and other scopes', async () => {
+    test('deleteByResponseId removes matching response ID rows while preserving other entries and scopes', async () => {
       const repo = await createRepo();
       const store = repo.upstreamResponsesState;
 
@@ -160,8 +160,9 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
         await store.upsert(row);
       }
 
-      expect(await store.deleteAncestorsByResponseIds('up_a', 'key_1', ['r2'])).toBe(2);
-      expect(await store.lookupLongestPrefix('up_a', 'key_1', ['h2', 'h1'], 1_000)).toBeNull();
+      expect(await store.deleteByResponseId('up_a', 'key_1', 'r2')).toBe(1);
+      expect(await store.lookupLongestPrefix('up_a', 'key_1', ['h2'], 1_000)).toBeNull();
+      expect((await store.lookupLongestPrefix('up_a', 'key_1', ['h1'], 1_000))?.responseId).toBe('r1');
       expect((await store.lookupLongestPrefix('up_a', 'key_1', ['h_sib'], 1_000))?.responseId).toBe('r_sib');
       expect((await store.lookupLongestPrefix('up_a', 'key_2', ['h2'], 1_000))?.responseId).toBe('r2');
     });

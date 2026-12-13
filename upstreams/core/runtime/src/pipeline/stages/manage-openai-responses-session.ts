@@ -1,5 +1,7 @@
 import type { OpenAIResponsesSessionPolicy } from '../../registry.ts';
 import type {
+  OpenAIResponsesUpstreamLinkTarget,
+  OpenAIResponsesUpstreamSessionMode,
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
 } from '../../responses-session.ts';
@@ -49,8 +51,6 @@ export interface ManageOpenAIResponsesSessionOptions extends OpenAIResponsesSess
 
 interface UpstreamSessionWriteContext {
   readonly upstreamId: string;
-  readonly upstreamSessionKey: string;
-  readonly upstreamModelId: string;
   readonly seedDigest: PolyHashDigest;
   readonly afterInputState: UpstreamResponsesPrefixState;
   readonly parentPrefixHash: string | null;
@@ -58,12 +58,6 @@ interface UpstreamSessionWriteContext {
   readonly retentionSeconds: number;
 }
 
-interface Mode1LinkWriteContext {
-  readonly upstreamId: string;
-  readonly upstreamSessionKey: string;
-  readonly upstreamModelId: string;
-  readonly retentionSeconds: number;
-}
 const hasExternalStateReference = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
   payload.previous_response_id != null || payload.conversation != null || payload.prompt != null;
 
@@ -164,71 +158,6 @@ const wrapUpstreamSessionStream = (
             if (record !== null) {
               await session.upsert(record);
             }
-            if (
-              outcome.response.store !== false
-              && typeof outcome.response.id === 'string'
-              && outcome.response.id.length > 0
-            ) {
-              session.noteCompletedResponse?.({
-                upstreamId: writeContext.upstreamId,
-                upstreamSessionKey: writeContext.upstreamSessionKey,
-                upstreamModelId: writeContext.upstreamModelId,
-                upstreamResponseId: outcome.response.id,
-                expiresAt: computeUpstreamResponsesExpiresAt(nowMs, writeContext.retentionSeconds),
-              });
-            }
-          }
-        }
-        yield item;
-      }
-    } finally {
-      reader.discard();
-    }
-  })(), { moveResources: [body] });
-
-// Scalar-only Mode 1 stream wrapper: notes the completed upstream response id
-// for downstream link persistence without buffering outputs or hashing prefixes.
-const wrapMode1UpstreamSessionStream = (
-  scope: StageScope<UpstreamServices>,
-  body: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
-  session: UpstreamResponsesSessionStore,
-  linkContext: Mode1LinkWriteContext,
-): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> =>
-  createStream(scope, producer => (async function* () {
-    const reader = producer.open(body);
-    let lastResponseId = '';
-    let lastStore: boolean | undefined;
-    let noted = false;
-    try {
-      for await (const item of reader) {
-        if (!item.ok) {
-          yield item;
-          return;
-        }
-        const event = item.value;
-        if (
-          event.type === 'response.queued'
-          || event.type === 'response.created'
-          || event.type === 'response.in_progress'
-          || event.type === 'response.completed'
-        ) {
-          if (typeof event.response.id === 'string' && event.response.id.length > 0) {
-            lastResponseId = event.response.id;
-          }
-          if (event.response.store !== undefined) {
-            lastStore = event.response.store;
-          }
-        }
-        if (!noted && event.type === 'response.completed') {
-          noted = true;
-          if (lastStore !== false && lastResponseId.length > 0) {
-            session.noteCompletedResponse?.({
-              upstreamId: linkContext.upstreamId,
-              upstreamSessionKey: linkContext.upstreamSessionKey,
-              upstreamModelId: linkContext.upstreamModelId,
-              upstreamResponseId: lastResponseId,
-              expiresAt: computeUpstreamResponsesExpiresAt(Date.now(), linkContext.retentionSeconds),
-            });
           }
         }
         yield item;
@@ -242,21 +171,23 @@ const wrapMode1UpstreamSessionStream = (
 // inside an upstream's own `openaiResponses` pipeline, directly ahead of
 // outbound serialization so wire-level payload transforms see full input first.
 //
-// - Mode 1 fast path (`req.mode1UpstreamResponseId` set): skips prefix scanning
-//   and `lookupLongestPrefix`, attaches `previous_response_id` directly,
-//   returns pre-stream errors to the gateway without internal retry so the
-//   gateway can expand deferred history and re-enter cleanly, and notes the
-//   completed upstream response ID on `response.completed`.
-// - Mode 2 read/write (decoupled):
+// - Direct upstream link (`upstreamMode.kind === 'direct'`): skips prefix
+//   scanning and `lookupLongestPrefix`, attaches `previous_response_id`
+//   directly, returns pre-stream errors to the gateway without internal retry
+//   so the gateway can expand deferred history and re-enter cleanly, and emits
+//   `'openaiResponses.stateful.linkTarget'` on writable responses with zero
+//   extra stream wrapping.
+// - Prefix-matched session (decoupled read/write):
 //   - Read probes recent output boundaries whenever the upstream promises
 //     positive retention (including `store: false` turns). On a pre-stream
 //     mismatch it cancels the delta attempt, cascade-deletes ancestors, and
 //     retries once statelessly so both attempts remain in HTTP capture.
 //   - Write persists eligible turns when `payload.store !== false`,
-//     `previous_response_id` was not rejected as unsupported, and the stream
-//     completes with a replayable boundary output and `response.store !== false`,
-//     awaiting persistence and noting the completed upstream response ID before
-//     yielding `response.completed`.
+//     `upstreamMode?.kind !== 'no-write'`, `previous_response_id` was not
+//     rejected as unsupported, and the stream completes with a replayable
+//     boundary output and `response.store !== false`, awaiting persistence
+//     before yielding `response.completed` while emitting
+//     `'openaiResponses.stateful.linkTarget'` on the response.
 export const createManageOpenAIResponsesSessionStage = (
   options: ManageOpenAIResponsesSessionOptions,
 ) =>
@@ -269,7 +200,7 @@ export const createManageOpenAIResponsesSessionStage = (
         model: required<UpstreamModel>(),
         payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
         action: required<OpenAIResponsesAction>(),
-        mode1UpstreamResponseId: optional<string>(),
+        'openaiResponses.stateful.upstreamMode': optional<OpenAIResponsesUpstreamSessionMode>(),
       },
       provides: {
         payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
@@ -281,6 +212,7 @@ export const createManageOpenAIResponsesSessionStage = (
       },
       provides: {
         response: required<ProtocolOperationResult<'openaiResponses'>>(),
+        'openaiResponses.stateful.linkTarget': optional<OpenAIResponsesUpstreamLinkTarget>(),
       },
     },
     execute: async (req, scope) => {
@@ -299,38 +231,31 @@ export const createManageOpenAIResponsesSessionStage = (
       }
 
       const scopeKey = options.resolveScopeKey(req.upstream);
-      const mode1UpstreamResponseId = req.mode1UpstreamResponseId;
-      if (mode1UpstreamResponseId !== undefined) {
-        const mode1Res = await scope.next({
+      const upstreamMode = req['openaiResponses.stateful.upstreamMode'];
+      const buildLinkTarget = (): OpenAIResponsesUpstreamLinkTarget => ({
+        upstreamId: req.upstream.id,
+        upstreamSessionKey: computeUpstreamResponsesSessionKey(session.prefixHashKey, scopeKey),
+        upstreamModelId: req.model.upstreamModelId,
+        retentionSeconds,
+      });
+
+      if (upstreamMode?.kind === 'direct') {
+        const directRes = await scope.next({
           ...req,
           payload: {
             ...req.payload,
-            previous_response_id: mode1UpstreamResponseId,
+            previous_response_id: upstreamMode.previousResponseId,
           },
         });
-        if (!mode1Res.response.ok) {
-          return mode1Res;
+        if (!directRes.response.ok) {
+          return directRes;
         }
-        const shouldNoteMode1Link = !(session.isWriteSuppressedForUpstream?.(req.upstream.id) ?? false)
-          && req.payload.store !== false
+        const canLink = req.payload.store !== false
           && req.payload.truncation !== 'auto'
           && req.payload.background !== true;
-        if (!shouldNoteMode1Link || session.noteCompletedResponse === undefined) {
-          return mode1Res;
-        }
-        const { head, body } = mode1Res.response.value;
-        return {
-          ...mode1Res,
-          response: operationOk(
-            head,
-            wrapMode1UpstreamSessionStream(scope, body, session, {
-              upstreamId: req.upstream.id,
-              upstreamSessionKey: computeUpstreamResponsesSessionKey(session.prefixHashKey, scopeKey),
-              upstreamModelId: req.model.upstreamModelId,
-              retentionSeconds,
-            }),
-          ),
-        };
+        return canLink
+          ? { ...directRes, 'openaiResponses.stateful.linkTarget': buildLinkTarget() }
+          : directRes;
       }
 
       const externalState = hasExternalStateReference(req.payload);
@@ -340,7 +265,7 @@ export const createManageOpenAIResponsesSessionStage = (
       let scan: UpstreamResponsesPrefixScan | null = null;
       let matchedHit: UpstreamResponsesPrefixCandidate | null = null;
       let finalRes: Awaited<ReturnType<typeof scope.next>> | null = null;
-      let suppressWrite = session.isWriteSuppressedForUpstream?.(req.upstream.id) ?? false;
+      let suppressWrite = upstreamMode?.kind === 'no-write';
 
       if (canRead) {
         const prefixHashKey = session.prefixHashKey;
@@ -422,8 +347,6 @@ export const createManageOpenAIResponsesSessionStage = (
           );
       const writeContext: UpstreamSessionWriteContext = {
         upstreamId: req.upstream.id,
-        upstreamSessionKey: computeUpstreamResponsesSessionKey(prefixHashKey, scopeKey),
-        upstreamModelId: req.model.upstreamModelId,
         seedDigest,
         afterInputState,
         parentPrefixHash: matchedHit?.prefixHash ?? null,
@@ -435,6 +358,7 @@ export const createManageOpenAIResponsesSessionStage = (
       return {
         ...finalRes,
         response: operationOk(head, wrapUpstreamSessionStream(scope, body, session, writeContext)),
+        'openaiResponses.stateful.linkTarget': buildLinkTarget(),
       };
     },
   });

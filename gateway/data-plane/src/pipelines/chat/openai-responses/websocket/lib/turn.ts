@@ -24,20 +24,18 @@ import { getCompiledDataPlane } from '../../../../compiled.ts';
 import { chatTranslationSpace } from '../../../common/index.ts';
 import {
   openaiResponsesDispatchTail,
-  openaiResponsesRoutingStages,
+  openaiResponsesGenerateRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from '../../dispatch.ts';
 import { describeOpenAIResponsesSessionError } from '../../lib/errors.ts';
-import {
-  clearDeferredOpenAIResponsesHistory,
-  openaiResponsesSessionSpace,
-} from '../../lib/mode1.ts';
 import { extractResponseResourceRequestDefaults } from '../../lib/response-resource.ts';
-import type { OpenAIResponsesWebSocketSession } from '../../lib/session-store.ts';
+import { openaiResponsesSessionSpace } from '../../lib/session/link.ts';
+import type { OpenAIResponsesWebSocketSession } from '../../lib/session/store.ts';
 import {
   createOpenAIResponsesTurnCommitter,
   resolveSessionInput,
-} from '../../lib/session.ts';
+} from '../../lib/session/turn.ts';
+import { resolveOpenAIResponsesDeferredHistoryStage } from '../../stages/resolve-deferred-history.ts';
 import { answerOpenAIResponsesWebSocketWarmupStage } from '../stages/answer-websocket-warmup.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
@@ -50,6 +48,7 @@ import {
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
   protocolOpSpaces,
+  type OpenAIResponsesUpstreamLinkTarget,
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
@@ -61,12 +60,20 @@ export const openaiResponsesWebSocketTurnPipeline = compose({
     chatTranslationSpace,
     openaiResponsesSessionSpace,
   ],
-  request: { ...GATEWAY_CORE_REQUEST, action: required, deferredHistory: optional },
-  response: GATEWAY_CORE_RESPONSE,
+  request: {
+    ...GATEWAY_CORE_REQUEST,
+    action: required,
+    'openaiResponses.stateful.deferredHistory': optional,
+  },
+  response: {
+    ...GATEWAY_CORE_RESPONSE,
+    'openaiResponses.stateful.linkTarget': optional,
+  },
   stages: [
-    ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
+    ...openaiResponsesGenerateRoutingStages('gateway:openai-responses-websocket'),
     serializeOpenAIResponsesStreamItemsStage,
     answerOpenAIResponsesWebSocketWarmupStage,
+    resolveOpenAIResponsesDeferredHistoryStage,
     openaiResponsesDispatchTail,
   ],
 });
@@ -143,7 +150,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     dump = turnServices.dump;
 
     const resolvedSession = await resolveSessionInput(payload, turnServices, {
-      allowDeferredMode1: payload.generate !== false,
+      allowDeferredHistory: payload.generate !== false,
       wsSession,
     });
     if (!resolvedSession.ok) {
@@ -154,7 +161,6 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     }
 
     const { store, hydratedPayload, deferredHistory } = resolvedSession.session;
-    const committer = createOpenAIResponsesTurnCommitter(store, turn.responseId, turnServices);
     const resourceSources = {
       request: extractResponseResourceRequestDefaults(payload),
       createdAt,
@@ -168,7 +174,9 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
         modelId: requestedModelId,
         payload: hydratedPayload,
         action: 'generate',
-        ...(deferredHistory !== undefined ? { deferredHistory } : {}),
+        ...(deferredHistory !== undefined
+          ? { 'openaiResponses.stateful.deferredHistory': deferredHistory }
+          : {}),
       },
       turnServices,
     );
@@ -189,7 +197,9 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     };
     turn.cancelUpstream = teardownTurnCall;
 
-    let res: GatewayCoreOutput<'openaiResponses'>;
+    let res: GatewayCoreOutput<'openaiResponses'> & {
+      readonly 'openaiResponses.stateful.linkTarget'?: OpenAIResponsesUpstreamLinkTarget;
+    };
     try {
       res = await turnCall;
     } catch (error) {
@@ -202,8 +212,6 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
         ctx.scope.services.persistTurnDump(dump, status);
       }
       return;
-    } finally {
-      clearDeferredOpenAIResponsesHistory(turnServices);
     }
 
     if (!res.response.ok) {
@@ -211,6 +219,13 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       emitFailedOperationOutcome(res);
       return;
     }
+
+    const committer = createOpenAIResponsesTurnCommitter(
+      store,
+      turn.responseId,
+      turnServices.gatewayRepo,
+      res['openaiResponses.stateful.linkTarget'],
+    );
 
     reader = ctx.scope.open(res.response.value.body);
     await deliverWebSocketTurnStream({

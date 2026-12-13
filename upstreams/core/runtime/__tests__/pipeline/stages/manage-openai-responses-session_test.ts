@@ -25,6 +25,8 @@ import {
 import { protocolOpSpaces, upstreamSpace } from '../../../src/pipeline/space.ts';
 import { createManageOpenAIResponsesSessionStage } from '../../../src/pipeline/stages/manage-openai-responses-session.ts';
 import type {
+  OpenAIResponsesUpstreamLinkTarget,
+  OpenAIResponsesUpstreamSessionMode,
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
 } from '../../../src/responses-session.ts';
@@ -612,10 +614,11 @@ describe('createManageOpenAIResponsesSessionStage', () => {
         model: required,
         payload: required,
         action: required,
-        mode1UpstreamResponseId: optional,
+        'openaiResponses.stateful.upstreamMode': optional,
       },
       response: {
         response: required,
+        'openaiResponses.stateful.linkTarget': optional,
       },
       stages: [
         createManageOpenAIResponsesSessionStage({
@@ -636,7 +639,8 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       invokeOptions: {
         readonly scope?: string;
         readonly action?: OpenAIResponsesAction;
-        readonly mode1UpstreamResponseId?: string;
+        readonly upstreamMode?: OpenAIResponsesUpstreamSessionMode;
+        readonly onLinkTarget?: (target: OpenAIResponsesUpstreamLinkTarget | undefined) => void;
       } = {},
     ): Promise<readonly Result<OpenAIResponsesStreamEventEx, OperationStreamError>[]> => {
       const collected: Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] = [];
@@ -650,13 +654,14 @@ describe('createManageOpenAIResponsesSessionStage', () => {
           model,
           payload,
           action: invokeOptions.action ?? 'generate',
-          ...(invokeOptions.mode1UpstreamResponseId !== undefined
-            ? { mode1UpstreamResponseId: invokeOptions.mode1UpstreamResponseId }
+          ...(invokeOptions.upstreamMode !== undefined
+            ? { 'openaiResponses.stateful.upstreamMode': invokeOptions.upstreamMode }
             : {}),
         },
         stubUpstreamServices(store !== undefined ? { responsesSession: store } : {}),
         {
           onResponse: async (res, host) => {
+            invokeOptions.onLinkTarget?.(res['openaiResponses.stateful.linkTarget']);
             if (res.response.ok) {
               for await (const item of host.open(res.response.value.body)) {
                 collected.push(item);
@@ -1165,17 +1170,9 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     expect(lazyScan.candidatesDesc).toEqual(flatScan.candidatesDesc);
   });
 
-  it('Mode 1 fast path skips prefix lookup/upsert, forwards previous_response_id, notes completed links, and returns pre-stream rejections without internal retry', async () => {
-    const notedLinks: Array<{
-      readonly upstreamId: string;
-      readonly upstreamSessionKey: string;
-      readonly upstreamModelId: string;
-      readonly upstreamResponseId: string;
-      readonly expiresAt: number;
-    }> = [];
+  it('direct upstream link skips prefix lookup/upsert, forwards previous_response_id, emits linkTarget, respects no-write, and returns pre-stream rejections without internal retry', async () => {
     let lookupCalls = 0;
     let upsertCalls = 0;
-    let suppressed = false;
     const baseStore = createMemorySessionStore();
     const store: UpstreamResponsesSessionStore = {
       prefixHashKey: baseStore.prefixHashKey,
@@ -1188,14 +1185,12 @@ describe('createManageOpenAIResponsesSessionStage', () => {
         await baseStore.upsert(record);
       },
       deleteAncestors: (upstreamId, prefixHash) => baseStore.deleteAncestors(upstreamId, prefixHash),
-      noteCompletedResponse: link => { notedLinks.push(link); },
-      isWriteSuppressedForUpstream: () => suppressed,
     };
 
-    let mode: 'ok' | 'store_false' | 'not_found' = 'ok';
+    let responseKind: 'ok' | 'not_found' = 'ok';
     const { invoke, seenPayloads } = makeHarness({
       handler: () => {
-        if (mode === 'not_found') {
+        if (responseKind === 'not_found') {
           return {
             kind: 'error',
             error: {
@@ -1216,62 +1211,72 @@ describe('createManageOpenAIResponsesSessionStage', () => {
           kind: 'events',
           events: makeEvents({
             responseId: 'resp_up_2',
-            output: [assistantText('msg_2', 'Mode 1 reply')],
-            ...(mode === 'store_false' ? { store: false } : {}),
+            output: [assistantText('msg_2', 'Direct linked reply')],
           }),
         };
       },
     });
 
+    let lastLinkTarget: OpenAIResponsesUpstreamLinkTarget | undefined;
     await invoke(
       { input: [{ type: 'message', role: 'user', content: 'Suffix only' }] },
       store,
-      { mode1UpstreamResponseId: 'resp_up_1' },
+      {
+        upstreamMode: { kind: 'direct', previousResponseId: 'resp_up_1' },
+        onLinkTarget: target => { lastLinkTarget = target; },
+      },
     );
     expect(lookupCalls).toBe(0);
     expect(upsertCalls).toBe(0);
     expect(seenPayloads).toHaveLength(1);
     expect(seenPayloads[0]!.previous_response_id).toBe('resp_up_1');
     expect(seenPayloads[0]!.input).toEqual([{ type: 'message', role: 'user', content: 'Suffix only' }]);
-    expect(notedLinks).toHaveLength(1);
-    expect(notedLinks[0]).toMatchObject({
+    expect(lastLinkTarget).toMatchObject({
       upstreamId: 'up_1',
       upstreamModelId: 'gpt-test-wire',
-      upstreamResponseId: 'resp_up_2',
+      retentionSeconds: 3600,
     });
 
-    notedLinks.length = 0;
+    // `store: false` omits linkTarget while still forwarding previous_response_id.
+    lastLinkTarget = undefined;
     await invoke(
       { store: false, input: [{ type: 'message', role: 'user', content: 'No store' }] },
       store,
-      { mode1UpstreamResponseId: 'resp_up_1' },
+      {
+        upstreamMode: { kind: 'direct', previousResponseId: 'resp_up_1' },
+        onLinkTarget: target => { lastLinkTarget = target; },
+      },
     );
-    mode = 'store_false';
-    await invoke(
-      { input: [{ type: 'message', role: 'user', content: 'Upstream no store' }] },
-      store,
-      { mode1UpstreamResponseId: 'resp_up_1' },
-    );
-    mode = 'ok';
-    suppressed = true;
-    await invoke(
-      { input: [{ type: 'message', role: 'user', content: 'Suppressed' }] },
-      store,
-      { mode1UpstreamResponseId: 'resp_up_1' },
-    );
-    expect(notedLinks).toHaveLength(0);
+    expect(lastLinkTarget).toBeUndefined();
     expect(lookupCalls).toBe(0);
     expect(upsertCalls).toBe(0);
 
-    suppressed = false;
-    mode = 'not_found';
+    // `no-write` suppresses both prefix state upsert and linkTarget emission.
+    await invoke(
+      { input: [{ type: 'message', role: 'user', content: 'No write fallback' }] },
+      store,
+      {
+        upstreamMode: { kind: 'no-write' },
+        onLinkTarget: target => { lastLinkTarget = target; },
+      },
+    );
+    expect(lastLinkTarget).toBeUndefined();
+    expect(upsertCalls).toBe(0);
+
+    // Pre-stream rejection returns directly without internal stateless retry.
+    lookupCalls = 0;
+    responseKind = 'not_found';
     const beforeReject = seenPayloads.length;
     const events = await invoke(
       { input: [{ type: 'message', role: 'user', content: 'Expired link' }] },
       store,
-      { mode1UpstreamResponseId: 'resp_up_1' },
+      {
+        upstreamMode: { kind: 'direct', previousResponseId: 'resp_up_1' },
+        onLinkTarget: target => { lastLinkTarget = target; },
+      },
     );
     expect(events).toEqual([]);
+    expect(lastLinkTarget).toBeUndefined();
     expect(seenPayloads).toHaveLength(beforeReject + 1);
     expect(lookupCalls).toBe(0);
   });

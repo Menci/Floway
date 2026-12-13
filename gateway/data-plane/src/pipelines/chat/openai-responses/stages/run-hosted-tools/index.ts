@@ -13,12 +13,14 @@ import {
   openaiResponsesInputError,
   openaiResponsesStreamErrorMessage,
 } from '../../lib/errors.ts';
+import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
   createStream,
   defineStep,
   err,
   ok,
+  optional,
   required,
   service,
   type CompiledPipeline,
@@ -30,9 +32,11 @@ import {
 } from '@floway-dev/pipeline';
 import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 import {
+  collectOpenAIResponsesToolEntries,
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesAssistantInputItem,
   isOpenAIResponsesTerminalEvent,
+  WEB_SEARCH_HOSTED_TYPE_NAMES,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesErrorBodyEx,
@@ -53,6 +57,7 @@ import {
   formatBufferedBodySnippet,
   operationOk,
   type OpenAIResponsesAction,
+  type OpenAIResponsesUpstreamLinkTarget,
   type OperationError,
   type OperationStreamError,
   type ProtocolOperationResult,
@@ -1307,6 +1312,63 @@ const prepareHostedToolsRequest = async (
   };
 };
 
+const WEB_SEARCH_HOSTED_TYPE_SET: ReadonlySet<string> = new Set(WEB_SEARCH_HOSTED_TYPE_NAMES);
+
+// Pure preflight check matching `webSearchHostedTool` and
+// `imageGenerationHostedTool` activation rules so direct upstream-link routing
+// expands full history whenever a hosted-tool shim will rewrite declarations
+// or replay history items.
+export const hostedToolShimWillActivate = (
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
+  model: UpstreamModel,
+): boolean => {
+  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
+  const webSearchShimEnabled = targetApi !== 'openaiResponses'
+    || model.options.openaiResponsesWebSearch === 'shim';
+  const imageGenerationShimEnabled = targetApi !== 'openaiResponses'
+    || model.options.openaiResponsesImageGeneration === 'shim';
+  if (!webSearchShimEnabled && !imageGenerationShimEnabled) return false;
+
+  const declarations = collectOpenAIResponsesToolEntries(payload);
+  if (
+    webSearchShimEnabled
+    && (
+      declarations.some(entry => WEB_SEARCH_HOSTED_TYPE_SET.has(entry.tool.type))
+      || payload.input.some(item => item.type === 'web_search_call')
+    )
+  ) {
+    return true;
+  }
+  if (
+    imageGenerationShimEnabled
+    && (
+      declarations.some(entry => entry.tool.type === 'image_generation')
+      || payload.input.some(item => item.type === 'image_generation_call')
+    )
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const hostedToolsResponseSlots = () => ({
+  response: required<ProtocolOperationResult<'openaiResponses'>>(),
+  'openaiResponses.stateful.linkTarget': optional<OpenAIResponsesUpstreamLinkTarget>(),
+});
+
+// Hosted-tool rewriting alters upstream conversation items relative to
+// downstream canonical history; omit any upstream link target returned by the
+// underlying turn so follow-ups do not chain directly onto rewritten upstream
+// state.
+const omitUpstreamLinkTarget = <
+  T extends { readonly 'openaiResponses.stateful.linkTarget'?: OpenAIResponsesUpstreamLinkTarget },
+>(
+  res: T,
+): Omit<T, 'openaiResponses.stateful.linkTarget'> => {
+  const { 'openaiResponses.stateful.linkTarget': _omitted, ...rest } = res;
+  return rest;
+};
+
 export const runOpenAIResponsesHostedToolsStage = defineStep({
   name: 'gateway:openai-responses:run-hosted-tools',
   services: service<GatewayServices>(),
@@ -1321,12 +1383,11 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     },
   },
   response: {
-    needs: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
-    provides: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+    needs: hostedToolsResponseSlots(),
+    consumes: ['openaiResponses.stateful.linkTarget'],
+    provides: hostedToolsResponseSlots(),
   },
-  shortCircuit: {
-    response: required<ProtocolOperationResult<'openaiResponses'>>(),
-  },
+  shortCircuit: hostedToolsResponseSlots(),
   execute: async (req, scope) => {
     const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope);
     if (prepared.kind === 'inactive') return await scope.next(req);
@@ -1334,24 +1395,20 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
       return { response: prepared.error };
     }
 
-    // Hosted-tool rewriting alters the upstream conversation items relative to
-    // downstream canonical items; suppress Mode 1 linking for this turn.
-    scope.services.responsesSession.suppressCompletedLink();
-
     const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
     const turn1Req = { ...req, payload: turn1Payload };
 
     // Native compaction returns a compacted snapshot that may echo recent
     // history items; only request-side hosted-tool rewriting applies.
     if (req.action === 'compact') {
-      return await scope.next(turn1Req);
+      return omitUpstreamLinkTarget(await scope.next(turn1Req));
     }
 
     const hostedActive = active.filter(
       (entry): entry is ActiveHostedTool & { readonly hosted: HostedToolDispatchSpec } =>
         entry.hosted !== undefined,
     );
-    if (hostedActive.length === 0) return await scope.next(turn1Req);
+    if (hostedActive.length === 0) return omitUpstreamLinkTarget(await scope.next(turn1Req));
 
     const dispatchers = new Map<string, HostedToolDispatcher>();
     for (const entry of hostedActive) dispatchers.set(entry.toolName, entry.hosted.dispatcher);
@@ -1626,7 +1683,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
       })(), { moveResources: [firstStream] });
 
     return {
-      ...firstRes,
+      ...omitUpstreamLinkTarget(firstRes),
       response: operationOk(firstHead, wrappedStream),
     };
   },

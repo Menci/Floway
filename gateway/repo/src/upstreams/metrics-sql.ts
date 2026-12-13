@@ -1,4 +1,4 @@
-import type { UpstreamMetricsRepo } from './types.ts';
+import type { UpstreamMetricsRepo } from '../types.ts';
 import type { UpstreamMetricRecord } from '@floway-dev/gateway-contracts';
 import type { SqlDatabase } from '@floway-dev/platform';
 import { normalizeUpstreamMetricIdentity, type UpstreamMetricLabels } from '@floway-dev/upstream';

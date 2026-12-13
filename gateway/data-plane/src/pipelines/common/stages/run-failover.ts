@@ -91,7 +91,6 @@ export const runFailoverStage = defineStep({
         }
 
         dump?.beginFailoverAttempt();
-        scope.services.responsesSession.beginAttempt();
         const call = scope.next({
           ...rest,
           candidate,

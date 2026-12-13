@@ -1,5 +1,5 @@
-import { gunzipBytes, gzipBytes } from './gzip.ts';
-import type { StoredOpenAIResponsesItemPayload } from './types.ts';
+import { gunzipBytes, gzipBytes } from '../gzip.ts';
+import type { StoredOpenAIResponsesItemPayload } from '../types.ts';
 import { getFileStore, sha256Hex, type FileStore } from '@floway-dev/platform';
 import {
   createPolyHasher,

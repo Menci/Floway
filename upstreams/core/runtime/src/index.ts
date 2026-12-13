@@ -99,6 +99,7 @@ export type { DecodeOpenAIResponsesCompactFn } from './pipeline/stages/decode-pr
 
 export {
   classifyOpenAIResponsesPreviousResponseMismatch,
+  computeUpstreamResponsesExpiresAt,
   computeUpstreamResponsesSessionKey,
   deriveUpstreamResponsesPrefixHashKey,
 } from './pipeline/lib/openai-responses-session.ts';
@@ -124,6 +125,7 @@ export type {
 } from './pipeline/ops.ts';
 
 export {
+  OPERATION_OPENAI_RESPONSES_RESPONSE,
   OPERATION_RESPONSE,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
@@ -141,7 +143,8 @@ export type {
 } from './pipeline/space.ts';
 
 export type {
-  UpstreamResponsesCompletedLink,
+  OpenAIResponsesUpstreamLinkTarget,
+  OpenAIResponsesUpstreamSessionMode,
   UpstreamResponsesSessionMatch,
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,

@@ -14,12 +14,15 @@ export interface UpstreamResponsesSessionRecord {
   readonly expiresAt: number;
 }
 
-export interface UpstreamResponsesCompletedLink {
+export type OpenAIResponsesUpstreamSessionMode =
+  | { readonly kind: 'direct'; readonly previousResponseId: string }
+  | { readonly kind: 'no-write' };
+
+export interface OpenAIResponsesUpstreamLinkTarget {
   readonly upstreamId: string;
   readonly upstreamSessionKey: string;
   readonly upstreamModelId: string;
-  readonly upstreamResponseId: string;
-  readonly expiresAt: number;
+  readonly retentionSeconds: number;
 }
 
 // Caller-scoped persistence contract for upstream OpenAI Responses prefix
@@ -36,6 +39,4 @@ export interface UpstreamResponsesSessionStore {
   ): Promise<UpstreamResponsesSessionMatch | null>;
   upsert(record: UpstreamResponsesSessionRecord): Promise<void>;
   deleteAncestors(upstreamId: string, prefixHash: string): Promise<number>;
-  noteCompletedResponse?(link: UpstreamResponsesCompletedLink): void;
-  isWriteSuppressedForUpstream?(upstreamId: string): boolean;
 }

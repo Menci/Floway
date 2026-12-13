@@ -3,6 +3,7 @@ import type { CodexModelMetadata } from '../src/codex.ts';
 import { fetchUpstreamModels } from '../src/models-fetch.ts';
 import { PROTOCOL_OPS, type ProtocolOp } from '../src/pipeline/ops.ts';
 import {
+  OPERATION_OPENAI_RESPONSES_RESPONSE,
   OPERATION_RESPONSE,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
@@ -183,7 +184,7 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
     name: `${namePrefix}:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
+    response: OPERATION_OPENAI_RESPONSES_RESPONSE,
     stages: [
       createManageOpenAIResponsesSessionStage({
         name: `${namePrefix}:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,

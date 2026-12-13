@@ -1,4 +1,4 @@
-import type { OverviewBucket, OverviewBucketId } from './telemetry-bucket-sql.ts';
+import type { OverviewBucket, OverviewBucketId } from './telemetry/telemetry-bucket-sql.ts';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
 import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup';
 import type {
@@ -562,10 +562,15 @@ export interface OpenAIResponsesItemsRepo {
     earliestVisibleCutoff: number,
     polyHashKey: PolyHashKey,
   ): Promise<void>;
+  verifyItemsExist(
+    apiKeyId: string,
+    ids: readonly string[],
+    earliestVisibleCutoff: number,
+  ): Promise<{ readonly minRefreshedAt: number } | null>;
   refreshManyByIds(
     apiKeyId: string,
     ids: readonly string[],
-    refreshedAt: number | null,
+    refreshedAt: number,
     earliestVisibleCutoff: number,
   ): Promise<{ readonly minRefreshedAt: number } | null>;
   deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number>;
@@ -615,11 +620,7 @@ export interface UpstreamResponsesStateBackend {
   ): Promise<UpstreamResponsesStateMatch | null>;
   upsert(record: StoredUpstreamResponsesState): Promise<void>;
   deleteAncestors(upstreamId: string, apiKeyId: string, prefixHash: string): Promise<number>;
-  deleteAncestorsByResponseIds(
-    upstreamId: string,
-    apiKeyId: string,
-    responseIds: readonly string[],
-  ): Promise<number>;
+  deleteByResponseId(upstreamId: string, apiKeyId: string, responseId: string): Promise<number>;
 }
 
 export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBackend {
@@ -633,7 +634,6 @@ export interface StoredResponsesUpstreamLink {
   readonly upstreamSessionKey: string;
   readonly upstreamModelId: string;
   readonly upstreamResponseId: string;
-  readonly parentDownstreamResponseId: string | null;
   readonly expiresAt: number;
   readonly createdAt: number;
 }
@@ -646,10 +646,7 @@ export interface ResponsesUpstreamLinksRepo {
   ): Promise<StoredResponsesUpstreamLink | null>;
   upsert(record: StoredResponsesUpstreamLink): Promise<void>;
   delete(apiKeyId: string, downstreamResponseId: string): Promise<boolean>;
-  deleteAncestors(apiKeyId: string, downstreamResponseId: string): Promise<readonly string[]>;
   deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
-  deleteExpiredBatchForKey(apiKeyId: string, nowMs: number, limit: number): Promise<number>;
-  findOldestExpiresAt(apiKeyId: string): Promise<number | null>;
   deleteAll(): Promise<void>;
 }
 

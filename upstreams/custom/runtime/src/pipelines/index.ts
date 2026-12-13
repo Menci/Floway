@@ -21,6 +21,7 @@ import {
   createDecodeProtocolResponseStage,
   createManageOpenAIResponsesSessionStage,
   joinBaseAndPath,
+  OPERATION_OPENAI_RESPONSES_RESPONSE,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
@@ -124,7 +125,7 @@ export const customPipelines = {
     name: `custom:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
+    response: OPERATION_OPENAI_RESPONSES_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       createManageOpenAIResponsesSessionStage({

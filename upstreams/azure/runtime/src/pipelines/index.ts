@@ -21,6 +21,7 @@ import {
   createDecodeProtocolResponseStage,
   createManageOpenAIResponsesSessionStage,
   joinBaseAndPath,
+  OPERATION_OPENAI_RESPONSES_RESPONSE,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
@@ -105,7 +106,7 @@ export const azurePipelines = {
     name: `azure:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
-    response: OPERATION_RESPONSE,
+    response: OPERATION_OPENAI_RESPONSES_RESPONSE,
     stages: [
       createManageOpenAIResponsesSessionStage({
         name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,

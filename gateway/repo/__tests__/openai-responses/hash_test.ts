@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { hashOpenAIResponsesJson } from '../src/openai-responses-hash.ts';
+import { hashOpenAIResponsesJson } from '../../src/openai-responses/hash.ts';
 import {
   createPolyHasher,
   derivePolyHashKey,

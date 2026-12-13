@@ -1,5 +1,5 @@
 import type { Repo } from './types.ts';
-import { createUpstreamMetricsRecorder } from './upstream-metrics-recorder.ts';
+import { createUpstreamMetricsRecorder } from './upstreams/metrics-recorder.ts';
 import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 let _repo: Repo | null = null;
@@ -32,13 +32,13 @@ export {
   cloneStoredOpenAIResponsesSnapshot,
   compareOpenAIResponsesItemsByFreshness,
   scopedOpenAIResponsesKey,
-} from './openai-responses-clone.ts';
-export { hashOpenAIResponsesJson } from './openai-responses-hash.ts';
+} from './openai-responses/clone.ts';
+export { hashOpenAIResponsesJson } from './openai-responses/hash.ts';
 export {
   OPENAI_RESPONSES_REFRESH_GRANULARITY_MS,
   openaiResponsesStateCutoff,
   quantizeOpenAIResponsesRefreshedAt,
-} from './openai-responses-retention.ts';
+} from './openai-responses/retention.ts';
 export {
   DIRECT_CONNECT_ID,
   DIRECT_FALLBACK_IDS,
@@ -59,7 +59,7 @@ export {
   type OverviewBucket,
   overviewBucketId,
   overviewBucketKey,
-} from './telemetry-bucket-sql.ts';
+} from './telemetry/telemetry-bucket-sql.ts';
 export type {
   ApiKey,
   BackoffRow,
@@ -94,10 +94,10 @@ export type {
   UserDirectory,
   UserPreferencesRepo,
 } from './types.ts';
-export { serializeStoredConfig, serializeStoredState } from './upstream-json.ts';
+export { serializeStoredConfig, serializeStoredState } from './upstreams/json.ts';
 export {
   normalizeUpstreamHue,
   parseUpstreamHue,
   parseUpstreamKind,
   UPSTREAM_HUE_DEGREES,
-} from './upstream-parse.ts';
+} from './upstreams/parse.ts';

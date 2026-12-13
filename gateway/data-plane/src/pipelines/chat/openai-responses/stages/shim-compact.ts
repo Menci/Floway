@@ -24,6 +24,7 @@ import {
   operationOk,
   type HttpResponseHead,
   type OpenAIResponsesAction,
+  type OpenAIResponsesUpstreamLinkTarget,
   type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
@@ -31,6 +32,7 @@ import {
 const compactResponseSlots = () => ({
   response: required<ProtocolOperationResult<'openaiResponses'>>(),
   upstreamTranslation: optional<UpstreamTranslationMeta>(),
+  'openaiResponses.stateful.linkTarget': optional<OpenAIResponsesUpstreamLinkTarget>(),
 });
 
 // Unconditionally expands portable gateway-owned compaction containers, and
@@ -53,6 +55,7 @@ export const shimOpenAIResponsesCompactStage = defineStep({
   },
   response: {
     needs: compactResponseSlots(),
+    consumes: ['openaiResponses.stateful.linkTarget'],
     provides: compactResponseSlots(),
   },
   shortCircuit: compactResponseSlots(),
@@ -72,8 +75,9 @@ export const shimOpenAIResponsesCompactStage = defineStep({
 
     if (compaction === 'shim') {
       // Simulated compaction synthesizes a local container item that does not
-      // exist on the upstream response, so chaining Mode 1 onto it would diverge.
-      scope.services.responsesSession.suppressCompletedLink();
+      // exist on the upstream response, so the return value omits
+      // `'openaiResponses.stateful.linkTarget'` rather than linking follow-ups
+      // to diverged upstream state.
       const simulated = await runSimulatedCompaction({
         originalPayload: expanded,
         scope,
@@ -99,9 +103,9 @@ export const shimOpenAIResponsesCompactStage = defineStep({
 
     // Compact-decrypt rewrites the native encrypted compaction output into
     // locally replayed canonical items, so upstream state no longer matches
-    // downstream history (whereas `compaction === 'native'` above passes the
-    // upstream output through unchanged and remains Mode 1 linkable).
-    scope.services.responsesSession.suppressCompletedLink();
+    // downstream history and the return value omits
+    // `'openaiResponses.stateful.linkTarget'` (whereas `compaction === 'native'`
+    // passes the upstream response and link target through unchanged).
     const nativeCall = scope.next(expandedReq);
     let nativeHead: HttpResponseHead;
     let nativeResponse: OpenAIResponsesResultEx;

@@ -1357,7 +1357,7 @@ test('OpenAI Responses WebSocket dispatches each Codex turn with the metadata bl
   );
 });
 
-test('OpenAI Responses WebSocket supports Mode 1 happy path, warmup bypass, store:false durable continuation, and local survival past durable retention', async () => {
+test('OpenAI Responses WebSocket supports direct upstream-link happy path, warmup bypass, store:false durable continuation, and local survival past durable retention', async () => {
   const DAY_MS = 24 * 60 * 60 * 1000;
   const startMs = Date.UTC(2026, 4, 1, 12, 0, 0);
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -1385,19 +1385,19 @@ test('OpenAI Responses WebSocket supports Mode 1 happy path, warmup bypass, stor
     async request => {
       const url = new URL(request.url);
       if (url.pathname === '/models') {
-        return jsonResponse(mockModelsResponse([{ id: 'gpt-ws-mode1', endpoints: { openaiResponses: {} } }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-ws-linked', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         const body = JSON.parse(await request.text()) as Record<string, unknown>;
         upstreamBodies.push(body);
         const n = upstreamBodies.length;
         return sseOpenAIResponsesResponse({
-          id: `resp_ws_m1_${n}`,
+          id: `resp_ws_link_${n}`,
           object: 'response',
-          model: 'gpt-ws-mode1',
+          model: 'gpt-ws-linked',
           status: 'completed',
           output: [{
-            id: `msg_ws_m1_${n}`,
+            id: `msg_ws_link_${n}`,
             type: 'message',
             role: 'assistant',
             status: 'completed',
@@ -1408,15 +1408,15 @@ test('OpenAI Responses WebSocket supports Mode 1 happy path, warmup bypass, stor
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => await withWorkerWebSocketRuntime(async () => {
-      // Connection 1: Turn 1 (store:true) -> Turn 2 (store:true, Mode 1 happy path) -> warmup (generate:false).
+      // Connection 1: Turn 1 (store:true) -> Turn 2 (store:true, direct upstream-link happy path) -> warmup (generate:false).
       const socket1 = await connectOpenAIResponsesWebSocket(apiKey.key);
       const t1Done = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-mode1', store: true, input: 'WS turn 1' },
+        response: { model: 'gpt-ws-linked', store: true, input: 'WS turn 1' },
       }));
       const t1Id = terminalResponseId(await t1Done);
-      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_m1_1');
+      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_link_1');
 
       const t1Snapshot = (await repo.openaiResponsesSnapshots.lookup(apiKey.id, t1Id, 0))!;
       const t1ItemIds = new Set(t1Snapshot.itemIds);
@@ -1426,55 +1426,55 @@ test('OpenAI Responses WebSocket supports Mode 1 happy path, warmup bypass, stor
       const t2Done = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-mode1', store: true, previous_response_id: t1Id, input: 'WS turn 2' },
+        response: { model: 'gpt-ws-linked', store: true, previous_response_id: t1Id, input: 'WS turn 2' },
       }));
       const t2Id = terminalResponseId(await t2Done);
       for (const [, queriedIds] of lookupManySpy.mock.calls) {
         for (const id of queriedIds) expect(t1ItemIds.has(id)).toBe(false);
       }
       expect(lookupPrefixSpy).toHaveBeenCalledTimes(0);
-      expect(upstreamBodies[1]!.previous_response_id).toBe('resp_ws_m1_1');
+      expect(upstreamBodies[1]!.previous_response_id).toBe('resp_ws_link_1');
       expect(upstreamBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'WS turn 2' }]);
-      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_m1_2');
+      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_link_2');
 
-      // Warmup (`generate: false`) bypasses Mode 1 and answers locally without dialing upstream.
+      // Warmup (`generate: false`) bypasses direct linking and answers locally without dialing upstream.
       const beforeWarmupCalls = upstreamBodies.length;
       const warmupDone = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-mode1', generate: false, previous_response_id: t2Id, input: 'WS warmup' },
+        response: { model: 'gpt-ws-linked', generate: false, previous_response_id: t2Id, input: 'WS warmup' },
       }));
       const warmupMessages = await warmupDone;
       expect(warmupMessages.at(-1)?.type).toBe('response.completed');
       expect(upstreamBodies).toHaveLength(beforeWarmupCalls);
 
-      // Connection 2: WS `store: false` continuing durable Turn 1 hydrates local memory so Turn 3 succeeds!
+      // Connection 2: WS `store: false` continuing durable Turn 1 hydrates local memory so Turn 3 succeeds.
       const socket2 = await connectOpenAIResponsesWebSocket(apiKey.key);
       const ns2Done = waitForMessages(socket2, messages => messages.some(isTerminalResponseEvent));
       socket2.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-mode1', store: false, previous_response_id: t1Id, input: 'WS no-store turn 2' },
+        response: { model: 'gpt-ws-linked', store: false, previous_response_id: t1Id, input: 'WS no-store turn 2' },
       }));
       const ns2Id = terminalResponseId(await ns2Done);
 
       const ns3Done = waitForMessages(socket2, messages => messages.some(isTerminalResponseEvent));
       socket2.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-mode1', store: false, previous_response_id: ns2Id, input: 'WS no-store turn 3' },
+        response: { model: 'gpt-ws-linked', store: false, previous_response_id: ns2Id, input: 'WS no-store turn 3' },
       }));
       const ns3Messages = await ns3Done;
       expect(ns3Messages.at(-1)?.type).toBe('response.completed');
-      // Turn 3 must reach upstream with the full 3-turn history (or Mode 2 delta off Turn 2) cleanly without 400!
+      // Turn 3 must reach upstream with the full 3-turn history (or prefix-matched delta off Turn 2) cleanly without 400.
       expect(upstreamBodies.at(-1)!.input).toBeDefined();
 
       // Connection 1 after durable 7-day retention expires (Day 10): local still holds t2Id while
-      // durable expired and Mode 1 link (30-day upstream TTL) is still live. Must fall back from
-      // deferral, re-commit from local into durable, and succeed without crashing at response.completed!
+      // durable expired and the upstream link (30-day upstream TTL) is still live. Must fall back from
+      // deferral, re-commit from local into durable, and succeed without crashing at response.completed.
       vi.setSystemTime(startMs + 10 * DAY_MS);
       const afterExpiryDone = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-mode1', store: true, previous_response_id: t2Id, input: 'WS turn after durable expiry' },
+        response: { model: 'gpt-ws-linked', store: true, previous_response_id: t2Id, input: 'WS turn after durable expiry' },
       }));
       const afterExpiryMessages = await afterExpiryDone;
       expect(afterExpiryMessages.at(-1)?.type).toBe('response.completed');

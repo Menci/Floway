@@ -467,8 +467,8 @@ test('SQL hydration retries with every current item identity column after a repl
   expect(await repo.openaiResponsesItems.lookupMany(replacement.apiKeyId, [replacement.id], 0)).toEqual([replacement]);
 });
 
-describe.each(backends)('%s OpenAI Responses refreshManyByIds', (backend, makeRepo) => {
-  test('updates or verifies refreshed_at by ID without reading payloads or FileStore blobs and returns null when an ID is missing', async () => {
+describe.each(backends)('%s OpenAI Responses verifyItemsExist and refreshManyByIds', (backend, makeRepo) => {
+  test('verifies and updates refreshed_at by ID without reading payloads or FileStore blobs and returns null when an ID is missing', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(atDay(1));
     const files = new MemoryFileStore();
@@ -485,9 +485,11 @@ describe.each(backends)('%s OpenAI Responses refreshManyByIds', (backend, makeRe
     const getSpy = vi.spyOn(files, 'get');
     const getStreamSpy = vi.spyOn(files, 'getStream');
 
-    // Verify-only mode (`refreshedAt: null`) checks existence without bumping refreshed_at.
-    expect(await repo.openaiResponsesItems.refreshManyByIds('key-a', [spilled.id, inline.id], null, atDay(1)))
+    // Read-only verifyItemsExist checks existence without bumping refreshed_at or reading blobs.
+    expect(await repo.openaiResponsesItems.verifyItemsExist('key-a', [spilled.id, inline.id], atDay(1)))
       .toEqual({ minRefreshedAt: atDay(1) });
+    expect(await repo.openaiResponsesItems.verifyItemsExist('key-a', [spilled.id, 'msg-missing'], atDay(1)))
+      .toBeNull();
     expect(getSpy).toHaveBeenCalledTimes(0);
     expect(getStreamSpy).toHaveBeenCalledTimes(0);
 

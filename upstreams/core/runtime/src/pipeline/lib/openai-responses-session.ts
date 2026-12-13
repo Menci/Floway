@@ -591,8 +591,9 @@ export const computeUpstreamResponsesPrefixSeed = (
   return hasher.digest();
 };
 
-// Keyed digest of the upstream-declared scope key so Mode 1 links can compare
-// endpoint/credential scope without storing raw upstream API keys in SQL.
+// Keyed digest of the upstream-declared scope key so responses upstream links
+// can compare endpoint/credential scope without storing raw upstream API keys
+// in SQL.
 export const computeUpstreamResponsesSessionKey = (
   key: PolyHashKey,
   scopeKey: string,

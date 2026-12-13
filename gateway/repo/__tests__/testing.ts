@@ -9,6 +9,6 @@ export * from './usage-metrics.ts';
 export {
   BLOB_SPILL_THRESHOLD_BYTES,
   prepareStoredOpenAIResponsesPayload,
-} from '../src/openai-responses-payload.ts';
+} from '../src/openai-responses/payload.ts';
 export type { GroupWithMembers } from '../src/types.ts';
-export { decodeUpstreamConfig, decodeUpstreamManualModel } from '../src/upstream-codecs.ts';
+export { decodeUpstreamConfig, decodeUpstreamManualModel } from '../src/upstreams/codecs.ts';

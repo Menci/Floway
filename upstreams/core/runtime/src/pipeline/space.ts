@@ -11,14 +11,16 @@ import type {
   HttpTransportFailure,
 } from '../http/types.ts';
 import type { UpstreamRuntimeRepo } from '../repo.ts';
-import type { UpstreamResponsesSessionStore } from '../responses-session.ts';
+import type {
+  OpenAIResponsesUpstreamLinkTarget,
+  UpstreamResponsesSessionStore,
+} from '../responses-session.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
   defineSpace,
   optional,
   required,
   type HttpHeaders,
-  type PickSpec,
   type Pipeline,
   type Result,
   type Space,
@@ -64,9 +66,13 @@ interface UpstreamResponse {
 export type ProtocolOperationResult<Op extends ProtocolOp> =
   Result<OperationOk<ProtocolResponse<Op>>, ProtocolOperationError<Op>>;
 
-interface ProtocolOpResponseSlot<Op extends ProtocolOp> {
-  response: ProtocolOperationResult<Op>;
-}
+type ProtocolOpSpaceResponse<Op extends ProtocolOp> =
+  Op extends 'openaiResponses'
+    ? {
+        response: ProtocolOperationResult<'openaiResponses'>;
+        'openaiResponses.stateful.linkTarget': OpenAIResponsesUpstreamLinkTarget;
+      }
+    : { response: ProtocolOperationResult<Op> };
 
 // Unified upstream infrastructure vocabulary: target snapshot/model, inbound
 // client headers, outbound HTTP transport keys, and `UpstreamServices`.
@@ -83,27 +89,27 @@ type ProtocolOpSpaceRequest<Op extends ProtocolOp> =
     : Required<ProtocolOpMap[Op]['request']>;
 
 type ProtocolOpSpaceMap = {
-  readonly [Op in ProtocolOp]: Space<ProtocolOpSpaceRequest<Op>, ProtocolOpResponseSlot<Op>>;
+  readonly [Op in ProtocolOp]: Space<ProtocolOpSpaceRequest<Op>, ProtocolOpSpaceResponse<Op>>;
 };
 
 // Pure service-free protocol op vocabularies (`payload`, op-specific sibling
 // fields such as `anthropicBeta`, and `response`), shared by upstream and
 // gateway pipelines.
 export const protocolOpSpaces: ProtocolOpSpaceMap = Object.freeze({
-  openaiChatCompletions: defineSpace<ProtocolOpSpaceRequest<'openaiChatCompletions'>, ProtocolOpResponseSlot<'openaiChatCompletions'>>(),
-  openaiResponses: defineSpace<ProtocolOpSpaceRequest<'openaiResponses'>, ProtocolOpResponseSlot<'openaiResponses'>>(),
-  anthropicMessages: defineSpace<ProtocolOpSpaceRequest<'anthropicMessages'>, ProtocolOpResponseSlot<'anthropicMessages'>>(),
-  anthropicMessagesCountTokens: defineSpace<ProtocolOpSpaceRequest<'anthropicMessagesCountTokens'>, ProtocolOpResponseSlot<'anthropicMessagesCountTokens'>>(),
-  geminiGenerateContent: defineSpace<ProtocolOpSpaceRequest<'geminiGenerateContent'>, ProtocolOpResponseSlot<'geminiGenerateContent'>>(),
-  geminiGenerateContentCountTokens: defineSpace<ProtocolOpSpaceRequest<'geminiGenerateContentCountTokens'>, ProtocolOpResponseSlot<'geminiGenerateContentCountTokens'>>(),
-  openaiCompletions: defineSpace<ProtocolOpSpaceRequest<'openaiCompletions'>, ProtocolOpResponseSlot<'openaiCompletions'>>(),
-  openaiEmbeddings: defineSpace<ProtocolOpSpaceRequest<'openaiEmbeddings'>, ProtocolOpResponseSlot<'openaiEmbeddings'>>(),
-  openaiImagesGenerations: defineSpace<ProtocolOpSpaceRequest<'openaiImagesGenerations'>, ProtocolOpResponseSlot<'openaiImagesGenerations'>>(),
-  openaiImagesEdits: defineSpace<ProtocolOpSpaceRequest<'openaiImagesEdits'>, ProtocolOpResponseSlot<'openaiImagesEdits'>>(),
-  openaiAudioTranscriptions: defineSpace<ProtocolOpSpaceRequest<'openaiAudioTranscriptions'>, ProtocolOpResponseSlot<'openaiAudioTranscriptions'>>(),
-  rerank: defineSpace<ProtocolOpSpaceRequest<'rerank'>, ProtocolOpResponseSlot<'rerank'>>(),
-  decision: defineSpace<ProtocolOpSpaceRequest<'decision'>, ProtocolOpResponseSlot<'decision'>>(),
-  alphaSearch: defineSpace<ProtocolOpSpaceRequest<'alphaSearch'>, ProtocolOpResponseSlot<'alphaSearch'>>(),
+  openaiChatCompletions: defineSpace<ProtocolOpSpaceRequest<'openaiChatCompletions'>, ProtocolOpSpaceResponse<'openaiChatCompletions'>>(),
+  openaiResponses: defineSpace<ProtocolOpSpaceRequest<'openaiResponses'>, ProtocolOpSpaceResponse<'openaiResponses'>>(),
+  anthropicMessages: defineSpace<ProtocolOpSpaceRequest<'anthropicMessages'>, ProtocolOpSpaceResponse<'anthropicMessages'>>(),
+  anthropicMessagesCountTokens: defineSpace<ProtocolOpSpaceRequest<'anthropicMessagesCountTokens'>, ProtocolOpSpaceResponse<'anthropicMessagesCountTokens'>>(),
+  geminiGenerateContent: defineSpace<ProtocolOpSpaceRequest<'geminiGenerateContent'>, ProtocolOpSpaceResponse<'geminiGenerateContent'>>(),
+  geminiGenerateContentCountTokens: defineSpace<ProtocolOpSpaceRequest<'geminiGenerateContentCountTokens'>, ProtocolOpSpaceResponse<'geminiGenerateContentCountTokens'>>(),
+  openaiCompletions: defineSpace<ProtocolOpSpaceRequest<'openaiCompletions'>, ProtocolOpSpaceResponse<'openaiCompletions'>>(),
+  openaiEmbeddings: defineSpace<ProtocolOpSpaceRequest<'openaiEmbeddings'>, ProtocolOpSpaceResponse<'openaiEmbeddings'>>(),
+  openaiImagesGenerations: defineSpace<ProtocolOpSpaceRequest<'openaiImagesGenerations'>, ProtocolOpSpaceResponse<'openaiImagesGenerations'>>(),
+  openaiImagesEdits: defineSpace<ProtocolOpSpaceRequest<'openaiImagesEdits'>, ProtocolOpSpaceResponse<'openaiImagesEdits'>>(),
+  openaiAudioTranscriptions: defineSpace<ProtocolOpSpaceRequest<'openaiAudioTranscriptions'>, ProtocolOpSpaceResponse<'openaiAudioTranscriptions'>>(),
+  rerank: defineSpace<ProtocolOpSpaceRequest<'rerank'>, ProtocolOpSpaceResponse<'rerank'>>(),
+  decision: defineSpace<ProtocolOpSpaceRequest<'decision'>, ProtocolOpSpaceResponse<'decision'>>(),
+  alphaSearch: defineSpace<ProtocolOpSpaceRequest<'alphaSearch'>, ProtocolOpSpaceResponse<'alphaSearch'>>(),
 });
 
 export const UPSTREAM_REQUEST = {
@@ -120,7 +126,7 @@ export const UPSTREAM_ANTHROPIC_REQUEST = {
 export const UPSTREAM_OPENAI_RESPONSES_REQUEST = {
   ...UPSTREAM_REQUEST,
   action: required,
-  mode1UpstreamResponseId: optional,
+  'openaiResponses.stateful.upstreamMode': optional,
 } as const;
 
 export const OPERATION_RESPONSE = {
@@ -128,14 +134,23 @@ export const OPERATION_RESPONSE = {
   'outbound.http.dialStartedAt': optional,
 } as const;
 
+export const OPERATION_OPENAI_RESPONSES_RESPONSE = {
+  ...OPERATION_RESPONSE,
+  'openaiResponses.stateful.linkTarget': optional,
+} as const;
+
 export type UpstreamPipelineRequest<Op extends ProtocolOp> =
   Pick<UpstreamRequest, 'upstream' | 'model' | 'inbound.http.headers'>
   & ProtocolOpMap[Op]['request'];
 
-export type OperationResponse<Op extends ProtocolOp> = PickSpec<
-  UpstreamResponse & ProtocolOpResponseSlot<Op>,
-  typeof OPERATION_RESPONSE
->;
+export type OperationResponse<Op extends ProtocolOp> =
+  & {
+    readonly response: ProtocolOperationResult<Op>;
+    readonly 'outbound.http.dialStartedAt'?: number;
+  }
+  & (Op extends 'openaiResponses'
+    ? { readonly 'openaiResponses.stateful.linkTarget'?: OpenAIResponsesUpstreamLinkTarget }
+    : Record<never, never>);
 
 export type UpstreamPipeline<
   Op extends ProtocolOp,

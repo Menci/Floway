@@ -9,6 +9,7 @@ import {
   serverSecretBytes,
   type ApiKey,
   type Repo,
+  type StoredOpenAIResponsesItem,
   type UpstreamResponsesStateBackend,
   type User,
 } from '@floway-dev/gateway-repo';
@@ -21,7 +22,6 @@ import {
   deriveUpstreamResponsesPrefixHashKey,
   type HttpCapture,
   type UpstreamHttpService,
-  type UpstreamResponsesCompletedLink,
   type UpstreamResponsesSessionStore,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -42,15 +42,14 @@ export const responsesPrefixHashKeyFor = (auth: GatewayAuth): PolyHashKey => {
 };
 
 export interface GatewayResponsesSessionService extends UpstreamResponsesSessionStore {
-  deleteAncestorsByResponseIds(upstreamId: string, responseIds: readonly string[]): Promise<number>;
-  noteCompletedResponse(link: UpstreamResponsesCompletedLink): void;
-  isWriteSuppressedForUpstream(upstreamId: string): boolean;
-  beginAttempt(): void;
-  suppressCompletedLink(): void;
-  consumeCompletedLink(): UpstreamResponsesCompletedLink | null;
-  suppressWriteForUpstream(upstreamId: string): void;
-  setMode1ChainedParent(downstreamResponseId: string | null): void;
-  getMode1ChainedParent(): string | null;
+  deleteByResponseId(upstreamId: string, responseId: string): Promise<number>;
+  registerDeferredSnapshotExpander(
+    previousResponseId: string,
+    expand: () => Promise<readonly StoredOpenAIResponsesItem[] | null>,
+  ): void;
+  expandDeferredSnapshot(
+    previousResponseId: string,
+  ): Promise<readonly StoredOpenAIResponsesItem[] | null>;
 }
 
 const createScopedResponsesSessionStore = (
@@ -58,10 +57,11 @@ const createScopedResponsesSessionStore = (
   apiKeyId: string,
   getPrefixHashKey: () => PolyHashKey,
 ): GatewayResponsesSessionService => {
-  let completedLink: UpstreamResponsesCompletedLink | null = null;
-  let completedLinkSuppressed = false;
-  let mode1ChainedParent: string | null = null;
-  const suppressedWriteUpstreams = new Set<string>();
+  let deferredExpander: {
+    readonly previousResponseId: string;
+    readonly expand: () => Promise<readonly StoredOpenAIResponsesItem[] | null>;
+    promise: Promise<readonly StoredOpenAIResponsesItem[] | null> | null;
+  } | null = null;
 
   return {
     get prefixHashKey() {
@@ -73,35 +73,20 @@ const createScopedResponsesSessionStore = (
       backend.upsert({ ...record, apiKeyId }),
     deleteAncestors: (upstreamId, prefixHash) =>
       backend.deleteAncestors(upstreamId, apiKeyId, prefixHash),
-    deleteAncestorsByResponseIds: (upstreamId, responseIds) =>
-      backend.deleteAncestorsByResponseIds(upstreamId, apiKeyId, responseIds),
-    noteCompletedResponse: link => {
-      if (!completedLinkSuppressed) completedLink = link;
+    deleteByResponseId: (upstreamId, responseId) =>
+      backend.deleteByResponseId(upstreamId, apiKeyId, responseId),
+    registerDeferredSnapshotExpander: (previousResponseId, expand) => {
+      deferredExpander = { previousResponseId, expand, promise: null };
     },
-    isWriteSuppressedForUpstream: upstreamId =>
-      suppressedWriteUpstreams.has(upstreamId),
-    beginAttempt: () => {
-      completedLink = null;
-      completedLinkSuppressed = false;
-      mode1ChainedParent = null;
+    expandDeferredSnapshot: async previousResponseId => {
+      if (deferredExpander?.previousResponseId !== previousResponseId) {
+        throw new Error(
+          `Invariant broken: deferred OpenAI Responses snapshot expander missing for "${previousResponseId}"`,
+        );
+      }
+      deferredExpander.promise ??= deferredExpander.expand();
+      return await deferredExpander.promise;
     },
-    suppressCompletedLink: () => {
-      completedLinkSuppressed = true;
-      completedLink = null;
-    },
-    consumeCompletedLink: () => {
-      if (completedLinkSuppressed) return null;
-      const link = completedLink;
-      completedLink = null;
-      return link;
-    },
-    suppressWriteForUpstream: upstreamId => {
-      suppressedWriteUpstreams.add(upstreamId);
-    },
-    setMode1ChainedParent: downstreamResponseId => {
-      mode1ChainedParent = downstreamResponseId;
-    },
-    getMode1ChainedParent: () => mode1ChainedParent,
   };
 };
 

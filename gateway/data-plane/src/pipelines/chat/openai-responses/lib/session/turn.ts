@@ -1,20 +1,18 @@
-import type { OpenAIResponsesSessionError } from './errors.ts';
-import {
-  hashOpenAIResponsesItem,
-  openaiResponsesItemId,
-} from './items.ts';
-import {
-  registerDeferredOpenAIResponsesHistory,
-  type DeferredOpenAIResponsesHistory,
-} from './mode1.ts';
+import type { DeferredOpenAIResponsesHistory } from './link.ts';
 import {
   createOpenAIResponsesHttpStore,
   expandPreviousResponseId,
   hydrateOpenAIResponsesPayload,
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWebSocketSession,
-} from './session-store.ts';
-import { responsesPrefixHashKeyFor, type GatewayServices } from '../../../common/index.ts';
+} from './store.ts';
+import { responsesPrefixHashKeyFor, type GatewayServices } from '../../../../common/index.ts';
+import { containsCompactionTrigger } from '../compact.ts';
+import type { OpenAIResponsesSessionError } from '../errors.ts';
+import {
+  hashOpenAIResponsesItem,
+  openaiResponsesItemId,
+} from '../items.ts';
 import type { StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
 import {
   createStream,
@@ -32,7 +30,11 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { OperationStreamError } from '@floway-dev/upstream';
+import {
+  computeUpstreamResponsesExpiresAt,
+  type OpenAIResponsesUpstreamLinkTarget,
+  type OperationStreamError,
+} from '@floway-dev/upstream';
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -62,7 +64,7 @@ export const resolveSessionInput = async <
   originalPayload: TPayload,
   services: GatewayServices,
   options?: {
-    readonly allowDeferredMode1?: boolean;
+    readonly allowDeferredHistory?: boolean;
     readonly wsSession?: OpenAIResponsesWebSocketSession;
   },
 ): Promise<
@@ -97,14 +99,15 @@ export const resolveSessionInput = async <
       );
 
   const previousResponseId = originalPayload.previous_response_id;
-  const canAttemptDeferredMode1 = options?.allowDeferredMode1 === true
+  const canAttemptDeferredHistory = options?.allowDeferredHistory === true
     && typeof previousResponseId === 'string'
     && previousResponseId.length > 0
     && originalPayload.conversation == null
     && originalPayload.prompt == null
-    && !originalPayload.input.some(item => item.type === 'item_reference');
+    && !originalPayload.input.some(item => item.type === 'item_reference')
+    && !containsCompactionTrigger(originalPayload.input);
 
-  if (canAttemptDeferredMode1) {
+  if (canAttemptDeferredHistory) {
     const link = await services.gatewayRepo.responsesUpstreamLinks.lookup(
       statePolicy.apiKeyId,
       previousResponseId,
@@ -133,7 +136,10 @@ export const resolveSessionInput = async <
           );
         }
         store.stageInputItems(originalPayload.input);
-        registerDeferredOpenAIResponsesHistory(services, previousResponseId, store);
+        services.responsesSession.registerDeferredSnapshotExpander(
+          previousResponseId,
+          () => store.expandDeferredSnapshot(),
+        );
         return {
           ok: true,
           session: {
@@ -184,24 +190,38 @@ export const resolveSessionInput = async <
 // Shared per-turn output item & snapshot committer used by both the HTTP
 // session stream wrapper and the WebSocket session state machine. Complete
 // output items become reusable at their first `output_item.done` frame, while
-// the response snapshot commits before the terminal frame (or on interrupt) so
-// an immediate follow-up `previous_response_id` observes the committed state.
+// the response snapshot (and optional responses upstream link) commits before
+// the terminal frame (or on interrupt) so an immediate follow-up
+// `previous_response_id` observes the committed state.
 export const createOpenAIResponsesTurnCommitter = (
   store: OpenAIResponsesStatefulStore,
   responseId: string,
-  services: Pick<GatewayServices, 'gatewayRepo' | 'responsesSession'>,
+  gatewayRepo: GatewayServices['gatewayRepo'],
+  upstreamLinkTarget?: OpenAIResponsesUpstreamLinkTarget,
 ) => {
   const finalizedOutputIds = new Map<number, string>();
   let sawCompactionItem = false;
   let committedTerminal = false;
+  let lastUpstreamResponseId = '';
+  let lastUpstreamStore: boolean | undefined;
 
   const orderedOutputIds = (): string[] =>
     [...finalizedOutputIds]
       .sort(([left], [right]) => left - right)
       .map(([, id]) => id);
 
+  const observeResponseLifecycle = (response: OpenAIResponsesResultEx): void => {
+    if (typeof response.id === 'string' && response.id.length > 0) {
+      lastUpstreamResponseId = response.id;
+    }
+    if (typeof response.store === 'boolean') {
+      lastUpstreamStore = response.store;
+    }
+  };
+
   return {
     writesState: store.writesState,
+    observeResponseLifecycle,
     observeOutputItemAdded: (item: OpenAIResponsesOutputItemEx): void => {
       requireMessageId(item);
     },
@@ -214,7 +234,8 @@ export const createOpenAIResponsesTurnCommitter = (
       await store.persistOutputItem(row);
       finalizedOutputIds.set(outputIndex, row.id);
     },
-    commitNormalTerminal: async (response: OpenAIResponsesResultEx): Promise<void> => {
+    commitNormalTerminal: async (response: OpenAIResponsesResultEx, completed: boolean): Promise<void> => {
+      observeResponseLifecycle(response);
       response.output.forEach(requireMessageId);
       if (!store.writesState || committedTerminal) return;
       const finalizedIds = new Set(finalizedOutputIds.values());
@@ -228,21 +249,24 @@ export const createOpenAIResponsesTurnCommitter = (
       });
       committedTerminal = true;
       const { durable } = await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', orderedOutputIds());
-      if (durable) {
-        const completedLink = services.responsesSession.consumeCompletedLink();
-        if (completedLink !== null) {
-          await services.gatewayRepo.responsesUpstreamLinks.upsert({
-            apiKeyId: store.apiKeyId,
-            downstreamResponseId: responseId,
-            upstreamId: completedLink.upstreamId,
-            upstreamSessionKey: completedLink.upstreamSessionKey,
-            upstreamModelId: completedLink.upstreamModelId,
-            upstreamResponseId: completedLink.upstreamResponseId,
-            parentDownstreamResponseId: services.responsesSession.getMode1ChainedParent(),
-            expiresAt: completedLink.expiresAt,
-            createdAt: Date.now(),
-          });
-        }
+      if (
+        durable
+        && completed
+        && upstreamLinkTarget !== undefined
+        && lastUpstreamStore !== false
+        && lastUpstreamResponseId.length > 0
+      ) {
+        const nowMs = Date.now();
+        await gatewayRepo.responsesUpstreamLinks.upsert({
+          apiKeyId: store.apiKeyId,
+          downstreamResponseId: responseId,
+          upstreamId: upstreamLinkTarget.upstreamId,
+          upstreamSessionKey: upstreamLinkTarget.upstreamSessionKey,
+          upstreamModelId: upstreamLinkTarget.upstreamModelId,
+          upstreamResponseId: lastUpstreamResponseId,
+          expiresAt: computeUpstreamResponsesExpiresAt(nowMs, upstreamLinkTarget.retentionSeconds),
+          createdAt: nowMs,
+        });
       }
     },
     commitInterrupted: async () => {
@@ -291,6 +315,7 @@ export const applyOpenAIResponsesSessionEvent = async (
     || rawEvent.type === 'response.created'
     || rawEvent.type === 'response.in_progress'
   ) {
+    committer.observeResponseLifecycle(rawEvent.response);
     return {
       event: { ...rawEvent, response: withResponseId(rawEvent.response) },
       terminal: false,
@@ -308,7 +333,7 @@ export const applyOpenAIResponsesSessionEvent = async (
   }
 
   if (rawEvent.type === 'response.completed' || rawEvent.type === 'response.incomplete') {
-    await committer.commitNormalTerminal(rawEvent.response);
+    await committer.commitNormalTerminal(rawEvent.response, rawEvent.type === 'response.completed');
     return {
       event: { ...rawEvent, response: withResponseId(rawEvent.response) },
       terminal: true,
@@ -325,20 +350,26 @@ export const applyOpenAIResponsesSessionEvent = async (
   return { event: rawEvent, terminal: false };
 };
 
-export const wrapOpenAIResponsesSessionOutputStream = <S extends Pick<GatewayServices, 'gatewayRepo' | 'responsesSession'>>(
+export const wrapOpenAIResponsesSessionOutputStream = <S extends Pick<GatewayServices, 'gatewayRepo'>>(
   scope: StageScope<S>,
   source: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
   options: {
     readonly store: OpenAIResponsesStatefulStore;
     readonly responseId: string;
+    readonly upstreamLinkTarget?: OpenAIResponsesUpstreamLinkTarget;
   },
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
-  const { store, responseId } = options;
+  const { store, responseId, upstreamLinkTarget } = options;
 
   return createStream(scope, producer =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
       const reader = producer.open(source);
-      const committer = createOpenAIResponsesTurnCommitter(store, responseId, producer.services);
+      const committer = createOpenAIResponsesTurnCommitter(
+        store,
+        responseId,
+        producer.services.gatewayRepo,
+        upstreamLinkTarget,
+      );
       let sawTerminal = false;
 
       try {

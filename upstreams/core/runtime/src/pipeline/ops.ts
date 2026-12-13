@@ -8,6 +8,7 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
 } from '../http/types.ts';
+import type { OpenAIResponsesUpstreamSessionMode } from '../responses-session.ts';
 import {
   getHeader,
   ok,
@@ -117,7 +118,7 @@ export interface ProtocolOpMap {
     readonly request: {
       payload: CanonicalOpenAIResponsesPayload<TextValue>;
       action: OpenAIResponsesAction;
-      mode1UpstreamResponseId?: string;
+      'openaiResponses.stateful.upstreamMode'?: OpenAIResponsesUpstreamSessionMode;
     };
     readonly response: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>;
     readonly error: OpenAIResponsesErrorBodyEx;

@@ -7,6 +7,7 @@ import {
 } from '@floway-dev/pipeline';
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
 import type {
+  OpenAIResponsesUpstreamLinkTarget,
   ProtocolOp,
   ProtocolOperationResult,
 } from '@floway-dev/upstream';
@@ -68,7 +69,7 @@ export const CHAT_ANTHROPIC_TARGET_REQUEST = {
 export const CHAT_OPENAI_RESPONSES_TARGET_REQUEST = {
   ...CHAT_TARGET_REQUEST,
   action: required,
-  mode1UpstreamResponseId: optional,
+  'openaiResponses.stateful.upstreamMode': optional,
 } as const;
 
 export const chatTranslatedResponseEdge = <
@@ -76,6 +77,23 @@ export const chatTranslatedResponseEdge = <
   TargetOp extends ProtocolOp,
 >() => ({
   needs: { response: required<ProtocolOperationResult<TargetOp>>() },
+  provides: {
+    response: required<ProtocolOperationResult<SourceOp>>(),
+    upstreamTranslation: optional<UpstreamTranslationMeta>(),
+  },
+});
+
+// Cross-protocol callers translating into `openaiResponsesTarget` have no
+// downstream OpenAI Responses session, so they consume and discard any
+// upstream link target emitted by stateful OpenAI Responses upstreams.
+export const chatTranslatedOpenAIResponsesEdge = <
+  SourceOp extends ProtocolOp,
+>() => ({
+  needs: {
+    response: required<ProtocolOperationResult<'openaiResponses'>>(),
+    'openaiResponses.stateful.linkTarget': optional<OpenAIResponsesUpstreamLinkTarget>(),
+  },
+  consumes: ['openaiResponses.stateful.linkTarget'] as const,
   provides: {
     response: required<ProtocolOperationResult<SourceOp>>(),
     upstreamTranslation: optional<UpstreamTranslationMeta>(),

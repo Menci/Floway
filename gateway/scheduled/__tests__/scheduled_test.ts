@@ -214,7 +214,7 @@ test('final heartbeat and release failures are both preserved', async () => {
   expect((error as AggregateError).errors).toEqual([renewalError, releaseError]);
 });
 
-test('sweepUpstreamResponsesState drains expired rows and expired Mode 1 links while keeping live rows', async () => {
+test('sweepUpstreamResponsesState drains expired rows and expired responses upstream links while keeping live rows', async () => {
   const repo = new SqlRepo(await createSqliteTestDb());
   initRepo(repo);
 
@@ -248,6 +248,18 @@ test('sweepUpstreamResponsesState drains expired rows and expired Mode 1 links w
     parentPrefixHash: null,
     expiresAt: 10_000,
   });
+  await repo.openaiResponsesSnapshots.insert({
+    id: 'down_exp',
+    apiKeyId: 'key_1',
+    itemIds: ['item_1'],
+    refreshedAt: 0,
+  });
+  await repo.openaiResponsesSnapshots.insert({
+    id: 'down_live',
+    apiKeyId: 'key_1',
+    itemIds: ['item_1'],
+    refreshedAt: 0,
+  });
   await repo.responsesUpstreamLinks.upsert({
     apiKeyId: 'key_1',
     downstreamResponseId: 'down_exp',
@@ -255,7 +267,6 @@ test('sweepUpstreamResponsesState drains expired rows and expired Mode 1 links w
     upstreamSessionKey: 'v2:scope',
     upstreamModelId: 'gpt-test',
     upstreamResponseId: 'r_e1',
-    parentDownstreamResponseId: null,
     expiresAt: 1_500,
     createdAt: 500,
   });
@@ -266,7 +277,6 @@ test('sweepUpstreamResponsesState drains expired rows and expired Mode 1 links w
     upstreamSessionKey: 'v2:scope',
     upstreamModelId: 'gpt-test',
     upstreamResponseId: 'r_live',
-    parentDownstreamResponseId: null,
     expiresAt: 10_000,
     createdAt: 500,
   });

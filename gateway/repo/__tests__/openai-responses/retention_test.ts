@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import {
   OPENAI_RESPONSES_REFRESH_GRANULARITY_MS,
   openaiResponsesStateCutoff,
-} from '../src/openai-responses-retention.ts';
+} from '../../src/openai-responses/retention.ts';
 import { SECONDS_PER_DAY } from '@floway-dev/gateway-contracts';
 
 describe('OpenAI Responses retention', () => {

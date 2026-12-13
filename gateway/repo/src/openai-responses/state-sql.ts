@@ -1,22 +1,21 @@
-import { assertSameStoredOpenAIResponsesItem, scopedOpenAIResponsesKey } from './openai-responses-clone.ts';
-import { hashOpenAIResponsesJson } from './openai-responses-hash.ts';
+import { assertSameStoredOpenAIResponsesItem, scopedOpenAIResponsesKey } from './clone.ts';
+import { hashOpenAIResponsesJson } from './hash.ts';
 import {
   prepareStoredOpenAIResponsesPayload,
   writePreparedStoredOpenAIResponsesPayload,
   parseStoredOpenAIResponsesPayload,
   type PreparedStoredOpenAIResponsesPayload,
-} from './openai-responses-payload.ts';
-import { quantizeOpenAIResponsesRefreshedAt, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS } from './openai-responses-retention.ts';
-import { decodeOpenAIResponsesSnapshotItemIds, encodeOpenAIResponsesSnapshotItemIds } from './openai-responses-snapshot-codec.ts';
-import { EFFECTIVE_RESPONSES_RETENTION_SQL } from './responses-sql-helpers.ts';
-import { SPILLED_FILE_STAGE_GRACE_MS } from './spilled-files-policy.ts';
-import { runStatements } from './sql-batch.ts';
+} from './payload.ts';
+import { quantizeOpenAIResponsesRefreshedAt, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS } from './retention.ts';
+import { decodeOpenAIResponsesSnapshotItemIds, encodeOpenAIResponsesSnapshotItemIds } from './snapshot-codec.ts';
+import { SPILLED_FILE_STAGE_GRACE_MS } from '../spilled-files-policy.ts';
+import { runStatements } from '../sql-batch.ts';
 import type {
   OpenAIResponsesItemsRepo,
   OpenAIResponsesSnapshotsRepo,
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
-} from './types.ts';
+} from '../types.ts';
 import type { FileStore, SqlDatabase, SqlPreparedStatement, SqlResult } from '@floway-dev/platform';
 import type { PolyHashKey } from '@floway-dev/poly-hash';
 
@@ -83,6 +82,16 @@ interface PreparedOpenAIResponsesItem {
   payload: PreparedStoredOpenAIResponsesPayload;
   payloadHash: string;
 }
+
+const EFFECTIVE_RESPONSES_RETENTION_SQL = `COALESCE(
+  (SELECT CAST(json_extract(settings_json, '$.openaiResponsesRetentionSeconds') AS INTEGER)
+   FROM client_settings WHERE scope = 'key' AND scope_id = api_keys.id),
+  (SELECT CAST(json_extract(settings_json, '$.openaiResponsesRetentionSeconds') AS INTEGER)
+   FROM client_settings WHERE scope = 'user' AND scope_id = CAST(api_keys.user_id AS TEXT)),
+  (SELECT CAST(json_extract(settings_json, '$.openaiResponsesRetentionSeconds') AS INTEGER)
+   FROM client_settings WHERE scope = 'global' AND scope_id = 'global'),
+  0
+)`;
 
 export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
   constructor(
@@ -376,55 +385,68 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     }
   }
 
-  async refreshManyByIds(
+  async verifyItemsExist(
     apiKeyId: string,
     ids: readonly string[],
-    refreshedAt: number | null,
     earliestVisibleCutoff: number,
   ): Promise<{ readonly minRefreshedAt: number } | null> {
     const unique = [...new Set(ids)];
-    const quantizedRefreshedAt = refreshedAt === null ? null : quantizeOpenAIResponsesRefreshedAt(refreshedAt);
-    if (unique.length === 0) return { minRefreshedAt: quantizedRefreshedAt ?? 0 };
-
-    if (quantizedRefreshedAt !== null) {
-      const statements: SqlPreparedStatement[] = [];
-      for (let index = 0; index < unique.length; index += OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE) {
-        const chunk = unique.slice(index, index + OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE);
-        const placeholders = chunk.map(() => '?').join(', ');
-        statements.push(this.db
-          .prepare(
-            `UPDATE responses_items SET refreshed_at = ?
-             WHERE api_key_id = ?
-               AND refreshed_at >= ?
-               AND refreshed_at < ?
-               AND json_extract(payload_json, '$.version') = 2
-               AND id IN (${placeholders})`,
-          )
-          .bind(quantizedRefreshedAt, apiKeyId, earliestVisibleCutoff, quantizedRefreshedAt, ...chunk));
-      }
-      await runStatements(this.db, statements);
-    }
-
-    const checks: Promise<SqlResult<{ id: string; refreshed_at: number }>>[] = [];
+    if (unique.length === 0) return { minRefreshedAt: 0 };
+    const checks: Promise<{ count: number; min_refreshed_at: number | null } | null>[] = [];
     for (let index = 0; index < unique.length; index += OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE) {
       const chunk = unique.slice(index, index + OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE);
       const placeholders = chunk.map(() => '?').join(', ');
       checks.push(this.db
         .prepare(
-          `SELECT id, refreshed_at FROM responses_items
+          `SELECT COUNT(*) AS count, MIN(refreshed_at) AS min_refreshed_at
+           FROM responses_items
            WHERE api_key_id = ?
              AND refreshed_at >= ?
-             AND json_extract(payload_json, '$.version') = 2
              AND id IN (${placeholders})`,
         )
         .bind(apiKeyId, earliestVisibleCutoff, ...chunk)
-        .all<{ id: string; refreshed_at: number }>());
+        .first<{ count: number; min_refreshed_at: number | null }>());
     }
-    const rows = (await Promise.all(checks)).flatMap(result => result.results);
-    if (rows.length !== unique.length) {
-      return null;
+    const results = await Promise.all(checks);
+    let totalCount = 0;
+    let minRefreshedAt = Number.POSITIVE_INFINITY;
+    for (const row of results) {
+      if (row === null) continue;
+      totalCount += row.count;
+      if (row.min_refreshed_at !== null && row.min_refreshed_at < minRefreshedAt) {
+        minRefreshedAt = row.min_refreshed_at;
+      }
     }
-    return { minRefreshedAt: Math.min(...rows.map(row => row.refreshed_at)) };
+    if (totalCount !== unique.length || !Number.isFinite(minRefreshedAt)) return null;
+    return { minRefreshedAt };
+  }
+
+  async refreshManyByIds(
+    apiKeyId: string,
+    ids: readonly string[],
+    refreshedAt: number,
+    earliestVisibleCutoff: number,
+  ): Promise<{ readonly minRefreshedAt: number } | null> {
+    const unique = [...new Set(ids)];
+    const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
+    if (unique.length === 0) return { minRefreshedAt: quantizedRefreshedAt };
+
+    const statements: SqlPreparedStatement[] = [];
+    for (let index = 0; index < unique.length; index += OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE) {
+      const chunk = unique.slice(index, index + OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      statements.push(this.db
+        .prepare(
+          `UPDATE responses_items SET refreshed_at = ?
+           WHERE api_key_id = ?
+             AND refreshed_at >= ?
+             AND refreshed_at < ?
+             AND id IN (${placeholders})`,
+        )
+        .bind(quantizedRefreshedAt, apiKeyId, earliestVisibleCutoff, quantizedRefreshedAt, ...chunk));
+    }
+    await runStatements(this.db, statements);
+    return await this.verifyItemsExist(apiKeyId, unique, earliestVisibleCutoff);
   }
 
   async deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number> {

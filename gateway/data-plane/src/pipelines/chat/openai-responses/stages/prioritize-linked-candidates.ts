@@ -3,9 +3,9 @@ import {
   type GatewayServices,
 } from '../../../common/index.ts';
 import {
-  prioritizeOpenAIResponsesMode1Candidates,
+  prioritizeOpenAIResponsesLinkedCandidates,
   type DeferredOpenAIResponsesHistory,
-} from '../lib/mode1.ts';
+} from '../lib/session/link.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
   defineStep,
@@ -14,28 +14,29 @@ import {
   service,
 } from '@floway-dev/pipeline';
 
-export const createPrioritizeOpenAIResponsesMode1CandidatesStage = (namePrefix?: string) =>
+export const createPrioritizeOpenAIResponsesLinkedCandidatesStage = (namePrefix?: string) =>
   defineStep({
     name: namePrefix !== undefined
-      ? `${namePrefix}:prioritize-mode1-candidates`
-      : 'gateway:openai-responses:prioritize-mode1-candidates',
+      ? `${namePrefix}:prioritize-linked-candidates`
+      : 'gateway:openai-responses:prioritize-linked-candidates',
     services: service<GatewayServices>(),
     request: {
       needs: {
         candidates: required<readonly GatewayModelCandidate[]>(),
-        deferredHistory: optional<DeferredOpenAIResponsesHistory>(),
+        'openaiResponses.stateful.deferredHistory': optional<DeferredOpenAIResponsesHistory>(),
       },
       provides: {
         candidates: required<readonly GatewayModelCandidate[]>(),
       },
     },
     execute: async (req, scope) => {
-      if (req.deferredHistory === undefined || req.candidates.length <= 1) {
+      const deferredHistory = req['openaiResponses.stateful.deferredHistory'];
+      if (deferredHistory === undefined) {
         return await scope.next(req);
       }
-      const candidates = prioritizeOpenAIResponsesMode1Candidates(
+      const candidates = prioritizeOpenAIResponsesLinkedCandidates(
         req.candidates,
-        req.deferredHistory.link,
+        deferredHistory.link,
         responsesPrefixHashKeyFor(scope.services.auth),
       );
       if (candidates === req.candidates) {

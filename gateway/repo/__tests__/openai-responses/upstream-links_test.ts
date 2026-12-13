@@ -1,15 +1,20 @@
 import { describe, expect, test } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
-import { createSqliteTestDb } from './test-sqlite.ts';
-import { saveUpstreamForTest } from './upstreams.ts';
-import { SqlRepo } from '../src/sql.ts';
+import { OPENAI_RESPONSES_REFRESH_GRANULARITY_MS } from '../../src/openai-responses/retention.ts';
+import { SqlRepo } from '../../src/sql.ts';
 import type {
   ApiKey,
   Repo,
   StoredResponsesUpstreamLink,
-} from '../src/types.ts';
+} from '../../src/types.ts';
+import { InMemoryRepo } from '../memory.ts';
+import { createSqliteTestDb } from '../test-sqlite.ts';
+import { saveUpstreamForTest } from '../upstreams.ts';
 import type { UpstreamRecord } from '@floway-dev/upstream';
+
+const DAY_MS = OPENAI_RESPONSES_REFRESH_GRANULARITY_MS;
+const DAY_ZERO = Date.UTC(2026, 3, 1);
+const atDay = (day: number): number => DAY_ZERO + day * DAY_MS;
 
 const makeApiKey = (id: string, overrides: Partial<ApiKey> = {}): ApiKey => ({
   id,
@@ -57,11 +62,24 @@ const link = (overrides: Partial<StoredResponsesUpstreamLink> = {}): StoredRespo
   upstreamSessionKey: 'v2:session-a',
   upstreamModelId: 'gpt-5-wire',
   upstreamResponseId: 'resp_up_1',
-  parentDownstreamResponseId: null,
   expiresAt: 20_000,
   createdAt: 1_000,
   ...overrides,
 });
+
+const seedSnapshot = async (
+  repo: Repo,
+  apiKeyId: string,
+  id: string,
+  refreshedAt = atDay(1),
+): Promise<void> => {
+  await repo.openaiResponsesSnapshots.insert({
+    id,
+    apiKeyId,
+    itemIds: ['item_1'],
+    refreshedAt,
+  });
+};
 
 const seedFixtures = async (repo: Repo): Promise<void> => {
   await repo.apiKeys.save(makeApiKey('key_1'));
@@ -74,10 +92,16 @@ const seedFixtures = async (repo: Repo): Promise<void> => {
 
 const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
   describe(`ResponsesUpstreamLinksRepo (${label})`, () => {
-    test('upsert and lookup enforce API key scoping, strict expiry boundary, and monotonic expiresAt', async () => {
+    test('upsert and lookup enforce API key scoping, strict expiry boundary, monotonic expiresAt, and snapshot FK', async () => {
       const repo = await createRepo();
       await seedFixtures(repo);
       const store = repo.responsesUpstreamLinks;
+
+      // Upsert rejects when no matching downstream snapshot exists.
+      await expect(store.upsert(link({ downstreamResponseId: 'resp_missing_snap' }))).rejects.toThrow();
+
+      await seedSnapshot(repo, 'key_1', 'resp_1');
+      await seedSnapshot(repo, 'key_2', 'resp_1');
 
       const rec1 = link({
         apiKeyId: 'key_1',
@@ -118,89 +142,55 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await store.lookup('key_1', 'resp_1', 0)).toBeNull();
     });
 
-    test('deleteAncestors walks parent chains on the same upstream while preserving sibling branches and other scopes', async () => {
+    test('deleteExpiredBatch drains oldest expired links while keeping live links intact', async () => {
       const repo = await createRepo();
       await seedFixtures(repo);
       const store = repo.responsesUpstreamLinks;
 
-      await store.upsert(link({
-        downstreamResponseId: 'd1',
-        upstreamId: 'up_a',
-        upstreamResponseId: 'u1',
-        parentDownstreamResponseId: null,
-      }));
-      await store.upsert(link({
-        downstreamResponseId: 'd2',
-        upstreamId: 'up_a',
-        upstreamResponseId: 'u2',
-        parentDownstreamResponseId: 'd1',
-      }));
-      await store.upsert(link({
-        downstreamResponseId: 'd3',
-        upstreamId: 'up_a',
-        upstreamResponseId: 'u3',
-        parentDownstreamResponseId: 'd2',
-      }));
-      await store.upsert(link({
-        downstreamResponseId: 'd_sib',
-        upstreamId: 'up_a',
-        upstreamResponseId: 'u_sib',
-        parentDownstreamResponseId: 'd1',
-      }));
-      await store.upsert(link({
-        downstreamResponseId: 'd_other_up',
-        upstreamId: 'up_b',
-        upstreamResponseId: 'u_other_up',
-        parentDownstreamResponseId: null,
-      }));
-      await store.upsert(link({
-        apiKeyId: 'key_2',
-        downstreamResponseId: 'd1',
-        upstreamId: 'up_a',
-        upstreamResponseId: 'u_key2',
-        parentDownstreamResponseId: null,
-      }));
-
-      const deletedUpstreamIds = await store.deleteAncestors('key_1', 'd3');
-      expect([...deletedUpstreamIds].toSorted()).toEqual(['u1', 'u2', 'u3']);
-
-      expect(await store.lookup('key_1', 'd1', 0)).toBeNull();
-      expect(await store.lookup('key_1', 'd2', 0)).toBeNull();
-      expect(await store.lookup('key_1', 'd3', 0)).toBeNull();
-      expect((await store.lookup('key_1', 'd_sib', 0))?.upstreamResponseId).toBe('u_sib');
-      expect((await store.lookup('key_1', 'd_other_up', 0))?.upstreamResponseId).toBe('u_other_up');
-      expect((await store.lookup('key_2', 'd1', 0))?.upstreamResponseId).toBe('u_key2');
-    });
-
-    test('deleteExpiredBatch, deleteExpiredBatchForKey, and findOldestExpiresAt drain expired and inactive-key links', async () => {
-      const repo = await createRepo();
-      await seedFixtures(repo);
-      const store = repo.responsesUpstreamLinks;
-
+      await seedSnapshot(repo, 'key_1', 'e1');
+      await seedSnapshot(repo, 'key_1', 'e2');
+      await seedSnapshot(repo, 'key_1', 'live');
       await store.upsert(link({ downstreamResponseId: 'e1', expiresAt: 1_000 }));
       await store.upsert(link({ downstreamResponseId: 'e2', expiresAt: 2_000 }));
       await store.upsert(link({ downstreamResponseId: 'live', expiresAt: 10_000 }));
-      await store.upsert(link({ apiKeyId: 'key_2', downstreamResponseId: 'k2_live', expiresAt: 50_000 }));
 
-      expect(await store.findOldestExpiresAt('key_1')).toBe(1_000);
       expect(await store.deleteExpiredBatch(2_000, 1)).toBe(1);
       expect(await store.lookup('key_1', 'e1', 0)).toBeNull();
       expect(await store.lookup('key_1', 'e2', 0)).not.toBeNull();
-
-      expect(await store.deleteExpiredBatchForKey('key_1', 2_000, 10)).toBe(1);
+      expect(await store.deleteExpiredBatch(2_000, 10)).toBe(1);
       expect(await store.lookup('key_1', 'e2', 0)).toBeNull();
-      expect(await store.findOldestExpiresAt('key_1')).toBe(10_000);
+      expect(await store.lookup('key_1', 'live', 2_000)).not.toBeNull();
+    });
 
-      // Disabling retention on key_2 makes all of key_2's links collectible by deleteExpiredBatchForKey.
-      await repo.clientSettings.save('key', 'key_2', { openaiResponsesRetentionSeconds: 0 });
-      expect(await store.deleteExpiredBatchForKey('key_2', 2_000, 10)).toBe(1);
-      expect(await store.lookup('key_2', 'k2_live', 0)).toBeNull();
-      expect(await store.findOldestExpiresAt('key_2')).toBeNull();
+    test('cascades deletes when snapshots expire or clear, while snapshot refresh preserves links', async () => {
+      const repo = await createRepo();
+      await seedFixtures(repo);
+      const store = repo.responsesUpstreamLinks;
 
-      // Soft-deleting key_1 makes its remaining live links collectible too.
-      await repo.apiKeys.softDelete('key_1');
-      expect(await store.deleteExpiredBatchForKey('key_1', 2_000, 10)).toBe(1);
-      expect(await store.lookup('key_1', 'live', 0)).toBeNull();
+      await seedSnapshot(repo, 'key_1', 'snap_old', atDay(1));
+      await seedSnapshot(repo, 'key_1', 'snap_fresh', atDay(4));
+      await store.upsert(link({ downstreamResponseId: 'snap_old', upstreamResponseId: 'u_old', expiresAt: atDay(30) }));
+      await store.upsert(link({ downstreamResponseId: 'snap_fresh', upstreamResponseId: 'u_fresh', expiresAt: atDay(30) }));
+
+      // Refreshing snap_fresh via ON CONFLICT DO UPDATE must NOT trigger cascade deletion.
+      await seedSnapshot(repo, 'key_1', 'snap_fresh', atDay(5));
+      expect((await store.lookup('key_1', 'snap_fresh', atDay(5)))?.upstreamResponseId).toBe('u_fresh');
+
+      // Expiring snap_old (Day 1 under 1-day retention at Day 5) cascades to delete its upstream link.
+      expect(await repo.openaiResponsesSnapshots.deleteExpiredBatch('key_1', atDay(5), 10)).toBe(1);
+      expect(await store.lookup('key_1', 'snap_old', 0)).toBeNull();
+      expect((await store.lookup('key_1', 'snap_fresh', atDay(5)))?.upstreamResponseId).toBe('u_fresh');
+
+      // Disabling retention and sweeping snapshots cascades to delete remaining links too.
+      await repo.clientSettings.save('key', 'key_1', { openaiResponsesRetentionSeconds: 0 });
+      expect(await repo.openaiResponsesSnapshots.deleteExpiredBatch('key_1', atDay(5), 10)).toBe(1);
+      expect(await store.lookup('key_1', 'snap_fresh', 0)).toBeNull();
+
+      // Snapshot deleteAll cascades to links.
+      await seedSnapshot(repo, 'key_2', 'snap_k2', atDay(5));
+      await store.upsert(link({ apiKeyId: 'key_2', downstreamResponseId: 'snap_k2', expiresAt: atDay(30) }));
+      await repo.openaiResponsesSnapshots.deleteAll();
+      expect(await store.lookup('key_2', 'snap_k2', 0)).toBeNull();
     });
 
     test('cascades deletes when upstreams or api keys are removed and clears on deleteAll', async () => {
@@ -208,6 +198,8 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       await seedFixtures(repo);
       const store = repo.responsesUpstreamLinks;
 
+      await seedSnapshot(repo, 'key_1', 'r_up_a');
+      await seedSnapshot(repo, 'key_1', 'r_up_b');
       await store.upsert(link({ apiKeyId: 'key_1', downstreamResponseId: 'r_up_a', upstreamId: 'up_a' }));
       await store.upsert(link({ apiKeyId: 'key_1', downstreamResponseId: 'r_up_b', upstreamId: 'up_b' }));
 
@@ -219,6 +211,7 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await store.lookup('key_1', 'r_up_b', 0)).toBeNull();
 
       await seedFixtures(repo);
+      await seedSnapshot(repo, 'key_1', 'r_clear');
       await store.upsert(link({ apiKeyId: 'key_1', downstreamResponseId: 'r_clear', upstreamId: 'up_a' }));
       await store.deleteAll();
       expect(await store.lookup('key_1', 'r_clear', 0)).toBeNull();
@@ -234,6 +227,8 @@ test('SQLite foreign key cascade deletes responses_upstream_links when a single 
   const repo = new SqlRepo(db);
   await seedFixtures(repo);
 
+  await seedSnapshot(repo, 'key_1', 'r1');
+  await seedSnapshot(repo, 'key_2', 'r2');
   await repo.responsesUpstreamLinks.upsert(link({ apiKeyId: 'key_1', downstreamResponseId: 'r1', upstreamId: 'up_a' }));
   await repo.responsesUpstreamLinks.upsert(link({ apiKeyId: 'key_2', downstreamResponseId: 'r2', upstreamId: 'up_a' }));
 
