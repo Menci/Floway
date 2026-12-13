@@ -1,10 +1,12 @@
 import type { performanceQuery } from '../schemas.ts';
-import { loadTelemetryOverviewIdentity, planTelemetrySlices, readTelemetryOverviewWindow, shiftTelemetryHour, telemetryIdentityError, telemetryIdentityMetadata, telemetryOverviewVisibility, telemetryUpstreamMetadata, type TelemetryOverviewIdentity, type TelemetryOverviewWindow } from '../shared/telemetry-overview.ts';
-import type {
-  PerformanceSliceRow, PerformanceSlicesResponse,
-  PerformanceDisplayRecord,
-  PerformanceOverviewGroupBy,
-  PerformanceSliceRecord,
+import { compareOwnedKeyGroup, loadTelemetryOverviewIdentity, planTelemetrySlices, readTelemetryOverviewWindow, shiftTelemetryHour, telemetryIdentityError, telemetryIdentityMetadata, telemetryOverviewVisibility, telemetryUpstreamMetadata, type TelemetryOverviewIdentity, type TelemetryOverviewWindow } from '../shared/telemetry-overview.ts';
+import {
+  sortApiKeyIdsByName,
+  type PerformanceDisplayRecord,
+  type PerformanceOverviewGroupBy,
+  type PerformanceSliceRecord,
+  type PerformanceSliceRow,
+  type PerformanceSlicesResponse,
 } from '@floway-dev/gateway-contracts';
 import { getRepo, overviewBucketKey } from '@floway-dev/gateway-repo';
 import type { PerformanceSliceQuery } from '@floway-dev/gateway-repo';
@@ -112,14 +114,20 @@ const performanceSlices = async (
     }
     return { ...rest, ttft, tpot };
   };
-  const buckets = slices.map(slice => ({
-    bucket: overviewBucketKey(grid, slice.firstHour),
-    start: slice.firstHour,
-    end: shiftTelemetryHour(slice.lastHour, 1),
-    rows: slice.rows.map(encode),
-    ...(slice.total === undefined ? {} : { total: encode(slice.total) }),
-    dimensionValues: slice.dimensionValues,
-  }));
+  const buckets = slices.map(slice => {
+    const rows = slice.rows.map(encode);
+    return {
+      bucket: overviewBucketKey(grid, slice.firstHour),
+      start: slice.firstHour,
+      end: shiftTelemetryHour(slice.lastHour, 1),
+      rows: dimension === 'keyId' ? rows.toSorted((left, right) => compareOwnedKeyGroup(identity, left.group, right.group)) : rows,
+      ...(slice.total === undefined ? {} : { total: encode(slice.total) }),
+      dimensionValues: {
+        ...slice.dimensionValues,
+        keyIds: sortApiKeyIdsByName(slice.dimensionValues.keyIds, identity.ownedKeyNames),
+      },
+    };
+  });
   const revealedUsers = slices.flatMap(slice => slice.dimensionValues.userIds);
   const revealedUpstreams = slices.flatMap(slice => slice.dimensionValues.upstreams);
   if (dimension === 'userId') revealedUsers.push(...slices.flatMap(slice => slice.rows.map(row => Number(row.group))));
@@ -185,6 +193,11 @@ export const performanceOverview = async (c: Ctx) => {
       : Promise.resolve(null),
   ]);
   if (global) overview.axes.none = global.axes.none;
+  overview.axes.keyId = overview.axes.keyId.toSorted((left, right) => compareOwnedKeyGroup(identity, left.group, right.group));
+  if (groupBy === 'keyId') {
+    overview.series = overview.series.toSorted((left, right) => left.bucket.localeCompare(right.bucket) || compareOwnedKeyGroup(identity, left.group, right.group));
+  }
+  overview.dimensionValues.keyIds = sortApiKeyIdsByName(overview.dimensionValues.keyIds, identity.ownedKeyNames);
   const metadata = telemetryIdentityMetadata(identity, overview.dimensionValues.userIds);
 
   return c.json({

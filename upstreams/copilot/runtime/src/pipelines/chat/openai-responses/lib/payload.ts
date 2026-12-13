@@ -38,7 +38,7 @@ export const compressResponsesInlineImages = async (
   imageProcessor: ImageProcessor,
   fileStore?: LazyTextBlobStore,
 ): Promise<CanonicalOpenAIResponsesInputItem<TextValue>[]> => {
-  const targets: CompressibleImagePart[] = [];
+  const targets: Array<{ part: CompressibleImagePart; imageUrl: TextValue }> = [];
   for (const item of input) {
     const parts = item.type === 'message'
       ? item.content
@@ -47,8 +47,9 @@ export const compressResponsesInlineImages = async (
     for (const part of parts) {
       if (part.type !== 'input_image' || !isTextValue(part.image_url)) continue;
       const imagePart = part as CompressibleImagePart;
-      if (imagePart[compressedImageUrl] === imagePart.image_url || !isBase64ImageDataUrl(imagePart.image_url)) continue;
-      targets.push(imagePart);
+      const rawUrl: TextValue = imagePart.image_url;
+      if (imagePart[compressedImageUrl] === rawUrl || !isBase64ImageDataUrl(rawUrl)) continue;
+      targets.push({ part: imagePart, imageUrl: rawUrl });
     }
   }
 
@@ -59,8 +60,8 @@ export const compressResponsesInlineImages = async (
   const blobCache = new Map<string, Promise<string>>();
   await Promise.all(
     targets.map(async target => {
-      const imageUrl = await unspillLazyText(target.image_url, fileStore, blobCache);
-      compressedUrls.set(target, await compress(imageUrl));
+      const imageUrl = await unspillLazyText(target.imageUrl, fileStore, blobCache);
+      compressedUrls.set(target.part, await compress(imageUrl));
     }),
   );
 

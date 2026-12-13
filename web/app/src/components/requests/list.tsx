@@ -18,7 +18,7 @@ import { errorLabel, requestSeverity, totalTokens } from './format';
 import type { ApiKey } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { UpstreamBadge } from '../upstreams/upstream-kind-badge';
-import type { DumpMetadata } from '@floway-dev/gateway-contracts';
+import { sortApiKeysByName, type DumpMetadata } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatBytes, formatCompactCount, dateTime, relativeTime, shortDate, NO_READING, useMediaQuery, useNow } from '@floway-dev/web-lib';
 import {
@@ -327,7 +327,8 @@ export function RequestListPanel(props: RequestListProps) {
   // A selection already made keeps its checkboxes and its export control in
   // view, so folding the toolbar never hides what it would act on.
   const exportable = toolsShown || exportIds.size > 0;
-  const selectedKey = props.apiKeys.find(key => key.id === props.selectedKeyId)!;
+  const sortedApiKeys = useMemo(() => sortApiKeysByName(props.apiKeys), [props.apiKeys]);
+  const selectedKey = sortedApiKeys.find(key => key.id === props.selectedKeyId)!;
 
   const { onRecordChange, records } = props;
   const selectByIndex = useCallback((index: number) => {
@@ -358,7 +359,7 @@ export function RequestListPanel(props: RequestListProps) {
         value={`${selectedKey.name} (${selectedKey.key.slice(-4)})`}
         onOptionSelect={(_, data) => data.optionValue !== undefined && props.onKeyChange(data.optionValue)}
       >
-        {props.apiKeys.map(key => <Option key={key.id} text={`${key.name} (${key.key.slice(-4)})`} value={key.id}>{key.name} ({key.key.slice(-4)})</Option>)}
+        {sortedApiKeys.map(key => <Option key={key.id} text={`${key.name} (${key.key.slice(-4)})`} value={key.id}>{key.name} ({key.key.slice(-4)})</Option>)}
       </Dropdown>
       <div className={mergeClasses(PANEL_INSET_CLASS, 'flex flex-col gap-2', s.toolbar)}>
         {props.onFilterChange && <RequestFilters

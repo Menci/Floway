@@ -13,6 +13,7 @@ import {
   type PerformanceTableSortKey,
 } from './overview';
 import { useTranslation } from '../../i18n/translation';
+import { compareApiKeysByName } from '@floway-dev/gateway-contracts';
 import { SeriesIncludesText } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatCount, formatTokenRate } from '@floway-dev/web-lib';
@@ -58,10 +59,22 @@ export function PerformanceTable({
   const sortedRows = useMemo(() => rows.toSorted((left, right) => {
     const leftValue = performanceTableSortValue(left, sort.key, groupBy, labels, labelByGroup, percentile);
     const rightValue = performanceTableSortValue(right, sort.key, groupBy, labels, labelByGroup, percentile);
-    const order = typeof leftValue === 'string' && typeof rightValue === 'string'
-      ? leftValue.localeCompare(rightValue)
-      : Number(leftValue) - Number(rightValue);
-    return sort.direction === 'ascending' ? order : -order;
+    const order = groupBy === 'keyId' && sort.key === 'group'
+      ? compareApiKeysByName(
+          { id: left.group, name: String(leftValue) },
+          { id: right.group, name: String(rightValue) },
+        )
+      : typeof leftValue === 'string' && typeof rightValue === 'string'
+        ? leftValue.localeCompare(rightValue)
+        : Number(leftValue) - Number(rightValue);
+    if (order !== 0) return sort.direction === 'ascending' ? order : -order;
+    if (groupBy === 'keyId') {
+      return compareApiKeysByName(
+        { id: left.group, name: resolvePerformanceGroup(left.group, 'keyId', labels) },
+        { id: right.group, name: resolvePerformanceGroup(right.group, 'keyId', labels) },
+      );
+    }
+    return 0;
   }), [groupBy, labelByGroup, labels, percentile, rows, sort]);
   const sortDirection = (key: PerformanceTableSortKey) => sort.key === key ? sort.direction : undefined;
 
