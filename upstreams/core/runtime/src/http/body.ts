@@ -1,3 +1,4 @@
+import { createLazyJsonReplayableBody } from './lazy-json.ts';
 import { encodeMultipartBody } from './multipart.ts';
 import {
   UpstreamContractError,
@@ -14,12 +15,14 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
+  containsLazyText,
   isJsonMediaType,
   isJsonObject,
   jsonByteChunks,
   parseJSONWithRawNumbers,
   type BufferedHttpBody,
   type HttpRequestBody,
+  type LazyTextBlobStore,
 } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
@@ -35,7 +38,16 @@ const toOwnedBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
   return copy;
 };
 
-export const jsonReplayableBody = (value: unknown): ReplayableBody => {
+export const jsonReplayableBody = (
+  value: unknown,
+  fileStore?: LazyTextBlobStore,
+): ReplayableBody => {
+  if (containsLazyText(value)) {
+    if (fileStore === undefined) {
+      throw new Error('Cannot serialize LazyText JSON body without a fileStore');
+    }
+    return createLazyJsonReplayableBody(value, fileStore);
+  }
   let contentLength = 0;
   for (const chunk of jsonByteChunks(value)) {
     contentLength += chunk.byteLength;
@@ -181,13 +193,14 @@ export const decodeJsonObjectFromBufferedBody = <T = Record<string, unknown>>(
 export const serializeHttpRequestBody = (
   body: HttpRequestBody,
   headers: HttpHeaders,
+  fileStore?: LazyTextBlobStore,
 ): { readonly body: ReplayableBody | Uint8Array<ArrayBuffer> | undefined; readonly headers: HttpHeaders } => {
   switch (body.kind) {
   case 'none':
     return { body: undefined, headers };
   case 'json':
     return {
-      body: jsonReplayableBody(body.value),
+      body: jsonReplayableBody(body.value, fileStore),
       headers: hasHeader(headers, 'content-type')
         ? headers
         : setHeader(headers, 'content-type', 'application/json'),

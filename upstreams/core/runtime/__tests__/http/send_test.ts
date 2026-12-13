@@ -1,11 +1,17 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import { sendHttp } from '../../src/http/send.ts';
 import type { HttpCaptureRecorder, HttpCaptureRequest } from '../../src/http/types.ts';
 import { OAuthRefreshTimeoutError } from '../../src/oauth.ts';
-import { HTTP_TRANSPORT_FAILURE, HttpTransportError, isReplayableBody, readReplayableBody } from '@floway-dev/http';
+import {
+  HTTP_TRANSPORT_FAILURE,
+  HttpBodySourceError,
+  HttpTransportError,
+  isReplayableBody,
+  readReplayableBody,
+} from '@floway-dev/http';
 import { getHeaders, isSecret, secret } from '@floway-dev/pipeline';
-import { createLazyText, encodeHex } from '@floway-dev/protocols/common';
+import { createLazyText, encodeHex, type LazyTextBlobStore } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 
@@ -605,7 +611,7 @@ describe('sendHttp', () => {
     }
   });
 
-  test('throws explicitly when a LazyText JSON body reaches sendHttp without fileStore, and unspills blobs when fileStore is provided', async () => {
+  test('streams LazyText JSON bodies via fileStore.getStream with 0 get() calls and throws without fileStore', async () => {
     const rawText = 'lazy outbound json text';
     const bytes = textEncoder.encode(rawText);
     const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
@@ -631,11 +637,26 @@ describe('sendHttp', () => {
     }, {
       fetcher: async () => new Response('ok'),
       signal: new AbortController().signal,
-    })).rejects.toThrow('Cannot unspill LazyText without a fileStore');
+    })).rejects.toThrow('Cannot serialize LazyText JSON body without a fileStore');
 
-    const fileStore = {
-      get: async (key: string) => (key === 'send-lazy-1' ? bytes : null),
-    };
+    const getSpy = vi.fn(async (_key: string) => {
+      throw new Error('sendHttp must stream via getStream(), not buffer via get()');
+    });
+    const getStreamSpy = vi.fn(async (key: string): Promise<ReadableStream<Uint8Array> | null> => {
+      if (key !== 'send-lazy-1') return null;
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(bytes.slice(0, 7));
+          controller.enqueue(bytes.slice(7));
+          controller.close();
+        },
+      });
+    });
+    const fileStore: LazyTextBlobStore = { get: getSpy, getStream: getStreamSpy };
+
+    const expectedJson = JSON.stringify({ text: rawText });
+    let observedContentLength = -1;
+    let getStreamCallsBeforeOpen = -1;
     let sentJson = '';
     const okRes = await sendHttp({
       upstreamId: 'up-lazy-with-store',
@@ -645,17 +666,182 @@ describe('sendHttp', () => {
       body: { kind: 'json', value: { text: lazy } },
     }, {
       fetcher: async (_url, init) => {
-        sentJson = new TextDecoder().decode(
-          isReplayableBody(init.body)
-            ? await readReplayableBody(init.body)
-            : new Uint8Array(await new Response(init.body).arrayBuffer()),
-        );
+        if (!isReplayableBody(init.body)) throw new Error('expected streaming ReplayableBody');
+        observedContentLength = init.body.contentLength;
+        getStreamCallsBeforeOpen = getStreamSpy.mock.calls.length;
+        sentJson = new TextDecoder().decode(await readReplayableBody(init.body));
         return new Response('ok', { status: 200 });
       },
       signal: new AbortController().signal,
       fileStore,
     });
     expect(okRes.ok).toBe(true);
-    expect(JSON.parse(sentJson)).toEqual({ text: rawText });
+    expect(observedContentLength).toBe(textEncoder.encode(expectedJson).byteLength);
+    expect(getStreamCallsBeforeOpen).toBe(0);
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    expect(getStreamSpy).toHaveBeenCalledTimes(1);
+    expect(sentJson).toBe(expectedJson);
+  });
+
+  test('panics with unwrapped HttpBodySourceError (never HttpTransportFailure) and aborts capture on missing blob or Undici-wrapped body source error', async () => {
+    const bytes = textEncoder.encode('missing-blob-payload');
+    const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+    const lazy = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'send-lazy-missing',
+        encoding: 'utf8',
+        rawByteLength: bytes.byteLength,
+        textByteLength: bytes.byteLength,
+        jsonEscapedByteLength: bytes.byteLength,
+        sha256,
+        jsonEscapedPolyHash: { hash: 9n, byteLength: bytes.byteLength },
+      },
+    }]);
+
+    const missingStore: LazyTextBlobStore = {
+      get: async () => null,
+      getStream: async () => null,
+    };
+
+    // 1. Direct streaming read failure inside fetcher (e.g. fetchOnStream) with active locked capture.
+    const captureEvents: string[] = [];
+    let capturePromise: Promise<unknown> | null = null;
+    const directErr = await sendHttp({
+      upstreamId: 'up-lazy-panic-direct',
+      url: 'https://api.example.test/v1/responses',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: { text: lazy } },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        await readReplayableBody(init.body);
+        return new Response('unreachable');
+      },
+      signal: new AbortController().signal,
+      fileStore: missingStore,
+      capture: request => {
+        captureEvents.push('start');
+        capturePromise = new Response(request.body as ReadableStream<Uint8Array>).text().catch((e: unknown) => e);
+        return {
+          recordResponse: () => { captureEvents.push('response'); },
+          recordChunk: () => { captureEvents.push('chunk'); },
+          finish: () => { captureEvents.push('finish'); },
+          cancel: () => { captureEvents.push('cancel'); },
+          fail: error => { captureEvents.push(`fail:${error instanceof Error ? error.name : String(error)}`); },
+        };
+      },
+    }).catch((e: unknown) => e);
+
+    expect(directErr).toBeInstanceOf(HttpBodySourceError);
+    expect((directErr as Error).message).toContain('send-lazy-missing');
+    expect(captureEvents).toEqual(['start', 'fail:HttpBodySourceError']);
+    expect(await capturePromise!).toBe(directErr);
+
+    // 2. Undici-wrapped `TypeError('fetch failed', { cause: HttpBodySourceError })` unwraps and panics instead of failover.
+    const undiciEvents: string[] = [];
+    const undiciErr = await sendHttp({
+      upstreamId: 'up-lazy-panic-undici',
+      url: 'https://api.example.test/v1/responses',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: { text: lazy } },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        try {
+          await readReplayableBody(init.body);
+        } catch (cause) {
+          throw new TypeError('fetch failed', { cause });
+        }
+        return new Response('unreachable');
+      },
+      signal: new AbortController().signal,
+      fileStore: missingStore,
+      capture: () => {
+        undiciEvents.push('start');
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: error => { undiciEvents.push(`fail:${error instanceof Error ? error.name : String(error)}`); },
+        };
+      },
+    }).catch((e: unknown) => e);
+
+    expect(undiciErr).toBeInstanceOf(HttpBodySourceError);
+    expect((undiciErr as Error).message).toContain('send-lazy-missing');
+    expect(undiciEvents).toEqual(['start', 'fail:HttpBodySourceError']);
+
+    // 3. Non-lockstep body-source failure: Attempt 1 detaches wire while capture drains Attempt 1's stream,
+    //    then Attempt 2's fresh open() hits HttpBodySourceError -> capture must error (not close cleanly truncated).
+    let openCalls = 0;
+    let attempt1StreamCancelled = false;
+    const flakyStore: LazyTextBlobStore = {
+      get: async () => null,
+      getStream: async () => {
+        openCalls += 1;
+        if (openCalls === 1) {
+          let emittedFirst = false;
+          return new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              if (!emittedFirst) {
+                emittedFirst = true;
+                controller.enqueue(bytes.slice(0, 4));
+                return;
+              }
+              await new Promise(() => {});
+            },
+            cancel() {
+              attempt1StreamCancelled = true;
+            },
+          }, { highWaterMark: 0 });
+        }
+        return null;
+      },
+    };
+    const retryEvents: string[] = [];
+    let retryCaptureOutcome: Promise<unknown> | null = null;
+    const retryErr = await sendHttp({
+      upstreamId: 'up-lazy-panic-retry',
+      url: 'https://api.example.test/v1/responses',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: { text: lazy } },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        // Attempt 1 pulls one chunk then cancels wire (e.g. proxy 1 drops mid-upload).
+        const r1 = init.body.open().getReader();
+        const first = await r1.read();
+        expect(first.done).toBe(false);
+        await r1.cancel(new Error('proxy 1 died'));
+        r1.releaseLock();
+
+        // Attempt 2 opens a fresh stream which fails with HttpBodySourceError.
+        await readReplayableBody(init.body);
+        return new Response('unreachable');
+      },
+      signal: new AbortController().signal,
+      fileStore: flakyStore,
+      capture: request => {
+        retryEvents.push('start');
+        retryCaptureOutcome = new Response(request.body as ReadableStream<Uint8Array>).text().catch((e: unknown) => e);
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: error => { retryEvents.push(`fail:${error instanceof Error ? error.name : String(error)}`); },
+        };
+      },
+    }).catch((e: unknown) => e);
+
+    expect(retryErr).toBeInstanceOf(HttpBodySourceError);
+    expect(retryEvents).toEqual(['start', 'fail:HttpBodySourceError']);
+    expect(await retryCaptureOutcome!).toBe(retryErr);
+    expect(attempt1StreamCancelled).toBe(true);
   });
 });

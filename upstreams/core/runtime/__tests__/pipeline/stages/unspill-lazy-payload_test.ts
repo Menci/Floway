@@ -26,7 +26,24 @@ import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/open
 const makeStore = (): { readonly store: LazyTextBlobStore; readonly put: (key: string, bytes: Uint8Array) => void } => {
   const entries = new Map<string, Uint8Array>();
   return {
-    store: { get: async key => entries.get(key) ?? null },
+    store: {
+      get: async key => entries.get(key) ?? null,
+      getStream: async key => {
+        const bytes = entries.get(key);
+        if (bytes === undefined) return null;
+        let remaining: Uint8Array | null = bytes.slice();
+        return new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (remaining !== null && remaining.byteLength > 0) controller.enqueue(remaining);
+            remaining = null;
+            controller.close();
+          },
+          cancel() {
+            remaining = null;
+          },
+        }, { highWaterMark: 0 });
+      },
+    },
     put: (key, bytes) => { entries.set(key, bytes); },
   };
 };

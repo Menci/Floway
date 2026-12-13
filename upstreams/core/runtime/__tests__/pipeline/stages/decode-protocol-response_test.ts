@@ -2143,7 +2143,8 @@ describe('createDecodeProtocolResponseStage', () => {
       },
     }]);
     const getSpy = vi.fn(async (_key: string) => null);
-    const fileStore: LazyTextBlobStore = { get: getSpy };
+    const getStreamSpy = vi.fn(async (_key: string) => null);
+    const fileStore: LazyTextBlobStore = { get: getSpy, getStream: getStreamSpy };
     const compactBody = JSON.stringify({
       id: 'resp_cmp_1',
       object: 'response.compaction',
@@ -2197,5 +2198,6 @@ describe('createDecodeProtocolResponseStage', () => {
     }
 
     expect(getSpy).toHaveBeenCalledTimes(0);
+    expect(getStreamSpy).toHaveBeenCalledTimes(0);
   });
 });

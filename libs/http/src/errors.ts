@@ -40,6 +40,53 @@ export class HttpProtocolError extends Error {
   }
 }
 
+// Local request-body source failures are not upstream network faults. Tagging
+// them with a dedicated global symbol lets transport and dial boundaries unwrap
+// runtime wrappers (such as Undici `TypeError('fetch failed', { cause })`) and
+// surface them as non-failover panics without retrying transports or failing over.
+const HTTP_BODY_SOURCE_ERROR: unique symbol = Symbol.for('floway.http.bodySourceError') as never;
+
+export class HttpBodySourceError extends Error {
+  readonly [HTTP_BODY_SOURCE_ERROR] = true;
+  override readonly name = 'HttpBodySourceError';
+
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+  }
+}
+
+const isHttpBodySourceError = (error: unknown): error is HttpBodySourceError =>
+  error instanceof Error
+  && (error as { readonly [HTTP_BODY_SOURCE_ERROR]?: unknown })[HTTP_BODY_SOURCE_ERROR] === true;
+
+export const findHttpBodySourceError = (error: unknown): HttpBodySourceError | null => {
+  const visited = new Set<unknown>();
+  const stack: unknown[] = [error];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current === null || current === undefined || typeof current !== 'object') continue;
+    if (visited.has(current)) continue;
+    visited.add(current);
+
+    if (isHttpBodySourceError(current)) {
+      return current;
+    }
+
+    if (current instanceof AggregateError && Array.isArray(current.errors)) {
+      for (let i = current.errors.length - 1; i >= 0; i -= 1) {
+        stack.push(current.errors[i]);
+      }
+    }
+
+    if ('cause' in current) {
+      stack.push((current as { readonly cause?: unknown }).cause);
+    }
+  }
+
+  return null;
+};
+
 // External `fetch()` rejections are tagged uniformly at the dial boundary with
 // `HttpTransportError` (`[HTTP_TRANSPORT_FAILURE] = true`) so failover relies
 // on one portable marker across Node and workerd, leaving internal/config
@@ -56,6 +103,7 @@ export class HttpTransportError extends Error {
 }
 
 export const isFailoverTransportError = (error: unknown): error is Error => {
+  if (findHttpBodySourceError(error) !== null) return false;
   if (error instanceof AggregateError) {
     return error.errors.length > 0 && error.errors.every(isFailoverTransportError);
   }

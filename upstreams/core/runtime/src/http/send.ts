@@ -8,6 +8,7 @@ import {
   type OutboundHttpRequest,
 } from './types.ts';
 import {
+  findHttpBodySourceError,
   isFailoverTransportError,
   isReplayableBody,
   type Fetcher,
@@ -19,11 +20,7 @@ import {
   unwrapSecret,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import {
-  containsLazyText,
-  unspillAllLazyText,
-  type LazyTextBlobStore,
-} from '@floway-dev/protocols/common';
+import type { LazyTextBlobStore } from '@floway-dev/protocols/common';
 
 const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
   headers.map(([name, value]): [string, string] => [name, unwrapSecret(value)]);
@@ -36,6 +33,7 @@ interface ReplayableBodyTee {
   readonly detachWire: () => void;
   readonly isWireOpen: () => boolean;
   readonly abortCapture: () => void;
+  readonly failCapture: (error: unknown) => void;
 }
 
 // Lockstep tee over a `ReplayableBody` so `sendHttp` preserves streaming wire
@@ -344,6 +342,11 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
       closeCapture();
       void cancelSourceReader();
     },
+    failCapture: error => {
+      wireState = 'detached';
+      errorCapture(error);
+      void cancelSourceReader(error);
+    },
   };
 };
 
@@ -374,7 +377,7 @@ export type SendHttpResult =
 
 // Converts caller aborts (checking `signal.aborted` first) and symbol-tagged
 // failover transport failures into value-based `HttpTransportFailure` results
-// while rethrowing untagged internal/config errors as panics.
+// while rethrowing body-source and non-failover internal/config errors as panics.
 export const sendHttp = async (
   req: SendHttpRequest,
   options: SendHttpOptions,
@@ -383,18 +386,7 @@ export const sendHttp = async (
     return { ok: false, error: abortedHttpTransportFailure(options.signal) };
   }
 
-  let body = req.body;
-  if (body.kind === 'json' && containsLazyText(body.value)) {
-    body = {
-      kind: 'json',
-      value: await unspillAllLazyText(body.value, options.fileStore),
-    };
-    if (options.signal.aborted) {
-      return { ok: false, error: abortedHttpTransportFailure(options.signal) };
-    }
-  }
-
-  const serialized = serializeHttpRequestBody(body, req.headers);
+  const serialized = serializeHttpRequestBody(req.body, req.headers, options.fileStore);
   let wireBody: FetchInit['body'] = serialized.body;
   let recorder: HttpCaptureRecorder | undefined;
   let bodyTee: ReplayableBodyTee | undefined;
@@ -437,6 +429,12 @@ export const sendHttp = async (
         error: abortedHttpTransportFailure(options.signal, error),
         dialStartedAt,
       };
+    }
+    const bodySourceError = findHttpBodySourceError(error);
+    if (bodySourceError !== null) {
+      bodyTee?.failCapture(bodySourceError);
+      recorder?.fail(bodySourceError);
+      throw bodySourceError;
     }
     bodyTee?.detachWire();
     recorder?.fail(error);
