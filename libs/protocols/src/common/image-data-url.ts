@@ -1,11 +1,4 @@
-import { decodeForgivingBase64, encodeBase64 } from './base-encoding.ts';
 import { isImageMediaType, mediaTypeEssence } from './media-type.ts';
-
-export const base64ToBytes = (value: string): Uint8Array<ArrayBuffer> => {
-  return new Uint8Array(decodeForgivingBase64(value));
-};
-
-export const bytesToBase64 = (bytes: Uint8Array): string => encodeBase64(bytes);
 
 const BASE64_DATA_URL = /^data:([^;,]+)(?:;[^,;]*)*;base64,(.*)$/is;
 

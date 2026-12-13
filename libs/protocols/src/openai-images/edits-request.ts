@@ -1,7 +1,7 @@
 import type { OpenAIImageEditReference } from './index.ts';
 import {
-  base64ToBytes,
-  bytesToBase64,
+  decodeForgivingBase64,
+  encodeBase64,
   parseBase64ImageDataUrl,
   type HttpMultipartPart,
   type HttpRequestBody,
@@ -44,7 +44,7 @@ const toUploadedFile = (source: OpenAIImagesEditsSource, index: number): Uploade
   if (parsed === null) return null;
   let bytes: Uint8Array<ArrayBuffer>;
   try {
-    bytes = base64ToBytes(parsed.base64);
+    bytes = decodeForgivingBase64(parsed.base64);
   } catch {
     return null;
   }
@@ -53,7 +53,7 @@ const toUploadedFile = (source: OpenAIImagesEditsSource, index: number): Uploade
 
 const jsonReference = (source: OpenAIImagesEditsSource): OpenAIImageEditReference => {
   if (source.type === 'inline' || source.type === 'reference') return source.reference;
-  return { image_url: `data:${source.file.mediaType};base64,${bytesToBase64(source.file.bytes)}` };
+  return { image_url: `data:${source.file.mediaType};base64,${encodeBase64(source.file.bytes)}` };
 };
 
 export const serializeOpenAIImagesEditsJsonPayload = (

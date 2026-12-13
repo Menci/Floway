@@ -577,9 +577,6 @@ importers:
       '@discoveryjs/json-ext':
         specifier: 1.1.0
         version: 1.1.0(patch_hash=481fc61758af35cca4b19ff47a4f7515c1750ef5fef628a5e2e80fb602f3e4bd)
-      '@scure/base':
-        specifier: ^2.2.0
-        version: 2.2.0
       big.js:
         specifier: ^7.0.1
         version: 7.0.1
