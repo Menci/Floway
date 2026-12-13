@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  findHttpBodySourceError,
   HTTP_TRANSPORT_FAILURE,
+  HttpBodySourceError,
   HttpProtocolError,
   HttpTransportError,
   isFailoverTransportError,
@@ -68,6 +70,58 @@ describe('HttpTransportError and isFailoverTransportError', () => {
 
     for (const candidate of nonEligible) {
       expect(isFailoverTransportError(candidate)).toBe(false);
+    }
+  });
+});
+
+describe('HttpBodySourceError and findHttpBodySourceError', () => {
+  it('preserves cause on HttpBodySourceError and is never failover-eligible', () => {
+    const rootCause = new Error('ENOENT: missing blob');
+    const bodyErr = new HttpBodySourceError('blob missing', { cause: rootCause });
+    expect(bodyErr).toBeInstanceOf(Error);
+    expect(bodyErr).toBeInstanceOf(HttpBodySourceError);
+    expect(bodyErr.name).toBe('HttpBodySourceError');
+    expect(bodyErr.message).toBe('blob missing');
+    expect(bodyErr.cause).toBe(rootCause);
+
+    expect(isFailoverTransportError(bodyErr)).toBe(false);
+    expect(isFailoverTransportError(new HttpTransportError(bodyErr))).toBe(false);
+    expect(isFailoverTransportError(new AggregateError([new HttpTransportError(bodyErr)]))).toBe(false);
+  });
+
+  it('recursively unwraps direct, nested cause (Undici fetch failed), and AggregateError chains while guarding cycles', () => {
+    const bodyErr = new HttpBodySourceError('corrupt sha256');
+    const undiciWrapped = new TypeError('fetch failed', { cause: bodyErr });
+    const deeplyWrapped = new Error('outer', { cause: new TypeError('mid', { cause: undiciWrapped }) });
+    const aggregated = new AggregateError([
+      new HttpTransportError(new Error('proxy 1 refused')),
+      new TypeError('fetch failed', { cause: bodyErr }),
+    ]);
+
+    expect(findHttpBodySourceError(bodyErr)).toBe(bodyErr);
+    expect(findHttpBodySourceError(undiciWrapped)).toBe(bodyErr);
+    expect(findHttpBodySourceError(deeplyWrapped)).toBe(bodyErr);
+    expect(findHttpBodySourceError(aggregated)).toBe(bodyErr);
+
+    // Cycles in `cause` and `AggregateError.errors` terminate cleanly without infinite recursion.
+    const cyclicCause: Error & { cause?: unknown } = new Error('cyclic');
+    cyclicCause.cause = cyclicCause;
+    expect(findHttpBodySourceError(cyclicCause)).toBeNull();
+
+    const cyclicAgg = new AggregateError([], 'cyclic-agg');
+    (cyclicAgg.errors as unknown[]).push(cyclicAgg);
+    expect(findHttpBodySourceError(cyclicAgg)).toBeNull();
+
+    const cyclicBeforeMatch = new AggregateError([cyclicCause, cyclicAgg, undiciWrapped]);
+    expect(findHttpBodySourceError(cyclicBeforeMatch)).toBe(bodyErr);
+
+    for (const nonMatch of [
+      null,
+      new Error('plain'),
+      new HttpTransportError(new Error('reset')),
+      { [Symbol.for('floway.http.bodySourceError')]: true, message: 'plain object' },
+    ]) {
+      expect(findHttpBodySourceError(nonMatch)).toBeNull();
     }
   });
 });

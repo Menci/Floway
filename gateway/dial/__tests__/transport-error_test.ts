@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { runUpstreamTransport } from '../src/transport-error.ts';
-import { HttpTransportError, isFailoverTransportError } from '@floway-dev/http';
+import { HttpBodySourceError, HttpTransportError, isFailoverTransportError } from '@floway-dev/http';
 import { ProxyDialError } from '@floway-dev/proxy';
 
 test('network failures are wrapped in HttpTransportError preserving cause while successful responses keep identity', async () => {
@@ -48,4 +48,15 @@ test('a response body failure stays outside the pre-response transport boundary'
     start(controller) { controller.error(cause); },
   })));
   await expect(response.text()).rejects.toBe(cause);
+});
+
+test('HttpBodySourceError and Undici-wrapped body-source failures unwrap directly without HttpTransportError wrapping', async () => {
+  const directBodyErr = new HttpBodySourceError('blob missing');
+  const undiciWrapped = new TypeError('fetch failed', { cause: directBodyErr });
+
+  const thrownDirect = await runUpstreamTransport(async () => { throw directBodyErr; }).catch((e: unknown) => e);
+  expect(thrownDirect).toBe(directBodyErr);
+
+  const thrownWrapped = await runUpstreamTransport(async () => { throw undiciWrapped; }).catch((e: unknown) => e);
+  expect(thrownWrapped).toBe(directBodyErr);
 });

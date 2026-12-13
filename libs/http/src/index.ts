@@ -32,6 +32,12 @@ export { wsUpgradeAndFrame } from './ws-upgrade.ts';
 
 export { signalAbortReason } from './abort.ts';
 
-export { HTTP_TRANSPORT_FAILURE, HttpTransportError, isFailoverTransportError } from './errors.ts';
+export {
+  findHttpBodySourceError,
+  HTTP_TRANSPORT_FAILURE,
+  HttpBodySourceError,
+  HttpTransportError,
+  isFailoverTransportError,
+} from './errors.ts';
 
 export { STATUS_LINE } from './grammar.ts';
