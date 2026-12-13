@@ -1,8 +1,13 @@
-import { sha256 } from '@noble/hashes/sha2.js';
-
 import type { ProtocolOperationError } from '../ops.ts';
 import {
-  encodeBase64url,
+  createPolyHasher,
+  derivePolyHashKey,
+  finalizePolyHashHex,
+  type PolyHashDigest,
+  type PolyHasher,
+  type PolyHashKey,
+} from '@floway-dev/poly-hash';
+import {
   isJsonObject,
   isOpenAIErrorBody,
 } from '@floway-dev/protocols/common';
@@ -16,12 +21,14 @@ import {
 
 const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 
-const PREFIX_HASH_DOMAIN_TAG = 'floway:egress-prefix:v1';
+export const UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN = 'floway:egress-prefix:v2';
+const PREFIX_HASH_OUTPUT_PREFIX = 'v2:';
 
-const HASH_STRING_FLUSH_THRESHOLD = 8 * 1024;
-const HASH_ENCODE_SCRATCH = new Uint8Array(16 * 1024);
 const JSON_STRING_ESCAPE_CHUNK_CHARS = 32 * 1024;
-const textEncoder = new TextEncoder();
+
+export const deriveUpstreamResponsesPrefixHashKey = (
+  secret: string | Uint8Array,
+): PolyHashKey => derivePolyHashKey(secret, UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN);
 
 // Strings without quotes, backslashes, ASCII control chars, or UTF-16 surrogates
 // need no JSON escaping and can be framed directly without copying multi-MB values.
@@ -29,13 +36,9 @@ const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f\ud800-\udfff]/;
 
 const writeJsonString = (value: string, write: (chunk: string) => void): void => {
   if (!NEEDS_JSON_ESCAPE_PATTERN.test(value)) {
-    if (value.length < HASH_STRING_FLUSH_THRESHOLD) {
-      write(`"${value}"`);
-    } else {
-      write('"');
-      write(value);
-      write('"');
-    }
+    write('"');
+    write(value);
+    write('"');
     return;
   }
   if (value.length < JSON_STRING_ESCAPE_CHUNK_CHARS) {
@@ -136,57 +139,15 @@ const stringifyWith = (emit: (write: (chunk: string) => void) => void): string =
 const stringifyCanonicalJson = (value: unknown): string =>
   stringifyWith(write => writeCanonicalJson(value, write));
 
-const feedUtf8ToHash = (hash: ReturnType<typeof sha256.create>, text: string): void => {
-  let offset = 0;
-  while (offset < text.length) {
-    const { read, written } = textEncoder.encodeInto(
-      offset === 0 ? text : text.slice(offset),
-      HASH_ENCODE_SCRATCH,
-    );
-    if (written > 0) hash.update(HASH_ENCODE_SCRATCH.subarray(0, written));
-    offset += read;
-  }
-};
+// Canonical JSON serialization escapes every ASCII control character (including
+// `\n`), so newline-delimiting records inside one associative Poly130 byte
+// stream is prefix-free while allowing precomputed leaf digests to combine in O(1).
+const RECORD_DELIMITER = '\n';
 
-const sha256Base64urlWith = (emit: (write: (chunk: string) => void) => void): string => {
-  const hash = sha256.create();
-  let buffered = '';
-  const write = (chunk: string): void => {
-    if (chunk.length >= HASH_STRING_FLUSH_THRESHOLD) {
-      if (buffered.length > 0) {
-        feedUtf8ToHash(hash, buffered);
-        buffered = '';
-      }
-      feedUtf8ToHash(hash, chunk);
-      return;
-    }
-    buffered += chunk;
-    if (buffered.length >= HASH_STRING_FLUSH_THRESHOLD) {
-      feedUtf8ToHash(hash, buffered);
-      buffered = '';
-    }
-  };
-  emit(write);
-  if (buffered.length > 0) {
-    feedUtf8ToHash(hash, buffered);
-  }
-  return encodeBase64url(hash.digest());
-};
-
-const sha256Base64url = (value: unknown): string =>
-  sha256Base64urlWith(write => writeCanonicalJson(value, write));
-
-const hashMerkleStep = (
-  sealedHash: string,
-  writeLeaf: (write: (chunk: string) => void) => void,
-): string =>
-  sha256Base64urlWith(write => {
-    write('[');
-    writeJsonString(sealedHash, write);
-    write(',');
-    writeLeaf(write);
-    write(']');
-  });
+export const formatUpstreamResponsesPrefixHash = (
+  key: PolyHashKey,
+  digest: PolyHashDigest,
+): string => `${PREFIX_HASH_OUTPUT_PREFIX}${finalizePolyHashHex(key, digest)}`;
 
 // Wrap parsed vs unparseable upstream-emitted JSON strings in disjoint objects
 // so semantically identical JSON re-serialized with different whitespace or key
@@ -617,99 +578,117 @@ const writePendingAssistantMessage = (
   write('}');
 };
 
-// Incremental Merkle chain state that buffers a trailing canonical assistant
+// Incremental Poly130 prefix state that buffers a trailing canonical assistant
 // message so adjacent assistant messages (including across skipped `reasoning`
-// items or across a turn boundary) fold associatively into a single leaf.
+// items or across a turn boundary) fold associatively into a single record.
 export interface UpstreamResponsesPrefixState {
-  readonly sealedHash: string;
+  readonly sealedDigest: PolyHashDigest;
   readonly pendingAssistantMessage: PendingAssistantMessage | null;
 }
 
 export const createUpstreamResponsesPrefixState = (
-  seedHash: string,
+  seedDigest: PolyHashDigest,
 ): UpstreamResponsesPrefixState => ({
-  sealedHash: seedHash,
+  sealedDigest: seedDigest,
   pendingAssistantMessage: null,
 });
 
-const flushUpstreamResponsesPrefixState = (
-  state: UpstreamResponsesPrefixState,
-): UpstreamResponsesPrefixState => (
-  state.pendingAssistantMessage === null
-    ? state
-    : {
-        sealedHash: hashMerkleStep(
-          state.sealedHash,
-          write => writePendingAssistantMessage(state.pendingAssistantMessage!, write),
-        ),
-        pendingAssistantMessage: null,
-      }
-);
+const flushPendingAssistantToHasher = (
+  hasher: PolyHasher,
+  pending: PendingAssistantMessage | null,
+): null => {
+  if (pending !== null) {
+    const write = (chunk: string): void => {
+      hasher.updateUtf8String(chunk);
+    };
+    writePendingAssistantMessage(pending, write);
+    hasher.updateUtf8String(RECORD_DELIMITER);
+  }
+  return null;
+};
 
-const advanceUpstreamResponsesPrefixState = (
-  state: UpstreamResponsesPrefixState,
+const feedItemToPrefixHasher = (
+  hasher: PolyHasher,
+  pending: PendingAssistantMessage | null,
   item: CanonicalOpenAIResponsesInputItem,
-): UpstreamResponsesPrefixState => {
-  if (item.type === 'reasoning') return state;
+): PendingAssistantMessage | null => {
+  if (item.type === 'reasoning') return pending;
 
   const assistant = toPendingAssistantMessage(item);
   if (assistant !== null) {
-    if (
-      state.pendingAssistantMessage !== null
-      && state.pendingAssistantMessage.extraKey === assistant.extraKey
-    ) {
+    if (pending !== null && pending.extraKey === assistant.extraKey) {
       return {
-        sealedHash: state.sealedHash,
-        pendingAssistantMessage: {
-          extraEntries: state.pendingAssistantMessage.extraEntries,
-          extraKey: state.pendingAssistantMessage.extraKey,
-          content: mergeNormalizedContentParts(state.pendingAssistantMessage.content, assistant.content),
-        },
+        extraEntries: pending.extraEntries,
+        extraKey: pending.extraKey,
+        content: mergeNormalizedContentParts(pending.content, assistant.content),
       };
     }
-    const flushed = flushUpstreamResponsesPrefixState(state);
-    return {
-      sealedHash: flushed.sealedHash,
-      pendingAssistantMessage: assistant,
-    };
+    flushPendingAssistantToHasher(hasher, pending);
+    return assistant;
   }
 
-  const flushed = flushUpstreamResponsesPrefixState(state);
-  return {
-    sealedHash: hashMerkleStep(flushed.sealedHash, write => writeCanonicalItem(item, write)),
-    pendingAssistantMessage: null,
+  flushPendingAssistantToHasher(hasher, pending);
+  const write = (chunk: string): void => {
+    hasher.updateUtf8String(chunk);
   };
+  writeCanonicalItem(item, write);
+  hasher.updateUtf8String(RECORD_DELIMITER);
+  return null;
 };
 
 export const advanceUpstreamResponsesPrefixStateMany = (
+  key: PolyHashKey,
   initialState: UpstreamResponsesPrefixState,
   items: readonly CanonicalOpenAIResponsesInputItem[],
 ): UpstreamResponsesPrefixState => {
-  let current = initialState;
+  if (items.length === 0) return initialState;
+  const hasher = createPolyHasher(key, initialState.sealedDigest);
+  let pending = initialState.pendingAssistantMessage;
   for (const item of items) {
-    current = advanceUpstreamResponsesPrefixState(current, item);
+    pending = feedItemToPrefixHasher(hasher, pending, item);
   }
-  return current;
+  return {
+    sealedDigest: hasher.digest(),
+    pendingAssistantMessage: pending,
+  };
 };
 
 export const finalizeUpstreamResponsesPrefixHash = (
+  key: PolyHashKey,
   state: UpstreamResponsesPrefixState,
-): string => flushUpstreamResponsesPrefixState(state).sealedHash;
+): string => {
+  if (state.pendingAssistantMessage === null) {
+    return formatUpstreamResponsesPrefixHash(key, state.sealedDigest);
+  }
+  const hasher = createPolyHasher(key, state.sealedDigest);
+  flushPendingAssistantToHasher(hasher, state.pendingAssistantMessage);
+  return formatUpstreamResponsesPrefixHash(key, hasher.digest());
+};
 
-// Seed the per-conversation Merkle chain with the upstream-declared scope key
-// and upstream model id so responses never cross upstream endpoint/account or
-// model boundaries under the same caller scope.
+// Seed the per-conversation Poly130 prefix stream with the upstream-declared
+// scope key and upstream model id so responses never cross upstream
+// endpoint/account or model boundaries under the same caller scope.
 export const computeUpstreamResponsesPrefixSeed = (
+  key: PolyHashKey,
   scopeKey: string,
   upstreamModelId: string,
-): string => sha256Base64url([PREFIX_HASH_DOMAIN_TAG, scopeKey, upstreamModelId]);
+): PolyHashDigest => {
+  const hasher = createPolyHasher(key);
+  writeCanonicalJson([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, scopeKey, upstreamModelId], chunk => {
+    hasher.updateUtf8String(chunk);
+  });
+  hasher.updateUtf8String(RECORD_DELIMITER);
+  return hasher.digest();
+};
 
 export const advanceUpstreamResponsesPrefixHashMany = (
-  initialHash: string,
+  key: PolyHashKey,
+  seedDigest: PolyHashDigest,
   items: readonly CanonicalOpenAIResponsesInputItem[],
 ): string =>
   finalizeUpstreamResponsesPrefixHash(
-    advanceUpstreamResponsesPrefixStateMany(createUpstreamResponsesPrefixState(initialHash), items),
+    key,
+    advanceUpstreamResponsesPrefixStateMany(key, createUpstreamResponsesPrefixState(seedDigest), items),
   );
 
 export interface UpstreamResponsesPrefixCandidate {
@@ -720,7 +699,7 @@ export interface UpstreamResponsesPrefixCandidate {
 export interface UpstreamResponsesPrefixScan {
   readonly candidatesDesc: readonly UpstreamResponsesPrefixCandidate[];
   readonly hashedThroughIndex: number;
-  // Checkpoint state at `hashedThroughIndex` (`createUpstreamResponsesPrefixState(seedHash)`
+  // Checkpoint state at `hashedThroughIndex` (`createUpstreamResponsesPrefixState(seedDigest)`
   // when `0`), reused on write so `input[0..hashedThroughIndex - 1]` is never hashed twice.
   readonly stateAtHashedThrough: UpstreamResponsesPrefixState;
 }
@@ -749,10 +728,11 @@ const findOpenAIResponsesBoundaryIndices = (
 // Hash only up to the last candidate boundary so the trailing delta is
 // deferred past lookup and skipped on upstream failure or non-persisted turns.
 export const scanOpenAIResponsesPrefixCandidates = (
-  seedHash: string,
+  key: PolyHashKey,
+  seedDigest: PolyHashDigest,
   input: readonly CanonicalOpenAIResponsesInputItem[],
 ): UpstreamResponsesPrefixScan => {
-  const initialState = createUpstreamResponsesPrefixState(seedHash);
+  const initialState = createUpstreamResponsesPrefixState(seedDigest);
   const boundariesAsc = findOpenAIResponsesBoundaryIndices(input);
   if (boundariesAsc.length === 0) {
     return {
@@ -765,23 +745,30 @@ export const scanOpenAIResponsesPrefixCandidates = (
   const maxSplit = boundariesAsc.at(-1)!;
   const boundarySet = new Set(boundariesAsc);
   const candidatesAsc: UpstreamResponsesPrefixCandidate[] = [];
-  let currentState = initialState;
+  const hasher = createPolyHasher(key, seedDigest);
+  let pending: PendingAssistantMessage | null = null;
   for (let index = 0; index < maxSplit; index++) {
-    currentState = advanceUpstreamResponsesPrefixState(currentState, input[index]!);
+    pending = feedItemToPrefixHasher(hasher, pending, input[index]!);
     const nextLength = index + 1;
     if (boundarySet.has(nextLength)) {
       // `input[nextLength]` is guaranteed non-boundary (neither assistant
       // message nor reasoning), so flushing here is exact and avoids re-hashing
       // the trailing assistant message on the next item.
-      currentState = flushUpstreamResponsesPrefixState(currentState);
-      candidatesAsc.push({ splitIndex: nextLength, prefixHash: currentState.sealedHash });
+      pending = flushPendingAssistantToHasher(hasher, pending);
+      candidatesAsc.push({
+        splitIndex: nextLength,
+        prefixHash: formatUpstreamResponsesPrefixHash(key, hasher.digest()),
+      });
     }
   }
 
   return {
     candidatesDesc: candidatesAsc.toReversed(),
     hashedThroughIndex: maxSplit,
-    stateAtHashedThrough: currentState,
+    stateAtHashedThrough: {
+      sealedDigest: hasher.digest(),
+      pendingAssistantMessage: pending,
+    },
   };
 };
 

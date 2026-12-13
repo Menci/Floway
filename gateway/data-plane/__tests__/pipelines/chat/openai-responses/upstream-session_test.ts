@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { invokeHttpEntry, seedUpstreamModel } from './fixtures.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
@@ -73,8 +73,8 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     makeTestCustomUpstreamConfig({ openaiResponsesRetentionSeconds: retentionSeconds });
 
   it('scopes state per API key, decouples store:false read/write, and scrubs injected upstream previous_response_id for stateless and ingress-stateful clients', async () => {
-    const keyA = makeTestApiKey({ id: 'key_a', key: 'sk-a' });
-    const keyB = makeTestApiKey({ id: 'key_b', key: 'sk-b' });
+    const keyA = makeTestApiKey({ id: 'key_a', key: 'sk-a', serverSecret: '11'.repeat(32) });
+    const keyB = makeTestApiKey({ id: 'key_b', key: 'sk-b', serverSecret: '22'.repeat(32) });
     const envA = createTestPipelineEnv({
       auth: {
         apiKey: keyA,
@@ -145,6 +145,40 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(wireBodies[4]!.previous_response_id).toBe('resp_up_4');
       expect((JSON.parse(g2.bodyText) as { previous_response_id: string | null }).previous_response_id).toBe(g1Id);
     });
+
+    // Separate deterministic run verifying identical prompt + identical upstream reply
+    // under two distinct serverSecrets produces distinct stored `v2:` prefix hashes.
+    const sameReplyHashes: string[] = [];
+    const envSecretA = createTestPipelineEnv({
+      auth: { apiKey: makeTestApiKey({ id: 'key_sec_a', key: 'sk-sec-a', serverSecret: 'aa'.repeat(32) }) },
+    });
+    const envSecretB = createTestPipelineEnv({
+      auth: { apiKey: makeTestApiKey({ id: 'key_sec_b', key: 'sk-sec-b', serverSecret: 'bb'.repeat(32) }) },
+      repo: envSecretA.repo,
+    });
+    await seedUpstreamModel(envSecretA.repo, { config: statefulConfig(3600) });
+    const origSecretUpsert = envSecretA.repo.upstreamResponsesState.upsert.bind(envSecretA.repo.upstreamResponsesState);
+    vi.spyOn(envSecretA.repo.upstreamResponsesState, 'upsert').mockImplementation(async record => {
+      sameReplyHashes.push(record.prefixHash);
+      await origSecretUpsert(record);
+    });
+    await withMockedFetch(async () => sseFor({
+      responseId: 'resp_identical',
+      output: [textMessage('msg_identical', 'Identical reply')],
+    }), async () => {
+      const rA = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envSecretA, {
+        body: { model: 'gpt-test', stream: false, input: 'Identical prompt' },
+      });
+      expect(rA.response.status, rA.bodyText).toBe(200);
+      const rB = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envSecretB, {
+        body: { model: 'gpt-test', stream: false, input: 'Identical prompt' },
+      });
+      expect(rB.response.status, rB.bodyText).toBe(200);
+    });
+    expect(sameReplyHashes).toHaveLength(2);
+    expect(sameReplyHashes[0]).toMatch(/^v2:[0-9a-f]{64}$/);
+    expect(sameReplyHashes[1]).toMatch(/^v2:[0-9a-f]{64}$/);
+    expect(sameReplyHashes[0]).not.toBe(sameReplyHashes[1]);
   });
 
   it('cascade-deletes 2-hop ancestors on pre-stream mismatch, retries full payload, and preserves both exchanges in dump archive', async () => {

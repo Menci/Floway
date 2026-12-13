@@ -327,6 +327,9 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../libs/platform
+      '@floway-dev/poly-hash':
+        specifier: workspace:*
+        version: link:../../libs/poly-hash
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../../libs/protocols
@@ -571,6 +574,12 @@ importers:
       image-size:
         specifier: ^2.0.2
         version: 2.0.2
+
+  libs/poly-hash:
+    dependencies:
+      '@noble/hashes':
+        specifier: ^2.2.0
+        version: 2.2.0
 
   libs/protocols:
     dependencies:
@@ -1262,15 +1271,15 @@ importers:
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../../../libs/pipeline
+      '@floway-dev/poly-hash':
+        specifier: workspace:*
+        version: link:../../../libs/poly-hash
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../../../libs/protocols
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../shared
-      '@noble/hashes':
-        specifier: ^2.2.0
-        version: 2.2.0
 
   upstreams/core/shared:
     dependencies:
