@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import en from '../../src/i18n/locales/en';
+import { CLIENT_SETTINGS_OVERRIDE_SCOPES } from '@floway-dev/gateway-contracts';
 import { BILLING_METRICS, MODEL_KINDS } from '@floway-dev/protocols/common';
 import {
   ALL_UPSTREAM_KINDS,
@@ -167,6 +168,7 @@ describe('translation key usage', () => {
     // them -- deleting all three once passed every check and shipped three raw
     // keys into the badge row.
     ['models.badges', ['context', 'prompt', 'output']],
+    ['settings.client.scopesInfo.entries', CLIENT_SETTINGS_OVERRIDE_SCOPES],
   ])('covers every member of the enum behind %s.*', (prefix, members) => {
     expect([...members].filter(member => !resolves(`${prefix}.${member}`))).toEqual([]);
   });

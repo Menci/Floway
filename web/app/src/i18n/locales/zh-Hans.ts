@@ -1785,6 +1785,17 @@ const zhHansCN = {
       },
       client: {
         title: '客户端设置',
+        scopesInfo: {
+          label: '客户端设置层级说明',
+          overview: '客户端设置按「全局 → 用户 → API 密钥」逐级覆盖，未设置时继承上级。',
+          currentScope: '{{scope}}（您当前在此）',
+          item: '<label>{{label}}</label>：{{entry}}',
+          entries: {
+            global: '侧边栏「管理 → 站点设置」（仅管理员）',
+            user: '侧边栏底部点击用户名进入「设置」',
+            key: '侧边栏「服务 → API 密钥」，打开具体密钥',
+          },
+        },
         save: '保存客户端设置',
         saved: '客户端设置已保存',
         inheritedValue: '{{value}}（{{source}}）',
