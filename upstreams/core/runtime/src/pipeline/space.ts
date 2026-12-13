@@ -23,8 +23,7 @@ import {
   type Result,
   type Space,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody, LazyTextBlobStore } from '@floway-dev/protocols/common';
-import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import type { HttpRequestBody, LazyTextBlobStore, UnspilledText } from '@floway-dev/protocols/common';
 import type { UpstreamSnapshot, UpstreamModel } from '@floway-dev/upstream-shared';
 
 // Direct HTTP service composition: `fetcher(upstream)` provides pure
@@ -78,9 +77,9 @@ export const upstreamSpace: Space<UpstreamRequest, UpstreamResponse, UpstreamSer
   defineSpace<UpstreamRequest, UpstreamResponse, UpstreamServices>();
 
 type ProtocolOpSpaceRequest<Op extends ProtocolOp> =
-  Op extends 'openaiResponses'
-    ? ProtocolOpMap['openaiResponses']['request'] & { 'payload.unspilled': CanonicalOpenAIResponsesPayload }
-    : ProtocolOpMap[Op]['request'];
+  ProtocolOpMap[Op]['request'] & {
+    'payload.unspilled': UnspilledText<ProtocolOpMap[Op]['request']['payload']>;
+  };
 
 type ProtocolOpSpaceMap = {
   readonly [Op in ProtocolOp]: Space<ProtocolOpSpaceRequest<Op>, ProtocolOpResponseSlot<Op>>;
