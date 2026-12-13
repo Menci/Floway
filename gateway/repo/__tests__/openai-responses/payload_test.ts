@@ -5,7 +5,7 @@ import {
   parseStoredOpenAIResponsesPayload,
   prepareStoredOpenAIResponsesPayload,
   writePreparedStoredOpenAIResponsesPayload,
-} from '../src/openai-responses-payload.ts';
+} from '../../src/openai-responses/payload.ts';
 import { initFileStore } from '@floway-dev/platform';
 import { derivePolyHashKey } from '@floway-dev/poly-hash';
 import {

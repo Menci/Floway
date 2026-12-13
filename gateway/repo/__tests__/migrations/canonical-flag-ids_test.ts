@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { decodeUpstreamManualModel, decodeUpstreamOptionOverrides } from '../../src/upstream-codecs.ts';
+import { decodeUpstreamManualModel, decodeUpstreamOptionOverrides } from '../../src/upstreams/codecs.ts';
 import { migrationSqlByFilename } from '../test-sqlite.ts';
 import {
   parseOptionOverridesWire,

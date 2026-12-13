@@ -1,4 +1,4 @@
-import { createOpenAIResponsesStorageKey, hashOpenAIResponsesItem, openaiResponsesItemId } from './items.ts';
+import { createOpenAIResponsesStorageKey, hashOpenAIResponsesItem, openaiResponsesItemId } from '../items.ts';
 import {
   assertSameStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesItem,

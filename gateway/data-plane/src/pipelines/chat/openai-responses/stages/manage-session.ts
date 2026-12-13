@@ -4,7 +4,7 @@ import {
   resolveSessionInput,
   sessionErrorToOperationError,
   wrapOpenAIResponsesSessionOutputStream,
-} from '../lib/session.ts';
+} from '../lib/session/turn.ts';
 import {
   defineStep,
   required,

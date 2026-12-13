@@ -22,7 +22,7 @@ import {
   applyOpenAIResponsesSessionEvent,
   isOpenAIResponsesSessionLifecycleEvent,
   type OpenAIResponsesTurnCommitter,
-} from '../../lib/session.ts';
+} from '../../lib/session/turn.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { Result, StreamReader } from '@floway-dev/pipeline';
 import { eventFrame } from '@floway-dev/protocols/common';

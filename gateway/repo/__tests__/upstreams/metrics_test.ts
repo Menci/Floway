@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
-import { createSqliteTestDb } from './test-sqlite.ts';
-import { SqlRepo } from '../src/sql.ts';
+import { SqlRepo } from '../../src/sql.ts';
+import { InMemoryRepo } from '../memory.ts';
+import { createSqliteTestDb } from '../test-sqlite.ts';
 import type { UpstreamMetricRecord } from '@floway-dev/gateway-contracts';
 import type { UpstreamMetricIdentity } from '@floway-dev/upstream/testing';
 

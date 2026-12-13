@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import {
   decodeUpstreamModel,
   encodeUpstreamModel,
-} from '../src/upstream-codecs.ts';
+} from '../../src/upstreams/codecs.ts';
 import type { UpstreamModel } from '@floway-dev/upstream';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
