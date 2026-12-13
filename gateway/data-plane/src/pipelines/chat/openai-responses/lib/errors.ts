@@ -1,8 +1,16 @@
-import { protocolError } from '../../../common/index.ts';
+import {
+  bufferedBodyText,
+  protocolError,
+  renderOperationErrorResponse,
+  type HttpOperationError,
+} from '../../../common/index.ts';
 import { localApiError } from '../../../common/lib/openai-errors.ts';
 import type { Err } from '@floway-dev/pipeline';
-import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
-import type { OpenAIResponsesErrorBodyEx } from '@floway-dev/protocols/openai-responses';
+import { isJsonObject, type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
+import type {
+  OpenAIResponsesErrorBodyEx,
+  OpenAIResponsesStreamEventEx,
+} from '@floway-dev/protocols/openai-responses';
 import type {
   OperationError,
   OperationStreamError,
@@ -73,4 +81,40 @@ export const openaiResponsesStreamErrorMessage = (error: OperationStreamError): 
   case 'incomplete':
     return error.message;
   }
+};
+
+export const operationErrorToOpenAIResponsesErrorEvent = (
+  error: HttpOperationError,
+): OpenAIResponsesStreamEventEx => {
+  const rendered = renderOperationErrorResponse(error, { wrapNonJson: wrapNonJsonOpenAIResponsesError });
+  const parsed = rendered.body.kind === 'json' ? rendered.body.value : null;
+  let code = `http_${rendered.head.status}`;
+  let message = '';
+  let nestedError: (Record<string, unknown> & { code: string }) | null = null;
+
+  if (isJsonObject(parsed)) {
+    if (isJsonObject(parsed.error)) {
+      const errObj = parsed.error;
+      if (typeof errObj.code === 'string') code = errObj.code;
+      else if (typeof errObj.type === 'string') code = errObj.type;
+      if (typeof errObj.message === 'string') message = errObj.message;
+      nestedError = { ...errObj, code };
+    } else if (typeof parsed.message === 'string') {
+      if (typeof parsed.code === 'string') code = parsed.code;
+      message = parsed.message;
+    }
+  }
+
+  if (message.length === 0) {
+    message = bufferedBodyText(rendered.body) || `HTTP ${rendered.head.status}`;
+  }
+  const failure = nestedError !== null ? { ...nestedError, message } : { code, message };
+  return {
+    type: 'error',
+    sequence_number: 0,
+    code: failure.code,
+    message: failure.message,
+    param: null,
+    error: failure,
+  };
 };

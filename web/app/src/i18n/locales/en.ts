@@ -354,7 +354,7 @@ const en = {
             openaiResponsesStore: {
               label: 'Upstream response storage',
               description: 'Preserve the client’s `store` field or always send `store: false`',
-              details: 'Applies to outgoing OpenAI Responses requests.\nFloway manages response state itself and never relies on upstream stateful storage. Choosing **Force false** always sends `store: false` regardless of the client’s request, which helps satisfy stateless upstreams and restrict upstream data retention.',
+              details: 'Applies to outgoing OpenAI Responses requests.\nChoosing **Force false** always sends `store: false` regardless of the client’s request and disables upstream `previous_response_id` session chaining, which helps satisfy stateless upstreams and restrict upstream data retention.',
               values: {
                 preserve: 'Preserve client',
                 'force-false': 'Force false',
@@ -1033,11 +1033,7 @@ const en = {
         customKey: 'Custom API key',
         customKeyPlaceholder: 'Paste custom API key',
         retention: 'Request capture retention',
-        openaiResponsesRetention: 'Stateful OpenAI Responses retention',
-        openaiResponsesRetentionHint: 'How long this key\'s OpenAI Responses items stay available for a follow-up request to reference by ID',
         retentionHint: 'When enabled, model-invoking requests through this key are captured for the configured window',
-        randomizeUpstreams: 'Randomize upstream order',
-        randomizeUpstreamsHint: 'Shuffle the upstream order for each new request, while preserving upstream affinity for existing sessions',
       },
       validation: {
         nameRequired: 'Name is required.',
@@ -1051,11 +1047,8 @@ const en = {
       },
       retention: {
         offCapture: 'Off (do not capture)',
-        offPersist: 'Off (do not store)',
         warningDisable: 'Saving will delete this key\'s captured requests.',
         warningShrink: 'Saving will delete captured requests older than the new window.',
-        openaiResponsesWarningDisable: 'Saving will delete this key\'s stored OpenAI Responses items. A follow-up request that references one by ID will no longer find it.',
-        openaiResponsesWarningShrink: 'Saving will delete stored OpenAI Responses items older than the new window. A follow-up request that references one by ID will no longer find it.',
       },
       configuration: {
         title: 'Agent Setup',
@@ -1804,6 +1797,7 @@ const en = {
       },
       site: {
         title: 'Site settings',
+        general: 'General',
         name: 'Site name',
         nameHint: 'Shown beside the mark and in the browser title. Leave blank to use the built-in name.',
         namePlaceholder: 'Floway',
@@ -1811,6 +1805,84 @@ const en = {
         updated: 'Site name updated',
         validation: {
           tooLong: 'Enter at most {{max}} characters.',
+        },
+      },
+      client: {
+        title: 'Client settings',
+        save: 'Save client settings',
+        saved: 'Client settings saved',
+        inheritedValue: '{{value}} ({{source}})',
+        perProtocol: 'Per protocol',
+        sources: {
+          default: 'Default',
+          global: 'Global',
+          user: 'User',
+          key: 'API key',
+        },
+        randomizeUpstreams: {
+          title: 'Randomize upstream order',
+          description: 'Shuffle upstream order for new requests while keeping session affinity',
+        },
+        openaiResponsesRetention: {
+          title: 'Stateful OpenAI Responses retention',
+          description: 'How long OpenAI Responses items stay available to reference by ID',
+          offPersist: 'Off (do not store)',
+          warnings: {
+            global: {
+              disable: 'Saving will delete stored OpenAI Responses items for API keys that inherit the global setting. Follow-up requests that reference them by ID will no longer find them.',
+              shrink: 'Saving will delete stored OpenAI Responses items older than the new window for API keys that inherit the global setting. Follow-up requests that reference them by ID will no longer find them.',
+            },
+            user: {
+              disable: 'Saving will delete stored OpenAI Responses items for your API keys that inherit this setting. Follow-up requests that reference them by ID will no longer find them.',
+              shrink: 'Saving will delete stored OpenAI Responses items older than the new window for your API keys that inherit this setting. Follow-up requests that reference them by ID will no longer find them.',
+            },
+            key: {
+              disable: 'Saving will delete this key\'s stored OpenAI Responses items. A follow-up request that references one by ID will no longer find it.',
+              shrink: 'Saving will delete stored OpenAI Responses items older than the new window. A follow-up request that references one by ID will no longer find it.',
+            },
+          },
+        },
+        earlyStreamResponse: {
+          title: 'Early streaming HTTP response',
+          description: 'Send HTTP 200 SSE headers and keep-alives after 5s to prevent client timeouts',
+        },
+        openaiResponsesPingKeepAlive: {
+          title: 'OpenAI Responses SSE ping keep-alive',
+          description: 'Send {"type":"ping"} events instead of SSE comments to reset client idle timers',
+        },
+        anthropicMessagesCacheTtl: {
+          title: 'Override Anthropic Messages cache TTL',
+          description: 'Set TTL on existing Anthropic Messages cache breakpoints',
+          options: {
+            '5m': '5 minutes',
+            '1h': '1 hour',
+          },
+        },
+        codexAutoApproval: {
+          title: 'Codex auto-approval model',
+          description: 'Override the model Codex uses for automatic approval',
+          auto: 'Auto',
+          custom: 'Custom',
+          matched: 'Matched:',
+          noMatch: 'No matching model',
+          previewUnavailable: 'Catalog unavailable',
+          rules: 'Matching rules',
+          rule: 'Rule {{number, number}}',
+          addRulePlaceholder: 'Add regex pattern',
+          rulesHintLabel: 'About matching rules',
+          rulesHint: 'Full-slug regex rules checked top to bottom against models available in this scope. The first match is sent to Codex; if none match, Codex chooses automatically.',
+          reorderRule: 'Reorder rule {{number, number}}',
+          removeRule: 'Remove rule {{number, number}}',
+          required: 'Required',
+          invalidRegex: 'Invalid regex',
+        },
+        protocols: {
+          openaiResponses: 'OpenAI Responses',
+          openaiChatCompletions: 'OpenAI Chat Completions',
+          anthropicMessages: 'Anthropic Messages',
+          geminiGenerateContent: 'Gemini GenerateContent',
+          openaiCompletions: 'OpenAI Completions',
+          openaiAudioTranscriptions: 'OpenAI Audio Transcriptions',
         },
       },
     },

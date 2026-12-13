@@ -10,6 +10,7 @@ import {
 } from '../common/decode-stream.ts';
 import {
   openaiErrorPayloadMessage,
+  type OpenAIErrorBodyEx,
   type SseFrame,
   type SseReadableFrame,
 } from '../common/index.ts';
@@ -33,7 +34,7 @@ export interface OpenAIAudioTranscriptionDoneEvent extends OpenAIAudioTranscript
 
 export interface OpenAIAudioTranscriptionStreamItem {
   readonly frame: SseFrame;
-  readonly event: OpenAIAudioTranscriptionStreamEvent;
+  readonly event: OpenAIAudioTranscriptionStreamEvent | OpenAIErrorBodyEx;
 }
 
 export const isOpenAIAudioTranscriptionDoneEvent = (event: unknown): event is OpenAIAudioTranscriptionDoneEvent =>

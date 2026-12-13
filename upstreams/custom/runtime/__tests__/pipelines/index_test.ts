@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { customPipelines } from '../../src/pipelines/index.ts';
+import { isReplayableBody, readReplayableBody, type FetchInit } from '@floway-dev/http';
 import { getHeader, getHeaders, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
 import type { HttpCaptureRequest } from '@floway-dev/upstream';
@@ -9,6 +10,11 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/upstream/testing';
+
+const readBodyJson = async (body: FetchInit['body']): Promise<Record<string, unknown>> => {
+  const init = isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null);
+  return JSON.parse(await new Response(init).text()) as Record<string, unknown>;
+};
 
 const captureRecorder = (captured: HttpCaptureRequest[]) => (request: HttpCaptureRequest) => {
   captured.push(request);
@@ -143,5 +149,188 @@ describe('customPipelines', () => {
     );
 
     expect(errRun.response.response.ok).toBe(false);
+  });
+
+  test('openaiResponses chains stored turns scoped by ingressHeadersRules and disables session when retention is 0 or store-false flag is enabled', async () => {
+    const rows = new Map<string, { prefixHash: string; responseId: string; expiresAt: number }>();
+    const responsesSession = {
+      lookupLongestPrefix: async (_upstreamId: string, hashes: readonly string[], nowMs: number) => {
+        for (const h of hashes) {
+          const row = rows.get(h);
+          if (row !== undefined && row.expiresAt > nowMs) return row;
+        }
+        return null;
+      },
+      upsert: async (record: { prefixHash: string; responseId: string; expiresAt: number }) => {
+        rows.set(record.prefixHash, { prefixHash: record.prefixHash, responseId: record.responseId, expiresAt: record.expiresAt });
+      },
+      deleteAncestors: async () => 0,
+    };
+
+    const makeSnapshot = (options: {
+      readonly retentionSeconds: number;
+      readonly baseUrl?: string;
+      readonly apiKey?: string;
+      readonly responsesPath?: string;
+    }) => stubUpstreamSnapshot({
+      kind: 'custom',
+      config: {
+        baseUrl: options.baseUrl ?? 'https://custom.example.com',
+        apiKey: options.apiKey ?? 'sk-test',
+        endpoints: { openaiResponses: {} },
+        ...(options.responsesPath !== undefined ? { pathOverrides: { '/responses': options.responsesPath } } : {}),
+        ingressHeadersRules: [
+          { key: 'X-Tenant-Id', value: null },
+          { key: 'X-Static-Tag', value: 'fixed' },
+        ],
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+        openaiResponsesRetentionSeconds: options.retentionSeconds,
+      },
+    });
+
+    const wireBodies: Record<string, unknown>[] = [];
+    const run = async (options: {
+      readonly retentionSeconds: number;
+      readonly baseUrl?: string;
+      readonly apiKey?: string;
+      readonly responsesPath?: string;
+      readonly input: readonly ({ readonly type: 'message'; readonly role: 'user' | 'assistant'; readonly content: string })[];
+      readonly headers: readonly (readonly [string, string])[];
+      readonly openaiResponsesStore?: 'preserve' | 'force-false';
+    }) => {
+      const baseModel = stubUpstreamModel({ upstreamModelId: 'gpt-5' });
+      await runPipeline(
+        customPipelines.openaiResponses,
+        {
+          'inbound.http.headers': options.headers,
+          upstream: makeSnapshot(options),
+          model: options.openaiResponsesStore === undefined
+            ? baseModel
+            : { ...baseModel, options: { ...baseModel.options, openaiResponsesStore: options.openaiResponsesStore } },
+          action: 'generate',
+          payload: { input: [...options.input] },
+        },
+        stubUpstreamServices({
+          responsesSession,
+          http: {
+            fetcher: () => async (_url, init) => {
+              wireBodies.push(await readBodyJson(init?.body));
+              const n = wireBodies.length;
+              const msg = {
+                type: 'message',
+                id: `msg_${n}`,
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: `Reply ${n}`, annotations: [] }],
+              };
+              return sseResponse(
+                'event: response.completed\n'
+                + `data: ${JSON.stringify({
+                  type: 'response.completed',
+                  sequence_number: 0,
+                  response: {
+                    id: `resp_${n}`,
+                    object: 'response',
+                    model: 'gpt-5',
+                    status: 'completed',
+                    output: [msg],
+                    error: null,
+                    incomplete_details: null,
+                  },
+                })}\n\n`,
+              );
+            },
+          },
+        }),
+        {
+          onResponse: async (res, host) => {
+            if (res.response.ok) {
+              for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+            }
+          },
+        },
+      );
+    };
+
+    await run({
+      retentionSeconds: 3600,
+      headers: [['x-tenant-id', 't-1']],
+      input: [{ type: 'message', role: 'user', content: 'hi' }],
+    });
+    expect(wireBodies[0]!.previous_response_id).toBeUndefined();
+
+    // Same responses URL + API key hits stored state even if ingress headers differ.
+    await run({
+      retentionSeconds: 3600,
+      headers: [['x-tenant-id', 't-2']],
+      input: [
+        { type: 'message', role: 'user', content: 'hi' },
+        { type: 'message', role: 'assistant', content: 'Reply 1' },
+        { type: 'message', role: 'user', content: 'same url and key' },
+      ],
+    });
+    expect(wireBodies[1]!.previous_response_id).toBe('resp_1');
+    expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'same url and key' }]);
+
+    // Changing API key isolates the scope key cleanly.
+    await run({
+      retentionSeconds: 3600,
+      apiKey: 'sk-other',
+      headers: [['x-tenant-id', 't-1']],
+      input: [
+        { type: 'message', role: 'user', content: 'hi' },
+        { type: 'message', role: 'assistant', content: 'Reply 1' },
+        { type: 'message', role: 'user', content: 'other api key' },
+      ],
+    });
+    expect(wireBodies[2]!.previous_response_id).toBeUndefined();
+
+    // Changing baseUrl or /responses path override isolates the scope key cleanly.
+    await run({
+      retentionSeconds: 3600,
+      baseUrl: 'https://other.example.com',
+      headers: [['x-tenant-id', 't-1']],
+      input: [
+        { type: 'message', role: 'user', content: 'hi' },
+        { type: 'message', role: 'assistant', content: 'Reply 1' },
+        { type: 'message', role: 'user', content: 'other url' },
+      ],
+    });
+    expect(wireBodies[3]!.previous_response_id).toBeUndefined();
+
+    await run({
+      retentionSeconds: 3600,
+      responsesPath: '/v2/responses',
+      headers: [['x-tenant-id', 't-1']],
+      input: [
+        { type: 'message', role: 'user', content: 'hi' },
+        { type: 'message', role: 'assistant', content: 'Reply 1' },
+        { type: 'message', role: 'user', content: 'other responses path' },
+      ],
+    });
+    expect(wireBodies[4]!.previous_response_id).toBeUndefined();
+
+    await run({
+      retentionSeconds: 0,
+      headers: [['x-tenant-id', 't-1']],
+      input: [
+        { type: 'message', role: 'user', content: 'hi' },
+        { type: 'message', role: 'assistant', content: 'Reply 1' },
+        { type: 'message', role: 'user', content: 'retention zero' },
+      ],
+    });
+    expect(wireBodies[5]!.previous_response_id).toBeUndefined();
+
+    await run({
+      retentionSeconds: 3600,
+      headers: [['x-tenant-id', 't-1']],
+      openaiResponsesStore: 'force-false',
+      input: [
+        { type: 'message', role: 'user', content: 'hi' },
+        { type: 'message', role: 'assistant', content: 'Reply 1' },
+        { type: 'message', role: 'user', content: 'flag disabled' },
+      ],
+    });
+    expect(wireBodies[6]!.previous_response_id).toBeUndefined();
   });
 });

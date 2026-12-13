@@ -3,6 +3,7 @@ import {
   unwrapAnthropicMessagesAffinity,
 } from './lib/affinity.ts';
 import {
+  operationErrorToAnthropicMessagesErrorEvent,
   renderAnthropicMessagesHostError,
   anthropicMessagesMissingModelError,
   anthropicMessagesRoutingUnavailableError,
@@ -19,6 +20,7 @@ import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affini
 import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
 import { anthropicMessagesTarget } from './target.ts';
 import {
+  createInboundEarlyStreamStage,
   createResolveCandidatesStage,
   defineHttpRoute,
   encodeHttpStage,
@@ -30,7 +32,6 @@ import {
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createSerializeStreamItemsStage,
@@ -47,13 +48,16 @@ export { anthropicMessagesCountTokensRoute } from './count-tokens/index.ts';
 export const anthropicMessagesRoute = defineHttpRoute(
   compose({
     name: 'gateway:anthropic-messages',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatStreamSpace, chatTranslationSpace],
+    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatTranslationSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseAnthropicMessagesHttpStage,
       encodeHttpStage,
       encodeAnthropicMessagesResponseStage,
+      createInboundEarlyStreamStage('anthropicMessages', {
+        toErrorEvent: operationErrorToAnthropicMessagesErrorEvent,
+      }),
       collectAnthropicMessagesStreamStage,
       createResolveCandidatesStage({
         kind: 'chat',

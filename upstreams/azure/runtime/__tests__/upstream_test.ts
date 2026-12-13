@@ -92,6 +92,7 @@ const runAzurePipeline = async <Op extends AzureOp>(
   req: AzureDirectRequest<Op>,
   fetcher: Fetcher,
   onResponse?: (res: OperationResponse<Op>, host: HostScope) => void | Promise<void>,
+  responsesSession?: UpstreamServices['responsesSession'],
 ): Promise<OperationResponse<Op>> => {
   const pipeline = azurePipelines[op] as Pipeline<
     AzureDirectRequest<Op>,
@@ -101,7 +102,10 @@ const runAzurePipeline = async <Op extends AzureOp>(
   const result = await runPipeline(
     pipeline,
     req,
-    stubUpstreamServices({ http: { fetcher: () => fetcher } }),
+    stubUpstreamServices({
+      http: { fetcher: () => fetcher },
+      ...(responsesSession !== undefined ? { responsesSession } : {}),
+    }),
     onResponse === undefined ? {} : { onResponse },
   );
   expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
@@ -647,7 +651,9 @@ describe('azureUpstreamRegistration', () => {
         if (!res.response.ok || !isStream(res.response.value.body)) return;
         for await (const item of host.open(res.response.value.body)) {
           expect(item.ok).toBe(true);
-          if (item.ok) events.push(item.value.event.type);
+          if (item.ok && 'type' in item.value.event && typeof item.value.event.type === 'string') {
+            events.push(item.value.event.type);
+          }
         }
       },
     );
@@ -753,5 +759,153 @@ describe('azureUpstreamRegistration', () => {
     if (imageRes.response.ok) {
       expect(imageRes.response.value.body).toEqual({ created: 1, data: [] });
     }
+  });
+
+  test('openaiResponses chains stored turns scoped by endpoint URL (preserving across API key rotation) with 30-day retention unless force-false', async () => {
+    const record = azureRecord();
+    const snapshot = toUpstreamSnapshot(record);
+    const baseConfig = record.config as Record<string, unknown>;
+    const rotatedKeySnapshot = toUpstreamSnapshot(azureRecord({
+      config: { ...baseConfig, apiKey: 'azure-rotated-key-2' },
+    }));
+    const otherEndpointSnapshot = toUpstreamSnapshot(azureRecord({
+      config: { ...baseConfig, endpoint: 'https://other.openai.azure.com' },
+    }));
+    const [model] = await azureUpstreamRegistration.getModels(record, {
+      fetcher: directFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: defaultAzureModels,
+    });
+    const storeFalseModel: UpstreamModel = {
+      ...model!,
+      options: { ...model!.options, openaiResponsesStore: 'force-false' },
+    };
+
+    const rows = new Map<string, { prefixHash: string; responseId: string; expiresAt: number }>();
+    const sessionStore: NonNullable<UpstreamServices['responsesSession']> = {
+      lookupLongestPrefix: async (_upstreamId, hashes, nowMs) => {
+        for (const h of hashes) {
+          const row = rows.get(h);
+          if (row !== undefined && row.expiresAt > nowMs) return row;
+        }
+        return null;
+      },
+      upsert: async rec => {
+        rows.set(rec.prefixHash, { prefixHash: rec.prefixHash, responseId: rec.responseId, expiresAt: rec.expiresAt });
+      },
+      deleteAncestors: async () => 0,
+    };
+
+    const wireBodies: Record<string, unknown>[] = [];
+    const fetcher: Fetcher = async (_url, init) => {
+      wireBodies.push(await readBodyJson(init?.body));
+      const n = wireBodies.length;
+      const msg = {
+        type: 'message',
+        id: `msg_az_${n}`,
+        role: 'assistant',
+        status: 'completed',
+        content: [{ type: 'output_text', text: `Reply ${n}`, annotations: [] }],
+      };
+      return sseResponse(
+        'event: response.completed\n'
+        + `data: ${JSON.stringify({
+          type: 'response.completed',
+          sequence_number: 0,
+          response: {
+            id: `resp_az_${n}`,
+            object: 'response',
+            model: 'gpt-prod',
+            status: 'completed',
+            output: [msg],
+            error: null,
+            incomplete_details: null,
+          },
+        })}\n\n`,
+      );
+    };
+    const drain = async (res: OperationResponse<'openaiResponses'>, host: HostScope) => {
+      if (res.response.ok) {
+        for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+      }
+    };
+
+    const beforeMs = Date.now();
+    await runAzurePipeline(
+      'openaiResponses',
+      { upstream: snapshot, model: model!, action: 'generate', payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] } },
+      fetcher,
+      drain,
+      sessionStore,
+    );
+    expect(rows.size).toBe(1);
+    const stored = [...rows.values()][0]!;
+    const expectedMinExpiry = beforeMs + 30 * 24 * 60 * 60 * 1000 - 60_000;
+    expect(stored.expiresAt).toBeGreaterThanOrEqual(expectedMinExpiry);
+
+    // Rotating the Azure API key on the same endpoint URL keeps hitting stored state.
+    await runAzurePipeline(
+      'openaiResponses',
+      {
+        upstream: rotatedKeySnapshot,
+        model: model!,
+        action: 'generate',
+        payload: {
+          input: [
+            { type: 'message', role: 'user', content: 'hi' },
+            { type: 'message', role: 'assistant', content: 'Reply 1' },
+            { type: 'message', role: 'user', content: 'next' },
+          ],
+        },
+      },
+      fetcher,
+      drain,
+      sessionStore,
+    );
+    expect(wireBodies[1]!.previous_response_id).toBe('resp_az_1');
+    expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'next' }]);
+
+    // Switching Azure endpoint URL isolates the scope key cleanly.
+    await runAzurePipeline(
+      'openaiResponses',
+      {
+        upstream: otherEndpointSnapshot,
+        model: model!,
+        action: 'generate',
+        payload: {
+          input: [
+            { type: 'message', role: 'user', content: 'hi' },
+            { type: 'message', role: 'assistant', content: 'Reply 1' },
+            { type: 'message', role: 'user', content: 'other endpoint' },
+          ],
+        },
+      },
+      fetcher,
+      drain,
+      sessionStore,
+    );
+    expect(wireBodies[2]!.previous_response_id).toBeUndefined();
+
+    const sizeBeforeDisabled = rows.size;
+    await runAzurePipeline(
+      'openaiResponses',
+      {
+        upstream: snapshot,
+        model: storeFalseModel,
+        action: 'generate',
+        payload: {
+          input: [
+            { type: 'message', role: 'user', content: 'hi' },
+            { type: 'message', role: 'assistant', content: 'Reply 1' },
+            { type: 'message', role: 'user', content: 'disabled turn' },
+          ],
+        },
+      },
+      fetcher,
+      drain,
+      sessionStore,
+    );
+    expect(wireBodies[3]!.previous_response_id).toBeUndefined();
+    expect(rows.size).toBe(sizeBeforeDisabled);
   });
 });

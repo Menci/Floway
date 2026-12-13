@@ -1,20 +1,11 @@
-import { MILLISECONDS_PER_DAY, RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '@floway-dev/gateway-contracts';
+import {
+  isOpenAIResponsesRetentionSeconds,
+  MILLISECONDS_PER_DAY,
+  OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+  OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
+} from '@floway-dev/gateway-contracts';
 
 export const OPENAI_RESPONSES_REFRESH_GRANULARITY_MS = MILLISECONDS_PER_DAY;
-export const OPENAI_RESPONSES_RETENTION_MIN_SECONDS = SECONDS_PER_DAY;
-export const OPENAI_RESPONSES_RETENTION_MAX_SECONDS = RETENTION_MAX_SECONDS;
-
-export const isOpenAIResponsesRetentionSeconds = (value: unknown): value is number =>
-  typeof value === 'number'
-  && Number.isSafeInteger(value)
-  && (
-    value === 0
-    || (
-      value >= OPENAI_RESPONSES_RETENTION_MIN_SECONDS
-      && value <= OPENAI_RESPONSES_RETENTION_MAX_SECONDS
-      && value % SECONDS_PER_DAY === 0
-    )
-  );
 
 export const quantizeOpenAIResponsesRefreshedAt = (timestamp: number): number => {
   if (!Number.isSafeInteger(timestamp) || timestamp < 0) {

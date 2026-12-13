@@ -35,8 +35,12 @@ const forgivingUtf8Decoder = new TextDecoder();
 export const panicHttpStatus = (error: unknown): 502 | 500 =>
   isFailoverTransportError(error) || error instanceof UpstreamContractError ? 502 : 500;
 
-const nonJsonErrorText = (body: Exclude<BufferedHttpBody, { readonly kind: 'json' }>): string => {
+export type HttpOperationError = Extract<OperationError<unknown>, { readonly kind: 'protocol' | 'raw' }>;
+
+export const bufferedBodyText = (body: BufferedHttpBody): string => {
   switch (body.kind) {
+  case 'json':
+    return typeof body.value === 'string' ? body.value : JSON.stringify(body.value);
   case 'text':
     return body.text;
   case 'bytes':
@@ -113,7 +117,7 @@ export const renderOperationErrorResponse = (
     };
   }
 
-  const text = nonJsonErrorText(error.body);
+  const text = bufferedBodyText(error.body);
   return {
     head: { status, headers: deleteHeader(rawHeaders, 'content-type') },
     body: { kind: 'json', value: options.wrapNonJson(text, status) },

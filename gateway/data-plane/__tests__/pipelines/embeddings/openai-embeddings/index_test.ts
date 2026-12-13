@@ -71,6 +71,7 @@ const mountEmbeddingsApp = (
   app.use('*', async (c, next) => {
     c.set('apiKey', apiKey);
     c.set('user', makeTestUser());
+    c.set('clientSettings', env.services.auth.clientSettings);
     await next();
   });
   const entry = getCompiledDataPlane().httpRoutes.openaiEmbeddings;

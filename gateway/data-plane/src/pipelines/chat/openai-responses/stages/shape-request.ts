@@ -15,7 +15,13 @@ import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { OpenAIResponsesAction, UpstreamModel } from '@floway-dev/upstream';
 
-// Request-only payload shaping (stateless, infallible, no services or response transforms).
+// Target-side request shaping: stateless, infallible, and `services`-free
+// transforms driven by canonical input normalization, `model.options`,
+// and `candidate.rules`. Client-policy and semantic request shims run before
+// this stage; upstream wire quirks stay in the owning upstream package.
+// Keep this boundary comment synchronized across all four chat
+// `stages/shape-request.ts` and `target.ts` files (preserving protocol-specific
+// differences) and review sibling chat targets together when changing it.
 export const shapeOpenAIResponsesRequestStage = defineStep({
   name: 'gateway:openai-responses:shape-request',
   request: {

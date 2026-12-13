@@ -19,6 +19,7 @@ import {
   createBuildHttpRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
+  createManageOpenAIResponsesSessionStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -111,6 +112,20 @@ export const customPipelines = {
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
+      createManageOpenAIResponsesSessionStage({
+        name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
+        resolveRetentionSeconds: (upstream, model) =>
+          model.options.openaiResponsesStore === 'force-false'
+            ? 0
+            : parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
+        resolveScopeKey: upstream => {
+          const config = parseCustomConfigFromSnapshot(upstream);
+          return JSON.stringify([
+            joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
+            config.apiKey,
+          ]);
+        },
+      }),
       buildCustomHttpRequest('openaiResponses', ({ model, payload, headers, action }, config) => {
         const isCompact = action === 'compact';
         return {

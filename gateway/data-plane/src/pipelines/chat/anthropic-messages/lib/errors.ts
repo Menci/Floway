@@ -4,10 +4,13 @@ import {
   type InternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
+  bufferedBodyText,
   jsonErrorHttpResponse,
   panicHttpStatus,
   protocolError,
+  renderOperationErrorResponse,
   type HostErrorRenderer,
+  type HttpOperationError,
 } from '../../../common/index.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
@@ -15,6 +18,7 @@ import {
   type AnthropicErrorBodyEx,
   type AnthropicMessagesErrorEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import type { TranslateInputError } from '@floway-dev/translate';
 import type { OperationError } from '@floway-dev/upstream';
 
@@ -130,3 +134,17 @@ export const wrapNonJsonAnthropicMessagesError = (
   'api_error',
   text.trim() || `Upstream returned HTTP ${status}.`,
 );
+
+export const operationErrorToAnthropicMessagesErrorEvent = (
+  error: HttpOperationError,
+): AnthropicMessagesErrorEventEx => {
+  const rendered = renderOperationErrorResponse(error, { wrapNonJson: wrapNonJsonAnthropicMessagesError });
+  const parsed = rendered.body.kind === 'json' ? rendered.body.value : null;
+  if (isJsonObject(parsed) && parsed.type === 'error' && isJsonObject(parsed.error)) {
+    return parsed as unknown as AnthropicMessagesErrorEventEx;
+  }
+  const message = isJsonObject(parsed) && isJsonObject(parsed.error) && typeof parsed.error.message === 'string'
+    ? parsed.error.message
+    : bufferedBodyText(rendered.body);
+  return wrapNonJsonAnthropicMessagesError(message, rendered.head.status);
+};

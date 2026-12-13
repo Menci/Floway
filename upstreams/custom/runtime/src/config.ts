@@ -21,7 +21,11 @@
 
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
 import { createSnapshotConfigReader, endpointsField, modelsField, validateUpstreamPath, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
-import { customIngressHeaderNameIssue, isCustomIngressHeaderValue } from '@floway-dev/upstream-custom-shared';
+import {
+  CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+  customIngressHeaderNameIssue,
+  isCustomIngressHeaderValue,
+} from '@floway-dev/upstream-custom-shared';
 
 // Logical endpoints the admin may override. Sub-paths (the messages
 // count-tokens endpoint, the responses compact endpoint) and the catalog
@@ -87,6 +91,9 @@ export interface CustomUpstreamConfig {
   pathOverrides?: Partial<Record<CustomPathOverrideKey, string>>;
   ingressHeadersRules: CustomIngressHeaderRule[];
   modelsFetch: CustomModelsFetch;
+  // Seconds this upstream promises to retain stored Responses API items for
+  // `previous_response_id` chaining. Zero disables stateful Responses egress.
+  openaiResponsesRetentionSeconds: number;
 }
 
 export type CustomUpstreamRecord = UpstreamRecord & {
@@ -204,6 +211,21 @@ const modelsFetchField = (value: unknown): CustomModelsFetch => {
   return { enabled: value.enabled, authStyle, endpoint: validPath.value };
 };
 
+const openaiResponsesRetentionSecondsField = (value: unknown): number => {
+  if (value === undefined) return 0;
+  if (
+    typeof value !== 'number'
+    || !Number.isSafeInteger(value)
+    || value < 0
+    || value > CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS
+  ) {
+    throw new Error(
+      `Malformed custom upstream config: openaiResponsesRetentionSeconds must be an integer between 0 and ${CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS}`,
+    );
+  }
+  return value;
+};
+
 export const validateCustomManualModels = (value: unknown): UpstreamModelConfig[] =>
   modelsField(value ?? [], 'custom');
 
@@ -217,6 +239,7 @@ export const parseCustomUpstreamConfig = (config: unknown): CustomUpstreamConfig
     ...(config.pathOverrides !== undefined ? { pathOverrides: pathOverridesField(config.pathOverrides) } : {}),
     ingressHeadersRules: ingressHeadersRulesField(config.ingressHeadersRules),
     modelsFetch: modelsFetchField(config.modelsFetch),
+    openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsField(config.openaiResponsesRetentionSeconds),
   };
 };
 

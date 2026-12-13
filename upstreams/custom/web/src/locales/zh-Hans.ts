@@ -10,11 +10,14 @@ export const customWebZhHans = {
       catalogPath: '模型目录路径',
       defaultEndpoints: '默认 LLM API',
       pathOverrides: '路径覆盖',
+      openaiResponsesRetention: 'OpenAI Responses 保留时长',
     },
     auth: {
       bearer: 'Bearer Auth',
     },
     pathOverridesHint: '留空时使用对应的默认 /v1 路径。',
+    openaiResponsesRetentionHint: '上游为 `previous_response_id` 续接保留已存储 OpenAI Responses 响应的时长。若上游不保留响应，请保持不启用。',
+    openaiResponsesRetentionOff: '不启用',
     headers: {
       title: '上游请求标头',
       description: '每条规则决定一个标头发往此上游时的取值。透传会转发客户端的值，也只有透传需要客户端发送该标头；空值或自定义值会写入每一个请求。',

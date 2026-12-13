@@ -5,6 +5,7 @@ export {
   type GatewayHttpRoute,
 } from './lib/http-route.ts';
 export {
+  bufferedBodyText,
   filterResponseHeaders,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
@@ -13,6 +14,7 @@ export {
   renderOperationErrorResponse,
   type HostError,
   type HostErrorRenderer,
+  type HttpOperationError,
   type RenderedHttpError,
 } from './lib/errors.ts';
 export {
@@ -72,6 +74,12 @@ export {
   type StreamCollector,
 } from './stages/collect-stream.ts';
 export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
+export {
+  createEarlyStreamStage,
+  createInboundEarlyStreamStage,
+  EARLY_STREAM_GRACE_PERIOD_MS,
+  type EarlyStreamStageOptions,
+} from './stages/early-stream.ts';
 export { encodeHttpStage } from './stages/encode-http.ts';
 export {
   createEncodeInboundProtocolResponseStage,

@@ -4,6 +4,7 @@ import { CustomApiPaths, CustomConfig, PATH_OVERRIDE_OPTIONS } from './config-se
 import { refineCustomIngressHeaderRules } from './ingress-header-rules-validation';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
 import { defineUpstreamWebRegistration, trimApiKeyConfig, withApiKeyField, withRegisteredKey } from '@floway-dev/upstream-web';
+import { parsedRetention, type RetentionValue } from '@floway-dev/web-ui';
 
 export const customWebRegistration = defineUpstreamWebRegistration<CustomDashboardUpstreamRecord>()({
   kind: 'custom',
@@ -54,10 +55,20 @@ export const customWebRegistration = defineUpstreamWebRegistration<CustomDashboa
       if (entries.length) next.pathOverrides = Object.fromEntries(entries);
       else delete next.pathOverrides;
     }
+    next.openaiResponsesRetentionSeconds = parsedRetention(
+      next.openaiResponsesRetentionSeconds as Exclude<RetentionValue, null>,
+    );
     return next;
   },
   validateForm: (values, _mode, ctx) => {
     refineCustomIngressHeaderRules(values.config.ingressHeadersRules, ctx);
+    if ((values.config.openaiResponsesRetentionSeconds as Exclude<RetentionValue, null>) === 'invalid') {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'ui.retention.invalid',
+        path: ['config', 'openaiResponsesRetentionSeconds'],
+      });
+    }
   },
   ConfigSection: CustomConfig,
   ApiPathsSection: CustomApiPaths,

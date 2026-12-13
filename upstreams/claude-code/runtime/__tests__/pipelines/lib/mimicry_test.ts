@@ -140,4 +140,23 @@ describe('Claude Code mimicry transforms', () => {
     expect(atFour.system[3]!.text).toBe(DEFAULT_TEMPLATE_BLOCK.text);
     expect(atFour.system[3]!.cache_control).toBeUndefined();
   });
+
+  test('injectDefaultTemplate upgrades its cache_control TTL to 1h when a downstream message breakpoint uses 1h', () => {
+    const billingBlock: AnthropicMessagesTextBlockParam = { type: 'text', text: 'x-anthropic-billing-header: cc_version=2.1.280.abc;' };
+    const out = injectDefaultTemplate({
+      max_tokens: 16,
+      system: [billingBlock, IDENTITY_BLOCK],
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'cached 1h', cache_control: { type: 'ephemeral', ttl: '1h' } }],
+        },
+      ],
+    });
+    if (!Array.isArray(out.system)) throw new Error('expected system array');
+    expect(out.system[2]).toEqual({
+      ...DEFAULT_TEMPLATE_BLOCK,
+      cache_control: { type: 'ephemeral', ttl: '1h' },
+    });
+  });
 });

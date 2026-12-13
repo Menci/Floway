@@ -1027,7 +1027,9 @@ describe('createDecodeProtocolResponseStage', () => {
         onResponse: async (res, host) => {
           if (!res.response.ok || !isStream(res.response.value.body)) return;
           for await (const item of host.open(res.response.value.body)) {
-            if (item.ok) audioEvents.push(item.value.event.type);
+            if (item.ok && 'type' in item.value.event && typeof item.value.event.type === 'string') {
+              audioEvents.push(item.value.event.type);
+            }
           }
         },
       },

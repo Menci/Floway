@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { app as codexApp, buildMockUpstreamRecord, requestApp, setupAppTest, warmModelsForTest } from '../test-utils/app.ts';
+import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { CodexModelMetadata, UpstreamModel } from '@floway-dev/upstream';
 import {
@@ -14,6 +15,7 @@ const CODEX_USER_AGENT = 'codex_cli_rs/0.169.0';
 interface CodexModelsResponse {
   models: Array<{
     slug: string;
+    auto_review_model_override: string | null;
     display_name?: string;
     context_window?: number;
     max_context_window?: number;
@@ -183,6 +185,24 @@ describe('Codex model-provider routes', () => {
         expect(await sharedCatalog.json()).toEqual(catalog);
         const old = await requestApp('/models', { headers: { authorization: `Bearer ${apiKey.key}`, 'user-agent': 'codex_cli_rs/0.144.0' } });
         expect((await old.json() as CodexModelsResponse).models.find(m => m.slug === 'audio-model')).toMatchObject({ input_modalities: ['text'] });
+        expect(catalog.models.length).toBeGreaterThan(0);
+        expect(catalog.models.every(model => model.auto_review_model_override === null)).toBe(true);
+        for (const [rules, expected] of [[['codex-auto-review'], 'codex-auto-review'], [[], null], [['hidden-codex'], null], [['gpt-.*-luna', 'codex-auto-review'], 'gpt-5.6-luna']] as const) {
+          await repo.clientSettings.save('global', 'global', { codexAutoApprovalModels: rules });
+          const response = await requestCodexModels(apiKey.key);
+          expect(response.status).toBe(200);
+          const next = await response.json() as CodexModelsResponse;
+          expect(next.models.map(model => model.slug)).toEqual(catalog.models.map(model => model.slug));
+          expect(next.models.every(model => model.auto_review_model_override === expected)).toBe(true);
+        }
+        // User override takes precedence over global; key override takes precedence over user.
+        await repo.clientSettings.save('user', String(apiKey.userId), { codexAutoApprovalModels: [] });
+        const userCleared = await (await requestCodexModels(apiKey.key)).json() as CodexModelsResponse;
+        expect(userCleared.models.every(model => model.auto_review_model_override === null)).toBe(true);
+
+        await repo.clientSettings.save('key', apiKey.id, { codexAutoApprovalModels: ['codex-auto-review'] });
+        const keyPinned = await (await requestCodexModels(apiKey.key)).json() as CodexModelsResponse;
+        expect(keyPinned.models.every(model => model.auto_review_model_override === 'codex-auto-review')).toBe(true);
         return catalog;
       },
     ));
@@ -217,6 +237,64 @@ describe('Codex model-provider routes', () => {
     expect(bySlug).not.toHaveProperty('hidden-codex');
     const storedModels = await repo.upstreamModels.listByUpstream('up_codex');
     expect(storedModels.find(entry => entry.model.id === 'gpt-6.1-sol')?.model.limits.max_context_window_tokens).toBe(872000);
+  });
+
+  it('only uses an auto-approval model reachable by the requesting API key', async () => {
+    const { apiKey, repo } = await setupAppTest({ upstream: null });
+    for (const [upstreamId, modelId] of [['up_parent', 'parent-model'], ['up_approval', 'approval-model']] as const) {
+      await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+        id: upstreamId,
+        name: upstreamId,
+        config: {
+          baseUrl: 'https://upstream.example',
+          apiKey: 'upstream-key',
+          endpoints: {},
+          modelsFetch: { enabled: false },
+        },
+      }), {
+        manualModels: [{ upstreamModelId: modelId, kind: 'chat', endpoints: { openaiResponses: {} } }],
+      });
+    }
+    await repo.modelAliases.insert({
+      id: 'alias_codex-auto-review', name: 'codex-auto-review', kind: 'chat', selection: 'first-available',
+      displayName: null, visibleInModelsList: true,
+      targets: [{ target_model_id: 'approval-model', rules: {} }],
+      announcedMetadata: null, sortOrder: 0,
+      createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z',
+    });
+    const restrictedKey = { ...apiKey, id: 'key_restricted', key: 'restricted-key', upstreamIds: ['up_parent'] };
+    await repo.apiKeys.save(restrictedKey);
+
+    await withMockedFetch(request => {
+      if (new URL(request.url).hostname === 'raw.githubusercontent.com') return new Response(null, { status: 404 });
+      throw new Error(`Unhandled fetch ${request.url}`);
+    }, async () => {
+      const unrestricted = await requestCodexModels(apiKey.key);
+      expect(unrestricted.status).toBe(200);
+      const unrestrictedCatalog = await unrestricted.json() as CodexModelsResponse;
+      expect(unrestrictedCatalog.models).toContainEqual(expect.objectContaining({ slug: 'codex-auto-review' }));
+      expect(unrestrictedCatalog.models).toContainEqual(expect.objectContaining({
+        slug: 'parent-model', auto_review_model_override: null,
+      }));
+
+      await repo.clientSettings.save('global', 'global', { codexAutoApprovalModels: ['codex-auto-review'] });
+      const unrestrictedCustom = await (await requestCodexModels(apiKey.key)).json() as CodexModelsResponse;
+      expect(unrestrictedCustom.models).toContainEqual(expect.objectContaining({
+        slug: 'parent-model', auto_review_model_override: 'codex-auto-review',
+      }));
+
+      const restricted = await requestCodexModels(restrictedKey.key);
+      expect(restricted.status).toBe(200);
+      const restrictedCatalog = await restricted.json() as CodexModelsResponse;
+      expect(restrictedCatalog.models).toMatchObject([{ slug: 'parent-model', auto_review_model_override: null }]);
+
+      await repo.clientSettings.save('global', 'global', { codexAutoApprovalModels: ['approval-.+', 'parent-.+'] });
+      const scoped = await (await requestCodexModels(restrictedKey.key)).json() as CodexModelsResponse;
+      expect(scoped.models).toMatchObject([{ slug: 'parent-model', auto_review_model_override: 'parent-model' }]);
+      const all = await (await requestCodexModels(apiKey.key)).json() as CodexModelsResponse;
+      expect(all.models.map(model => model.slug)).toEqual(unrestrictedCatalog.models.map(model => model.slug));
+      expect(new Set(all.models.map(model => model.auto_review_model_override))).toEqual(new Set(['approval-model']));
+    });
   });
 
   it('owns the namespaced alpha-search path', async () => {

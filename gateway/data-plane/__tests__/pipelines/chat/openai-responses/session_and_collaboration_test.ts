@@ -8,6 +8,7 @@ import {
 } from './fixtures.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { ok } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -20,7 +21,7 @@ import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 describe('OpenAI Responses consolidated session stage and collaboration-shim', () => {
   it('persists store:true turns into per-request gatewayRepo and hydrates previous_response_id on turn 2', async () => {
     const env = createTestPipelineEnv({
-      auth: { apiKey: { ...createTestPipelineEnv().services.auth.apiKey, openaiResponsesRetentionSeconds: 86400 } },
+      auth: { clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }) },
     });
     await env.repo.apiKeys.save(env.services.auth.apiKey);
     await seedUpstreamModel(env.repo);
@@ -82,7 +83,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
 
   it('returns verbatim 400 previous_response_not_found and 404 item_not_found errors from consolidated session', async () => {
     const env = createTestPipelineEnv({
-      auth: { apiKey: { ...createTestPipelineEnv().services.auth.apiKey, openaiResponsesRetentionSeconds: 86400 } },
+      auth: { clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }) },
     });
     await env.repo.apiKeys.save(env.services.auth.apiKey);
     await seedUpstreamModel(env.repo);

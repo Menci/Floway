@@ -350,7 +350,7 @@ const zhHansCN = {
             openaiResponsesStore: {
               label: '上游响应留存',
               description: '透传客户端的 `store` 字段，或始终向上游发送 `store: false`',
-              details: '作用于发往上游的 OpenAI Responses 请求。\nFloway 自行管理响应状态，不依赖上游有状态存储。选择**强制无状态**后会忽略客户端传参并始终发送 `store: false`，既可兼容仅支持无状态模式的上游，也有助于控制上游数据留存。',
+              details: '作用于发往上游的 OpenAI Responses 请求。\n选择**强制无状态**后会忽略客户端传参、始终发送 `store: false` 并禁用上游 `previous_response_id` 会话续链，既可兼容仅支持无状态模式的上游，也有助于控制上游数据留存。',
               values: {
                 preserve: '遵循客户端',
                 'force-false': '强制无状态',
@@ -1024,11 +1024,7 @@ const zhHansCN = {
         customKey: '自定义 API 密钥',
         customKeyPlaceholder: '粘贴自定义 API 密钥',
         retention: '请求捕获保留',
-        openaiResponsesRetention: 'Stateful OpenAI Responses 保留',
-        openaiResponsesRetentionHint: '该 API 密钥的 OpenAI Responses 条目可被后续请求按 ID 引用的时长',
         retentionHint: '启用后，通过该 API 密钥发起的模型请求会在配置窗口内被记录',
-        randomizeUpstreams: '随机排列上游顺序',
-        randomizeUpstreamsHint: '为每个新请求随机排列上游顺序，同时为已有会话保留上游亲和性',
       },
       validation: {
         nameRequired: '名称不能为空。',
@@ -1042,11 +1038,8 @@ const zhHansCN = {
       },
       retention: {
         offCapture: '关闭（不记录）',
-        offPersist: '关闭（不存储）',
         warningDisable: '保存后会删除该 API 密钥的已捕获请求。',
         warningShrink: '保存后会删除超过新窗口的已捕获请求。',
-        openaiResponsesWarningDisable: '保存后会删除该 API 密钥已存储的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
-        openaiResponsesWarningShrink: '保存后会删除超过新窗口的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
       },
       configuration: {
         title: 'Agent 配置',
@@ -1780,6 +1773,7 @@ const zhHansCN = {
       },
       site: {
         title: '站点设置',
+        general: '常规',
         name: '站点名称',
         nameHint: '显示在图标旁和浏览器标题中。留空则使用内置名称。',
         namePlaceholder: 'Floway',
@@ -1787,6 +1781,84 @@ const zhHansCN = {
         updated: '站点名称已更新',
         validation: {
           tooLong: '最多输入 {{max}} 个字符。',
+        },
+      },
+      client: {
+        title: '客户端设置',
+        save: '保存客户端设置',
+        saved: '客户端设置已保存',
+        inheritedValue: '{{value}}（{{source}}）',
+        perProtocol: '按协议设置',
+        sources: {
+          default: '默认',
+          global: '全局',
+          user: '用户',
+          key: 'API 密钥',
+        },
+        randomizeUpstreams: {
+          title: '随机排列上游顺序',
+          description: '为新请求随机排列上游顺序，并保留会话亲和性',
+        },
+        openaiResponsesRetention: {
+          title: 'Stateful OpenAI Responses 保留',
+          description: 'OpenAI Responses 条目可供后续按 ID 引用的保留时长',
+          offPersist: '关闭（不存储）',
+          warnings: {
+            global: {
+              disable: '保存后会删除继承全局设置的 API 密钥已存储的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+              shrink: '保存后会删除继承全局设置的 API 密钥中超过新窗口的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+            },
+            user: {
+              disable: '保存后会删除继承此设置的 API 密钥已存储的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+              shrink: '保存后会删除继承此设置的 API 密钥中超过新窗口的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+            },
+            key: {
+              disable: '保存后会删除该 API 密钥已存储的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+              shrink: '保存后会删除超过新窗口的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
+            },
+          },
+        },
+        earlyStreamResponse: {
+          title: '提前响应流式 HTTP 请求',
+          description: '上游超过 5 秒未响应时提前返回 200 SSE 与保活帧，防止客户端超时',
+        },
+        openaiResponsesPingKeepAlive: {
+          title: 'OpenAI Responses SSE ping 保活',
+          description: '发送 {"type":"ping"} 事件替代 SSE 注释，重置客户端空闲超时',
+        },
+        anthropicMessagesCacheTtl: {
+          title: '覆盖 Anthropic Messages 缓存时长',
+          description: '设置 Anthropic Messages 已有缓存断点的过期时间',
+          options: {
+            '5m': '5 分钟',
+            '1h': '1 小时',
+          },
+        },
+        codexAutoApproval: {
+          title: 'Codex 自动审批模型',
+          description: '覆盖 Codex 自动审批所使用的模型',
+          auto: '自动',
+          custom: '自定义',
+          matched: '当前匹配：',
+          noMatch: '无匹配模型',
+          previewUnavailable: '目录不可用',
+          rules: '匹配规则',
+          rule: '规则 {{number, number}}',
+          addRulePlaceholder: '添加正则规则',
+          rulesHintLabel: '匹配规则说明',
+          rulesHint: '按从上到下顺序用完整模型 ID 正则匹配当前可见目录中的模型，首个命中项下发给 Codex；均未命中时由 Codex 自动选择。',
+          reorderRule: '调整规则 {{number, number}} 顺序',
+          removeRule: '移除规则 {{number, number}}',
+          required: '不能为空',
+          invalidRegex: '无效正则',
+        },
+        protocols: {
+          openaiResponses: 'OpenAI Responses',
+          openaiChatCompletions: 'OpenAI Chat Completions',
+          anthropicMessages: 'Anthropic Messages',
+          geminiGenerateContent: 'Gemini GenerateContent',
+          openaiCompletions: 'OpenAI Completions',
+          openaiAudioTranscriptions: 'OpenAI Audio Transcriptions',
         },
       },
     },

@@ -30,10 +30,8 @@ const seedKey = (repo: SqlRepo): Promise<void> => repo.apiKeys.save({
   createdAt: '2026-07-26T00:00:00.000Z',
   upstreamIds: null,
   enabled: true,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
 });
 
 test('group restores and directory snapshots use native SQLite transactions and JSON', () => withRepo(async repo => {
@@ -69,7 +67,6 @@ test('API key timestamp writes and patches preserve unrelated fields', () => wit
   const touched = await repo.apiKeys.getById('key_node');
   assertEquals(touched?.lastUsedAt, '2026-07-26T12:00:00.000Z');
   assertEquals(touched?.name, 'Node key');
-  assertEquals(touched?.openaiResponsesRetentionSeconds, 0);
 
   // The control-plane edits (PATCH /api/keys/:id, rotate) share the bind.
   const edited = await repo.apiKeys.update('key_node', {
@@ -77,7 +74,6 @@ test('API key timestamp writes and patches preserve unrelated fields', () => wit
     key: 'rotated_key',
     upstreamIds: ['up-a'],
     dumpRetentionSeconds: 3600,
-    openaiResponsesRetentionSeconds: 7 * 24 * 60 * 60,
   });
   assertEquals(edited?.name, 'Renamed');
   assertEquals(edited?.upstreamIds, ['up-a']);

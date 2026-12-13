@@ -58,6 +58,7 @@ export {
 } from './page-header';
 export { Panel, PANEL_BAND_CLASS, PANEL_INSET_CLASS } from './panel';
 export { ProgressRing } from './progress-ring';
+export { RegexInput, type RegexInputProps } from './regex-input';
 export {
   moveItem,
   ReorderHandle,
@@ -72,6 +73,7 @@ export {
 } from './resource-list';
 export {
   RetentionCombobox,
+  useFormatRetentionSeconds,
   type RetentionComboboxValue,
   type RetentionPreset,
 } from './retention-combobox';
@@ -95,7 +97,7 @@ export { RowTitleButton } from './row-title';
 export { SearchableMenuFlyout } from './searchable-menu-flyout';
 export { SecretInput } from './secret-input';
 export { SectionHeader } from './section-header';
-export { SettingsCard, SettingsExpander, SettingsSwitch } from './settings-card';
+export { SettingsCard, SettingsExpander, SettingsExpanderItem, SettingsSwitch } from './settings-card';
 export { StatusBadge, useStatusHue, type BadgeTone } from './status-badge';
 export { SwitchSetting } from './switch-setting';
 export {

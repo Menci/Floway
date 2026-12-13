@@ -1,9 +1,16 @@
+import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import {
   createOnDemandFetcherFactory,
   type SharedProxyCatalog,
 } from '@floway-dev/gateway-dial';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
-import { createUpstreamRuntimeRepo, type ApiKey, type Repo, type User } from '@floway-dev/gateway-repo';
+import {
+  createUpstreamRuntimeRepo,
+  type ApiKey,
+  type Repo,
+  type UpstreamResponsesStateBackend,
+  type User,
+} from '@floway-dev/gateway-repo';
 import type { AuthFailure, GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
 import { createLocalWebSearchService, type LocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { Fetcher } from '@floway-dev/http';
@@ -11,15 +18,28 @@ import type { ExternalResourceFetcher, ImageProcessor } from '@floway-dev/platfo
 import type {
   HttpCapture,
   UpstreamHttpService,
+  UpstreamResponsesSessionStore,
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+const createScopedResponsesSessionStore = (
+  backend: UpstreamResponsesStateBackend,
+  apiKeyId: string,
+): UpstreamResponsesSessionStore => ({
+  lookupLongestPrefix: (upstreamId, candidateHashesDesc, nowMs) =>
+    backend.lookupLongestPrefix(upstreamId, apiKeyId, candidateHashesDesc, nowMs),
+  upsert: record =>
+    backend.upsert({ ...record, apiKeyId }),
+  deleteAncestors: (upstreamId, prefixHash) =>
+    backend.deleteAncestors(upstreamId, apiKeyId, prefixHash),
+});
 
 export interface GatewayAuth {
   readonly user: User;
   readonly apiKey: ApiKey;
   readonly upstreamIds: readonly string[] | null;
-  readonly randomizeUpstreams: boolean;
+  readonly clientSettings: ResolvedClientSettings;
 }
 
 export interface GatewayServices extends UpstreamServices {
@@ -103,6 +123,7 @@ export const createGatewayServices = (options: {
     runtimeLocation,
     http,
     repo: runtimeRepo,
+    responsesSession: createScopedResponsesSessionStore(bindings.repo.upstreamResponsesState, auth.apiKey.id),
     gatewayRepo: bindings.repo,
     imageProcessor: bindings.imageProcessor,
     dump,

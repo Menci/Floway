@@ -13,6 +13,7 @@ import { toInternalDebugError } from '../shared/internal-error.ts';
 import { agentSetupProviderSchema, InvalidAgentSetupEndpointError, normalizeAgentSetupEndpoint } from '@floway-dev/gateway-agent-setup-shared';
 import { loadModels } from '@floway-dev/gateway-catalog';
 import {
+  clientSettingsFromContext,
   effectiveUpstreamIdsFromContext,
   gatewayRuntimeBindingsFromContext,
   userFromContext,
@@ -130,7 +131,13 @@ export const serveModels = async (c: AuthedContext): Promise<Response> => {
     const { repo } = gatewayRuntimeBindingsFromContext(c);
 
     if (isCodexUserAgent(userAgent)) {
-      return Response.json(await loadCodexCatalog(userFromContext(c), userAgent, upstreamIds, repo));
+      return Response.json(await loadCodexCatalog(
+        userFromContext(c),
+        userAgent,
+        upstreamIds,
+        repo,
+        clientSettingsFromContext(c).codexAutoApprovalModels.value,
+      ));
     }
 
     const publicCatalog = await loadModels(userFromContext(c), upstreamIds, repo);

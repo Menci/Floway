@@ -4,6 +4,7 @@ import { Controller, useFormContext, useWatch } from 'react-hook-form';
 import { CustomIngressHeaderRules } from './ingress-header-rules';
 import { useTranslation } from './translation';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
+import { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS } from '@floway-dev/upstream-custom-shared';
 import {
   ApiKeySecretField,
   CHAT_ENDPOINT_KEYS,
@@ -12,7 +13,16 @@ import {
   type UpstreamConfigSectionProps,
   type UpstreamEditorValues,
 } from '@floway-dev/upstream-web';
-import { CHECKBOX_LIST_CLASS, Input, Switch, TWO_COLUMN_FORM_CLASS } from '@floway-dev/web-ui';
+import {
+  CHECKBOX_LIST_CLASS,
+  infoLabelSlot,
+  Input,
+  RetentionDurationControl,
+  Switch,
+  TWO_COLUMN_FORM_CLASS,
+  type RetentionValue,
+} from '@floway-dev/web-ui';
+import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Checkbox, Field, Menu, MenuItemRadio, MenuList, MenuPopover, MenuTrigger } = fluentComponents;
@@ -34,7 +44,18 @@ export const PATH_OVERRIDE_OPTIONS = [
   { path: '/images/edits', label: 'OpenAI Images Edits', defaultPath: '/v1/images/edits' },
 ] as const;
 
-type CustomFormValues = UpstreamEditorValues<CustomDashboardUpstreamRecord['config'], CustomDashboardUpstreamRecord['state']>;
+const CUSTOM_OPENAI_RESPONSES_RETENTION_PRESETS = [
+  { seconds: 3600 },
+  { seconds: 24 * 3600 },
+  { seconds: 7 * 86400 },
+  { seconds: 30 * 86400 },
+] as const;
+
+type CustomEditorConfig = Omit<CustomDashboardUpstreamRecord['config'], 'openaiResponsesRetentionSeconds'> & {
+  openaiResponsesRetentionSeconds: Exclude<RetentionValue, null>;
+};
+
+type CustomFormValues = UpstreamEditorValues<CustomEditorConfig, CustomDashboardUpstreamRecord['state']>;
 
 export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDashboardUpstreamRecord>) {
   const { t } = useTranslation();
@@ -117,6 +138,39 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
           <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={modelsFetchAuthStyle === 'x-goog-api-key' ? '/v1beta/models' : '/v1/models'} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
         </Field>
       )}
+      <Controller
+        control={control}
+        name="config.openaiResponsesRetentionSeconds"
+        render={({ field }) => {
+          const invalid = field.value === 'invalid';
+          return (
+            <Field
+              label={{
+                children: infoLabelSlot(
+                  t('upstreamVendors.custom.editor.fields.openaiResponsesRetention'),
+                  <InlineMarkdown>{t('upstreamVendors.custom.editor.openaiResponsesRetentionHint')}</InlineMarkdown>,
+                ),
+              }}
+              {...(invalid ? { validationMessage: t('ui.retention.invalid'), validationState: 'error' as const } : {})}
+            >
+              <RetentionDurationControl
+                align="start"
+                className="!w-full"
+                defaultUnit="d"
+                disabled={readOnly}
+                label={t('upstreamVendors.custom.editor.fields.openaiResponsesRetention')}
+                maximumSeconds={CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS}
+                minimumSeconds={1}
+                offLabel={t('upstreamVendors.custom.editor.openaiResponsesRetentionOff')}
+                offValue={0}
+                presets={CUSTOM_OPENAI_RESPONSES_RETENTION_PRESETS}
+                value={field.value}
+                onChange={field.onChange}
+              />
+            </Field>
+          );
+        }}
+      />
       <CustomIngressHeaderRules readOnly={readOnly} />
     </div>
   );

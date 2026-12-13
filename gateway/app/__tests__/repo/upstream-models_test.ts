@@ -451,9 +451,7 @@ test('scoped non-admin /v1/models pre-prunes upstreams, honors model rules, pres
     upstreamIds: null,
     deletedAt: null,
     dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: 0,
     enabled: true,
-    randomizeUpstreams: false,
   });
 
   const scopedSession = await repo.sessions.create(scopedKey.userId);
