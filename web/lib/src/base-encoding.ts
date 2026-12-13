@@ -1,25 +1,27 @@
 import {
   decodeForgivingBase64,
   encodeBase64 as encodeProtocolBase64,
-  encodeBase64url,
+  encodeBase64url as encodeProtocolBase64url,
   normalizeForgivingBase64,
 } from '@floway-dev/protocols/common';
 
-export const decodeWebBase64 = (value: string): Uint8Array => {
-  const normalized = normalizeForgivingBase64(value);
-  if (hasTypedArrayBase64()) return decodeForgivingBase64(normalized);
-  return bytesFromBinaryString(atob(normalized));
-};
+export const decodeWebBase64 = (value: string): Uint8Array =>
+  hasTypedArrayBase64()
+    ? decodeForgivingBase64(value)
+    : bytesFromBinaryString(atob(normalizeForgivingBase64(value)));
 
-export const decodeWebBase64BinaryString = (value: string): string => {
-  const normalized = normalizeForgivingBase64(value);
-  return hasTypedArrayBase64() ? binaryStringFromBytes(decodeForgivingBase64(normalized)) : atob(normalized);
-};
+export const decodeWebBase64BinaryString = (value: string): string =>
+  hasTypedArrayBase64()
+    ? binaryStringFromBytes(decodeForgivingBase64(value))
+    : atob(normalizeForgivingBase64(value));
 
 export const encodeBase64BinaryString = (value: string): string =>
   hasTypedArrayBase64() ? encodeProtocolBase64(bytesFromBinaryString(value)) : btoa(value);
 
-export { encodeBase64url };
+export const encodeBase64url = (bytes: Uint8Array): string =>
+  hasTypedArrayBase64()
+    ? encodeProtocolBase64url(bytes)
+    : btoa(binaryStringFromBytes(bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 
 const hasTypedArrayBase64 = (): boolean =>
   typeof (Uint8Array as unknown as { fromBase64?: unknown }).fromBase64 === 'function'
