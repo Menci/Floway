@@ -13,8 +13,8 @@
   "dependencies": {
     "@floway-dev/http": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
+    "@floway-dev/poly-hash": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
-    "@floway-dev/upstream-shared": "workspace:*",
-    "@noble/hashes": "^2.2.0"
+    "@floway-dev/upstream-shared": "workspace:*"
   }
 }

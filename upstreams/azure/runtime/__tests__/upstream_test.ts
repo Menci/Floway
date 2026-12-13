@@ -17,6 +17,7 @@ import {
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
 import {
+  deriveUpstreamResponsesPrefixHashKey,
   protocolOpSpaces,
   toUpstreamSnapshot,
   OPERATION_RESPONSE,
@@ -783,6 +784,7 @@ describe('azureUpstreamRegistration', () => {
 
     const rows = new Map<string, { prefixHash: string; responseId: string; expiresAt: number }>();
     const sessionStore: NonNullable<UpstreamServices['responsesSession']> = {
+      prefixHashKey: deriveUpstreamResponsesPrefixHashKey('azure-test-secret'),
       lookupLongestPrefix: async (_upstreamId, hashes, nowMs) => {
         for (const h of hashes) {
           const row = rows.get(h);

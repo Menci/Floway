@@ -1,3 +1,5 @@
+import type { PolyHashKey } from '@floway-dev/poly-hash';
+
 export interface UpstreamResponsesSessionMatch {
   readonly prefixHash: string;
   readonly responseId: string;
@@ -14,9 +16,11 @@ export interface UpstreamResponsesSessionRecord {
 
 // Caller-scoped persistence contract for upstream OpenAI Responses prefix
 // chaining (`previous_response_id`). Hosts bind caller isolation (such as a
-// gateway API key) when constructing `UpstreamServices`, keeping upstream
-// packages decoupled from auth and storage implementations.
+// gateway API key) and its `Poly130` prefix-hash key when constructing
+// `UpstreamServices`, keeping upstream packages decoupled from auth and
+// storage implementations.
 export interface UpstreamResponsesSessionStore {
+  readonly prefixHashKey: PolyHashKey;
   lookupLongestPrefix(
     upstreamId: string,
     candidateHashesDesc: readonly string[],

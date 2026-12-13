@@ -338,6 +338,7 @@ const SERVER_RUNTIME_DIRS = [
 ];
 
 const BROWSER_SHARED_SRC_DIRS = [
+  './libs/poly-hash/src',
   './libs/protocols/src',
   './libs/*/shared/src/**',
   './upstreams/*/shared/src/**',
@@ -614,6 +615,7 @@ const config: Linter.Config[] = [
   },
   {
     files: [
+      'libs/poly-hash/src/**/*.ts',
       'libs/protocols/src/**/*.ts',
       'libs/*/shared/src/**/*.ts',
     ],
