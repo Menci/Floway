@@ -1,3 +1,4 @@
+import { asWireText } from '../../shared/wire-text.ts';
 import type { LowerRequestResult } from '../types.ts';
 import {
   concatTextValues,
@@ -33,10 +34,6 @@ const escapeXmlAttribute = (value: string): string =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;');
-
-// `LazyText` rides inside canonical wire slots until outbound serialization or
-// cross-protocol translation so lowering merges adjacent parts in O(1).
-const asWireText = (value: TextValue): string => value as unknown as string;
 
 const pushText = (content: OpenAIResponsesInputContent[], text: TextValue): void => {
   const last = content.at(-1);

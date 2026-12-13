@@ -6,7 +6,9 @@ import {
   buildBillingBlock,
   computeCcVersionFingerprint,
   DEFAULT_TEMPLATE_BLOCK,
+  extractFirstUserText,
   IDENTITY_BLOCK,
+  needsFirstUserFingerprintMaterialization,
 } from './system-blocks.ts';
 import { CLAUDE_CLI_VERSION } from '../../headers.ts';
 import {
@@ -15,7 +17,21 @@ import {
   type AnthropicMessagesPayload,
   type AnthropicMessagesTextBlockParam,
 } from '@floway-dev/protocols/anthropic-messages';
+import {
+  concatTextValues,
+  isLazyText,
+  isTextValue,
+  isTextValueNonEmpty,
+  materializeLazyText,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type { UpstreamModel } from '@floway-dev/upstream';
+
+export interface ClaudeCodeMimicryResolvedInputs {
+  readonly firstUserSessionText?: string;
+  readonly firstUserFingerprintText?: string;
+}
 
 // Synthetic assistant turn closing the hoisted user/assistant pair so
 // Anthropic's role-alternation guard stays satisfied. Matches sub2api:
@@ -49,20 +65,85 @@ export const backfillRequiredFields = (
 const deviceIdForUpstream = (upstreamId: string): string =>
   bytesToHex(sha256(textEncoder.encode(`claude-code-device:${upstreamId}`)));
 
-const firstUserMessageText = (messages: readonly AnthropicMessagesMessage[]): string => {
+const firstUserMessageTextParts = (messages: readonly AnthropicMessagesMessage[]): readonly TextValue[] => {
   for (const msg of messages) {
     if (msg.role !== 'user') continue;
-    if (typeof msg.content === 'string') return msg.content;
-    return msg.content
-      .map(part => (part.type === 'text' ? part.text : ''))
-      .filter(Boolean)
-      .join('\n');
+    if (isTextValue(msg.content)) return [msg.content];
+    const parts: TextValue[] = [];
+    for (const part of msg.content) {
+      if (part.type === 'text' && isTextValueNonEmpty(part.text)) parts.push(part.text);
+    }
+    return parts;
   }
-  return '';
+  return [];
 };
 
-const sessionIdForPayload = (upstreamId: string, payload: Pick<AnthropicMessagesPayload, 'messages'>): string => {
-  const firstUser = firstUserMessageText(payload.messages);
+const firstUserMessageText = (
+  messages: readonly AnthropicMessagesMessage[],
+  override?: string,
+): string => {
+  if (override !== undefined) return override;
+  const parts = firstUserMessageTextParts(messages);
+  for (const part of parts) {
+    if (isLazyText(part)) {
+      throw new Error('Cannot derive Claude Code session_id from unmaterialized LazyText without a fileStore');
+    }
+  }
+  return (parts as readonly string[]).join('\n');
+};
+
+const hasNonEmptySystemPrompt = (system: string | AnthropicMessagesTextBlockParam[] | undefined): boolean => {
+  if (system === undefined) return false;
+  if (isTextValue(system)) return isTextValueNonEmpty(system);
+  return system.some(block => isTextValue(block.text) && isTextValueNonEmpty(block.text));
+};
+
+// Materializes only the first user message's text needed for SHA-256 session_id
+// and cc_version fingerprint derivation, leaving every `LazyText` slot in the
+// outbound payload intact.
+export const resolveClaudeCodeMimicryLazyInputs = async (
+  payload: AnthropicMessagesPayload,
+  fileStore?: LazyTextBlobStore,
+): Promise<ClaudeCodeMimicryResolvedInputs | undefined> => {
+  const needsSessionId = !(typeof payload.metadata?.user_id === 'string' && payload.metadata.user_id.length > 0);
+  const sessionParts = needsSessionId ? firstUserMessageTextParts(payload.messages) : [];
+  const hasLazySession = sessionParts.some(isLazyText);
+
+  const firstText = !hasNonEmptySystemPrompt(payload.system)
+    ? extractFirstUserText(payload)
+    : '';
+  const hasLazyFingerprint = needsFirstUserFingerprintMaterialization(firstText);
+
+  if (!hasLazySession && !hasLazyFingerprint) return undefined;
+  if (fileStore === undefined) {
+    throw new Error('Cannot apply Claude Code mimicry over LazyText without a fileStore');
+  }
+
+  const blobCache = new Map<string, Promise<string>>();
+  let firstUserSessionText: string | undefined;
+  if (hasLazySession) {
+    const resolvedParts = await Promise.all(sessionParts.map(async part =>
+      isLazyText(part) ? await materializeLazyText(part, fileStore, blobCache) : part));
+    firstUserSessionText = resolvedParts.filter(Boolean).join('\n');
+  }
+
+  let firstUserFingerprintText: string | undefined;
+  if (hasLazyFingerprint && isLazyText(firstText)) {
+    firstUserFingerprintText = await materializeLazyText(firstText, fileStore, blobCache);
+  }
+
+  return {
+    ...(firstUserSessionText === undefined ? {} : { firstUserSessionText }),
+    ...(firstUserFingerprintText === undefined ? {} : { firstUserFingerprintText }),
+  };
+};
+
+const sessionIdForPayload = (
+  upstreamId: string,
+  payload: Pick<AnthropicMessagesPayload, 'messages'>,
+  firstUserSessionText?: string,
+): string => {
+  const firstUser = firstUserMessageText(payload.messages, firstUserSessionText);
   return v4({ random: sha256(textEncoder.encode(`claude-code-session:${upstreamId}${firstUser}`)) });
 };
 
@@ -73,12 +154,13 @@ const sessionIdForPayload = (upstreamId: string, payload: Pick<AnthropicMessages
 export const synthesizeMetadataUserId = (
   payload: AnthropicMessagesPayload,
   upstreamId: string,
+  firstUserSessionText?: string,
 ): AnthropicMessagesPayload => {
   const existing = payload.metadata?.user_id;
   if (typeof existing === 'string' && existing.length > 0) return payload;
 
   const deviceId = deviceIdForUpstream(upstreamId);
-  const sessionId = sessionIdForPayload(upstreamId, payload);
+  const sessionId = sessionIdForPayload(upstreamId, payload, firstUserSessionText);
   const userId = JSON.stringify({ device_id: deviceId, account_uuid: '', session_id: sessionId });
   return {
     ...payload,
@@ -93,22 +175,27 @@ export const synthesizeMetadataUserId = (
 export const hoistUserSystemToMessages = (
   payload: AnthropicMessagesPayload,
 ): AnthropicMessagesPayload => {
-  const system: string | AnthropicMessagesTextBlockParam[] | undefined = payload.system;
-  let captured = '';
-  if (typeof system === 'string') {
+  const system: TextValue | AnthropicMessagesTextBlockParam[] | undefined = payload.system;
+  let captured: TextValue = '';
+  if (isTextValue(system)) {
     captured = system;
   } else if (system !== undefined) {
-    captured = system
-      .map(block => block.text)
-      .filter(text => typeof text === 'string' && text.length > 0)
-      .join('\n\n');
+    const pieces: TextValue[] = [];
+    for (const block of system) {
+      if (isTextValue(block.text) && isTextValueNonEmpty(block.text)) {
+        if (pieces.length > 0) pieces.push('\n\n');
+        pieces.push(block.text);
+      }
+    }
+    captured = concatTextValues(...pieces);
   }
   const nextPayload = { ...payload };
   delete nextPayload.system;
 
-  if (captured !== '') {
+  if (isTextValueNonEmpty(captured)) {
+    const hoistedText = concatTextValues('[System Instructions]\n', captured) as unknown as string;
     const synthetic: AnthropicMessagesMessage[] = [
-      { role: 'user', content: [{ type: 'text', text: `[System Instructions]\n${captured}` }] },
+      { role: 'user', content: [{ type: 'text', text: hoistedText }] },
       { role: 'assistant', content: [{ type: 'text', text: SYNTHETIC_ACK }] },
     ];
     nextPayload.messages = [...synthetic, ...nextPayload.messages];
@@ -118,8 +205,11 @@ export const hoistUserSystemToMessages = (
 
 // Drops the per-request `cc_version=${VERSION}.${FP}` billing block at
 // `system[0]`, computed on the post-hoist payload Anthropic actually sees.
-export const injectBillingBlock = (payload: AnthropicMessagesPayload): AnthropicMessagesPayload => {
-  const fingerprint = computeCcVersionFingerprint(CLAUDE_CLI_VERSION, payload);
+export const injectBillingBlock = (
+  payload: AnthropicMessagesPayload,
+  firstUserFingerprintText?: string,
+): AnthropicMessagesPayload => {
+  const fingerprint = computeCcVersionFingerprint(CLAUDE_CLI_VERSION, payload, firstUserFingerprintText);
   const block = buildBillingBlock(CLAUDE_CLI_VERSION, fingerprint);
   return { ...payload, system: [block] };
 };
@@ -161,7 +251,7 @@ const inspectCacheBreakpoints = (
   }
 
   for (const message of payload.messages) {
-    if (typeof message.content === 'string') continue;
+    if (!Array.isArray(message.content)) continue;
     for (const block of message.content) {
       if ('cache_control' in block) {
         inspectMarker(block.cache_control, true);
@@ -202,11 +292,12 @@ export const applyClaudeCodeMimicry = (
   payload: AnthropicMessagesPayload,
   model: UpstreamModel,
   upstreamId: string,
+  resolvedInputs?: ClaudeCodeMimicryResolvedInputs,
 ): AnthropicMessagesPayload => {
   const step1 = backfillRequiredFields(payload, model);
-  const step2 = synthesizeMetadataUserId(step1, upstreamId);
+  const step2 = synthesizeMetadataUserId(step1, upstreamId, resolvedInputs?.firstUserSessionText);
   const step3 = hoistUserSystemToMessages(step2);
-  const step4 = injectBillingBlock(step3);
+  const step4 = injectBillingBlock(step3, resolvedInputs?.firstUserFingerprintText);
   const step5 = injectIdentityBlock(step4);
   return injectDefaultTemplate(step5);
 };

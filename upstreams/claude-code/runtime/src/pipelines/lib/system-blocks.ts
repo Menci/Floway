@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
+import { isLazyText, isTextValue, type TextValue } from '@floway-dev/protocols/common';
 
 // Three-block `system` array we send to Anthropic on the re-mimicry path,
 // plus the per-request fingerprint helper that feeds the billing block.
@@ -58,13 +59,14 @@ const FINGERPRINT_SALT_ASCII = '59cf53e54c78';
 
 // Byte indices into the first user-role text; see FINGERPRINT_SALT_ASCII source.
 const FINGERPRINT_INDICES = [4, 7, 20] as const;
+const MAX_FINGERPRINT_INDEX = 20;
 
 const encoder = new TextEncoder();
 
-const extractFirstUserText = (body: AnthropicMessagesPayload): string => {
+export const extractFirstUserText = (body: Pick<AnthropicMessagesPayload, 'messages'>): TextValue => {
   for (const msg of body.messages) {
     if (msg.role !== 'user') continue;
-    if (typeof msg.content === 'string') return msg.content;
+    if (isTextValue(msg.content)) return msg.content;
     for (const block of msg.content) {
       if (block.type === 'text') return block.text;
     }
@@ -73,11 +75,30 @@ const extractFirstUserText = (body: AnthropicMessagesPayload): string => {
   return '';
 };
 
+const leadingFingerprintBytes = (
+  body: AnthropicMessagesPayload,
+  firstUserTextOverride?: string,
+): Uint8Array => {
+  const raw = extractFirstUserText(body);
+  if (typeof raw === 'string') return encoder.encode(raw);
+  const firstChunk = raw.chunks[0];
+  if (firstChunk?.kind === 'inline') {
+    const prefix = encoder.encode(firstChunk.text);
+    if (prefix.byteLength > MAX_FINGERPRINT_INDEX) return prefix;
+  }
+  if (firstUserTextOverride !== undefined) return encoder.encode(firstUserTextOverride);
+  throw new Error('Cannot compute Claude Code version fingerprint from unmaterialized LazyText without a fileStore');
+};
+
 // SHA-256(salt + body-derived 3 bytes + version), first 3 hex chars. The
 // 3 body-derived bytes come from UTF-8 indices 4, 7, 20 of the first
 // user-message text; positions past the end are filled with 0x30 ('0').
-export const computeCcVersionFingerprint = (version: string, body: AnthropicMessagesPayload): string => {
-  const utf8 = encoder.encode(extractFirstUserText(body));
+export const computeCcVersionFingerprint = (
+  version: string,
+  body: AnthropicMessagesPayload,
+  firstUserTextOverride?: string,
+): string => {
+  const utf8 = leadingFingerprintBytes(body, firstUserTextOverride);
   const chars = new Uint8Array(FINGERPRINT_INDICES.length);
   for (let i = 0; i < FINGERPRINT_INDICES.length; i++) {
     const idx = FINGERPRINT_INDICES[i]!;
@@ -90,6 +111,12 @@ export const computeCcVersionFingerprint = (version: string, body: AnthropicMess
   input.set(chars, salt.length);
   input.set(ver, salt.length + chars.length);
   return bytesToHex(sha256(input)).slice(0, 3);
+};
+
+export const needsFirstUserFingerprintMaterialization = (text: TextValue): boolean => {
+  if (!isLazyText(text)) return false;
+  const firstChunk = text.chunks[0];
+  return firstChunk?.kind !== 'inline' || encoder.encode(firstChunk.text).byteLength <= MAX_FINGERPRINT_INDEX;
 };
 
 // Billing-attribution block we drop at `system[0]` on the re-mimicry path.

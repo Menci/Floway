@@ -1,8 +1,9 @@
 import type { IRJSONObject } from '../../../ir/common/json.ts';
 import type { ReplayContent } from '../../../round-trip/reference/types.ts';
 import type { SidecarOccurrence } from '../../../round-trip/resolve.ts';
-import { collectTextGroups, collectTextPlacementIndex, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
+import { collectTextGroups, collectTextPlacementIndex, collectTextValueGroups, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
 import { createTurnDigestComputer, createTurnDigestVerifier, replayMaterialsByType, type TurnDigestMaterialProjector } from '../../../round-trip/turn-digest.ts';
+import { isTextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesInputItem, OpenAIResponsesInputContent, OpenAIResponsesOutputContentBlock, OpenAIResponsesOutputItemEx, OpenAIResponsesOutputReasoning } from '@floway-dev/protocols/openai-responses';
 
 type OpenAIResponsesMessagePart = OpenAIResponsesInputContent | OpenAIResponsesOutputContentBlock;
@@ -118,16 +119,16 @@ export const collectOpenAIResponsesReplayContents = (turn: OpenAIResponsesSource
   const candidates: ReplayContent[] = [];
   for (const item of turn) {
     if (item.type === 'message') {
-      if (typeof item.content === 'string') candidates.push(item.content);
-      else for (const channel of collectTextGroups(item.content, responsesMessageTextGroup).values()) candidates.push(channel.text);
+      if (isTextValue(item.content)) candidates.push(item.content);
+      else for (const text of collectTextValueGroups(item.content, responsesMessageTextGroup).values()) candidates.push(text);
     } else if (item.type === 'reasoning') {
-      const summary = collectTextGroups(item.summary, responsesReasoningTextGroup).get('text');
-      const content = collectTextGroups(item.content ?? [], responsesReasoningTextGroup).get('text');
-      if (summary !== undefined) candidates.push(summary.text);
-      if (content !== undefined) candidates.push(content.text);
+      const summary = collectTextValueGroups(item.summary, responsesReasoningTextGroup).get('text');
+      const content = collectTextValueGroups(item.content ?? [], responsesReasoningTextGroup).get('text');
+      if (summary !== undefined) candidates.push(summary);
+      if (content !== undefined) candidates.push(content);
     } else if (item.type === 'function_call') candidates.push(item.arguments);
     else if (item.type === 'custom_tool_call') candidates.push(item.input);
-    else if (item.type === 'image_generation_call' && typeof item.result === 'string') candidates.push(item.result);
+    else if (item.type === 'image_generation_call' && isTextValue(item.result)) candidates.push(item.result);
   }
   return candidates;
 };

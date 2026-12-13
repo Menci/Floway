@@ -68,7 +68,7 @@ export const composeTranslation = <
     const reading = source.read(payload);
     const { payload: targetPayload, context } = target.write(
       reading.request, await resolveReading(reading, turn => roundTripAssistantTurn(
-        source.name, target.name, turn.assistantTurn, options.sidecarCodec, source.sidecarRecognition,
+        source.name, target.name, turn.assistantTurn, options.sidecarCodec, source.sidecarRecognition, options.fileStore,
       )), options,
     );
     return {

@@ -18,6 +18,12 @@ import type {
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { generateContentServiceTierToIR } from '../service-tier.ts';
+import {
+  concatTextValues,
+  isTextValue,
+  isTextValueNonEmpty,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import { geminiGenerateContentPartKind } from '@floway-dev/protocols/gemini-generate-content';
 import type { GeminiGenerateContentThinkingConfig, GeminiGenerateContentContent, GeminiGenerateContentPart, GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 
@@ -128,7 +134,7 @@ const assistantItems = (content: GeminiGenerateContentContent, contentIndex: num
     case 'text': {
       const thoughtText = geminiGenerateContentThoughtText(part);
       if (thoughtText !== null) {
-        if (thoughtText === '') return;
+        if (!isTextValueNonEmpty(thoughtText)) return;
         flush();
         // Thought parts have no ID; their IR identity comes from their position.
         items.push({ type: 'reasoning', id: `gemini_reasoning_${contentIndex}_${partIndex}`, summary: [thoughtText] });
@@ -310,22 +316,22 @@ const isAudioMimeType = (value: string): value is GeminiGenerateContentAudioMime
 type GeminiGenerateContentSupportedImageMimeType = (typeof GEMINI_GENERATE_CONTENT_SUPPORTED_IMAGE_MIME_TYPES)[number];
 
 type GeminiGenerateContentInlineData =
-  | { kind: 'image'; mimeType: GeminiGenerateContentSupportedImageMimeType; data: string }
-  | { kind: 'pdf'; mimeType: 'application/pdf'; data: string }
-  | { kind: 'audio'; mimeType: GeminiGenerateContentAudioMimeType; data: string }
+  | { kind: 'image'; mimeType: GeminiGenerateContentSupportedImageMimeType; data: TextValue }
+  | { kind: 'pdf'; mimeType: 'application/pdf'; data: TextValue }
+  | { kind: 'audio'; mimeType: GeminiGenerateContentAudioMimeType; data: TextValue }
   // Any other MIME type: carried as a file and left for the target to judge.
-  | { kind: 'other'; mimeType: string; data: string };
+  | { kind: 'other'; mimeType: string; data: TextValue };
 
-const geminiGenerateContentPartText = (part: GeminiGenerateContentPart): string | null => (typeof part.text === 'string' ? part.text : null);
+const geminiGenerateContentPartText = (part: GeminiGenerateContentPart): TextValue | null => (isTextValue(part.text) ? part.text : null);
 
-const geminiGenerateContentThoughtText = (part: GeminiGenerateContentPart): string | null => (part.thought === true && typeof part.text === 'string' ? part.text : null);
+const geminiGenerateContentThoughtText = (part: GeminiGenerateContentPart): TextValue | null => (part.thought === true && isTextValue(part.text) ? part.text : null);
 
-const geminiGenerateContentVisibleText = (part: GeminiGenerateContentPart): string | null => (part.thought === true ? null : geminiGenerateContentPartText(part));
+const geminiGenerateContentVisibleText = (part: GeminiGenerateContentPart): TextValue | null => (part.thought === true ? null : geminiGenerateContentPartText(part));
 
-const geminiGenerateContentText = (content?: GeminiGenerateContentContent): string | null => {
-  const texts = content?.parts?.map(geminiGenerateContentPartText).filter((text): text is string => text !== null);
+const geminiGenerateContentText = (content?: GeminiGenerateContentContent): TextValue | null => {
+  const texts = content?.parts?.map(geminiGenerateContentPartText).filter((text): text is TextValue => text !== null);
 
-  return texts?.length ? texts.join('') : null;
+  return texts?.length ? concatTextValues(...texts) : null;
 };
 
 const geminiGenerateContentInlineData = (part: GeminiGenerateContentPart): GeminiGenerateContentInlineData | null => {

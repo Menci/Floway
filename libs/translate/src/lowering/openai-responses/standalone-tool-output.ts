@@ -1,9 +1,9 @@
 import type { OpenAIResponsesLoweredContentResult } from './agent-message.ts';
+import { asWireText } from '../../shared/wire-text.ts';
 import type { LowerRequestResult } from '../types.ts';
 import {
   concatTextValues,
   isTextValue,
-  type TextValue,
 } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
@@ -11,10 +11,6 @@ import type {
   OpenAIResponsesFunctionCallOutputItem,
   OpenAIResponsesInputContent,
 } from '@floway-dev/protocols/openai-responses';
-
-// `LazyText` rides inside canonical wire slots until outbound serialization or
-// cross-protocol translation so standalone-output wrapping stays O(1).
-const asWireText = (value: TextValue): string => value as unknown as string;
 
 // Codex renders standalone additional context as a user message wrapped in
 // `<external_{name}>` markers when `untrusted_as_tool_output` is disabled.

@@ -1,10 +1,11 @@
 import type { IRJSONObject, IRJSONValue } from '../../../ir/common/json.ts';
 import type { ReplayContent } from '../../../round-trip/reference/types.ts';
 import type { SidecarOccurrence } from '../../../round-trip/resolve.ts';
-import { collectTextGroups, collectTextPlacementIndex, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
+import { collectTextGroups, collectTextPlacementIndex, collectTextValueGroups, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
 import { createTurnDigestComputer, replayMaterialsByType, createTurnDigestVerifier } from '../../../round-trip/turn-digest.ts';
 import { isPlainJSONObject, requireJSONObject } from '../../../shared/json/object.ts';
 import type { AnthropicMessagesAssistantContentBlock, AnthropicMessagesAssistantMessage, AnthropicMessagesRedactedThinkingBlock } from '@floway-dev/protocols/anthropic-messages';
+import { isTextValue } from '@floway-dev/protocols/common';
 
 type AnthropicMessagesReplayPart = NonNullable<Exclude<AnthropicMessagesSourceAssistantTurn[number]['content'], string>>[number];
 type AnthropicMessagesTextGroup = 'text' | 'thinking';
@@ -41,7 +42,7 @@ const messagesTurnDigestMaterialV1 = (turn: AnthropicMessagesSourceAssistantTurn
 export const findAnthropicMessagesSidecarOccurrences = (turn: AnthropicMessagesSourceAssistantTurn): SidecarOccurrence<AnthropicMessagesSourceAssistantTurn>[] =>
   turn.flatMap((message, messageIndex) => {
     const content = message.content;
-    return typeof content === 'string' ? [] : content.flatMap((block, blockIndex) => block.type !== 'redacted_thinking' ? [] : [{
+    return !Array.isArray(content) ? [] : content.flatMap((block, blockIndex) => block.type !== 'redacted_thinking' || typeof block.data !== 'string' ? [] : [{
       data: block.data,
       withoutSidecar: () => turn.map((item, index) => index === messageIndex
         ? { ...message, content: content.filter((_, index) => index !== blockIndex) }
@@ -54,9 +55,9 @@ export const computeAnthropicMessagesTurnDigest = createTurnDigestComputer(messa
 export const collectAnthropicMessagesReplayContents = (turn: AnthropicMessagesSourceAssistantTurn): ReplayContent[] => {
   const candidates: ReplayContent[] = [];
   for (const message of turn) {
-    if (typeof message.content === 'string') candidates.push(message.content);
+    if (isTextValue(message.content)) candidates.push(message.content);
     else {
-      for (const channel of collectTextGroups(message.content, anthropicMessagesTextGroup).values()) candidates.push(channel.text);
+      for (const text of collectTextValueGroups(message.content, anthropicMessagesTextGroup).values()) candidates.push(text);
       for (const block of message.content) {
         if (block.type === 'text') for (const citation of block.citations ?? []) candidates.push(citation.cited_text);
         else if (block.type === 'tool_use' && isPlainJSONObject(block.input)) candidates.push(block.input);

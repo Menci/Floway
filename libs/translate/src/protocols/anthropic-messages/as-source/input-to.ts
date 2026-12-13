@@ -31,7 +31,12 @@ import type {
   AnthropicMessagesToolResultBlock,
   AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
-import { FAST_SERVICE_TIER } from '@floway-dev/protocols/common';
+import {
+  FAST_SERVICE_TIER,
+  isTextValue,
+  isTextValueNonEmpty,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 
 const imageMedia = (source: AnthropicMessagesImageBlock['source']): IRInputMedia => {
   switch (source.type) {
@@ -41,8 +46,8 @@ const imageMedia = (source: AnthropicMessagesImageBlock['source']): IRInputMedia
   }
 };
 
-const textPartsToIR = (content: string | readonly AnthropicMessagesTextBlockParam[]): IRInputTextPart[] => typeof content === 'string'
-  ? content === '' ? [] : [{ type: 'text', text: content }]
+const textPartsToIR = (content: TextValue | readonly AnthropicMessagesTextBlockParam[]): IRInputTextPart[] => isTextValue(content)
+  ? !isTextValueNonEmpty(content) ? [] : [{ type: 'text', text: content }]
   : content.map(block => {
       if (block.type !== 'text') throw new TranslateInputException('Only text system content is supported.');
       return { type: 'text', text: block.text };
@@ -59,7 +64,7 @@ const documentFromBlock = (block: Extract<AnthropicMessagesUserContentBlock, { t
   case 'file': source = { source_kind: 'media', media: { source_kind: 'file', file_id: native.file_id } }; break;
   case 'text': source = { source_kind: 'text', media_type: native.media_type, text: native.data }; break;
   case 'content': {
-    const content: IRInputDocumentContentPart[] = typeof native.content === 'string'
+    const content: IRInputDocumentContentPart[] = isTextValue(native.content)
       ? [{ type: 'text', text: native.content }]
       : native.content.map(part => {
           const cache = part.cache_control === undefined ? {} : { cache_control: part.cache_control };
@@ -105,7 +110,7 @@ const userContentPart = (
 
 const toolResultPart = (block: AnthropicMessagesToolResultBlock['content']): IRInputToolResultContentPart[] => {
   if (block === undefined) return [];
-  if (typeof block === 'string') return [{ type: 'text', text: block }];
+  if (isTextValue(block)) return [{ type: 'text', text: block }];
   const parts: IRInputToolResultContentPart[] = [];
   const searchResults: AnthropicMessagesSearchResultBlock[] = [];
   // Only consecutive search results share an array, so text and images retain
@@ -137,8 +142,8 @@ const clientItems = (
   if (message.role === 'system') {
     return [{ type: 'message', role: 'system', content: textPartsToIR(message.content as string | readonly AnthropicMessagesTextBlockParam[]) }];
   }
-  if (typeof message.content === 'string') {
-    return [{ type: 'message', role: 'user', content: message.content === '' ? [] : [{ type: 'text', text: message.content }] }];
+  if (isTextValue(message.content)) {
+    return [{ type: 'message', role: 'user', content: !isTextValueNonEmpty(message.content) ? [] : [{ type: 'text', text: message.content }] }];
   }
 
   const items: IRInputClientItem[] = [];
@@ -196,7 +201,7 @@ interface AnthropicMessagesAssistantSegments {
 }
 
 const assistantSegments = (message: Extract<AnthropicMessagesMessage, { role: 'assistant' }>, messageIdx: number): AnthropicMessagesAssistantSegments => {
-  if (typeof message.content === 'string') {
+  if (isTextValue(message.content)) {
     // An explicitly empty assistant message still occupies a turn of its own;
     // dropping it would let two client turns merge across where it stood.
     return { segments: [{ assistant: [{ type: 'message', content: [{ type: 'text', text: message.content }] }], serverResults: [] }] };
@@ -241,7 +246,7 @@ const assistantSegments = (message: Extract<AnthropicMessagesMessage, { role: 'a
       pending.push({ type: 'text', text: block.text });
       break;
     case 'thinking':
-      if (block.thinking === '') break;
+      if (!isTextValueNonEmpty(block.thinking)) break;
       flushText();
       assistant.push({ type: 'reasoning', summary: [block.thinking] });
       break;
@@ -415,7 +420,7 @@ const reasoningEffortToIR = (payload: AnthropicMessagesPayload): string | undefi
 const anthropicMessagesCallIds = (turn: AnthropicMessagesSourceAssistantTurn): readonly (string | undefined)[] => {
   const callIds: string[] = [];
   for (const message of turn) {
-    if (typeof message.content === 'string') continue;
+    if (!Array.isArray(message.content)) continue;
     for (const block of message.content) {
       if (block.type === 'tool_use') callIds.push(block.id);
     }

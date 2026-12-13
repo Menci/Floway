@@ -3,7 +3,18 @@ import {
   targetSizeForOpenAIResponsesChat,
 } from '../../common/lib/image-compression.ts';
 import type { ImageProcessor } from '@floway-dev/platform';
-import { isBase64ImageDataUrl } from '@floway-dev/protocols/common';
+import {
+  isBase64ImageDataUrl,
+  isImageMediaType,
+  isLazyText,
+  isTextValue,
+  isTextValueNonEmpty,
+  matchInlineDataUrlPrefix,
+  materializeLazyText,
+  mediaTypeEssence,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantMessage,
   OpenAIChatCompletionsImagePart,
@@ -19,7 +30,13 @@ const isImageUrlPart = (part: unknown): part is OpenAIChatCompletionsImagePart =
   typeof part === 'object'
   && part !== null
   && (part as { type?: unknown }).type === 'image_url'
-  && typeof (part as { image_url?: { url?: unknown } }).image_url?.url === 'string';
+  && isTextValue((part as { image_url?: { url?: unknown } }).image_url?.url);
+
+const isCompressibleImageDataUrl = (imageUrl: TextValue): boolean => {
+  if (typeof imageUrl === 'string') return isBase64ImageDataUrl(imageUrl);
+  const matched = matchInlineDataUrlPrefix(imageUrl);
+  return matched !== null && isImageMediaType(mediaTypeEssence(matched.mimeType));
+};
 
 // Recompresses every inline base64 `image_url` part across all message roles to
 // WebP copy-on-write. The request-local memoizer goes out of scope when this
@@ -28,13 +45,17 @@ export const compressChatCompletionsInlineImages = async (
   payload: OpenAIChatCompletionsPayloadEx,
   upstreamModelId: string,
   imageProcessor: ImageProcessor,
+  fileStore?: LazyTextBlobStore,
 ): Promise<OpenAIChatCompletionsPayloadEx> => {
-  const targets: OpenAIChatCompletionsImagePart[] = [];
+  const targets: Array<{ part: OpenAIChatCompletionsImagePart; imageUrl: TextValue }> = [];
   for (const message of payload.messages) {
     if (!Array.isArray(message.content)) continue;
     for (const part of message.content) {
-      if (isImageUrlPart(part) && isBase64ImageDataUrl(part.image_url.url)) {
-        targets.push(part);
+      if (isImageUrlPart(part)) {
+        const rawUrl: TextValue = part.image_url.url;
+        if (isCompressibleImageDataUrl(rawUrl)) {
+          targets.push({ part, imageUrl: rawUrl });
+        }
       }
     }
   }
@@ -43,9 +64,19 @@ export const compressChatCompletionsInlineImages = async (
 
   const compress = memoizedDataUrlCompressor(targetSizeForOpenAIResponsesChat(upstreamModelId), imageProcessor);
   const compressedUrls = new Map<OpenAIChatCompletionsImagePart, string>();
+  const blobCache = new Map<string, Promise<string>>();
   await Promise.all(
     targets.map(async target => {
-      compressedUrls.set(target, await compress(target.image_url.url));
+      let imageUrl: string;
+      if (isLazyText(target.imageUrl)) {
+        if (fileStore === undefined) {
+          throw new Error('Cannot compress LazyText OpenAI Chat Completions image without a fileStore');
+        }
+        imageUrl = await materializeLazyText(target.imageUrl, fileStore, blobCache);
+      } else {
+        imageUrl = target.imageUrl;
+      }
+      compressedUrls.set(target.part, await compress(imageUrl));
     }),
   );
 
@@ -93,7 +124,7 @@ const shouldSplitAssistantMessage = (message: OpenAIChatCompletionsMessage): mes
     return false;
   }
   const { content } = message;
-  return typeof content === 'string' ? content.length > 0 : Array.isArray(content) && content.length > 0;
+  return isTextValue(content) ? isTextValueNonEmpty(content) : Array.isArray(content) && content.length > 0;
 };
 
 const splitAssistantMessage = (
@@ -137,7 +168,7 @@ const COPILOT_CONTEXT_CACHE_NON_SYSTEM_MARKER_LIMIT = 2;
 
 const isCacheMarkerEligible = (message: OpenAIChatCompletionsMessage): boolean => {
   const { content } = message;
-  if (typeof content === 'string') return content.length > 0;
+  if (isTextValue(content)) return isTextValueNonEmpty(content);
   return Array.isArray(content) && content.length > 0;
 };
 

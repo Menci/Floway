@@ -20,6 +20,11 @@ import type {
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
+import {
+  isTextValue,
+  isTextValueNonEmpty,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsNamedToolChoice,
   OpenAIChatCompletionsPayloadEx,
@@ -31,7 +36,8 @@ const AUDIO_MEDIA_TYPES: Readonly<Record<string, string>> = { wav: 'audio/wav', 
 
 // Explicit empty user and assistant messages retain their turn boundaries.
 // A caller can explicitly keep or omit an empty text part.
-const textPartsToIR = (value: string, options: { keepEmpty?: boolean } = {}): IRInputTextPart[] => value === '' && options.keepEmpty === false ? [] : [{ type: 'text', text: value }];
+const textPartsToIR = (value: TextValue, options: { keepEmpty?: boolean } = {}): IRInputTextPart[] =>
+  !isTextValueNonEmpty(value) && options.keepEmpty === false ? [] : [{ type: 'text', text: value }];
 
 interface OpenAIChatCompletionsInputContext {
   readonly callKinds: ReadonlyMap<string, 'function' | 'custom'>;
@@ -99,14 +105,14 @@ const userContentPart = (part: OpenAIChatCompletionsUserContentPart): IRInputUse
 // Chat's `tool` content array is transport fragments of one payload. The input IR
 // keeps the parts so a target that accepts structured content can use them; a
 // target that only carries strings decides how to flatten.
-const toolResultContent = (content: string | readonly { text: string }[]): string | readonly IRInputToolResultContentPart[] => typeof content === 'string'
+const toolResultContent = (content: TextValue | readonly { text: TextValue }[]): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(content)
   ? content
   : content.map(part => ({ type: 'text' as const, text: part.text }));
 
 const assistantItems = (turn: Extract<OpenAIChatCompletionsConversationTurn, { role: 'assistant' }>, context: OpenAIChatCompletionsInputContext, messageIndex: number): IRInputAssistantItem[] => {
   const message = turn.items[0];
 
-  const content: IRInputAssistantContentPart[] = typeof message.content === 'string'
+  const content: IRInputAssistantContentPart[] = isTextValue(message.content)
     ? textPartsToIR(message.content)
     : (message.content ?? []).map(part => part.type === 'text'
         ? { type: 'text' as const, text: part.text }
@@ -174,7 +180,7 @@ const clientItems = (message: Exclude<OpenAIChatCompletionsConversationMessage, 
       role: message.role,
       // A non-text part in system/developer content has no representation on
       // any target, so it is rejected here rather than dropped silently.
-      content: typeof message.content === 'string'
+      content: isTextValue(message.content)
         ? textPartsToIR(message.content, { keepEmpty: false })
         : (message.content ?? []).map(part => {
             if (part.type !== 'text') throw new TranslateInputException(`Invalid '${part.type}' content part in system or developer message. Only 'text' content parts are supported in system messages on this model.`);
@@ -185,7 +191,7 @@ const clientItems = (message: Exclude<OpenAIChatCompletionsConversationMessage, 
     return [{
       type: 'message',
       role: 'user',
-      content: message.content == null ? [{ type: 'text', text: '' }] : typeof message.content === 'string' ? textPartsToIR(message.content) : message.content.map(userContentPart),
+      content: message.content == null ? [{ type: 'text', text: '' }] : isTextValue(message.content) ? textPartsToIR(message.content) : message.content.map(userContentPart),
     }];
   case 'tool': {
     if (!message.tool_call_id) throw new TranslateInputException("Missing required field 'tool_call_id' on a 'tool' role message.");

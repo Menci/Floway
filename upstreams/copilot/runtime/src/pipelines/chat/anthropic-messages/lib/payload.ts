@@ -14,6 +14,12 @@ import {
   type AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
+  isLazyText,
+  isTextValue,
+  materializeLazyText,
+  type LazyTextBlobStore,
+} from '@floway-dev/protocols/common';
+import {
   formatBufferedBodySnippet,
   type ProtocolOperationError,
 } from '@floway-dev/upstream';
@@ -137,6 +143,7 @@ export const compressAnthropicInlineImages = async (
   body: AnthropicMessagesPayload,
   upstreamModelId: string,
   imageProcessor: ImageProcessor,
+  fileStore?: LazyTextBlobStore,
 ): Promise<AnthropicMessagesPayload> => {
   const blocks = collectImageBlocks(body.messages);
   if (blocks.length === 0) return body;
@@ -145,10 +152,20 @@ export const compressAnthropicInlineImages = async (
   const targetSize: ImageSizeCalculator = source => fitWithin(source, caps);
   const compress = memoizedBase64Compressor(targetSize, imageProcessor);
   const compressedData = new Map<AnthropicMessagesImageBlock, string>();
+  const blobCache = new Map<string, Promise<string>>();
   await Promise.all(
     blocks.map(async block => {
       if (block.source.type !== 'base64') throw new Error('Image compressor received a non-base64 source');
-      compressedData.set(block, await compress(block.source.data));
+      let rawData: string;
+      if (isLazyText(block.source.data)) {
+        if (fileStore === undefined) {
+          throw new Error('Cannot compress LazyText Anthropic Messages image without a fileStore');
+        }
+        rawData = await materializeLazyText(block.source.data, fileStore, blobCache);
+      } else {
+        rawData = block.source.data;
+      }
+      compressedData.set(block, await compress(rawData));
     }),
   );
 
@@ -273,8 +290,8 @@ export const applyTopLevelCacheControl = (body: AnthropicMessagesPayload): Anthr
   for (let m = withoutTopLevel.messages.length - 1; m >= 0; m--) {
     const message = withoutTopLevel.messages[m]!;
 
-    if (typeof message.content === 'string') {
-      const block: AnthropicMessagesTextBlockParam = { type: 'text', text: message.content, cache_control: topLevel };
+    if (isTextValue(message.content)) {
+      const block: AnthropicMessagesTextBlockParam = { type: 'text', text: message.content as unknown as string, cache_control: topLevel };
       const updatedMessage = {
         ...message,
         content: [block],

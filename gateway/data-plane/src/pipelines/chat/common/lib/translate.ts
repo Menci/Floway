@@ -154,6 +154,7 @@ export const executePairwiseTranslation = async <
   const { scope, model, targetApi } = options;
   const translateOptions: TranslateOptions = {
     sidecarCodec: sidecarCodecFactoryFor(scope.services).codecFor(SidecarDomain.TranslatedAssistantTurn),
+    fileStore: scope.services.fileStore,
     fallbackModel: model.id,
     ...(model.limits.max_output_tokens !== undefined
       ? { fallbackMaxOutputTokens: model.limits.max_output_tokens }

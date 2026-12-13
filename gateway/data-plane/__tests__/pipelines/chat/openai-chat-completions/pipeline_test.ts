@@ -32,6 +32,7 @@ import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { createLazyText, isLazyText } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsStreamEventEx,
@@ -299,6 +300,25 @@ describe('chat/openai-chat-completions pipeline', () => {
       content: null,
       reasoning_content: 'thought',
     });
+
+    const lazyReasoning = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'blobs/ds-reasoning.txt',
+        encoding: 'utf8',
+        rawByteLength: 8,
+        textByteLength: 8,
+        jsonEscapedByteLength: 8,
+        sha256: 'b'.repeat(64),
+        jsonEscapedPolyHash: { hash: 7n, byteLength: 8 },
+      },
+    }]);
+    const deepseekLazyOut = normalizeVendorDeepSeekOutbound({
+      messages: [
+        { role: 'assistant', content: null, reasoning_text: lazyReasoning } as never,
+      ],
+    });
+    expect(isLazyText((deepseekLazyOut.messages[0] as unknown as Record<string, unknown>).reasoning_content)).toBe(true);
 
     // Composed pipeline check: DeepSeek inbound reasoning_content -> reasoning_text + affinity round-trip + role compat + strip-prompt-cache-key
     const env = createTestPipelineEnv();

@@ -1,4 +1,5 @@
 import { chatTargetPicker } from '../../common/index.ts';
+import { concatTextValues, isTextValue, type TextValue } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantDeltaEx,
   OpenAIChatCompletionsAssistantMessageEx,
@@ -87,20 +88,20 @@ export const applyOpenAIChatRoleCompatibility = (
 // https://api-docs.deepseek.com/quick_start/agent_integrations/oh_my_pi
 const synthesizeReasoningFromItems = (
   items: OpenAIChatCompletionsReasoningItemEx[] | null | undefined,
-): string | undefined => {
+): TextValue | undefined => {
   if (!items?.length) return undefined;
   const parts = items.flatMap(item => item.summary?.map(summary => summary.text) ?? []);
-  return parts.length > 0 ? parts.join('') : undefined;
+  return parts.length > 0 ? concatTextValues(...parts) : undefined;
 };
 
 const rewriteDeepSeekOutboundMessage = (message: OpenAIChatCompletionsMessage): OpenAIChatCompletionsMessage => {
   if (message.role !== 'assistant') return message;
   const { reasoning_text, reasoning_opaque: _opaque, reasoning_items, ...rest } = message as OpenAIChatCompletionsAssistantMessageEx;
-  const text = typeof reasoning_text === 'string'
+  const text = isTextValue(reasoning_text)
     ? reasoning_text
     : synthesizeReasoningFromItems(reasoning_items as OpenAIChatCompletionsReasoningItemEx[] | null | undefined);
   if (text === undefined) return rest as OpenAIChatCompletionsMessage;
-  return { ...rest, reasoning_content: text } as OpenAIChatCompletionsMessage;
+  return { ...rest, reasoning_content: text as unknown as string } as OpenAIChatCompletionsMessage;
 };
 
 export const normalizeVendorDeepSeekOutbound = (

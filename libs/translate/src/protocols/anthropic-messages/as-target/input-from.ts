@@ -2,8 +2,9 @@ import type { IRInputAssistantItemWithCallIds, IRInputTurnWithCallIds } from '..
 import { requireStreaming } from '../../../ir/input/streaming.ts';
 import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputDocument, IRInputMedia, IRInputTextPart, IRInputToolResultContentPart, IRInputClientItem } from '../../../ir/input/types.ts';
 import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
-import { isDataURL, parseDataURL, type ParsedDataURL } from '../../../shared/data-url.ts';
+import { isDataURL, parseDataURL, urlScheme, type ParsedDataURL } from '../../../shared/data-url.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
+import { asWireText } from '../../../shared/wire-text.ts';
 import { type TranslateOptions } from '../../../types.ts';
 import type {
   AnthropicMessagesAssistantInputContentBlock,
@@ -18,7 +19,14 @@ import type {
   AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
 import { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS } from '@floway-dev/protocols/anthropic-messages';
-import { isFastServiceTier, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import {
+  concatTextValues,
+  isFastServiceTier,
+  isTextValue,
+  isTextValueNonEmpty,
+  parseJSONWithRawNumbers,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 
 const requiredMediaType = (media: ParsedDataURL): string => media.media_type ?? 'application/octet-stream';
 
@@ -32,20 +40,21 @@ const imageSource = (media: IRInputMedia): AnthropicMessagesImageSource => {
   case 'url': {
     if (isDataURL(media.url)) {
       const inline = parseDataURL(media.url);
-      return { type: 'base64', media_type: requiredMediaType(inline) as Extract<AnthropicMessagesImageSource, { type: 'base64' }>['media_type'], data: inline.data };
+      return { type: 'base64', media_type: requiredMediaType(inline) as Extract<AnthropicMessagesImageSource, { type: 'base64' }>['media_type'], data: asWireText(inline.data) };
     }
     // Messages remote images require HTTP(S) URLs; invalid schemes are translation input errors.
-    const scheme = media.url.slice(0, media.url.indexOf(':')).toLowerCase();
+    const scheme = urlScheme(media.url);
     if (scheme !== 'http' && scheme !== 'https') {
-      throw new TranslateInputException(`Messages image input requires an http or https URL, got '${media.url}'.`);
+      const rendered = typeof media.url === 'string' ? media.url : '<lazy-text>';
+      throw new TranslateInputException(`Messages image input requires an http or https URL, got '${rendered}'.`);
     }
-    return { type: 'url', url: media.url };
+    return { type: 'url', url: asWireText(media.url) };
   }
   case 'file': return { type: 'file', file_id: media.file_id };
   case 'data':
   case 'base64': {
     const inline = inlineMedia(media);
-    return { type: 'base64', media_type: requiredMediaType(inline) as Extract<AnthropicMessagesImageSource, { type: 'base64' }>['media_type'], data: inline.data };
+    return { type: 'base64', media_type: requiredMediaType(inline) as Extract<AnthropicMessagesImageSource, { type: 'base64' }>['media_type'], data: asWireText(inline.data) };
   }
   }
 };
@@ -59,15 +68,15 @@ const imageBlock = (media: IRInputMedia): AnthropicMessagesImageBlock => ({ type
 const mediaDocumentBlock = (media: IRInputMedia): Extract<AnthropicMessagesUserContentBlock, { type: 'document' }> => {
   switch (media.source_kind) {
   case 'url': {
-    if (!isDataURL(media.url)) return { type: 'document', source: { type: 'url', url: media.url } };
+    if (!isDataURL(media.url)) return { type: 'document', source: { type: 'url', url: asWireText(media.url) } };
     const inline = parseDataURL(media.url);
-    return { type: 'document', source: { type: 'base64', media_type: requiredMediaType(inline), data: inline.data } };
+    return { type: 'document', source: { type: 'base64', media_type: requiredMediaType(inline), data: asWireText(inline.data) } };
   }
   case 'file': return { type: 'document', source: { type: 'file', file_id: media.file_id } };
   case 'data':
   case 'base64': {
     const inline = inlineMedia(media);
-    return { type: 'document', source: { type: 'base64', media_type: requiredMediaType(inline), data: inline.data } };
+    return { type: 'document', source: { type: 'base64', media_type: requiredMediaType(inline), data: asWireText(inline.data) } };
   }
   }
 };
@@ -82,7 +91,7 @@ const documentBlock = (document: IRInputDocument): Extract<AnthropicMessagesUser
   };
   if (source.source_kind === 'media') return { ...mediaDocumentBlock(source.media), ...properties };
   if (source.source_kind === 'text') {
-    return { type: 'document', source: { type: 'text', media_type: source.media_type, data: source.text }, ...properties };
+    return { type: 'document', source: { type: 'text', media_type: source.media_type, data: asWireText(source.text) }, ...properties };
   }
   return {
     type: 'document',
@@ -90,7 +99,7 @@ const documentBlock = (document: IRInputDocument): Extract<AnthropicMessagesUser
       type: 'content',
       content: source.content.map(part => part.type === 'text'
         ? {
-            type: 'text' as const, text: part.text,
+            type: 'text' as const, text: asWireText(part.text),
             ...(part.citations === undefined ? {} : { citations: part.citations as Exclude<AnthropicMessagesTextBlockParam['citations'], undefined> }),
             ...(part.cache_control === undefined ? {} : { cache_control: part.cache_control }),
           }
@@ -104,7 +113,7 @@ const documentBlock = (document: IRInputDocument): Extract<AnthropicMessagesUser
   };
 };
 
-const systemContent = (content: readonly IRInputTextPart[]): AnthropicMessagesTextBlockParam[] => content.map(part => ({ type: 'text', text: part.text }));
+const systemContent = (content: readonly IRInputTextPart[]): AnthropicMessagesTextBlockParam[] => content.map(part => ({ type: 'text', text: asWireText(part.text) }));
 
 const userContent = (
   item: Extract<IRInputClientItem, { type: 'message'; role: 'user' }>,
@@ -112,7 +121,7 @@ const userContent = (
   const blocks: AnthropicMessagesUserContentBlock[] = [];
   for (const part of item.content) {
     switch (part.type) {
-    case 'text': blocks.push({ type: 'text', text: part.text }); break;
+    case 'text': blocks.push({ type: 'text', text: asWireText(part.text) }); break;
     case 'image': blocks.push(imageBlock(part.image)); break;
     case 'file':
       blocks.push(mediaDocumentBlock(part.file));
@@ -128,12 +137,12 @@ const userContent = (
 };
 
 const toolResultContent = (
-  output: string | readonly IRInputToolResultContentPart[],
+  output: TextValue | readonly IRInputToolResultContentPart[],
 ): string | AnthropicMessagesToolResultContentBlock[] => {
-  if (typeof output === 'string') return output;
+  if (isTextValue(output)) return asWireText(output);
   const blocks: AnthropicMessagesToolResultContentBlock[] = [];
   for (const part of output) {
-    if (part.type === 'text') { blocks.push({ type: 'text', text: part.text }); continue; }
+    if (part.type === 'text') { blocks.push({ type: 'text', text: asWireText(part.text) }); continue; }
     if (part.type === 'file') { blocks.push(mediaDocumentBlock(part.file)); continue; }
     if (part.type === 'document') { blocks.push(documentBlock(part.document)); continue; }
     blocks.push(imageBlock(part.image));
@@ -150,11 +159,11 @@ const assistantBlocks = (items: readonly IRInputAssistantItemWithCallIds[]): Ant
       // message, so it emits one empty text block.
       if (item.content.length === 0) return [{ type: 'text', text: '' }];
       return item.content.map((part): AnthropicMessagesAssistantInputContentBlock => part.type === 'text'
-        ? { type: 'text', text: part.text }
-        : { type: 'text', text: part.refusal });
+        ? { type: 'text', text: asWireText(part.text) }
+        : { type: 'text', text: asWireText(part.refusal) });
     case 'reasoning': {
       // Project readable reasoning summaries into Messages thinking blocks; opaque signed replay state uses sidecars.
-      return item.summary === undefined ? [] : [{ type: 'thinking', thinking: item.summary.join(''), signature: '' }];
+      return item.summary === undefined ? [] : [{ type: 'thinking', thinking: asWireText(concatTextValues(...item.summary)), signature: '' }];
     }
     case 'function_call':
       return [{
@@ -167,7 +176,7 @@ const assistantBlocks = (items: readonly IRInputAssistantItemWithCallIds[]): Ant
     case 'custom_tool_call':
       // Messages has no freeform tool call; the wrapper schema a custom tool is
       // declared with takes one `input` string, so the call is projected onto it.
-      return [{ type: 'tool_use', id: item.call_id, name: item.name, input: { input: item.input } }];
+      return [{ type: 'tool_use', id: item.call_id, name: item.name, input: { input: asWireText(item.input) } }];
     }
   });
   return blocks;
@@ -263,7 +272,7 @@ export const anthropicMessagesConversationFromIR = (
       // merge into the previous message. An explicitly empty text item is not
       // dropped: `assistantBlocks` emitted one empty block for it.
       if (blocks.length === 0) continue;
-      const content = blocks.length === 1 && blocks[0].type === 'text' && blocks[0].text === '' ? '' : blocks;
+      const content = blocks.length === 1 && blocks[0].type === 'text' && !isTextValueNonEmpty(blocks[0].text) ? '' : blocks;
       messages.push({ role: 'assistant', content });
       continue;
     }

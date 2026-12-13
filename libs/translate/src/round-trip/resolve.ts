@@ -4,6 +4,11 @@ import { restoreAssistantTurn } from './reference/restore.ts';
 import type { ReplayContent } from './reference/types.ts';
 import { decodeRoundTripSidecar, hasRoundTripTarget, type AnyRoundTripSidecar } from './sidecar.ts';
 import type { RoundTripTurnDigest } from './turn-digest.ts';
+import {
+  containsLazyText,
+  materializeLazyTextInValue,
+  type LazyTextBlobStore,
+} from '@floway-dev/protocols/common';
 
 export interface SidecarOccurrence<Turn> {
   readonly data: string;
@@ -22,6 +27,7 @@ export const roundTripAssistantTurn = async <Source extends keyof InputAssistant
   turn: SourceTurn,
   codec: SidecarCodec,
   recognition: SidecarRecognition<SourceTurn>,
+  fileStore?: LazyTextBlobStore,
 ): Promise<InputAssistantTurnFor<Target> | undefined> => {
   const { inspect, verify, collectCandidates } = recognition;
   let selected: { carrier: SidecarOccurrence<SourceTurn>; sidecar: AnyRoundTripSidecar } | undefined;
@@ -32,9 +38,23 @@ export const roundTripAssistantTurn = async <Source extends keyof InputAssistant
     selected = { carrier, sidecar };
   }
   if (selected === undefined || !hasRoundTripTarget(selected.sidecar, target)) return undefined;
-  const sourceTurn = selected.carrier.withoutSidecar();
+  const rawSourceTurn = selected.carrier.withoutSidecar();
+  const hasLazy = containsLazyText(rawSourceTurn);
+  let sourceTurn = rawSourceTurn;
+  if (hasLazy) {
+    if (fileStore === undefined) {
+      throw new Error('Cannot verify or restore round-trip sidecar over LazyText without a fileStore');
+    }
+    sourceTurn = await materializeLazyTextInValue(rawSourceTurn, fileStore);
+  }
   if (!(await verify(sourceTurn, selected.sidecar.sourceTurnDigest, selected.sidecar.v))) return undefined;
-  const resolved = await restoreAssistantTurn(target, collectCandidates(sourceTurn), selected.sidecar.targetTurn, selected.sidecar.referencedContentHashes);
+  const resolved = await restoreAssistantTurn(
+    target,
+    collectCandidates(sourceTurn),
+    selected.sidecar.targetTurn,
+    selected.sidecar.referencedContentHashes,
+    hasLazy ? collectCandidates(rawSourceTurn) : undefined,
+  );
   if (!resolved.ok) throw new Error(`Authenticated assistant-turn sidecar restoration failed: ${resolved.reason}`);
   return resolved.value;
 };

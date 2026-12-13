@@ -1,6 +1,8 @@
+import type { GatewayServices } from '../../../common/index.ts';
 import { restoreLoweredStream } from '../../common/index.ts';
 import { openaiChatCompletionsInputError } from '../lib/errors.ts';
-import { defineStep, required } from '@floway-dev/pipeline';
+import { defineStep, required, service } from '@floway-dev/pipeline';
+import { isLazyText, materializeLazyText } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { lowerOpenAIChatCompletionsCustomTools } from '@floway-dev/translate/lowering';
 import {
@@ -11,6 +13,7 @@ import {
 
 export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
   name: 'gateway:openai-chat-completions:shim-custom-tool',
+  services: service<GatewayServices>(),
   request: {
     needs: {
       model: required<UpstreamModel>(),
@@ -30,7 +33,31 @@ export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
   execute: async (req, scope) => {
     if (req.model.options.openaiChatCompletionsCustomTools !== 'shim') return await scope.next(req);
 
-    const rewritten = lowerOpenAIChatCompletionsCustomTools(req.payload);
+    let payload = req.payload;
+    const hasLazyCustomInput = payload.messages.some(message =>
+      message.role === 'assistant'
+      && Array.isArray(message.tool_calls)
+      && message.tool_calls.some(call => call.type === 'custom' && isLazyText(call.custom.input)));
+    if (hasLazyCustomInput) {
+      const blobCache = new Map<string, Promise<string>>();
+      const messages = await Promise.all(payload.messages.map(async message => {
+        if (
+          message.role !== 'assistant'
+          || !Array.isArray(message.tool_calls)
+          || !message.tool_calls.some(call => call.type === 'custom' && isLazyText(call.custom.input))
+        ) {
+          return message;
+        }
+        const toolCalls = await Promise.all(message.tool_calls.map(async call =>
+          call.type === 'custom' && isLazyText(call.custom.input)
+            ? { ...call, custom: { ...call.custom, input: await materializeLazyText(call.custom.input, scope.services.fileStore, blobCache) } }
+            : call));
+        return { ...message, tool_calls: toolCalls };
+      }));
+      payload = { ...payload, messages };
+    }
+
+    const rewritten = lowerOpenAIChatCompletionsCustomTools(payload);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return {

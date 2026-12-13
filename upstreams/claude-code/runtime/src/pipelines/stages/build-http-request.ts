@@ -1,32 +1,66 @@
 import { isClaudeCodeShapedRequest } from '../../detection.ts';
 import { pickClaudeCodeHeaders } from '../../headers.ts';
-import { applyClaudeCodeMimicry } from '../lib/mimicry.ts';
 import {
+  applyClaudeCodeMimicry,
+  resolveClaudeCodeMimicryLazyInputs,
+} from '../lib/mimicry.ts';
+import {
+  defineStep,
   hasHeader,
   headersToPlainEntries,
+  optional,
+  required,
+  service,
   setHeader,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { createBuildHttpRequestStage, PROTOCOL_OPS } from '@floway-dev/upstream';
+import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import {
+  PROTOCOL_OPS,
+  type UpstreamModel,
+  type UpstreamServices,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
 export const ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/messages?beta=true';
 
 // Projects filtered inbound headers and Anthropic beta flags into either a
 // genuine Claude Code passthrough request or a re-mimicked wire payload,
 // unconditionally forcing `stream: true` for SSE egress.
-export const claudeCodeAnthropicMessagesBuildHttpRequestStage = createBuildHttpRequestStage('anthropicMessages', {
+export const claudeCodeAnthropicMessagesBuildHttpRequestStage = defineStep({
   name: `claude-code:${PROTOCOL_OPS.anthropicMessages.slug}:build-http-request`,
-  build: ({ upstream, model, payload, headers }) => {
-    const upstreamModelId = model.upstreamModelId;
+  services: service<UpstreamServices>(),
+  request: {
+    needs: {
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
+      payload: required<AnthropicMessagesPayloadEx>(),
+      'outbound.http.headers': optional<HttpHeaders>(),
+    },
+    provides: {
+      'outbound.http.url': required<string>(),
+      'outbound.http.method': required<string>(),
+      'outbound.http.headers': required<HttpHeaders>(),
+      'outbound.http.body': required<HttpRequestBody>(),
+    },
+  },
+  execute: async (req, scope) => {
+    const upstreamModelId = req.model.upstreamModelId;
+    const headers = req['outbound.http.headers'] ?? [];
     const looksShaped = isClaudeCodeShapedRequest({
       headers: new Headers(headersToPlainEntries(headers)),
-      body: payload,
+      body: req.payload,
       upstreamModelId,
     });
 
+    const resolvedInputs = looksShaped
+      ? undefined
+      : await resolveClaudeCodeMimicryLazyInputs(req.payload, scope.services.fileStore);
+
     const shapedBody = looksShaped
-      ? payload
-      : applyClaudeCodeMimicry(payload, model, upstream.id);
+      ? req.payload
+      : applyClaudeCodeMimicry(req.payload, req.model, req.upstream.id, resolvedInputs);
 
     const wireHeaders: HttpHeaders = looksShaped
       ? (hasHeader(headers, 'content-type')
@@ -34,11 +68,12 @@ export const claudeCodeAnthropicMessagesBuildHttpRequestStage = createBuildHttpR
           : setHeader(headers, 'content-type', 'application/json'))
       : Object.entries(pickClaudeCodeHeaders(upstreamModelId));
 
-    return {
-      url: ANTHROPIC_MESSAGES_ENDPOINT,
-      method: 'POST',
-      headers: wireHeaders,
-      body: {
+    return await scope.next({
+      ...req,
+      'outbound.http.url': ANTHROPIC_MESSAGES_ENDPOINT,
+      'outbound.http.method': 'POST',
+      'outbound.http.headers': wireHeaders,
+      'outbound.http.body': {
         kind: 'json',
         value: {
           ...shapedBody,
@@ -46,6 +81,6 @@ export const claudeCodeAnthropicMessagesBuildHttpRequestStage = createBuildHttpR
           stream: true,
         },
       },
-    };
+    });
   },
 });

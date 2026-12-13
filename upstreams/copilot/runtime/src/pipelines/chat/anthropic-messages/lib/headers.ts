@@ -58,8 +58,9 @@ export type AnthropicCompactClass = 'compact-request' | 'auto-continue' | null;
 const lastUserMessageText = (message: AnthropicMessagesMessage): string => {
   if (message.role !== 'user') return '';
   if (typeof message.content === 'string') return message.content;
+  if (!Array.isArray(message.content)) return '';
   return message.content
-    .filter((block): block is AnthropicMessagesTextBlockParam => block.type === 'text')
+    .filter((block): block is AnthropicMessagesTextBlockParam => block.type === 'text' && typeof block.text === 'string')
     .map(block => (block.text.startsWith('<system-reminder>') ? '' : block.text))
     .filter(text => text.length > 0)
     .join('\n\n');
@@ -88,7 +89,7 @@ const startsWithCompactSystemPrompt = (text: string): boolean =>
 
 const isCompactSystemPrompt = (system: string | AnthropicMessagesTextBlockParam[] | undefined): boolean => {
   if (typeof system === 'string') return startsWithCompactSystemPrompt(system);
-  if (Array.isArray(system)) return system.some(block => startsWithCompactSystemPrompt(block.text));
+  if (Array.isArray(system)) return system.some(block => typeof block.text === 'string' && startsWithCompactSystemPrompt(block.text));
   return false;
 };
 

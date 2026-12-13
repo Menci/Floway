@@ -2,10 +2,17 @@ import type { IRInputAssistantItemWithCallIds, IRInputClientItemWithCallIds, IRI
 import { requireStreaming } from '../../../ir/input/streaming.ts';
 import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputDocument, IRInputMedia, IRInputToolResultContentPart, IRInputClientItem } from '../../../ir/input/types.ts';
 import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
-import { isDataURL } from '../../../shared/data-url.ts';
+import { isDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { reasoningEffortForBudget } from '../../../shared/reasoning-budget.ts';
+import { asWireText } from '../../../shared/wire-text.ts';
+import {
+  concatTextValues,
+  isTextValue,
+  isTextValueNonEmpty,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsMessage,
@@ -22,17 +29,17 @@ const audioFormat = (mediaType: string): string => {
   throw new TranslateInputException(`Cannot translate audio MIME type '${mediaType}' to OpenAI Chat Completions.`);
 };
 
-const dataUrl = (media: Extract<IRInputMedia, { source_kind: 'base64' }>, requireMediaType: boolean): string => media.media_type === undefined && !requireMediaType
+const dataUrl = (media: Extract<IRInputMedia, { source_kind: 'base64' }>, requireMediaType: boolean): TextValue => media.media_type === undefined && !requireMediaType
   ? media.data
-  : `data:${media.media_type ?? 'application/octet-stream'};base64,${media.data}`;
+  : toBase64DataURL(media.media_type ?? 'application/octet-stream', media.data);
 
 const imageUrlPart = (media: IRInputMedia, detail?: string | null): OpenAIChatCompletionsUserContentPart => ({
   type: 'image_url',
   image_url: {
-    url: media.source_kind === 'url' ? media.url
-      : media.source_kind === 'data' ? isDataURL(media.data) ? media.data : `data:application/octet-stream;base64,${media.data}`
+    url: asWireText(media.source_kind === 'url' ? media.url
+      : media.source_kind === 'data' ? isDataURL(media.data) ? media.data : toBase64DataURL('application/octet-stream', media.data)
         : media.source_kind === 'base64' ? dataUrl(media, true)
-          : (() => { throw new TranslateInputException('Cannot translate file_id-only image content to OpenAI Chat Completions.'); })(),
+          : (() => { throw new TranslateInputException('Cannot translate file_id-only image content to OpenAI Chat Completions.'); })()),
     ...(detail == null ? {} : { detail }),
   },
 });
@@ -41,8 +48,8 @@ const filePart = (media: IRInputMedia, filename?: string | null): OpenAIChatComp
   const name = filename == null ? {} : { filename };
   switch (media.source_kind) {
   case 'file': return { type: 'file', file: { file_id: media.file_id, ...name } };
-  case 'data': return { type: 'file', file: { file_data: media.data, ...name } };
-  case 'base64': return { type: 'file', file: { file_data: dataUrl(media, false), ...name } };
+  case 'data': return { type: 'file', file: { file_data: asWireText(media.data), ...name } };
+  case 'base64': return { type: 'file', file: { file_data: asWireText(dataUrl(media, false)), ...name } };
   case 'url': throw new TranslateInputException('Cannot translate a file URL to OpenAI Chat Completions.');
   }
 };
@@ -52,22 +59,22 @@ const documentParts = (document: IRInputDocument): OpenAIChatCompletionsUserCont
   const content = source.source_kind === 'media'
     ? [filePart(source.media)]
     : source.source_kind === 'text'
-      ? [{ type: 'text' as const, text: source.text }]
+      ? [{ type: 'text' as const, text: asWireText(source.text) }]
       : source.content.map(part => part.type === 'text'
-          ? { type: 'text' as const, text: part.text }
+          ? { type: 'text' as const, text: asWireText(part.text) }
           : imageUrlPart(documentImage(part), part.detail));
   return [{ type: 'text', text: documentOpening(document) }, ...content, { type: 'text', text: DOCUMENT_CLOSE_TAG }];
 };
 
 const userContent = (item: Extract<IRInputClientItem, { type: 'message'; role: 'user' }>): string | OpenAIChatCompletionsUserContentPart[] => {
-  if (item.content.every(part => part.type === 'text')) return item.content.map(part => part.text).join('');
+  if (item.content.every(part => part.type === 'text')) return asWireText(concatTextValues(...item.content.map(part => part.text)));
   return item.content.flatMap(part => {
     switch (part.type) {
-    case 'text': return { type: 'text' as const, text: part.text };
+    case 'text': return { type: 'text' as const, text: asWireText(part.text) };
     case 'image': return imageUrlPart(part.image, part.detail);
     case 'file': return filePart(part.file, part.filename);
     case 'document': return documentParts(part.document);
-    case 'audio': return { type: 'input_audio' as const, input_audio: { data: part.audio.data, format: audioFormat(part.audio.media_type) } };
+    case 'audio': return { type: 'input_audio' as const, input_audio: { data: asWireText(part.audio.data), format: audioFormat(part.audio.media_type) } };
     }
   });
 };
@@ -82,27 +89,27 @@ const userContent = (item: Extract<IRInputClientItem, { type: 'message'; role: '
  */
 const openaiChatCompletionsToolResultContent = (
   callId: string,
-  output: string | readonly IRInputToolResultContentPart[],
+  output: TextValue | readonly IRInputToolResultContentPart[],
 ): { readonly content: string; readonly lifted: OpenAIChatCompletionsUserContentPart[] } => {
-  if (typeof output === 'string') return { content: output, lifted: [] };
-  const text = output.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
+  if (isTextValue(output)) return { content: asWireText(output), lifted: [] };
+  const text = concatTextValues(...output.flatMap(part => part.type === 'text' ? [part.text] : []));
   const lifted = output.flatMap(part => part.type === 'image'
     ? [imageUrlPart(part.image, part.detail)]
     : part.type === 'file' ? [filePart(part.file, part.filename)]
       : part.type === 'document' ? documentParts(part.document) : []);
-  if (lifted.length === 0) return { content: text, lifted: [] };
+  if (lifted.length === 0) return { content: asWireText(text), lifted: [] };
   const kinds = new Set(output.flatMap(part => part.type === 'image' || part.type === 'file' || part.type === 'document' ? [part.type] : []));
   const noun = kinds.size > 1 ? 'Attachments' : kinds.has('image') ? 'Image output' : kinds.has('file') ? 'File output' : 'Document output';
   return {
-    content: text === '' ? `${noun} is attached in the following user message.` : text,
+    content: !isTextValueNonEmpty(text) ? `${noun} is attached in the following user message.` : asWireText(text),
     lifted: [{ type: 'text', text: `${noun} from tool call ${callId}:` }, ...lifted],
   };
 };
 
 const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): OpenAIChatCompletionsMessage[] => {
-  const text: string[] = [];
-  const refusals: string[] = [];
-  const reasoning: string[] = [];
+  const text: TextValue[] = [];
+  const refusals: TextValue[] = [];
+  const reasoning: TextValue[] = [];
   const toolCalls: OpenAIChatCompletionsToolCall[] = [];
   let hasMessage = false;
   for (const item of items) {
@@ -113,8 +120,8 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
       break;
     case 'reasoning':
       // We write readable reasoning as reasoning_text; input IR does not retain the source alias spelling.
-      if (item.summary !== undefined) reasoning.push(item.summary.join(''));
-      if (item.content !== undefined) reasoning.push(item.content.join(''));
+      if (item.summary !== undefined) reasoning.push(...item.summary);
+      if (item.content !== undefined) reasoning.push(...item.content);
       break;
     case 'function_call':
       toolCalls.push({
@@ -125,7 +132,7 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
       });
       break;
     case 'custom_tool_call':
-      toolCalls.push({ id: item.call_id, type: 'custom', custom: { name: item.name, input: item.input } });
+      toolCalls.push({ id: item.call_id, type: 'custom', custom: { name: item.name, input: asWireText(item.input) } });
       break;
     }
   }
@@ -134,9 +141,9 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
   // null; a turn with neither is an explicitly empty message and keeps ''.
   return [{
     role: 'assistant',
-    content: text.length === 0 && (toolCalls.length > 0 || reasoning.length > 0) ? null : text.join(''),
-    ...(refusals.length === 0 ? {} : { refusal: refusals.join('') }),
-    ...(reasoning.length === 0 ? {} : { reasoning_text: reasoning.join('') }),
+    content: text.length === 0 && (toolCalls.length > 0 || reasoning.length > 0) ? null : asWireText(concatTextValues(...text)),
+    ...(refusals.length === 0 ? {} : { refusal: asWireText(concatTextValues(...refusals)) }),
+    ...(reasoning.length === 0 ? {} : { reasoning_text: asWireText(concatTextValues(...reasoning)) }),
     ...(toolCalls.length === 0 ? {} : { tool_calls: toolCalls }),
   }];
 };
@@ -174,10 +181,10 @@ const clientMessages = (
     trailingMessages.push({
       role: item.type === 'instruction' ? 'system' : item.role,
       content: item.content.length === 1
-        ? item.content[0].text
+        ? asWireText(item.content[0].text)
         : item.content.length === 0
           ? ''
-          : item.content.map(part => ({ type: 'text' as const, text: part.text })),
+          : item.content.map(part => ({ type: 'text' as const, text: asWireText(part.text) })),
     });
   }
   return [

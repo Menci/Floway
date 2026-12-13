@@ -1,7 +1,14 @@
+import { concatTextValues, type TextValue } from '@floway-dev/protocols/common';
+
 export interface TextContribution<Channel extends string> {
   readonly channel: Channel;
   readonly field: string;
   readonly text: string;
+}
+
+export interface TextValueContribution<Channel extends string> {
+  readonly channel: Channel;
+  readonly text: TextValue;
 }
 
 export interface TextGroup<Part extends object> {
@@ -29,6 +36,28 @@ export const collectTextGroups = <Part extends object, Channel extends string>(
     channel.fields.push({ part, field: projected.field, offset: channel.text.length });
     channel.text += projected.text;
     channels.set(projected.channel, channel);
+  }
+  return channels;
+};
+
+export const collectTextValueGroups = <Part extends object, Channel extends string>(
+  parts: readonly Part[],
+  project: (part: Part) => TextValueContribution<Channel> | undefined,
+): Map<Channel, TextValue> => {
+  const partsByChannel = new Map<Channel, TextValue[]>();
+  for (const part of parts) {
+    const projected = project(part);
+    if (projected === undefined) continue;
+    let group = partsByChannel.get(projected.channel);
+    if (group === undefined) {
+      group = [];
+      partsByChannel.set(projected.channel, group);
+    }
+    group.push(projected.text);
+  }
+  const channels = new Map<Channel, TextValue>();
+  for (const [channel, texts] of partsByChannel) {
+    channels.set(channel, concatTextValues(...texts));
   }
   return channels;
 };

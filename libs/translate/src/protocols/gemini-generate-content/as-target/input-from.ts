@@ -17,8 +17,15 @@ import { isDataURL, parseDataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
+import { asWireText } from '../../../shared/wire-text.ts';
 import { generateContentServiceTierFromIR } from '../service-tier.ts';
-import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import {
+  concatTextValues,
+  isTextValue,
+  isTextValueNonEmpty,
+  parseJSONWithRawNumbers,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentBlob,
   GeminiGenerateContentContent,
@@ -42,12 +49,12 @@ type GeminiGenerateContentToolResultLookup = ReadonlyMap<IRInputToolResultItemWi
 
 const DEFAULT_BINARY_MEDIA_TYPE = 'application/octet-stream';
 
-const inlineBlob = (data: string, mediaType: string | undefined): GeminiGenerateContentBlob => ({
+const inlineBlob = (data: TextValue, mediaType: string | undefined): GeminiGenerateContentBlob => ({
   mimeType: mediaType ?? DEFAULT_BINARY_MEDIA_TYPE,
-  data,
+  data: asWireText(data),
 });
 
-const dataURLPart = (value: string): GeminiGenerateContentPart => {
+const dataURLPart = (value: TextValue): GeminiGenerateContentPart => {
   const parsed = parseDataURL(value);
   return { inlineData: inlineBlob(parsed.data, parsed.media_type) };
 };
@@ -60,7 +67,7 @@ const mediaPart = (media: IRInputMedia): GeminiGenerateContentPart => {
       : {
           fileData: {
             ...(media.media_type === undefined ? {} : { mimeType: media.media_type }),
-            fileUri: media.url,
+            fileUri: asWireText(media.url),
           },
         };
   case 'data':
@@ -79,9 +86,9 @@ const documentParts = (document: IRInputDocument): GeminiGenerateContentPart[] =
   const content: GeminiGenerateContentPart[] = source.source_kind === 'media'
     ? [mediaPart(source.media)]
     : source.source_kind === 'text'
-      ? [{ text: source.text }]
+      ? [{ text: asWireText(source.text) }]
       : source.content.map(part => part.type === 'text'
-          ? { text: part.text }
+          ? { text: asWireText(part.text) }
           : mediaPart(documentImage(part)));
   return [{ text: documentOpening(document) }, ...content, { text: DOCUMENT_CLOSE_TAG }];
 };
@@ -103,17 +110,19 @@ const parseFunctionCallArguments = (argumentsJson: string): Record<string, unkno
 // which serializes `response` with `JSON.stringify`); non-object outputs and
 // error flags use Google's documented `output` / `error` keys.
 // https://ai.google.dev/api/caching#FunctionResponse
-const wrapFunctionResponseText = (text: string, isError: boolean): Record<string, unknown> => {
-  try {
-    const parsed = parseJSONWithRawNumbers(text);
-    if (isPlainJSONObject(parsed)) {
-      if (!isError) return parsed;
-      return 'error' in parsed ? parsed : { error: parsed };
+const wrapFunctionResponseText = (text: TextValue, isError: boolean): Record<string, unknown> => {
+  if (typeof text === 'string') {
+    try {
+      const parsed = parseJSONWithRawNumbers(text);
+      if (isPlainJSONObject(parsed)) {
+        if (!isError) return parsed;
+        return 'error' in parsed ? parsed : { error: parsed };
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
     }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
   }
-  return isError ? { error: text } : { output: text };
+  return isError ? { error: asWireText(text) } : { output: asWireText(text) };
 };
 
 interface BuiltToolResult {
@@ -135,10 +144,10 @@ const buildToolResult = (
   let response: Record<string, unknown>;
   const inlineParts: GeminiGenerateContentFunctionResponsePart[] = [];
   let liftedParts: GeminiGenerateContentPart[] = [];
-  if (typeof item.output === 'string') {
+  if (isTextValue(item.output)) {
     response = wrapFunctionResponseText(item.output, isError);
   } else {
-    const texts: string[] = [];
+    const texts: TextValue[] = [];
     const rawLiftedParts: GeminiGenerateContentPart[] = [];
     const liftedKinds = new Set<'image' | 'file' | 'document'>();
     for (const part of item.output) {
@@ -180,8 +189,8 @@ const buildToolResult = (
       ];
     }
 
-    const joinedText = texts.join('');
-    response = joinedText !== ''
+    const joinedText = concatTextValues(...texts);
+    response = isTextValueNonEmpty(joinedText)
       ? wrapFunctionResponseText(joinedText, isError)
       : isError ? { error: liftedPlaceholder } : { output: liftedPlaceholder };
   }
@@ -205,7 +214,7 @@ const userMessageParts = (item: Extract<IRInputClientItem, { type: 'message'; ro
   for (const part of item.content) {
     switch (part.type) {
     case 'text':
-      parts.push({ text: part.text });
+      parts.push({ text: asWireText(part.text) });
       break;
     case 'image':
       parts.push(mediaPart(part.image));
@@ -217,7 +226,7 @@ const userMessageParts = (item: Extract<IRInputClientItem, { type: 'message'; ro
       parts.push(...documentParts(part.document));
       break;
     case 'audio':
-      parts.push({ inlineData: { mimeType: part.audio.media_type, data: part.audio.data } });
+      parts.push({ inlineData: { mimeType: part.audio.media_type, data: asWireText(part.audio.data) } });
       break;
     }
   }
@@ -245,7 +254,7 @@ const assistantParts = (
         parts.push({ text: '' });
       } else {
         for (const part of item.content) {
-          parts.push(part.type === 'text' ? { text: part.text } : { text: part.refusal });
+          parts.push(part.type === 'text' ? { text: asWireText(part.text) } : { text: asWireText(part.refusal) });
         }
       }
       break;
@@ -263,7 +272,7 @@ const assistantParts = (
           // so downstream JSON relays never forward a missing/null field.
           // https://github.com/googleapis/googleapis/blob/bc7e3baa28fbb223fa93782e130260fab8205bfc/google/ai/generativelanguage/v1beta/content.proto
           args: item.type === 'custom_tool_call'
-            ? { input: item.input }
+            ? { input: asWireText(item.input) }
             : item.arguments === undefined ? {} : parseFunctionCallArguments(item.arguments),
         },
         ...(sawFunctionCall ? {} : { thoughtSignature: SKIP_THOUGHT_SIGNATURE_VALIDATOR }),
@@ -341,7 +350,7 @@ const buildConversation = (
       if (item.type === 'instruction' || (item.type === 'message' && item.role !== 'user')) {
         // GenerateContent `contents` only admits `'user'` and `'model'` roles; non-hoisted
         // instruction/system/developer items lower inline into user text parts.
-        (hoisting ? systemParts : userParts).push(...item.content.flatMap(part => (part.text === '' ? [] : [{ text: part.text }])));
+        (hoisting ? systemParts : userParts).push(...item.content.flatMap(part => (!isTextValueNonEmpty(part.text) ? [] : [{ text: asWireText(part.text) }])));
         if (item.type === 'instruction') hoisting = false;
         continue;
       }

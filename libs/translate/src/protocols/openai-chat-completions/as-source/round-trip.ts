@@ -1,8 +1,9 @@
 import type { IRJSONObject, IRJSONValue } from '../../../ir/common/json.ts';
 import type { ReplayContent } from '../../../round-trip/reference/types.ts';
 import type { SidecarOccurrence } from '../../../round-trip/resolve.ts';
-import { collectTextGroups, collectTextPlacementIndex, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
+import { collectTextGroups, collectTextPlacementIndex, collectTextValueGroups, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
 import { createTurnDigestComputer, createTurnDigestVerifier } from '../../../round-trip/turn-digest.ts';
+import { isTextValue, type TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsAssistantExtensions, OpenAIChatCompletionsAssistantMessage, OpenAIChatCompletionsAssistantOutputMessage, OpenAIChatCompletionsToolCallEx } from '@floway-dev/protocols/openai-chat-completions';
 
 type OpenAIChatCompletionsReplayPart = NonNullable<Exclude<OpenAIChatCompletionsSourceAssistantTurn['content'], string>>[number];
@@ -94,20 +95,20 @@ export const computeOpenAIChatCompletionsTurnDigest = createTurnDigestComputer(c
 
 export const collectOpenAIChatCompletionsReplayContents = (turn: OpenAIChatCompletionsSourceAssistantTurn): ReplayContent[] => {
   const candidates: ReplayContent[] = [];
-  const collectString = (value: string | null | undefined): void => {
-    if (typeof value === 'string') candidates.push(value);
+  const collectText = (value: TextValue | null | undefined): void => {
+    if (isTextValue(value)) candidates.push(value);
   };
-  if (typeof turn.content === 'string') collectString(turn.content);
+  if (isTextValue(turn.content)) collectText(turn.content);
   else if (Array.isArray(turn.content)) {
-    for (const channel of collectTextGroups(turn.content, chatCompletionsTextGroup).values()) candidates.push(channel.text);
+    for (const text of collectTextValueGroups(turn.content, chatCompletionsTextGroup).values()) candidates.push(text);
   }
-  collectString(turn.refusal);
-  for (const field of reasoningFields) collectString(turn[field]);
+  collectText(turn.refusal);
+  for (const field of reasoningFields) collectText(turn[field]);
   for (const value of reasoningDetails(turn)) {
-    if (isRecord(value) && value.type === 'reasoning.summary' && typeof value.summary === 'string') candidates.push(value.summary);
+    if (isRecord(value) && value.type === 'reasoning.summary' && isTextValue(value.summary)) candidates.push(value.summary);
   }
-  if (turn.function_call != null) collectString(turn.function_call.arguments);
-  for (const call of turn.tool_calls ?? []) collectString(call.type === 'function' ? call.function.arguments : call.custom.input);
+  if (turn.function_call != null) collectText(turn.function_call.arguments);
+  for (const call of turn.tool_calls ?? []) collectText(call.type === 'function' ? call.function.arguments : call.custom.input);
   return candidates;
 };
 

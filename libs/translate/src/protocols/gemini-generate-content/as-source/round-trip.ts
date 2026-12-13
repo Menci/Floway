@@ -1,7 +1,7 @@
 import type { IRJSONObject } from '../../../ir/common/json.ts';
 import type { ReplayContent } from '../../../round-trip/reference/types.ts';
 import type { SidecarOccurrence } from '../../../round-trip/resolve.ts';
-import { collectTextGroups, collectTextPlacementIndex, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
+import { collectTextGroups, collectTextPlacementIndex, collectTextValueGroups, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
 import { createTurnDigestComputer, createTurnDigestVerifier } from '../../../round-trip/turn-digest.ts';
 import { isPlainJSONObject, requireJSONObject } from '../../../shared/json/object.ts';
 import type { GeminiGenerateContentContent, GeminiGenerateContentPart } from '@floway-dev/protocols/gemini-generate-content';
@@ -53,8 +53,8 @@ export const computeGeminiGenerateContentTurnDigest = createTurnDigestComputer(g
 export const collectGeminiGenerateContentReplayContents = (turn: GeminiGenerateContentSourceAssistantTurn): ReplayContent[] => {
   const candidates: ReplayContent[] = [];
   for (const content of turn) {
-    const visible = collectTextGroups(content.parts ?? [], geminiVisibleTextGroup).get('visible');
-    if (visible !== undefined) candidates.push(visible.text);
+    const visible = collectTextValueGroups(content.parts ?? [], geminiVisibleTextGroup).get('visible');
+    if (visible !== undefined) candidates.push(visible);
     for (const part of content.parts ?? []) {
       if (part.inlineData !== undefined) candidates.push(part.inlineData.data);
       if (part.audioTranscription !== undefined) candidates.push(part.audioTranscription.text);

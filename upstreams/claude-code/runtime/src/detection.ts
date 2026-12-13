@@ -135,6 +135,7 @@ const extractSystemTexts = (body: AnthropicMessagesPayload): string[] => {
   const { system } = body;
   if (!system) return [];
   if (typeof system === 'string') return [system];
+  if (!Array.isArray(system)) return [];
   // Mirrors sub2api `claude_code_validator.go:175-178`: hand-crafted
   // payloads can land here with a structured `system` block whose `.text`
   // is missing or non-string, and the detector must skip those rather

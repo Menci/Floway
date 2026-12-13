@@ -3,12 +3,14 @@
 // Prompt-cache keys are a separate mechanism.
 // https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching
 
+import { asWireText } from '../../../shared/wire-text.ts';
 import type {
   AnthropicMessagesCacheControl,
   AnthropicMessagesMessage,
   AnthropicMessagesTextBlockParam,
   AnthropicMessagesTool,
 } from '@floway-dev/protocols/anthropic-messages';
+import { isTextValue } from '@floway-dev/protocols/common';
 
 const ephemeralCacheControl = (): AnthropicMessagesCacheControl => ({ type: 'ephemeral' });
 
@@ -35,8 +37,8 @@ export const applyLastMessageCacheBreakpoint = (messages: AnthropicMessagesMessa
   for (let m = messages.length - 1; m >= 0; m--) {
     const message = messages[m];
 
-    if (typeof message.content === 'string') {
-      const block: AnthropicMessagesTextBlockParam = { type: 'text', text: message.content, cache_control: ephemeralCacheControl() };
+    if (isTextValue(message.content)) {
+      const block: AnthropicMessagesTextBlockParam = { type: 'text', text: asWireText(message.content), cache_control: ephemeralCacheControl() };
       message.content = [block];
       return;
     }

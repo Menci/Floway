@@ -24,6 +24,12 @@ import { lowerOpenAIResponsesAgentMessageContent } from '../../../lowering/opena
 import { lowerOpenAIResponsesStandaloneToolOutputContent } from '../../../lowering/openai-responses/standalone-tool-output.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
+import {
+  isLazyText,
+  isTextValue,
+  isTextValueNonEmpty,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -33,15 +39,15 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 
 const imageMedia = (part: Extract<OpenAIResponsesInputContent, { type: 'input_image' }>): IRInputMedia => {
-  if (typeof part.image_url === 'string') return { source_kind: 'url', url: part.image_url };
+  if (isTextValue(part.image_url)) return { source_kind: 'url', url: part.image_url };
   if (typeof part.file_id === 'string') return { source_kind: 'file', file_id: part.file_id };
   throw new TranslateInputException('An OpenAI Responses input_image requires image_url or file_id.');
 };
 
 const fileMedia = (part: Extract<OpenAIResponsesInputContent, { type: 'input_file' }>): IRInputMedia => {
   if (typeof part.file_id === 'string') return { source_kind: 'file', file_id: part.file_id };
-  if (typeof part.file_url === 'string') return { source_kind: 'url', url: part.file_url };
-  if (typeof part.file_data === 'string') {
+  if (isTextValue(part.file_url)) return { source_kind: 'url', url: part.file_url };
+  if (isTextValue(part.file_data)) {
     return { source_kind: 'data', data: part.file_data };
   }
   throw new TranslateInputException('An OpenAI Responses input_file requires file_id, file_url, or file_data.');
@@ -63,12 +69,12 @@ const userContentPart = (part: OpenAIResponsesInputContent): IRInputUserContentP
   }
 };
 
-const userContent = (content: string | OpenAIResponsesInputContent[]): IRInputUserContentPart[] => typeof content === 'string'
-  ? content === '' ? [] : [{ type: 'text', text: content }]
+const userContent = (content: TextValue | OpenAIResponsesInputContent[]): IRInputUserContentPart[] => isTextValue(content)
+  ? !isTextValueNonEmpty(content) ? [] : [{ type: 'text', text: content }]
   : content.map(userContentPart);
 
-const textPartsToIR = (message: OpenAIResponsesInputMessage): IRInputTextPart[] => typeof message.content === 'string'
-  ? message.content === '' ? [] : [{ type: 'text', text: message.content }]
+const textPartsToIR = (message: OpenAIResponsesInputMessage): IRInputTextPart[] => isTextValue(message.content)
+  ? !isTextValueNonEmpty(message.content) ? [] : [{ type: 'text', text: message.content }]
   : message.content.map(part => {
       if (part.type !== 'input_text' && part.type !== 'output_text') {
         throw new TranslateInputException(`Invalid '${part.type}' content part in ${message.role} message. Only 'input_text' content parts are supported in ${message.role} messages on this model.`);
@@ -78,7 +84,7 @@ const textPartsToIR = (message: OpenAIResponsesInputMessage): IRInputTextPart[] 
 
 // String content becomes one text part, including an empty string. Arrays preserve their listed parts;
 // an empty list still retains the enclosing assistant message and turn.
-const assistantContent = (message: Extract<OpenAIResponsesInputMessage, { role: 'assistant' }>): IRInputAssistantContentPart[] => typeof message.content === 'string'
+const assistantContent = (message: Extract<OpenAIResponsesInputMessage, { role: 'assistant' }>): IRInputAssistantContentPart[] => isTextValue(message.content)
   ? [{ type: 'text', text: message.content }]
   : message.content.map(part => {
       if (part.type === 'input_text' || part.type === 'output_text') return { type: 'text' as const, text: part.text };
@@ -88,7 +94,7 @@ const assistantContent = (message: Extract<OpenAIResponsesInputMessage, { role: 
       throw new TranslateInputException(`Cannot translate ${part.type} assistant content.`);
     });
 
-const toolResultContent = (output: string | readonly OpenAIResponsesInputContent[]): string | readonly IRInputToolResultContentPart[] => typeof output === 'string'
+const toolResultContent = (output: TextValue | readonly OpenAIResponsesInputContent[]): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(output)
   ? output
   : output.map(part => {
       if (part.type === 'input_audio') throw new TranslateInputException('Codex input_audio tool outputs require a native OpenAI Responses upstream.');
@@ -98,7 +104,8 @@ const toolResultContent = (output: string | readonly OpenAIResponsesInputContent
     });
 
 const unsupportedItem = (item: CanonicalOpenAIResponsesInputItem): never => {
-  throw new TranslateInputException(`Invalid input item: ${JSON.stringify(item)}`);
+  const rendered = JSON.stringify(item, (_key, value: unknown) => (isLazyText(value) ? '<lazy-text>' : value));
+  throw new TranslateInputException(`Invalid input item: ${rendered}`);
 };
 
 const assistantItems = (items: readonly CanonicalOpenAIResponsesInputItem[]): IRInputAssistantItem[] => items.map((item): IRInputAssistantItem | undefined => {
@@ -114,8 +121,8 @@ const assistantItems = (items: readonly CanonicalOpenAIResponsesInputItem[]): IR
   }
   case 'reasoning':
   {
-    const summary = item.summary.flatMap(part => part.text === '' ? [] : [part.text]);
-    const content = (item.content ?? []).flatMap(part => part.text === '' ? [] : [part.text]);
+    const summary = item.summary.flatMap(part => !isTextValueNonEmpty(part.text) ? [] : [part.text]);
+    const content = (item.content ?? []).flatMap(part => !isTextValueNonEmpty(part.text) ? [] : [part.text]);
     // No readable text means nothing any target could replay.
     if (summary.length === 0 && content.length === 0) return undefined;
     return { type: 'reasoning' as const, ...(summary.length === 0 ? {} : { summary }), ...(content.length === 0 ? {} : { content }) };
@@ -180,9 +187,10 @@ const clientItems = (items: readonly CanonicalOpenAIResponsesInputItem[], startI
   }
 });
 
-const openaiResponsesInstructionsToIR = (instructions: string | null | undefined): IRInputTurn | undefined => instructions
-  ? { kind: 'client', items: [{ type: 'instruction', content: [{ type: 'text', text: instructions }] }] }
-  : undefined;
+const openaiResponsesInstructionsToIR = (instructions: TextValue | null | undefined): IRInputTurn | undefined =>
+  instructions != null && isTextValueNonEmpty(instructions)
+    ? { kind: 'client', items: [{ type: 'instruction', content: [{ type: 'text', text: instructions }] }] }
+    : undefined;
 
 const openaiResponsesTurnToIR = (turn: OpenAIResponsesConversationTurn, startIndex: number): IRInputTurn[] => {
   const items = turn.items;
