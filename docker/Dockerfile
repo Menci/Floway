@@ -8,8 +8,8 @@ ARG NODE_VERSION=26.15.0
 FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-trixie-slim AS web-build
 WORKDIR /app
 
-# Node.js 25+ no longer distributes Corepack, so install the pinned
-# packageManager directly.
+# Node.js 25+ does not ship Corepack, so install the pinned packageManager
+# directly.
 # https://github.com/nodejs/node/blob/d818f1a89471e73fe9d139b743784b7a9d24224c/doc/changelogs/CHANGELOG_V25.md#L1363
 COPY package.json ./
 RUN set -eu; \
@@ -26,12 +26,6 @@ COPY web ./web
 RUN pnpm install --frozen-lockfile --ignore-scripts --filter @floway-dev/web...
 RUN pnpm run build:web
 
-# Install only `@floway-dev/platform-node`'s production workspace closure so
-# the server image excludes `web/*` dependencies, `tools/`, and devDependencies
-# such as `wrangler -> miniflare -> sharp`.
-# `--ignore-scripts` bypasses the root `prepare: husky` hook whose binary
-# lives in devDependencies; nothing else in the tree needs an install
-# script (sharp 0.33+ ships prebuilts through optional deps).
 FROM node:${NODE_VERSION}-trixie-slim AS server
 WORKDIR /app
 
@@ -48,6 +42,12 @@ COPY upstreams ./upstreams
 COPY gateway ./gateway
 COPY platforms/node ./platforms/node
 
+# Install only `@floway-dev/platform-node`'s production workspace closure so
+# the server image excludes `web/*` dependencies, `tools/`, and devDependencies
+# such as `wrangler -> miniflare -> sharp`.
+# `--ignore-scripts` bypasses the root `prepare: husky` hook whose binary
+# lives in devDependencies; nothing else in the tree needs an install
+# script (sharp 0.33+ ships prebuilts through optional deps).
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts --filter @floway-dev/platform-node...
 COPY --from=web-build /app/web/app/dist/client ./web/app/dist/client
 # The former nginx dashboard image exposed the repository license at /LICENSE.

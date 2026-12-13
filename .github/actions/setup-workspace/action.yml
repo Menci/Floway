@@ -4,7 +4,7 @@ description: Install the Node.js release the server image ships and the locked d
 runs:
   using: composite
   steps:
-    # Node.js 25+ no longer distributes Corepack, so install the packageManager
+    # Node.js 25+ does not ship Corepack, so install the packageManager
     # declared in package.json before setup-node configures the pnpm cache.
     # https://github.com/nodejs/node/blob/d818f1a89471e73fe9d139b743784b7a9d24224c/doc/changelogs/CHANGELOG_V25.md#L1363
     - name: Set up pnpm

@@ -47,7 +47,11 @@ const dialRaw = async (port: number): Promise<{ readable: ReadableStream<Uint8Ar
     readable: new ReadableStream<Uint8Array>({
       start(controller) {
         socket.on('data', chunk => {
-          if (typeof chunk === 'string') throw new TypeError('Expected binary chunk from raw socket');
+          if (typeof chunk === 'string') {
+            controller.error(new TypeError('Expected binary chunk from raw socket'));
+            socket.destroy();
+            return;
+          }
           controller.enqueue(new Uint8Array(chunk));
         });
         socket.on('end', () => controller.close());
