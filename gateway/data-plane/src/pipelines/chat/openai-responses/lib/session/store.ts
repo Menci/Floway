@@ -60,6 +60,7 @@ export interface OpenAIResponsesStatefulStore {
   readonly apiKeyId: string;
   readonly polyHashKey: PolyHashKey;
   readonly writesState: boolean;
+  readonly writesDurableState: boolean;
   prepareDeferredSnapshot(id: string): Promise<PrepareDeferredSnapshotResult>;
   expandDeferredSnapshot(): Promise<readonly StoredOpenAIResponsesItem[] | null>;
   loadSnapshot(id: string): Promise<StoredOpenAIResponsesSnapshot | null>;
@@ -102,6 +103,10 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
 
   get writesState(): boolean {
     return this.options.writes.length > 0;
+  }
+
+  get writesDurableState(): boolean {
+    return this.options.writes.some(write => write.durable);
   }
 
   async prepareDeferredSnapshot(id: string): Promise<PrepareDeferredSnapshotResult> {

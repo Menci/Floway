@@ -161,7 +161,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const resourceSources = {
       request: extractResponseResourceRequestDefaults(payload),
       createdAt,
-      stored: store.writesState,
+      stored: store.writesDurableState,
     };
 
     const turnCall = ctx.scope.run(
