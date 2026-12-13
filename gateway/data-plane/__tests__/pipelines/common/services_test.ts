@@ -9,10 +9,7 @@ import {
   affinityCodecFor,
   sidecarCodecFactoryFor,
 } from '../../../src/pipelines/chat/common/index.ts';
-import {
-  createGatewayServices,
-  upstreamResponsesPrefixHashKeyFor,
-} from '../../../src/pipelines/common/services.ts';
+import { createGatewayServices } from '../../../src/pipelines/common/services.ts';
 import { createOnDemandFetcherFactory } from '@floway-dev/gateway-dial';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
@@ -226,9 +223,8 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         expect(sub.auth).toBe(services.auth);
         expect(sidecarCodecFactoryFor(sub)).toBe(sidecarCodecFactoryFor(services));
         expect(affinityCodecFor(sub)).toBe(affinityCodecFor(services));
-        expect(upstreamResponsesPrefixHashKeyFor(sub)).toBe(upstreamResponsesPrefixHashKeyFor(services));
+        expect(services.responsesSession?.prefixHashKey).toBeDefined();
         expect(sub.responsesSession?.prefixHashKey).toBe(services.responsesSession?.prefixHashKey);
-        expect(services.responsesSession?.prefixHashKey).toBe(upstreamResponsesPrefixHashKeyFor(services));
         expect(sub.externalResourceFetcher).toBe(services.externalResourceFetcher);
         expect(sub.localWebSearch).toBe(services.localWebSearch);
 

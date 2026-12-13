@@ -42,11 +42,7 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export { type SseStreamHandlers } from './lib/sse-stream.ts';
-export {
-  createGatewayServices,
-  upstreamResponsesPrefixHashKeyFor,
-  type ReauthenticateResult,
-} from './services.ts';
+export { createGatewayServices, type ReauthenticateResult } from './services.ts';
 export {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,

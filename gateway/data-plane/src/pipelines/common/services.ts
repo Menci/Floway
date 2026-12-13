@@ -31,13 +31,11 @@ import {
 // secret-derived state when the request finishes.
 const responsesPrefixHashKeyCache = new WeakMap<GatewayAuth, PolyHashKey>();
 
-export const upstreamResponsesPrefixHashKeyFor = (
-  services: Pick<GatewayServices, 'auth'>,
-): PolyHashKey => {
-  let key = responsesPrefixHashKeyCache.get(services.auth);
+const responsesPrefixHashKeyFor = (auth: GatewayAuth): PolyHashKey => {
+  let key = responsesPrefixHashKeyCache.get(auth);
   if (key === undefined) {
-    key = deriveUpstreamResponsesPrefixHashKey(serverSecretBytes(services.auth.apiKey.serverSecret));
-    responsesPrefixHashKeyCache.set(services.auth, key);
+    key = deriveUpstreamResponsesPrefixHashKey(serverSecretBytes(auth.apiKey.serverSecret));
+    responsesPrefixHashKeyCache.set(auth, key);
   }
   return key;
 };
@@ -149,7 +147,7 @@ export const createGatewayServices = (options: {
     responsesSession: createScopedResponsesSessionStore(
       bindings.repo.upstreamResponsesState,
       auth.apiKey.id,
-      () => upstreamResponsesPrefixHashKeyFor({ auth }),
+      () => responsesPrefixHashKeyFor(auth),
     ),
     gatewayRepo: bindings.repo,
     imageProcessor: bindings.imageProcessor,

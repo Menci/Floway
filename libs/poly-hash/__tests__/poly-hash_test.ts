@@ -1,22 +1,18 @@
 import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
 import { describe, expect, it } from 'vitest';
 
 import {
   combinePolyHash,
   createPolyHasher,
-  decodePolyHashDigestHex,
   derivePolyHashKey,
   EMPTY_POLY_HASH_DIGEST,
-  encodePolyHashDigestHex,
-  finalizePolyHashBytes,
   finalizePolyHashHex,
   hashBytes,
   hashUtf8String,
-  POLY130_PRIME,
   type PolyHashDigest,
 } from '../src/index.ts';
 
+const REFERENCE_PRIME = (1n << 130n) - 5n;
 const textEncoder = new TextEncoder();
 
 const referenceR = (secret: string | Uint8Array, domain: string): bigint => {
@@ -39,13 +35,13 @@ const referenceR = (secret: string | Uint8Array, domain: string): bigint => {
   const seed = sha256(buf);
   let value = 0n;
   for (const b of seed) value = (value << 8n) | BigInt(b);
-  return (value % (POLY130_PRIME - 1n)) + 1n;
+  return (value % (REFERENCE_PRIME - 1n)) + 1n;
 };
 
 const referenceHashBytes = (r: bigint, bytes: Uint8Array): PolyHashDigest => {
   let acc = 0n;
   for (const byte of bytes) {
-    acc = (acc * r + BigInt(byte)) % POLY130_PRIME;
+    acc = (acc * r + BigInt(byte)) % REFERENCE_PRIME;
   }
   return { hash: acc, byteLength: bytes.byteLength };
 };
@@ -90,7 +86,6 @@ describe('@floway-dev/poly-hash', () => {
     const key = derivePolyHashKey(secret, domain);
     const r = referenceR(secret, domain);
 
-    expect(POLY130_PRIME).toBe(0x3fffffffffffffffffffffffffffffffbn);
     expect(hashBytes(key, new Uint8Array(0))).toEqual(EMPTY_POLY_HASH_DIGEST);
     expect(hashUtf8String(key, '')).toEqual(EMPTY_POLY_HASH_DIGEST);
 
@@ -138,7 +133,6 @@ describe('@floway-dev/poly-hash', () => {
     for (const hex of finalized) {
       expect(hex).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(bytesToHex(finalizePolyHashBytes(key, zeroA))).toBe(finalizePolyHashHex(key, zeroA));
   });
 
   it('satisfies associative concatenation laws across small, multi-block, and >2^32 byteLength values', () => {
@@ -164,10 +158,10 @@ describe('@floway-dev/poly-hash', () => {
     expect(combinePolyHash(key, dd, da)).toEqual(da);
 
     // Exercise exact high-32-bit exponentiation (> 2^32) and carry boundaries near p - 1.
-    const leftEdge: PolyHashDigest = { hash: POLY130_PRIME - 1n, byteLength: 100 };
-    const rightBigLen: PolyHashDigest = { hash: POLY130_PRIME - 2n, byteLength: 0x1_0000_0105 };
+    const leftEdge: PolyHashDigest = { hash: REFERENCE_PRIME - 1n, byteLength: 100 };
+    const rightBigLen: PolyHashDigest = { hash: REFERENCE_PRIME - 2n, byteLength: 0x1_0000_0105 };
     const combined = combinePolyHash(key, leftEdge, rightBigLen);
-    const expectedHash = (leftEdge.hash * referenceModPow(r, BigInt(rightBigLen.byteLength), POLY130_PRIME) + rightBigLen.hash) % POLY130_PRIME;
+    const expectedHash = (leftEdge.hash * referenceModPow(r, BigInt(rightBigLen.byteLength), REFERENCE_PRIME) + rightBigLen.hash) % REFERENCE_PRIME;
     expect(combined).toEqual({
       hash: expectedHash,
       byteLength: leftEdge.byteLength + rightBigLen.byteLength,
@@ -185,6 +179,9 @@ describe('@floway-dev/poly-hash', () => {
       'a'.repeat(257),
       'a'.repeat(1024),
       'café naïve résumé',
+      // Short (< 256 code units) 3-byte BMP strings exercising the inline encoder and block flush.
+      '你好世界',
+      '中'.repeat(100),
       '你好世界，Floway 高性能前缀哈希！'.repeat(40),
       '🚀🎉🧪🔥'.repeat(100),
       `${'x'.repeat(254)}🚀${'y'.repeat(300)}`,
@@ -255,13 +252,41 @@ describe('@floway-dev/poly-hash', () => {
       .updateUtf8String(part7);
     expect(resumed.digest()).toEqual(expected);
 
-    // Arbitrary 1-byte and 7-byte streaming splits match one-shot byte hashing.
+    // Short (< 256 code units) ASCII chunks crossing the 256-byte buffer flush boundary.
+    const shortA = 'a'.repeat(200);
+    const shortB = 'b'.repeat(100);
+    expect(
+      createPolyHasher(key).updateUtf8String(shortA).updateUtf8String(shortB).digest(),
+    ).toEqual(hashUtf8String(key, `${shortA}${shortB}`));
+
+    // 1-byte and 7-byte streaming splits match one-shot byte hashing.
     const payload = deterministicBytes(600, 99);
-    const byteByByte = createPolyHasher(key);
-    for (let i = 0; i < payload.byteLength; i += 7) {
-      byteByByte.updateBytes(payload.subarray(i, Math.min(payload.byteLength, i + 7)));
+    const expectedPayload = hashBytes(key, payload);
+    const oneByteHasher = createPolyHasher(key);
+    for (let i = 0; i < payload.byteLength; i++) {
+      oneByteHasher.updateBytes(payload.subarray(i, i + 1));
     }
-    expect(byteByByte.digest()).toEqual(hashBytes(key, payload));
+    expect(oneByteHasher.digest()).toEqual(expectedPayload);
+
+    const sevenByteHasher = createPolyHasher(key);
+    for (let i = 0; i < payload.byteLength; i += 7) {
+      sevenByteHasher.updateBytes(payload.subarray(i, Math.min(payload.byteLength, i + 7)));
+    }
+    expect(sevenByteHasher.digest()).toEqual(expectedPayload);
+
+    // 1-byte / mid-codepoint UTF-8 byte splits match `hashUtf8String` via both `updateBytes` and `combinePolyHash`.
+    const multiByteText = 'a中文🚀z';
+    const multiByteRaw = textEncoder.encode(multiByteText);
+    const expectedMultiByte = hashUtf8String(key, multiByteText);
+    const splitBytesHasher = createPolyHasher(key);
+    let combinedByByte = EMPTY_POLY_HASH_DIGEST;
+    for (let i = 0; i < multiByteRaw.byteLength; i++) {
+      const slice = multiByteRaw.subarray(i, i + 1);
+      splitBytesHasher.updateBytes(slice);
+      combinedByByte = combinePolyHash(key, combinedByByte, hashBytes(key, slice));
+    }
+    expect(splitBytesHasher.digest()).toEqual(expectedMultiByte);
+    expect(combinedByByte).toEqual(expectedMultiByte);
   });
 
   it('isolates distinct secrets, domains, and domain/secret framing boundaries', () => {
@@ -287,28 +312,11 @@ describe('@floway-dev/poly-hash', () => {
       .not.toBe(finalizePolyHashHex(key2, EMPTY_POLY_HASH_DIGEST));
   });
 
-  it('round-trips digest hex encoding and rejects malformed or out-of-range digests', () => {
-    const key = derivePolyHashKey('codec-secret', 'floway:codec:v1');
-    const digests: readonly PolyHashDigest[] = [
-      EMPTY_POLY_HASH_DIGEST,
-      hashUtf8String(key, 'hello'),
-      { hash: POLY130_PRIME - 1n, byteLength: Number.MAX_SAFE_INTEGER },
-      { hash: 0n, byteLength: 42 },
-    ];
-    for (const digest of digests) {
-      const encoded = encodePolyHashDigestHex(digest);
-      expect(decodePolyHashDigestHex(encoded)).toEqual(digest);
-    }
-
-    expect(() => decodePolyHashDigestHex('')).toThrow(TypeError);
-    expect(() => decodePolyHashDigestHex('not-hex:1')).toThrow(TypeError);
-    expect(() => decodePolyHashDigestHex(`${'0'.repeat(33)}:01`)).toThrow(TypeError);
-    expect(() => decodePolyHashDigestHex('3fffffffffffffffffffffffffffffffb:1')).toThrow(RangeError);
-    expect(() => decodePolyHashDigestHex(`${'0'.repeat(32)}1:0`)).toThrow(RangeError);
-    expect(() => decodePolyHashDigestHex(`${'0'.repeat(33)}:20000000000000`)).toThrow(RangeError);
+  it('rejects out-of-range or inconsistent digests', () => {
+    const key = derivePolyHashKey('validation-secret', 'floway:validation:v1');
 
     expect(() => combinePolyHash(key, { hash: -1n, byteLength: 1 }, EMPTY_POLY_HASH_DIGEST)).toThrow(RangeError);
-    expect(() => combinePolyHash(key, { hash: POLY130_PRIME, byteLength: 1 }, EMPTY_POLY_HASH_DIGEST)).toThrow(RangeError);
+    expect(() => combinePolyHash(key, { hash: REFERENCE_PRIME, byteLength: 1 }, EMPTY_POLY_HASH_DIGEST)).toThrow(RangeError);
     expect(() => combinePolyHash(key, { hash: 1n, byteLength: 0 }, EMPTY_POLY_HASH_DIGEST)).toThrow(RangeError);
     expect(() => combinePolyHash(key, { hash: 1n, byteLength: -1 }, EMPTY_POLY_HASH_DIGEST)).toThrow(RangeError);
     expect(() => combinePolyHash(key, { hash: 1n, byteLength: 1.5 }, EMPTY_POLY_HASH_DIGEST)).toThrow(RangeError);

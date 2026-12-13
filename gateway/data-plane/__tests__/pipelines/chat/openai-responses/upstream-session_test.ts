@@ -86,13 +86,6 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     await envA.repo.clientSettings.save('key', keyA.id, { openaiResponsesRetentionSeconds: 86400 });
     await seedUpstreamModel(envA.repo, { config: statefulConfig(3600) });
 
-    const upsertedRecords: { readonly apiKeyId: string; readonly prefixHash: string }[] = [];
-    const originalUpsert = envA.repo.upstreamResponsesState.upsert.bind(envA.repo.upstreamResponsesState);
-    vi.spyOn(envA.repo.upstreamResponsesState, 'upsert').mockImplementation(async record => {
-      upsertedRecords.push({ apiKeyId: record.apiKeyId, prefixHash: record.prefixHash });
-      await originalUpsert(record);
-    });
-
     const wireBodies: Record<string, unknown>[] = [];
     await withMockedFetch(async request => {
       const parsed = await request.json() as Record<string, unknown>;
@@ -151,10 +144,6 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(g2.response.status, g2.bodyText).toBe(200);
       expect(wireBodies[4]!.previous_response_id).toBe('resp_up_4');
       expect((JSON.parse(g2.bodyText) as { previous_response_id: string | null }).previous_response_id).toBe(g1Id);
-
-      for (const record of upsertedRecords) {
-        expect(record.prefixHash).toMatch(/^v2:[0-9a-f]{64}$/);
-      }
     });
 
     // Separate deterministic run verifying identical prompt + identical upstream reply

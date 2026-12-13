@@ -123,7 +123,7 @@ export const reduceIntoState = (
   c5 -= q * TWO20;
   c0 += q * FOLD_FACTOR;
 
-  // After folding, c0 < 2^29 so unsigned 32-bit shifts/masks are exact.
+  // After folding, c0 < 2^30 so unsigned 32-bit shifts/masks are exact.
   q = c0 >>> LIMB_BITS;
   c0 &= MASK22;
   c1 += q;
@@ -144,7 +144,7 @@ export const reduceIntoState = (
   c4 &= MASK22;
   c5 += q;
 
-  // If carrying pushed c5 to 2^20, c2..c5 wrapped to 0 and c1 <= 511, so
+  // If carrying pushed c5 to 2^20, c2..c5 wrapped to 0 and c1 < 256, so
   // folding one final 5 into c0 carries at most 1 into c1 without overflowing.
   q = c5 >>> TOP_LIMB_BITS;
   c5 &= MASK20;
@@ -163,7 +163,7 @@ export const reduceIntoState = (
 };
 
 // Computes `state = (state * b + u) mod (2^130 - 5)` in 6x22-bit limbs.
-export const mulAddLimbs = (
+const mulAddLimbs = (
   state: FieldLimbs,
   b0: number,
   b1: number,
@@ -305,7 +305,7 @@ export const mulAddFourLimbFromPower = (
   mulAddFourLimbBlock(state, b0, b1, b2, b3, b4, b5, v0, v1, v2, v3);
 };
 
-export const mulLimbsByPowerEntry = (
+export const mulAddLimbsFromPower = (
   state: FieldLimbs,
   p0: Float64Array,
   p1: Float64Array,

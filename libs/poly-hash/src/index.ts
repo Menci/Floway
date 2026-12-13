@@ -7,7 +7,7 @@ import {
   mulAddFourLimbBlock,
   mulAddFourLimbFromPower,
   mulAddFromTable,
-  mulLimbsByPowerEntry,
+  mulAddLimbsFromPower,
   mulTableEntries,
   packLimbsToFourLimb,
   POLY130_PRIME,
@@ -17,8 +17,6 @@ import {
   writeBigIntToLimbs,
   type FieldLimbs,
 } from './field.ts';
-
-export { POLY130_PRIME } from './field.ts';
 
 const BLOCK_SIZE = 256;
 const UTF8_ENCODE_SLICE_CHARS = 5_120; // <= 5121 * 3 = 15,363 <= 16,384 bytes
@@ -35,7 +33,6 @@ const textEncoder = new TextEncoder();
 const KDF_R_TAG = textEncoder.encode('floway:poly130:r:v1');
 const KDF_FINALIZE_TAG = textEncoder.encode('floway:poly130:f:v1');
 const ONE_SHOT_UTF8_SCRATCH = new Uint8Array(BLOCK_SIZE);
-const POLY_DIGEST_HEX_PATTERN = /^([0-3][0-9a-f]{32}):(0|[1-9a-f][0-9a-f]{0,13})$/;
 
 const POLY_HASH_KEY_INTERNAL = Symbol('floway.polyHashKey');
 
@@ -247,7 +244,6 @@ const absorbPartialBlock = (
   offset: number,
   length: number,
 ): void => {
-  if (length === 0) return;
   addByteLength(state, length);
   const { p0, p1, p2, p3 } = internals;
   let v0 = 0;
@@ -399,9 +395,6 @@ const combineDigestIntoState = (
   internals: PolyHashKeyInternals,
   right: PolyHashDigest,
 ): void => {
-  assertValidDigest(right);
-  if (right.byteLength === 0) return;
-
   addByteLength(state, right.byteLength);
 
   const r0 = Number(right.hash & MASK22_BIG);
@@ -429,7 +422,7 @@ const combineDigestIntoState = (
   }
 
   if (right.byteLength <= BLOCK_SIZE) {
-    mulLimbsByPowerEntry(
+    mulAddLimbsFromPower(
       state,
       internals.p0,
       internals.p1,
@@ -588,7 +581,7 @@ export const createPolyHasher = (
 // Carter-Wegman finalization binds both the 130-bit polynomial value and the
 // 64-bit byteLength under a domain-separated key via SHA-256 so leading zero
 // bytes never collide and observed outputs never leak the polynomial key `r`.
-export const finalizePolyHashBytes = (
+const finalizePolyHashBytes = (
   key: PolyHashKey,
   digest: PolyHashDigest,
 ): Uint8Array => {
@@ -615,21 +608,3 @@ export const finalizePolyHashHex = (
   key: PolyHashKey,
   digest: PolyHashDigest,
 ): string => bytesToHex(finalizePolyHashBytes(key, digest));
-
-export const encodePolyHashDigestHex = (digest: PolyHashDigest): string => {
-  assertValidDigest(digest);
-  return `${digest.hash.toString(16).padStart(33, '0')}:${digest.byteLength.toString(16)}`;
-};
-
-export const decodePolyHashDigestHex = (encoded: string): PolyHashDigest => {
-  const match = POLY_DIGEST_HEX_PATTERN.exec(encoded);
-  if (match === null) {
-    throw new TypeError(`Invalid PolyHashDigest encoding: "${encoded}"`);
-  }
-  const digest: PolyHashDigest = {
-    hash: BigInt(`0x${match[1]!}`),
-    byteLength: Number.parseInt(match[2]!, 16),
-  };
-  assertValidDigest(digest);
-  return digest;
-};

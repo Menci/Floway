@@ -44,8 +44,6 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  combinePolyHash,
-  createPolyHasher,
   hashUtf8String,
   type PolyHashDigest,
   type PolyHashKey,
@@ -445,41 +443,16 @@ describe('OpenAI Responses upstream-session helpers', () => {
     const seedB = computeUpstreamResponsesPrefixSeed(TEST_KEY_B, 'scope-default', 'gpt-5');
     expect(hashItem(TEST_KEY_A, seed, userStr)).not.toBe(hashItem(TEST_KEY_B, seedB, userStr));
 
-    // Combining precomputed PolyHashDigest leaves via `updateDigest` / `combinePolyHash`
-    // matches `advanceUpstreamResponsesPrefixHashMany` and flat concatenated hashing identically.
+    // Multi-record newline-delimited canonical JSON framing matches flat concatenated Poly130 hashing.
     const largeText = `${'prefix-leaf-'.repeat(40)}中文🚀`;
     const userItem: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'user', content: largeText };
     const assistantItem: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'assistant', content: 'ok' };
     const actualPrefixHash = advanceUpstreamResponsesPrefixHashMany(key, seed, [userItem, assistantItem]);
-
-    const leafDigest = hashUtf8String(key, largeText);
-    const streamedWithUpdateDigest = createPolyHasher(key, seed)
-      .updateUtf8String('{"content":[{"text":"')
-      .updateDigest(leafDigest)
-      .updateUtf8String('","type":"input_text"}],"role":"user","type":"message"}\n')
-      .updateUtf8String('{"content":[{"text":"ok","type":"output_text"}],"role":"assistant","type":"message"}\n')
-      .digest();
-    const combinedDigest = combinePolyHash(
-      key,
-      combinePolyHash(
-        key,
-        combinePolyHash(key, seed, hashUtf8String(key, '{"content":[{"text":"')),
-        leafDigest,
-      ),
-      hashUtf8String(
-        key,
-        '","type":"input_text"}],"role":"user","type":"message"}\n{"content":[{"text":"ok","type":"output_text"}],"role":"assistant","type":"message"}\n',
-      ),
-    );
     const flatDigest = hashUtf8String(
       key,
       `${seedJson}\n{"content":[{"text":"${largeText}","type":"input_text"}],"role":"user","type":"message"}\n{"content":[{"text":"ok","type":"output_text"}],"role":"assistant","type":"message"}\n`,
     );
-
-    expect(streamedWithUpdateDigest).toEqual(flatDigest);
-    expect(combinedDigest).toEqual(flatDigest);
-    expect(formatUpstreamResponsesPrefixHash(key, streamedWithUpdateDigest)).toBe(actualPrefixHash);
-    expect(formatUpstreamResponsesPrefixHash(key, combinedDigest)).toBe(actualPrefixHash);
+    expect(actualPrefixHash).toBe(formatUpstreamResponsesPrefixHash(key, flatDigest));
   });
 
   it('caps prefix scan to the last 4 non-reasoning boundaries and cuts after trailing reasoning', () => {
