@@ -6,7 +6,10 @@ import { defaultKeyMarkerChannel } from '../../src/core/markers';
 import { __testing as storeTesting, useUiTextEditorStore } from '../../src/store';
 import { i18n, setLanguage } from '@floway-dev/web-i18n';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
+import { fluentComponents } from '@floway-dev/web-winui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
+
+const { Button, Dropdown, Option, Popover, PopoverSurface, PopoverTrigger } = fluentComponents;
 
 const wrapWithKeyMarkers = defaultKeyMarkerChannel.wrap;
 
@@ -404,5 +407,47 @@ describe('UiTextEditorOverlay', () => {
       expect(panel.querySelector('.floway-scroll-area.floway-ui-text-editor-body-scroll')).not.toBeNull();
       expect(screen.getByText(i18n.t('uiTextEditor.currentEdits'))).toBeTruthy();
     });
+  });
+
+  it('freezes external Fluent Popovers while Alt is held and strips Option text markers', async () => {
+    const onOptionSelect = vi.fn();
+
+    renderInApp(
+      <>
+        <Popover>
+          <PopoverTrigger disableButtonEnhancement>
+            <Button>Open menu</Button>
+          </PopoverTrigger>
+          <PopoverSurface>Frozen body</PopoverSurface>
+        </Popover>
+        <Dropdown aria-label="Sample select" onOptionSelect={onOptionSelect}>
+          <Option text={wrapWithKeyMarkers('Cancel', 'ui.cancel')} value="cancel">
+            {wrapWithKeyMarkers('Cancel', 'ui.cancel')}
+          </Option>
+        </Dropdown>
+        <UiTextEditorOverlay />
+      </>,
+    );
+
+    await waitFor(() => expect(useUiTextEditorStore.getState().initialized).toBe(true));
+
+    const trigger = screen.getByRole('button', { name: 'Open menu' });
+    fireEvent.click(trigger);
+    expect(await screen.findByText('Frozen body')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Alt', altKey: true });
+    fireEvent.click(trigger);
+    expect(screen.getByText('Frozen body')).toBeTruthy();
+
+    fireEvent.keyUp(window, { key: 'Alt', altKey: false });
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByText('Frozen body')).toBeNull());
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Sample select' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Cancel' }));
+    expect(onOptionSelect).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ optionText: 'Cancel', optionValue: 'cancel' }),
+    );
   });
 });

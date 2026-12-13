@@ -28,13 +28,18 @@ import {
   sharedUiTextEditorRegistry,
   type HitTarget,
 } from '../dom-registry';
-import { UiTextEditorInternalContext, setUiTextEditorFreezeActive } from '../freeze-controller';
-import { setUiTextEditorTrackingActive } from '../markers';
+import { setUiTextEditorTrackingActive, stripUiTextEditorMarkers } from '../markers';
 import { isUiTextEditorEnabled } from '../mirror';
 import { SHORT_LANGUAGE_LABELS, useUiTextEditorStore } from '../store';
 import { refreshTranslations, setLanguage, supportedLanguages, type SupportedLanguage } from '@floway-dev/web-i18n';
 import { copyToClipboard, LocalLanguageZiIcon } from '@floway-dev/web-ui';
-import { fluentComponents, winuiLightTheme } from '@floway-dev/web-winui';
+import {
+  FloatingFreezeExemptContext,
+  fluentComponents,
+  setFloatingSurfaceFreeze,
+  setOptionTextNormalizer,
+  winuiLightTheme,
+} from '@floway-dev/web-winui';
 
 const { Button, FluentProvider, Tooltip } = fluentComponents;
 
@@ -258,11 +263,11 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
     altPressedRef.current = altPressed;
     freezeRef.current = freezePopovers;
     uiOpenRef.current = uiOpen;
-    setUiTextEditorFreezeActive(freezePopovers);
+    setFloatingSurfaceFreeze(freezePopovers);
   }, [altPressed, freezePopovers, uiOpen]);
 
   useEffect(() => () => {
-    setUiTextEditorFreezeActive(false);
+    setFloatingSurfaceFreeze(false);
     if (quickCopyTimerRef.current !== null) {
       window.clearTimeout(quickCopyTimerRef.current);
     }
@@ -272,6 +277,7 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
   // bundles so every already-mounted view re-renders with markers captured
   // immediately on page load.
   useEffect(() => {
+    setOptionTextNormalizer(stripUiTextEditorMarkers);
     sharedUiTextEditorRegistry.start(document.body);
     if (isUiTextEditorEnabled()) {
       setUiTextEditorTrackingActive(true);
@@ -282,6 +288,7 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
     });
     return () => {
       sharedUiTextEditorRegistry.stop();
+      setOptionTextNormalizer(null);
     };
   }, [ensureInitialized]);
 
@@ -319,7 +326,7 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
       altPressedRef.current = next;
       const nextFreeze = next || uiOpenRef.current;
       freezeRef.current = nextFreeze;
-      setUiTextEditorFreezeActive(nextFreeze);
+      setFloatingSurfaceFreeze(nextFreeze);
       setAltPressed(next);
     };
 
@@ -550,7 +557,7 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
       data-tabster={JSON.stringify({ modalizer: { id: 'floway-ui-text-editor', isAlwaysAccessible: true, isOthersAccessible: true } })}
       popover="manual"
     >
-      <UiTextEditorInternalContext value={true}>
+      <FloatingFreezeExemptContext value={true}>
         <UiTextEditorPortalContext value={portalRoot}>
           <FluentProvider className="floway-ui-text-editor-provider" theme={theme}>
             {altPressed && hoverTarget && (
@@ -659,7 +666,7 @@ export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme
             />
           </FluentProvider>
         </UiTextEditorPortalContext>
-      </UiTextEditorInternalContext>
+      </FloatingFreezeExemptContext>
     </div>,
     document.body,
   );
