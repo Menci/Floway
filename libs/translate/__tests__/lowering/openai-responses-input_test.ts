@@ -168,7 +168,7 @@ test('lowerOpenAIResponsesAgentMessageContent preserves LazyText input_audio aud
     author: 'voice-agent',
     recipient: 'coordinator',
     content: [
-      { type: 'input_audio', audio_url: lazyAudioUrl as unknown as string },
+      { type: 'input_audio', audio_url: lazyAudioUrl },
     ],
   });
 

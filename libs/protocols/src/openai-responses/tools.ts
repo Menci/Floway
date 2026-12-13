@@ -1,4 +1,5 @@
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesTool } from './index.ts';
+import type { TextValue } from '../common/lazy-text.ts';
 
 // `web_search` ships under four equivalent type values (current + dated
 // + preview + dated-preview). All four name the same hosted tool. The
@@ -14,8 +15,8 @@ export const WEB_SEARCH_HOSTED_TYPE_NAMES = [
 
 export const collectOpenAIResponsesToolEntries = (
   payload: {
-    readonly tools?: CanonicalOpenAIResponsesPayload['tools'];
-    readonly input?: CanonicalOpenAIResponsesPayload['input'];
+    readonly tools?: CanonicalOpenAIResponsesPayload<TextValue>['tools'];
+    readonly input?: CanonicalOpenAIResponsesPayload<TextValue>['input'];
   },
 ): Array<{ tool: OpenAIResponsesTool; path: string }> => [
   ...(payload.tools ?? []).map((tool, index) => ({ tool, path: `tools[${index}]` })),
@@ -27,16 +28,16 @@ export const collectOpenAIResponsesToolEntries = (
 
 export const collectOpenAIResponsesTools = (
   payload: {
-    readonly tools?: CanonicalOpenAIResponsesPayload['tools'];
-    readonly input?: CanonicalOpenAIResponsesPayload['input'];
+    readonly tools?: CanonicalOpenAIResponsesPayload<TextValue>['tools'];
+    readonly input?: CanonicalOpenAIResponsesPayload<TextValue>['input'];
   },
 ): OpenAIResponsesTool[] =>
   collectOpenAIResponsesToolEntries(payload).map(entry => entry.tool);
 
-export const mapOpenAIResponsesTools = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const mapOpenAIResponsesTools = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   transform: (tool: OpenAIResponsesTool) => OpenAIResponsesTool,
-): CanonicalOpenAIResponsesPayload => {
+): CanonicalOpenAIResponsesPayload<TText> => {
   const mapTools = (tools: OpenAIResponsesTool[]): OpenAIResponsesTool[] => tools.map(transform);
   const input = payload.input.map(item => {
     switch (item.type) {
@@ -63,7 +64,7 @@ const fillEmptyNamespaceDescription = (tool: OpenAIResponsesTool): OpenAIRespons
     ? { ...tool, description: `Tools in the ${tool.name} namespace.` }
     : tool;
 
-export const fillEmptyNamespaceDescriptions = (
-  payload: CanonicalOpenAIResponsesPayload,
-): CanonicalOpenAIResponsesPayload =>
+export const fillEmptyNamespaceDescriptions = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+): CanonicalOpenAIResponsesPayload<TText> =>
   mapOpenAIResponsesTools(payload, fillEmptyNamespaceDescription);

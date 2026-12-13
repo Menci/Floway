@@ -1,5 +1,6 @@
 import type * as OfficialBeta from './sdk-beta.ts';
 import type * as Official from './sdk.ts';
+import type { TextValue } from '../common/lazy-text.ts';
 import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 
@@ -103,13 +104,13 @@ export interface OpenAIResponsesPayloadEx extends Omit<OpenAIResponsesPayload, '
 }
 
 // Canonical inputs include documented provider extensions and normalized message discriminators.
-export type CanonicalOpenAIResponsesInputItem =
-  | OpenAIResponsesInputMessage
+export type CanonicalOpenAIResponsesInputItem<TText extends TextValue = string> =
+  | OpenAIResponsesInputMessage<TText>
   | OpenAIResponsesFunctionToolCallItemEx
-  | OpenAIResponsesFunctionCallOutputItem
-  | OpenAIResponsesCustomToolCallItem
-  | OpenAIResponsesCustomToolCallOutputItem
-  | OpenAIResponsesInputReasoningEx
+  | OpenAIResponsesFunctionCallOutputItem<TText>
+  | OpenAIResponsesCustomToolCallItem<TText>
+  | OpenAIResponsesCustomToolCallOutputItem<TText>
+  | OpenAIResponsesInputReasoningEx<TText>
   | OpenAIResponsesConfigurationUpdate
   | OpenAIResponsesItemReference
   | OpenAIResponsesInputWebSearchCall
@@ -121,12 +122,12 @@ export type CanonicalOpenAIResponsesInputItem =
   | OpenAIResponsesInputAdditionalToolsItem
   | OpenAIResponsesProgramItemEx
   | OpenAIResponsesProgramOutputItemEx
-  | OpenAIResponsesInputAgentMessageItemEx
+  | OpenAIResponsesInputAgentMessageItemEx<TText>
   | OpenAIResponsesInputMultiAgentCallItem
   | OpenAIResponsesInputMultiAgentCallOutputItem
   | OpenAIResponsesInputCompactionItemEx
   | OpenAIResponsesCompactionTriggerItem
-  | OpenAIResponsesInputImageGenerationCall
+  | OpenAIResponsesInputImageGenerationCall<TText>
   | OpenAIResponsesCodeInterpreterCallItem
   | OpenAIResponsesLocalShellCallItem
   | OpenAIResponsesLocalShellCallOutputItem
@@ -158,9 +159,9 @@ interface OpenAIResponsesInputMessageFields extends CodexInternalChatMessageMeta
   phase?: OpenAIResponsesMessagePhase;
 }
 
-export type OpenAIResponsesInputMessage = OpenAIResponsesInputMessageFields & (
-  | { role: 'user' | 'system' | 'developer'; content: string | OpenAIResponsesInputContent[] }
-  | { role: 'assistant'; content: string | OpenAIResponsesAssistantInputContent[] }
+export type OpenAIResponsesInputMessage<TText extends TextValue = string> = OpenAIResponsesInputMessageFields & (
+  | { role: 'user' | 'system' | 'developer'; content: TText | OpenAIResponsesInputContent<TText>[] }
+  | { role: 'assistant'; content: TText | OpenAIResponsesAssistantInputContent<TText>[] }
 );
 
 // The request schema's EasyInputMessage makes the constant `type: "message"`
@@ -181,38 +182,62 @@ export type OpenAIResponsesRequestPayloadEx = Omit<OpenAIResponsesPayloadEx, 'in
   input?: string | OpenAIResponsesRequestInputItem[];
 };
 
-export type CanonicalOpenAIResponsesPayload = Omit<OpenAIResponsesPayloadEx, 'input'> & {
-  input: CanonicalOpenAIResponsesInputItem[];
+export type CanonicalOpenAIResponsesPayload<TText extends TextValue = string> = Omit<OpenAIResponsesPayloadEx, 'input'> & {
+  input: CanonicalOpenAIResponsesInputItem<TText>[];
 };
 
 // Replayed history carries assistant output text inside input messages; Codex
 // sends it on every role.
 // https://github.com/openai/codex/blob/24e236514bebcef874c2d38ce5df26164aa50ca4/codex-rs/protocol/src/models.rs#L954-L984
-export type OpenAIResponsesInputText = Omit<OpenWire<Official.ResponseInputTextContent>, 'type'> & { type: 'input_text' | 'output_text' };
+export type OpenAIResponsesInputText<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputTextContent>, 'type' | 'text'> & {
+  type: 'input_text' | 'output_text';
+  text: TText;
+};
 // OpenAI splits this part in two: `ResponseInputImageContent` is the
 // request-side shape and leaves `detail` optional and nullable, while
 // `ResponseInputImage` requires it and is the response-side echo. Omitting
 // `detail` means `auto` on both OpenAI Responses and OpenAI Chat Completions.
 // https://web.archive.org/web/20260730100926/https://developers.openai.com/api/docs/guides/images-vision.md
-export type OpenAIResponsesInputImage = OpenWire<Official.ResponseInputImageContent>;
-export type OpenAIResponsesInputFile = OpenWire<Official.ResponseInputFileContent>;
+export type OpenAIResponsesInputImage<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputImageContent>, 'image_url'> & {
+  image_url?: TText | null;
+};
+export type OpenAIResponsesInputFile<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputFileContent>, 'file_data' | 'file_url'> & {
+  file_data?: TText | null;
+  file_url?: TText | null;
+};
 
 // Codex permits an audio reference beside the OpenAI SDK's text/image/file parts.
 // https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/protocol/src/models.rs#L922-L985
-export type OpenAIResponsesInputAudio = {
+export type OpenAIResponsesInputAudio<TText extends TextValue = string> = {
   type: 'input_audio';
   prompt_cache_breakpoint?: OpenWire<Official.ResponseInputFileContent['prompt_cache_breakpoint']>;
-} & ({ audio_url: string; file_id?: never } | { file_id: string; audio_url?: never });
+} & ({ audio_url: TText; file_id?: never } | { file_id: string; audio_url?: never });
 
-export type OpenAIResponsesInputContent = OpenAIResponsesInputText | OpenAIResponsesInputImage | OpenAIResponsesInputFile | OpenAIResponsesInputAudio;
+export type OpenAIResponsesInputContent<TText extends TextValue = string> =
+  | OpenAIResponsesInputText<TText>
+  | OpenAIResponsesInputImage<TText>
+  | OpenAIResponsesInputFile<TText>
+  | OpenAIResponsesInputAudio<TText>;
 
-export type OpenAIResponsesAssistantInputContent = OpenAIResponsesInputContent | OpenAIResponsesOutputRefusal;
+export type OpenAIResponsesInputRefusal<TText extends TextValue = string> = Omit<OpenAIResponsesOutputRefusal, 'refusal'> & {
+  refusal: TText;
+};
 
-export type OpenAIResponsesToolOutputContent = OpenAIResponsesInputContent;
+export type OpenAIResponsesAssistantInputContent<TText extends TextValue = string> =
+  | OpenAIResponsesInputContent<TText>
+  | OpenAIResponsesInputRefusal<TText>;
+
+export type OpenAIResponsesToolOutputContent<TText extends TextValue = string> = OpenAIResponsesInputContent<TText>;
 
 export type OpenAIResponsesConfigurationUpdate = OpenWire<Official.ResponseConfigurationUpdateItemParam>;
 
-export type OpenAIResponsesReasoningText = OpenWire<Official.ResponseReasoningItem.Content>;
+export type OpenAIResponsesReasoningText<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseReasoningItem.Content>, 'text'> & {
+  text: TText;
+};
+
+export type OpenAIResponsesReasoningSummary<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseReasoningItem.Summary>, 'text'> & {
+  text: TText;
+};
 
 // Reasoning input permits an omitted or null ID. `encrypted_content` is the
 // opaque blob the upstream signs against `(account, id)`. It is never
@@ -221,11 +246,13 @@ export type OpenAIResponsesReasoningText = OpenWire<Official.ResponseReasoningIt
 // volunteers it, and round-trips verbatim so the next-turn signature check
 // passes.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#/components/schemas/ReasoningItemParam
-export type OpenAIResponsesInputReasoning = Omit<OpenWire<Official.ResponseReasoningItem>, 'id'> & CodexInternalChatMessageMetadata & {
+export type OpenAIResponsesInputReasoning<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseReasoningItem>, 'id' | 'summary' | 'content'> & CodexInternalChatMessageMetadata & {
   id?: string | null;
+  summary: OpenAIResponsesReasoningSummary<TText>[];
+  content?: OpenAIResponsesReasoningText<TText>[];
 };
 
-export type OpenAIResponsesInputReasoningEx = OpenAIResponsesInputReasoning & WithOpaqueBlobAffinity<'encrypted_content'>;
+export type OpenAIResponsesInputReasoningEx<TText extends TextValue = string> = OpenAIResponsesInputReasoning<TText> & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 export type OpenAIResponsesToolCaller = OpenWire<Official.ResponseFunctionToolCall.Direct | Official.ResponseFunctionToolCall.Program>;
 
@@ -244,20 +271,21 @@ export type OpenAIResponsesFunctionToolCallItemEx = Omit<OpenAIResponsesFunction
 
 // An output without `call_id` is standalone: it answers no function call and
 // instead names the tool that produced it.
-export type OpenAIResponsesFunctionCallOutputItem = Omit<OpenWire<Official.ResponseInputItem.FunctionCallOutput>, 'output'> & CodexInternalChatMessageMetadata & {
-  output: string | OpenAIResponsesToolOutputContent[];
+export type OpenAIResponsesFunctionCallOutputItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.FunctionCallOutput>, 'output'> & CodexInternalChatMessageMetadata & {
+  output: TText | OpenAIResponsesToolOutputContent<TText>[];
 };
 
 // Codex replays custom tool calls with the item status it observed.
 // https://github.com/openai/codex/blob/24e236514bebcef874c2d38ce5df26164aa50ca4/codex-rs/protocol/src/models.rs#L1289-L1303
-export type OpenAIResponsesCustomToolCallItem = OpenWire<Official.ResponseCustomToolCall> & CodexInternalChatMessageMetadata & {
+export type OpenAIResponsesCustomToolCallItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseCustomToolCall>, 'input'> & CodexInternalChatMessageMetadata & {
+  input: TText;
   status?: OpenWire<Official.ResponseCustomToolCallOutputItem['status']>;
 };
 
 // History replays the output item's status, which the input declaration omits.
 // https://github.com/openai/openai-node/blob/f57c9651c8d22ae82cacca27317cfa7126491011/src/lib/responses/ResponseInputItems.ts#L115-L160
-export type OpenAIResponsesCustomToolCallOutputItem = Omit<OpenWire<Official.ResponseCustomToolCallOutput>, 'output'> & CodexInternalChatMessageMetadata & {
-  output: string | OpenAIResponsesToolOutputContent[];
+export type OpenAIResponsesCustomToolCallOutputItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseCustomToolCallOutput>, 'output'> & CodexInternalChatMessageMetadata & {
+  output: TText | OpenAIResponsesToolOutputContent<TText>[];
   status?: OpenWire<Official.ResponseCustomToolCallOutputItem['status']>;
 };
 
@@ -363,20 +391,32 @@ type AnnotateOpenAIResponsesAgentMessageContent<TContent> =
   TContent extends { type: 'encrypted_content' }
     ? TContent & WithOpaqueBlobAffinity<'encrypted_content'>
     : TContent;
+type ParameterizeAgentMessageContent<TPart, TText extends TextValue> =
+  TPart extends { type: 'encrypted_content' }
+    ? TPart
+    : TPart extends object
+      ? {
+          [P in keyof TPart]: P extends 'text' | 'refusal' | 'image_url' | 'file_data' | 'file_url' | 'audio_url'
+            ? (string extends TPart[P] ? Exclude<TPart[P], string> | TText : TPart[P])
+            : TPart[P];
+        }
+      : TPart;
 type OpenAIResponsesOfficialAgentMessageScreenshot = Extract<OpenAIResponsesOfficialAgentMessageContent, { type: 'computer_screenshot' }>;
-export type OpenAIResponsesAgentMessageContent =
+export type OpenAIResponsesAgentMessageContent<TText extends TextValue = string> = ParameterizeAgentMessageContent<
   | Exclude<OpenAIResponsesOfficialAgentMessageContent, { type: 'computer_screenshot' }>
   | (Omit<OpenAIResponsesOfficialAgentMessageScreenshot, 'detail'> & { detail?: OpenAIResponsesOfficialAgentMessageScreenshot['detail'] })
-  | OpenAIResponsesInputAudio;
+  | OpenAIResponsesInputAudio<TText>,
+  TText
+>;
 
-export type OpenAIResponsesAgentMessageContentEx = AnnotateOpenAIResponsesAgentMessageContent<OpenAIResponsesAgentMessageContent>;
+export type OpenAIResponsesAgentMessageContentEx<TText extends TextValue = string> = AnnotateOpenAIResponsesAgentMessageContent<OpenAIResponsesAgentMessageContent<TText>>;
 
-export type OpenAIResponsesInputAgentMessageItem = Omit<OpenWire<OfficialBeta.BetaResponseInputItem.AgentMessage>, 'content'> & CodexInternalChatMessageMetadata & {
-  content: OpenAIResponsesAgentMessageContent[];
+export type OpenAIResponsesInputAgentMessageItem<TText extends TextValue = string> = Omit<OpenWire<OfficialBeta.BetaResponseInputItem.AgentMessage>, 'content'> & CodexInternalChatMessageMetadata & {
+  content: OpenAIResponsesAgentMessageContent<TText>[];
 };
 
-export type OpenAIResponsesInputAgentMessageItemEx = Omit<OpenAIResponsesInputAgentMessageItem, 'content'> & {
-  content: OpenAIResponsesAgentMessageContentEx[];
+export type OpenAIResponsesInputAgentMessageItemEx<TText extends TextValue = string> = Omit<OpenAIResponsesInputAgentMessageItem<TText>, 'content'> & {
+  content: OpenAIResponsesAgentMessageContentEx<TText>[];
 };
 export type OpenAIResponsesInputMultiAgentCallItem = OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCall>;
 export type OpenAIResponsesInputMultiAgentCallOutputItem = OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCallOutput>;
@@ -399,7 +439,10 @@ export type OpenAIResponsesInputCompactionItemEx = OpenAIResponsesCompactionItem
 
 export type OpenAIResponsesCompactionTriggerItem = OpenWire<Official.ResponseInputItem.CompactionTrigger>;
 
-export type OpenAIResponsesInputImageGenerationCall = OpenWire<Official.ResponseInputItem.ImageGenerationCall> & CodexInternalChatMessageMetadata;
+export type OpenAIResponsesInputImageGenerationCall<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.ImageGenerationCall>, 'result' | 'revised_prompt'> & CodexInternalChatMessageMetadata & {
+  result: TText | null;
+  revised_prompt?: TText | null;
+};
 
 export type OpenAIResponsesCodeInterpreterCallItem = OpenWire<Official.ResponseCodeInterpreterToolCall>;
 

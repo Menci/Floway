@@ -21,7 +21,7 @@ import {
   encodeHex,
   encodeJsonBody,
   isRawNumber,
-  materializeLazyTextInValue,
+  loadAllLazyText,
   parseJSONWithRawNumbers,
   writeJsonStringContent,
   type ExternalBlobRef,
@@ -216,8 +216,8 @@ describe('streaming LazyText JSON ReplayableBody', () => {
 
     const { store, getSpy, getStreamSpy } = makeChunkedBlobStore([['k-sync-check', utf8.bytes]]);
     const body = jsonReplayableBody(payload, store);
-    const materialized = await materializeLazyTextInValue(payload, store);
-    const expected = encodeJsonBody(materialized);
+    const loaded = await loadAllLazyText(payload, store);
+    const expected = encodeJsonBody(loaded);
 
     expect(body.contentLength).toBe(expected.byteLength);
     expect(getStreamSpy).toHaveBeenCalledTimes(0);
@@ -239,7 +239,7 @@ describe('streaming LazyText JSON ReplayableBody', () => {
     expect(getStreamSpy).toHaveBeenCalledTimes(2);
   });
 
-  test('matches materialized jsonByteChunks byte-for-byte across utf8/base64 arbitrary chunk splits and JSON edge cases', async () => {
+  test('matches loaded jsonByteChunks byte-for-byte across utf8/base64 arbitrary chunk splits and JSON edge cases', async () => {
     const utf8Text = `\uFEFFQuote: " Slash: \\ Controls: \u0000\u0008\u0009\u000a\u000c\u000d\u001f CJK: 中文 Emoji: 😀👨‍👩‍👧‍👦 ${'abc\n"'.repeat(120)}`;
     const utf8Entry = await makeUtf8Blob('k-utf8-edge', utf8Text);
 
@@ -295,7 +295,7 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       ...b64Entries.map((entry): readonly [string, Uint8Array] => [entry.blob.fileKey, entry.raw]),
     ];
 
-    const expected = encodeJsonBody(await materializeLazyTextInValue(payload, makeChunkedBlobStore(storeEntries).store));
+    const expected = encodeJsonBody(await loadAllLazyText(payload, makeChunkedBlobStore(storeEntries).store));
 
     // Verify 1-, 2-, 3-, 5-, and 7-byte stream splits (splitting multi-byte UTF-8 and Base64 triplets everywhere).
     for (const chunkSize of [1, 2, 3, 5, 7]) {
@@ -312,10 +312,10 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       expect(getStreamSpy).toHaveBeenCalledTimes(storeEntries.length);
     }
 
-    // Root LazyText (not wrapped in an object/array) matches materialized JSON string.
+    // Root LazyText (not wrapped in an object/array) matches loaded JSON string.
     const { store: rootStore } = makeChunkedBlobStore(storeEntries, 2);
     const rootBody = jsonReplayableBody(lazyUtf8, rootStore);
-    const rootExpected = encodeJsonBody(await materializeLazyTextInValue(lazyUtf8, rootStore));
+    const rootExpected = encodeJsonBody(await loadAllLazyText(lazyUtf8, rootStore));
     expect(rootBody.contentLength).toBe(rootExpected.byteLength);
     expect(await readReplayableBody(rootBody)).toEqual(rootExpected);
 

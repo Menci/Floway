@@ -1,11 +1,11 @@
 import type { OpenAIImageEditReference } from './index.ts';
 import {
-  concatTextValues,
   decodeForgivingBase64,
   encodeBase64,
   isImageMediaType,
   isLazyText,
   isLazyUploadedFile,
+  lazy,
   matchInlineDataUrlPrefix,
   mediaTypeEssence,
   parseBase64ImageDataUrl,
@@ -78,7 +78,7 @@ const jsonReference = (source: OpenAIImagesEditsSource): OpenAIImageEditReferenc
   if (source.type === 'inline' || source.type === 'reference') return source.reference;
   if (isLazyUploadedFile(source.file)) {
     return {
-      image_url: concatTextValues(`data:${source.file.mediaType};base64,`, source.file.lazyBase64),
+      image_url: lazy`data:${source.file.mediaType};base64,${source.file.lazyBase64}`,
     };
   }
   return { image_url: `data:${source.file.mediaType};base64,${encodeBase64(source.file.bytes)}` };

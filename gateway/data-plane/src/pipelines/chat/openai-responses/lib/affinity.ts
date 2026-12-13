@@ -32,6 +32,7 @@ import {
   type OpaqueBlobAffinity,
   type OpaqueBlobAffinitySlots,
   type OpaqueBlobCompatibilityIdentity,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
@@ -70,7 +71,7 @@ interface OpenAIResponsesRequestAnalysis {
 
 type ResponsesTopLevelSlot = 'encrypted_content' | 'fingerprint';
 
-type ResponsesItemWithAffinity = CanonicalOpenAIResponsesInputItem & {
+type ResponsesItemWithAffinity = CanonicalOpenAIResponsesInputItem<TextValue> & {
   readonly [OPAQUE_BLOB_AFFINITY]?: OpaqueBlobAffinitySlots<ResponsesTopLevelSlot>;
 };
 
@@ -82,12 +83,12 @@ const canonicalItemType = (itemType: string): string =>
 const carrierDomain = (itemType: string, slot: string): string =>
   `openai-responses.${canonicalItemType(itemType)}.${slot}`;
 
-const itemInheritsRequiredTarget = (item: CanonicalOpenAIResponsesInputItem): boolean =>
+const itemInheritsRequiredTarget = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean =>
   !isOpenAIResponsesCompactShimItem(item)
   && ['compaction', 'compaction_summary', 'context_compaction', 'program', 'program_output'].includes(item.type);
 
 const blobRequiresOriginalTarget = (
-  item: CanonicalOpenAIResponsesInputItem,
+  item: CanonicalOpenAIResponsesInputItem<TextValue>,
   decoded: DecodedAffinityBlob,
 ): boolean =>
   item.type === 'compaction' || item.type === 'compaction_summary' || item.type === 'context_compaction'
@@ -95,7 +96,7 @@ const blobRequiresOriginalTarget = (
     : itemInheritsRequiredTarget(item);
 
 const affinityRequiresOriginalTarget = (
-  item: CanonicalOpenAIResponsesInputItem,
+  item: CanonicalOpenAIResponsesInputItem<TextValue>,
   affinity: OpaqueBlobAffinity,
 ): boolean =>
   item.type === 'compaction' || item.type === 'compaction_summary' || item.type === 'context_compaction'
@@ -103,7 +104,7 @@ const affinityRequiresOriginalTarget = (
     : itemInheritsRequiredTarget(item);
 
 const opaqueBlobLocations = async (
-  items: readonly CanonicalOpenAIResponsesInputItem[],
+  items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   codec: AffinityCodec,
 ): Promise<OpenAIResponsesBlobLocation[]> => {
   const locations: OpenAIResponsesBlobLocation[] = [];
@@ -141,7 +142,7 @@ const opaqueBlobLocations = async (
 };
 
 const analyzeOpenAIResponsesRequest = (
-  items: readonly CanonicalOpenAIResponsesInputItem[],
+  items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   locations: readonly OpenAIResponsesBlobLocation[],
 ): OpenAIResponsesRequestAnalysis => {
   const locationsByItem = Map.groupBy(locations, location => location.itemIndex);
@@ -232,7 +233,7 @@ const evaluateOpenAIResponsesCandidateRanking = (
 };
 
 export const unwrapOpenAIResponsesAffinity = async <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input'>,
 >(
   payload: TPayload,
   codec: AffinityCodec,
@@ -250,7 +251,7 @@ export const unwrapOpenAIResponsesAffinity = async <
   }
 
   const ownedByItem = Map.groupBy(ownedLocations, location => location.itemIndex);
-  const annotatedInput = payload.input.map((item, itemIndex): CanonicalOpenAIResponsesInputItem => {
+  const annotatedInput = payload.input.map((item, itemIndex): CanonicalOpenAIResponsesInputItem<TextValue> => {
     const itemOwned = ownedByItem.get(itemIndex);
     if (itemOwned === undefined) return item;
 
@@ -279,7 +280,7 @@ export const unwrapOpenAIResponsesAffinity = async <
         };
       });
     }
-    return nextItem as unknown as CanonicalOpenAIResponsesInputItem;
+    return nextItem as unknown as CanonicalOpenAIResponsesInputItem<TextValue>;
   });
 
   const requestAnalysis = analyzeOpenAIResponsesRequest(payload.input, locations);
@@ -292,21 +293,21 @@ export const unwrapOpenAIResponsesAffinity = async <
   };
 };
 
-const hasResponsesItemAffinityAnnotation = (item: CanonicalOpenAIResponsesInputItem): boolean => {
+const hasResponsesItemAffinityAnnotation = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean => {
   if (OPAQUE_BLOB_AFFINITY in item) return true;
   if (item.type !== 'agent_message' || !Array.isArray(item.content)) return false;
   return item.content.some(content => OPAQUE_BLOB_AFFINITY in content);
 };
 
 export const projectOpenAIResponsesAffinityIngress = <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input'>,
 >(
   payload: TPayload,
   target: OpaqueBlobCompatibilityIdentity,
 ): TPayload => {
   if (!payload.input.some(hasResponsesItemAffinityAnnotation)) return payload;
 
-  const input = payload.input.flatMap((item): CanonicalOpenAIResponsesInputItem[] => {
+  const input = payload.input.flatMap((item): CanonicalOpenAIResponsesInputItem<TextValue>[] => {
     if (!hasResponsesItemAffinityAnnotation(item)) return [item];
 
     const itemSlots = (item as ResponsesItemWithAffinity)[OPAQUE_BLOB_AFFINITY];
@@ -345,7 +346,7 @@ export const projectOpenAIResponsesAffinityIngress = <
     }
 
     const { [OPAQUE_BLOB_AFFINITY]: _affinity, ...cleanItem } = item as ResponsesItemWithAffinity;
-    const replacement = { ...cleanItem } as CanonicalOpenAIResponsesInputItem & Record<string, unknown>;
+    const replacement = { ...cleanItem } as CanonicalOpenAIResponsesInputItem<TextValue> & Record<string, unknown>;
     for (const slot of ['encrypted_content', 'fingerprint'] as const) {
       const action = topLevelActions[slot];
       if (action === undefined) continue;
@@ -354,7 +355,7 @@ export const projectOpenAIResponsesAffinityIngress = <
     }
 
     if (contentAffinities.size > 0 && item.type === 'agent_message' && Array.isArray(item.content)) {
-      const agentMessage = replacement as Extract<CanonicalOpenAIResponsesInputItem, { type: 'agent_message' }>;
+      const agentMessage = replacement as Extract<CanonicalOpenAIResponsesInputItem<TextValue>, { type: 'agent_message' }>;
       agentMessage.content = item.content.flatMap((content, contentIndex) => {
         const affinity = contentAffinities.get(contentIndex);
         if (affinity === undefined) return [content];

@@ -2,7 +2,7 @@ import type { GatewayServices } from '../../../common/index.ts';
 import { restoreLoweredStream } from '../../common/index.ts';
 import { openaiResponsesInputError } from '../lib/errors.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import { isLazyText, materializeLazyText } from '@floway-dev/protocols/common';
+import { loadLazyFields, type TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesCustomTools } from '@floway-dev/translate/lowering';
 import {
@@ -17,10 +17,10 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
     provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
   },
   response: {
@@ -33,15 +33,11 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
   execute: async (req, scope) => {
     if (req.model.options.openaiResponsesCustomTools !== 'shim') return await scope.next(req);
 
-    let payload = req.payload;
-    if (payload.input.some(item => item.type === 'custom_tool_call' && isLazyText(item.input))) {
-      const blobCache = new Map<string, Promise<string>>();
-      const input = await Promise.all(payload.input.map(async item =>
-        item.type === 'custom_tool_call' && isLazyText(item.input)
-          ? { ...item, input: await materializeLazyText(item.input, scope.services.fileStore, blobCache) }
-          : item));
-      payload = { ...payload, input };
-    }
+    const payload = await loadLazyFields(
+      req.payload,
+      scope.services.fileStore,
+      (parent, key) => parent.type === 'custom_tool_call' && key === 'input',
+    );
 
     const rewritten = lowerOpenAIResponsesCustomTools(payload);
     if (rewritten.kind === 'unchanged') return await scope.next(req);

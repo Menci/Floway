@@ -495,7 +495,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     });
   });
 
-  it('materializes hydrated LazyText items at route-target before cross-protocol translation to Chat Completions', async () => {
+  it('loads hydrated LazyText items at route-target before cross-protocol translation to Chat Completions', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);

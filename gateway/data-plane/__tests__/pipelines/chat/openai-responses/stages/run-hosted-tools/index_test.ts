@@ -23,6 +23,7 @@ import {
   isLazyUploadedFile,
   sseFrame,
   type LazyText,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   serializeOpenAIImagesEditsJsonPayload,
@@ -161,7 +162,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     const localSearchQueries: string[] = [];
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     let alphaCalls = 0;
 
     const { response, bodyText } = await withStubResponses({
@@ -640,7 +641,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       ],
     });
 
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
@@ -741,7 +742,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     const tinyGifDataUrl = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     let editCalls = 0;
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
@@ -853,7 +854,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     });
 
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
@@ -947,7 +948,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     });
 
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({
       signal: new AbortController().signal,
@@ -1089,7 +1090,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(frames.at(-1)?.data).toBe('[DONE]');
   });
 
-  it('deduplicates shared LazyText blobs across image_generation edit sources and materializes LazyText revised_prompt', async () => {
+  it('deduplicates shared LazyText blobs across image_generation edit sources and loads LazyText revised_prompt', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
@@ -1163,7 +1164,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     const getSpy = vi.spyOn(files, 'get');
     const getStreamSpy = vi.spyOn(files, 'getStream');
-    let forwardedWithTool: CanonicalOpenAIResponsesPayload | undefined;
+    let forwardedWithTool: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
     const withToolRes = await withStubResponses({
       onGenerate: async ({ payload }) => {
         forwardedWithTool = payload;
@@ -1186,7 +1187,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     }));
     expect(withToolRes.response.status, withToolRes.bodyText).toBe(200);
     // Spilled image sources stay lazy (0 get / 0 getStream reads when the tool is not invoked);
-    // only `revised_prompt` is materialized.
+    // only `revised_prompt` is loaded.
     expect(getSpy).toHaveBeenCalledTimes(1);
     expect(getStreamSpy).toHaveBeenCalledTimes(0);
     const synthesizedCall = forwardedWithTool!.input.find(item => item.type === 'function_call');
@@ -1195,10 +1196,10 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       expect(JSON.parse(synthesizedCall.arguments)).toEqual({ prompt: revisedPromptText });
     }
 
-    // Replay-only turn (no hosted image_generation tool) still materializes `revised_prompt` without reading input images.
+    // Replay-only turn (no hosted image_generation tool) still loads `revised_prompt` without reading input images.
     getSpy.mockClear();
     getStreamSpy.mockClear();
-    let forwardedReplayOnly: CanonicalOpenAIResponsesPayload | undefined;
+    let forwardedReplayOnly: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
     const replayOnlyRes = await withStubResponses({
       onGenerate: async ({ payload }) => {
         forwardedReplayOnly = payload;
@@ -1517,7 +1518,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(streamedFormFiles[2]!.bytes).toEqual(jpegBytes);
     expect(streamedFormFiles[3]!.bytes).toEqual(webpBytes);
 
-    // ChatGPT JSON edits preserved LazyText ropes directly without materialization.
+    // ChatGPT JSON edits preserved LazyText ropes directly without loading.
     const chatgptImages = (chatgptJsonPayload!.images as Array<{ image_url: unknown }>);
     expect(chatgptImages).toHaveLength(4);
     for (const [idx, expectedPrefix] of [
@@ -1533,7 +1534,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       });
     }
 
-    // 2. Spilled unsupported GIF source: header sniff detects GIF, materializes & transcodes ONCE
+    // 2. Spilled unsupported GIF source: header sniff detects GIF, loads & transcodes ONCE
     // for duplicate references, and uploads eager image/webp bytes.
     getSpy.mockClear();
     getStreamSpy.mockClear();
@@ -1742,7 +1743,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     // 3c. Mislabeled `data:image/png;base64,<GIF>` overrides MIME via header sniff and transcodes to WebP;
-    // line-wrapped utf8-spilled PNG takes materialize fallback and uploads as eager PNG.
+    // line-wrapped utf8-spilled PNG takes load fallback and uploads as eager PNG.
     getSpy.mockClear();
     streamReads.length = 0;
     transcodeSpy.mockClear();
@@ -1811,7 +1812,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       expect(secondMixed.file.mediaType).toBe('image/png');
       expect(secondMixed.file.bytes).toEqual(pngBytes);
     } else {
-      throw new Error('expected eager materialized PNG from utf8-spilled line-wrapped base64');
+      throw new Error('expected eager loaded PNG from utf8-spilled line-wrapped base64');
     }
   });
 });
