@@ -26,7 +26,7 @@ export const applyRulesToOpenAIChatCompletions = (
   };
 };
 
-export const applyRulesToOpenAIResponses = <TPayload extends OpenAIResponsesPayloadEx>(
+export const applyRulesToOpenAIResponses = <TPayload extends Omit<OpenAIResponsesPayloadEx, 'input'>>(
   body: TPayload,
   rules: AliasRules,
 ): Omit<TPayload, 'reasoning' | 'text' | 'service_tier'> & Pick<OpenAIResponsesPayloadEx, 'reasoning' | 'text' | 'service_tier'> => {

@@ -15,7 +15,7 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
   createRandomOpenAIResponsesItemId,
@@ -87,9 +87,9 @@ const encodeShimCompactionPayload = (text: string): string =>
   } satisfies CanonicalOpenAIResponsesInputItem]);
 
 export const expandShimCompactionItems = <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input'>,
 >(payload: TPayload): TPayload => {
-  const rewritten: CanonicalOpenAIResponsesInputItem[] = [];
+  const rewritten: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
   let changed = false;
   for (const item of payload.input) {
     if (!isOpenAIResponsesCompactionItem(item)) {
@@ -112,7 +112,7 @@ export const expandShimCompactionItems = <
   return changed ? { ...payload, input: rewritten } : payload;
 };
 
-export const containsCompactionTrigger = (input: readonly CanonicalOpenAIResponsesInputItem[]): boolean =>
+export const containsCompactionTrigger = (input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[]): boolean =>
   input.some(item => item.type === 'compaction_trigger');
 
 const summaryTextFrom = (items: readonly OpenAIResponsesOutputItemEx[]): string => {
@@ -245,9 +245,9 @@ export const syntheticStreamFromResult = <S>(
 // falling back once to the legacy system-prompt summarizer when textless).
 // Explicitly cancels every child call so the caller owns zero lingering calls.
 export const runSimulatedCompaction = async (args: {
-  readonly originalPayload: CanonicalOpenAIResponsesPayload;
+  readonly originalPayload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly scope: Pick<Scope, 'open' | 'cancel'>;
-  readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<OpenAIResponsesCompactAttemptOutput>;
+  readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload<TextValue>) => Promise<OpenAIResponsesCompactAttemptOutput>;
 }): Promise<
   | {
     readonly kind: 'ok';
@@ -264,7 +264,7 @@ export const runSimulatedCompaction = async (args: {
   const historyItems = originalPayload.input.filter(item => item.type !== 'compaction_trigger');
 
   const callGenerate = async (
-    input: CanonicalOpenAIResponsesInputItem[],
+    input: CanonicalOpenAIResponsesInputItem<TextValue>[],
   ): Promise<
     | {
       readonly kind: 'turn';

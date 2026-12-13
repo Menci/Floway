@@ -42,11 +42,13 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import { serializeOpenAIImagesEditsJsonPayload } from '@floway-dev/protocols/openai-images';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   createBuildHttpRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   createFilterInboundHeadersStage,
+  createLoadLazyPayloadStage,
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
@@ -65,6 +67,7 @@ export const chatgptAccountSpace = defineSpace<{
 }>();
 
 export const chatgptResponsesContextSpace = defineSpace<{
+  'chatgpt.payload': CanonicalOpenAIResponsesPayload;
   'chatgpt.responsesContext': ChatGPTResponsesRequestContext;
 }>();
 
@@ -123,16 +126,21 @@ export const chatgptPipelines = {
         allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
       }),
       chatgptLoadAccountStage,
+      createLoadLazyPayloadStage({
+        name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:load-lazy-payload`,
+        into: 'chatgpt.payload',
+      }),
       chatgptOpenAIResponsesDeriveContextStage,
       chatgptOpenAIResponsesShapePayloadStage,
       chatgptOpenAIResponsesLiteMembraneStage,
       createBuildHttpRequestStage('openaiResponses', {
         name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
         needs: {
+          'chatgpt.payload': required<CanonicalOpenAIResponsesPayload>(),
           'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
         },
-        consumes: ['chatgpt.responsesContext'],
-        build: ({ model, payload, action, 'chatgpt.responsesContext': context }) => {
+        consumes: ['chatgpt.payload', 'chatgpt.responsesContext'],
+        build: ({ model, action, 'chatgpt.payload': payload, 'chatgpt.responsesContext': context }) => {
           const isCompact = action === 'compact';
           const turnMetadata = buildChatGPTTurnMetadataJson(
             context.identity,

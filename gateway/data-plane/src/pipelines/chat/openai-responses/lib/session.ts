@@ -20,7 +20,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { PolyHashKey } from '@floway-dev/poly-hash';
-import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
+import type { OpenAIErrorBodyEx, TextValue } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
@@ -95,7 +95,7 @@ const finalizedRowForItem = (
 };
 
 export const resolveSessionInput = async <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id' | 'store'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id' | 'store'>,
 >(
   originalPayload: TPayload,
   services: GatewayServices,

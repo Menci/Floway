@@ -16,7 +16,7 @@ import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { createHostScope, createStream, err, ok, type Result } from '@floway-dev/pipeline';
-import { encodeBase64, sseFrame } from '@floway-dev/protocols/common';
+import { encodeBase64, sseFrame, type TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -144,7 +144,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     const localSearchQueries: string[] = [];
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     let alphaCalls = 0;
 
     const { response, bodyText } = await withStubResponses({
@@ -623,7 +623,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       ],
     });
 
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
@@ -724,7 +724,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     const tinyGifDataUrl = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     let editCalls = 0;
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
@@ -836,7 +836,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     });
 
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
@@ -930,7 +930,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     });
 
-    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const seenRounds: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({
       signal: new AbortController().signal,
@@ -1072,7 +1072,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(frames.at(-1)?.data).toBe('[DONE]');
   });
 
-  it('deduplicates shared LazyText blobs across image_generation edit sources and materializes LazyText revised_prompt', async () => {
+  it('deduplicates shared LazyText blobs across image_generation edit sources and loads LazyText revised_prompt', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
@@ -1145,7 +1145,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     const getSpy = vi.spyOn(files, 'get');
-    let forwardedWithTool: CanonicalOpenAIResponsesPayload | undefined;
+    let forwardedWithTool: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
     const withToolRes = await withStubResponses({
       onGenerate: async ({ payload }) => {
         forwardedWithTool = payload;
@@ -1175,9 +1175,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       expect(JSON.parse(synthesizedCall.arguments)).toEqual({ prompt: revisedPromptText });
     }
 
-    // Replay-only turn (no hosted image_generation tool) still materializes `revised_prompt` without reading input images.
+    // Replay-only turn (no hosted image_generation tool) still loads `revised_prompt` without reading input images.
     getSpy.mockClear();
-    let forwardedReplayOnly: CanonicalOpenAIResponsesPayload | undefined;
+    let forwardedReplayOnly: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
     const replayOnlyRes = await withStubResponses({
       onGenerate: async ({ payload }) => {
         forwardedReplayOnly = payload;
