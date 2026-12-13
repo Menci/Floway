@@ -11,7 +11,7 @@ Tested backends:
 
 Software it provides:
 * Debian Linux
-* TypeScript development environment: `node` (version 22), `npm`, `pnpm`, `tsc`
+* TypeScript development environment: `node` (version 26), `npm`, `pnpm`, `tsc`
 * AI Coding Agents: `codex`, `pi`
 * Basic Python environment: `python3`, `pip3`
 * Text editing tools: `ed`, `ex`, `vi`, `vim`
