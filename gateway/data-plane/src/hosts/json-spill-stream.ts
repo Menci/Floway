@@ -1,16 +1,17 @@
 // Streaming RFC 8259 JSON parser with live string spilling into `FileStore`.
 // Preserves exact raw JSON numbers (`JSON.rawJSON` parity with
 // `parseJSONWithRawNumbers`), validates fatal UTF-8 and strict JSON grammar,
-// and streams large (>= 32 KiB) eligible string leaves directly to
+// and streams large (at or above `thresholdBytes`) eligible string leaves directly to
 // `FileStore.putStream` as `LazyText` with precomputed SHA-256 and
 // `jsonEscapedPolyHash` digests.
 // https://www.rfc-editor.org/rfc/rfc8259
 
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+
 import {
   BLOB_SPILL_THRESHOLD_BYTES,
-  createStreamingSha256,
   OPENAI_RESPONSES_NON_SPILLED_KEYS,
-  type StreamingSha256,
 } from '@floway-dev/gateway-repo';
 import type { FileStore } from '@floway-dev/platform';
 import {
@@ -23,6 +24,7 @@ import {
   decodeCanonicalBase64,
   encodeBase64,
   matchInlineDataUrlPrefix,
+  parseJsonNumberToken,
   writeJsonStringContent,
   type ExternalBlobEncoding,
   type ExternalBlobRef,
@@ -31,7 +33,7 @@ import {
 } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
-const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 // Upper bound on buffered inline `data:<mime>;base64,` headers before falling
 // back to plain UTF-8 spilling so malformed headerless `data:` strings cannot
@@ -39,17 +41,7 @@ const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const MAX_INLINE_DATA_URL_HEADER_CHARS = 4 * 1024;
 const JSON_STRING_SPECIAL = /["\\\u0000-\u001f]/g;
 
-const jsonWithRawNumbers = JSON as typeof JSON & {
-  rawJSON: (text: string) => { readonly rawJSON: string };
-};
-
-const numberTokenNeedsRaw = (source: string, value: number): boolean =>
-  value === 0 ? source !== '0' : (!Number.isFinite(value) || String(value) !== source);
-
-const parseNumberToken = (source: string): number | { readonly rawJSON: string } => {
-  const value = Number(source);
-  return numberTokenNeedsRaw(source, value) ? jsonWithRawNumbers.rawJSON(source) : value;
-};
+type Sha256Hasher = ReturnType<typeof sha256.create>;
 
 const isWhitespace = (code: number): boolean =>
   code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
@@ -94,7 +86,7 @@ const utf8ByteLengthOfWellFormed = (text: string): number => {
   return bytes;
 };
 
-// Returns true iff `value` is a valid prefix of some canonical Base64 string
+// Returns true iff non-empty `value` is a valid prefix of some canonical Base64 string
 // (standard alphabet, no whitespace, `=` only in final quantum positions 2/3,
 // and zero trailing bits if a padded tail has already been observed).
 const isValidCanonicalBase64Prefix = (value: string): boolean => {
@@ -200,19 +192,23 @@ const openSpillStreamWriter = (
       try {
         await writer.write(chunk);
       } catch (error) {
-        throw putError !== null ? putError.value : error;
+        if (putError !== null) throw putError.value;
+        await putPromise;
+        throw error;
       }
     },
     async finish(): Promise<void> {
       if (closed) return;
       closed = true;
       try {
+        let closeError: { readonly value: unknown } | null = null;
         try {
           await writer.close();
         } catch (error) {
-          throw putError !== null ? putError.value : error;
+          closeError = { value: error };
         }
         await putPromise;
+        if (closeError !== null) throw closeError.value;
       } finally {
         writer.releaseLock();
       }
@@ -238,7 +234,7 @@ class StringValueSpiller {
   private bufferedUtf8Bytes = 0;
 
   private writer: SpillStreamWriter | null = null;
-  private sha256Hasher: StreamingSha256 | null = null;
+  private sha256Hasher: Sha256Hasher | null = null;
   private polyHasher: PolyHasher | null = null;
   private rawByteLength = 0;
   private textByteLength = 0;
@@ -316,8 +312,8 @@ class StringValueSpiller {
       if (!this.exactCounting || this.bufferedUtf8Bytes < this.thresholdBytes) {
         return full;
       }
-      // Buffered past threshold only while waiting on a short `data:` header
-      // whose base64 payload ended below `thresholdBytes`; spill full text as UTF-8.
+      // Buffered past threshold only while waiting to finish a bounded `data:`
+      // header or short base64 payload; spill full text as UTF-8.
       await this.startUtf8Spill();
       await this.writeUtf8Chunk(full);
       return await this.finishUtf8Spill();
@@ -394,7 +390,7 @@ class StringValueSpiller {
   private async startUtf8Spill(): Promise<void> {
     const fileKey = await this.options.allocateStagedKey('utf8');
     this.writer = openSpillStreamWriter(this.options.fileStore, fileKey);
-    this.sha256Hasher = createStreamingSha256();
+    this.sha256Hasher = sha256.create();
     this.polyHasher = createPolyHasher(this.options.polyHashKey);
     this.rawByteLength = 0;
     this.textByteLength = 0;
@@ -405,7 +401,7 @@ class StringValueSpiller {
   private async startBase64Spill(inlineHeader: string): Promise<void> {
     const fileKey = await this.options.allocateStagedKey('base64-binary');
     this.writer = openSpillStreamWriter(this.options.fileStore, fileKey);
-    this.sha256Hasher = createStreamingSha256();
+    this.sha256Hasher = sha256.create();
     this.polyHasher = createPolyHasher(this.options.polyHashKey);
     this.rawByteLength = 0;
     this.textByteLength = 0;
@@ -418,7 +414,7 @@ class StringValueSpiller {
   private async writeUtf8Chunk(text: string): Promise<void> {
     if (text.length === 0) return;
     const bytes = textEncoder.encode(text);
-    this.sha256Hasher!.update(bytes);
+    if (bytes.byteLength > 0) this.sha256Hasher!.update(bytes);
     this.rawByteLength += bytes.byteLength;
     writeJsonStringContent(text, part => {
       this.polyHasher!.updateUtf8String(part);
@@ -451,7 +447,7 @@ class StringValueSpiller {
         await this.fallbackBase64ToUtf8(combined);
         return;
       }
-      this.sha256Hasher!.update(decoded);
+      if (decoded.byteLength > 0) this.sha256Hasher!.update(decoded);
       this.polyHasher!.updateUtf8String(fullSlice);
       this.rawByteLength += decoded.byteLength;
       this.textByteLength += fullSlice.length;
@@ -478,7 +474,7 @@ class StringValueSpiller {
       rawByteLength: this.rawByteLength,
       textByteLength: this.rawByteLength,
       jsonEscapedByteLength: polyDigest.byteLength,
-      sha256: this.sha256Hasher!.digestHex(),
+      sha256: bytesToHex(this.sha256Hasher!.digest()),
       jsonEscapedPolyHash: polyDigest,
     };
     return createLazyText([{ kind: 'blob', blob }]);
@@ -495,7 +491,7 @@ class StringValueSpiller {
       rawByteLength: this.rawByteLength,
       textByteLength: this.textByteLength,
       jsonEscapedByteLength: this.textByteLength,
-      sha256: this.sha256Hasher!.digestHex(),
+      sha256: bytesToHex(this.sha256Hasher!.digest()),
       jsonEscapedPolyHash: polyDigest,
     };
     const chunks: LazyTextChunk[] = this.inlineHeader.length > 0
@@ -760,7 +756,9 @@ export const createJsonSpillStreamParser = (
     tokenMode = 'structural';
     if (stringRole === 'key') {
       const frame = containers[containers.length - 1]!;
-      if (frame.kind !== 'object') invalidJson('Unexpected object key outside object');
+      if (frame.kind !== 'object') {
+        throw new Error('Invariant violation: unexpected object key outside object');
+      }
       frame.currentKey = value as string;
       structuralState = 'object-colon';
     } else {
@@ -809,7 +807,6 @@ export const createJsonSpillStreamParser = (
           unicodeHexValue = 0;
           continue;
         }
-        await flushPendingHighSurrogate();
         let escaped: string;
         switch (code) {
         case 0x22: escaped = '"'; break;
@@ -822,8 +819,8 @@ export const createJsonSpillStreamParser = (
         case 0x74: escaped = '\t'; break;
         default:
           invalidJson(`Invalid JSON string escape \\${String.fromCharCode(code)}`);
-          return pos;
         }
+        await flushPendingHighSurrogate();
         await activeSpiller!.push(escaped, false);
         stringSubState = 'normal';
         continue;
@@ -891,7 +888,7 @@ export const createJsonSpillStreamParser = (
           const source = numberBuffer;
           numberBuffer = '';
           tokenMode = 'structural';
-          completeValue(parseNumberToken(source));
+          completeValue(parseJsonNumberToken(source));
           return pos;
         }
         break;
@@ -909,7 +906,7 @@ export const createJsonSpillStreamParser = (
           const source = numberBuffer;
           numberBuffer = '';
           tokenMode = 'structural';
-          completeValue(parseNumberToken(source));
+          completeValue(parseJsonNumberToken(source));
           return pos;
         }
         break;
@@ -932,7 +929,7 @@ export const createJsonSpillStreamParser = (
           const source = numberBuffer;
           numberBuffer = '';
           tokenMode = 'structural';
-          completeValue(parseNumberToken(source));
+          completeValue(parseJsonNumberToken(source));
           return pos;
         }
         break;
@@ -963,7 +960,7 @@ export const createJsonSpillStreamParser = (
           const source = numberBuffer;
           numberBuffer = '';
           tokenMode = 'structural';
-          completeValue(parseNumberToken(source));
+          completeValue(parseJsonNumberToken(source));
           return pos;
         }
         break;
@@ -1078,7 +1075,6 @@ export const createJsonSpillStreamParser = (
         continue;
       }
 
-      // Skip RFC 8259 whitespace
       while (pos < len && isWhitespace(chunk.charCodeAt(pos))) pos += 1;
       if (pos >= len) break;
 
@@ -1200,7 +1196,7 @@ export const createJsonSpillStreamParser = (
           const source = numberBuffer;
           numberBuffer = '';
           tokenMode = 'structural';
-          completeValue(parseNumberToken(source));
+          completeValue(parseJsonNumberToken(source));
         }
         if (tokenMode !== 'structural' || structuralState !== 'eof' || !rootSet || containers.length !== 0) {
           invalidJson('Unexpected end of JSON input');
@@ -1214,46 +1210,4 @@ export const createJsonSpillStreamParser = (
 
     abort,
   };
-};
-
-export const parseJsonStreamWithSpill = async (
-  stream: ReadableStream<Uint8Array>,
-  options: JsonSpillStreamOptions,
-): Promise<unknown> => {
-  const parser = createJsonSpillStreamParser(options);
-  const reader = stream.getReader();
-  const signal = options.signal;
-  const abortState: { cancel: Promise<void> | null } = { cancel: null };
-  const onAbort = (): void => {
-    abortState.cancel = reader.cancel(signal?.reason).catch(() => {});
-  };
-  if (signal !== undefined) {
-    if (signal.aborted) {
-      onAbort();
-    } else {
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
-  }
-  try {
-    for (;;) {
-      if (signal?.aborted) {
-        throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
-      }
-      const { value, done } = await reader.read();
-      if (signal?.aborted) {
-        throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
-      }
-      if (done) break;
-      await parser.feed(value);
-    }
-    return await parser.finish();
-  } catch (error) {
-    await parser.abort(error);
-    await reader.cancel(error).catch(() => {});
-    throw error;
-  } finally {
-    signal?.removeEventListener('abort', onAbort);
-    if (abortState.cancel !== null) await abortState.cancel;
-    reader.releaseLock();
-  }
 };

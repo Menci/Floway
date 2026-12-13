@@ -41,6 +41,11 @@ export const parseJsonNumber = (value: unknown, field: string): JsonNumber => {
 const numberTokenNeedsRaw = (source: string, value: number): boolean =>
   value === 0 ? source !== '0' : (!Number.isFinite(value) || String(value) !== source);
 
+export const parseJsonNumberToken = (source: string): JsonNumber => {
+  const value = Number(source);
+  return numberTokenNeedsRaw(source, value) ? jsonWithRawNumbers.rawJSON(source) : value;
+};
+
 // Scans JSON text outside quoted strings (skipping strings via V8's SIMD
 // `indexOf('"')`) to detect whether any number token requires `JSON.rawJSON`.
 // Every <=15-digit decimal without `-0`, exponent, trailing fractional zero, or

@@ -553,4 +553,40 @@ test('SQL adopts an inbound-staged blob zero-copy on first item, copies on secon
   expect(await files.get(orphanKey)).toBeNull();
   expect(await db.prepare('SELECT file_key FROM spilled_files WHERE file_key = ?').bind(orphanKey).first()).toBeNull();
   expect(await files.get(stagedKey)).not.toBeNull();
+
+  // Cross-tenant isolation: an inbound blob staged under `key-a` is NOT zero-copy adopted
+  // by `insertMany` under `key-b`; `key-b` copies to its own owned key while `key-a`'s row stays staged.
+  await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS, {
+    id: 'key-b',
+    key: 'raw-state-key-b',
+    serverSecret: '22'.repeat(32),
+  });
+  const crossTenantKey = 'responses-items/v2/blobs/test-key/inbound/cross-tenant.txt';
+  await repo.spilledFiles.stageInboundBlob(crossTenantKey, 'key-a', 'req-cross', 0, now + 2 * SPILLED_FILE_STAGE_GRACE_MS);
+  await files.put(crossTenantKey, bytes);
+  const crossLazy = createLazyText([{
+    kind: 'blob',
+    blob: {
+      ...seedLazy.chunks[0].blob,
+      fileKey: crossTenantKey,
+    },
+  }]);
+  putSpy.mockClear();
+  getSpy.mockClear();
+  const keyBItem: StoredOpenAIResponsesItem = {
+    ...storedItem('msg-key-b', now, [{ type: 'input_text', text: crossLazy }]),
+    apiKeyId: 'key-b',
+  };
+  await repo.openaiResponsesItems.insertMany([keyBItem], 0, TEST_POLY_KEY);
+  expect(getSpy).toHaveBeenCalledTimes(1);
+  expect(putSpy).toHaveBeenCalledTimes(1);
+  const keyBRow = await db.prepare(
+    "SELECT file_key FROM responses_item_blobs WHERE api_key_id = 'key-b' AND item_id = 'msg-key-b'",
+  ).first<{ file_key: string }>();
+  expect(keyBRow?.file_key).toBeDefined();
+  expect(keyBRow?.file_key).not.toBe(crossTenantKey);
+  const keyASpillRow = await db.prepare(
+    'SELECT owner_kind, state FROM spilled_files WHERE file_key = ?',
+  ).bind(crossTenantKey).first<{ owner_kind: string; state: string }>();
+  expect(keyASpillRow).toEqual({ owner_kind: 'inbound-json-blob', state: 'staged' });
 });

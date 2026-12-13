@@ -325,6 +325,7 @@ const launchStreamingInboundJsonCall = async (args: {
   const dumpEnabled = auth.apiKey.dumpRetentionSeconds !== null;
 
   let dumpWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
+  let dumpWriterReleased = false;
   let preparedRequestBody: Promise<PreparedDumpRequestBody> | null = null;
   let dumpWriteFailed = false;
   if (dumpEnabled) {
@@ -333,9 +334,13 @@ const launchStreamingInboundJsonCall = async (args: {
       { highWaterMark: 1 },
       { highWaterMark: 0 },
     );
-    dumpWriter = dumpTransform.writable.getWriter();
+    const activeDumpWriter = dumpTransform.writable.getWriter();
+    dumpWriter = activeDumpWriter;
     preparedRequestBody = bindings.dumpStore.prepareRequestBody(dumpTransform.readable);
-    void preparedRequestBody.catch(() => {});
+    void preparedRequestBody.catch(error => {
+      dumpWriteFailed = true;
+      if (!dumpWriterReleased) void activeDumpWriter.abort(error).catch(() => {});
+    });
   }
 
   const parser = createJsonSpillStreamParser({
@@ -398,7 +403,6 @@ const launchStreamingInboundJsonCall = async (args: {
         await parser.abort(err);
         if (inboundSignal.aborted) break;
         streamError = normalizeStreamError(err);
-        await spillTracker.cleanupUnadopted();
         break;
       }
 
@@ -419,7 +423,6 @@ const launchStreamingInboundJsonCall = async (args: {
         } catch (err) {
           if (err instanceof JsonStreamParseError) {
             parseError = true;
-            await spillTracker.cleanupUnadopted();
             if (dumpWriter === null || dumpWriteFailed) {
               await reader.cancel().catch(() => {});
               break;
@@ -451,10 +454,10 @@ const launchStreamingInboundJsonCall = async (args: {
       try {
         await dumpWriter.abort(inboundSignal.reason).catch(() => {});
       } finally {
+        dumpWriterReleased = true;
         dumpWriter.releaseLock();
       }
     }
-    await spillTracker.cleanupUnadopted();
     return { kind: 'aborted' };
   }
 
@@ -470,6 +473,7 @@ const launchStreamingInboundJsonCall = async (args: {
         }
       }
     } finally {
+      dumpWriterReleased = true;
       dumpWriter.releaseLock();
     }
   }
@@ -477,7 +481,6 @@ const launchStreamingInboundJsonCall = async (args: {
   const dump = buildDump(streamError !== null ? 0 : totalBytes, streamError);
 
   if (infraError !== null) {
-    await spillTracker.cleanupUnadopted();
     return { kind: 'panic', error: infraError.value, dump };
   }
 
@@ -490,14 +493,11 @@ const launchStreamingInboundJsonCall = async (args: {
     try {
       parsedBody = { kind: 'json', value: await parser.finish() };
     } catch (err) {
-      await spillTracker.cleanupUnadopted();
       if (inboundSignal.aborted) {
         return { kind: 'aborted' };
       }
       if (err instanceof JsonStreamParseError) {
-        parsedBody = err.code === 'empty'
-          ? { kind: 'none' }
-          : { kind: 'text', text: '' };
+        parsedBody = { kind: 'text', text: '' };
       } else {
         return { kind: 'panic', error: err, dump };
       }
@@ -602,6 +602,20 @@ export const servePipelineHttp = async (
   let dump: DumpAccumulator | null;
   let spillTracker: InboundSpillTracker | null = null;
 
+  const scheduleUnadoptedSpillCleanup = (): void => {
+    if (!spillTracker?.hasStagedKeys()) return;
+    const tracker = spillTracker;
+    const tracked = (async () => {
+      await host.drainBackground();
+      await tracker.cleanupUnadopted();
+    })().catch(error => {
+      console.error('[inbound-spill] staged file cleanup failed:', error);
+      throw error;
+    });
+    tracked.then(undefined, () => {});
+    waitUntil(tracked);
+  };
+
   if (useStreamingJsonSpill) {
     spillTracker = createInboundSpillTracker(apiKey.id, bindings);
     const launched = await launchStreamingInboundJsonCall({
@@ -618,10 +632,12 @@ export const servePipelineHttp = async (
     });
     if (launched.kind === 'aborted') {
       host.close();
+      scheduleUnadoptedSpillCleanup();
       return new Response(null, { status: 499 });
     }
     if (launched.kind === 'panic') {
       host.close();
+      scheduleUnadoptedSpillCleanup();
       return renderPanicHttpResponse(
         launched.error,
         options.renderHostError,
@@ -662,20 +678,6 @@ export const servePipelineHttp = async (
     });
     ({ call } = await launchInboundHttpCall(host, options.entry, c, requestBody, services));
   }
-
-  const scheduleUnadoptedSpillCleanup = (): void => {
-    if (!spillTracker?.hasStagedKeys()) return;
-    const tracker = spillTracker;
-    const tracked = (async () => {
-      await host.drainBackground();
-      await tracker.cleanupUnadopted();
-    })().catch(error => {
-      console.error('[inbound-spill] staged file cleanup failed:', error);
-      throw error;
-    });
-    tracked.then(undefined, () => {});
-    waitUntil(tracked);
-  };
 
   let res: InboundHttpResponse;
   try {

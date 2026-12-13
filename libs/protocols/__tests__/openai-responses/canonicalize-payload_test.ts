@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { createLazyText, isLazyText } from '@floway-dev/protocols/common';
+import { createLazyText } from '@floway-dev/protocols/common';
 import { canonicalizeOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -137,7 +137,7 @@ test('preserves LazyText leaves in shorthand string input and implicit EasyInput
   if (!('payload' in shorthand)) throw new Error('expected canonical payload');
   expect(shorthand.payload.input).toHaveLength(1);
   expect(shorthand.payload.input[0]).toEqual({ type: 'message', role: 'user', content: lazyInput });
-  expect(isLazyText((shorthand.payload.input[0] as { content: unknown }).content)).toBe(true);
+  expect((shorthand.payload.input[0] as { content: unknown }).content).toBe(lazyInput);
 
   const lazyContent = makeLazy('k-content');
   const lazyText = makeLazy('k-text');

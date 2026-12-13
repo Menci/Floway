@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  createJsonSpillStreamParser,
   JsonStreamParseError,
-  parseJsonStreamWithSpill,
+  type JsonSpillStreamOptions,
 } from '../../src/hosts/json-spill-stream.ts';
 import {
   BLOB_SPILL_THRESHOLD_BYTES,
@@ -25,6 +26,48 @@ import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const textEncoder = new TextEncoder();
 const POLY_KEY = derivePolyHashKey('json-spill-stream-test-secret', 'floway:egress-prefix:v2');
+
+const parseJsonStreamWithSpill = async (
+  stream: ReadableStream<Uint8Array>,
+  options: JsonSpillStreamOptions,
+): Promise<unknown> => {
+  const parser = createJsonSpillStreamParser(options);
+  const reader = stream.getReader();
+  const signal = options.signal;
+  const abortState: { cancel: Promise<void> | null } = { cancel: null };
+  const onAbort = (): void => {
+    abortState.cancel = reader.cancel(signal?.reason).catch(() => {});
+  };
+  if (signal !== undefined) {
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  }
+  try {
+    for (;;) {
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+      }
+      const { value, done } = await reader.read();
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+      }
+      if (done) break;
+      await parser.feed(value);
+    }
+    return await parser.finish();
+  } catch (error) {
+    await parser.abort(error);
+    await reader.cancel(error).catch(() => {});
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    if (abortState.cancel !== null) await abortState.cancel;
+    reader.releaseLock();
+  }
+};
 
 const streamFromBytes = (bytes: Uint8Array, chunkSizes: readonly number[]): ReadableStream<Uint8Array> => {
   let offset = 0;
@@ -493,5 +536,88 @@ describe('parseJsonStreamWithSpill', () => {
         },
       ),
     ).rejects.toBe(diskError);
+  });
+
+  it('preserves leading BOM on late lone-surrogate UTF-8 fallback, preserves header+carry on base64 fallback, spills comma-less data: strings, and awaits putStream cleanup errors', async () => {
+    // 1. Leading U+FEFF (UTF-8 BOM) preserved verbatim on late lone-surrogate fallbackUtf8ToInline.
+    const bomText = `\uFEFF${'utf8-body-line\n'.repeat(2_500)}\uD800tail`;
+    // 2. Non-empty `data:<mime>;base64,` header + non-empty `b64Carry` ('AB') before late lone surrogate.
+    const validBase64Body = encodeBase64(makeBinaryBytes(30 * 1024, 99));
+    const headerCarryBase64Lone = `data:image/png;base64,${validBase64Body}AB\uDC00tail`;
+    // 3. Comma-less `data:` string exceeding MAX_INLINE_DATA_URL_HEADER_CHARS (4 KiB) spills as UTF-8.
+    const commaLessData = `data:not-a-header-${'q'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 5_000)}`;
+
+    const payload = {
+      bomText,
+      headerCarryBase64Lone,
+      commaLessData,
+    };
+
+    const harness = makeSpillHarness();
+    const parsed = await parseJsonStreamWithSpill(
+      streamFromBytes(textEncoder.encode(JSON.stringify(payload)), [4096]),
+      {
+        fileStore: harness.fileStore,
+        polyHashKey: POLY_KEY,
+        allocateStagedKey: harness.allocateStagedKey,
+        discardStagedKey: harness.discardStagedKey,
+      },
+    ) as Record<string, unknown>;
+
+    expect(parsed.bomText).toBe(bomText);
+    expect(parsed.headerCarryBase64Lone).toBe(headerCarryBase64Lone);
+    expect(harness.discardedKeys).toHaveLength(2);
+
+    expect(isLazyText(parsed.commaLessData)).toBe(true);
+    const ref = await referenceLazyValue(payload) as Record<string, unknown>;
+    expect(stripFileKeys(parsed.commaLessData as LazyText)).toEqual(stripFileKeys(ref.commaLessData as LazyText));
+    expect(await materializeLazyTextInValue(parsed.commaLessData, harness.fileStore)).toBe(commaLessData);
+
+    // 4. FileStore.putStream that cancels `body` and awaits async cleanup before rejecting
+    // must be awaited to completion and surface the causal error (not a generic stream close error).
+    for (const triggerAt of ['write', 'finish'] as const) {
+      let cleanupCompleted = false;
+      const causalError = new Error(`causal putStream failure during ${triggerAt}`);
+      const cancelAndCleanupStore: FileStore = {
+        put: () => Promise.resolve(),
+        get: () => Promise.resolve(null),
+        getStream: () => Promise.resolve(null),
+        deleteKeys: () => Promise.resolve(),
+        async putStream(_key, body) {
+          const reader = body.getReader();
+          try {
+            if (triggerAt === 'write') {
+              await reader.read();
+            } else {
+              // Read first chunk so `write()` completes, then cancel before `close()`.
+              await reader.read();
+            }
+            await reader.cancel();
+            await new Promise(resolve => setTimeout(resolve, 15));
+            cleanupCompleted = true;
+            throw causalError;
+          } finally {
+            reader.releaseLock();
+          }
+        },
+      };
+
+      const textBody = triggerAt === 'write'
+        ? 'w'.repeat(BLOB_SPILL_THRESHOLD_BYTES * 3)
+        : 'f'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 16);
+      const cleanupHarness = makeSpillHarness(cancelAndCleanupStore);
+      await expect(
+        parseJsonStreamWithSpill(
+          streamFromBytes(textEncoder.encode(JSON.stringify({ text: textBody })), [BLOB_SPILL_THRESHOLD_BYTES + 64]),
+          {
+            fileStore: cleanupHarness.fileStore,
+            polyHashKey: POLY_KEY,
+            allocateStagedKey: cleanupHarness.allocateStagedKey,
+            discardStagedKey: cleanupHarness.discardStagedKey,
+          },
+        ),
+      ).rejects.toBe(causalError);
+      expect(cleanupCompleted).toBe(true);
+    }
   });
 });

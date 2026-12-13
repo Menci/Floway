@@ -27,6 +27,7 @@ export {
   isRawNumber,
   jsonInteger,
   parseJsonNumber,
+  parseJsonNumberToken,
   parseJSONWithRawNumbers,
   readFiniteJsonNumber,
   type JsonNumber,

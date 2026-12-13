@@ -36,10 +36,8 @@ export {
 export { hashOpenAIResponsesJson } from './openai-responses-hash.ts';
 export {
   BLOB_SPILL_THRESHOLD_BYTES,
-  createStreamingSha256,
   makeInboundOpenAIResponsesBlobFileKey,
   OPENAI_RESPONSES_NON_SPILLED_KEYS,
-  type StreamingSha256,
 } from './openai-responses-payload.ts';
 export {
   OPENAI_RESPONSES_REFRESH_GRANULARITY_MS,

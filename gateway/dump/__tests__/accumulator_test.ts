@@ -251,7 +251,7 @@ test('DumpAccumulator awaits streaming httpCapture request bodies before persist
   });
 });
 
-test('DumpAccumulator accepts streaming and pre-prepared inbound request bodies', async () => {
+test('DumpAccumulator accepts pre-prepared inbound request bodies', async () => {
   const stubs = installDumpStubs(initDumpStore, initDumpBroker);
   const rawPayload = '{"streamed":"inbound-request"}';
   const bodyStream = new ReadableStream<Uint8Array>({
@@ -265,7 +265,7 @@ test('DumpAccumulator accepts streaming and pre-prepared inbound request bodies'
   const dump = new DumpAccumulator(
     buildApiKey(),
     { ...makeSnapshot(), bodyByteLength: rawPayload.length },
-    bodyStream,
+    stubs.store.prepareRequestBody(bodyStream),
     Date.now(),
     { repo: makeUpstreamLookup(), dumpStore: stubs.store, dumpBroker: stubs.broker },
   );

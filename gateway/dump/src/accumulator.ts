@@ -105,11 +105,11 @@ export class DumpAccumulator {
   constructor(
     private readonly apiKey: { readonly id: string },
     private readonly requestSnapshot: DumpRequestSnapshot,
-    requestBody: Uint8Array | ReadableStream<Uint8Array> | Promise<PreparedDumpRequestBody>,
+    requestBody: Uint8Array | Promise<PreparedDumpRequestBody>,
     private readonly startedAt: number,
     private readonly bindings: DumpAccumulatorBindings = {},
   ) {
-    this.preparedRequestBody = requestBody instanceof Uint8Array || requestBody instanceof ReadableStream
+    this.preparedRequestBody = requestBody instanceof Uint8Array
       ? this.store().prepareRequestBody(requestBody)
       : requestBody;
     // Preparation starts eagerly and is awaited at terminal persistence. Mark

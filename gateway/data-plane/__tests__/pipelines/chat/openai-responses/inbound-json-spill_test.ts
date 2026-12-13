@@ -622,4 +622,143 @@ describe('POST /responses streaming inbound JSON spill end-to-end', () => {
       (await db.prepare('SELECT COUNT(*) AS count FROM spilled_files').first<{ count: number }>())?.count,
     ).toBe(0);
   });
+
+  it('surfaces 500 panic on putStream infraError even when cleanup deleteKeys fails, avoids deadlock on prepareRequestBody rejection, and preserves empty vs whitespace 400 parity', async () => {
+    const db = await createSqliteTestDb();
+    const { store: baseFiles, liveKeys } = createTrackedMemoryFileStore();
+    const repo = new SqlRepo(db, baseFiles);
+    const dumpStore = new FileDumpStore(db, baseFiles);
+    const apiKey = makeTestApiKey({
+      id: 'key_stream_edge_cases',
+      key: 'sk-edge',
+      serverSecret: '99'.repeat(32),
+      dumpRetentionSeconds: 3600,
+    });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+    await seedUpstreamModel(repo, {
+      config: makeTestCustomUpstreamConfig({ openaiResponsesRetentionSeconds: 0 }),
+    });
+
+    const { largeUtf8Text } = makeLargeFixtures();
+
+    // 1. Mid-upload `putStream` infraError + failing cleanup `deleteKeys`:
+    // response must still be a 500 JSON panic envelope carrying the causal `putStream` error,
+    // without hanging `dumpWriter` or masking the error behind cleanup failure.
+    const putStreamFailure = new Error('simulated R2 putStream outage');
+    const cleanupFailure = new Error('simulated R2 deleteKeys outage');
+    const failingFiles: FileStore = {
+      ...baseFiles,
+      putStream: () => Promise.reject(putStreamFailure),
+      deleteKeys: () => Promise.reject(cleanupFailure),
+    };
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const bg1: Promise<unknown>[] = [];
+      const env1Base = createTestPipelineEnv({
+        auth: {
+          apiKey,
+          clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+        },
+        repo,
+        fileStore: failingFiles,
+      });
+      const env1 = { ...env1Base, bindings: { ...env1Base.bindings, dumpStore } };
+      const app1 = mountHttpEntryApp(getCompiledDataPlane().httpRoutes.openaiResponses, env1, { bg: bg1 });
+      try {
+        const res = await app1.fetch(new Request('https://gateway.test/v1/responses', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: chunkedBodyStream(JSON.stringify({ model: 'gpt-test', stream: false, input: largeUtf8Text }), 4096),
+          duplex: 'half',
+        } as RequestInit));
+        expect(res.status).toBe(500);
+        const body = JSON.parse(await res.text()) as { error?: { message?: string } };
+        expect(body.error?.message).toContain('simulated R2 putStream outage');
+        const settled = await Promise.allSettled(bg1);
+        expect(settled.some(r => r.status === 'rejected' && r.reason === cleanupFailure)).toBe(true);
+      } finally {
+        initBackgroundSchedulerResolver(_c => trackBackground);
+      }
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+
+    // Clear the staged row left by the intentionally failing deleteKeys above.
+    await db.prepare('DELETE FROM spilled_files').run();
+
+    // 2. `dumpStore.prepareRequestBody` rejecting without cancelling `readable`:
+    // must abort `dumpWriter` cleanly instead of deadlocking lockstep writes.
+    const rejectDumpStore: typeof dumpStore = Object.assign(Object.create(Object.getPrototypeOf(dumpStore)) as typeof dumpStore, dumpStore, {
+      prepareRequestBody: () => Promise.reject(new Error('dump store offline')),
+    });
+    const consoleErr2 = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await withMockedFetch(async () => sseFor({
+        responseId: 'resp_dump_reject',
+        output: [textMessage('msg_dump_reject', 'Still succeeded')],
+      }), async () => {
+        const bg2: Promise<unknown>[] = [];
+        const env2Base = createTestPipelineEnv({
+          auth: {
+            apiKey,
+            clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+          },
+          repo,
+          fileStore: baseFiles,
+        });
+        const env2 = { ...env2Base, bindings: { ...env2Base.bindings, dumpStore: rejectDumpStore } };
+        const app2 = mountHttpEntryApp(getCompiledDataPlane().httpRoutes.openaiResponses, env2, { bg: bg2 });
+        try {
+          const res = await app2.fetch(new Request('https://gateway.test/v1/responses', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: chunkedBodyStream(JSON.stringify({ model: 'gpt-test', stream: false, store: false, input: largeUtf8Text }), 4096),
+            duplex: 'half',
+          } as RequestInit));
+          expect(res.status).toBe(200);
+          await res.text();
+          await Promise.allSettled(bg2);
+        } finally {
+          initBackgroundSchedulerResolver(_c => trackBackground);
+        }
+      });
+    } finally {
+      consoleErr2.mockRestore();
+    }
+    expect([...liveKeys].filter(key => key.startsWith('responses-items/'))).toEqual([]);
+    expect(
+      (await db.prepare('SELECT COUNT(*) AS count FROM spilled_files').first<{ count: number }>())?.count,
+    ).toBe(0);
+
+    // 3. Empty body ("") vs whitespace-only body ("   ") exact 400 error parity.
+    const noDumpKey = makeTestApiKey({ id: 'key_empty_ws', key: 'sk-empty-ws', dumpRetentionSeconds: null });
+    await repo.apiKeys.save(noDumpKey);
+    const postRaw = async (raw: string) => {
+      const bg: Promise<unknown>[] = [];
+      const env = createTestPipelineEnv({ auth: { apiKey: noDumpKey }, repo, fileStore: baseFiles });
+      const app = mountHttpEntryApp(getCompiledDataPlane().httpRoutes.openaiResponses, env, { bg });
+      try {
+        const res = await app.fetch(new Request('https://gateway.test/v1/responses', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: chunkedBodyStream(raw, 64),
+          duplex: 'half',
+        } as RequestInit));
+        const text = await res.text();
+        await Promise.all(bg);
+        return { status: res.status, body: JSON.parse(text) as { error?: { message?: string; code?: string } } };
+      } finally {
+        initBackgroundSchedulerResolver(_c => trackBackground);
+      }
+    };
+
+    const emptyRes = await postRaw('');
+    expect(emptyRes.status).toBe(400);
+    expect(emptyRes.body.error?.message).toBe('OpenAI Responses request body must be a JSON object.');
+
+    const wsRes = await postRaw('   \n\t  ');
+    expect(wsRes.status).toBe(400);
+    expect(wsRes.body.error?.message).toBe('OpenAI Responses request body must be valid JSON.');
+  });
 });

@@ -1,6 +1,3 @@
-import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
-
 import { gunzipBytes, gzipBytes } from './gzip.ts';
 import type { StoredOpenAIResponsesItemPayload } from './types.ts';
 import { getFileStore, sha256Hex, type FileStore } from '@floway-dev/platform';
@@ -48,23 +45,6 @@ export const OPENAI_RESPONSES_NON_SPILLED_KEYS: ReadonlySet<string> = new Set([
   'encrypted_content',
   'fingerprint',
 ]);
-
-export interface StreamingSha256 {
-  update(chunk: Uint8Array): void;
-  digestHex(): string;
-}
-
-export const createStreamingSha256 = (): StreamingSha256 => {
-  const hash = sha256.create();
-  return {
-    update(chunk: Uint8Array): void {
-      if (chunk.byteLength > 0) hash.update(chunk);
-    },
-    digestHex(): string {
-      return bytesToHex(hash.digest());
-    },
-  };
-};
 
 export const makeInboundOpenAIResponsesBlobFileKey = (
   apiKeyHash: string,
@@ -253,37 +233,31 @@ const encodeLazyText = async (
 
     const existing = chunk.blob;
     const blobIndex = ctx.blobs.length;
+    let fileKey: string;
+    let body: Uint8Array | null;
     if (ctx.tryAdoptStagedBlob !== undefined && await ctx.tryAdoptStagedBlob(existing.fileKey, blobIndex)) {
-      ctx.blobs.push({ blobIndex, fileKey: existing.fileKey, body: null });
-      appendSerializedChunk(encodedChunks, {
-        k: existing.fileKey,
-        e: existing.encoding,
-        rb: existing.rawByteLength,
-        tb: existing.textByteLength,
-        jb: existing.jsonEscapedByteLength,
-        s: existing.sha256,
-        ph: existing.jsonEscapedPolyHash.hash.toString(16),
-      });
-      continue;
+      fileKey = existing.fileKey;
+      body = null;
+    } else {
+      const bytes = await ctx.fileStore.get(existing.fileKey);
+      if (bytes === null) {
+        throw new Error(`External lazy-text blob missing while re-staging: ${existing.fileKey}`);
+      }
+      if (bytes.byteLength !== existing.rawByteLength) {
+        throw new Error(
+          `External lazy-text blob size mismatch while re-staging ${existing.fileKey}: expected ${existing.rawByteLength}, got ${bytes.byteLength}`,
+        );
+      }
+      const actualSha256 = await sha256Hex(bytes);
+      if (actualSha256 !== existing.sha256) {
+        throw new Error(`External lazy-text blob hash mismatch while re-staging: ${existing.fileKey}`);
+      }
+      fileKey = makeBlobFileKey(ctx, existing.sha256, existing.encoding);
+      body = bytes;
     }
-
-    const bytes = await ctx.fileStore.get(existing.fileKey);
-    if (bytes === null) {
-      throw new Error(`External lazy-text blob missing while re-staging: ${existing.fileKey}`);
-    }
-    if (bytes.byteLength !== existing.rawByteLength) {
-      throw new Error(
-        `External lazy-text blob size mismatch while re-staging ${existing.fileKey}: expected ${existing.rawByteLength}, got ${bytes.byteLength}`,
-      );
-    }
-    const actualSha256 = await sha256Hex(bytes);
-    if (actualSha256 !== existing.sha256) {
-      throw new Error(`External lazy-text blob hash mismatch while re-staging: ${existing.fileKey}`);
-    }
-    const newFileKey = makeBlobFileKey(ctx, existing.sha256, existing.encoding);
-    ctx.blobs.push({ blobIndex, fileKey: newFileKey, body: bytes });
+    ctx.blobs.push({ blobIndex, fileKey, body });
     appendSerializedChunk(encodedChunks, {
-      k: newFileKey,
+      k: fileKey,
       e: existing.encoding,
       rb: existing.rawByteLength,
       tb: existing.textByteLength,
