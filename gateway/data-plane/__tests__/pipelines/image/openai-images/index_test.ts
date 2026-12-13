@@ -237,17 +237,21 @@ describe('pipelines/image/openai-images', () => {
       expect(multipartPayload.images).toHaveLength(1);
       const uploadedImg = multipartPayload.images[0]!;
       expect(uploadedImg.type).toBe('upload');
-      if (uploadedImg.type === 'upload') {
+      if (uploadedImg.type === 'upload' && !('lazyBase64' in uploadedImg.file)) {
         expect(uploadedImg.file.name).toBe('photo.png');
         expect(uploadedImg.file.mediaType).toBe('image/png');
         expect(uploadedImg.file.bytes).toBeInstanceOf(Uint8Array);
         expect(uploadedImg.file.bytes).not.toBeInstanceOf(Blob);
         expect(Array.from(uploadedImg.file.bytes)).toEqual([1, 2, 3]);
+      } else {
+        throw new Error('expected eager uploaded image');
       }
       expect(multipartPayload.mask?.type).toBe('upload');
-      if (multipartPayload.mask?.type === 'upload') {
+      if (multipartPayload.mask?.type === 'upload' && !('lazyBase64' in multipartPayload.mask.file)) {
         expect(multipartPayload.mask.file.name).toBe('mask.png');
         expect(Array.from(multipartPayload.mask.file.bytes)).toEqual([9, 8]);
+      } else {
+        throw new Error('expected eager uploaded mask');
       }
 
       // 3. Invalid content-type & invalid source validation return 400.

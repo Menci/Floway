@@ -397,7 +397,7 @@ export const sendHttp = async (
     }
   }
 
-  const serialized = serializeHttpRequestBody(body, req.headers);
+  const serialized = serializeHttpRequestBody(body, req.headers, options.fileStore);
   let wireBody: FetchInit['body'] = serialized.body;
   let recorder: HttpCaptureRecorder | undefined;
   let bodyTee: ReplayableBodyTee | undefined;

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  canonicalBase64DecodedByteLength,
   concatTextValues,
   containsLazyText,
   createLazyText,
@@ -78,8 +79,20 @@ const makeStore = (entries: ReadonlyArray<readonly [string, Uint8Array]>): {
 } => {
   const map = new Map(entries);
   const getSpy = vi.fn(async (key: string) => map.get(key) ?? null);
+  const getStream = async (key: string): Promise<ReadableStream<Uint8Array> | null> => {
+    const data = map.get(key);
+    if (data === undefined) return null;
+    let remaining: Uint8Array | null = data.slice();
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (remaining !== null && remaining.byteLength > 0) controller.enqueue(remaining);
+        remaining = null;
+        controller.close();
+      },
+    });
+  };
   return {
-    store: { get: getSpy },
+    store: { get: getSpy, getStream },
     getSpy,
   };
 };
@@ -239,5 +252,66 @@ describe('LazyText pure-data rope', () => {
     }]) as LazyText;
     const invalidUtf8Store = makeStore([['k-invalid-utf8', invalidUtf8Bytes]]).store;
     await expect(materializeLazyText(invalidUtf8Lazy, invalidUtf8Store)).rejects.toThrow(TypeError);
+  });
+
+  it('computes canonicalBase64DecodedByteLength in O(1) without reading blobs and rejects ambiguous or malformed layouts', async () => {
+    expect(canonicalBase64DecodedByteLength('')).toBe(0);
+    expect(canonicalBase64DecodedByteLength('AAAA')).toBe(3);
+    expect(canonicalBase64DecodedByteLength('AAA=')).toBe(2);
+    expect(canonicalBase64DecodedByteLength('AA==')).toBe(1);
+    expect(canonicalBase64DecodedByteLength('ABC')).toBeNull();
+    expect(canonicalBase64DecodedByteLength('A===')).toBeNull();
+
+    for (const byteLen of [0, 1, 2, 3, 4, 5, 6, 37]) {
+      const raw = new Uint8Array(byteLen);
+      for (let i = 0; i < byteLen; i += 1) raw[i] = (i * 7 + 3) & 0xff;
+      const { blob } = await makeBase64Blob(`len-${byteLen}`, raw);
+      const lazy = createLazyText([{ kind: 'blob', blob }]);
+      expect(canonicalBase64DecodedByteLength(lazy)).toBe(byteLen);
+    }
+
+    const sixBytes = await makeBase64Blob('b-6', new Uint8Array([1, 2, 3, 4, 5, 6]));
+    const twoBytes = await makeBase64Blob('b-2', new Uint8Array([7, 8]));
+    const oneByte = await makeBase64Blob('b-1', new Uint8Array([9]));
+    const utf8Chunk = await makeUtf8Blob('u-4', 'AAAA');
+
+    // Multi-chunk with base64-binary tail or inline tail.
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AAAA' },
+      { kind: 'blob', blob: twoBytes.blob },
+    ]))).toBe(5);
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AAA' },
+      { kind: 'blob', blob: twoBytes.blob },
+      { kind: 'inline', text: '=' },
+    ]))).toBe(4);
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'blob', blob: utf8Chunk.blob },
+      { kind: 'inline', text: 'AA==' },
+    ]))).toBe(4);
+
+    // Ambiguous utf8 tail, interior padding, triple '=', or unaligned length -> null.
+    expect(canonicalBase64DecodedByteLength(createLazyText([{ kind: 'blob', blob: utf8Chunk.blob }]))).toBeNull();
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'blob', blob: utf8Chunk.blob },
+      { kind: 'inline', text: '=' },
+    ]))).toBeNull();
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'blob', blob: twoBytes.blob },
+      { kind: 'inline', text: 'AAAA' },
+    ]))).toBeNull();
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AAA' },
+      { kind: 'blob', blob: oneByte.blob },
+      { kind: 'inline', text: '=' },
+    ]))).toBeNull();
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AA==' },
+      { kind: 'blob', blob: sixBytes.blob },
+    ]))).toBeNull();
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'A' },
+      { kind: 'blob', blob: sixBytes.blob },
+    ]))).toBeNull();
   });
 });

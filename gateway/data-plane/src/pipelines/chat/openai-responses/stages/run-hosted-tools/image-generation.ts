@@ -30,20 +30,25 @@ import {
 import { sleep } from '@floway-dev/platform';
 import { dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
 import {
+  canonicalBase64DecodedByteLength,
   concatTextValues,
   createLazyText,
   decodeForgivingBase64,
+  encodeBase64,
   encodeHex,
   isImageMediaType,
   isJsonObject,
   isLazyText,
   isTextValue,
   isTextValueNonEmpty,
+  matchInlineDataUrlPrefix,
   materializeLazyText,
   mediaTypeEssence,
+  type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
   type OpenAIErrorBodyEx,
+  type UploadedFile,
 } from '@floway-dev/protocols/common';
 import {
   isOpenAIImagesCompletedEvent,
@@ -119,21 +124,42 @@ const editSupportedMime = (mime: string): EditMime | null => {
 const editFileExt = (mime: EditMime): string =>
   (mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png');
 
+const outputFormatMime = (outputFormat: string | null | undefined): string =>
+  (outputFormat === 'jpeg' ? 'image/jpeg' : outputFormat === 'webp' ? 'image/webp' : 'image/png');
+
 const isHostedImageGenerationTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesImageGenerationTool =>
   tool.type === 'image_generation';
 
 const recognizeImageGenerationTool = (raw: OpenAIResponsesTool): OpenAIResponsesImageGenerationTool | undefined =>
   (isHostedImageGenerationTool(raw) ? raw : undefined);
 
-interface ImageSource {
+interface EagerImageSource {
+  readonly kind: 'eager';
   readonly bytes: Uint8Array<ArrayBuffer>;
   readonly mimeType: string;
 }
 
-interface PreparedImageSource {
-  readonly bytes: Uint8Array<ArrayBuffer>;
-  readonly mimeType: EditMime;
+interface LazyImageSource {
+  readonly kind: 'lazy';
+  readonly lazyBase64: LazyText;
+  readonly byteLength: number;
+  readonly mimeType: string;
 }
+
+type ImageSource = EagerImageSource | LazyImageSource;
+
+type PreparedImageSource =
+  | {
+    readonly kind: 'eager';
+    readonly bytes: Uint8Array<ArrayBuffer>;
+    readonly mimeType: EditMime;
+  }
+  | {
+    readonly kind: 'lazy';
+    readonly lazyBase64: LazyText;
+    readonly byteLength: number;
+    readonly mimeType: EditMime;
+  };
 
 interface RemoteImageSource {
   readonly wireUrl: string;
@@ -146,38 +172,394 @@ type ImageSourceReference = ImageSource | RemoteImageSource;
 const isRemoteImageSource = (source: ImageSourceReference): source is RemoteImageSource =>
   'wireUrl' in source;
 
+const IMAGE_HEADER_SNIFF_BYTES = 12;
+const CANONICAL_BASE64_INLINE_PATTERN = /^[A-Za-z0-9+/=]*$/;
+// Valid final data chars preceding `=` (low 2 bits zero) and `==` (low 4 bits zero).
+const VALID_SINGLE_PAD_PREV = /^[AEIMQUYcgkosw048]$/;
+const VALID_DOUBLE_PAD_PREV = /^[AQgw]$/;
+
+const parseDataUrlHeader = (
+  header: string,
+): { readonly suppliedMimeType: string; readonly isBase64: boolean } | null => {
+  if (header.length < 6 || header.slice(0, 5).toLowerCase() !== 'data:' || !header.endsWith(',')) {
+    return null;
+  }
+  const meta = header.slice(5, -1);
+  const semi = meta.indexOf(';');
+  if (semi === -1) {
+    return { suppliedMimeType: meta, isBase64: false };
+  }
+  const suppliedMimeType = meta.slice(0, semi);
+  const lastParam = meta.slice(meta.lastIndexOf(';') + 1).toLowerCase();
+  return { suppliedMimeType, isBase64: lastParam === 'base64' };
+};
+
+const sniffImageMimeFromPrefix = (bytes: Uint8Array): string | null => {
+  if (
+    bytes.length >= 8
+    && bytes[0] === 0x89
+    && bytes[1] === 0x50
+    && bytes[2] === 0x4e
+    && bytes[3] === 0x47
+    && bytes[4] === 0x0d
+    && bytes[5] === 0x0a
+    && bytes[6] === 0x1a
+    && bytes[7] === 0x0a
+  ) return 'image/png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 6) {
+    const signature = String.fromCharCode(...bytes.subarray(0, 6));
+    if (signature === 'GIF87a' || signature === 'GIF89a') return 'image/gif';
+  }
+  if (
+    bytes.length >= 12
+    && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF'
+    && String.fromCharCode(...bytes.subarray(8, 12)) === 'WEBP'
+  ) return 'image/webp';
+  return null;
+};
+
+const readBlobPrefix = async (
+  blob: ExternalBlobRef,
+  maxBytes: number,
+  fileStore: LazyTextBlobStore,
+): Promise<Uint8Array> => {
+  const targetBytes = Math.min(maxBytes, blob.rawByteLength);
+  if (targetBytes <= 0) return new Uint8Array(0);
+  const stream = await fileStore.getStream(blob.fileKey);
+  if (stream === null) {
+    throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
+  }
+  const reader = stream.getReader();
+  const out = new Uint8Array(targetBytes);
+  let filled = 0;
+  let done = false;
+  try {
+    while (filled < targetBytes) {
+      const step = await reader.read();
+      if (step.done) {
+        done = true;
+        break;
+      }
+      const chunk = step.value;
+      if (chunk.byteLength === 0) continue;
+      const take = Math.min(chunk.byteLength, targetBytes - filled);
+      out.set(chunk.subarray(0, take), filled);
+      filled += take;
+    }
+  } finally {
+    if (!done) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore cancel error on an already-closed stream.
+      }
+    }
+    reader.releaseLock();
+  }
+  if (done && filled < targetBytes) {
+    throw new Error(
+      `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${filled}`,
+    );
+  }
+  return out.subarray(0, filled);
+};
+
+const readLazyImageHeaderPrefix = async (
+  lazyBase64: LazyText,
+  maxDecodedBytes: number,
+  fileStore: LazyTextBlobStore,
+): Promise<Uint8Array> => {
+  const first = lazyBase64.chunks[0];
+  if (
+    first?.kind === 'blob'
+    && first.blob.encoding === 'base64-binary'
+    && (lazyBase64.chunks.length === 1 || first.blob.rawByteLength >= maxDecodedBytes)
+  ) {
+    return await readBlobPrefix(first.blob, maxDecodedBytes, fileStore);
+  }
+
+  const targetChars = Math.ceil(maxDecodedBytes / 3) * 4;
+  let collected = '';
+  for (const chunk of lazyBase64.chunks) {
+    const remainingChars = targetChars - collected.length;
+    if (remainingChars <= 0) break;
+    if (chunk.kind === 'inline') {
+      collected += chunk.text.slice(0, remainingChars);
+      continue;
+    }
+    if (chunk.blob.encoding === 'base64-binary') {
+      const rawNeeded = Math.ceil(remainingChars / 4) * 3;
+      const prefixBytes = await readBlobPrefix(chunk.blob, rawNeeded, fileStore);
+      collected += encodeBase64(prefixBytes).slice(0, remainingChars);
+      continue;
+    }
+    const utf8Prefix = await readBlobPrefix(chunk.blob, remainingChars, fileStore);
+    collected += new TextDecoder('utf-8', { fatal: true }).decode(utf8Prefix);
+  }
+  const alignedLen = collected.length - (collected.length % 4);
+  if (alignedLen === 0) return new Uint8Array(0);
+  const decoded = decodeForgivingBase64(collected.slice(0, alignedLen));
+  return decoded.subarray(0, Math.min(maxDecodedBytes, decoded.byteLength));
+};
+
+const readVerifiedBinaryBlobBytes = async (
+  blob: ExternalBlobRef,
+  fileStore: LazyTextBlobStore,
+): Promise<Uint8Array<ArrayBuffer>> => {
+  const bytes = await fileStore.get(blob.fileKey);
+  if (bytes === null) {
+    throw new Error(`External lazy-text blob missing: ${blob.fileKey}`);
+  }
+  if (bytes.byteLength !== blob.rawByteLength) {
+    throw new Error(
+      `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${bytes.byteLength}`,
+    );
+  }
+  const owned = toOwnedBytes(bytes);
+  const actualSha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', owned)));
+  if (actualSha256 !== blob.sha256) {
+    throw new Error(`External lazy-text blob hash mismatch for ${blob.fileKey}`);
+  }
+  return owned;
+};
+
+const materializeLazyImageBytes = async (
+  lazyBase64: LazyText,
+  fileStore: LazyTextBlobStore,
+): Promise<Uint8Array<ArrayBuffer>> => {
+  if (
+    lazyBase64.chunks.length === 1
+    && lazyBase64.chunks[0]!.kind === 'blob'
+    && lazyBase64.chunks[0]!.blob.encoding === 'base64-binary'
+  ) {
+    return await readVerifiedBinaryBlobBytes(lazyBase64.chunks[0]!.blob, fileStore);
+  }
+  const base64 = await materializeLazyText(lazyBase64, fileStore);
+  return toOwnedBytes(decodeForgivingBase64(base64));
+};
+
+const lazySourceKey = (lazy: LazyText): string =>
+  lazy.chunks.map(chunk =>
+    (chunk.kind === 'inline'
+      ? `i:${chunk.text}`
+      : `b:${chunk.blob.fileKey}\0${chunk.blob.encoding}\0${chunk.blob.rawByteLength}\0${chunk.blob.sha256}`)).join('\u0001');
+
 const prepareEditSources = async (
   sources: readonly ImageSource[],
   imageProcessor: ImageProcessor,
+  fileStore: LazyTextBlobStore,
 ): Promise<readonly PreparedImageSource[]> => {
-  const keyBySource = new Map<ImageSource, Promise<string>>();
+  const sniffedByLazyKey = new Map<string, Promise<string | null>>();
+  const keyBySource = new Map<ImageSource, Promise<{ readonly key: string; readonly bytes?: Uint8Array<ArrayBuffer> }>>();
   const preparedByContent = new Map<string, Promise<PreparedImageSource>>();
 
+  const sniffLazy = (lazy: LazyText): Promise<string | null> => {
+    const id = lazySourceKey(lazy);
+    let pending = sniffedByLazyKey.get(id);
+    if (pending === undefined) {
+      pending = readLazyImageHeaderPrefix(lazy, IMAGE_HEADER_SNIFF_BYTES, fileStore)
+        .then(prefix => sniffImageMimeFromPrefix(prefix));
+      sniffedByLazyKey.set(id, pending);
+    }
+    return pending;
+  };
+
   return await Promise.all(sources.map(async source => {
-    const mimeType = editSupportedMime(source.mimeType);
-    if (mimeType !== null) return { bytes: source.bytes, mimeType };
+    const sniffedMime = source.kind === 'lazy'
+      ? await sniffLazy(source.lazyBase64)
+      : sniffImageMimeFromPrefix(source.bytes);
+    const effectiveMime = sniffedMime ?? source.mimeType;
+    const supportedMime = editSupportedMime(effectiveMime);
+    if (supportedMime !== null) {
+      return source.kind === 'lazy'
+        ? {
+            kind: 'lazy' as const,
+            lazyBase64: source.lazyBase64,
+            byteLength: source.byteLength,
+            mimeType: supportedMime,
+          }
+        : {
+            kind: 'eager' as const,
+            bytes: source.bytes,
+            mimeType: supportedMime,
+          };
+    }
 
     let keyPromise = keyBySource.get(source);
     if (keyPromise === undefined) {
-      keyPromise = crypto.subtle.digest('SHA-256', source.bytes).then(buffer => {
-        const digest = encodeHex(new Uint8Array(buffer));
-        return `${source.mimeType}\u0000${digest}`;
-      });
+      if (
+        source.kind === 'lazy'
+        && source.lazyBase64.chunks.length === 1
+        && source.lazyBase64.chunks[0]!.kind === 'blob'
+        && source.lazyBase64.chunks[0]!.blob.encoding === 'base64-binary'
+      ) {
+        const { sha256 } = source.lazyBase64.chunks[0]!.blob;
+        keyPromise = Promise.resolve({ key: `${effectiveMime}\u0000${sha256}` });
+      } else {
+        keyPromise = (async () => {
+          const bytes = source.kind === 'eager'
+            ? source.bytes
+            : await materializeLazyImageBytes(source.lazyBase64, fileStore);
+          const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+          return { key: `${effectiveMime}\u0000${digest}`, bytes };
+        })();
+      }
       keyBySource.set(source, keyPromise);
     }
-    const key = await keyPromise;
+    const resolved = await keyPromise;
 
-    let prepared = preparedByContent.get(key);
+    let prepared = preparedByContent.get(resolved.key);
     if (prepared === undefined) {
       // https://github.com/openai/openai-node/blob/ec2f57fd0d66e94782656b986d7b3eb03225369c/src/resources/images.ts#L560-L572
-      prepared = imageProcessor.compressToWebp(source.bytes, null).then(encoded => ({
-        bytes: toOwnedBytes(encoded),
-        mimeType: 'image/webp' as const,
-      }));
-      preparedByContent.set(key, prepared);
+      prepared = (async () => {
+        const bytes = resolved.bytes
+          ?? (source.kind === 'eager'
+            ? source.bytes
+            : await materializeLazyImageBytes(source.lazyBase64, fileStore));
+        const encoded = await imageProcessor.compressToWebp(bytes, null);
+        return {
+          kind: 'eager' as const,
+          bytes: toOwnedBytes(encoded),
+          mimeType: 'image/webp' as const,
+        };
+      })();
+      preparedByContent.set(resolved.key, prepared);
     }
     return await prepared;
   }));
+};
+
+const tryLazyImageSource = (lazyBase64: LazyText, mimeType: string): LazyImageSource | null => {
+  const { chunks } = lazyBase64;
+  if (chunks.length === 1 && chunks[0]!.kind === 'blob' && chunks[0]!.blob.encoding === 'base64-binary') {
+    const { blob } = chunks[0]!;
+    if (blob.textByteLength !== Math.ceil(blob.rawByteLength / 3) * 4) return null;
+    return {
+      kind: 'lazy',
+      lazyBase64,
+      byteLength: blob.rawByteLength,
+      mimeType,
+    };
+  }
+
+  for (const chunk of chunks) {
+    if (chunk.kind === 'blob') {
+      if (chunk.blob.encoding !== 'base64-binary') return null;
+    } else if (!CANONICAL_BASE64_INLINE_PATTERN.test(chunk.text)) {
+      return null;
+    }
+  }
+
+  const byteLength = canonicalBase64DecodedByteLength(lazyBase64);
+  if (byteLength === null) return null;
+
+  const last = chunks.at(-1);
+  if (last?.kind === 'inline') {
+    const firstEq = last.text.indexOf('=');
+    if (firstEq !== -1) {
+      const padLen = last.text.length - firstEq;
+      if (padLen > 2 || last.text.slice(firstEq) !== '='.repeat(padLen)) return null;
+      if (firstEq === 0) return null;
+      const prevChar = last.text[firstEq - 1]!;
+      const validPrev = padLen === 1
+        ? VALID_SINGLE_PAD_PREV.test(prevChar)
+        : VALID_DOUBLE_PAD_PREV.test(prevChar);
+      if (!validPrev) return null;
+    }
+  }
+
+  return {
+    kind: 'lazy',
+    lazyBase64,
+    byteLength,
+    mimeType,
+  };
+};
+
+type LazyInputImageParse =
+  | { readonly kind: 'lazy'; readonly source: LazyImageSource }
+  | { readonly kind: 'error'; readonly failure: Exclude<InputImageDecodeResult, { readonly ok: true }> }
+  | { readonly kind: 'materialize' };
+
+const inspectLazyInputImageUrl = (imageUrl: LazyText): LazyInputImageParse => {
+  const first = imageUrl.chunks[0];
+  if (first === undefined) return { kind: 'error', failure: { ok: false, reason: 'invalid_format' } };
+  if (first.kind === 'blob') {
+    return first.blob.encoding === 'base64-binary'
+      ? { kind: 'error', failure: { ok: false, reason: 'invalid_format' } }
+      : { kind: 'materialize' };
+  }
+
+  if (/^https?:\/\//i.test(first.text)) return { kind: 'materialize' };
+  const comma = first.text.indexOf(',');
+  if (comma === -1) {
+    const second = imageUrl.chunks[1];
+    if (second?.kind === 'blob' && second.blob.encoding === 'utf8') {
+      return { kind: 'materialize' };
+    }
+    return { kind: 'error', failure: { ok: false, reason: 'invalid_format' } };
+  }
+
+  const header = first.text.slice(0, comma + 1);
+  const parsedHeader = parseDataUrlHeader(header);
+  if (parsedHeader === null) {
+    return { kind: 'error', failure: { ok: false, reason: 'invalid_format' } };
+  }
+
+  const { suppliedMimeType, isBase64 } = parsedHeader;
+  const mimeType = mediaTypeEssence(suppliedMimeType);
+  if (!isImageMediaType(mimeType) || mimeType === null) {
+    return { kind: 'error', failure: { ok: false, reason: 'unsupported_mime', mimeType: suppliedMimeType } };
+  }
+  if (!isBase64) {
+    return { kind: 'error', failure: { ok: false, reason: 'missing_base64_separator' } };
+  }
+
+  const tail = first.text.slice(comma + 1);
+  const rest = createLazyText([
+    ...(tail.length > 0 ? [{ kind: 'inline' as const, text: tail }] : []),
+    ...imageUrl.chunks.slice(1),
+  ]);
+  if (!isLazyText(rest)) return { kind: 'materialize' };
+  const lazySource = tryLazyImageSource(rest, mimeType);
+  return lazySource === null ? { kind: 'materialize' } : { kind: 'lazy', source: lazySource };
+};
+
+type LazyInlineImageParse =
+  | { readonly kind: 'lazy'; readonly source: LazyImageSource }
+  | { readonly kind: 'invalid' }
+  | { readonly kind: 'materialize' };
+
+const inspectLazyInlineImage = (value: LazyText, fallbackMime: string): LazyInlineImageParse => {
+  const first = value.chunks[0];
+  if (first === undefined) return { kind: 'invalid' };
+  if (first.kind === 'inline') {
+    if (/^https?:\/\//i.test(first.text)) return { kind: 'materialize' };
+    if (/^data:/i.test(first.text)) {
+      const comma = first.text.indexOf(',');
+      if (comma === -1) {
+        const second = value.chunks[1];
+        return second?.kind === 'blob' && second.blob.encoding === 'utf8'
+          ? { kind: 'materialize' }
+          : { kind: 'invalid' };
+      }
+      const header = first.text.slice(0, comma + 1);
+      const parsedHeader = parseDataUrlHeader(header);
+      if (!parsedHeader?.isBase64) return { kind: 'invalid' };
+      const mimeType = mediaTypeEssence(parsedHeader.suppliedMimeType) ?? fallbackMime;
+      const tail = first.text.slice(comma + 1);
+      const rest = createLazyText([
+        ...(tail.length > 0 ? [{ kind: 'inline' as const, text: tail }] : []),
+        ...value.chunks.slice(1),
+      ]);
+      if (!isLazyText(rest)) return { kind: 'materialize' };
+      const lazySource = tryLazyImageSource(rest, mimeType);
+      return lazySource === null ? { kind: 'materialize' } : { kind: 'lazy', source: lazySource };
+    }
+  }
+  const lazySource = tryLazyImageSource(value, fallbackMime);
+  return lazySource === null ? { kind: 'materialize' } : { kind: 'lazy', source: lazySource };
 };
 
 const decodeInlineImage = (
@@ -185,17 +567,18 @@ const decodeInlineImage = (
   fallbackMime = 'image/png',
   cache?: Map<string, ImageSource | null>,
 ): ImageSource | null => {
-  const dataUrlMatch = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(imageUrl);
+  const comma = imageUrl.slice(0, 5).toLowerCase() === 'data:' ? imageUrl.indexOf(',') : -1;
+  const parsedHeader = comma === -1 ? null : parseDataUrlHeader(imageUrl.slice(0, comma + 1));
   let payload: string;
   let mimeType: string;
-  if (dataUrlMatch === null) {
+  if (parsedHeader === null) {
     if (/^https?:\/\//i.test(imageUrl)) return null;
     payload = imageUrl;
     mimeType = fallbackMime;
   } else {
-    if (dataUrlMatch[2] === undefined) return null;
-    payload = dataUrlMatch[3]!;
-    mimeType = dataUrlMatch[1] ?? fallbackMime;
+    if (!parsedHeader.isBase64) return null;
+    payload = imageUrl.slice(comma + 1);
+    mimeType = mediaTypeEssence(parsedHeader.suppliedMimeType) ?? fallbackMime;
   }
 
   const cacheKey = `${mimeType}\u0000${payload}`;
@@ -203,7 +586,7 @@ const decodeInlineImage = (
 
   let decoded: ImageSource | null;
   try {
-    decoded = { bytes: toOwnedBytes(decodeForgivingBase64(payload)), mimeType };
+    decoded = { kind: 'eager', bytes: toOwnedBytes(decodeForgivingBase64(payload)), mimeType };
   } catch {
     decoded = null;
   }
@@ -223,17 +606,19 @@ const decodeInputImageDataUrl = (
   imageUrl: string,
   decodedSources: Map<string, ImageSource | null>,
 ): InputImageDecodeResult => {
-  const dataUrlMatch = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(imageUrl);
-  if (dataUrlMatch === null) return { ok: false, reason: 'invalid_format' };
+  if (imageUrl.slice(0, 5).toLowerCase() !== 'data:') return { ok: false, reason: 'invalid_format' };
+  const comma = imageUrl.indexOf(',');
+  const parsedHeader = comma === -1 ? null : parseDataUrlHeader(imageUrl.slice(0, comma + 1));
+  if (parsedHeader === null) return { ok: false, reason: 'invalid_format' };
 
-  const suppliedMimeType = dataUrlMatch[1] ?? '';
+  const { suppliedMimeType, isBase64 } = parsedHeader;
   const mimeType = mediaTypeEssence(suppliedMimeType);
   if (!isImageMediaType(mimeType) || mimeType === null) {
     return { ok: false, reason: 'unsupported_mime', mimeType: suppliedMimeType };
   }
-  if (dataUrlMatch[2] === undefined) return { ok: false, reason: 'missing_base64_separator' };
+  if (!isBase64) return { ok: false, reason: 'missing_base64_separator' };
 
-  const payload = dataUrlMatch[3]!;
+  const payload = imageUrl.slice(comma + 1);
   const cacheKey = `${mimeType}\u0000${payload}`;
   if (decodedSources.has(cacheKey)) {
     const source = decodedSources.get(cacheKey);
@@ -243,7 +628,7 @@ const decodeInputImageDataUrl = (
   }
 
   try {
-    const source: ImageSource = { bytes: toOwnedBytes(decodeForgivingBase64(payload)), mimeType };
+    const source: ImageSource = { kind: 'eager', bytes: toOwnedBytes(decodeForgivingBase64(payload)), mimeType };
     decodedSources.set(cacheKey, source);
     return { ok: true, source };
   } catch {
@@ -274,10 +659,11 @@ const prepareEditRequest = async (
   sources: readonly ImageSource[],
   config: MaterializedImageGenerationConfig,
   imageProcessor: ImageProcessor,
+  fileStore: LazyTextBlobStore,
 ): Promise<{ readonly sources: readonly PreparedImageSource[]; readonly mask?: PreparedImageSource }> => {
   const originals = [...sources];
   if (config.mask !== undefined && !originals.includes(config.mask)) originals.push(config.mask);
-  const prepared = await prepareEditSources(originals, imageProcessor);
+  const prepared = await prepareEditSources(originals, imageProcessor, fileStore);
   const bySource = new Map<ImageSource, PreparedImageSource>();
   for (const [index, source] of originals.entries()) {
     const wireSource = prepared[index];
@@ -364,18 +750,28 @@ const materializeImageGenerationBlobs = async (
       const maskField = tool.input_image_mask;
       if (typeof maskField === 'object' && maskField !== null && !Array.isArray(maskField)) {
         const maskUrl = (maskField as { image_url?: unknown }).image_url;
-        if (isLazyText(maskUrl)) lazyValues.push(maskUrl);
+        if (isLazyText(maskUrl) && inspectLazyInlineImage(maskUrl, 'image/png').kind === 'materialize') {
+          lazyValues.push(maskUrl);
+        }
       }
     }
   }
   for (const [inputIndex, item] of input.entries()) {
     if (includeEditSources) {
       for (const { image } of inputImagesOf(item, inputIndex)) {
-        if (isLazyText(image.image_url)) lazyValues.push(image.image_url);
+        if (isLazyText(image.image_url) && inspectLazyInputImageUrl(image.image_url).kind === 'materialize') {
+          lazyValues.push(image.image_url);
+        }
       }
     }
     if (item.type === 'image_generation_call') {
-      if (includeEditSources && isLazyText(item.result)) lazyValues.push(item.result);
+      if (
+        includeEditSources
+        && isLazyText(item.result)
+        && inspectLazyInlineImage(item.result, outputFormatMime(item.output_format)).kind === 'materialize'
+      ) {
+        lazyValues.push(item.result);
+      }
       if (isLazyText(item.revised_prompt)) lazyValues.push(item.revised_prompt);
     }
   }
@@ -470,20 +866,18 @@ const validateHostedImageGenerationEntry = (
           code: 'unsupported_image_source',
         }
       : null;
-    const maskUrl = resolveNonEmptyText(maskInput.image_url, materializedBlobs);
-    if (maskUrl === null) {
+    const rawMaskUrl = maskInput.image_url;
+    if (!isTextValue(rawMaskUrl) || !isTextValueNonEmpty(rawMaskUrl)) {
       if (fileIdError !== null) return { ok: false, error: fileIdError };
       return { ok: false, error: invalidValue(path('input_image_mask'), maskField, ['{ image_url }']) };
     }
-    if (/^https?:\/\//i.test(maskUrl)) {
-      mask = {
-        wireUrl: maskUrl,
-        invalidUrlParam: path('input_image_mask.image_url'),
-        ...(fileIdError === null ? {} : { afterMaterializationError: fileIdError }),
-      };
-    } else {
-      const decodedMask = decodeInlineImage(maskUrl);
-      if (decodedMask === null) {
+    let resolvedMaskString: string | null = null;
+    if (isLazyText(rawMaskUrl)) {
+      const lazyMask = inspectLazyInlineImage(rawMaskUrl, 'image/png');
+      if (lazyMask.kind === 'lazy') {
+        if (fileIdError !== null) return { ok: false, error: fileIdError };
+        mask = lazyMask.source;
+      } else if (lazyMask.kind === 'invalid') {
         return {
           ok: false,
           error: {
@@ -492,9 +886,39 @@ const validateHostedImageGenerationEntry = (
             code: 'invalid_value',
           },
         };
+      } else {
+        resolvedMaskString = resolveNonEmptyText(rawMaskUrl, materializedBlobs);
       }
-      mask = decodedMask;
-      if (fileIdError !== null) return { ok: false, error: fileIdError };
+    } else {
+      resolvedMaskString = rawMaskUrl;
+    }
+
+    if (mask === undefined) {
+      if (resolvedMaskString === null) {
+        if (fileIdError !== null) return { ok: false, error: fileIdError };
+        return { ok: false, error: invalidValue(path('input_image_mask'), maskField, ['{ image_url }']) };
+      }
+      if (/^https?:\/\//i.test(resolvedMaskString)) {
+        mask = {
+          wireUrl: resolvedMaskString,
+          invalidUrlParam: path('input_image_mask.image_url'),
+          ...(fileIdError === null ? {} : { afterMaterializationError: fileIdError }),
+        };
+      } else {
+        const decodedMask = decodeInlineImage(resolvedMaskString);
+        if (decodedMask === null) {
+          return {
+            ok: false,
+            error: {
+              message: 'image_generation input_image_mask.image_url must contain valid base64 image data.',
+              param: path('input_image_mask.image_url'),
+              code: 'invalid_value',
+            },
+          };
+        }
+        if (fileIdError !== null) return { ok: false, error: fileIdError };
+        mask = decodedMask;
+      }
     }
   }
 
@@ -638,28 +1062,7 @@ const remoteInputError = (source: RemoteImageSource, failure: RemoteImageFailure
 
 const supportedImageMimeFromBytes = (bytes: Uint8Array): string | null => {
   if (dimensionsFromBytes(bytes) === null) return null;
-  if (
-    bytes.length >= 8
-    && bytes[0] === 0x89
-    && bytes[1] === 0x50
-    && bytes[2] === 0x4e
-    && bytes[3] === 0x47
-    && bytes[4] === 0x0d
-    && bytes[5] === 0x0a
-    && bytes[6] === 0x1a
-    && bytes[7] === 0x0a
-  ) return 'image/png';
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
-  if (bytes.length >= 6) {
-    const signature = String.fromCharCode(...bytes.subarray(0, 6));
-    if (signature === 'GIF87a' || signature === 'GIF89a') return 'image/gif';
-  }
-  if (
-    bytes.length >= 12
-    && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF'
-    && String.fromCharCode(...bytes.subarray(8, 12)) === 'WEBP'
-  ) return 'image/webp';
-  return null;
+  return sniffImageMimeFromPrefix(bytes);
 };
 
 const createRemoteImageMaterializer = (
@@ -686,7 +1089,7 @@ const createRemoteImageMaterializer = (
     }
 
     materializedBytes += fetched.data.byteLength;
-    const result: ImageSource = { bytes: toOwnedBytes(fetched.data), mimeType };
+    const result: ImageSource = { kind: 'eager', bytes: toOwnedBytes(fetched.data), mimeType };
     materializedByData.set(fetched.data, result);
     return { ok: true, source: result };
   };
@@ -761,9 +1164,10 @@ const inspectImageSourcesWithCache = (
   let issue: ImageSourceIssue | undefined;
   for (const [inputIndex, item] of input.entries()) {
     for (const { image, path } of inputImagesOf(item, inputIndex)) {
-      const imageUrl = resolveNonEmptyText(image.image_url, materializedBlobs);
+      const rawImageUrl = image.image_url;
+      const hasImageUrl = isTextValue(rawImageUrl) && isTextValueNonEmpty(rawImageUrl);
       const fileId = typeof image.file_id === 'string' && image.file_id.length > 0 ? image.file_id : null;
-      if (imageUrl !== null && fileId !== null) {
+      if (hasImageUrl && fileId !== null) {
         return {
           sources,
           issue: {
@@ -777,20 +1181,36 @@ const inspectImageSourcesWithCache = (
           },
         };
       }
-      if (imageUrl !== null) {
-        if (/^https?:\/\//i.test(imageUrl)) {
-          sources.push({ wireUrl: imageUrl, invalidUrlParam: `${path}.image_url` });
+      if (hasImageUrl) {
+        if (isLazyText(rawImageUrl)) {
+          const lazyParsed = inspectLazyInputImageUrl(rawImageUrl);
+          if (lazyParsed.kind === 'lazy') {
+            sources.push(lazyParsed.source);
+            continue;
+          }
+          if (lazyParsed.kind === 'error') {
+            return {
+              sources,
+              issue: { kind: 'native', error: inputImageDecodeError(`${path}.image_url`, lazyParsed.failure) },
+            };
+          }
+        }
+        const imageUrl = resolveNonEmptyText(rawImageUrl, materializedBlobs);
+        if (imageUrl !== null) {
+          if (/^https?:\/\//i.test(imageUrl)) {
+            sources.push({ wireUrl: imageUrl, invalidUrlParam: `${path}.image_url` });
+            continue;
+          }
+          const decoded = decodeInputImageDataUrl(imageUrl, decodedSources);
+          if (!decoded.ok) {
+            return {
+              sources,
+              issue: { kind: 'native', error: inputImageDecodeError(`${path}.image_url`, decoded) },
+            };
+          }
+          sources.push(decoded.source);
           continue;
         }
-        const decoded = decodeInputImageDataUrl(imageUrl, decodedSources);
-        if (!decoded.ok) {
-          return {
-            sources,
-            issue: { kind: 'native', error: inputImageDecodeError(`${path}.image_url`, decoded) },
-          };
-        }
-        sources.push(decoded.source);
-        continue;
       }
       if (fileId !== null) {
         issue ??= {
@@ -818,20 +1238,39 @@ const inspectImageSourcesWithCache = (
       }
     }
     if (item.type === 'image_generation_call') {
-      const resultText = resolveNonEmptyText(item.result, materializedBlobs);
-      if (resultText !== null) {
-        const fallbackMime = item.output_format === 'jpeg' ? 'image/jpeg' : 'image/png';
-        const decoded = decodeInlineImage(resultText, fallbackMime, decodedSources);
-        if (decoded === null) {
-          return {
-            sources,
-            issue: {
-              kind: 'invariant',
-              message: `Stored image_generation_call at input[${inputIndex}] contains invalid result bytes.`,
-            },
-          };
+      const rawResult = item.result;
+      if (isTextValue(rawResult) && isTextValueNonEmpty(rawResult)) {
+        const fallbackMime = outputFormatMime(item.output_format);
+        if (isLazyText(rawResult)) {
+          const lazyParsed = inspectLazyInlineImage(rawResult, fallbackMime);
+          if (lazyParsed.kind === 'lazy') {
+            sources.push(lazyParsed.source);
+            continue;
+          }
+          if (lazyParsed.kind === 'invalid') {
+            return {
+              sources,
+              issue: {
+                kind: 'invariant',
+                message: `Stored image_generation_call at input[${inputIndex}] contains invalid result bytes.`,
+              },
+            };
+          }
         }
-        sources.push(decoded);
+        const resultText = resolveNonEmptyText(rawResult, materializedBlobs);
+        if (resultText !== null) {
+          const decoded = decodeInlineImage(resultText, fallbackMime, decodedSources);
+          if (decoded === null) {
+            return {
+              sources,
+              issue: {
+                kind: 'invariant',
+                message: `Stored image_generation_call at input[${inputIndex}] contains invalid result bytes.`,
+              },
+            };
+          }
+          sources.push(decoded);
+        }
       }
     }
   }
@@ -1005,6 +1444,20 @@ const buildGenerationsPayload = (
   ...(stream ? { stream: true, partial_images: config.partial_images } : {}),
 });
 
+const preparedToUploadedFile = (source: PreparedImageSource, name: string): UploadedFile =>
+  (source.kind === 'lazy'
+    ? {
+        name,
+        mediaType: source.mimeType,
+        lazyBase64: source.lazyBase64,
+        byteLength: source.byteLength,
+      }
+    : {
+        name,
+        mediaType: source.mimeType,
+        bytes: source.bytes,
+      });
+
 const buildEditsRequest = (
   prompt: string,
   config: ImageGenerationConfig,
@@ -1026,21 +1479,13 @@ const buildEditsRequest = (
   };
   const images = sources.map((source, index) => ({
     type: 'upload' as const,
-    file: {
-      name: `image_${index}.${editFileExt(source.mimeType)}`,
-      mediaType: source.mimeType,
-      bytes: source.bytes,
-    },
+    file: preparedToUploadedFile(source, `image_${index}.${editFileExt(source.mimeType)}`),
   }));
   const maskSource = mask === undefined
     ? undefined
     : {
         type: 'upload' as const,
-        file: {
-          name: `mask.${editFileExt(mask.mimeType)}`,
-          mediaType: mask.mimeType,
-          bytes: mask.bytes,
-        },
+        file: preparedToUploadedFile(mask, `mask.${editFileExt(mask.mimeType)}`),
       };
   return {
     images,
@@ -1217,7 +1662,12 @@ const runImageSubRequestWithRetries = async function* (args: {
     if (signal.aborted) return abortedSlotReturn(signal);
 
     if (isEdit) {
-      const prepared = await prepareEditRequest(sources, config, producerCtx.producer.services.imageProcessor);
+      const prepared = await prepareEditRequest(
+        sources,
+        config,
+        producerCtx.producer.services.imageProcessor,
+        producerCtx.producer.services.fileStore,
+      );
       editRequest = buildEditsRequest(prompt, config, prepared.sources, prepared.mask, wantsPartials);
     } else {
       generationsPayload = buildGenerationsPayload(prompt, config, wantsPartials);
@@ -1309,13 +1759,16 @@ const expandImageGenerationCall = (
   const feedback: HostedToolHistoryExpansion['feedback'] = [];
 
   if (item.status !== 'failed' && isTextValue(item.result) && isTextValueNonEmpty(item.result)) {
-    const mime = item.output_format === 'jpeg' ? 'image/jpeg' : 'image/png';
+    const mime = outputFormatMime(item.output_format);
+    const imageUrl = matchInlineDataUrlPrefix(item.result) !== null
+      ? item.result
+      : concatTextValues(`data:${mime};base64,`, item.result);
     feedback.push({
       type: 'message',
       role: 'user',
       content: [
         { type: 'input_text', text: 'Generated image:' },
-        { type: 'input_image', image_url: concatTextValues(`data:${mime};base64,`, item.result) as unknown as string, detail: 'auto' },
+        { type: 'input_image', image_url: imageUrl as unknown as string, detail: 'auto' },
       ],
     });
   }

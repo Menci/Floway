@@ -37,6 +37,7 @@ import {
 } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
+  isLazyUploadedFile,
   parseJSONWithRawNumbers,
   sseFrame,
   sseRawFrame,
@@ -559,7 +560,7 @@ describe('parseHttpRequestBody', () => {
     });
     if (parsed.kind !== 'multipart') throw new Error('expected multipart');
     const filePart = parsed.parts[3]!.value;
-    if (typeof filePart === 'string') throw new Error('expected uploaded file');
+    if (typeof filePart === 'string' || isLazyUploadedFile(filePart)) throw new Error('expected eager uploaded file');
     // Uploaded file bytes share the inbound ArrayBuffer zero-copy via subarray.
     expect(filePart.bytes.buffer).toBe(bytes.buffer);
 
@@ -587,8 +588,12 @@ describe('parseHttpRequestBody', () => {
         },
       ],
     });
-    if (customParsed.kind !== 'multipart' || typeof customParsed.parts[1]!.value === 'string') {
-      throw new Error('expected uploaded file');
+    if (
+      customParsed.kind !== 'multipart'
+      || typeof customParsed.parts[1]!.value === 'string'
+      || isLazyUploadedFile(customParsed.parts[1]!.value)
+    ) {
+      throw new Error('expected eager uploaded file');
     }
     expect(customParsed.parts[1]!.value.bytes.buffer).toBe(rawMultipart.buffer);
 

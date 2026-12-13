@@ -28,6 +28,7 @@ export type TextValue = string | LazyText;
 
 export interface LazyTextBlobStore {
   get(key: string): Promise<Uint8Array | null>;
+  getStream(key: string): Promise<ReadableStream<Uint8Array> | null>;
 }
 
 export interface InlineDataUrlMatch {
@@ -133,6 +134,72 @@ export const isTextValueNonEmpty = (value: TextValue): boolean => {
   if (typeof value === 'string') return value.length > 0;
   return value.chunks.some(chunk =>
     chunk.kind === 'inline' ? chunk.text.length > 0 : chunk.blob.textByteLength > 0);
+};
+
+// Computes the exact decoded byte length of a canonical Base64 TextValue in O(1)
+// without reading external blobs. Returns null when the value is not aligned to
+// 4-char groups, contains interior padding, or ends with a utf8 blob whose
+// trailing `=` count cannot be determined from metadata alone.
+export const canonicalBase64DecodedByteLength = (value: TextValue): number | null => {
+  if (typeof value === 'string') {
+    if (value.length === 0) return 0;
+    if (value.length % 4 !== 0 || value.endsWith('===')) return null;
+    const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+    return (value.length / 4) * 3 - padding;
+  }
+
+  const nonEmpty: LazyTextChunk[] = [];
+  let totalChars = 0;
+  for (const chunk of value.chunks) {
+    const len = chunk.kind === 'inline' ? chunk.text.length : chunk.blob.textByteLength;
+    if (len === 0) continue;
+    if (chunk.kind === 'blob' && chunk.blob.encoding === 'base64-binary') {
+      if (chunk.blob.textByteLength !== Math.ceil(chunk.blob.rawByteLength / 3) * 4) return null;
+    }
+    totalChars += len;
+    if (!Number.isSafeInteger(totalChars)) return null;
+    nonEmpty.push(chunk);
+  }
+
+  if (nonEmpty.length === 0) return 0;
+  if (totalChars % 4 !== 0) return null;
+
+  const lastIndex = nonEmpty.length - 1;
+  const last = nonEmpty[lastIndex]!;
+  for (let i = 0; i < lastIndex; i += 1) {
+    const chunk = nonEmpty[i]!;
+    if (chunk.kind === 'inline') {
+      if (chunk.text.includes('=')) return null;
+      continue;
+    }
+    if (chunk.blob.encoding === 'base64-binary' && chunk.blob.rawByteLength % 3 !== 0) {
+      const canPairWithSingleTrailingEquals = i === lastIndex - 1
+        && last.kind === 'inline'
+        && last.text === '='
+        && chunk.blob.rawByteLength % 3 === 2;
+      if (!canPairWithSingleTrailingEquals) return null;
+    }
+  }
+
+  let padding: number;
+  if (last.kind === 'blob') {
+    if (last.blob.encoding !== 'base64-binary') return null;
+    const rem = last.blob.rawByteLength % 3;
+    padding = rem === 0 ? 0 : 3 - rem;
+  } else if (last.text.length >= 2) {
+    if (last.text.endsWith('===')) return null;
+    padding = last.text.endsWith('==') ? 2 : last.text.endsWith('=') ? 1 : 0;
+  } else if (last.text !== '=') {
+    padding = 0;
+  } else {
+    const prev = nonEmpty[lastIndex - 1];
+    if (prev?.kind !== 'blob' || prev.blob.encoding !== 'base64-binary') return null;
+    const prevRem = prev.blob.rawByteLength % 3;
+    if (prevRem === 1) return null;
+    padding = prevRem === 2 ? 2 : 1;
+  }
+
+  return (totalChars / 4) * 3 - padding;
 };
 
 export const matchInlineDataUrlPrefix = (value: TextValue): InlineDataUrlMatch | null => {

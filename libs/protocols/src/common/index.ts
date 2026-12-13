@@ -47,11 +47,14 @@ export {
   type AddressableForm,
   type ModelPrefixConfig,
 } from './model-prefix.ts';
-export type {
-  BufferedHttpBody,
-  HttpMultipartPart,
-  HttpRequestBody,
-  UploadedFile,
+export {
+  isLazyUploadedFile,
+  type BufferedHttpBody,
+  type EagerUploadedFile,
+  type HttpMultipartPart,
+  type HttpRequestBody,
+  type LazyUploadedFile,
+  type UploadedFile,
 } from './request-body.ts';
 export {
   decodeOpenAIError,

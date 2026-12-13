@@ -1,10 +1,18 @@
 import type { OpenAIImageEditReference } from './index.ts';
 import {
+  canonicalBase64DecodedByteLength,
+  concatTextValues,
   decodeForgivingBase64,
   encodeBase64,
+  isImageMediaType,
+  isLazyText,
+  isLazyUploadedFile,
+  matchInlineDataUrlPrefix,
+  mediaTypeEssence,
   parseBase64ImageDataUrl,
   type HttpMultipartPart,
   type HttpRequestBody,
+  type TextValue,
   type UploadedFile,
 } from '../common/index.ts';
 
@@ -18,7 +26,7 @@ interface UploadedOpenAIImagesEditsSource {
 
 interface InlineOpenAIImagesEditsSource {
   readonly type: 'inline';
-  readonly reference: OpenAIImageEditReference & { image_url: string };
+  readonly reference: OpenAIImageEditReference & { image_url: TextValue };
 }
 
 interface ReferencedOpenAIImagesEditsSource {
@@ -40,7 +48,31 @@ export interface OpenAIImagesEditsRequest {
 const toUploadedFile = (source: OpenAIImagesEditsSource, index: number): UploadedFile | null => {
   if (source.type === 'upload') return source.file;
   if (source.type === 'reference') return null;
-  const parsed = parseBase64ImageDataUrl(source.reference.image_url);
+  const { image_url: imageUrl } = source.reference;
+  if (isLazyText(imageUrl)) {
+    const matched = matchInlineDataUrlPrefix(imageUrl);
+    if (matched === null) return null;
+    const mimeType = mediaTypeEssence(matched.mimeType);
+    if (mimeType === null || !isImageMediaType(mimeType)) return null;
+    if (isLazyText(matched.rest)) {
+      const byteLength = canonicalBase64DecodedByteLength(matched.rest);
+      if (byteLength === null) return null;
+      return {
+        name: `image-${index}`,
+        mediaType: mimeType,
+        lazyBase64: matched.rest,
+        byteLength,
+      };
+    }
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = decodeForgivingBase64(matched.rest);
+    } catch {
+      return null;
+    }
+    return { name: `image-${index}`, mediaType: mimeType, bytes };
+  }
+  const parsed = parseBase64ImageDataUrl(imageUrl);
   if (parsed === null) return null;
   let bytes: Uint8Array<ArrayBuffer>;
   try {
@@ -53,6 +85,11 @@ const toUploadedFile = (source: OpenAIImagesEditsSource, index: number): Uploade
 
 const jsonReference = (source: OpenAIImagesEditsSource): OpenAIImageEditReference => {
   if (source.type === 'inline' || source.type === 'reference') return source.reference;
+  if (isLazyUploadedFile(source.file)) {
+    return {
+      image_url: concatTextValues(`data:${source.file.mediaType};base64,`, source.file.lazyBase64),
+    };
+  }
   return { image_url: `data:${source.file.mediaType};base64,${encodeBase64(source.file.bytes)}` };
 };
 

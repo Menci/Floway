@@ -1,8 +1,22 @@
-export interface UploadedFile {
+import type { LazyText } from './lazy-text.ts';
+
+export interface EagerUploadedFile {
   readonly name: string;
   readonly mediaType: string;
   readonly bytes: Uint8Array;
 }
+
+export interface LazyUploadedFile {
+  readonly name: string;
+  readonly mediaType: string;
+  readonly lazyBase64: LazyText;
+  readonly byteLength: number;
+}
+
+export type UploadedFile = EagerUploadedFile | LazyUploadedFile;
+
+export const isLazyUploadedFile = (file: UploadedFile): file is LazyUploadedFile =>
+  'lazyBase64' in file;
 
 export interface HttpMultipartPart {
   readonly name: string;

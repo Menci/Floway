@@ -181,12 +181,14 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     ]);
     const fileEntry = seenRequest!.entries[0]!.value;
     expect(typeof fileEntry).toBe('object');
-    if (typeof fileEntry !== 'string') {
+    if (typeof fileEntry !== 'string' && !('lazyBase64' in fileEntry)) {
       expect(fileEntry.name).toBe('meeting.wav');
       expect(fileEntry.mediaType).toBe('audio/wav');
       expect(fileEntry.bytes).toBeInstanceOf(Uint8Array);
       expect(fileEntry.bytes).not.toBeInstanceOf(Blob);
       expect(Array.from(fileEntry.bytes)).toEqual([1, 2, 3, 4]);
+    } else {
+      throw new Error('expected eager uploaded file');
     }
 
     await Promise.all(bg);

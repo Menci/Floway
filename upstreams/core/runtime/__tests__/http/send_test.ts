@@ -635,6 +635,15 @@ describe('sendHttp', () => {
 
     const fileStore = {
       get: async (key: string) => (key === 'send-lazy-1' ? bytes : null),
+      getStream: async (key: string) => {
+        if (key !== 'send-lazy-1') return null;
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes);
+            controller.close();
+          },
+        });
+      },
     };
     let sentJson = '';
     const okRes = await sendHttp({

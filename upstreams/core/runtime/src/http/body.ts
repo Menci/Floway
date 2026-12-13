@@ -20,6 +20,7 @@ import {
   parseJSONWithRawNumbers,
   type BufferedHttpBody,
   type HttpRequestBody,
+  type LazyTextBlobStore,
 } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
@@ -181,6 +182,7 @@ export const decodeJsonObjectFromBufferedBody = <T = Record<string, unknown>>(
 export const serializeHttpRequestBody = (
   body: HttpRequestBody,
   headers: HttpHeaders,
+  fileStore?: LazyTextBlobStore,
 ): { readonly body: ReplayableBody | Uint8Array<ArrayBuffer> | undefined; readonly headers: HttpHeaders } => {
   switch (body.kind) {
   case 'none':
@@ -193,7 +195,7 @@ export const serializeHttpRequestBody = (
         : setHeader(headers, 'content-type', 'application/json'),
     };
   case 'multipart': {
-    const encoded = encodeMultipartBody(body.parts);
+    const encoded = encodeMultipartBody(body.parts, fileStore);
     return {
       body: encoded.body,
       headers: setHeader(headers, 'content-type', encoded.contentType),
