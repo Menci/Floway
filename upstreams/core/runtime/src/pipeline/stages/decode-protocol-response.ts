@@ -18,7 +18,6 @@ import {
 import type { OutboundHttpFramedResponse } from '../http.ts';
 import {
   PROTOCOL_OPS,
-  type DecodeProtocolScalarContext,
   type DecodeProtocolScalarFn,
   type DecodeProtocolStreamFn,
   type OpenAIResponsesAction,
@@ -29,7 +28,7 @@ import {
   type ProtocolResponse,
   type ProtocolStreamEvent,
 } from '../ops.ts';
-import type { ProtocolOperationResult } from '../space.ts';
+import type { ProtocolOperationResult, UpstreamServices } from '../space.ts';
 import {
   createStream,
   defineStep,
@@ -37,11 +36,14 @@ import {
   getHeader,
   ok,
   required,
+  service,
   type Result,
 } from '@floway-dev/pipeline';
 import {
   isEventStreamMediaType,
+  loadAllLazyText,
   type BufferedHttpBody,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   openaiResponsesCompactionToEvents,
@@ -61,7 +63,13 @@ export type DecodeProtocolResponseStageOptions<Op extends Exclude<ProtocolOp, 'o
 
 export type DecodeOpenAIResponsesCompactFn = (
   body: BufferedHttpBody,
-  context: DecodeProtocolScalarContext<'openaiResponses'>,
+  context: {
+    readonly req: {
+      readonly model: UpstreamModel;
+      readonly payload: CanonicalOpenAIResponsesPayload;
+    };
+    readonly head: HttpResponseHead;
+  },
 ) => Result<OpenAIResponsesCompactionResultEx, OperationError<never>>;
 
 interface DecodeOpenAIResponsesStageOptions {
@@ -277,10 +285,11 @@ export const createDecodeOpenAIResponsesStage = (
 
   return defineStep({
     name: stageName,
+    services: service<UpstreamServices>(),
     request: {
       needs: {
         model: required<UpstreamModel>(),
-        payload: required<CanonicalOpenAIResponsesPayload>(),
+        payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
         action: required<OpenAIResponsesAction>(),
       },
     },
@@ -323,8 +332,9 @@ export const createDecodeOpenAIResponsesStage = (
           };
         }
 
+        const loadedPayload = await loadAllLazyText(req.payload, scope.services.fileStore);
         const decoded = compactDecoder(body, {
-          req: { model: req.model, payload: req.payload },
+          req: { model: req.model, payload: loadedPayload },
           head,
         });
         if (!decoded.ok) {

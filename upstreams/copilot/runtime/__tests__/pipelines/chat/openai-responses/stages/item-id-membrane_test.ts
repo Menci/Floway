@@ -11,6 +11,7 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
@@ -32,7 +33,7 @@ describe('Copilot OpenAI Responses item-id-membrane stage', () => {
   test('restores input ids on request and normalizes output stream ids on generate response', async () => {
     expect(copilotOpenAIResponsesItemIdMembraneStage.name).toBe('copilot:openai-responses:apply-item-id-membrane');
 
-    let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
+    let downstreamPayload: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
     const pipeline = compose({
       name: 'test:responses-membrane',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
@@ -43,7 +44,7 @@ describe('Copilot OpenAI Responses item-id-membrane stage', () => {
         defineTerminal({
           name: 'test:emit-responses',
           request: {
-            payload: required<CanonicalOpenAIResponsesPayload>(),
+            payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
           },
           response: {
             response: required<ProtocolOperationResult<'openaiResponses'>>(),

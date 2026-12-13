@@ -1,3 +1,4 @@
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   ClientOpenAIResponsesReasoning,
@@ -68,7 +69,7 @@ const completeUsageOrNull = (
 export type ResponseResourceRequestDefaults = Omit<CanonicalOpenAIResponsesPayload, 'input'>;
 
 export const extractResponseResourceRequestDefaults = (
-  request: CanonicalOpenAIResponsesPayload,
+  request: CanonicalOpenAIResponsesPayload<TextValue>,
 ): ResponseResourceRequestDefaults => {
   const { input: _input, ...defaults } = request;
   return defaults;

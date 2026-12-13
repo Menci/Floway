@@ -19,6 +19,7 @@ import { initBackgroundSchedulerResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';
 import { ok } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
@@ -31,7 +32,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo);
 
-    const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    const seenPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const seenModels: string[] = [];
     const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ model, payload }) => {
@@ -224,7 +225,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       },
     });
 
-    const captured: CanonicalOpenAIResponsesPayload[] = [];
+    const captured: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
     const { response, bodyText, emptyToolsResp } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         captured.push(payload);

@@ -1,7 +1,7 @@
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesEasyInputMessage, CanonicalOpenAIResponsesInputItem, OpenAIResponsesRequestPayloadEx } from './index.ts';
-import { isTextValue } from '../common/index.ts';
+import { isTextValue, type TextValue } from '../common/index.ts';
 
-export const isCodexAudioReference = (part: object): part is { audio_url: string; file_id?: never } | { file_id: string; audio_url?: never } =>
+export const isCodexAudioReference = (part: object): part is { audio_url: TextValue; file_id?: never } | { file_id: string; audio_url?: never } =>
   ('audio_url' in part && isTextValue(part.audio_url) && !('file_id' in part))
   || ('file_id' in part && typeof part.file_id === 'string' && !('audio_url' in part));
 

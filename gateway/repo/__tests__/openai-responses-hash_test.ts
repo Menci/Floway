@@ -41,7 +41,7 @@ test('produces keyed v2 Poly130 digests invariant to object key order and omitte
   expect(hashOpenAIResponsesJson(left, KEY_B)).not.toBe(hashA);
 });
 
-test('hashes LazyText values identically to their flat materialized strings in O(1)', () => {
+test('hashes LazyText values identically to their flat loaded strings in O(1)', () => {
   const rawBytes = new Uint8Array(64 * 1024);
   for (let i = 0; i < rawBytes.length; i++) rawBytes[i] = (i * 31) & 0xff;
   const b64 = encodeBase64(rawBytes);

@@ -15,7 +15,7 @@ import { initFileStore, sha256Hex } from '@floway-dev/platform';
 import {
   encodeBase64,
   isLazyText,
-  materializeLazyTextInValue,
+  loadAllLazyText,
 } from '@floway-dev/protocols/common';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 import { deriveUpstreamResponsesPrefixHashKey } from '@floway-dev/upstream';
@@ -262,7 +262,7 @@ test('SQL v2 multi-blob items adopt N blobs, lookup without FileStore reads, ref
   ).toBe(3);
 
   // Materializing the loaded lazy item reproduces the original item verbatim.
-  expect(await materializeLazyTextInValue(byId[0]!.payload, files)).toEqual(item.payload);
+  expect(await loadAllLazyText(byId[0]!.payload, files)).toEqual(item.payload);
   expect(getSpy).toHaveBeenCalledTimes(3);
 
   // Expiration cascades through responses_item_blobs and retires all 3 blobs for collection.
@@ -329,7 +329,7 @@ test('SQL overwriting an expired v2 blob-bearing item fires responses_items_repl
 
   const restored = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-v2-overwrite'], atDay(5));
   expect(restored).toHaveLength(1);
-  expect(await materializeLazyTextInValue(restored[0]!.payload, files)).toEqual(replacementItem.payload);
+  expect(await loadAllLazyText(restored[0]!.payload, files)).toEqual(replacementItem.payload);
 
   await collectSpilledFiles(now);
   expect(await files.get(oldBlobKey)).toBeNull();
@@ -390,7 +390,7 @@ test('SQL ignores legacy v1 rows on lookup, overwrites them cleanly on conflict 
     .toBe(1);
   const restored = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-v1-overwrite'], 0);
   expect(restored).toHaveLength(1);
-  expect(await materializeLazyTextInValue(restored[0]!.payload, files)).toEqual(v2Replacement.payload);
+  expect(await loadAllLazyText(restored[0]!.payload, files)).toEqual(v2Replacement.payload);
 
   // Expired v1 rows are still swept by deleteExpiredBatch and their v1 files retired.
   await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
