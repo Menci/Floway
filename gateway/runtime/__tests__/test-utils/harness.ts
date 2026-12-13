@@ -1,4 +1,4 @@
-import { trackBackground } from './background-tracker.ts';
+import { flushBackground, trackBackground } from './background-tracker.ts';
 import { initBackgroundSchedulerResolver } from '../../src/background.ts';
 import { initGatewayRuntimeBindingsResolver } from '../../src/bindings.ts';
 import type { ClientSettingsOverrides, WebSearchConfig } from '@floway-dev/gateway-contracts';
@@ -231,7 +231,9 @@ export function parseSSEText(text: string): Array<{ event: string; data: string 
 }
 
 export async function flushAsyncWork(): Promise<void> {
+  await flushBackground();
   await new Promise(resolve => setTimeout(resolve, 0));
+  await flushBackground();
 }
 
 export interface RequestableApp {

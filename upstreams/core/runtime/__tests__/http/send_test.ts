@@ -314,6 +314,75 @@ describe('sendHttp', () => {
     expect(uncancelledFailRes.ok).toBe(false);
     expect(await uncancelledFailCapturePromise!).toBe(expectedJson);
 
+    // 2c. Fetcher opens wireBody (e.g. directFetcher + mocked fetch) and resolves without
+    // reading or cancelling wireStream: capture drains immediately, and a late reader on
+    // wireStream still receives the complete body.
+    let unpulledWireStream: ReadableStream<Uint8Array> | null = null;
+    let unpulledCapturePromise: Promise<string> | null = null;
+    const unpulledRes = await sendHttp({
+      upstreamId: 'up-open-unpulled',
+      url: 'https://api.example.test/v1/open-unpulled',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: largeValue },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        unpulledWireStream = init.body.open();
+        return new Response('ok', { status: 200 });
+      },
+      signal: new AbortController().signal,
+      capture: request => {
+        unpulledCapturePromise = new Response(request.body as ReadableStream<Uint8Array>).text();
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      },
+    });
+    expect(unpulledRes.ok).toBe(true);
+    expect(await unpulledCapturePromise!).toBe(expectedJson);
+    expect(await new Response(unpulledWireStream!).text()).toBe(expectedJson);
+
+    // 2d. Fetcher pulls one chunk and returns an early response (e.g. 413) without cancelling
+    // wireStream: finishing the recorder detaches wire so capture drains the rest cleanly.
+    let earlyRespCapturePromise: Promise<string> | null = null;
+    const earlyRespRes = await sendHttp({
+      upstreamId: 'up-early-resp',
+      url: 'https://api.example.test/v1/early-resp',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: largeValue },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        const reader = init.body.open().getReader();
+        const first = await reader.read();
+        expect(first.done).toBe(false);
+        reader.releaseLock();
+        return new Response('too large', { status: 413 });
+      },
+      signal: new AbortController().signal,
+      capture: request => {
+        earlyRespCapturePromise = new Response(request.body as ReadableStream<Uint8Array>).text();
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      },
+    });
+    expect(earlyRespRes.ok).toBe(true);
+    if (earlyRespRes.ok) {
+      earlyRespRes.recorder?.finish();
+    }
+    expect(await earlyRespCapturePromise!).toBe(expectedJson);
+
     // 3. Mid-upload abort closes capture cleanly without hanging or leaking rejections.
     const abortController = new AbortController();
     const abortReason = new DOMException('client disconnected', 'AbortError');

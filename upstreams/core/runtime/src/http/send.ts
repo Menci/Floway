@@ -27,8 +27,9 @@ interface ReplayableBodyTee {
   readonly wireBody: ReplayableBody;
   readonly captureBody: ReadableStream<Uint8Array>;
   readonly onCaptureAttached: () => void;
-  readonly detachUnopenedWire: () => void;
+  readonly detachUnpulledWire: () => void;
   readonly detachWire: () => void;
+  readonly isWireOpen: () => boolean;
   readonly abortCapture: () => void;
 }
 
@@ -42,14 +43,16 @@ interface ReplayableBodyTee {
 // - When the capture callback leaves `captureBody` unlocked (e.g. metadata-only
 //   spies), wire streams directly from `source` with zero coordination overhead
 //   and `captureBody` falls back to a lazy stream from `source.open()`.
-// - If the wire stream cancels mid-upload (e.g. proxy fallback) or never opens
-//   (e.g. dial failure), `captureBody` drains the remaining bytes from `source`
-//   and any subsequent `wireBody.open()` streams a fresh copy from `source`.
+// - If the wire stream cancels mid-upload (e.g. proxy fallback) or never pulls
+//   a byte before `fetcher` settles, `captureBody` drains the remaining bytes
+//   from `source`, late readers on an unpulled wire stream fall back to a fresh
+//   `source.open()`, and any subsequent `wireBody.open()` streams fresh bytes.
 type WireState = 'unopened' | 'open' | 'closed' | 'detached';
 type CaptureState = 'active' | 'detached' | 'closed';
 
 const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
   let wireState: WireState = 'unopened';
+  let wirePulled = false;
   let captureState: CaptureState = 'active';
   let sourceReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let pendingSourceRead: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
@@ -179,14 +182,48 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
         return source.open();
       }
       wireState = 'open';
+      let fallbackReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+
+      const pullFallback = async (wireController: ReadableStreamDefaultController<Uint8Array>): Promise<void> => {
+        let reader: ReadableStreamDefaultReader<Uint8Array>;
+        try {
+          fallbackReader ??= source.open().getReader();
+          reader = fallbackReader;
+        } catch (error) {
+          wireController.error(error);
+          return;
+        }
+        let step: ReadableStreamReadResult<Uint8Array>;
+        try {
+          step = await reader.read();
+        } catch (error) {
+          fallbackReader = null;
+          reader.releaseLock();
+          wireController.error(error);
+          return;
+        }
+        if (step.done) {
+          fallbackReader = null;
+          reader.releaseLock();
+          wireController.close();
+          return;
+        }
+        wireController.enqueue(step.value);
+      };
+
       return new ReadableStream<Uint8Array>({
         async pull(wireController) {
-          if (currentCaptureState() === 'active' && !isCaptureWaiting()) {
+          if (fallbackReader === null && currentWireState() === 'open' && currentCaptureState() === 'active' && !isCaptureWaiting()) {
             await new Promise<void>(resolve => {
               resolveCaptureReady = resolve;
             });
           }
+          if (fallbackReader !== null || (currentWireState() !== 'open' && !wirePulled)) {
+            await pullFallback(wireController);
+            return;
+          }
           if (currentWireState() !== 'open') return;
+          wirePulled = true;
 
           let reader: ReadableStreamDefaultReader<Uint8Array>;
           try {
@@ -246,6 +283,18 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
           }
         },
         async cancel(reason) {
+          if (fallbackReader !== null) {
+            const reader = fallbackReader;
+            fallbackReader = null;
+            try {
+              await reader.cancel(reason);
+            } catch {
+              // Underlying source already closed or errored.
+            } finally {
+              reader.releaseLock();
+            }
+            return;
+          }
           if (currentWireState() !== 'open') return;
           wireState = 'detached';
           wakeWire();
@@ -268,9 +317,10 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
         wakeWire();
       }
     },
-    detachUnopenedWire: () => {
-      if (wireState !== 'unopened') return;
+    detachUnpulledWire: () => {
+      if (wireState !== 'unopened' && !(wireState === 'open' && !wirePulled)) return;
       wireState = 'detached';
+      wakeWire();
       wakeCapture();
     },
     detachWire: () => {
@@ -283,6 +333,7 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
         void cancelSourceReader();
       }
     },
+    isWireOpen: () => wireState === 'open',
     abortCapture: () => {
       wireState = 'detached';
       closeCapture();
@@ -378,7 +429,7 @@ export const sendHttp = async (
     throw error;
   }
 
-  bodyTee?.detachUnopenedWire();
+  bodyTee?.detachUnpulledWire();
 
   const head: HttpResponseHead = {
     status: response.status,
@@ -386,11 +437,35 @@ export const sendHttp = async (
   };
   recorder?.recordResponse(head);
 
+  let activeTee: ReplayableBodyTee | null = bodyTee?.isWireOpen() ? bodyTee : null;
+  let resultRecorder: HttpCaptureRecorder | undefined = recorder;
+  if (recorder !== undefined && activeTee !== null) {
+    resultRecorder = {
+      recordResponse: recorder.recordResponse,
+      recordChunk: recorder.recordChunk,
+      finish: () => {
+        activeTee?.detachWire();
+        activeTee = null;
+        recorder.finish();
+      },
+      cancel: reason => {
+        activeTee?.detachWire();
+        activeTee = null;
+        recorder.cancel(reason);
+      },
+      fail: error => {
+        activeTee?.detachWire();
+        activeTee = null;
+        recorder.fail(error);
+      },
+    };
+  }
+
   return {
     ok: true,
     head,
     body: response.body,
-    recorder,
+    recorder: resultRecorder,
     dialStartedAt,
   };
 };
