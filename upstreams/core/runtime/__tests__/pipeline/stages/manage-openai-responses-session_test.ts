@@ -1,4 +1,3 @@
-import { sha256 } from '@noble/hashes/sha2.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -16,9 +15,12 @@ import {
   classifyOpenAIResponsesPreviousResponseMismatch,
   computeUpstreamResponsesPrefixSeed,
   createUpstreamResponsesPrefixState,
+  deriveUpstreamResponsesPrefixHashKey,
   finalizeUpstreamResponsesPrefixHash,
+  formatUpstreamResponsesPrefixHash,
   outputItemsToReplayableInputItems,
   scanOpenAIResponsesPrefixCandidates,
+  UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN,
 } from '../../../src/pipeline/lib/openai-responses-session.ts';
 import { protocolOpSpaces, upstreamSpace } from '../../../src/pipeline/space.ts';
 import { createManageOpenAIResponsesSessionStage } from '../../../src/pipeline/stages/manage-openai-responses-session.ts';
@@ -41,7 +43,13 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import { encodeBase64url } from '@floway-dev/protocols/common';
+import {
+  combinePolyHash,
+  createPolyHasher,
+  hashUtf8String,
+  type PolyHashDigest,
+  type PolyHashKey,
+} from '@floway-dev/poly-hash';
 import {
   toOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesInputItem,
@@ -51,15 +59,26 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 
-const hashItem = (seed: string, item: CanonicalOpenAIResponsesInputItem): string =>
-  advanceUpstreamResponsesPrefixHashMany(seed, [item]);
+const TEST_SECRET_A = '11'.repeat(32);
+const TEST_SECRET_B = '22'.repeat(32);
+const TEST_KEY_A = deriveUpstreamResponsesPrefixHashKey(TEST_SECRET_A);
+const TEST_KEY_B = deriveUpstreamResponsesPrefixHashKey(TEST_SECRET_B);
 
-const createMemorySessionStore = (): UpstreamResponsesSessionStore & {
+const hashItem = (
+  key: PolyHashKey,
+  seed: PolyHashDigest,
+  item: CanonicalOpenAIResponsesInputItem,
+): string => advanceUpstreamResponsesPrefixHashMany(key, seed, [item]);
+
+const createMemorySessionStore = (
+  prefixHashKey: PolyHashKey = TEST_KEY_A,
+): UpstreamResponsesSessionStore & {
   readonly rows: Map<string, UpstreamResponsesSessionRecord>;
 } => {
   const rows = new Map<string, UpstreamResponsesSessionRecord>();
   const key = (upstreamId: string, prefixHash: string) => `${upstreamId}\u0000${prefixHash}`;
   return {
+    prefixHashKey,
     rows,
     lookupLongestPrefix: async (upstreamId, candidateHashesDesc, nowMs) => {
       for (const prefixHash of candidateHashesDesc) {
@@ -144,7 +163,8 @@ const assistantText = (id: string, text: string): OpenAIResponsesOutputItemEx =>
 
 describe('OpenAI Responses upstream-session helpers', () => {
   it('canonicalizes volatile fields, semantic function arguments, adjacent content parts, reasoning skips, and adjacent assistant messages', () => {
-    const seed = computeUpstreamResponsesPrefixSeed('scope-default', 'gpt-5');
+    const key = TEST_KEY_A;
+    const seed = computeUpstreamResponsesPrefixSeed(key, 'scope-default', 'gpt-5');
 
     const userStr: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'user', content: 'hello' };
     const userSplitParts: CanonicalOpenAIResponsesInputItem = {
@@ -156,7 +176,8 @@ describe('OpenAI Responses upstream-session helpers', () => {
         { type: 'input_text', text: 'lo' },
       ],
     };
-    expect(hashItem(seed, userStr)).toBe(hashItem(seed, userSplitParts));
+    expect(hashItem(key, seed, userStr)).toMatch(/^v2:[0-9a-f]{64}$/);
+    expect(hashItem(key, seed, userStr)).toBe(hashItem(key, seed, userSplitParts));
 
     // Cache-breakpoint metadata prevents plain-text coalescing across the part.
     const userWithBreakpoint = {
@@ -167,11 +188,11 @@ describe('OpenAI Responses upstream-session helpers', () => {
         { type: 'input_text', text: 'lo' },
       ],
     } as unknown as CanonicalOpenAIResponsesInputItem;
-    expect(hashItem(seed, userWithBreakpoint)).not.toBe(hashItem(seed, userStr));
+    expect(hashItem(key, seed, userWithBreakpoint)).not.toBe(hashItem(key, seed, userStr));
 
     const emptyStr: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'assistant', content: '' };
     const emptyArr: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'assistant', content: [] };
-    expect(hashItem(seed, emptyStr)).toBe(hashItem(seed, emptyArr));
+    expect(hashItem(key, seed, emptyStr)).toBe(hashItem(key, seed, emptyArr));
 
     const assistantOutput = toOpenAIResponsesInputItem({
       type: 'message',
@@ -198,8 +219,8 @@ describe('OpenAI Responses upstream-session helpers', () => {
       role: 'assistant',
       content: [{ type: 'input_text', text: 'wo' }, { type: 'output_text', text: 'rld' }],
     };
-    expect(hashItem(seed, assistantOutput)).toBe(hashItem(seed, assistantReplayStr));
-    expect(hashItem(seed, assistantOutput)).toBe(hashItem(seed, assistantInputText));
+    expect(hashItem(key, seed, assistantOutput)).toBe(hashItem(key, seed, assistantReplayStr));
+    expect(hashItem(key, seed, assistantOutput)).toBe(hashItem(key, seed, assistantInputText));
 
     const imgAuto: CanonicalOpenAIResponsesInputItem = {
       type: 'message',
@@ -216,8 +237,8 @@ describe('OpenAI Responses upstream-session helpers', () => {
       role: 'user',
       content: [{ type: 'input_image', image_url: 'https://example.test/a.png', detail: 'high' }],
     };
-    expect(hashItem(seed, imgAuto)).toBe(hashItem(seed, imgOmitted));
-    expect(hashItem(seed, imgAuto)).not.toBe(hashItem(seed, imgHigh));
+    expect(hashItem(key, seed, imgAuto)).toBe(hashItem(key, seed, imgOmitted));
+    expect(hashItem(key, seed, imgAuto)).not.toBe(hashItem(key, seed, imgHigh));
 
     const fnPretty: CanonicalOpenAIResponsesInputItem = {
       type: 'function_call',
@@ -242,8 +263,8 @@ describe('OpenAI Responses upstream-session helpers', () => {
       arguments: '{"a":1,"b":2}',
       namespace: 'tools',
     };
-    expect(hashItem(seed, fnPretty)).toBe(hashItem(seed, fnCompactNullNs));
-    expect(hashItem(seed, fnPretty)).not.toBe(hashItem(seed, fnDifferentNs));
+    expect(hashItem(key, seed, fnPretty)).toBe(hashItem(key, seed, fnCompactNullNs));
+    expect(hashItem(key, seed, fnPretty)).not.toBe(hashItem(key, seed, fnDifferentNs));
 
     // Malformed function arguments stream as `{ raw }` and stay disjoint from valid JSON `{ parsed }`.
     const malformedFnCall: CanonicalOpenAIResponsesInputItem = {
@@ -252,19 +273,21 @@ describe('OpenAI Responses upstream-session helpers', () => {
       name: 'lookup',
       arguments: '{"unterminated":',
     };
-    const expectedMalformedHash = encodeBase64url(
-      sha256(new TextEncoder().encode(JSON.stringify([
-        seed,
-        {
+    const seedJson = JSON.stringify([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, 'scope-default', 'gpt-5']);
+    const expectedMalformedHash = formatUpstreamResponsesPrefixHash(
+      key,
+      hashUtf8String(
+        key,
+        `${seedJson}\n${JSON.stringify({
           arguments: { raw: '{"unterminated":' },
           call_id: 'call_bad',
           name: 'lookup',
           type: 'function_call',
-        },
-      ]))),
+        })}\n`,
+      ),
     );
-    expect(hashItem(seed, malformedFnCall)).toBe(expectedMalformedHash);
-    expect(hashItem(seed, malformedFnCall)).not.toBe(hashItem(seed, {
+    expect(hashItem(key, seed, malformedFnCall)).toBe(expectedMalformedHash);
+    expect(hashItem(key, seed, malformedFnCall)).not.toBe(hashItem(key, seed, {
       ...malformedFnCall,
       arguments: JSON.stringify({ raw: '{"unterminated":' }),
     }));
@@ -288,8 +311,8 @@ describe('OpenAI Responses upstream-session helpers', () => {
       output: '{ "ok" : true }',
       status: 'incomplete',
     };
-    expect(hashItem(seed, fcoPretty)).not.toBe(hashItem(seed, fcoCompact));
-    expect(hashItem(seed, fcoPretty)).not.toBe(hashItem(seed, fcoIncomplete));
+    expect(hashItem(key, seed, fcoPretty)).not.toBe(hashItem(key, seed, fcoCompact));
+    expect(hashItem(key, seed, fcoPretty)).not.toBe(hashItem(key, seed, fcoIncomplete));
 
     // `id` is stripped across non-reference items, while `item_reference.id` is preserved.
     const webSearchOutput = {
@@ -304,12 +327,12 @@ describe('OpenAI Responses upstream-session helpers', () => {
       id: 'ws_2',
       action: { type: 'search', query: 'floway' },
     } as unknown as CanonicalOpenAIResponsesInputItem;
-    expect(hashItem(seed, webSearchOutput)).toBe(hashItem(seed, webSearchReplayDifferentId));
-    expect(hashItem(seed, { type: 'item_reference', id: 'item_a' })).not.toBe(
-      hashItem(seed, { type: 'item_reference', id: 'item_b' }),
+    expect(hashItem(key, seed, webSearchOutput)).toBe(hashItem(key, seed, webSearchReplayDifferentId));
+    expect(hashItem(key, seed, { type: 'item_reference', id: 'item_a' })).not.toBe(
+      hashItem(key, seed, { type: 'item_reference', id: 'item_b' }),
     );
 
-    // `reasoning` produces no leaf; adjacent assistant messages merge across skipped reasoning,
+    // `reasoning` produces no record; adjacent assistant messages merge across skipped reasoning,
     // while adjacent user messages remain distinct.
     const reasoningItem: CanonicalOpenAIResponsesInputItem = {
       type: 'reasoning',
@@ -318,28 +341,30 @@ describe('OpenAI Responses upstream-session helpers', () => {
       summary: [{ type: 'summary_text', text: 'thinking' }],
       encrypted_content: 'enc_aaa',
     };
-    expect(advanceUpstreamResponsesPrefixHashMany(seed, [reasoningItem])).toBe(seed);
-    const withReasoningAndSplitAssistant = advanceUpstreamResponsesPrefixHashMany(seed, [
+    expect(advanceUpstreamResponsesPrefixHashMany(key, seed, [reasoningItem]))
+      .toBe(formatUpstreamResponsesPrefixHash(key, seed));
+    const withReasoningAndSplitAssistant = advanceUpstreamResponsesPrefixHashMany(key, seed, [
       { type: 'message', role: 'user', content: 'q' },
       { type: 'message', role: 'assistant', content: 'Part 1. ' },
       reasoningItem,
       { type: 'message', role: 'assistant', content: 'Part 2.' },
     ]);
-    const mergedAssistantNoReasoning = advanceUpstreamResponsesPrefixHashMany(seed, [
+    const mergedAssistantNoReasoning = advanceUpstreamResponsesPrefixHashMany(key, seed, [
       { type: 'message', role: 'user', content: 'q' },
       { type: 'message', role: 'assistant', content: 'Part 1. Part 2.' },
     ]);
     expect(withReasoningAndSplitAssistant).toBe(mergedAssistantNoReasoning);
 
-    expect(advanceUpstreamResponsesPrefixHashMany(seed, [
+    expect(advanceUpstreamResponsesPrefixHashMany(key, seed, [
       { type: 'message', role: 'user', content: 'a' },
       { type: 'message', role: 'user', content: 'b' },
-    ])).not.toBe(advanceUpstreamResponsesPrefixHashMany(seed, [
+    ])).not.toBe(advanceUpstreamResponsesPrefixHashMany(key, seed, [
       { type: 'message', role: 'user', content: 'ab' },
     ]));
 
     // Incremental prefix state merges assistant messages associatively across turn boundaries.
     const afterPrefill = advanceUpstreamResponsesPrefixStateMany(
+      key,
       createUpstreamResponsesPrefixState(seed),
       [
         { type: 'message', role: 'user', content: 'q' },
@@ -347,11 +372,12 @@ describe('OpenAI Responses upstream-session helpers', () => {
       ],
     );
     const afterContinuation = finalizeUpstreamResponsesPrefixHash(
-      advanceUpstreamResponsesPrefixStateMany(afterPrefill, [
+      key,
+      advanceUpstreamResponsesPrefixStateMany(key, afterPrefill, [
         { type: 'message', role: 'assistant', content: 'fix' },
       ]),
     );
-    expect(afterContinuation).toBe(advanceUpstreamResponsesPrefixHashMany(seed, [
+    expect(afterContinuation).toBe(advanceUpstreamResponsesPrefixHashMany(key, seed, [
       { type: 'message', role: 'user', content: 'q' },
       { type: 'message', role: 'assistant', content: 'Prefix' },
     ]));
@@ -360,25 +386,31 @@ describe('OpenAI Responses upstream-session helpers', () => {
     // nested objects (including extra keys on merged assistant messages) and keeps
     // surrogate pairs intact across the 32 KiB escape chunk boundary.
     const surrogateBoundaryText = `${'a'.repeat(32_767)}\u{1F680}"tail"`;
-    const expectedSurrogateHash = encodeBase64url(
-      sha256(new TextEncoder().encode(JSON.stringify([
-        seed,
-        { content: [{ text: surrogateBoundaryText, type: 'input_text' }], role: 'user', type: 'message' },
-      ]))),
+    const expectedSurrogateHash = formatUpstreamResponsesPrefixHash(
+      key,
+      hashUtf8String(
+        key,
+        `${seedJson}\n${JSON.stringify({
+          content: [{ text: surrogateBoundaryText, type: 'input_text' }],
+          role: 'user',
+          type: 'message',
+        })}\n`,
+      ),
     );
-    expect(hashItem(seed, {
+    expect(hashItem(key, seed, {
       type: 'message',
       role: 'user',
       content: surrogateBoundaryText,
     })).toBe(expectedSurrogateHash);
-    const mergedExtraKeys = advanceUpstreamResponsesPrefixHashMany(seed, [
+    const mergedExtraKeys = advanceUpstreamResponsesPrefixHashMany(key, seed, [
       { type: 'message', role: 'assistant', content: 'A', a_pre: 0, extra: { b: 2, a: 1 }, s_mid: 1, z_post: 2 } as unknown as CanonicalOpenAIResponsesInputItem,
       { type: 'message', role: 'assistant', content: 'B', z_post: 2, s_mid: 1, extra: { a: 1, b: 2 }, a_pre: 0 } as unknown as CanonicalOpenAIResponsesInputItem,
     ]);
-    const expectedMergedExtraHash = encodeBase64url(
-      sha256(new TextEncoder().encode(JSON.stringify([
-        seed,
-        {
+    const expectedMergedExtraHash = formatUpstreamResponsesPrefixHash(
+      key,
+      hashUtf8String(
+        key,
+        `${seedJson}\n${JSON.stringify({
           a_pre: 0,
           content: [{ text: 'AB', type: 'output_text' }],
           extra: { a: 1, b: 2 },
@@ -386,8 +418,8 @@ describe('OpenAI Responses upstream-session helpers', () => {
           s_mid: 1,
           type: 'message',
           z_post: 2,
-        },
-      ]))),
+        })}\n`,
+      ),
     );
     expect(mergedExtraKeys).toBe(expectedMergedExtraHash);
 
@@ -402,12 +434,52 @@ describe('OpenAI Responses upstream-session helpers', () => {
       assistantText('msg_1', 'done'),
     ])).toBeNull();
 
-    expect(computeUpstreamResponsesPrefixSeed('scope-a', 'gpt-5')).not.toBe(
-      computeUpstreamResponsesPrefixSeed('scope-a', 'gpt-4.1'),
+    expect(computeUpstreamResponsesPrefixSeed(key, 'scope-a', 'gpt-5')).not.toEqual(
+      computeUpstreamResponsesPrefixSeed(key, 'scope-a', 'gpt-4.1'),
     );
-    expect(computeUpstreamResponsesPrefixSeed('scope-a', 'gpt-5')).not.toBe(
-      computeUpstreamResponsesPrefixSeed('scope-b', 'gpt-5'),
+    expect(computeUpstreamResponsesPrefixSeed(key, 'scope-a', 'gpt-5')).not.toEqual(
+      computeUpstreamResponsesPrefixSeed(key, 'scope-b', 'gpt-5'),
     );
+
+    // Distinct serverSecrets yield distinct keyed v2 prefix hashes for identical inputs.
+    const seedB = computeUpstreamResponsesPrefixSeed(TEST_KEY_B, 'scope-default', 'gpt-5');
+    expect(hashItem(TEST_KEY_A, seed, userStr)).not.toBe(hashItem(TEST_KEY_B, seedB, userStr));
+
+    // Combining precomputed PolyHashDigest leaves via `updateDigest` / `combinePolyHash`
+    // matches `advanceUpstreamResponsesPrefixHashMany` and flat concatenated hashing identically.
+    const largeText = `${'prefix-leaf-'.repeat(40)}中文🚀`;
+    const userItem: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'user', content: largeText };
+    const assistantItem: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'assistant', content: 'ok' };
+    const actualPrefixHash = advanceUpstreamResponsesPrefixHashMany(key, seed, [userItem, assistantItem]);
+
+    const leafDigest = hashUtf8String(key, largeText);
+    const streamedWithUpdateDigest = createPolyHasher(key, seed)
+      .updateUtf8String('{"content":[{"text":"')
+      .updateDigest(leafDigest)
+      .updateUtf8String('","type":"input_text"}],"role":"user","type":"message"}\n')
+      .updateUtf8String('{"content":[{"text":"ok","type":"output_text"}],"role":"assistant","type":"message"}\n')
+      .digest();
+    const combinedDigest = combinePolyHash(
+      key,
+      combinePolyHash(
+        key,
+        combinePolyHash(key, seed, hashUtf8String(key, '{"content":[{"text":"')),
+        leafDigest,
+      ),
+      hashUtf8String(
+        key,
+        '","type":"input_text"}],"role":"user","type":"message"}\n{"content":[{"text":"ok","type":"output_text"}],"role":"assistant","type":"message"}\n',
+      ),
+    );
+    const flatDigest = hashUtf8String(
+      key,
+      `${seedJson}\n{"content":[{"text":"${largeText}","type":"input_text"}],"role":"user","type":"message"}\n{"content":[{"text":"ok","type":"output_text"}],"role":"assistant","type":"message"}\n`,
+    );
+
+    expect(streamedWithUpdateDigest).toEqual(flatDigest);
+    expect(combinedDigest).toEqual(flatDigest);
+    expect(formatUpstreamResponsesPrefixHash(key, streamedWithUpdateDigest)).toBe(actualPrefixHash);
+    expect(formatUpstreamResponsesPrefixHash(key, combinedDigest)).toBe(actualPrefixHash);
   });
 
   it('caps prefix scan to the last 4 non-reasoning boundaries and cuts after trailing reasoning', () => {
@@ -418,24 +490,25 @@ describe('OpenAI Responses upstream-session helpers', () => {
     }
     items.push({ type: 'message', role: 'user', content: 'u7' });
 
-    const seed = computeUpstreamResponsesPrefixSeed('scope-default', 'gpt-5');
-    const scan = scanOpenAIResponsesPrefixCandidates(seed, items);
+    const key = TEST_KEY_A;
+    const seed = computeUpstreamResponsesPrefixSeed(key, 'scope-default', 'gpt-5');
+    const scan = scanOpenAIResponsesPrefixCandidates(key, seed, items);
     expect(scan.candidatesDesc.map(c => c.splitIndex)).toEqual([12, 10, 8, 6]);
     expect(scan.hashedThroughIndex).toBe(12);
-    expect(finalizeUpstreamResponsesPrefixHash(scan.stateAtHashedThrough))
-      .toBe(advanceUpstreamResponsesPrefixHashMany(seed, items.slice(0, 12)));
-    expect(scan.candidatesDesc[0]!.prefixHash).toBe(finalizeUpstreamResponsesPrefixHash(scan.stateAtHashedThrough));
+    expect(finalizeUpstreamResponsesPrefixHash(key, scan.stateAtHashedThrough))
+      .toBe(advanceUpstreamResponsesPrefixHashMany(key, seed, items.slice(0, 12)));
+    expect(scan.candidatesDesc[0]!.prefixHash).toBe(finalizeUpstreamResponsesPrefixHash(key, scan.stateAtHashedThrough));
 
     // A reasoning-only run produces no candidate boundary; trailing reasoning after
     // an assistant message is included inside the cut (`splitIndex = 3`).
-    const reasoningOnlyScan = scanOpenAIResponsesPrefixCandidates(seed, [
+    const reasoningOnlyScan = scanOpenAIResponsesPrefixCandidates(key, seed, [
       { type: 'message', role: 'user', content: 'u1' },
       { type: 'reasoning', summary: [], encrypted_content: 'enc_only' },
       { type: 'message', role: 'user', content: 'u2' },
     ]);
     expect(reasoningOnlyScan.candidatesDesc).toEqual([]);
 
-    const trailingReasoningScan = scanOpenAIResponsesPrefixCandidates(seed, [
+    const trailingReasoningScan = scanOpenAIResponsesPrefixCandidates(key, seed, [
       { type: 'message', role: 'user', content: 'u1' },
       { type: 'message', role: 'assistant', content: 'a1' },
       { type: 'reasoning', summary: [], encrypted_content: 'enc_trail' },
@@ -444,7 +517,7 @@ describe('OpenAI Responses upstream-session helpers', () => {
     expect(trailingReasoningScan.candidatesDesc).toEqual([
       {
         splitIndex: 3,
-        prefixHash: advanceUpstreamResponsesPrefixHashMany(seed, [
+        prefixHash: advanceUpstreamResponsesPrefixHashMany(key, seed, [
           { type: 'message', role: 'user', content: 'u1' },
           { type: 'message', role: 'assistant', content: 'a1' },
         ]),
@@ -983,8 +1056,8 @@ describe('createManageOpenAIResponsesSessionStage', () => {
         { type: 'compaction_trigger' },
       ],
     }, store, { scope: 'scope-d' });
-    const triggerSeed = computeUpstreamResponsesPrefixSeed('scope-d', model.upstreamModelId);
-    const unmatchableTriggerHash = advanceUpstreamResponsesPrefixHashMany(triggerSeed, [
+    const triggerSeed = computeUpstreamResponsesPrefixSeed(store.prefixHashKey, 'scope-d', model.upstreamModelId);
+    const unmatchableTriggerHash = advanceUpstreamResponsesPrefixHashMany(store.prefixHashKey, triggerSeed, [
       { type: 'message', role: 'user', content: 'Before trigger' },
       { type: 'compaction_trigger' },
       { type: 'message', role: 'assistant', content: `R${triggerTurn}` },

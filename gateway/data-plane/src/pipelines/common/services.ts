@@ -6,6 +6,7 @@ import {
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
   createUpstreamRuntimeRepo,
+  serverSecretBytes,
   type ApiKey,
   type Repo,
   type UpstreamResponsesStateBackend,
@@ -15,18 +16,40 @@ import type { AuthFailure, GatewayRuntimeBindings } from '@floway-dev/gateway-ru
 import { createLocalWebSearchService, type LocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { Fetcher } from '@floway-dev/http';
 import type { ExternalResourceFetcher, ImageProcessor } from '@floway-dev/platform';
-import type {
-  HttpCapture,
-  UpstreamHttpService,
-  UpstreamResponsesSessionStore,
-  UpstreamServices,
-  UpstreamSnapshot,
+import type { PolyHashKey } from '@floway-dev/poly-hash';
+import {
+  deriveUpstreamResponsesPrefixHashKey,
+  type HttpCapture,
+  type UpstreamHttpService,
+  type UpstreamResponsesSessionStore,
+  type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+// Per-auth Poly130 prefix-hash key cache so a parent request and its
+// `subRequestServices()` share one precomputed key table while releasing
+// secret-derived state when the request finishes.
+const responsesPrefixHashKeyCache = new WeakMap<GatewayAuth, PolyHashKey>();
+
+export const upstreamResponsesPrefixHashKeyFor = (
+  services: Pick<GatewayServices, 'auth'>,
+): PolyHashKey => {
+  let key = responsesPrefixHashKeyCache.get(services.auth);
+  if (key === undefined) {
+    key = deriveUpstreamResponsesPrefixHashKey(serverSecretBytes(services.auth.apiKey.serverSecret));
+    responsesPrefixHashKeyCache.set(services.auth, key);
+  }
+  return key;
+};
 
 const createScopedResponsesSessionStore = (
   backend: UpstreamResponsesStateBackend,
   apiKeyId: string,
+  getPrefixHashKey: () => PolyHashKey,
 ): UpstreamResponsesSessionStore => ({
+  get prefixHashKey() {
+    return getPrefixHashKey();
+  },
   lookupLongestPrefix: (upstreamId, candidateHashesDesc, nowMs) =>
     backend.lookupLongestPrefix(upstreamId, apiKeyId, candidateHashesDesc, nowMs),
   upsert: record =>
@@ -123,7 +146,11 @@ export const createGatewayServices = (options: {
     runtimeLocation,
     http,
     repo: runtimeRepo,
-    responsesSession: createScopedResponsesSessionStore(bindings.repo.upstreamResponsesState, auth.apiKey.id),
+    responsesSession: createScopedResponsesSessionStore(
+      bindings.repo.upstreamResponsesState,
+      auth.apiKey.id,
+      () => upstreamResponsesPrefixHashKeyFor({ auth }),
+    ),
     gatewayRepo: bindings.repo,
     imageProcessor: bindings.imageProcessor,
     dump,
