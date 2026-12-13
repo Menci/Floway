@@ -1,4 +1,4 @@
-import type { ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule } from '../../../round-trip/reference/types.ts';
+import type { LazyRestoreSchema, ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule } from '../../../round-trip/reference/types.ts';
 import type { TextValue } from '@floway-dev/protocols/common';
 import { toOpenAIResponsesInputItem, type OpenAIResponsesOutputItemEx, type CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
@@ -18,6 +18,21 @@ type OpenAIResponsesReferenceableItem<T, Reference> = T extends unknown
 export type OpenAIResponsesItemState<T, States extends ReferenceStateLeaves> = T extends unknown
   ? OpenAIResponsesItemRule<T> extends never ? never : ReferenceState<T, OpenAIResponsesItemRule<T>, States>
   : never;
+
+export const openaiResponsesLazyRestoreSchema: LazyRestoreSchema = {
+  items: {
+    fields: {
+      content: {
+        text: true,
+        items: { fields: { text: true, refusal: true } },
+      },
+      summary: {
+        items: { fields: { text: true } },
+      },
+      input: true,
+    },
+  },
+};
 
 export type OpenAIResponsesInputAssistantTurn<TText extends TextValue = string> = CanonicalOpenAIResponsesInputItem<TText>[];
 export type OpenAIResponsesReferenceableInputAssistantTurn<Reference> = OpenAIResponsesReferenceableItem<CanonicalOpenAIResponsesInputItem, Reference>[];

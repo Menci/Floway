@@ -43,4 +43,12 @@ export type ReferenceState<T, Rule, States extends ReferenceStateLeaves> = T ext
         } extends infer State extends object ? keyof State extends never ? never : State : never : never
           : never;
 
-export type ReplayContent = TextValue | IRJSONObject;
+export type LazyRestoreSchema =
+  | true
+  | {
+    readonly text?: true;
+    readonly items?: LazyRestoreSchema;
+    readonly fields?: Readonly<Record<string, LazyRestoreSchema>>;
+  };
+
+export type ReplayContent<TText extends TextValue = TextValue> = TText | IRJSONObject;

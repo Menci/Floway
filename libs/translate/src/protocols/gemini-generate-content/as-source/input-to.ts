@@ -225,7 +225,7 @@ const toolsToIR = (payload: GeminiGenerateContentPayload<TextValue>): Pick<IRInp
   };
 };
 
-const geminiGenerateContentCallIds = (turn: GeminiGenerateContentSourceAssistantTurn): readonly (string | undefined)[] => {
+const geminiGenerateContentCallIds = (turn: GeminiGenerateContentSourceAssistantTurn<TextValue>): readonly (string | undefined)[] => {
   const callIds: (string | undefined)[] = [];
   for (const content of turn) {
     for (const part of content.parts ?? []) {
@@ -238,11 +238,11 @@ const geminiGenerateContentCallIds = (turn: GeminiGenerateContentSourceAssistant
   return callIds;
 };
 
-export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentPayload<TextValue>): SourceReading<GeminiGenerateContentSourceAssistantTurn> => {
+export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentPayload<TextValue>): SourceReading<GeminiGenerateContentSourceAssistantTurn<TextValue>> => {
   let contentIndex = 0;
   const instruction = geminiGenerateContentSystemToIR(payload.systemInstruction);
 
-  const turnSlotFor = (turn: GeminiGenerateContentTurn): SourceTurnSlot<GeminiGenerateContentSourceAssistantTurn> => {
+  const turnSlotFor = (turn: GeminiGenerateContentTurn): SourceTurnSlot<GeminiGenerateContentSourceAssistantTurn<TextValue>> => {
     const at = contentIndex;
     contentIndex += turn.items.length;
     const toIRInputTurns = () => turnToIRTurns(turn, at);

@@ -332,12 +332,12 @@ const openaiChatCompletionsSettingsToIR = (payload: OpenAIChatCompletionsPayload
   };
 };
 
-const openaiChatCompletionsCallIds = (turn: OpenAIChatCompletionsSourceAssistantTurn): readonly (string | undefined)[] => [
+const openaiChatCompletionsCallIds = (turn: OpenAIChatCompletionsSourceAssistantTurn<TextValue>): readonly (string | undefined)[] => [
   ...(turn.function_call == null ? [] : [undefined]),
   ...(turn.tool_calls?.map(call => call.id) ?? []),
 ];
 
-export const readOpenAIChatCompletionsRequest = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): SourceReading<OpenAIChatCompletionsSourceAssistantTurn> => {
+export const readOpenAIChatCompletionsRequest = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): SourceReading<OpenAIChatCompletionsSourceAssistantTurn<TextValue>> => {
   const context = openaiChatCompletionsInputContext(payload);
   let messageIndex = 0;
   return {

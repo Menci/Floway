@@ -1,12 +1,61 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { AnthropicMessagesReferenceableInputAssistantTurn } from '../../../src/protocols/anthropic-messages/as-target/assistant-turn.ts';
 import type { GeminiGenerateContentReferenceableInputAssistantTurn } from '../../../src/protocols/gemini-generate-content/as-target/assistant-turn.ts';
 import type { OpenAIChatCompletionsReferenceableInputAssistantTurn } from '../../../src/protocols/openai-chat-completions/as-target/assistant-turn.ts';
+import type { OpenAIResponsesReferenceableInputAssistantTurn } from '../../../src/protocols/openai-responses/as-target/assistant-turn.ts';
 import { hashRoundTripContent } from '../../../src/round-trip/hash.ts';
 import { restoreAssistantTurn } from '../../../src/round-trip/reference/restore.ts';
 import { ContentReference } from '../../../src/round-trip/reference/types.ts';
-import { createLazyText, isLazyText } from '@floway-dev/protocols/common';
+import {
+  createLazyText,
+  encodeHex,
+  isLazyText,
+  unspillAllLazyText,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/protocols/common';
+
+const encoder = new TextEncoder();
+
+const makeLazyFixture = () => {
+  const blobs = new Map<string, Uint8Array>();
+  const getSpy = vi.fn(async (key: string) => blobs.get(key) ?? null);
+  const fileStore: LazyTextBlobStore = {
+    get: getSpy,
+    getStream: async key => {
+      const bytes = blobs.get(key);
+      return bytes === undefined
+        ? null
+        : new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(bytes);
+              controller.close();
+            },
+          });
+    },
+  };
+  let nextId = 0;
+  const utf8Lazy = async (text: string): Promise<TextValue> => {
+    const fileKey = `blobs/restore-${++nextId}.txt`;
+    const bytes = encoder.encode(text);
+    const jsonEscapedByteLength = encoder.encode(JSON.stringify(text)).byteLength - 2;
+    blobs.set(fileKey, bytes);
+    return createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey,
+        encoding: 'utf8',
+        rawByteLength: bytes.byteLength,
+        textByteLength: bytes.byteLength,
+        jsonEscapedByteLength,
+        sha256: encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))),
+        jsonEscapedPolyHash: { hash: BigInt(nextId), byteLength: jsonEscapedByteLength },
+      },
+    }]);
+  };
+  return { fileStore, getSpy, utf8Lazy };
+};
 
 describe('restoreAssistantTurn', () => {
   it('keeps ordinary reference-shaped JSON objects and literal arrays as data', async () => {
@@ -70,32 +119,12 @@ describe('restoreAssistantTurn', () => {
   });
 
   it('preserves LazyText for whole-candidate text references while using unspilled strings for partial slices and JSON references', async () => {
-    const rawWhole = createLazyText([{
-      kind: 'blob',
-      blob: {
-        fileKey: 'blobs/restore-text.txt',
-        encoding: 'utf8',
-        rawByteLength: 10,
-        textByteLength: 10,
-        jsonEscapedByteLength: 10,
-        sha256: 'a'.repeat(64),
-        jsonEscapedPolyHash: { hash: 1n, byteLength: 10 },
-      },
-    }]);
-    const rawJson = createLazyText([{
-      kind: 'blob',
-      blob: {
-        fileKey: 'blobs/restore-json.txt',
-        encoding: 'utf8',
-        rawByteLength: 17,
-        textByteLength: 17,
-        jsonEscapedByteLength: 17,
-        sha256: 'b'.repeat(64),
-        jsonEscapedPolyHash: { hash: 2n, byteLength: 17 },
-      },
-    }]);
+    const fixture = makeLazyFixture();
     const unspilledText = '[01234567]';
     const unspilledJson = '{"answer":"lazy"}';
+    const rawWhole = await fixture.utf8Lazy(unspilledText);
+    const rawJson = await fixture.utf8Lazy(unspilledJson);
+    const hashes = [await hashRoundTripContent(unspilledText), await hashRoundTripContent(unspilledJson)];
 
     const wholeBlock = { type: 'text' as const, text: new ContentReference('text', [0]), citations: null };
     const slicedBlock = { type: 'text' as const, text: new ContentReference('text', [[0, 1, 9]]), citations: null };
@@ -105,13 +134,12 @@ describe('restoreAssistantTurn', () => {
       content: [wholeBlock, slicedBlock, toolBlock],
     };
 
-    const hydrated = await restoreAssistantTurn(
-      'anthropicMessages',
-      [unspilledText, unspilledJson],
-      turn,
-      [await hashRoundTripContent(unspilledText), await hashRoundTripContent(unspilledJson)],
-      [rawWhole, rawJson],
-    );
+    await expect(restoreAssistantTurn('anthropicMessages', [rawWhole, rawJson], turn, hashes))
+      .rejects.toThrow('Cannot unspill LazyText without a fileStore');
+
+    const hydrated = await restoreAssistantTurn('anthropicMessages', [rawWhole, rawJson], turn, hashes, {
+      fileStore: fixture.fileStore,
+    });
     if (!hydrated.ok) throw new Error('Expected lazy reference restoration');
 
     expect(isLazyText(wholeBlock.text)).toBe(true);
@@ -120,21 +148,15 @@ describe('restoreAssistantTurn', () => {
     expect(toolBlock.input).toEqual({ answer: 'lazy' });
   });
 
-  it('keeps string-only wire slots (arguments, audioTranscription) as plain strings when matching a spilled LazyText candidate', async () => {
+  it('keeps non-whitelisted wire slots (arguments, audioTranscription) as plain strings across protocols and reuses shared blobCache', async () => {
+    const fixture = makeLazyFixture();
     const unspilled = '{"query":"lazy"}';
-    const rawLazy = createLazyText([{
-      kind: 'blob',
-      blob: {
-        fileKey: 'blobs/restore-args.txt',
-        encoding: 'utf8',
-        rawByteLength: unspilled.length,
-        textByteLength: unspilled.length,
-        jsonEscapedByteLength: unspilled.length + 4,
-        sha256: 'c'.repeat(64),
-        jsonEscapedPolyHash: { hash: 3n, byteLength: unspilled.length + 4 },
-      },
-    }]);
+    const rawLazy = await fixture.utf8Lazy(unspilled);
     const hash = await hashRoundTripContent(unspilled);
+
+    const blobCache = new Map<string, Promise<string>>();
+    await unspillAllLazyText(rawLazy, fixture.fileStore, blobCache);
+    expect(fixture.getSpy).toHaveBeenCalledTimes(1);
 
     const chatTurn: OpenAIChatCompletionsReferenceableInputAssistantTurn<ContentReference> = {
       role: 'assistant',
@@ -145,7 +167,7 @@ describe('restoreAssistantTurn', () => {
         { id: 'call_custom', type: 'custom', custom: { name: 'patch', input: new ContentReference('text', [0]) } },
       ],
     };
-    const chatHydrated = await restoreAssistantTurn('openaiChatCompletions', [unspilled], chatTurn, [hash], [rawLazy]);
+    const chatHydrated = await restoreAssistantTurn('openaiChatCompletions', [rawLazy], chatTurn, [hash], { blobCache });
     if (!chatHydrated.ok) throw new Error('Expected Chat Completions restoration');
     expect(isLazyText(chatHydrated.value.content)).toBe(true);
     expect(chatHydrated.value.content).toStrictEqual(rawLazy);
@@ -160,13 +182,34 @@ describe('restoreAssistantTurn', () => {
       role: 'model',
       parts: [
         { text: new ContentReference('text', [0]) },
+        { inlineData: { mimeType: 'text/plain', data: new ContentReference('text', [0]) } },
         { audioTranscription: { text: new ContentReference('text', [0]) } },
       ],
     }];
-    const geminiHydrated = await restoreAssistantTurn('geminiGenerateContent', [unspilled], geminiTurn, [hash], [rawLazy]);
+    const geminiHydrated = await restoreAssistantTurn('geminiGenerateContent', [rawLazy], geminiTurn, [hash], { blobCache });
     if (!geminiHydrated.ok) throw new Error('Expected Gemini restoration');
     expect(isLazyText(geminiHydrated.value[0]?.parts[0]?.text)).toBe(true);
     expect(geminiHydrated.value[0]?.parts[0]?.text).toStrictEqual(rawLazy);
-    expect(geminiHydrated.value[0]?.parts[1]?.audioTranscription?.text).toBe(unspilled);
+    expect(isLazyText(geminiHydrated.value[0]?.parts[1]?.inlineData?.data)).toBe(true);
+    expect(geminiHydrated.value[0]?.parts[1]?.inlineData?.data).toStrictEqual(rawLazy);
+    expect(geminiHydrated.value[0]?.parts[2]?.audioTranscription?.text).toBe(unspilled);
+
+    const responsesTurn: OpenAIResponsesReferenceableInputAssistantTurn<ContentReference> = [
+      { type: 'message', role: 'assistant', content: new ContentReference('text', [0]) },
+      { type: 'reasoning', id: 'rs_1', summary: [{ type: 'summary_text', text: new ContentReference('text', [0]) }] },
+      { type: 'function_call', call_id: 'fc_1', name: 'search', arguments: new ContentReference('text', [0]) },
+      { type: 'custom_tool_call', call_id: 'cc_1', name: 'patch', input: new ContentReference('text', [0]) },
+    ];
+    const responsesHydrated = await restoreAssistantTurn('openaiResponses', [rawLazy], responsesTurn, [hash], { blobCache });
+    if (!responsesHydrated.ok) throw new Error('Expected OpenAI Responses restoration');
+    const [msgItem, rsItem, fcItem, ccItem] = responsesHydrated.value;
+    if (msgItem?.type !== 'message' || rsItem?.type !== 'reasoning' || fcItem?.type !== 'function_call' || ccItem?.type !== 'custom_tool_call') {
+      throw new Error('Expected message, reasoning, function_call, and custom_tool_call items');
+    }
+    expect(isLazyText(msgItem.content)).toBe(true);
+    expect(isLazyText(rsItem.summary[0]?.text)).toBe(true);
+    expect(fcItem.arguments).toBe(unspilled);
+    expect(isLazyText(ccItem.input)).toBe(true);
+    expect(fixture.getSpy).toHaveBeenCalledTimes(1);
   });
 });

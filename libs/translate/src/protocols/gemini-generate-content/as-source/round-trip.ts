@@ -7,17 +7,16 @@ import { isPlainJSONObject, requireJSONObject } from '../../../shared/json/objec
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentContent, GeminiGenerateContentPart } from '@floway-dev/protocols/gemini-generate-content';
 
-const geminiVisibleTextGroup = (part: GeminiGenerateContentPart): TextContribution<'visible'> | undefined =>
+const geminiVisibleTextGroup = <TText extends TextValue = string>(
+  part: GeminiGenerateContentPart<TText>,
+): TextContribution<'visible', TText> | undefined =>
   part.thought !== true && part.text !== undefined ? { channel: 'visible', field: 'text', text: part.text } : undefined;
 
-const geminiVisibleTextValueGroup = (part: GeminiGenerateContentPart<TextValue>): { readonly channel: 'visible'; readonly text: TextValue } | undefined =>
-  part.thought !== true && part.text !== undefined ? { channel: 'visible', text: part.text } : undefined;
-
-export type GeminiGenerateContentSourceAssistantTurn = GeminiGenerateContentContent<TextValue>[];
+export type GeminiGenerateContentSourceAssistantTurn<TText extends TextValue = string> = GeminiGenerateContentContent<TText>[];
 export type GeminiGenerateContentSidecarPart = GeminiGenerateContentPart & { thoughtSignature: string };
 
 const geminiTurnDigestMaterialV1 = (turn: GeminiGenerateContentSourceAssistantTurn): IRJSONObject => {
-  const contents = (turn as readonly GeminiGenerateContentContent[]).map(content => {
+  const contents = turn.map(content => {
     const visible = collectTextGroups(content.parts ?? [], geminiVisibleTextGroup).get('visible');
     const inlineData: { mimeType: string; data: string; audioTranscription?: string }[] = [];
     const functionCall: { id?: string; name: string; args?: IRJSONObject }[] = [];
@@ -39,7 +38,9 @@ const geminiTurnDigestMaterialV1 = (turn: GeminiGenerateContentSourceAssistantTu
   return { contents };
 };
 
-export const findGeminiGenerateContentSidecarOccurrences = (turn: GeminiGenerateContentSourceAssistantTurn): SidecarOccurrence<GeminiGenerateContentSourceAssistantTurn>[] =>
+export const findGeminiGenerateContentSidecarOccurrences = <TText extends TextValue = string>(
+  turn: GeminiGenerateContentSourceAssistantTurn<TText>,
+): SidecarOccurrence<GeminiGenerateContentSourceAssistantTurn<TText>>[] =>
   turn.flatMap((content, contentIndex) => {
     const nativeParts = content.parts;
     return nativeParts?.flatMap((part, partIndex) => typeof part.thoughtSignature !== 'string' ? [] : [{
@@ -54,10 +55,10 @@ export const findGeminiGenerateContentSidecarOccurrences = (turn: GeminiGenerate
 
 export const computeGeminiGenerateContentTurnDigest = createTurnDigestComputer(geminiTurnDigestMaterialV1);
 
-export const collectGeminiGenerateContentReplayContents = (turn: GeminiGenerateContentSourceAssistantTurn): ReplayContent[] => {
+export const collectGeminiGenerateContentReplayContents = (turn: GeminiGenerateContentSourceAssistantTurn<TextValue>): ReplayContent[] => {
   const candidates: ReplayContent[] = [];
   for (const content of turn) {
-    const visible = collectTextValueGroups(content.parts ?? [], geminiVisibleTextValueGroup).get('visible');
+    const visible = collectTextValueGroups(content.parts ?? [], geminiVisibleTextGroup).get('visible');
     if (visible !== undefined) candidates.push(visible);
     for (const part of content.parts ?? []) {
       if (part.inlineData !== undefined) candidates.push(part.inlineData.data);

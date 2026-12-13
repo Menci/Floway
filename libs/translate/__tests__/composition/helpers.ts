@@ -55,9 +55,12 @@ const resolveReadingTurns = async <
   SrcName extends AssistantTurnProtocol,
   TgtName extends AssistantTurnProtocol,
 >(
-  source: { readonly name: SrcName; readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<SrcName>> },
+  source: {
+    readonly name: SrcName;
+    readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<SrcName, TextValue>, SourceAssistantTurnFor<SrcName>>;
+  },
   target: { readonly name: TgtName },
-  reading: SourceReading<SourceAssistantTurnFor<SrcName>>,
+  reading: SourceReading<SourceAssistantTurnFor<SrcName, TextValue>>,
   options: TranslateOptions,
 ): Promise<(IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<TgtName, TextValue>>)[]> =>
   await resolveReading(reading, turn => roundTripAssistantTurn(
@@ -72,7 +75,7 @@ export const buildTargetPayloadFor = async <
   target: TargetProtocol<TgtName, TgtPayload, TgtEvent, Context>,
   payload: SrcPayload,
   options: TranslateOptions,
-  reading: SourceReading<SourceAssistantTurnFor<SrcName>> = source.read(payload),
+  reading: SourceReading<SourceAssistantTurnFor<SrcName, TextValue>> = source.read(payload),
 ): Promise<TgtPayload> =>
   target.write(reading.request, await resolveReadingTurns(source, target, reading, options), options).payload;
 

@@ -4,26 +4,26 @@ import type { SidecarOccurrence } from '../../../round-trip/resolve.ts';
 import { collectTextGroups, collectTextPlacementIndex, collectTextValueGroups, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
 import { createTurnDigestComputer, createTurnDigestVerifier } from '../../../round-trip/turn-digest.ts';
 import { isTextValue, type TextValue } from '@floway-dev/protocols/common';
-import type { OpenAIChatCompletionsAssistantExtensions, OpenAIChatCompletionsAssistantMessage, OpenAIChatCompletionsAssistantOutputMessage, OpenAIChatCompletionsToolCallEx } from '@floway-dev/protocols/openai-chat-completions';
+import type {
+  OpenAIChatCompletionsAssistantContentPart,
+  OpenAIChatCompletionsAssistantExtensions,
+  OpenAIChatCompletionsAssistantMessage,
+  OpenAIChatCompletionsAssistantOutputMessage,
+  OpenAIChatCompletionsToolCallEx,
+} from '@floway-dev/protocols/openai-chat-completions';
 
-type UnspilledOpenAIChatCompletionsSourceAssistantTurn = (OpenAIChatCompletionsAssistantMessage | OpenAIChatCompletionsAssistantOutputMessage)
-  & Pick<OpenAIChatCompletionsAssistantExtensions, 'reasoning' | 'reasoning_text' | 'reasoning_content' | 'reasoning_details'>;
-type UnspilledOpenAIChatCompletionsReplayPart = NonNullable<Exclude<UnspilledOpenAIChatCompletionsSourceAssistantTurn['content'], string>>[number];
-type OpenAIChatCompletionsReplayPart = NonNullable<Exclude<OpenAIChatCompletionsSourceAssistantTurn['content'], TextValue>>[number];
 type OpenAIChatCompletionsTextGroup = 'text' | 'refusal';
 
-const chatCompletionsTextGroup = (part: UnspilledOpenAIChatCompletionsReplayPart): TextContribution<OpenAIChatCompletionsTextGroup> =>
+const chatCompletionsTextGroup = <TText extends TextValue = string>(
+  part: OpenAIChatCompletionsAssistantContentPart<TText>,
+): TextContribution<OpenAIChatCompletionsTextGroup, TText> =>
   part.type === 'text'
     ? { channel: part.type, field: 'text', text: part.text }
     : { channel: part.type, field: 'refusal', text: part.refusal };
 
-const chatCompletionsTextValueGroup = (part: OpenAIChatCompletionsReplayPart): { readonly channel: OpenAIChatCompletionsTextGroup; readonly text: TextValue } =>
-  part.type === 'text'
-    ? { channel: part.type, text: part.text }
-    : { channel: part.type, text: part.refusal };
-
-export type OpenAIChatCompletionsSourceAssistantTurn = (OpenAIChatCompletionsAssistantMessage<TextValue> | OpenAIChatCompletionsAssistantOutputMessage)
-  & Pick<OpenAIChatCompletionsAssistantExtensions<TextValue>, 'reasoning' | 'reasoning_text' | 'reasoning_content' | 'reasoning_details'>;
+export type OpenAIChatCompletionsSourceAssistantTurn<TText extends TextValue = string> =
+  (OpenAIChatCompletionsAssistantMessage<TText> | OpenAIChatCompletionsAssistantOutputMessage)
+  & Pick<OpenAIChatCompletionsAssistantExtensions<TText>, 'reasoning' | 'reasoning_text' | 'reasoning_content' | 'reasoning_details'>;
 
 export type OpenAIChatCompletionsSidecarDetail = { type: 'reasoning.encrypted'; data: string; format: 'unknown'; index: 1 };
 
@@ -31,7 +31,8 @@ const reasoningFields = ['reasoning', 'reasoning_text', 'reasoning_content'] as 
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const reasoningDetails = (turn: OpenAIChatCompletionsSourceAssistantTurn): unknown[] => Array.isArray(turn.reasoning_details) ? turn.reasoning_details : [];
+const reasoningDetails = <TText extends TextValue = string>(turn: OpenAIChatCompletionsSourceAssistantTurn<TText>): unknown[] =>
+  Array.isArray(turn.reasoning_details) ? turn.reasoning_details : [];
 
 const reasoningDetailsMaterial = (turn: OpenAIChatCompletionsSourceAssistantTurn): IRJSONObject[] => {
   const materials: IRJSONObject[] = [];
@@ -44,7 +45,7 @@ const reasoningDetailsMaterial = (turn: OpenAIChatCompletionsSourceAssistantTurn
   return materials;
 };
 
-const messageContentMaterial = (content: Exclude<UnspilledOpenAIChatCompletionsSourceAssistantTurn['content'], undefined>): IRJSONValue => {
+const messageContentMaterial = (content: Exclude<OpenAIChatCompletionsSourceAssistantTurn['content'], undefined>): IRJSONValue => {
   if (typeof content === 'string' || content === null) return content;
   const channels = collectTextGroups(content, chatCompletionsTextGroup);
   const parts: IRJSONObject[] = [];
@@ -59,7 +60,7 @@ const toolCallMaterial = (call: OpenAIChatCompletionsToolCallEx): IRJSONObject =
   ? { type: 'function', id: call.id, name: call.function.name, arguments: call.function.arguments }
   : { type: 'custom', id: call.id, name: call.custom.name, input: call.custom.input };
 
-const reasoningTextMaterial = (turn: UnspilledOpenAIChatCompletionsSourceAssistantTurn): IRJSONObject[] => {
+const reasoningTextMaterial = (turn: OpenAIChatCompletionsSourceAssistantTurn): IRJSONObject[] => {
   const materials: IRJSONObject[] = [];
   for (const field of reasoningFields) {
     if (!Object.hasOwn(turn, field)) continue;
@@ -69,7 +70,7 @@ const reasoningTextMaterial = (turn: UnspilledOpenAIChatCompletionsSourceAssista
   return materials;
 };
 
-const chatTurnDigestMaterialV1 = (turn: UnspilledOpenAIChatCompletionsSourceAssistantTurn): IRJSONObject => ({
+const chatTurnDigestMaterialV1 = (turn: OpenAIChatCompletionsSourceAssistantTurn): IRJSONObject => ({
   ...(Object.hasOwn(turn, 'content') && turn.content !== undefined ? { content: messageContentMaterial(turn.content) } : {}),
   ...(Object.hasOwn(turn, 'refusal') && turn.refusal !== undefined ? { refusal: turn.refusal } : {}),
   ...(turn.function_call != null
@@ -80,7 +81,7 @@ const chatTurnDigestMaterialV1 = (turn: UnspilledOpenAIChatCompletionsSourceAssi
   reasoningDetails: reasoningDetailsMaterial(turn),
 });
 
-const chatTurnDigestMaterialV2 = (turn: UnspilledOpenAIChatCompletionsSourceAssistantTurn): IRJSONObject => ({
+const chatTurnDigestMaterialV2 = (turn: OpenAIChatCompletionsSourceAssistantTurn): IRJSONObject => ({
   ...(turn.content != null ? { content: messageContentMaterial(turn.content) } : {}),
   ...(turn.refusal != null ? { refusal: turn.refusal } : {}),
   ...(turn.function_call != null
@@ -91,7 +92,9 @@ const chatTurnDigestMaterialV2 = (turn: UnspilledOpenAIChatCompletionsSourceAssi
   reasoningDetails: reasoningDetailsMaterial(turn),
 });
 
-export const findOpenAIChatCompletionsSidecarOccurrences = (turn: OpenAIChatCompletionsSourceAssistantTurn): SidecarOccurrence<OpenAIChatCompletionsSourceAssistantTurn>[] => {
+export const findOpenAIChatCompletionsSidecarOccurrences = <TText extends TextValue = string>(
+  turn: OpenAIChatCompletionsSourceAssistantTurn<TText>,
+): SidecarOccurrence<OpenAIChatCompletionsSourceAssistantTurn<TText>>[] => {
   const details = reasoningDetails(turn);
   return details.flatMap((detail, detailIndex) => !isRecord(detail) || detail.type !== 'reasoning.encrypted' || typeof detail.data !== 'string' ? [] : [{
     data: detail.data,
@@ -99,17 +102,16 @@ export const findOpenAIChatCompletionsSidecarOccurrences = (turn: OpenAIChatComp
   }]);
 };
 
-export const computeOpenAIChatCompletionsTurnDigest = createTurnDigestComputer((turn: OpenAIChatCompletionsSourceAssistantTurn) =>
-  chatTurnDigestMaterialV2(turn as UnspilledOpenAIChatCompletionsSourceAssistantTurn));
+export const computeOpenAIChatCompletionsTurnDigest = createTurnDigestComputer(chatTurnDigestMaterialV2);
 
-export const collectOpenAIChatCompletionsReplayContents = (turn: OpenAIChatCompletionsSourceAssistantTurn): ReplayContent[] => {
+export const collectOpenAIChatCompletionsReplayContents = (turn: OpenAIChatCompletionsSourceAssistantTurn<TextValue>): ReplayContent[] => {
   const candidates: ReplayContent[] = [];
   const collectText = (value: TextValue | null | undefined): void => {
     if (isTextValue(value)) candidates.push(value);
   };
   if (isTextValue(turn.content)) collectText(turn.content);
   else if (Array.isArray(turn.content)) {
-    for (const text of collectTextValueGroups(turn.content, chatCompletionsTextValueGroup).values()) candidates.push(text);
+    for (const text of collectTextValueGroups(turn.content, chatCompletionsTextGroup).values()) candidates.push(text);
   }
   collectText(turn.refusal);
   for (const field of reasoningFields) collectText(turn[field]);
@@ -121,17 +123,15 @@ export const collectOpenAIChatCompletionsReplayContents = (turn: OpenAIChatCompl
   return candidates;
 };
 
-export const verifyOpenAIChatCompletionsTurnDigest = createTurnDigestVerifier((turn: OpenAIChatCompletionsSourceAssistantTurn, version) => {
-  const unspilled = turn as UnspilledOpenAIChatCompletionsSourceAssistantTurn;
-  return version === 1 ? chatTurnDigestMaterialV1(unspilled) : chatTurnDigestMaterialV2(unspilled);
-});
+export const verifyOpenAIChatCompletionsTurnDigest = createTurnDigestVerifier((turn: OpenAIChatCompletionsSourceAssistantTurn, version) =>
+  version === 1 ? chatTurnDigestMaterialV1(turn) : chatTurnDigestMaterialV2(turn));
 
 // Our carrier uses indexed OpenRouter reasoning_details.
 // https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#reasoning-details-api-shape
 export const createOpenAIChatCompletionsSidecarDetails = (data: string): OpenAIChatCompletionsSidecarDetail[] =>
   [{ type: 'reasoning.encrypted', data, format: 'unknown', index: 1 }];
 
-export const collectOpenAIChatCompletionsTextPlacements = (turn: UnspilledOpenAIChatCompletionsSourceAssistantTurn): TextPlacementIndex => {
+export const collectOpenAIChatCompletionsTextPlacements = (turn: OpenAIChatCompletionsSourceAssistantTurn): TextPlacementIndex => {
   const views: TextPlacementIndex = new Map();
   if (Array.isArray(turn.content)) collectTextPlacementIndex(collectTextGroups(turn.content, chatCompletionsTextGroup), views);
   return views;

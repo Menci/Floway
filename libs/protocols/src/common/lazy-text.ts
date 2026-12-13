@@ -417,13 +417,13 @@ const readVerifiedBlobString = async (
 
 const readCachedBlobString = (
   blob: ExternalBlobRef,
-  blobStore: LazyTextBlobStore,
+  blobStore: LazyTextBlobStore | undefined,
   cache: Map<string, Promise<string>>,
 ): Promise<string> => {
   const cacheKey = `${blob.fileKey}\0${blob.encoding}\0${blob.rawByteLength}\0${blob.textByteLength}\0${blob.sha256}`;
   let pending = cache.get(cacheKey);
   if (pending === undefined) {
-    pending = readVerifiedBlobString(blob, blobStore);
+    pending = readVerifiedBlobString(blob, requireBlobStore(blobStore));
     cache.set(cacheKey, pending);
   }
   return pending;
@@ -442,11 +442,10 @@ export const unspillLazyText = async (
   blobCache: Map<string, Promise<string>> = new Map(),
 ): Promise<string> => {
   if (typeof value === 'string') return value;
-  const store = requireBlobStore(fileStore);
   const resolved = await Promise.all(value.chunks.map(async chunk =>
     chunk.kind === 'inline'
       ? chunk.text
-      : await readCachedBlobString(chunk.blob, store, blobCache)));
+      : await readCachedBlobString(chunk.blob, fileStore, blobCache)));
   return resolved.join('');
 };
 
@@ -490,9 +489,10 @@ const unspillAllWithCache = async (
 export const unspillAllLazyText = async <T>(
   value: T,
   fileStore: LazyTextBlobStore | undefined,
+  blobCache: Map<string, Promise<string>> = new Map(),
 ): Promise<UnspilledText<T>> => {
   if (!containsLazyText(value)) return value as UnspilledText<T>;
-  return await unspillAllWithCache(value, requireBlobStore(fileStore), new Map()) as UnspilledText<T>;
+  return await unspillAllWithCache(value, fileStore, blobCache) as UnspilledText<T>;
 };
 
 const unspillMatchingFieldsWithCache = async (

@@ -384,7 +384,7 @@ const openaiResponsesSettingsToIR = (payload: CanonicalOpenAIResponsesPayload<Te
   };
 };
 
-const openaiResponsesCallIds = (turn: OpenAIResponsesSourceAssistantTurn): readonly (string | undefined)[] => {
+const openaiResponsesCallIds = (turn: OpenAIResponsesSourceAssistantTurn<TextValue>): readonly (string | undefined)[] => {
   const callIds: string[] = [];
   for (const item of turn) {
     if (item.type === 'function_call' || item.type === 'custom_tool_call') callIds.push(item.call_id);
@@ -392,7 +392,7 @@ const openaiResponsesCallIds = (turn: OpenAIResponsesSourceAssistantTurn): reado
   return callIds;
 };
 
-export const readOpenAIResponsesRequest = (canonical: CanonicalOpenAIResponsesPayload<TextValue>): SourceReading<OpenAIResponsesSourceAssistantTurn> => {
+export const readOpenAIResponsesRequest = (canonical: CanonicalOpenAIResponsesPayload<TextValue>): SourceReading<OpenAIResponsesSourceAssistantTurn<TextValue>> => {
   rejectProgrammaticOpenAIResponsesPayload(canonical);
 
   const instruction = openaiResponsesInstructionsToIR(canonical.instructions);

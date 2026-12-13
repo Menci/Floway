@@ -417,7 +417,7 @@ const reasoningEffortToIR = (payload: AnthropicMessagesPayload<TextValue>): stri
  * lazy conversion preserves those boundaries until composition resolves the
  * sidecar path and joins adjacent client turns.
  */
-const anthropicMessagesCallIds = (turn: AnthropicMessagesSourceAssistantTurn): readonly (string | undefined)[] => {
+const anthropicMessagesCallIds = (turn: AnthropicMessagesSourceAssistantTurn<TextValue>): readonly (string | undefined)[] => {
   const callIds: string[] = [];
   for (const message of turn) {
     if (!Array.isArray(message.content)) continue;
@@ -428,13 +428,13 @@ const anthropicMessagesCallIds = (turn: AnthropicMessagesSourceAssistantTurn): r
   return callIds;
 };
 
-export const readAnthropicMessagesRequest = (payload: AnthropicMessagesPayload<TextValue>): SourceReading<AnthropicMessagesSourceAssistantTurn> => {
+export const readAnthropicMessagesRequest = (payload: AnthropicMessagesPayload<TextValue>): SourceReading<AnthropicMessagesSourceAssistantTurn<TextValue>> => {
   const request: IRInputRequestHeader = {
     settings: anthropicMessagesSettingsToIR(payload),
     ...anthropicMessagesToolsToIR(payload),
   };
 
-  const turns: SourceTurnSlot<AnthropicMessagesSourceAssistantTurn>[] = [];
+  const turns: SourceTurnSlot<AnthropicMessagesSourceAssistantTurn<TextValue>>[] = [];
   let messageIndex = 0;
 
   const instruction = anthropicMessagesSystemToIR(payload.system);

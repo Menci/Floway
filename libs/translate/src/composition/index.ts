@@ -17,8 +17,8 @@ import type { ProtocolFrame, TextValue } from '@floway-dev/protocols/common';
 
 export interface SourceProtocol<Name extends AssistantTurnProtocol, Payload, Event> {
   readonly name: Name;
-  readonly read: (payload: Payload) => SourceReading<SourceAssistantTurnFor<Name>>;
-  readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<Name>>;
+  readonly read: (payload: Payload) => SourceReading<SourceAssistantTurnFor<Name, TextValue>>;
+  readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<Name, TextValue>, SourceAssistantTurnFor<Name>>;
   readonly writeError: (error: IRErrorPayload, status: number) => { readonly body: unknown; readonly status?: number };
   /**
    * States the returned stream to this protocol's client.
