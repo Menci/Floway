@@ -7,12 +7,19 @@ import {
   initRepo,
   openaiResponsesStateCutoff,
   quantizeOpenAIResponsesRefreshedAt,
+  SPILLED_FILE_STAGE_GRACE_MS,
   SqlRepo,
 } from '@floway-dev/gateway-repo';
 import type { ApiKey, Repo, StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
-import { createSqliteTestDb, InMemoryRepo, prepareStoredOpenAIResponsesPayload } from '@floway-dev/gateway-repo/testing';
+import {
+  createSqliteTestDb,
+  InMemoryRepo,
+  parseStoredOpenAIResponsesPayload,
+  prepareStoredOpenAIResponsesPayload,
+} from '@floway-dev/gateway-repo/testing';
 import { initFileStore, sha256Hex } from '@floway-dev/platform';
 import {
+  createLazyText,
   encodeBase64,
   isLazyText,
   materializeLazyTextInValue,
@@ -465,4 +472,85 @@ test('SQL hydration retries with every current item identity column after a repl
   });
 
   expect(await repo.openaiResponsesItems.lookupMany(replacement.apiKeyId, [replacement.id], 0)).toEqual([replacement]);
+});
+
+test('SQL adopts an inbound-staged blob zero-copy on first item, copies on second reference, and collects crashed inbound orphans via GC', async () => {
+  const db = await createSqliteTestDb();
+  const files = new MemoryFileStore();
+  const repo = new SqlRepo(db, files);
+  initRepo(repo);
+  initFileStore(files);
+  const now = atDay(10, DAY_MS / 2);
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
+
+  const text = `Inbound blob content\n${'segment-line\n'.repeat(3_000)}`;
+  const bytes = new TextEncoder().encode(text);
+  const seedPrepared = await prepareStoredOpenAIResponsesPayload(
+    'seed-item',
+    'key-a',
+    { item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } },
+    TEST_POLY_KEY,
+    new MemoryFileStore(),
+  );
+  const seedParsed = await parseStoredOpenAIResponsesPayload(
+    'seed-item',
+    seedPrepared.payloadJson,
+    seedPrepared.file?.key ?? null,
+    new MemoryFileStore(),
+  );
+  const seedContent = (seedParsed?.item as { content?: Array<{ type: string; text: unknown }> } | undefined)?.content;
+  const seedLazy = seedContent?.[0]?.text;
+  if (!isLazyText(seedLazy) || seedLazy.chunks[0]?.kind !== 'blob') {
+    throw new Error('Expected seed payload to spill into a blob chunk');
+  }
+
+  const stagedKey = 'responses-items/v2/blobs/test-key/inbound/zero-copy-1.txt';
+  await repo.spilledFiles.stageInboundBlob(stagedKey, 'key-a', 'req-1', 0, now + SPILLED_FILE_STAGE_GRACE_MS);
+  await files.put(stagedKey, bytes);
+
+  const orphanKey = 'responses-items/v2/blobs/test-key/inbound/crashed-orphan.txt';
+  await repo.spilledFiles.stageInboundBlob(orphanKey, 'key-a', 'req-crash', 0, now + SPILLED_FILE_STAGE_GRACE_MS);
+  await files.put(orphanKey, new TextEncoder().encode('orphan'));
+
+  const lazy = createLazyText([{
+    kind: 'blob',
+    blob: {
+      ...seedLazy.chunks[0].blob,
+      fileKey: stagedKey,
+    },
+  }]);
+
+  const putSpy = vi.spyOn(files, 'put');
+  const getSpy = vi.spyOn(files, 'get');
+
+  // First item adopts `stagedKey` zero-copy with 0 FileStore reads and 0 FileStore writes.
+  const firstItem = storedItem('msg-adopt-1', now, [{ type: 'input_text', text: lazy }]);
+  await repo.openaiResponsesItems.insertMany([firstItem], 0, TEST_POLY_KEY);
+  expect(putSpy).toHaveBeenCalledTimes(0);
+  expect(getSpy).toHaveBeenCalledTimes(0);
+
+  const firstRow = await db.prepare(
+    "SELECT file_key FROM responses_item_blobs WHERE item_id = 'msg-adopt-1'",
+  ).first<{ file_key: string }>();
+  expect(firstRow?.file_key).toBe(stagedKey);
+
+  // Second item referencing the same already-adopted LazyText copies cleanly to a fresh owned key.
+  const secondItem = storedItem('msg-adopt-2', now, [{ type: 'input_text', text: lazy }]);
+  await repo.openaiResponsesItems.insertMany([secondItem], 0, TEST_POLY_KEY);
+  expect(getSpy).toHaveBeenCalledTimes(1);
+  expect(putSpy).toHaveBeenCalledTimes(1);
+
+  const secondRow = await db.prepare(
+    "SELECT file_key FROM responses_item_blobs WHERE item_id = 'msg-adopt-2'",
+  ).first<{ file_key: string }>();
+  expect(secondRow?.file_key).toBeDefined();
+  expect(secondRow?.file_key).not.toBe(stagedKey);
+
+  // Crash-recovery GC sweep reclaims abandoned inbound-json-blob rows after the stage grace window.
+  await collectSpilledFiles(now + SPILLED_FILE_STAGE_GRACE_MS);
+  expect(await files.get(orphanKey)).toBeNull();
+  expect(await db.prepare('SELECT file_key FROM spilled_files WHERE file_key = ?').bind(orphanKey).first()).toBeNull();
+  expect(await files.get(stagedKey)).not.toBeNull();
 });

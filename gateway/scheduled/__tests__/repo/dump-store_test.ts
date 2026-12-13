@@ -227,3 +227,37 @@ test('FileDumpStore streams gzip writes through putStream and gunzip reads throu
   await files.deleteKeys([firstKey]);
   await expect(store.get('key_x', record.meta.id)).rejects.toThrow(firstKey);
 });
+
+test('FileDumpStore.prepareRequestBody streams gzip compression from a ReadableStream without buffering raw bytes', async () => {
+  const db = await openDb();
+  const files = new MemoryFileStore();
+  const store = new FileDumpStore(db, files);
+  const raw = utf8(`{"stream":"${'chunked-dump-body '.repeat(3000)}"}`);
+  let offset = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= raw.byteLength) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + 2048, raw.byteLength);
+      controller.enqueue(raw.subarray(offset, end));
+      offset = end;
+    },
+  });
+
+  const prepared = await store.prepareRequestBody(stream);
+  assertEquals(prepared.encoding, 'gzip');
+  assertEquals(prepared.decodedByteLength, raw.byteLength);
+  assertEquals(prepared.bytes.byteLength < raw.byteLength, true);
+
+  const base = baseRecord('01HZZ0000000000000000000S1', Date.UTC(2026, 5, 1, 12, 0, 0));
+  await store.put('key_x', {
+    ...base,
+    meta: { ...base.meta, requestBytes: raw.byteLength },
+    request: { ...base.request, body: prepared },
+  });
+  const fetched = await store.get('key_x', base.meta.id);
+  assertExists(fetched);
+  assertEquals(Array.from(fetched.request.body), Array.from(raw));
+});

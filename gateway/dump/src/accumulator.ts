@@ -105,11 +105,13 @@ export class DumpAccumulator {
   constructor(
     private readonly apiKey: { readonly id: string },
     private readonly requestSnapshot: DumpRequestSnapshot,
-    requestBody: Uint8Array,
+    requestBody: Uint8Array | ReadableStream<Uint8Array> | Promise<PreparedDumpRequestBody>,
     private readonly startedAt: number,
     private readonly bindings: DumpAccumulatorBindings = {},
   ) {
-    this.preparedRequestBody = this.store().prepareRequestBody(requestBody);
+    this.preparedRequestBody = requestBody instanceof Uint8Array || requestBody instanceof ReadableStream
+      ? this.store().prepareRequestBody(requestBody)
+      : requestBody;
     // Preparation starts eagerly and is awaited at terminal persistence. Mark
     // a rejection handled immediately so a long upstream wait cannot surface
     // it as an unhandled promise before `writeCaptured()` records the dump failure.

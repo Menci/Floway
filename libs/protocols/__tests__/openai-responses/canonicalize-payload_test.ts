@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 
+import { createLazyText, isLazyText } from '@floway-dev/protocols/common';
 import { canonicalizeOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -114,4 +115,70 @@ test('unexpected getters retain their original error and evaluation order', () =
   const failure = new Error('unexpected getter failure', { cause: new Error('cause') });
   expect(() => canonicalizeOpenAIResponsesPayload({ get model() { throw failure; } })).toThrow(failure);
   expect(() => canonicalizeOpenAIResponsesPayload({ model: 'm', input: [null], get metadata() { throw failure; } })).toThrow(failure);
+});
+
+test('preserves LazyText leaves in shorthand string input and implicit EasyInputMessage fields', () => {
+  const makeLazy = (fileKey: string) => createLazyText([{
+    kind: 'blob',
+    blob: {
+      fileKey,
+      encoding: 'utf8',
+      rawByteLength: 40_000,
+      textByteLength: 40_000,
+      jsonEscapedByteLength: 40_000,
+      sha256: 'a'.repeat(64),
+      jsonEscapedPolyHash: { hash: 1n, byteLength: 40_000 },
+    },
+  }]);
+
+  const lazyInput = makeLazy('k-input');
+  const shorthand = canonicalizeOpenAIResponsesPayload({ model: 'gpt-test', input: lazyInput });
+  expect('payload' in shorthand).toBe(true);
+  if (!('payload' in shorthand)) throw new Error('expected canonical payload');
+  expect(shorthand.payload.input).toHaveLength(1);
+  expect(shorthand.payload.input[0]).toEqual({ type: 'message', role: 'user', content: lazyInput });
+  expect(isLazyText((shorthand.payload.input[0] as { content: unknown }).content)).toBe(true);
+
+  const lazyContent = makeLazy('k-content');
+  const lazyText = makeLazy('k-text');
+  const lazyImageUrl = createLazyText([
+    { kind: 'inline', text: 'data:image/png;base64,' },
+    {
+      kind: 'blob',
+      blob: {
+        fileKey: 'k-img',
+        encoding: 'base64-binary',
+        rawByteLength: 30_000,
+        textByteLength: 40_000,
+        jsonEscapedByteLength: 40_000,
+        sha256: 'b'.repeat(64),
+        jsonEscapedPolyHash: { hash: 2n, byteLength: 40_000 },
+      },
+    },
+  ]);
+
+  const implicit = canonicalizeOpenAIResponsesPayload({
+    model: 'gpt-test',
+    input: [
+      { role: 'user', content: lazyContent },
+      {
+        role: 'user',
+        content: [
+          { type: 'input_text', text: lazyText },
+          { type: 'input_image', image_url: lazyImageUrl },
+        ],
+      },
+    ],
+  });
+  expect('payload' in implicit).toBe(true);
+  if (!('payload' in implicit)) throw new Error('expected canonical payload');
+  expect(implicit.payload.input[0]).toEqual({ type: 'message', role: 'user', content: lazyContent });
+  expect(implicit.payload.input[1]).toEqual({
+    type: 'message',
+    role: 'user',
+    content: [
+      { type: 'input_text', text: lazyText },
+      { type: 'input_image', image_url: lazyImageUrl },
+    ],
+  });
 });

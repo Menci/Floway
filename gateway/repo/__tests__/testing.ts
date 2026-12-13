@@ -8,7 +8,9 @@ export { saveUpstreamForTest } from './upstreams.ts';
 export * from './usage-metrics.ts';
 export {
   BLOB_SPILL_THRESHOLD_BYTES,
+  parseStoredOpenAIResponsesPayload,
   prepareStoredOpenAIResponsesPayload,
+  writePreparedStoredOpenAIResponsesPayload,
 } from '../src/openai-responses-payload.ts';
 export type { GroupWithMembers } from '../src/types.ts';
 export { decodeUpstreamConfig, decodeUpstreamManualModel } from '../src/upstream-codecs.ts';

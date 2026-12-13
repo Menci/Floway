@@ -121,7 +121,7 @@ import {
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import type { PolyHashKey } from '@floway-dev/poly-hash';
-import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
+import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, isLazyText, isRawNumber, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { normalizeOptionOverrides, normalizeUpstreamMetricIdentity, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import { upstreamMetricIdentityKey } from '@floway-dev/upstream/testing';
 
@@ -1704,6 +1704,24 @@ const openaiResponsesCleanupDueAt = async (
     : refreshedAt + retentionSeconds * 1000 + OPENAI_RESPONSES_REFRESH_GRANULARITY_MS + 1;
 };
 
+const collectLazyTextBlobKeys = (value: unknown, out: Set<string>): void => {
+  if (value === null || typeof value !== 'object') return;
+  if (isLazyText(value)) {
+    for (const chunk of value.chunks) {
+      if (chunk.kind === 'blob') out.add(chunk.blob.fileKey);
+    }
+    return;
+  }
+  if (isRawNumber(value)) return;
+  if (Array.isArray(value)) {
+    for (const entry of value) collectLazyTextBlobKeys(entry, out);
+    return;
+  }
+  for (const key of Object.keys(value)) {
+    collectLazyTextBlobKeys((value as Record<string, unknown>)[key], out);
+  }
+};
+
 class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
   private store = new Map<string, StoredOpenAIResponsesItem>();
 
@@ -1711,6 +1729,7 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     private readonly apiKeys: ApiKeyRepo,
     private readonly clientSettings: ClientSettingsRepo,
     private readonly expirationSweeps: ExpirationSweepsRepo,
+    private readonly spilledFiles: MemorySpilledFilesRepo,
   ) {}
 
   listStoredApiKeyIds(): string[] {
@@ -1769,7 +1788,14 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
       const key = scopedOpenAIResponsesKey(item.apiKeyId, item.id);
       if (!previous.has(key)) previous.set(key, this.store.has(key) ? cloneStoredOpenAIResponsesItem(this.store.get(key)!) : undefined);
     }
-    for (const [key, item] of pending) this.store.set(key, cloneStoredOpenAIResponsesItem(item));
+    for (const [key, item] of pending) {
+      this.store.set(key, cloneStoredOpenAIResponsesItem(item));
+      const blobKeys = new Set<string>();
+      collectLazyTextBlobKeys(item.payload, blobKeys);
+      for (const fileKey of blobKeys) {
+        this.spilledFiles.adoptInboundBlob(fileKey, item.apiKeyId);
+      }
+    }
     for (const item of quantizedItems) {
       const stored = this.store.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id))!;
       if (stored.refreshedAt < item.refreshedAt) stored.refreshedAt = item.refreshedAt;
@@ -1922,15 +1948,67 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
 
 class MemorySpilledFilesRepo implements SpilledFilesRepo {
   private readonly files = new Map<string, {
-    collectAfter: number;
+    ownerKind: string;
+    apiKeyId: string;
+    state: 'staged' | 'owned' | 'retired';
+    collectAfter: number | null;
     claimToken: string | null;
     claimedAt: number | null;
   }>();
 
+  stageInboundBlob(
+    fileKey: string,
+    apiKeyId: string,
+    _requestId: string,
+    _sequence: number,
+    collectAfter: number,
+  ): Promise<void> {
+    this.files.set(fileKey, {
+      ownerKind: 'inbound-json-blob',
+      apiKeyId,
+      state: 'staged',
+      collectAfter,
+      claimToken: null,
+      claimedAt: null,
+    });
+    return Promise.resolve();
+  }
+
+  adoptInboundBlob(fileKey: string, apiKeyId: string): boolean {
+    const entry = this.files.get(fileKey);
+    if (
+      entry?.ownerKind !== 'inbound-json-blob'
+      || entry.apiKeyId !== apiKeyId
+      || entry.state !== 'staged'
+      || entry.claimToken !== null
+    ) {
+      return false;
+    }
+    entry.ownerKind = 'responses-item-blob';
+    entry.state = 'owned';
+    entry.collectAfter = null;
+    return true;
+  }
+
+  claimStagedKeys(token: string, fileKeys: readonly string[], now: number): Promise<string[]> {
+    const claimed: string[] = [];
+    for (const key of new Set(fileKeys)) {
+      const file = this.files.get(key);
+      if (file?.state !== 'staged' || file.claimToken !== null) continue;
+      file.claimToken = token;
+      file.claimedAt = now;
+      claimed.push(key);
+    }
+    return Promise.resolve(claimed.toSorted());
+  }
+
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]> {
     const keys = [...this.files]
       .filter(([, file]) =>
-        file.collectAfter <= now && (file.claimToken === null || file.claimedAt! < staleClaimedBefore))
+        file.state !== 'owned'
+        && file.collectAfter !== null
+        && file.collectAfter <= now
+        && (file.claimToken === null || file.claimedAt! < staleClaimedBefore))
       .map(([fileKey]) => fileKey)
       .sort()
       .slice(0, limit);
@@ -1951,7 +2029,6 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     }
     return Promise.resolve(changes);
   }
-
 }
 
 interface MemoryExpirationSweepRow extends ExpirationSweepClaim {
@@ -2413,7 +2490,7 @@ export class InMemoryRepo implements Repo {
   openaiResponsesItems: MemoryOpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: MemoryOpenAIResponsesSnapshotsRepo;
   upstreamResponsesState: UpstreamResponsesStateRepo;
-  spilledFiles: SpilledFilesRepo;
+  spilledFiles: MemorySpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
@@ -2462,10 +2539,10 @@ export class InMemoryRepo implements Repo {
     this.proxies = proxies;
     this.proxyBackoffs = new MemoryProxyBackoffRepo(backoffRows, proxies, upstreams);
     this.modelAliases = new MemoryModelAliasesRepo();
-    this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
+    this.spilledFiles = new MemorySpilledFilesRepo();
+    this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps, this.spilledFiles);
     this.openaiResponsesSnapshots = new MemoryOpenAIResponsesSnapshotsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.upstreamResponsesState = new MemoryUpstreamResponsesStateRepo();
-    this.spilledFiles = new MemorySpilledFilesRepo();
     this.agentSetup = new MemoryAgentSetupRepo();
   }
 }

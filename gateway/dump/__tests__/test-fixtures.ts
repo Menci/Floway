@@ -1,5 +1,6 @@
 import type { DumpBroker } from '../src/broker.ts';
 import type { DumpStore } from '../src/store-contract.ts';
+import { readStreamBytes } from '../src/stream.ts';
 import type { DumpMetadata, StoredDumpRecord } from '@floway-dev/gateway-contracts';
 
 export const fakeMeta = (overrides: Partial<DumpMetadata> = {}): DumpMetadata => ({
@@ -56,7 +57,8 @@ export const installDumpStubs = (
 
   const store: DumpStore = {
     async prepareRequestBody(body) {
-      return { encoding: 'identity', bytes: body, decodedByteLength: body.byteLength };
+      const bytes = body instanceof Uint8Array ? body : await readStreamBytes(body);
+      return { encoding: 'identity', bytes, decodedByteLength: bytes.byteLength };
     },
     async put(keyId, record) {
       if (throws.put) throw throws.put;

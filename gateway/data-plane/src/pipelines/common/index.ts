@@ -3,6 +3,7 @@ export {
   defineHttpRoute,
   type CompiledGatewayHttpRoute,
   type GatewayHttpRoute,
+  type InboundJsonSpillOptions,
 } from './lib/http-route.ts';
 export {
   bufferedBodyText,

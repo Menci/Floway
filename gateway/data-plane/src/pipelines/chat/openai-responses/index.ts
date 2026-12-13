@@ -29,6 +29,12 @@ import { chatTranslationSpace } from '../common/index.ts';
 import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
+// Only `input` carries large conversation history / media leaves that stay
+// lazy through session storage and upstream dispatch; top-level request
+// defaults (`instructions`, `tools`, `metadata`, etc.) are echoed verbatim by
+// `completeResponseResource` into synchronous client JSON frames.
+const OPENAI_RESPONSES_SPILL_ROOT_KEYS: ReadonlySet<string> = new Set(['input']);
+
 export const openaiResponsesRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-responses',
@@ -55,6 +61,7 @@ export const openaiResponsesRoute = defineHttpRoute(
     ],
   }),
   renderOpenAIHostError,
+  { inboundJsonSpill: { allowedRootKeys: OPENAI_RESPONSES_SPILL_ROOT_KEYS } },
 );
 
 export const openaiResponsesCompactRoute = defineHttpRoute(
@@ -78,4 +85,5 @@ export const openaiResponsesCompactRoute = defineHttpRoute(
     ],
   }),
   renderOpenAIHostError,
+  { inboundJsonSpill: { allowedRootKeys: OPENAI_RESPONSES_SPILL_ROOT_KEYS } },
 );

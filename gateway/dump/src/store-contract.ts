@@ -15,7 +15,7 @@ export interface DumpStore {
   // Starts body preparation while the request is in flight. Implementations
   // may return identity bytes, but persistent stores compress here so the
   // accumulator can release the original request buffer before terminal IO.
-  prepareRequestBody(body: Uint8Array): Promise<PreparedDumpRequestBody>;
+  prepareRequestBody(body: Uint8Array | ReadableStream<Uint8Array>): Promise<PreparedDumpRequestBody>;
 
   // Write body files BEFORE the metadata row so a partial failure leaves
   // orphan files (sweep-collectable), not orphan rows (broken records).

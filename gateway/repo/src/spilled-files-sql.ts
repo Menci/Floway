@@ -4,6 +4,39 @@ import type { SqlDatabase } from '@floway-dev/platform';
 export class SqlSpilledFilesRepo implements SpilledFilesRepo {
   constructor(private readonly db: SqlDatabase) {}
 
+  async stageInboundBlob(
+    fileKey: string,
+    apiKeyId: string,
+    requestId: string,
+    sequence: number,
+    collectAfter: number,
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
+         VALUES (?, 'inbound-json-blob', json_array(?, ?, ?), 'staged', ?)`,
+      )
+      .bind(fileKey, apiKeyId, requestId, sequence, collectAfter)
+      .run();
+  }
+
+  async claimStagedKeys(token: string, fileKeys: readonly string[], now: number): Promise<string[]> {
+    const unique = [...new Set(fileKeys)];
+    if (unique.length === 0) return [];
+    const { results } = await this.db
+      .prepare(
+        `UPDATE spilled_files
+         SET claim_token = ?, claimed_at = ?
+         WHERE file_key IN (SELECT value FROM json_each(?))
+           AND state = 'staged'
+           AND claim_token IS NULL
+         RETURNING file_key`,
+      )
+      .bind(token, now, JSON.stringify(unique))
+      .all<{ file_key: string }>();
+    return results.map(row => row.file_key).toSorted();
+  }
+
   async claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]> {
     await this.db
       .prepare(

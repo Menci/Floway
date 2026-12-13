@@ -151,11 +151,26 @@ const fetchBodyText = async (files: FileStore, descriptor: DumpBodyDescriptor): 
 export class FileDumpStore implements DumpStore {
   constructor(private readonly db: SqlDatabase, private readonly files: FileStore) {}
 
-  async prepareRequestBody(body: Uint8Array): Promise<PreparedDumpRequestBody> {
+  async prepareRequestBody(body: Uint8Array | ReadableStream<Uint8Array>): Promise<PreparedDumpRequestBody> {
+    if (body instanceof Uint8Array) {
+      return {
+        encoding: 'gzip',
+        bytes: await gzipBytes(body),
+        decodedByteLength: body.byteLength,
+      };
+    }
+    let decodedByteLength = 0;
+    const counted = body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        decodedByteLength += chunk.byteLength;
+        if (chunk.byteLength > 0) controller.enqueue(chunk);
+      },
+    }));
+    const bytes = await readStreamBytes(counted.pipeThrough(createGzipTransform()));
     return {
       encoding: 'gzip',
-      bytes: await gzipBytes(body),
-      decodedByteLength: body.byteLength,
+      bytes,
+      decodedByteLength,
     };
   }
 

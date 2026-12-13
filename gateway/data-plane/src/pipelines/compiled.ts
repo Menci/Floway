@@ -48,6 +48,7 @@ import { compile } from '@floway-dev/pipeline';
 const compileHttpRoute = (route: GatewayHttpRoute): CompiledGatewayHttpRoute => ({
   entry: compile(route.pipeline),
   renderHostError: route.renderHostError,
+  ...(route.inboundJsonSpill !== undefined ? { inboundJsonSpill: route.inboundJsonSpill } : {}),
 });
 
 const compileAllDataPlanePipelines = () => ({

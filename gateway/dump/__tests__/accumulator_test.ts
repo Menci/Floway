@@ -250,3 +250,37 @@ test('DumpAccumulator awaits streaming httpCapture request bodies before persist
     data: '{"part":1,"part":2}',
   });
 });
+
+test('DumpAccumulator accepts streaming and pre-prepared inbound request bodies', async () => {
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  const rawPayload = '{"streamed":"inbound-request"}';
+  const bodyStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(textEncoder.encode('{"streamed":'));
+      controller.enqueue(textEncoder.encode('"inbound-request"}'));
+      controller.close();
+    },
+  });
+
+  const dump = new DumpAccumulator(
+    buildApiKey(),
+    { ...makeSnapshot(), bodyByteLength: rawPayload.length },
+    bodyStream,
+    Date.now(),
+    { repo: makeUpstreamLookup(), dumpStore: stubs.store, dumpBroker: stubs.broker },
+  );
+
+  await dump.writeCaptured({
+    status: 200,
+    headers: [['content-type', 'application/json']],
+    rawCaptured: true,
+    streamed: false,
+    bytes: textEncoder.encode('{"ok":true}'),
+    payloadBytes: 11,
+    streamError: null,
+  });
+
+  expect(stubs.stored).toHaveLength(1);
+  expect(textDecoder.decode(stubs.stored[0]!.record.request.body)).toBe(rawPayload);
+  expect(stubs.stored[0]!.record.meta.requestBytes).toBe(rawPayload.length);
+});

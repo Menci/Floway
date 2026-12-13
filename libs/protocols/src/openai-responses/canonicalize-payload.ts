@@ -26,16 +26,16 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
     if (message.type !== undefined) return false;
     if (message.role !== 'user' && message.role !== 'assistant' && message.role !== 'system' && message.role !== 'developer') return false;
     if (message.phase !== undefined && message.phase !== null && typeof message.phase !== 'string') return false;
-    return typeof message.content === 'string'
+    return isTextValue(message.content)
       || (Array.isArray(message.content) && message.content.every(part => {
         if (typeof part !== 'object' || part === null) return false;
         const content = part as Record<string, unknown>;
         switch (content.type) {
         case 'input_text':
         case 'output_text':
-          return typeof content.text === 'string' && hasValidPromptCacheBreakpoint(content);
+          return isTextValue(content.text) && hasValidPromptCacheBreakpoint(content);
         case 'input_image':
-          return (typeof content.image_url === 'string' || typeof content.file_id === 'string')
+          return (isTextValue(content.image_url) || typeof content.file_id === 'string')
             && hasValidPromptCacheBreakpoint(content);
         case 'input_file':
           return hasValidPromptCacheBreakpoint(content);
@@ -57,7 +57,7 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
     return { error: { message: "Missing required parameter: 'model'.", param: 'model', code: 'missing_required_parameter' } };
   }
   const input: unknown = payload.input;
-  if (typeof input !== 'string' && !Array.isArray(input)) {
+  if (!isTextValue(input) && !Array.isArray(input)) {
     return { error: { message: 'OpenAI Responses input must be a string or an array.', param: 'input' } };
   }
   const isSeparateNamespaceSelector = (selector: unknown): boolean => {
@@ -81,8 +81,8 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
   const { model: _model, ...rest } = payload;
   const canonical: CanonicalOpenAIResponsesPayload = { ...rest, input: [] };
   const items = canonical.input;
-  if (typeof input === 'string') {
-    items.push({ type: 'message', role: 'user', content: input });
+  if (isTextValue(input)) {
+    items.push({ type: 'message', role: 'user', content: input as string });
   } else {
     for (const [index, item] of input.entries()) {
       if (isImplicitEasyInputMessage(item)) {

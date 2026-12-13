@@ -1,3 +1,6 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+
 import { gunzipBytes, gzipBytes } from './gzip.ts';
 import type { StoredOpenAIResponsesItemPayload } from './types.ts';
 import { getFileStore, sha256Hex, type FileStore } from '@floway-dev/platform';
@@ -40,11 +43,36 @@ const POLY_HASH_HEX_PATTERN = /^[0-9a-f]{1,33}$/;
 
 // Keys kept inline because downstream stages parse or unwrap them synchronously
 // (`function_call.arguments` semantic JSON, opaque affinity carriers).
-const NON_SPILLED_KEYS: ReadonlySet<string> = new Set([
+export const OPENAI_RESPONSES_NON_SPILLED_KEYS: ReadonlySet<string> = new Set([
   'arguments',
   'encrypted_content',
   'fingerprint',
 ]);
+
+export interface StreamingSha256 {
+  update(chunk: Uint8Array): void;
+  digestHex(): string;
+}
+
+export const createStreamingSha256 = (): StreamingSha256 => {
+  const hash = sha256.create();
+  return {
+    update(chunk: Uint8Array): void {
+      if (chunk.byteLength > 0) hash.update(chunk);
+    },
+    digestHex(): string {
+      return bytesToHex(hash.digest());
+    },
+  };
+};
+
+export const makeInboundOpenAIResponsesBlobFileKey = (
+  apiKeyHash: string,
+  encoding: ExternalBlobEncoding,
+): string => {
+  const ext = encoding === 'base64-binary' ? 'bin' : 'txt';
+  return `${OPENAI_RESPONSES_ITEM_BLOBS_FILE_ROOT}${apiKeyHash}/inbound/${randomFileSuffix()}.${ext}`;
+};
 
 type StoredOpenAIResponsesPayloadJson =
   | {
@@ -80,7 +108,8 @@ const decoder = new TextDecoder();
 export interface PreparedStoredOpenAIResponsesBlob {
   readonly blobIndex: number;
   readonly fileKey: string;
-  readonly body: Uint8Array;
+  // `null` when an already-written inbound blob was adopted zero-copy.
+  readonly body: Uint8Array | null;
 }
 
 export interface PreparedStoredOpenAIResponsesPayload {
@@ -95,6 +124,7 @@ interface SpillContext {
   readonly itemScopeHash: string;
   readonly polyHashKey: PolyHashKey;
   readonly fileStore: FileStore;
+  readonly tryAdoptStagedBlob: ((fileKey: string, blobIndex: number) => Promise<boolean>) | undefined;
   readonly blobs: PreparedStoredOpenAIResponsesBlob[];
 }
 
@@ -222,6 +252,21 @@ const encodeLazyText = async (
     }
 
     const existing = chunk.blob;
+    const blobIndex = ctx.blobs.length;
+    if (ctx.tryAdoptStagedBlob !== undefined && await ctx.tryAdoptStagedBlob(existing.fileKey, blobIndex)) {
+      ctx.blobs.push({ blobIndex, fileKey: existing.fileKey, body: null });
+      appendSerializedChunk(encodedChunks, {
+        k: existing.fileKey,
+        e: existing.encoding,
+        rb: existing.rawByteLength,
+        tb: existing.textByteLength,
+        jb: existing.jsonEscapedByteLength,
+        s: existing.sha256,
+        ph: existing.jsonEscapedPolyHash.hash.toString(16),
+      });
+      continue;
+    }
+
     const bytes = await ctx.fileStore.get(existing.fileKey);
     if (bytes === null) {
       throw new Error(`External lazy-text blob missing while re-staging: ${existing.fileKey}`);
@@ -236,7 +281,7 @@ const encodeLazyText = async (
       throw new Error(`External lazy-text blob hash mismatch while re-staging: ${existing.fileKey}`);
     }
     const newFileKey = makeBlobFileKey(ctx, existing.sha256, existing.encoding);
-    ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey: newFileKey, body: bytes });
+    ctx.blobs.push({ blobIndex, fileKey: newFileKey, body: bytes });
     appendSerializedChunk(encodedChunks, {
       k: newFileKey,
       e: existing.encoding,
@@ -281,7 +326,7 @@ const encodeItemValue = async (
   for (const key of keys) {
     const entry = record[key];
     if (entry === undefined) continue;
-    const childAllowSpill = allowSpill && !NON_SPILLED_KEYS.has(key);
+    const childAllowSpill = allowSpill && !OPENAI_RESPONSES_NON_SPILLED_KEYS.has(key);
     out[key] = await encodeItemValue(entry, ctx, childAllowSpill);
   }
   const outKeys = Object.keys(out);
@@ -300,6 +345,7 @@ export const prepareStoredOpenAIResponsesPayload = async (
   payload: StoredOpenAIResponsesItemPayload,
   polyHashKey: PolyHashKey,
   fileStore: FileStore = getFileStore(),
+  tryAdoptStagedBlob?: (fileKey: string, blobIndex: number) => Promise<boolean>,
 ): Promise<PreparedStoredOpenAIResponsesPayload> => {
   const [apiKeyHash, itemScopeHash] = await Promise.all([
     sha256Hex(encoder.encode(apiKeyId)),
@@ -312,6 +358,7 @@ export const prepareStoredOpenAIResponsesPayload = async (
     itemScopeHash,
     polyHashKey,
     fileStore,
+    tryAdoptStagedBlob,
     blobs: [],
   };
 
@@ -360,7 +407,7 @@ export const writePreparedStoredOpenAIResponsesPayload = async (
 ): Promise<void> => {
   await Promise.all([
     ...(prepared.file === null ? [] : [fileStore.put(prepared.file.key, prepared.file.body)]),
-    ...prepared.blobs.map(blob => fileStore.put(blob.fileKey, blob.body)),
+    ...prepared.blobs.flatMap(blob => (blob.body === null ? [] : [fileStore.put(blob.fileKey, blob.body)])),
   ]);
 };
 

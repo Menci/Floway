@@ -1,9 +1,14 @@
 import type { Context, Next } from 'hono';
 
+import {
+  createJsonSpillStreamParser,
+  JsonStreamParseError,
+} from './json-spill-stream.ts';
 import { parseMultipartZeroCopy } from './multipart.ts';
 import {
   createGatewayServices,
   filterResponseHeaders,
+  responsesPrefixHashKeyFor,
   serializeBufferedHttpResponseBody,
   toOwnedBytes,
   type GatewayAuth,
@@ -11,8 +16,14 @@ import {
   type HostErrorRenderer,
   type InboundHttpRequest,
   type InboundHttpResponse,
+  type InboundJsonSpillOptions,
 } from '../pipelines/common/index.ts';
+import type { PreparedDumpRequestBody } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
+import {
+  makeInboundOpenAIResponsesBlobFileKey,
+  SPILLED_FILE_STAGE_GRACE_MS,
+} from '@floway-dev/gateway-repo';
 import {
   apiKeyFromContext,
   authenticateRequest,
@@ -24,6 +35,7 @@ import {
   userFromContext,
   type AuthedContext,
   type AuthFailure,
+  type GatewayRuntimeBindings,
 } from '@floway-dev/gateway-runtime';
 import {
   createHostScope,
@@ -33,11 +45,12 @@ import {
   type CompiledPipeline,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import type { BackgroundScheduler } from '@floway-dev/platform';
+import { sha256Hex, type BackgroundScheduler } from '@floway-dev/platform';
 import {
   isMultipartFormDataMediaType,
   parseJSONWithRawNumbers,
   serializeSseFrame,
+  type ExternalBlobEncoding,
   type HttpMultipartPart,
   type HttpRequestBody,
   type UploadedFile,
@@ -49,6 +62,11 @@ const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const forgivingUtf8Decoder = new TextDecoder();
 const EMPTY_BYTES = new Uint8Array(0);
 
+const normalizeStreamError = (err: unknown): string => {
+  const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
+  return msg.length > 500 ? `${msg.slice(0, 497)}…` : msg;
+};
+
 // Inbound body bytes read once at the HTTP host boundary so both payload
 // parsing and dump archival observe the exact same buffer. `streamError`
 // surfaces a client mid-upload abort as a non-null message for dump metadata.
@@ -57,8 +75,7 @@ const readRequestBody = async (c: Context): Promise<{ bytes: Uint8Array; readonl
   try {
     return { bytes: new Uint8Array(await c.req.raw.arrayBuffer()), streamError: null };
   } catch (err) {
-    const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
-    return { bytes: new Uint8Array(), streamError: msg.length > 500 ? `${msg.slice(0, 497)}…` : msg };
+    return { bytes: new Uint8Array(), streamError: normalizeStreamError(err) };
   }
 };
 
@@ -219,15 +236,346 @@ const launchInboundHttpCall = async (
   };
 };
 
+interface InboundSpillTracker {
+  readonly allocateStagedKey: (encoding: ExternalBlobEncoding) => Promise<string>;
+  readonly discardStagedKey: (fileKey: string) => Promise<void>;
+  readonly hasStagedKeys: () => boolean;
+  readonly cleanupUnadopted: () => Promise<void>;
+}
+
+const createInboundSpillTracker = (
+  apiKeyId: string,
+  bindings: GatewayRuntimeBindings,
+): InboundSpillTracker => {
+  const requestId = crypto.randomUUID();
+  const stagedKeys: string[] = [];
+  let apiKeyHashPromise: Promise<string> | null = null;
+  let sequence = 0;
+
+  const deleteClaimedKeys = async (keys: readonly string[]): Promise<void> => {
+    if (keys.length === 0) return;
+    const token = crypto.randomUUID();
+    const claimed = await bindings.repo.spilledFiles.claimStagedKeys(token, keys, Date.now());
+    if (claimed.length === 0) return;
+    await bindings.fileStore.deleteKeys(claimed);
+    await bindings.repo.spilledFiles.acknowledge(token);
+  };
+
+  return {
+    async allocateStagedKey(encoding: ExternalBlobEncoding): Promise<string> {
+      apiKeyHashPromise ??= sha256Hex(textEncoder.encode(apiKeyId));
+      const fileKey = makeInboundOpenAIResponsesBlobFileKey(await apiKeyHashPromise, encoding);
+      const seq = sequence;
+      sequence += 1;
+      await bindings.repo.spilledFiles.stageInboundBlob(
+        fileKey,
+        apiKeyId,
+        requestId,
+        seq,
+        Date.now() + SPILLED_FILE_STAGE_GRACE_MS,
+      );
+      stagedKeys.push(fileKey);
+      return fileKey;
+    },
+    async discardStagedKey(fileKey: string): Promise<void> {
+      const idx = stagedKeys.indexOf(fileKey);
+      if (idx !== -1) stagedKeys.splice(idx, 1);
+      await deleteClaimedKeys([fileKey]);
+    },
+    hasStagedKeys: () => stagedKeys.length > 0,
+    async cleanupUnadopted(): Promise<void> {
+      if (stagedKeys.length === 0) return;
+      const keys = stagedKeys.splice(0);
+      await deleteClaimedKeys(keys);
+    },
+  };
+};
+
+type StreamingInboundLaunchResult =
+  | { readonly kind: 'ok'; readonly call: Promise<InboundHttpResponse>; readonly dump: DumpAccumulator | null }
+  | { readonly kind: 'aborted' }
+  | { readonly kind: 'panic'; readonly error: unknown; readonly dump: DumpAccumulator | null };
+
+const launchStreamingInboundJsonCall = async (args: {
+  readonly host: ReturnType<typeof createHostScope>;
+  readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
+  readonly c: AuthedContext;
+  readonly auth: GatewayAuth;
+  readonly startedAt: number;
+  readonly runtimeLocation: string;
+  readonly bindings: GatewayRuntimeBindings;
+  readonly spillTracker: InboundSpillTracker;
+  readonly spillOptions: InboundJsonSpillOptions;
+  readonly inboundSignal: AbortSignal;
+}): Promise<StreamingInboundLaunchResult> => {
+  const {
+    host,
+    entry,
+    c,
+    auth,
+    startedAt,
+    runtimeLocation,
+    bindings,
+    spillTracker,
+    spillOptions,
+    inboundSignal,
+  } = args;
+
+  const bodyStream = c.req.raw.body!;
+  const dumpEnabled = auth.apiKey.dumpRetentionSeconds !== null;
+
+  let dumpWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
+  let preparedRequestBody: Promise<PreparedDumpRequestBody> | null = null;
+  let dumpWriteFailed = false;
+  if (dumpEnabled) {
+    const dumpTransform = new TransformStream<Uint8Array, Uint8Array>(
+      undefined,
+      { highWaterMark: 1 },
+      { highWaterMark: 0 },
+    );
+    dumpWriter = dumpTransform.writable.getWriter();
+    preparedRequestBody = bindings.dumpStore.prepareRequestBody(dumpTransform.readable);
+    void preparedRequestBody.catch(() => {});
+  }
+
+  const parser = createJsonSpillStreamParser({
+    fileStore: bindings.fileStore,
+    polyHashKey: responsesPrefixHashKeyFor(auth),
+    allocateStagedKey: spillTracker.allocateStagedKey,
+    discardStagedKey: spillTracker.discardStagedKey,
+    ...(spillOptions.allowedRootKeys !== undefined ? { allowedRootKeys: spillOptions.allowedRootKeys } : {}),
+    signal: inboundSignal,
+  });
+
+  const buildDump = (bodyByteLength: number, streamError: string | null): DumpAccumulator | null =>
+    preparedRequestBody === null
+      ? null
+      : new DumpAccumulator(
+          auth.apiKey,
+          {
+            method: c.req.method,
+            path: c.req.path,
+            headers: webHeaderPairs(c.req.raw.headers),
+            bodyByteLength,
+            streamError,
+          },
+          preparedRequestBody,
+          startedAt,
+          {
+            repo: bindings.repo,
+            dumpStore: bindings.dumpStore,
+            dumpBroker: bindings.dumpBroker,
+          },
+        );
+
+  const reader = bodyStream.getReader();
+  const abortState: { cancel: Promise<void> | null } = { cancel: null };
+  const onInboundAbort = (): void => {
+    abortState.cancel = reader.cancel(inboundSignal.reason).catch(() => {});
+  };
+  if (inboundSignal.aborted) {
+    onInboundAbort();
+  } else {
+    inboundSignal.addEventListener('abort', onInboundAbort, { once: true });
+  }
+  let totalBytes = 0;
+  let streamError: string | null = null;
+  let parseError = false;
+  let infraError: { readonly value: unknown } | null = null;
+
+  try {
+    for (;;) {
+      if (inboundSignal.aborted) {
+        await parser.abort(inboundSignal.reason);
+        await reader.cancel(inboundSignal.reason).catch(() => {});
+        break;
+      }
+
+      let step: ReadableStreamReadResult<Uint8Array>;
+      try {
+        step = await reader.read();
+      } catch (err) {
+        await parser.abort(err);
+        if (inboundSignal.aborted) break;
+        streamError = normalizeStreamError(err);
+        await spillTracker.cleanupUnadopted();
+        break;
+      }
+
+      if (step.done) break;
+      const chunk = step.value;
+      if (chunk.byteLength === 0) continue;
+      totalBytes += chunk.byteLength;
+
+      // Feed dump gzip capture in lockstep with JSON spill parsing so multi-MB
+      // requests never buffer a full raw copy in RAM.
+      const dumpWrite = dumpWriter !== null && !dumpWriteFailed
+        ? dumpWriter.write(chunk).catch(() => { dumpWriteFailed = true; })
+        : null;
+
+      if (!parseError) {
+        try {
+          await parser.feed(chunk);
+        } catch (err) {
+          if (err instanceof JsonStreamParseError) {
+            parseError = true;
+            await spillTracker.cleanupUnadopted();
+            if (dumpWriter === null || dumpWriteFailed) {
+              await reader.cancel().catch(() => {});
+              break;
+            }
+          } else {
+            infraError = { value: err };
+            await parser.abort(err);
+            await reader.cancel(err).catch(() => {});
+            if (dumpWrite !== null) await dumpWrite;
+            break;
+          }
+        }
+      }
+      if (dumpWrite !== null) await dumpWrite;
+      if (parseError && dumpWriteFailed) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+  } finally {
+    inboundSignal.removeEventListener('abort', onInboundAbort);
+    if (abortState.cancel !== null) await abortState.cancel;
+    reader.releaseLock();
+  }
+
+  if (inboundSignal.aborted) {
+    await parser.abort(inboundSignal.reason);
+    if (dumpWriter !== null) {
+      try {
+        await dumpWriter.abort(inboundSignal.reason).catch(() => {});
+      } finally {
+        dumpWriter.releaseLock();
+      }
+    }
+    await spillTracker.cleanupUnadopted();
+    return { kind: 'aborted' };
+  }
+
+  if (dumpWriter !== null) {
+    try {
+      if (!dumpWriteFailed) {
+        if (streamError !== null) {
+          await dumpWriter.abort(new Error(streamError)).catch(() => {});
+          preparedRequestBody = bindings.dumpStore.prepareRequestBody(EMPTY_BYTES);
+          void preparedRequestBody.catch(() => {});
+        } else {
+          await dumpWriter.close().catch(() => {});
+        }
+      }
+    } finally {
+      dumpWriter.releaseLock();
+    }
+  }
+
+  const dump = buildDump(streamError !== null ? 0 : totalBytes, streamError);
+
+  if (infraError !== null) {
+    await spillTracker.cleanupUnadopted();
+    return { kind: 'panic', error: infraError.value, dump };
+  }
+
+  let parsedBody: HttpRequestBody;
+  if (streamError !== null || totalBytes === 0) {
+    parsedBody = { kind: 'none' };
+  } else if (parseError) {
+    parsedBody = { kind: 'text', text: '' };
+  } else {
+    try {
+      parsedBody = { kind: 'json', value: await parser.finish() };
+    } catch (err) {
+      await spillTracker.cleanupUnadopted();
+      if (inboundSignal.aborted) {
+        return { kind: 'aborted' };
+      }
+      if (err instanceof JsonStreamParseError) {
+        parsedBody = err.code === 'empty'
+          ? { kind: 'none' }
+          : { kind: 'text', text: '' };
+      } else {
+        return { kind: 'panic', error: err, dump };
+      }
+    }
+  }
+
+  const services = createGatewayServices({
+    auth,
+    startedAt,
+    runtimeLocation,
+    bindings,
+    dump,
+  });
+
+  return {
+    kind: 'ok',
+    call: host.run(entry, {
+      'inbound.http.url': c.req.url,
+      'inbound.http.method': c.req.method,
+      'inbound.http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
+      'inbound.http.body': parsedBody,
+    }, services),
+    dump,
+  };
+};
+
+const renderPanicHttpResponse = (
+  error: unknown,
+  renderHostError: HostErrorRenderer,
+  dump: DumpAccumulator | null,
+  drainHost: () => Promise<void>,
+  waitUntil: BackgroundScheduler,
+): Response => {
+  const panicRes = renderHostError({ kind: 'panic', error });
+  const { head: panicHead, body: panicBody } = panicRes['inbound.http.response'];
+  if (panicBody.kind === 'sse') {
+    throw new Error('renderHostError must return a buffered InboundHttpResponse');
+  }
+
+  const panicHeaders = headersToPlainEntries(panicHead.headers);
+  if (error instanceof UpstreamContractError && error.headers !== undefined) {
+    panicHeaders.push(
+      ...headersToPlainEntries(filterResponseHeaders(error.headers, { stripContentType: true })),
+    );
+  }
+  const allowedBytes = allowsBody(panicHead.status)
+    ? serializeBufferedHttpResponseBody(panicBody)
+    : null;
+
+  if (dump !== null) {
+    dump.failed(error);
+    const capturedBytes = allowedBytes ?? new Uint8Array(0);
+    submitDumpWrite(dump, {
+      status: panicHead.status,
+      headers: panicHeaders,
+      rawCaptured: true,
+      streamed: false,
+      bytes: capturedBytes,
+      payloadBytes: capturedBytes.byteLength,
+      streamError: null,
+    }, drainHost, waitUntil);
+  }
+
+  return new Response(allowedBytes, {
+    status: panicHead.status,
+    headers: new Headers(panicHeaders),
+  });
+};
+
 export const servePipelineHttp = async (
   c: AuthedContext,
   options: {
     readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
     readonly renderHostError: HostErrorRenderer;
+    readonly inboundJsonSpill?: InboundJsonSpillOptions;
   },
 ): Promise<Response> => {
   const startedAt = Date.now();
-  const requestBody = await readRequestBody(c);
   const apiKey = apiKeyFromContext(c);
   const user = userFromContext(c);
   const auth: GatewayAuth = {
@@ -239,42 +587,95 @@ export const servePipelineHttp = async (
   const bindings = gatewayRuntimeBindingsFromContext(c);
   const waitUntil = backgroundSchedulerFromContext(c);
   const runtimeLocation = getRuntimeLocation(c.req.raw);
-
-  const dump = apiKey.dumpRetentionSeconds === null
-    ? null
-    : new DumpAccumulator(
-        apiKey,
-        {
-          method: c.req.method,
-          path: c.req.path,
-          headers: webHeaderPairs(c.req.raw.headers),
-          bodyByteLength: requestBody.bytes.byteLength,
-          streamError: requestBody.streamError,
-        },
-        requestBody.bytes,
-        startedAt,
-        {
-          repo: bindings.repo,
-          dumpStore: bindings.dumpStore,
-          dumpBroker: bindings.dumpBroker,
-        },
-      );
-
-  const services = createGatewayServices({
-    auth,
-    startedAt,
-    runtimeLocation,
-    bindings,
-    dump,
-  });
-
   const inboundSignal = c.req.raw.signal;
+  const contentType = c.req.raw.headers.get('content-type');
+  const useStreamingJsonSpill = options.inboundJsonSpill !== undefined
+    && c.req.raw.body !== null
+    && !(contentType !== null && isMultipartFormDataMediaType(contentType));
+
   const host = createHostScope({
     signal: inboundSignal,
     waitUntil,
   });
 
-  const { call } = await launchInboundHttpCall(host, options.entry, c, requestBody, services);
+  let call: Promise<InboundHttpResponse>;
+  let dump: DumpAccumulator | null;
+  let spillTracker: InboundSpillTracker | null = null;
+
+  if (useStreamingJsonSpill) {
+    spillTracker = createInboundSpillTracker(apiKey.id, bindings);
+    const launched = await launchStreamingInboundJsonCall({
+      host,
+      entry: options.entry,
+      c,
+      auth,
+      startedAt,
+      runtimeLocation,
+      bindings,
+      spillTracker,
+      spillOptions: options.inboundJsonSpill!,
+      inboundSignal,
+    });
+    if (launched.kind === 'aborted') {
+      host.close();
+      return new Response(null, { status: 499 });
+    }
+    if (launched.kind === 'panic') {
+      host.close();
+      return renderPanicHttpResponse(
+        launched.error,
+        options.renderHostError,
+        launched.dump,
+        () => host.drainBackground(),
+        waitUntil,
+      );
+    }
+    call = launched.call;
+    dump = launched.dump;
+  } else {
+    const requestBody = await readRequestBody(c);
+    dump = apiKey.dumpRetentionSeconds === null
+      ? null
+      : new DumpAccumulator(
+          apiKey,
+          {
+            method: c.req.method,
+            path: c.req.path,
+            headers: webHeaderPairs(c.req.raw.headers),
+            bodyByteLength: requestBody.bytes.byteLength,
+            streamError: requestBody.streamError,
+          },
+          requestBody.bytes,
+          startedAt,
+          {
+            repo: bindings.repo,
+            dumpStore: bindings.dumpStore,
+            dumpBroker: bindings.dumpBroker,
+          },
+        );
+    const services = createGatewayServices({
+      auth,
+      startedAt,
+      runtimeLocation,
+      bindings,
+      dump,
+    });
+    ({ call } = await launchInboundHttpCall(host, options.entry, c, requestBody, services));
+  }
+
+  const scheduleUnadoptedSpillCleanup = (): void => {
+    if (!spillTracker?.hasStagedKeys()) return;
+    const tracker = spillTracker;
+    const tracked = (async () => {
+      await host.drainBackground();
+      await tracker.cleanupUnadopted();
+    })().catch(error => {
+      console.error('[inbound-spill] staged file cleanup failed:', error);
+      throw error;
+    });
+    tracked.then(undefined, () => {});
+    waitUntil(tracked);
+  };
 
   let res: InboundHttpResponse;
   try {
@@ -282,6 +683,7 @@ export const servePipelineHttp = async (
   } catch (error) {
     host.cancel(call);
     host.close();
+    scheduleUnadoptedSpillCleanup();
 
     // Client disconnect before response headers: terminate cleanly without
     // synthesizing a panic response or archiving a panic dump.
@@ -289,40 +691,13 @@ export const servePipelineHttp = async (
       return new Response(null, { status: 499 });
     }
 
-    const panicRes = options.renderHostError({ kind: 'panic', error });
-    const { head: panicHead, body: panicBody } = panicRes['inbound.http.response'];
-    if (panicBody.kind === 'sse') {
-      throw new Error('renderHostError must return a buffered InboundHttpResponse');
-    }
-
-    const panicHeaders = headersToPlainEntries(panicHead.headers);
-    if (error instanceof UpstreamContractError && error.headers !== undefined) {
-      panicHeaders.push(
-        ...headersToPlainEntries(filterResponseHeaders(error.headers, { stripContentType: true })),
-      );
-    }
-    const allowedBytes = allowsBody(panicHead.status)
-      ? serializeBufferedHttpResponseBody(panicBody)
-      : null;
-
-    if (dump !== null) {
-      dump.failed(error);
-      const capturedBytes = allowedBytes ?? new Uint8Array(0);
-      submitDumpWrite(dump, {
-        status: panicHead.status,
-        headers: panicHeaders,
-        rawCaptured: true,
-        streamed: false,
-        bytes: capturedBytes,
-        payloadBytes: capturedBytes.byteLength,
-        streamError: null,
-      }, () => host.drainBackground(), waitUntil);
-    }
-
-    return new Response(allowedBytes, {
-      status: panicHead.status,
-      headers: new Headers(panicHeaders),
-    });
+    return renderPanicHttpResponse(
+      error,
+      options.renderHostError,
+      dump,
+      () => host.drainBackground(),
+      waitUntil,
+    );
   }
 
   if (inboundSignal.aborted) {
@@ -330,6 +705,7 @@ export const servePipelineHttp = async (
     // resources (including an unopened SSE stream) in abort-first order.
     host.cancel(call);
     host.close();
+    scheduleUnadoptedSpillCleanup();
     return new Response(null, { status: 499 });
   }
 
@@ -341,6 +717,7 @@ export const servePipelineHttp = async (
   if (body.kind !== 'sse') {
     host.cancel(call);
     host.close();
+    scheduleUnadoptedSpillCleanup();
 
     const allowedBytes = allowsBody(status) ? serializeBufferedHttpResponseBody(body) : null;
     if (dump !== null) {
@@ -362,6 +739,7 @@ export const servePipelineHttp = async (
     // Cancelling the call aborts its child signal before discarding `body.stream`.
     host.cancel(call);
     host.close();
+    scheduleUnadoptedSpillCleanup();
     if (dump !== null) {
       submitDumpWrite(dump, {
         status,
@@ -390,6 +768,7 @@ export const servePipelineHttp = async (
     host.cancel(call);
     reader.discard();
     host.close();
+    scheduleUnadoptedSpillCleanup();
     if (dump !== null) {
       const bytes = concatChunks(capturedChunks, totalBytes);
       capturedChunks.length = 0;
