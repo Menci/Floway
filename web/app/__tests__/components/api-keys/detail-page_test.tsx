@@ -147,6 +147,9 @@ describe('API key detail subpage', () => {
 
     renderDetail(savedKey, undefined, resolveClientSettings({ global: { randomizeUpstreams: false } }));
 
+    fireEvent.focus(screen.getByRole('button', { name: i18n.t('settings.client.scopesInfo.label') }));
+    expect((await screen.findByRole('tooltip')).textContent).toContain('API key (you are here)');
+
     const combo = screen.getByRole('combobox', { name: i18n.t('settings.client.randomizeUpstreams.title') });
     expect(combo.textContent).toContain('Off (Global)');
 

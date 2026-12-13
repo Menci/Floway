@@ -1809,6 +1809,17 @@ const en = {
       },
       client: {
         title: 'Client settings',
+        scopesInfo: {
+          label: 'About client settings hierarchy',
+          overview: 'Client settings cascade from Global → User → API key; unset options inherit from above.',
+          currentScope: '{{scope}} (you are here)',
+          item: '<label>{{label}}</label>: {{entry}}',
+          entries: {
+            global: 'Management → Site settings in the sidebar (admins only)',
+            user: 'Click your username at the bottom of the sidebar to open Settings',
+            key: 'Services → API Keys in the sidebar, then open a key',
+          },
+        },
         save: 'Save client settings',
         saved: 'Client settings saved',
         inheritedValue: '{{value}} ({{source}})',

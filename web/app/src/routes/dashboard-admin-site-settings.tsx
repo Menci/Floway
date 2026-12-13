@@ -12,6 +12,7 @@ import { getClientSettings, putGlobalClientSettings } from '../api/client-settin
 import { getSiteSettings, putSiteSettings } from '../api/site-settings';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
+import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
 import { useSiteSettingsStore } from '../stores/site-settings-store';
 import { resolveClientSettings, type ClientSettingsOverrides } from '@floway-dev/gateway-contracts';
 import { PageHeader, Input, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard } from '@floway-dev/web-ui';
@@ -147,7 +148,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
               </div>
             </form>}
 
-        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.client.title')} /></div>
+        <ClientSettingsSectionHeader scope="global" />
         {loaderData.clientSettingsError
           ? <OutcomeMessageBar>{loaderData.clientSettingsError}</OutcomeMessageBar>
           : loaderData.globalClientSettings !== null && (

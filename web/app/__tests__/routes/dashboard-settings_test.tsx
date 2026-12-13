@@ -97,6 +97,9 @@ describe('preference form', () => {
     vi.stubGlobal('fetch', fetch);
     renderPage({ global: { randomizeUpstreams: true }, user: {} });
 
+    fireEvent.focus(screen.getByRole('button', { name: i18n.t('settings.client.scopesInfo.label') }));
+    expect((await screen.findByRole('tooltip')).textContent).toContain('User (you are here)');
+
     expect(screen.getByRole('combobox', { name: i18n.t('settings.client.randomizeUpstreams.title') }).textContent)
       .toContain('On (Global)');
 

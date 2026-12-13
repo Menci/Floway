@@ -24,6 +24,7 @@ import {
   toClientSettingsOverrides,
   type ClientSettingsDraft,
 } from '../client-settings/draft';
+import { ClientSettingsSectionHeader } from '../client-settings/section-header';
 import { reachableModels } from '../models/reachability';
 import { UpstreamAccessControl } from '../upstreams/access-control';
 import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
@@ -424,9 +425,7 @@ export function ApiKeyDetailPage({
         )}
       />
 
-      <div className={SETTINGS_SECTION_HEADER_CLASS}>
-        <SectionHeader level={4} title={t('settings.client.title')} />
-      </div>
+      <ClientSettingsSectionHeader scope="key" />
 
       <ClientSettingsCards
         codexPreview={scopedCodexPreview}

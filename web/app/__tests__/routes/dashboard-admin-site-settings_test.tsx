@@ -73,6 +73,9 @@ it('saves global client settings overrides via PUT /api/client-settings/global',
   }));
   renderPage('Old Name');
 
+  fireEvent.focus(screen.getByRole('button', { name: i18n.t('settings.client.scopesInfo.label') }));
+  expect((await screen.findByRole('tooltip')).textContent).toContain('Global (you are here)');
+
   fireEvent.click(screen.getByRole('combobox', { name: i18n.t('settings.client.randomizeUpstreams.title') }));
   fireEvent.click(await screen.findByRole('option', { name: i18n.t('ui.on') }));
   await act(async () => {

@@ -14,6 +14,7 @@ import { api, callApi } from '../api/client';
 import { getClientSettings, putOwnClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
 import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
+import { ClientSettingsSectionHeader } from '../components/client-settings/section-header';
 import { useAuthStore } from '../stores/auth-store';
 import { useUserPreferences } from '../stores/use-preferences';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
@@ -111,7 +112,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
           onClick={() => setPasswordOpen(true)}
         />
 
-        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.client.title')} /></div>
+        <ClientSettingsSectionHeader scope="user" />
         {loaderData.clientSettingsError
           ? <OutcomeMessageBar>{loaderData.clientSettingsError}</OutcomeMessageBar>
           : loaderData.clientSettings !== null && (
