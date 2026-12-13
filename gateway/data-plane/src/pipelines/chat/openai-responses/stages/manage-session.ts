@@ -1,4 +1,5 @@
 import type { GatewayServices } from '../../../common/index.ts';
+import { sessionErrorToOperationError } from '../lib/errors.ts';
 import { createOpenAIResponsesResponseId } from '../lib/items.ts';
 import {
   clearDeferredOpenAIResponsesHistory,
@@ -6,7 +7,6 @@ import {
 } from '../lib/mode1.ts';
 import {
   resolveSessionInput,
-  sessionErrorToOperationError,
   wrapOpenAIResponsesSessionOutputStream,
 } from '../lib/session.ts';
 import {

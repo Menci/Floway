@@ -1,8 +1,4 @@
-import {
-  describeOpenAIResponsesSessionError,
-  sessionErrorToOperationError,
-  type OpenAIResponsesSessionError,
-} from './errors.ts';
+import type { OpenAIResponsesSessionError } from './errors.ts';
 import {
   hashOpenAIResponsesItem,
   openaiResponsesItemId,
@@ -36,12 +32,6 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import type { OperationStreamError } from '@floway-dev/upstream';
-
-export {
-  describeOpenAIResponsesSessionError,
-  sessionErrorToOperationError,
-  type OpenAIResponsesSessionError,
-};
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -114,44 +104,47 @@ export const resolveSessionInput = async <
     && !originalPayload.input.some(item => item.type === 'item_reference');
 
   if (canAttemptDeferredMode1) {
-    const snapshotMeta = await store.lookupSnapshotMeta(previousResponseId);
-    if (snapshotMeta === null) {
-      services.dump?.error('gateway');
-      return {
-        ok: false,
-        error: { kind: 'previous_response_not_found', previousResponseId },
-      };
-    }
     const link = await services.gatewayRepo.responsesUpstreamLinks.lookup(
       statePolicy.apiKeyId,
       previousResponseId,
       Date.now(),
     );
     if (link !== null) {
-      store.setDeferredPreviousSnapshot(snapshotMeta);
-      await store.loadInputItems(originalPayload.input, originalPayload.input);
-      const { previous_response_id: _previous, ...suffixWithoutPrevious } = originalPayload;
-      const hydratedSuffix = hydrateOpenAIResponsesPayload(suffixWithoutPrevious as TPayload, store);
-      if (!hydratedSuffix.ok) {
+      const deferred = await store.prepareDeferredSnapshot(previousResponseId);
+      if (deferred.kind === 'missing') {
+        await services.gatewayRepo.responsesUpstreamLinks.delete(
+          statePolicy.apiKeyId,
+          previousResponseId,
+        );
         services.dump?.error('gateway');
         return {
           ok: false,
-          error: { kind: 'item_not_found', itemId: hydratedSuffix.itemId },
+          error: { kind: 'previous_response_not_found', previousResponseId },
         };
       }
-      store.stageInputItems(originalPayload.input);
-      registerDeferredOpenAIResponsesHistory(services, previousResponseId, store);
-      return {
-        ok: true,
-        session: {
-          store,
-          hydratedPayload: hydratedSuffix.payload,
-          deferredHistory: {
-            previousResponseId,
-            link,
+      if (deferred.kind === 'deferred') {
+        await store.loadInputItems(originalPayload.input, originalPayload.input);
+        const { previous_response_id: _previous, ...suffixWithoutPrevious } = originalPayload;
+        const hydratedSuffix = hydrateOpenAIResponsesPayload(suffixWithoutPrevious as TPayload, store);
+        if (!hydratedSuffix.ok) {
+          throw new Error(
+            `Invariant broken: deferred suffix unexpectedly contained unresolved item_reference "${hydratedSuffix.itemId}"`,
+          );
+        }
+        store.stageInputItems(originalPayload.input);
+        registerDeferredOpenAIResponsesHistory(services, previousResponseId, store);
+        return {
+          ok: true,
+          session: {
+            store,
+            hydratedPayload: hydratedSuffix.payload,
+            deferredHistory: {
+              previousResponseId,
+              link,
+            },
           },
-        },
-      };
+        };
+      }
     }
   }
 

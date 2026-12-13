@@ -9,10 +9,7 @@ import {
 } from './errors.ts';
 import type { OpenAIResponsesStatefulStore } from './session-store.ts';
 import { openaiResponsesTargetPicker } from './shape.ts';
-import {
-  responsesPrefixHashKeyFor,
-  type GatewayServices,
-} from '../../../common/index.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
   affinityCodecFor,
   targetCompatibilityIdentity,
@@ -104,7 +101,7 @@ const hostedToolShimWillActivate = (
   return false;
 };
 
-export const candidateMatchesMode1Link = (
+const candidateMatchesMode1Link = (
   candidate: Pick<GatewayModelCandidate, 'upstream' | 'model'>,
   link: StoredResponsesUpstreamLink,
   prefixHashKey: PolyHashKey,
@@ -236,6 +233,3 @@ export const expandDeferredOpenAIResponsesHistory = async (args: {
     },
   };
 };
-
-export const mode1PrefixHashKeyFor = (services: GatewayServices): PolyHashKey =>
-  responsesPrefixHashKeyFor(services.auth);

@@ -1,6 +1,8 @@
-import type { GatewayServices } from '../../../common/index.ts';
 import {
-  mode1PrefixHashKeyFor,
+  responsesPrefixHashKeyFor,
+  type GatewayServices,
+} from '../../../common/index.ts';
+import {
   prioritizeOpenAIResponsesMode1Candidates,
   type DeferredOpenAIResponsesHistory,
 } from '../lib/mode1.ts';
@@ -34,7 +36,7 @@ export const createPrioritizeOpenAIResponsesMode1CandidatesStage = (namePrefix?:
       const candidates = prioritizeOpenAIResponsesMode1Candidates(
         req.candidates,
         req.deferredHistory.link,
-        mode1PrefixHashKeyFor(scope.services),
+        responsesPrefixHashKeyFor(scope.services.auth),
       );
       if (candidates === req.candidates) {
         return await scope.next(req);

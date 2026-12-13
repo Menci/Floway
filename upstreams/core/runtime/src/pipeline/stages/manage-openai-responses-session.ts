@@ -1,3 +1,4 @@
+import type { OpenAIResponsesSessionPolicy } from '../../registry.ts';
 import type {
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
@@ -41,10 +42,8 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream-shared';
 
-export interface ManageOpenAIResponsesSessionOptions {
+export interface ManageOpenAIResponsesSessionOptions extends OpenAIResponsesSessionPolicy {
   readonly name: string;
-  readonly resolveRetentionSeconds: (upstream: UpstreamSnapshot, model: UpstreamModel) => number;
-  readonly resolveScopeKey: (upstream: UpstreamSnapshot) => string;
 }
 
 interface UpstreamSessionWriteContext {
@@ -239,19 +238,25 @@ const wrapMode1UpstreamSessionStream = (
     }
   })(), { moveResources: [body] });
 
-// Maintains upstream OpenAI Responses prefix chains (`previous_response_id`)
+// Maintains upstream OpenAI Responses stateful chains (`previous_response_id`)
 // inside an upstream's own `openaiResponses` pipeline, directly ahead of
 // outbound serialization so wire-level payload transforms see full input first.
 //
-// Read and write are decoupled:
-// - Read probes recent output boundaries whenever the upstream promises
-//   positive retention (including `store: false` turns). On a pre-stream
-//   mismatch it cancels the delta attempt, cascade-deletes ancestors, and
-//   retries once statelessly so both attempts remain in HTTP capture.
-// - Write persists eligible turns when `payload.store !== false`,
-//   `previous_response_id` was not rejected as unsupported, and the stream
-//   completes with a replayable boundary output and `response.store !== false`,
-//   awaiting persistence before yielding `response.completed`.
+// - Mode 1 fast path (`req.mode1UpstreamResponseId` set): skips prefix scanning
+//   and `lookupLongestPrefix`, attaches `previous_response_id` directly,
+//   returns pre-stream errors to the gateway without internal retry so the
+//   gateway can expand deferred history and re-enter cleanly, and notes the
+//   completed upstream response ID on `response.completed`.
+// - Mode 2 read/write (decoupled):
+//   - Read probes recent output boundaries whenever the upstream promises
+//     positive retention (including `store: false` turns). On a pre-stream
+//     mismatch it cancels the delta attempt, cascade-deletes ancestors, and
+//     retries once statelessly so both attempts remain in HTTP capture.
+//   - Write persists eligible turns when `payload.store !== false`,
+//     `previous_response_id` was not rejected as unsupported, and the stream
+//     completes with a replayable boundary output and `response.store !== false`,
+//     awaiting persistence and noting the completed upstream response ID before
+//     yielding `response.completed`.
 export const createManageOpenAIResponsesSessionStage = (
   options: ManageOpenAIResponsesSessionOptions,
 ) =>

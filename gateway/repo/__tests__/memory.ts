@@ -1870,32 +1870,29 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
   async refreshManyByIds(
     apiKeyId: string,
     ids: readonly string[],
-    refreshedAt: number,
+    refreshedAt: number | null,
     earliestVisibleCutoff: number,
-  ): Promise<{ readonly minRefreshedAt: number }> {
+  ): Promise<{ readonly minRefreshedAt: number } | null> {
     const unique = [...new Set(ids)];
-    const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
-    if (unique.length === 0) return { minRefreshedAt: quantizedRefreshedAt };
+    const quantizedRefreshedAt = refreshedAt === null ? null : quantizeOpenAIResponsesRefreshedAt(refreshedAt);
+    if (unique.length === 0) return { minRefreshedAt: quantizedRefreshedAt ?? 0 };
 
     const existing = unique.map(id => this.store.get(scopedOpenAIResponsesKey(apiKeyId, id)));
-    const missingIndex = existing.findIndex(item =>
-      item === undefined || item.refreshedAt < earliestVisibleCutoff);
-    if (missingIndex !== -1) {
-      throw new Error(`OpenAI Responses item disappeared before retention refresh: ${unique[missingIndex]!}`);
+    if (existing.some(item => item === undefined || item.refreshedAt < earliestVisibleCutoff)) {
+      return null;
     }
-    let minNextRefreshedAt = quantizedRefreshedAt;
-    for (const item of existing) {
-      const nextRefreshedAt = Math.max(item!.refreshedAt, quantizedRefreshedAt);
-      if (nextRefreshedAt < minNextRefreshedAt) minNextRefreshedAt = nextRefreshedAt;
+    const present = existing as StoredOpenAIResponsesItem[];
+    if (quantizedRefreshedAt === null) {
+      return { minRefreshedAt: Math.min(...present.map(item => item.refreshedAt)) };
     }
+
+    const previous = new Map(present.map(row =>
+      [scopedOpenAIResponsesKey(row.apiKeyId, row.id), cloneStoredOpenAIResponsesItem(row)] as const));
+    for (const item of present) {
+      if (item.refreshedAt < quantizedRefreshedAt) item.refreshedAt = quantizedRefreshedAt;
+    }
+    const minNextRefreshedAt = Math.min(...present.map(item => item.refreshedAt));
     const dueAt = await openaiResponsesCleanupDueAt(this.apiKeys, this.clientSettings, apiKeyId, minNextRefreshedAt);
-    const previous = new Map(existing.map(item => {
-      const row = item!;
-      return [scopedOpenAIResponsesKey(row.apiKeyId, row.id), cloneStoredOpenAIResponsesItem(row)] as const;
-    }));
-    for (const item of existing) {
-      if (item!.refreshedAt < quantizedRefreshedAt) item!.refreshedAt = quantizedRefreshedAt;
-    }
     try {
       await this.expirationSweeps.schedule('responses', apiKeyId, dueAt);
     } catch (error) {
@@ -2017,6 +2014,7 @@ class MemoryResponsesUpstreamLinksRepo implements ResponsesUpstreamLinksRepo {
     private readonly apiKeys: MemoryApiKeyRepo,
     private readonly upstreams: MemoryUpstreamRepo,
     private readonly clientSettings: ClientSettingsRepo,
+    private readonly expirationSweeps: ExpirationSweepsRepo,
   ) {}
 
   private key(apiKeyId: string, downstreamResponseId: string): string {
@@ -2037,17 +2035,28 @@ class MemoryResponsesUpstreamLinksRepo implements ResponsesUpstreamLinksRepo {
     return Promise.resolve({ ...row });
   }
 
-  upsert(record: StoredResponsesUpstreamLink): Promise<void> {
+  async upsert(record: StoredResponsesUpstreamLink): Promise<void> {
     if (!this.apiKeys.has(record.apiKeyId) || !this.upstreams.has(record.upstreamId)) {
-      return Promise.reject(new Error('FOREIGN KEY constraint failed'));
+      throw new Error('FOREIGN KEY constraint failed');
     }
     const k = this.key(record.apiKeyId, record.downstreamResponseId);
     const existing = this.rows.get(k);
     if (existing !== undefined && record.expiresAt < existing.expiresAt) {
-      return Promise.resolve();
+      return;
     }
     this.rows.set(k, { ...record });
-    return Promise.resolve();
+    const apiKey = await this.apiKeys.getById(record.apiKeyId);
+    const retentionSeconds = apiKey === null
+      ? 0
+      : await effectiveOpenAIResponsesRetentionSeconds(this.clientSettings, apiKey);
+    const dueAt = retentionSeconds === 0 ? 0 : record.expiresAt + 1;
+    try {
+      await this.expirationSweeps.schedule('responses', record.apiKeyId, dueAt);
+    } catch (error) {
+      if (existing === undefined) this.rows.delete(k);
+      else this.rows.set(k, existing);
+      throw error;
+    }
   }
 
   delete(apiKeyId: string, downstreamResponseId: string): Promise<boolean> {
@@ -2652,7 +2661,13 @@ export class InMemoryRepo implements Repo {
     this.modelAliases = new MemoryModelAliasesRepo();
     this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.openaiResponsesSnapshots = new MemoryOpenAIResponsesSnapshotsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
-    this.responsesUpstreamLinks = new MemoryResponsesUpstreamLinksRepo(linkRows, apiKeys, upstreams, this.clientSettings);
+    this.responsesUpstreamLinks = new MemoryResponsesUpstreamLinksRepo(
+      linkRows,
+      apiKeys,
+      upstreams,
+      this.clientSettings,
+      this.expirationSweeps,
+    );
     this.upstreamResponsesState = new MemoryUpstreamResponsesStateRepo();
     this.spilledFiles = new MemorySpilledFilesRepo();
     this.agentSetup = new MemoryAgentSetupRepo();

@@ -47,12 +47,12 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
     missingModelError: openaiResponsesMissingModelError,
     unsupportedModelError: openaiResponsesUnsupportedModelError,
   }),
+  createPrioritizeOpenAIResponsesMode1CandidatesStage(namePrefix),
   createUnwrapAffinityStage('openaiResponses', {
     ...(namePrefix !== undefined ? { name: `${namePrefix}:unwrap-affinity` } : {}),
     unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
     routingUnavailableError: openaiResponsesRoutingUnavailableError,
   }),
-  createPrioritizeOpenAIResponsesMode1CandidatesStage(namePrefix),
   applyChatTranslationDumpStage,
   runFailoverStage,
   createProjectAffinityIngressStage('openaiResponses', {

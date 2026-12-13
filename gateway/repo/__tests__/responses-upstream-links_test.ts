@@ -1,16 +1,14 @@
 import { describe, expect, test } from 'vitest';
 
-import {
-  SqlRepo,
-  type ApiKey,
-  type Repo,
-  type StoredResponsesUpstreamLink,
-} from '@floway-dev/gateway-repo';
-import {
-  createSqliteTestDb,
-  InMemoryRepo,
-  saveUpstreamForTest,
-} from '@floway-dev/gateway-repo/testing';
+import { InMemoryRepo } from './memory.ts';
+import { createSqliteTestDb } from './test-sqlite.ts';
+import { saveUpstreamForTest } from './upstreams.ts';
+import { SqlRepo } from '../src/sql.ts';
+import type {
+  ApiKey,
+  Repo,
+  StoredResponsesUpstreamLink,
+} from '../src/types.ts';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 
 const makeApiKey = (id: string, overrides: Partial<ApiKey> = {}): ApiKey => ({

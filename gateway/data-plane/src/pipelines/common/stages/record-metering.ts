@@ -45,9 +45,9 @@ type RecordMeteringBaseNeeds<Op extends ProtocolOp> = {
 
 // Unified metering, TTFT, and performance stage sitting at the upstream
 // attempt boundary. Every non-aborted failure passing through this stage
-// records an upstream attempt failure (`errorsNoOutput`), and
-// `'outbound.http.dialStartedAt'` is consumed here solely to compute streaming
-// TTFT.
+// records an upstream attempt failure (`errorsNoOutput`) unless
+// `skipErrorMetering` returns true, and `'outbound.http.dialStartedAt'` is
+// consumed here solely to compute streaming TTFT.
 export const createRecordMeteringStage = <
   Op extends ProtocolOp,
   const ExtraNeeds extends TypedKeySpec = Record<never, never>,

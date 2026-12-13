@@ -651,7 +651,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
     await repo.apiKeys.save(apiKey);
     await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
 
-    const { upstream: responsesUp } = await seedUpstreamModel(repo, {
+    await seedUpstreamModel(repo, {
       upstreamId: 'up_responses',
       config: makeTestCustomUpstreamConfig({
         baseUrl: 'https://responses.example.test',
@@ -809,7 +809,6 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       const firstChatContent = seenChatBodies[0]!.messages[0]!.content as Array<{ type: string; text?: string }>;
       expect(firstChatContent[1]!.text).toBe(largeText);
       expect(seenChatBodies[0]!.messages.at(-1)).toEqual({ role: 'user', content: 'Summarize our conversation' });
-      expect(responsesUp.id).toBe('up_responses');
     });
   });
 
@@ -899,6 +898,490 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).toBeNull();
       const t2Id = (JSON.parse(t2.bodyText) as { id: string }).id;
       expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_m12_3');
+    });
+  });
+
+  it('HTTP SSE streaming (stream: true) Mode 1 commits snapshot and link after manage-session returns and chains Turn 3', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_mode1_sse', key: 'sk-mode1-sse', serverSecret: '71'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_sse',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://sse.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const parseCompletedFromSse = (bodyText: string): { id: string; previous_response_id: string | null } => {
+      for (const block of bodyText.split('\n\n')) {
+        const dataLine = block.split('\n').find(line => line.startsWith('data: '));
+        if (dataLine === undefined || dataLine === 'data: [DONE]') continue;
+        const parsed = JSON.parse(dataLine.slice(6)) as { type?: string; response?: { id: string; previous_response_id: string | null } };
+        if (parsed.type === 'response.completed' && parsed.response !== undefined) return parsed.response;
+      }
+      throw new Error(`No response.completed event found in SSE stream:\n${bodyText}`);
+    };
+
+    const wireBodies: Record<string, unknown>[] = [];
+    const lookupManySpy = vi.spyOn(repo.openaiResponsesItems, 'lookupMany');
+    const lookupPrefixSpy = vi.spyOn(repo.upstreamResponsesState, 'lookupLongestPrefix');
+
+    await withMockedFetch(async request => {
+      const body = await request.json() as Record<string, unknown>;
+      wireBodies.push(body);
+      const n = wireBodies.length;
+      return sseFor({
+        responseId: `resp_sse_up_${n}`,
+        output: [textMessage(`msg_sse_${n}`, `Streamed reply ${n}`)],
+      });
+    }, async () => {
+      const t1 = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: true, store: true, input: 'Stream turn 1' },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Done = parseCompletedFromSse(t1.bodyText);
+      expect(t1Done.id).not.toBe('resp_sse_up_1');
+      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Done.id, Date.now()))?.upstreamResponseId).toBe('resp_sse_up_1');
+
+      lookupManySpy.mockClear();
+      lookupPrefixSpy.mockClear();
+      const t2 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: true,
+          store: true,
+          previous_response_id: t1Done.id,
+          input: 'Stream turn 2',
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      const t2Done = parseCompletedFromSse(t2.bodyText);
+      expect(t2Done.id).not.toBe('resp_sse_up_2');
+      expect(t2Done.previous_response_id).toBe(t1Done.id);
+      expect(lookupPrefixSpy).toHaveBeenCalledTimes(0);
+      expect(wireBodies[1]!.previous_response_id).toBe('resp_sse_up_1');
+      expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'Stream turn 2' }]);
+      expect(await repo.openaiResponsesSnapshots.lookup(apiKey.id, t2Done.id, 0)).not.toBeNull();
+      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Done.id, Date.now()))?.upstreamResponseId).toBe('resp_sse_up_2');
+
+      const t3 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: true,
+          store: true,
+          previous_response_id: t2Done.id,
+          input: 'Stream turn 3',
+        },
+      });
+      expect(t3.response.status, t3.bodyText).toBe(200);
+      expect(wireBodies[2]!.previous_response_id).toBe('resp_sse_up_2');
+      expect(wireBodies[2]!.input).toEqual([{ type: 'message', role: 'user', content: 'Stream turn 3' }]);
+    });
+  });
+
+  it('reuses cached expansion across multi-candidate failover after Mode 1 rejection and strips incompatible affinity blobs', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_mode1_multi_failover', key: 'sk-mode1-mf', serverSecret: '72'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_cand1',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://cand1.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+    });
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_cand2',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://cand2.example.test',
+        openaiResponsesRetentionSeconds: 0,
+      }),
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const seen: Array<{ readonly host: string; readonly body: Record<string, unknown> }> = [];
+    const lookupManySpy = vi.spyOn(repo.openaiResponsesItems, 'lookupMany');
+    let cand2HistoricalLookups = -1;
+
+    await withMockedFetch(async request => {
+      const host = new URL(request.url).hostname;
+      const body = await request.json() as Record<string, unknown>;
+      seen.push({ host, body });
+      if (seen.length === 1) {
+        return sseFor({
+          responseId: 'resp_c1_turn1',
+          output: [
+            { type: 'reasoning', id: 'rs_c1', summary: [], encrypted_content: 'cand1_encrypted_blob' },
+            textMessage('msg_c1_1', 'Cand 1 answer'),
+          ],
+        });
+      }
+      if (host === 'cand1.example.test' && body.previous_response_id === 'resp_c1_turn1') {
+        return jsonResponse({
+          error: {
+            message: "Previous response with id 'resp_c1_turn1' not found.",
+            type: 'invalid_request_error',
+            param: 'previous_response_id',
+            code: 'previous_response_not_found',
+          },
+        }, 400);
+      }
+      if (host === 'cand1.example.test') {
+        // Clear spy right as Cand 1's expanded attempt fails so we witness 0 extra
+        // historical DB reads when Cand 2 reuses the cached expansionPromise.
+        lookupManySpy.mockClear();
+        return jsonResponse({ error: { message: 'cand1 down', type: 'server_error' } }, 502);
+      }
+      cand2HistoricalLookups = lookupManySpy.mock.calls.length;
+      return sseFor({
+        responseId: 'resp_c2_turn2',
+        output: [textMessage('msg_c2_2', 'Cand 2 failover answer')],
+      });
+    }, async () => {
+      const t1 = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: true, input: 'Start on cand1' },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+
+      lookupManySpy.mockClear();
+      const t2 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t1Id,
+          input: 'Continue after failover',
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      expect(seen).toHaveLength(4);
+      // Attempt 1: Cand 1 Mode 1 -> 400 previous_response_not_found.
+      expect(seen[1]!.host).toBe('cand1.example.test');
+      expect(seen[1]!.body.previous_response_id).toBe('resp_c1_turn1');
+      // Attempt 2: Cand 1 Mode 2/3 expanded (preserving Cand 1's encrypted_content) -> 502.
+      expect(seen[2]!.host).toBe('cand1.example.test');
+      expect(seen[2]!.body.previous_response_id).toBeUndefined();
+      expect(JSON.stringify(seen[2]!.body.input)).toContain('cand1_encrypted_blob');
+      // Attempt 3: Cand 2 reuses cached expansionPromise (0 extra DB lookups!) and strips Cand 1's incompatible reasoning blob.
+      expect(seen[3]!.host).toBe('cand2.example.test');
+      expect(seen[3]!.body.previous_response_id).toBeUndefined();
+      expect(JSON.stringify(seen[3]!.body.input)).not.toContain('cand1_encrypted_blob');
+      expect((seen[3]!.body.input as Array<{ type: string }>).some(item => item.type === 'reasoning')).toBe(false);
+      expect(cand2HistoricalLookups).toBe(0);
+    });
+  });
+
+  it('skips error metering on Mode 1 mismatch probes, meters Mode 1 503s, and suppresses writes on unsupported previous_response_id', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_mode1_meter', key: 'sk-mode1-meter', serverSecret: '73'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_meter',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://meter.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    let mode: 'ok' | 'missing' | 'outage' | 'unsupported' = 'ok';
+    let callCount = 0;
+
+    await withMockedFetch(async request => {
+      const body = await request.json() as Record<string, unknown>;
+      callCount += 1;
+      if (body.previous_response_id !== undefined) {
+        if (mode === 'missing') {
+          return jsonResponse({
+            error: {
+              message: `Previous response with id '${String(body.previous_response_id)}' not found.`,
+              type: 'invalid_request_error',
+              param: 'previous_response_id',
+              code: 'previous_response_not_found',
+            },
+          }, 400);
+        }
+        if (mode === 'outage') {
+          return jsonResponse({ error: { message: 'upstream overloaded', type: 'server_error' } }, 503);
+        }
+        if (mode === 'unsupported') {
+          return jsonResponse({
+            error: {
+              message: "Unsupported parameter: 'previous_response_id'.",
+              type: 'invalid_request_error',
+              param: 'previous_response_id',
+              code: 'unsupported_parameter',
+            },
+          }, 400);
+        }
+      }
+      return sseFor({
+        responseId: `resp_meter_${callCount}`,
+        output: [textMessage(`msg_meter_${callCount}`, `Reply ${callCount}`)],
+      });
+    }, async () => {
+      const totalErrorsNoOutput = async (): Promise<number> =>
+        (await repo.performance.listAll()).reduce((sum, row) => sum + row.errorsNoOutput, 0);
+
+      // Turn 1 -> Mode 1 link resp_meter_1.
+      const t1 = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: true, input: 'Meter turn 1' },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect(await totalErrorsNoOutput()).toBe(0);
+
+      // Turn 2a: Mode 1 400 previous_response_not_found probe -> succeeds on fallback with 0 errorsNoOutput!
+      mode = 'missing';
+      const t2a = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: true, previous_response_id: t1Id, input: 'Meter turn 2a' },
+      });
+      expect(t2a.response.status, t2a.bodyText).toBe(200);
+      const t2aId = (JSON.parse(t2a.bodyText) as { id: string }).id;
+      expect(await totalErrorsNoOutput()).toBe(0);
+
+      // Turn 2b: Mode 1 503 -> DOES increment errorsNoOutput!
+      mode = 'outage';
+      const t2b = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: false, previous_response_id: t2aId, input: 'Meter turn 2b' },
+      });
+      expect(t2b.response.status).toBe(503);
+      expect(await totalErrorsNoOutput()).toBe(1);
+
+      // Turn 2c: Mode 1 unsupported_parameter -> retries statelessly, succeeds 200,
+      // does NOT increment errorsNoOutput, AND suppresses both upstream_responses_state and responses_upstream_links writes!
+      mode = 'unsupported';
+      const upsertStateSpy = vi.spyOn(repo.upstreamResponsesState, 'upsert');
+      const t2c = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: true, previous_response_id: t2aId, input: 'Meter turn 2c' },
+      });
+      expect(t2c.response.status, t2c.bodyText).toBe(200);
+      const t2cId = (JSON.parse(t2c.bodyText) as { id: string }).id;
+      expect(await totalErrorsNoOutput()).toBe(1);
+      expect(upsertStateSpy).toHaveBeenCalledTimes(0);
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t2cId, Date.now())).toBeNull();
+    });
+  });
+
+  it('gives explicit client-carried suffix affinity precedence over Mode 1 link priority without stripping reasoning', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_mode1_suffix_aff', key: 'sk-mode1-saff', serverSecret: '74'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    // Seed Cand A first (default first candidate) and Cand B as a separate model first to obtain Cand B's stamped reasoning item.
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_cand_a',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://cand-a.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+      model: { id: 'gpt-shared', upstreamModelId: 'gpt-shared-wire' },
+    });
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_cand_b',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://cand-b.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+      model: { id: 'gpt-shared', upstreamModelId: 'gpt-shared-wire' },
+      extraModels: [{ id: 'gpt-b-only', upstreamModelId: 'gpt-shared-wire', endpoints: { openaiResponses: {} } }],
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const seen: Array<{ readonly host: string; readonly body: Record<string, unknown> }> = [];
+
+    await withMockedFetch(async request => {
+      const host = new URL(request.url).hostname;
+      const body = await request.json() as Record<string, unknown>;
+      seen.push({ host, body });
+      if (host === 'cand-b.example.test' && seen.length === 2) {
+        return sseFor({
+          responseId: 'resp_b_seed',
+          model: 'gpt-shared-wire',
+          output: [
+            { type: 'reasoning', id: 'rs_b', summary: [], encrypted_content: 'cand_b_secret_reasoning' },
+            textMessage('msg_b_seed', 'Cand B reasoning turn'),
+          ],
+        });
+      }
+      return sseFor({
+        responseId: `resp_saff_${seen.length}`,
+        model: 'gpt-shared-wire',
+        output: [textMessage(`msg_saff_${seen.length}`, `From ${host}`)],
+      });
+    }, async () => {
+      // Turn 1 anchors Mode 1 link on Cand A.
+      const t1 = await runResponses(makeEnv(), {
+        body: { model: 'gpt-shared', stream: false, store: true, input: 'Anchor on Cand A' },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect(seen[0]!.host).toBe('cand-a.example.test');
+      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now()))?.upstreamId).toBe('up_cand_a');
+
+      // Obtain a reasoning item stamped with Cand B's affinity trailer.
+      const seedB = await runResponses(makeEnv(), {
+        body: { model: 'gpt-b-only', stream: false, store: false, input: 'Mint Cand B reasoning' },
+      });
+      expect(seedB.response.status, seedB.bodyText).toBe(200);
+      const seedBBody = JSON.parse(seedB.bodyText) as { output: Array<{ type: string; id?: string; encrypted_content?: string; summary?: unknown[] }> };
+      const stampedCandBReasoning = seedBBody.output.find(item => item.type === 'reasoning')!;
+      expect(stampedCandBReasoning.encrypted_content).toBeDefined();
+
+      // Turn 2 sends previous_response_id: t1Id (Mode 1 link -> Cand A) WITH Cand B's stamped reasoning in suffix.
+      // Explicit suffix affinity MUST win over Mode 1 link priority, routing directly to Cand B first!
+      const t2 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-shared',
+          stream: false,
+          store: false,
+          previous_response_id: t1Id,
+          input: [
+            stampedCandBReasoning,
+            { type: 'message', role: 'user', content: 'Continue with Cand B reasoning' },
+          ],
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      expect(seen).toHaveLength(3);
+      expect(seen[2]!.host).toBe('cand-b.example.test');
+      expect(seen[2]!.body.previous_response_id).toBeUndefined();
+      const sentInput = seen[2]!.body.input as Array<{ type: string; encrypted_content?: string }>;
+      expect(sentInput.some(item => item.type === 'reasoning' && item.encrypted_content === 'cand_b_secret_reasoning')).toBe(true);
+    });
+  });
+
+  it('returns pre-stream 400 previous_response_not_found and deletes orphaned Mode 1 link when a historical item is missing', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_mode1_missing_item', key: 'sk-mode1-miss', serverSecret: '75'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_miss',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://miss.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    let fetchCount = 0;
+
+    await withMockedFetch(async () => {
+      fetchCount += 1;
+      return sseFor({
+        responseId: `resp_miss_${fetchCount}`,
+        output: [textMessage(`msg_miss_${fetchCount}`, `Reply ${fetchCount}`)],
+      });
+    }, async () => {
+      const t1 = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: true, input: 'Will lose an item' },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      const t1Snapshot = (await repo.openaiResponsesSnapshots.lookup(apiKey.id, t1Id, 0))!;
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).not.toBeNull();
+
+      // Remove one historical item directly from responses_items while leaving snapshot + Mode 1 link intact.
+      await db.prepare('DELETE FROM responses_items WHERE api_key_id = ? AND id = ?')
+        .bind(apiKey.id, t1Snapshot.itemIds[0]!)
+        .run();
+
+      // store: true detects missing item at ingress before dialing upstream, returns 400, and deletes orphaned link.
+      fetchCount = 0;
+      const t2 = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: true, previous_response_id: t1Id, input: 'Follow-up' },
+      });
+      expect(t2.response.status).toBe(400);
+      expect(JSON.parse(t2.bodyText)).toMatchObject({
+        error: {
+          type: 'invalid_request_error',
+          param: 'previous_response_id',
+          code: 'previous_response_not_found',
+        },
+      });
+      expect(fetchCount).toBe(0);
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).toBeNull();
+
+      // Re-seed an orphaned link and verify store: false also detects missing items pre-stream without dialing.
+      await repo.responsesUpstreamLinks.upsert({
+        apiKeyId: apiKey.id,
+        downstreamResponseId: t1Id,
+        upstreamId: 'up_miss',
+        upstreamSessionKey: 'v2:dummy',
+        upstreamModelId: 'gpt-test-wire',
+        upstreamResponseId: 'resp_miss_1',
+        parentDownstreamResponseId: null,
+        expiresAt: Date.now() + 60_000,
+        createdAt: Date.now(),
+      });
+      const t2NoStore = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: false, previous_response_id: t1Id, input: 'Follow-up no-store' },
+      });
+      expect(t2NoStore.response.status).toBe(400);
+      expect(fetchCount).toBe(0);
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).toBeNull();
     });
   });
 });

@@ -5,7 +5,7 @@ import type { DumpWriteRecord } from '@floway-dev/gateway-contracts';
 import { FileDumpStore, initDumpStore } from '@floway-dev/gateway-dump';
 import { initRepo, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS, SqlRepo } from '@floway-dev/gateway-repo';
 import type { ApiKey, StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
-import { createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, wrapSqlJsDatabase } from '@floway-dev/gateway-repo/testing';
+import { createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, saveUpstreamForTest, wrapSqlJsDatabase } from '@floway-dev/gateway-repo/testing';
 import { initFileStore } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 import { deriveUpstreamResponsesPrefixHashKey } from '@floway-dev/upstream';
@@ -234,4 +234,106 @@ test('global and user retention reductions schedule and drain inherited API key 
   await repo.clientSettings.save('key', 'key-override', {});
   await sweepExpirations(now + 60_000);
   expect(await repo.openaiResponsesItems.lookupMany('key-override', ['msg-override'], 0)).toEqual([]);
+});
+
+test('responses_upstream_links schedules expiration sweeps, drains by expires_at, and triggers immediate sweep on retention=0 or soft-delete for link-only keys', async () => {
+  const now = Date.UTC(2026, 6, 23, 12);
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  const db = await createSqliteTestDb();
+  const repo = new SqlRepo(db);
+  initRepo(repo);
+  initFileStore(new MemoryFileStore());
+
+  await repo.apiKeys.save({ ...key(now), id: 'key-links-a', key: 'raw-links-a', serverSecret: '11'.repeat(32) });
+  await repo.apiKeys.save({ ...key(now), id: 'key-links-b', key: 'raw-links-b', serverSecret: '22'.repeat(32) });
+  await repo.clientSettings.save('key', 'key-links-a', { openaiResponsesRetentionSeconds: 7 * OPENAI_RESPONSES_RETENTION_SECONDS });
+  await repo.clientSettings.save('key', 'key-links-b', { openaiResponsesRetentionSeconds: 7 * OPENAI_RESPONSES_RETENTION_SECONDS });
+  await saveUpstreamForTest(repo.upstreams, {
+    id: 'up-links',
+    kind: 'custom',
+    name: 'Upstream Links',
+    enabled: true,
+    usageRefreshIntervalMinutes: 0,
+    sortOrder: 0,
+    config: {
+      baseUrl: 'https://links.example.com',
+      apiKey: '',
+      endpoints: { openaiResponses: {} },
+      ingressHeadersRules: [],
+      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      openaiResponsesRetentionSeconds: 3600,
+    },
+    state: {},
+    optionOverrides: {},
+    disabledPublicModelIds: [],
+    proxyFallbackList: [{ id: 'direct_fetch' }],
+    modelPrefix: null,
+    hue: 180,
+    createdAt: new Date(now).toISOString(),
+    updatedAt: new Date(now).toISOString(),
+  });
+
+  await repo.responsesUpstreamLinks.upsert({
+    apiKeyId: 'key-links-a',
+    downstreamResponseId: 'resp-soon',
+    upstreamId: 'up-links',
+    upstreamSessionKey: 'v2:session',
+    upstreamModelId: 'gpt-test',
+    upstreamResponseId: 'up-resp-soon',
+    parentDownstreamResponseId: null,
+    expiresAt: now + 10_000,
+    createdAt: now,
+  });
+  await repo.responsesUpstreamLinks.upsert({
+    apiKeyId: 'key-links-a',
+    downstreamResponseId: 'resp-later',
+    upstreamId: 'up-links',
+    upstreamSessionKey: 'v2:session',
+    upstreamModelId: 'gpt-test',
+    upstreamResponseId: 'up-resp-later',
+    parentDownstreamResponseId: null,
+    expiresAt: now + 50_000,
+    createdAt: now,
+  });
+  await repo.responsesUpstreamLinks.upsert({
+    apiKeyId: 'key-links-b',
+    downstreamResponseId: 'resp-b',
+    upstreamId: 'up-links',
+    upstreamSessionKey: 'v2:session',
+    upstreamModelId: 'gpt-test',
+    upstreamResponseId: 'up-resp-b',
+    parentDownstreamResponseId: null,
+    expiresAt: now + 90_000,
+    createdAt: now,
+  });
+
+  // Insert trigger schedules key-links-a at earliest expires_at + 1.
+  expect(await db.prepare(
+    "SELECT due_at FROM expiration_sweeps WHERE domain = 'responses' AND key_id = 'key-links-a'",
+  ).first<{ due_at: number }>()).toEqual({ due_at: now + 10_001 });
+
+  // Sweeping at now + 10_001 drains resp-soon and reschedules from resp-later's expires_at + 1.
+  await sweepExpirations(now + 10_001);
+  expect(await repo.responsesUpstreamLinks.lookup('key-links-a', 'resp-soon', 0)).toBeNull();
+  expect(await repo.responsesUpstreamLinks.lookup('key-links-a', 'resp-later', 0)).not.toBeNull();
+  expect(await db.prepare(
+    "SELECT due_at FROM expiration_sweeps WHERE domain = 'responses' AND key_id = 'key-links-a'",
+  ).first<{ due_at: number }>()).toEqual({ due_at: now + 50_001 });
+
+  // Lowering retention to 0 on a link-only key triggers due_at = 0 immediately.
+  await repo.clientSettings.save('key', 'key-links-a', { openaiResponsesRetentionSeconds: 0 });
+  expect(await db.prepare(
+    "SELECT due_at FROM expiration_sweeps WHERE domain = 'responses' AND key_id = 'key-links-a'",
+  ).first<{ due_at: number }>()).toEqual({ due_at: 0 });
+  await sweepExpirations(now + 10_002);
+  expect(await repo.responsesUpstreamLinks.lookup('key-links-a', 'resp-later', 0)).toBeNull();
+
+  // Soft-deleting a link-only key triggers due_at = 0 immediately.
+  await repo.apiKeys.softDelete('key-links-b');
+  expect(await db.prepare(
+    "SELECT due_at FROM expiration_sweeps WHERE domain = 'responses' AND key_id = 'key-links-b'",
+  ).first<{ due_at: number }>()).toEqual({ due_at: 0 });
+  await sweepExpirations(now + 10_003);
+  expect(await repo.responsesUpstreamLinks.lookup('key-links-b', 'resp-b', 0)).toBeNull();
 });

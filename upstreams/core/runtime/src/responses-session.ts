@@ -36,7 +36,6 @@ export interface UpstreamResponsesSessionStore {
   ): Promise<UpstreamResponsesSessionMatch | null>;
   upsert(record: UpstreamResponsesSessionRecord): Promise<void>;
   deleteAncestors(upstreamId: string, prefixHash: string): Promise<number>;
-  deleteAncestorsByResponseIds?(upstreamId: string, responseIds: readonly string[]): Promise<number>;
   noteCompletedResponse?(link: UpstreamResponsesCompletedLink): void;
   isWriteSuppressedForUpstream?(upstreamId: string): boolean;
 }

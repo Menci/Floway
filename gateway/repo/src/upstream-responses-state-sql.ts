@@ -1,3 +1,4 @@
+import { MAX_ANCESTOR_DELETE_DEPTH, requireChanges } from './responses-sql-helpers.ts';
 import type {
   StoredUpstreamResponsesState,
   UpstreamResponsesStateMatch,
@@ -13,16 +14,6 @@ interface UpstreamResponsesStateLookupRow {
 
 // Guard the recursive ancestor walk against corrupted cycles while remaining
 // well above any realistic conversation turn count between compactions.
-const MAX_ANCESTOR_DELETE_DEPTH = 1000;
-
-const requireChanges = (
-  result: { readonly meta: { readonly changes?: number } } | undefined,
-  label: string,
-): number => {
-  if (result?.meta.changes === undefined) throw new Error(`SQLite driver omitted meta.changes for ${label}`);
-  return result.meta.changes;
-};
-
 export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo {
   constructor(private readonly db: SqlDatabase) {}
 

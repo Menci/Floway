@@ -27,6 +27,7 @@ import {
   openaiResponsesRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from '../../dispatch.ts';
+import { describeOpenAIResponsesSessionError } from '../../lib/errors.ts';
 import {
   clearDeferredOpenAIResponsesHistory,
   openaiResponsesSessionSpace,
@@ -35,7 +36,6 @@ import { extractResponseResourceRequestDefaults } from '../../lib/response-resou
 import type { OpenAIResponsesWebSocketSession } from '../../lib/session-store.ts';
 import {
   createOpenAIResponsesTurnCommitter,
-  describeOpenAIResponsesSessionError,
   resolveSessionInput,
 } from '../../lib/session.ts';
 import { answerOpenAIResponsesWebSocketWarmupStage } from '../stages/answer-websocket-warmup.ts';

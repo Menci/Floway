@@ -70,6 +70,8 @@ export const shimOpenAIResponsesCompactStage = defineStep({
       : req.model.options.openaiResponsesCompaction;
 
     if (compaction === 'shim') {
+      // Simulated compaction synthesizes a local container item that does not
+      // exist on the upstream response, so chaining Mode 1 onto it would diverge.
       scope.services.responsesSession.suppressCompletedLink();
       const simulated = await runSimulatedCompaction({
         originalPayload: expanded,
@@ -94,6 +96,10 @@ export const shimOpenAIResponsesCompactStage = defineStep({
       return await scope.next(expandedReq);
     }
 
+    // Compact-decrypt rewrites the native encrypted compaction output into
+    // locally replayed canonical items, so upstream state no longer matches
+    // downstream history (whereas `compaction === 'native'` above passes the
+    // upstream output through unchanged and remains Mode 1 linkable).
     scope.services.responsesSession.suppressCompletedLink();
     const nativeCall = scope.next(expandedReq);
     let nativeHead: HttpResponseHead;

@@ -565,9 +565,9 @@ export interface OpenAIResponsesItemsRepo {
   refreshManyByIds(
     apiKeyId: string,
     ids: readonly string[],
-    refreshedAt: number,
+    refreshedAt: number | null,
     earliestVisibleCutoff: number,
-  ): Promise<{ readonly minRefreshedAt: number }>;
+  ): Promise<{ readonly minRefreshedAt: number } | null>;
   deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number>;
   findOldestRefreshedAt(apiKeyId: string): Promise<number | null>;
   deleteAll(): Promise<void>;

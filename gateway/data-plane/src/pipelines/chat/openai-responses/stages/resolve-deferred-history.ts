@@ -1,9 +1,11 @@
-import type { GatewayServices } from '../../../common/index.ts';
+import {
+  responsesPrefixHashKeyFor,
+  type GatewayServices,
+} from '../../../common/index.ts';
 import type { UpstreamTranslationMeta } from '../../common/index.ts';
 import {
   canUseOpenAIResponsesMode1,
   expandDeferredOpenAIResponsesHistory,
-  mode1PrefixHashKeyFor,
   type DeferredOpenAIResponsesHistory,
 } from '../lib/mode1.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
@@ -32,7 +34,8 @@ const deferredDispatchResponseSlots = () => ({
 // applies, dispatches only the client suffix with `mode1UpstreamResponseId`.
 // On candidate mismatch, full-history requirement, or upstream pre-stream
 // `previous_response_id` rejection, expands the deferred snapshot on demand via
-// the session service and re-enters the full target pipeline (Mode 2 -> Mode 3).
+// the `mode1` deferred-history registry (`OpenAIResponsesStatefulStore`) and
+// re-enters the full target pipeline (Mode 2 -> Mode 3).
 export const resolveOpenAIResponsesDeferredHistoryStage = defineStep({
   name: 'gateway:openai-responses:resolve-deferred-history',
   services: service<GatewayServices>(),
@@ -68,7 +71,7 @@ export const resolveOpenAIResponsesDeferredHistoryStage = defineStep({
       payload: req.payload,
       action: req.action,
       link: deferredHistory.link,
-      prefixHashKey: mode1PrefixHashKeyFor(scope.services),
+      prefixHashKey: responsesPrefixHashKeyFor(scope.services.auth),
     });
 
     if (mode1Eligible) {
