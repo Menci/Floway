@@ -115,7 +115,7 @@ export const resolveSessionInput = async <
     );
     if (link !== null) {
       const deferred = await store.prepareDeferredSnapshot(previousResponseId);
-      if (deferred.kind === 'missing') {
+      if (deferred === 'missing') {
         await services.gatewayRepo.responsesUpstreamLinks.delete(
           statePolicy.apiKeyId,
           previousResponseId,
@@ -126,7 +126,7 @@ export const resolveSessionInput = async <
           error: { kind: 'previous_response_not_found', previousResponseId },
         };
       }
-      if (deferred.kind === 'deferred') {
+      if (deferred === 'deferred') {
         await store.loadInputItems(originalPayload.input, originalPayload.input);
         const { previous_response_id: _previous, ...suffixWithoutPrevious } = originalPayload;
         const hydratedSuffix = hydrateOpenAIResponsesPayload(suffixWithoutPrevious as TPayload, store);

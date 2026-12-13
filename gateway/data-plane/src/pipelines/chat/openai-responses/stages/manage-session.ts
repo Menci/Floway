@@ -16,7 +16,6 @@ import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,
-  type OpenAIResponsesAction,
   type OpenAIResponsesUpstreamLinkTarget,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
@@ -55,14 +54,13 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
       ...req,
       payload: resolved.session.hydratedPayload,
     });
-    const { 'openaiResponses.stateful.linkTarget': upstreamLinkTarget, ...restRes } = res;
+    const { 'openaiResponses.stateful.linkTarget': _discarded, ...restRes } = res;
     if (!restRes.response.ok) return restRes;
 
     const { head, body } = restRes.response.value;
     const wrappedStream = wrapOpenAIResponsesSessionOutputStream(scope, body, {
       store: resolved.session.store,
       responseId: createOpenAIResponsesResponseId(),
-      ...(upstreamLinkTarget !== undefined ? { upstreamLinkTarget } : {}),
     });
     return {
       ...restRes,
@@ -77,7 +75,6 @@ export const manageOpenAIResponsesDeferredHttpSessionStage = defineStep({
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-      action: required<OpenAIResponsesAction>(),
     },
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
@@ -99,7 +96,7 @@ export const manageOpenAIResponsesDeferredHttpSessionStage = defineStep({
   },
   execute: async (req, scope) => {
     const resolved = await resolveSessionInput(req.payload, scope.services, {
-      allowDeferredHistory: req.action === 'generate',
+      allowDeferredHistory: true,
     });
     if (!resolved.ok) {
       return { response: sessionErrorToOperationError(resolved.error) };

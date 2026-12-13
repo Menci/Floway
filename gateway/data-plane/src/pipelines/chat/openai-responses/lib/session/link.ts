@@ -115,7 +115,6 @@ export const expandDeferredOpenAIResponsesHistory = async (options: {
       services.auth.apiKey.id,
       deferredHistory.previousResponseId,
     );
-    services.dump?.error('gateway');
     return {
       ok: false,
       error: sessionErrorToOperationError({
@@ -131,7 +130,6 @@ export const expandDeferredOpenAIResponsesHistory = async (options: {
   );
   const selected = selectAffinityCandidates([candidate], unwrapped.analysis);
   if ('kind' in selected) {
-    services.dump?.error('gateway');
     return {
       ok: false,
       error: openaiResponsesRoutingUnavailableError(selected.message),

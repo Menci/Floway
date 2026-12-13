@@ -1,4 +1,3 @@
-import type { GatewayServices } from '../../../common/index.ts';
 import type { UpstreamTranslationMeta } from '../../common/index.ts';
 import {
   collectOpenAIResponsesStreamToResult,
@@ -13,7 +12,6 @@ import {
   defineStep,
   optional,
   required,
-  service,
 } from '@floway-dev/pipeline';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type {
@@ -41,7 +39,6 @@ const compactResponseSlots = () => ({
 // compact-decrypt is active.
 export const shimOpenAIResponsesCompactStage = defineStep({
   name: 'gateway:openai-responses:shim-compact',
-  services: service<GatewayServices>(),
   request: {
     needs: {
       model: required<UpstreamModel>(),
