@@ -491,6 +491,9 @@ importers:
       '@floway-dev/gateway-catalog':
         specifier: workspace:*
         version: link:../catalog
+      '@floway-dev/gateway-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@floway-dev/gateway-dial':
         specifier: workspace:*
         version: link:../dial
@@ -507,9 +510,6 @@ importers:
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
     devDependencies:
-      '@floway-dev/gateway-contracts':
-        specifier: workspace:*
-        version: link:../contracts
       '@floway-dev/gateway-runtime':
         specifier: workspace:*
         version: link:../runtime
