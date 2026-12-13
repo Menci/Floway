@@ -60,3 +60,16 @@ test('/api/search-usage all-by-user view aggregates across keys per user', async
     { backend: 'microsoft-web-iq', userId: 1, hour: '2026-03-15T11', requests: 4 },
   ]);
 });
+
+test('/api/search-usage self-by-key returns key metadata sorted by name', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  await repo.apiKeys.save({ ...apiKey, id: 'key_z', name: 'Zulu', key: 'raw_z', serverSecret: '11'.repeat(32), createdAt: '2026-01-01T00:00:00.000Z' });
+  await repo.apiKeys.save({ ...apiKey, id: 'key_a', name: 'alpha', key: 'raw_a', serverSecret: '22'.repeat(32), createdAt: '2026-06-01T00:00:00.000Z' });
+
+  const response = await requestApp('/api/search-usage?start=2026-03-15T00&end=2026-03-16T00&view=self-by-key&include_key_metadata=1', {
+    headers: { 'x-api-key': apiKey.key },
+  });
+  assertEquals(response.status, 200);
+  const body = (await response.json()) as { keys: Array<{ id: string; name: string }> };
+  assertEquals(body.keys.map(k => k.name), ['alpha', 'Primary key', 'Zulu']);
+});

@@ -260,4 +260,66 @@ describe('API keys section routes', () => {
     expect(useApiKeysDataStore.getState().pickerScrollTop).toBe(0);
     expect(useApiKeysDataStore.getState().pickerHasScroll).toBe(false);
   });
+
+  it('keeps API keys sorted by name in the store, card list, and detail breadcrumb switcher', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/setup') return Response.json({ error: 'skip lease' }, { status: 500 });
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+    const zuluKey: ApiKey = { ...primaryKey, id: 'key-1', name: 'Zulu' };
+    const key10: ApiKey = { ...primaryKey, id: 'key-2', name: 'key-10' };
+    const key2: ApiKey = { ...primaryKey, id: 'key-3', name: 'Key-2' };
+    const alphaKey: ApiKey = { ...primaryKey, id: 'key-4', name: 'alpha' };
+
+    const { router } = await act(async () =>
+      renderSection({
+        keys: [zuluKey, key10, key2, alphaKey],
+        upstreams: [],
+        models: [],
+        clientSettings: { global: {}, user: {} },
+        error: null,
+      }));
+
+    const cardLinks = () => screen.getAllByRole('link')
+      .filter(link => link.getAttribute('tabindex') !== '-1')
+      .map(link => link.getAttribute('href'))
+      .filter((href): href is string => href !== null && href !== '/dashboard/services/api-keys/new');
+
+    expect(cardLinks()).toEqual([
+      '/dashboard/services/api-keys/key-4',
+      '/dashboard/services/api-keys/key-3',
+      '/dashboard/services/api-keys/key-2',
+      '/dashboard/services/api-keys/key-1',
+    ]);
+
+    act(() => {
+      useApiKeysDataStore.getState().upsertKeyLocal({ ...primaryKey, id: 'key-5', name: 'Beta' });
+      useApiKeysDataStore.getState().patchKeyLocal('key-1', { name: 'aardvark' });
+    });
+
+    expect(cardLinks()).toEqual([
+      '/dashboard/services/api-keys/key-1',
+      '/dashboard/services/api-keys/key-4',
+      '/dashboard/services/api-keys/key-5',
+      '/dashboard/services/api-keys/key-3',
+      '/dashboard/services/api-keys/key-2',
+    ]);
+
+    await act(async () => {
+      await router.navigate('/dashboard/services/api-keys/key-5');
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {
+        name: i18n.t('apiKeys.switcher.triggerAriaLabel', { name: 'Beta' }),
+      }));
+    });
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
+      'aardvark',
+      'alpha',
+      'Beta',
+      'Key-2',
+      'key-10',
+    ]);
+  });
 });

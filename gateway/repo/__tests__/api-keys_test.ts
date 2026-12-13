@@ -77,6 +77,27 @@ for (const [backend, makeRepo] of REPO_BACKENDS) {
     assertEquals((await repo.apiKeys.getById('key_dump'))?.upstreamIds, []);
   });
 
+  test(`[${backend}] api key listings sort by name across active, deleted, and per-user queries`, async () => {
+    const repo = await makeRepo();
+    const seeded: ApiKey[] = [
+      baseKey({ id: 'k-z', userId: 1, name: 'Zulu', key: 'raw-z', serverSecret: '11'.repeat(32), createdAt: '2026-01-01T00:00:00.000Z' }),
+      baseKey({ id: 'k-10', userId: 1, name: 'key-10', key: 'raw-10', serverSecret: '22'.repeat(32), createdAt: '2026-01-02T00:00:00.000Z' }),
+      baseKey({ id: 'k-2', userId: 1, name: 'Key-2', key: 'raw-2', serverSecret: '33'.repeat(32), createdAt: '2026-01-03T00:00:00.000Z' }),
+      baseKey({ id: 'k-del', userId: 1, name: 'beta', key: 'raw-del', serverSecret: '44'.repeat(32), createdAt: '2026-01-04T00:00:00.000Z', deletedAt: '2026-01-05T00:00:00.000Z' }),
+      baseKey({ id: 'k-dup-b', userId: 1, name: 'Alpha', key: 'raw-dup-b', serverSecret: '55'.repeat(32), createdAt: '2026-01-06T00:00:00.000Z' }),
+      baseKey({ id: 'k-dup-a', userId: 1, name: 'Alpha', key: 'raw-dup-a', serverSecret: '66'.repeat(32), createdAt: '2026-01-07T00:00:00.000Z' }),
+      baseKey({ id: 'k-other', userId: 2, name: 'Charlie', key: 'raw-other', serverSecret: '77'.repeat(32), createdAt: '2026-01-08T00:00:00.000Z' }),
+    ];
+    for (const key of seeded) await repo.apiKeys.save(key);
+
+    assertEquals((await repo.apiKeys.list()).map(k => k.id), ['k-dup-a', 'k-dup-b', 'k-other', 'k-2', 'k-10', 'k-z']);
+    assertEquals((await repo.apiKeys.listIncludingDeleted()).map(k => k.id), ['k-dup-a', 'k-dup-b', 'k-del', 'k-other', 'k-2', 'k-10', 'k-z']);
+    assertEquals((await repo.apiKeys.listByUserId(1)).map(k => k.id), ['k-dup-a', 'k-dup-b', 'k-2', 'k-10', 'k-z']);
+    assertEquals((await repo.apiKeys.listByUserIdIncludingDeleted(1)).map(k => k.id), ['k-dup-a', 'k-dup-b', 'k-del', 'k-2', 'k-10', 'k-z']);
+
+    await repo.apiKeys.update('k-z', { name: 'aardvark' });
+    assertEquals((await repo.apiKeys.listByUserId(1)).map(k => k.id), ['k-z', 'k-dup-a', 'k-dup-b', 'k-2', 'k-10']);
+  });
 }
 
 test('[sql] targeted API key updates use SQLite-bindable scalar values', async () => {

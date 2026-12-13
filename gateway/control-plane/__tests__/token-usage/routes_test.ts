@@ -93,3 +93,18 @@ test('/api/token-usage scopes to the actor\'s keys when called with an API key',
   assertEquals(displayQuantity(body[0], 'input_cache_read'), '4');
   assertEquals(displayQuantity(body[0], 'input_cache_write'), '1');
 });
+
+test('/api/token-usage self-by-key returns key metadata sorted by name', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  await repo.apiKeys.save({ ...apiKey, id: 'key_z', name: 'Zulu', key: 'raw_z', serverSecret: '11'.repeat(32), createdAt: '2026-01-01T00:00:00.000Z' });
+  await repo.apiKeys.save({ ...apiKey, id: 'key_a', name: 'alpha', key: 'raw_a', serverSecret: '22'.repeat(32), createdAt: '2026-06-01T00:00:00.000Z' });
+  await repo.apiKeys.save({ ...apiKey, id: 'key_2', name: 'Key-2', key: 'raw_2', serverSecret: '33'.repeat(32), createdAt: '2026-07-01T00:00:00.000Z' });
+  await repo.apiKeys.save({ ...apiKey, id: 'key_10', name: 'key-10', key: 'raw_10', serverSecret: '44'.repeat(32), createdAt: '2026-02-01T00:00:00.000Z' });
+
+  const response = await requestApp('/api/token-usage?start=2026-03-15T00&end=2026-03-16T00&view=self-by-key&include_key_metadata=1', {
+    headers: { 'x-api-key': apiKey.key },
+  });
+  assertEquals(response.status, 200);
+  const body = (await response.json()) as { keys: Array<{ id: string; name: string }> };
+  assertEquals(body.keys.map(k => k.name), ['alpha', 'Key-2', 'key-10', 'Primary key', 'Zulu']);
+});

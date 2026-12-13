@@ -4,6 +4,7 @@ import { api, callApi } from '../../api/client';
 import { getClientSettings, type ClientSettingsSnapshot } from '../../api/client-settings';
 import { mapResult, mergeResults } from '../../api/partial-results';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
+import { sortApiKeysByName } from '@floway-dev/gateway-contracts';
 
 export interface ApiKeysSectionData {
   keys: ApiKey[] | null;
@@ -55,20 +56,24 @@ interface ApiKeysDataStore extends ApiKeysSectionData, ApiKeyPickerState {
 export const useApiKeysDataStore = create<ApiKeysDataStore>(set => ({
   ...emptySectionData,
   ...emptyPickerState,
-  setSnapshot: snapshot => set(snapshot),
-  setKeys: keys => set({ keys }),
+  setSnapshot: snapshot => set({
+    ...snapshot,
+    keys: snapshot.keys ? sortApiKeysByName(snapshot.keys) : null,
+  }),
+  setKeys: keys => set({ keys: keys ? sortApiKeysByName(keys) : null }),
   setError: error => set({ error }),
   upsertKeyLocal: key => set(state => {
     if (state.keys === null) return state;
     const exists = state.keys.some(item => item.id === key.id);
-    return {
-      keys: exists
-        ? state.keys.map(item => (item.id === key.id ? key : item))
-        : [key, ...state.keys],
-    };
+    const next = exists
+      ? state.keys.map(item => (item.id === key.id ? key : item))
+      : [...state.keys, key];
+    return { keys: sortApiKeysByName(next) };
   }),
   patchKeyLocal: (id, patch) => set(state => ({
-    keys: state.keys?.map(item => (item.id === id ? { ...item, ...patch } : item)) ?? null,
+    keys: state.keys === null
+      ? null
+      : sortApiKeysByName(state.keys.map(item => (item.id === id ? { ...item, ...patch } : item))),
   })),
   removeKeyLocal: id => set(state => ({
     keys: state.keys?.filter(item => item.id !== id) ?? null,
@@ -100,7 +105,11 @@ export const loadApiKeysSection = async (): Promise<ApiKeysSectionData> => {
     models: mapResult(modelsRes, body => body.data),
     clientSettings: clientSettingsRes,
   });
-  const snapshot: ApiKeysSectionData = { ...values, error };
+  const snapshot: ApiKeysSectionData = {
+    ...values,
+    keys: values.keys ? sortApiKeysByName(values.keys) : null,
+    error,
+  };
   useApiKeysDataStore.getState().setSnapshot(snapshot);
   return snapshot;
 };
@@ -110,6 +119,7 @@ export const reloadApiKeys = async (): Promise<{ data: ApiKey[]; error: null } |
   if (result.error) {
     return { data: null, error: result.error.message };
   }
-  useApiKeysDataStore.setState({ keys: result.data, error: null });
-  return { data: result.data, error: null };
+  const keys = sortApiKeysByName(result.data);
+  useApiKeysDataStore.setState({ keys, error: null });
+  return { data: keys, error: null };
 };

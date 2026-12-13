@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 
 import { checkMany } from '../access-control/check.ts';
-import type { TelemetryOverviewSnapshot } from '@floway-dev/gateway-contracts';
+import { compareApiKeysByName, type TelemetryOverviewSnapshot } from '@floway-dev/gateway-contracts';
 import { type ApiKey, type OverviewBucket, overviewBucketId, type StoredUpstreamMeta, type User } from '@floway-dev/gateway-repo';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { userFromContext } from '@floway-dev/gateway-runtime';
@@ -89,6 +89,7 @@ export interface TelemetryOverviewIdentity {
   actor: ReturnType<typeof userFromContext>;
   ownedKeys: ApiKey[];
   ownedKeyIds: ReadonlySet<string>;
+  ownedKeyNames: ReadonlyMap<string, string>;
   upstreams: StoredUpstreamMeta[];
   users: User[];
   visibleUserIds: ReadonlySet<number>;
@@ -135,6 +136,7 @@ export const loadTelemetryOverviewIdentity = async (c: Context): Promise<Telemet
     actor,
     ownedKeys,
     ownedKeyIds: new Set(ownedKeys.map(key => key.id)),
+    ownedKeyNames: new Map(ownedKeys.map(key => [key.id, key.name])),
     upstreams,
     users,
     visibleUserIds: new Set(users.filter((_user, index) => allowed[index]).map(user => user.id)),
@@ -170,6 +172,15 @@ export const telemetryRecordVisible = (
   || identity.visibleUserIds.has(keyToUser.get(keyId) ?? 0)
   || (upstream !== null && identity.visibleUpstreams.has(upstream));
 
+export const compareOwnedKeyGroup = (
+  identity: TelemetryOverviewIdentity,
+  leftId: string,
+  rightId: string,
+): number => compareApiKeysByName(
+  { id: leftId, name: identity.ownedKeyNames.get(leftId) ?? leftId },
+  { id: rightId, name: identity.ownedKeyNames.get(rightId) ?? rightId },
+);
+
 export const telemetryIdentityMetadata = (
   identity: TelemetryOverviewIdentity,
   revealedUserIds: readonly number[],
@@ -182,6 +193,6 @@ export const telemetryIdentityMetadata = (
       .sort((left, right) => left.id - right.id),
     keys: identity.ownedKeys
       .map(key => ({ id: key.id, name: key.name, createdAt: key.createdAt }))
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)),
+      .sort(compareApiKeysByName),
   };
 };

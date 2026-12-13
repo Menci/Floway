@@ -3,6 +3,7 @@ import type { ChartProps } from '@fluentui/react-charts';
 import { metricConfig, summaryFieldForMetric } from './metrics';
 import type { DisplayUsageRecord, SearchChartModel, SearchUsageResponse, TokenChartModel, TokenCounters, TokenSummary, UsageMetric, UsageRange } from './types';
 import type { ChartBucket } from '../telemetry/dashboard-time';
+import { compareApiKeysByName } from '@floway-dev/gateway-contracts';
 import { parseTelemetryHour, type BillingMetric, type DecimalString } from '@floway-dev/protocols/common';
 import { areaSeries, hueForSeriesSlot, lineSeries, OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, stableSeriesHues, withUniqueSeriesLegends, type ChartSeries } from '@floway-dev/web-charts';
 import { decimalStringToPlottableNumber, sumDecimalStrings } from '@floway-dev/web-lib';
@@ -284,7 +285,10 @@ const keyChartEntries = (
   const slotById = new Map<string, number>(orderedIds.map((id, index) => [id, index]));
   [...new Set(presentKeyIds)]
     .filter(id => !slotById.has(id))
-    .sort()
+    .sort((left, right) => compareApiKeysByName(
+      { id: left, name: meta.get(left)?.name ?? left.slice(0, 8) },
+      { id: right, name: meta.get(right)?.name ?? right.slice(0, 8) },
+    ))
     .forEach((id, index) => slotById.set(id, orderedIds.length + index));
 
   return withUniqueSeriesLegends([...new Set(presentKeyIds)]
