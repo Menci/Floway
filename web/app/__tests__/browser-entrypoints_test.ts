@@ -44,6 +44,10 @@ const discoverWorkspacePackages = (): Map<string, WorkspacePackage> => {
   return byName;
 };
 
+const isWebPackageDir = (relDir: string): boolean =>
+  relDir.startsWith('web/')
+  || /^upstreams\/[^/]+\/web$/.test(relDir);
+
 const isBrowserSafeSharedDir = (relDir: string): boolean =>
   relDir === 'libs/protocols'
   || /^libs\/[^/]+\/shared$/.test(relDir)
@@ -62,43 +66,49 @@ const discoverBrowserEntries = (): {
   browserEntries: [string, string][];
 } => {
   const workspacePackages = discoverWorkspacePackages();
-  const webManifest = readJson<PackageManifest>(join(webRoot, 'package.json'));
-  const workspaceDepNames = Object.keys(webManifest.dependencies ?? {})
-    .filter(name => name.startsWith('@floway-dev/'))
-    .sort();
-
-  const runtimeWorkspaceDeps: WorkspacePackage[] = [];
+  const seen = new Map<string, WorkspacePackage>();
+  const queue = [...workspacePackages.values()].filter(pkg => isWebPackageDir(pkg.relDir));
   const browserEntries: [string, string][] = [];
 
-  for (const depName of workspaceDepNames) {
-    const pkg = workspacePackages.get(depName);
-    if (!pkg) {
-      throw new Error(`web/app runtime dependency ${depName} was not found in pnpm-workspace.yaml`);
-    }
-    runtimeWorkspaceDeps.push(pkg);
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const depNames = Object.keys(current.manifest.dependencies ?? {})
+      .filter(name => name.startsWith('@floway-dev/'))
+      .sort();
 
-    if (depName.startsWith('@floway-dev/web-')) continue;
+    for (const depName of depNames) {
+      if (seen.has(depName)) continue;
+      const pkg = workspacePackages.get(depName);
+      if (!pkg) {
+        throw new Error(`${current.relDir} runtime dependency ${depName} was not found in pnpm-workspace.yaml`);
+      }
+      seen.set(depName, pkg);
+      if (isWebPackageDir(pkg.relDir)) {
+        queue.push(pkg);
+        continue;
+      }
 
-    const shortName = depName.replace(/^@floway-dev\//, '');
-    const packageExports = pkg.manifest.exports ?? {};
-    let exportedCount = 0;
-    for (const [subpath, target] of Object.entries(packageExports)) {
-      if (subpath === './testing' || subpath.startsWith('./testing/')) continue;
-      const importTarget = resolveRuntimeImportTarget(target);
-      if (importTarget === null) continue;
-      const entryName = subpath === '.'
-        ? shortName
-        : `${shortName}-${subpath.slice(2).replaceAll('/', '-')}`;
-      browserEntries.push([entryName, resolve(repoRoot, pkg.relDir, importTarget)]);
-      exportedCount += 1;
-    }
+      const shortName = depName.replace(/^@floway-dev\//, '');
+      const packageExports = pkg.manifest.exports ?? {};
+      let exportedCount = 0;
+      for (const [subpath, target] of Object.entries(packageExports)) {
+        if (subpath === './testing' || subpath.startsWith('./testing/')) continue;
+        const importTarget = resolveRuntimeImportTarget(target);
+        if (importTarget === null) continue;
+        const entryName = subpath === '.'
+          ? shortName
+          : `${shortName}-${subpath.slice(2).replaceAll('/', '-')}`;
+        browserEntries.push([entryName, resolve(repoRoot, pkg.relDir, importTarget)]);
+        exportedCount += 1;
+      }
 
-    if (exportedCount === 0) {
-      throw new Error(`web/app runtime dependency ${depName} (${pkg.relDir}) exposes no runtime import subpaths`);
+      if (exportedCount === 0) {
+        throw new Error(`${current.relDir} runtime dependency ${depName} (${pkg.relDir}) exposes no runtime import subpaths`);
+      }
     }
   }
 
-  return { runtimeWorkspaceDeps, browserEntries };
+  return { runtimeWorkspaceDeps: [...seen.values()], browserEntries };
 };
 
 const browserGuard = (): Plugin => ({
@@ -111,12 +121,12 @@ const browserGuard = (): Plugin => ({
   },
 });
 
-test('web/app runtime workspace dependencies are restricted to web/* and browser-safe shared packages', () => {
+test('web/* and upstreams/*/web runtime workspace dependencies are restricted to web packages and browser-safe shared packages', () => {
   const { runtimeWorkspaceDeps } = discoverBrowserEntries();
   expect(runtimeWorkspaceDeps.length).toBeGreaterThan(0);
 
   const unexpected = runtimeWorkspaceDeps
-    .filter(pkg => !pkg.relDir.startsWith('web/') && !isBrowserSafeSharedDir(pkg.relDir))
+    .filter(pkg => !isWebPackageDir(pkg.relDir) && !isBrowserSafeSharedDir(pkg.relDir))
     .map(pkg => `${pkg.name} (${pkg.relDir})`);
   expect(unexpected).toEqual([]);
 });

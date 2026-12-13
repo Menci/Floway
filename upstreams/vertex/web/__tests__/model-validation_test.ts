@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+
+import { vertexWebEn } from '../src/locales/en';
+import { validateVertexManualModel, validateVertexModelsYaml } from '../src/model-validation';
+import { createUpstreamWebTestTranslator } from '@floway-dev/upstream-web/testing';
+
+const t = createUpstreamWebTestTranslator({
+  models: { editor: { yamlErrors: { invalidItem: '{{path}}: {{reason}}' } } },
+  upstreamVendors: { vertex: vertexWebEn },
+});
+
+describe('Vertex AI manual model validation', () => {
+  it('validates Vertex AI model ids, chat-only kind, endpoints, and Anthropic publisher', () => {
+    expect(validateVertexManualModel(
+      { upstreamModelId: 'anthropic/claude-sonnet-4-5@20250929', kind: 'chat', endpoints: { anthropicMessages: {} } },
+      true,
+    )).toEqual([]);
+
+    expect(validateVertexManualModel(
+      { upstreamModelId: 'a/b/c', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
+      true,
+    )).toEqual([
+      { field: 'upstreamModelId', message: 'upstreamVendors.vertex.modelsEditor.vertexModelIdInvalid' },
+    ]);
+
+    expect(validateVertexManualModel(
+      { upstreamModelId: 'text-embedding-005', kind: 'embedding', endpoints: { openaiEmbeddings: {} } },
+      true,
+    )).toEqual([
+      { field: 'configuration', message: 'upstreamVendors.vertex.modelsEditor.vertexChatOnly' },
+    ]);
+
+    expect(validateVertexManualModel(
+      { upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { openaiResponses: {} } },
+      true,
+    )).toEqual([
+      { field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexEndpointsInvalid' },
+    ]);
+
+    expect(validateVertexManualModel(
+      { upstreamModelId: 'google/gemini-2.5-pro', kind: 'chat', endpoints: { anthropicMessages: {} } },
+      true,
+    )).toEqual([
+      { field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexAnthropicPublisher' },
+    ]);
+  });
+
+  it('enforces Vertex AI model kind, endpoint, and publisher constraints in YAML with stripped inline code', () => {
+    expect(validateVertexModelsYaml(
+      [{ upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { geminiGenerateContent: {}, openaiChatCompletions: {} } }],
+      t,
+    )).toBeNull();
+
+    expect(validateVertexModelsYaml(
+      [{ upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { openaiResponses: {} } }],
+      t,
+    )).toBe(`models[0].endpoints: ${vertexWebEn.modelsEditor.vertexEndpointsInvalid}`);
+
+    expect(validateVertexModelsYaml(
+      [{ upstreamModelId: 'text-embedding-005', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }],
+      t,
+    )).toBe(`models[0].kind: ${vertexWebEn.modelsEditor.vertexChatOnly}`);
+
+    expect(validateVertexModelsYaml(
+      [{ upstreamModelId: 'google/gemini-2.5-pro', kind: 'chat', endpoints: { anthropicMessages: {} } }],
+      t,
+    )).toBe('models[0].endpoints: Anthropic Messages on Vertex AI requires a bare model ID or an anthropic/ publisher prefix.');
+
+    expect(validateVertexModelsYaml(
+      [{ upstreamModelId: 'a/b/c', kind: 'chat', endpoints: { geminiGenerateContent: {} } }],
+      t,
+    )).toBe('models[0].upstreamModelId: Enter a bare model ID or publisher/model.');
+  });
+});

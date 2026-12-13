@@ -38,6 +38,8 @@ describe('translation resources', () => {
       'ui',
       'charts',
       'uiTextEditor',
+      'upstreamWeb',
+      'upstreamVendors',
       'auth',
       'upstreams',
       'models',

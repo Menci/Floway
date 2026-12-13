@@ -58,7 +58,7 @@ type ChatGPTQuotaProjection = {
   chatgpt_quota?: ChatGPTQuotaSnapshotMap | null;
 };
 
-type ChatGPTDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
+export type ChatGPTDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   kind: 'chatgpt';
   config: ChatGPTUpstreamConfig;
   state: ChatGPTUpstreamState;
@@ -132,3 +132,5 @@ export const chatgptControlPlaneRegistration = defineUpstreamControlPlaneRegistr
   },
   createRoutes: createChatGPTControlPlaneRoutes,
 });
+
+export type ChatGPTControlPlaneRoutes = ReturnType<typeof createChatGPTControlPlaneRoutes>;

@@ -50,7 +50,7 @@ type OllamaUpstreamConfig = Omit<StoredOllamaUpstreamConfig, 'apiKey'> & {
   apiKeySet?: boolean;
 };
 
-type OllamaDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
+export type OllamaDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   kind: 'ollama';
   config: OllamaUpstreamConfig;
   manual_models: UpstreamModelConfig[];
@@ -159,3 +159,5 @@ export const ollamaControlPlaneRegistration = defineUpstreamControlPlaneRegistra
   }),
   createRoutes: createOllamaControlPlaneRoutes,
 });
+
+export type OllamaControlPlaneRoutes = ReturnType<typeof createOllamaControlPlaneRoutes>;

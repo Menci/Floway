@@ -27,7 +27,7 @@ interface VertexUpstreamState {
   accessToken: { expiresAt: number } | null;
 }
 
-type VertexDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
+export type VertexDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   kind: 'vertex';
   config: VertexUpstreamConfig;
   manual_models: UpstreamModelConfig[];

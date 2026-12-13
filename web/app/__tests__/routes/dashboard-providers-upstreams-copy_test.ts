@@ -1,7 +1,11 @@
 import { expect, test, vi } from 'vitest';
 
 import { clientLoader } from '../../src/routes/dashboard-providers-upstreams-copy';
-import { kimiCodeRecord } from '../components/upstreams/kimi-code-fixture';
+import { upstreamRecord } from '../api/upstream-fixture';
+import {
+  createMockUpstreamWebRegistration,
+  withMockUpstreamWebRegistrations,
+} from '@floway-dev/upstream-web/testing';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), loadAux: vi.fn() }));
 vi.mock('../../src/routes/guards', () => ({ requireDashboardAdmin: vi.fn() }));
@@ -14,13 +18,39 @@ vi.mock('../../src/components/upstream-editor/data', async importOriginal => ({
   loadEditorAux: mocks.loadAux,
 }));
 
-test('copies Kimi Code connection settings and clears account and quota readings', async () => {
-  const source = kimiCodeRecord();
+test('delegates copy cloning to the owning registration and resets identity, hue, and refresh interval', async () => {
+  const source = upstreamRecord('up_copy', {
+    name: 'Source',
+    hue: 210,
+    usage_refresh_interval_minutes: 15,
+    kind: 'custom',
+    config: {
+      baseUrl: 'https://api.example.com',
+      apiKey: 'sk-test',
+      endpoints: { openaiChatCompletions: {} },
+      ingressHeadersRules: [],
+      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      openaiResponsesRetentionSeconds: 0,
+    },
+    manual_models: [],
+    state: null,
+  });
+  const registration = createMockUpstreamWebRegistration('custom', {
+    cloneForCopy: (record, base) => ({
+      ...base,
+      kind: 'custom',
+      config: structuredClone(record.config),
+      state: null,
+    }),
+  });
+
   mocks.get.mockResolvedValue({ data: source, error: null });
   mocks.list.mockResolvedValue({ data: [source], error: null });
   mocks.loadAux.mockResolvedValue({ proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' } });
-  const loaded = await clientLoader({ params: { id: source.id } } as Parameters<typeof clientLoader>[0]);
-  expect(loaded.record).toMatchObject({ id: '', kind: 'kimi-code', config: source.config, state: null });
+
+  const loaded = await withMockUpstreamWebRegistrations([registration], () =>
+    clientLoader({ params: { id: source.id } } as Parameters<typeof clientLoader>[0]));
+  expect(loaded.record).toMatchObject({ id: '', kind: 'custom', config: source.config, state: null });
   expect(loaded.record.config).not.toBe(source.config);
   expect(loaded.record.hue).not.toBe(source.hue);
   expect(loaded.record.usage_refresh_interval_minutes).toBe(0);

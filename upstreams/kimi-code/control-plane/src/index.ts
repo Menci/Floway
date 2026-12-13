@@ -37,7 +37,7 @@ type KimiCodeUpstreamConfig = Omit<StoredKimiCodeUpstreamConfig, 'apiKey'> & {
   apiKeySet?: boolean;
 };
 
-type KimiCodeDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
+export type KimiCodeDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   kind: 'kimi-code';
   config: KimiCodeUpstreamConfig;
   state: StoredKimiCodeUpstreamState | null;
@@ -116,3 +116,5 @@ export const kimiCodeControlPlaneRegistration = defineUpstreamControlPlaneRegist
   }),
   createRoutes: createKimiCodeControlPlaneRoutes,
 });
+
+export type KimiCodeControlPlaneRoutes = ReturnType<typeof createKimiCodeControlPlaneRoutes>;

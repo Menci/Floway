@@ -165,7 +165,7 @@ function RecordDetail({ record, collected, upstreamCollected }: { record: DumpRe
           <div className={`${TIGHT_STACK_CLASS} content-start min-w-0`}>
             <dt><Text size={200} className="text-fui-fg3">{t('requests.upstreamKind')}</Text></dt>
             <dd className="m-0 min-h-6 flex items-center">
-              <Text size={300}>{t(`upstreams.kinds.${record.meta.upstream.kind}.label`)}</Text>
+              <Text size={300}>{t(`upstreamVendors.${record.meta.upstream.kind}.kind.label`)}</Text>
             </dd>
           </div>
           <div className={`${TIGHT_STACK_CLASS} content-start min-w-0`}>

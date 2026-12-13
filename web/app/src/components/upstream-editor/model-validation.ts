@@ -1,14 +1,10 @@
 import { pricingEntryDraftsFor, pricingIsValid } from './pricing-model';
+import { upstreamWebRegistry } from '../../upstreams';
 import { kindForEndpoints } from '@floway-dev/protocols/common';
-import { validateUpstreamPath, modelsField, type UpstreamKind, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
-import { isAnthropicVertexModelId, isValidVertexModelId, isVertexEndpointKey } from '@floway-dev/upstream-vertex-shared';
+import { modelsField, validateUpstreamPath, type UpstreamKind, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import type { ModelValidationField, ModelValidationIssue } from '@floway-dev/upstream-web';
 
-export type ModelValidationField = 'configuration' | 'endpoints' | 'pricing' | 'reasoning' | 'rerankTarget' | 'decisionTarget' | 'upstreamModelId';
-
-export interface ModelValidationIssue {
-  field: ModelValidationField;
-  message: string;
-}
+export type { ModelValidationField, ModelValidationIssue };
 
 export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind: UpstreamKind): ModelValidationIssue[] => {
   const issues: ModelValidationIssue[] = [];
@@ -20,18 +16,9 @@ export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind: 
     issues.push({ field: 'endpoints', message: 'models.editor.endpointsRequired' });
   }
 
-  if (upstreamKind === 'vertex') {
-    const validVertexId = hasUpstreamModelId && isValidVertexModelId(model.upstreamModelId);
-    if (hasUpstreamModelId && !validVertexId) {
-      issues.push({ field: 'upstreamModelId', message: 'models.editor.vertexModelIdInvalid' });
-    }
-    if (model.kind !== 'chat') {
-      issues.push({ field: 'configuration', message: 'models.editor.vertexChatOnly' });
-    } else if (Object.keys(model.endpoints).some(key => !isVertexEndpointKey(key))) {
-      issues.push({ field: 'endpoints', message: 'models.editor.vertexEndpointsInvalid' });
-    } else if (model.endpoints.anthropicMessages !== undefined && validVertexId && !isAnthropicVertexModelId(model.upstreamModelId)) {
-      issues.push({ field: 'endpoints', message: 'models.editor.vertexAnthropicPublisher' });
-    }
+  const vendorValidator = upstreamWebRegistry.get(upstreamKind).validateManualModel;
+  if (vendorValidator !== undefined) {
+    issues.push(...vendorValidator(model, hasUpstreamModelId));
   }
 
   const effectiveKind = Object.keys(model.endpoints).length === 0 ? null : kindForEndpoints(model.endpoints);

@@ -37,7 +37,7 @@ interface CopilotUpstreamState {
   quotaSnapshot: CopilotQuotaSnapshotEntry | null;
 }
 
-type CopilotDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
+export type CopilotDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   kind: 'copilot';
   config: CopilotUpstreamConfig;
   state: CopilotUpstreamState | StoredCopilotUpstreamState | null;
@@ -109,3 +109,5 @@ export const copilotControlPlaneRegistration = defineUpstreamControlPlaneRegistr
   }),
   createRoutes: createCopilotControlPlaneRoutes,
 });
+
+export type CopilotControlPlaneRoutes = ReturnType<typeof createCopilotControlPlaneRoutes>;
