@@ -90,7 +90,7 @@ const leadingFingerprintBytes = (
   const inline = inlineFingerprintBytes(extractFirstUserText(body));
   if (inline !== null) return inline;
   if (firstUserTextOverride !== undefined) return encoder.encode(firstUserTextOverride);
-  throw new Error('Cannot compute Claude Code version fingerprint from spilled LazyText without a fileStore');
+  throw new Error('Cannot compute Claude Code version fingerprint from spilled LazyText; unspill before calling');
 };
 
 // SHA-256(salt + body-derived 3 bytes + version), first 3 hex chars. The

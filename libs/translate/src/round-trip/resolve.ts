@@ -8,6 +8,7 @@ import {
   unspillAllLazyText,
   type LazyTextBlobStore,
   type TextValue,
+  type UnspilledText,
 } from '@floway-dev/protocols/common';
 
 export interface SidecarOccurrence<Turn> {
@@ -15,9 +16,9 @@ export interface SidecarOccurrence<Turn> {
   readonly withoutSidecar: () => Turn;
 }
 
-export interface SidecarRecognition<RawTurn, UnspilledTurn = RawTurn> {
+export interface SidecarRecognition<RawTurn> {
   readonly inspect: (turn: RawTurn) => SidecarOccurrence<RawTurn>[];
-  readonly verify: (turn: UnspilledTurn, digest: RoundTripTurnDigest, version: number) => Promise<boolean>;
+  readonly verify: (turn: UnspilledText<RawTurn>, digest: RoundTripTurnDigest, version: number) => Promise<boolean>;
   readonly collectCandidates: (turn: RawTurn) => ReplayContent[];
 }
 
@@ -25,13 +26,12 @@ export const roundTripAssistantTurn = async <
   Source extends keyof InputAssistantTurnByProtocol,
   Target extends keyof InputAssistantTurnByProtocol,
   RawSourceTurn,
-  UnspilledSourceTurn = RawSourceTurn,
 >(
   source: Source,
   target: Target,
   turn: RawSourceTurn,
   codec: SidecarCodec,
-  recognition: SidecarRecognition<RawSourceTurn, UnspilledSourceTurn>,
+  recognition: SidecarRecognition<RawSourceTurn>,
   fileStore?: LazyTextBlobStore,
 ): Promise<InputAssistantTurnFor<Target, TextValue> | undefined> => {
   const { inspect, verify, collectCandidates } = recognition;
@@ -45,7 +45,7 @@ export const roundTripAssistantTurn = async <
   if (selected === undefined || !hasRoundTripTarget(selected.sidecar, target)) return undefined;
   const rawSourceTurn = selected.carrier.withoutSidecar();
   const blobCache = new Map<string, Promise<string>>();
-  const sourceTurn = await unspillAllLazyText(rawSourceTurn, fileStore, blobCache) as unknown as UnspilledSourceTurn;
+  const sourceTurn = await unspillAllLazyText(rawSourceTurn, fileStore, blobCache);
   if (!(await verify(sourceTurn, selected.sidecar.sourceTurnDigest, selected.sidecar.v))) return undefined;
   const resolved = await restoreAssistantTurn(
     target,

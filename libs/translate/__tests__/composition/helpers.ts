@@ -57,7 +57,7 @@ const resolveReadingTurns = async <
 >(
   source: {
     readonly name: SrcName;
-    readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<SrcName, TextValue>, SourceAssistantTurnFor<SrcName>>;
+    readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<SrcName, TextValue>>;
   },
   target: { readonly name: TgtName },
   reading: SourceReading<SourceAssistantTurnFor<SrcName, TextValue>>,

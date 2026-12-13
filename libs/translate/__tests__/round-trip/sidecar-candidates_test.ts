@@ -9,13 +9,14 @@ import { type AssistantTurnProtocol } from '../../src/round-trip/input-assistant
 import { roundTripAssistantTurn, type SidecarOccurrence } from '../../src/round-trip/resolve.ts';
 import { encodeRoundTripSidecar } from '../../src/round-trip/sidecar.ts';
 import type { RoundTripTurnDigest } from '../../src/round-trip/turn-digest.ts';
+import type { UnspilledText } from '@floway-dev/protocols/common';
 
 const sourceCase = <Turn>(
   source: AssistantTurnProtocol,
   makeTurn: (carriers: string[]) => Turn,
   inspect: (turn: Turn) => SidecarOccurrence<Turn>[],
   compute: (turn: Turn) => Promise<RoundTripTurnDigest>,
-  verify: (turn: Turn, check: RoundTripTurnDigest, version: number) => Promise<boolean>,
+  verify: (turn: UnspilledText<Turn>, check: RoundTripTurnDigest, version: number) => Promise<boolean>,
 ) => ({
   source,
   run: async (scenario: 'middle' | 'foreign' | 'wrong-direction' | 'duplicate' | 'different-targets' | 'malformed') => {

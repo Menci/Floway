@@ -82,7 +82,7 @@ const firstUserMessageText = (
   const parts = firstUserMessageTextParts(messages);
   for (const part of parts) {
     if (isLazyText(part)) {
-      throw new Error('Cannot derive Claude Code session_id from spilled LazyText without a fileStore');
+      throw new Error('Cannot derive Claude Code session_id from spilled LazyText; unspill before calling');
     }
   }
   return (parts as readonly string[]).join('\n');
