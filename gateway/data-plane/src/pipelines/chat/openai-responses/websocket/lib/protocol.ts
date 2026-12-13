@@ -1,5 +1,5 @@
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
-import type { BufferedHttpBody } from '@floway-dev/protocols/common';
+import type { BufferedHttpBody, TextValue } from '@floway-dev/protocols/common';
 import {
   canonicalizeOpenAIResponsesPayload,
   type CanonicalOpenAIResponsesPayload,
@@ -43,7 +43,7 @@ export const parseWebSocketCreateFrame = (text: string):
     readonly ok: true;
     readonly eventId: string | undefined;
     readonly modelId: string;
-    readonly payload: CanonicalOpenAIResponsesPayload;
+    readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   }
   | {
     readonly ok: false;

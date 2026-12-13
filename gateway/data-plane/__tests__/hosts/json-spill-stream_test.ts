@@ -17,7 +17,7 @@ import {
   encodeBase64,
   isLazyText,
   isRawNumber,
-  materializeLazyTextInValue,
+  loadAllLazyText,
   parseJSONWithRawNumbers,
   type ExternalBlobEncoding,
   type LazyText,
@@ -304,7 +304,7 @@ describe('parseJsonStreamWithSpill', () => {
     }
 
     // Materializing the full parsed object reproduces the exact original payload.
-    expect(await materializeLazyTextInValue(parsed, harness.fileStore)).toEqual(payload);
+    expect(await loadAllLazyText(parsed, harness.fileStore)).toEqual(payload);
   });
 
   it('recovers cleanly with bit-exact UTF-8 fallback when a > 32 KiB canonical Base64 prefix turns non-Base64, non-mod-4, bad-padding, or post-padding text', async () => {
@@ -363,7 +363,7 @@ describe('parseJsonStreamWithSpill', () => {
       expect(await backing.get(discarded)).toBeNull();
     }
 
-    expect(await materializeLazyTextInValue(parsed, backing)).toEqual(payload);
+    expect(await loadAllLazyText(parsed, backing)).toEqual(payload);
   });
 
   it('respects allowedRootKeys so top-level defaults stay inline while input spills', async () => {
@@ -390,7 +390,7 @@ describe('parseJsonStreamWithSpill', () => {
     expect(parsed.instructions).toBe(big);
     expect(isLazyText(parsed.input[0]!.content)).toBe(true);
     expect(harness.activeKeys.size).toBe(1);
-    expect(await materializeLazyTextInValue(parsed, harness.fileStore)).toEqual(payload);
+    expect(await loadAllLazyText(parsed, harness.fileStore)).toEqual(payload);
   });
 
   it('rejects empty, malformed JSON, and invalid UTF-8 inputs with structured errors and aborts in-flight spills', async () => {
@@ -571,7 +571,7 @@ describe('parseJsonStreamWithSpill', () => {
     expect(isLazyText(parsed.commaLessData)).toBe(true);
     const ref = await referenceLazyValue(payload) as Record<string, unknown>;
     expect(stripFileKeys(parsed.commaLessData as LazyText)).toEqual(stripFileKeys(ref.commaLessData as LazyText));
-    expect(await materializeLazyTextInValue(parsed.commaLessData, harness.fileStore)).toBe(commaLessData);
+    expect(await loadAllLazyText(parsed.commaLessData, harness.fileStore)).toBe(commaLessData);
 
     // 4. FileStore.putStream that cancels `body` and awaits async cleanup before rejecting
     // must be awaited to completion and surface the causal error (not a generic stream close error).

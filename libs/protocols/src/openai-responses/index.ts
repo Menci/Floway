@@ -169,17 +169,17 @@ export type OpenAIResponsesInputMessage<TText extends TextValue = string> = Open
 // and translator boundaries normalize it before internal item processing so the
 // canonical union remains explicitly discriminated.
 // https://github.com/openai/openai-node/blob/61539248cbe04665de68a71e6fd878127ae4db87/src/resources/responses/responses.ts#L697-L721
-export type OpenAIResponsesEasyInputMessage = Omit<OpenWire<Official.EasyInputMessage>, 'content'> & CodexInternalChatMessageMetadata & {
-  content: string | OpenAIResponsesInputContent[];
+export type OpenAIResponsesEasyInputMessage<TText extends TextValue = string> = Omit<OpenWire<Official.EasyInputMessage>, 'content'> & CodexInternalChatMessageMetadata & {
+  content: TText | OpenAIResponsesInputContent<TText>[];
 };
 
-export type OpenAIResponsesRequestInputItem =
-  | OpenAIResponsesEasyInputMessage
-  | CanonicalOpenAIResponsesInputItem;
+export type OpenAIResponsesRequestInputItem<TText extends TextValue = string> =
+  | OpenAIResponsesEasyInputMessage<TText>
+  | CanonicalOpenAIResponsesInputItem<TText>;
 
-export type OpenAIResponsesRequestPayloadEx = Omit<OpenAIResponsesPayloadEx, 'input'> & {
+export type OpenAIResponsesRequestPayloadEx<TText extends TextValue = string> = Omit<OpenAIResponsesPayloadEx, 'input'> & {
   model?: string;
-  input?: string | OpenAIResponsesRequestInputItem[];
+  input?: TText | OpenAIResponsesRequestInputItem<TText>[];
 };
 
 export type CanonicalOpenAIResponsesPayload<TText extends TextValue = string> = Omit<OpenAIResponsesPayloadEx, 'input'> & {

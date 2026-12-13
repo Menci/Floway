@@ -9,7 +9,7 @@ export const isCodexAudioReference = (part: object): part is { audio_url: TextVa
 // out the validated client `model` so the canonical payload stays model-free.
 export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
   readonly model: string;
-  readonly payload: CanonicalOpenAIResponsesPayload;
+  readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
 } | {
   readonly error: { readonly message: string; readonly param?: string; readonly code?: string };
 } => {
@@ -20,7 +20,7 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
       && typeof (breakpoint as Record<string, unknown>).mode === 'string';
   };
 
-  const isImplicitEasyInputMessage = (item: unknown): item is OpenAIResponsesEasyInputMessage & { type?: undefined } => {
+  const isImplicitEasyInputMessage = (item: unknown): item is OpenAIResponsesEasyInputMessage<TextValue> & { type?: undefined } => {
     if (typeof item !== 'object' || item === null) return false;
     const message = item as Record<string, unknown>;
     if (message.type !== undefined) return false;
@@ -50,7 +50,7 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
   if (typeof value !== 'object' || value === null) {
     return { error: { message: 'OpenAI Responses payload must be an object.' } };
   }
-  const payload = value as OpenAIResponsesRequestPayloadEx;
+  const payload = value as OpenAIResponsesRequestPayloadEx<TextValue>;
   // https://github.com/mattermost/mattermost-plugin-agents/issues/476
   const model: unknown = payload.model;
   if (typeof model !== 'string' || model.length === 0) {
@@ -79,10 +79,10 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
     };
   }
   const { model: _model, ...rest } = payload;
-  const canonical: CanonicalOpenAIResponsesPayload = { ...rest, input: [] };
+  const canonical: CanonicalOpenAIResponsesPayload<TextValue> = { ...rest, input: [] };
   const items = canonical.input;
   if (isTextValue(input)) {
-    items.push({ type: 'message', role: 'user', content: input as string });
+    items.push({ type: 'message', role: 'user', content: input });
   } else {
     for (const [index, item] of input.entries()) {
       if (isImplicitEasyInputMessage(item)) {
@@ -93,7 +93,7 @@ export const canonicalizeOpenAIResponsesPayload = (value: unknown): {
         if ((item as { type?: unknown }).type === 'web_search_call' && Object.hasOwn(item, 'results')) {
           return { error: { message: 'OpenAI Responses input web_search_call items must not include results.', param: `input[${index}].results` } };
         }
-        items.push(item as CanonicalOpenAIResponsesInputItem);
+        items.push(item as CanonicalOpenAIResponsesInputItem<TextValue>);
       }
     }
   }
