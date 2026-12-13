@@ -32,6 +32,20 @@ const deferred = <T>() => {
   return { promise, resolve, reject };
 };
 
+// Await `called` before advancing fake timers: reading multipart `File` bodies
+// turns the real event loop (Node's `BlobReader` uses internal `setImmediate`),
+// so ticking before upstream `fetch` is reached can outrun grace-timer setup.
+// https://github.com/nodejs/node/blob/d818f1a89471e73fe9d139b743784b7a9d24224c/lib/internal/blob.js#L574-L579
+const mockPendingFetch = () => {
+  const upstream = deferred<Response>();
+  const called = deferred<AbortSignal | undefined>();
+  vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_input, init) => {
+    called.resolve(init?.signal ?? undefined);
+    return upstream.promise;
+  });
+  return { upstream, called: called.promise };
+};
+
 const setupAllProtocolUpstream = async () => {
   const ctx = await setupAppTest({ clientSettings: {} });
   await ctx.repo.upstreams.deleteAll();
@@ -266,10 +280,10 @@ test.each(PROTOCOL_CASES)(
 
     const time = new FakeTime();
     try {
-      const pendingUpstream = deferred<Response>();
-      vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingUpstream.promise);
+      const { upstream: pendingUpstream, called: upstreamCalled } = mockPendingFetch();
 
       const responsePromise = requestApp(testCase.path, testCase.makeInit(apiKey.key));
+      await upstreamCalled;
       await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
       const response = await responsePromise;
       expect(response.status).toBe(200);
@@ -285,9 +299,9 @@ test.each(PROTOCOL_CASES)(
       expect(rest).toContain(testCase.expectedSuccessSnippet);
       await flushBackground();
 
-      const pendingFailure = deferred<Response>();
-      vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingFailure.promise);
+      const { upstream: pendingFailure, called: failureCalled } = mockPendingFetch();
       const failedPromise = requestApp(testCase.path, testCase.makeInit(apiKey.key));
+      await failureCalled;
       await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
       const failedResponse = await failedPromise;
       expect(failedResponse.status).toBe(200);
@@ -315,13 +329,13 @@ test('user-scope earlyStreamResponse Off overrides global On and preserves upstr
 
   const time = new FakeTime();
   try {
-    const pendingFailure = deferred<Response>();
-    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingFailure.promise);
+    const { upstream: pendingFailure, called: failureCalled } = mockPendingFetch();
     const responsePromise = requestApp('/v1/responses', {
       method: 'POST',
       headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
       body: JSON.stringify({ model: 'omni-chat', input: 'hi', stream: true }),
     });
+    await failureCalled;
     await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
     pendingFailure.resolve(Response.json({ error: { message: 'upstream failed' } }, { status: 429 }));
     const response = await responsePromise;
@@ -340,13 +354,13 @@ test('slow transport failure past grace period emits periodic keepalive and prot
 
   const time = new FakeTime();
   try {
-    const pendingTransport = deferred<Response>();
-    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingTransport.promise);
+    const { upstream: pendingTransport, called: transportCalled } = mockPendingFetch();
     const errPromise = requestApp('/v1/responses', {
       method: 'POST',
       headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
       body: JSON.stringify({ model: 'omni-chat', input: 'hi', stream: true }),
     });
+    await transportCalled;
     await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
     const errRes = await errPromise;
     expect(errRes.status).toBe(200);
@@ -363,17 +377,13 @@ test('slow transport failure past grace period emits periodic keepalive and prot
     expect(errorTail).toContain('upstream socket reset');
     await flushBackground();
 
-    let upstreamSignal: AbortSignal | undefined;
-    const pendingCancel = deferred<Response>();
-    vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_input, init) => {
-      upstreamSignal = init?.signal ?? undefined;
-      return pendingCancel.promise;
-    });
+    const { upstream: pendingCancel, called: cancelCalled } = mockPendingFetch();
     const cancelPromise = requestApp('/v1/chat/completions', {
       method: 'POST',
       headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
       body: JSON.stringify({ model: 'omni-chat', messages: [{ role: 'user', content: 'hi' }], stream: true }),
     });
+    const upstreamSignal = await cancelCalled;
     await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
     const cancelRes = await cancelPromise;
     expect(cancelRes.status).toBe(200);
@@ -449,9 +459,9 @@ test('openaiResponsesPingKeepAlive switches OpenAI Responses keepalives to event
     await repo.clientSettings.save('user', String(apiKey.userId), {
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
     });
-    const pendingUpstream = deferred<Response>();
-    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingUpstream.promise);
+    const { upstream: pendingUpstream, called: upstreamCalled } = mockPendingFetch();
     const earlyPromise = makeRequest();
+    await upstreamCalled;
     await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
     const earlyRes = await earlyPromise;
     expect(earlyRes.status).toBe(200);

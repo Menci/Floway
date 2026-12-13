@@ -4,8 +4,6 @@
 // in the repository — not even one that is only trusted by a test. Generating
 // the chain per run keeps the fixtures out of version control and lets each
 // test shape the SAN set it needs.
-import { webcrypto } from 'node:crypto';
-
 import {
   BasicConstraintsExtension,
   ExtendedKeyUsage,
@@ -52,7 +50,7 @@ export interface TestCertificateOptions {
 export const createTestCertificateChain = async (
   options: TestCertificateOptions = {},
 ): Promise<TestCertificateChain> => {
-  const caKeys = await webcrypto.subtle.generateKey(ALGORITHM, true, ['sign', 'verify']);
+  const caKeys = await crypto.subtle.generateKey(ALGORITHM, true, ['sign', 'verify']);
   const ca = await X509CertificateGenerator.createSelfSigned({
     serialNumber: '01',
     name: 'CN=Floway test CA',
@@ -66,7 +64,7 @@ export const createTestCertificateChain = async (
     ],
   });
 
-  const leafKeys = await webcrypto.subtle.generateKey(ALGORITHM, true, ['sign', 'verify']);
+  const leafKeys = await crypto.subtle.generateKey(ALGORITHM, true, ['sign', 'verify']);
   const leaf = await X509CertificateGenerator.create({
     serialNumber: '02',
     subject: 'CN=unrelated.example',
@@ -90,6 +88,6 @@ export const createTestCertificateChain = async (
   return {
     ca: ca.toString('pem'),
     leaf: leaf.toString('pem'),
-    key: toPem('PRIVATE KEY', await webcrypto.subtle.exportKey('pkcs8', leafKeys.privateKey)),
+    key: toPem('PRIVATE KEY', await crypto.subtle.exportKey('pkcs8', leafKeys.privateKey)),
   };
 };
