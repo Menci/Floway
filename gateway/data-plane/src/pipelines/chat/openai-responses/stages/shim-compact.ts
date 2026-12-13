@@ -1,3 +1,4 @@
+import type { GatewayServices } from '../../../common/index.ts';
 import type { UpstreamTranslationMeta } from '../../common/index.ts';
 import {
   collectOpenAIResponsesStreamToResult,
@@ -12,6 +13,7 @@ import {
   defineStep,
   optional,
   required,
+  service,
 } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -36,6 +38,7 @@ const compactResponseSlots = () => ({
 // compact-decrypt is active.
 export const shimOpenAIResponsesCompactStage = defineStep({
   name: 'gateway:openai-responses:shim-compact',
+  services: service<GatewayServices>(),
   request: {
     needs: {
       model: required<UpstreamModel>(),
@@ -67,6 +70,7 @@ export const shimOpenAIResponsesCompactStage = defineStep({
       : req.model.options.openaiResponsesCompaction;
 
     if (compaction === 'shim') {
+      scope.services.responsesSession.suppressCompletedLink();
       const simulated = await runSimulatedCompaction({
         originalPayload: expanded,
         scope,
@@ -90,6 +94,7 @@ export const shimOpenAIResponsesCompactStage = defineStep({
       return await scope.next(expandedReq);
     }
 
+    scope.services.responsesSession.suppressCompletedLink();
     const nativeCall = scope.next(expandedReq);
     let nativeHead: HttpResponseHead;
     let nativeResponse: OpenAIResponsesResultEx;

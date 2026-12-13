@@ -4,6 +4,7 @@ import {
   serializeOpenAIResponsesStreamItemsStage,
 } from './dispatch.ts';
 import { operationErrorToOpenAIResponsesErrorEvent } from './lib/errors.ts';
+import { openaiResponsesSessionSpace } from './lib/mode1.ts';
 import {
   collectOpenAIResponsesCompactStreamStage,
   collectOpenAIResponsesStreamStage,
@@ -36,6 +37,7 @@ export const openaiResponsesRoute = defineHttpRoute(
       gatewaySpace,
       protocolOpSpaces.openaiResponses,
       chatTranslationSpace,
+      openaiResponsesSessionSpace,
     ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
@@ -64,6 +66,7 @@ export const openaiResponsesCompactRoute = defineHttpRoute(
       gatewaySpace,
       protocolOpSpaces.openaiResponses,
       chatTranslationSpace,
+      openaiResponsesSessionSpace,
     ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,

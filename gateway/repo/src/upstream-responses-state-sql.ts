@@ -118,6 +118,49 @@ export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo
     return requireChanges(result, `upstreamResponsesState.deleteAncestors(${upstreamId}, ${apiKeyId})`);
   }
 
+  async deleteAncestorsByResponseIds(
+    upstreamId: string,
+    apiKeyId: string,
+    responseIds: readonly string[],
+  ): Promise<number> {
+    const unique = [...new Set(responseIds)];
+    if (unique.length === 0) return 0;
+    const result = await this.db
+      .prepare(
+        `WITH RECURSIVE ancestors(prefix_hash, parent_prefix_hash, depth) AS (
+           SELECT prefix_hash, parent_prefix_hash, 0
+           FROM upstream_responses_state
+           WHERE upstream_id = ?
+             AND api_key_id = ?
+             AND response_id IN (SELECT value FROM json_each(?))
+           UNION ALL
+           SELECT s.prefix_hash, s.parent_prefix_hash, a.depth + 1
+           FROM ancestors AS a
+           JOIN upstream_responses_state AS s
+             ON s.upstream_id = ?
+            AND s.api_key_id = ?
+            AND s.prefix_hash = a.parent_prefix_hash
+           WHERE a.depth < ?
+         )
+         DELETE FROM upstream_responses_state
+         WHERE upstream_id = ?
+           AND api_key_id = ?
+           AND prefix_hash IN (SELECT prefix_hash FROM ancestors)`,
+      )
+      .bind(
+        upstreamId,
+        apiKeyId,
+        JSON.stringify(unique),
+        upstreamId,
+        apiKeyId,
+        MAX_ANCESTOR_DELETE_DEPTH,
+        upstreamId,
+        apiKeyId,
+      )
+      .run();
+    return requireChanges(result, `upstreamResponsesState.deleteAncestorsByResponseIds(${upstreamId}, ${apiKeyId})`);
+  }
+
   async deleteExpiredBatch(nowMs: number, limit: number): Promise<number> {
     const result = await this.db
       .prepare(

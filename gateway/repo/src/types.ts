@@ -562,6 +562,12 @@ export interface OpenAIResponsesItemsRepo {
     earliestVisibleCutoff: number,
     polyHashKey: PolyHashKey,
   ): Promise<void>;
+  refreshManyByIds(
+    apiKeyId: string,
+    ids: readonly string[],
+    refreshedAt: number,
+    earliestVisibleCutoff: number,
+  ): Promise<{ readonly minRefreshedAt: number }>;
   deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number>;
   findOldestRefreshedAt(apiKeyId: string): Promise<number | null>;
   deleteAll(): Promise<void>;
@@ -609,10 +615,42 @@ export interface UpstreamResponsesStateBackend {
   ): Promise<UpstreamResponsesStateMatch | null>;
   upsert(record: StoredUpstreamResponsesState): Promise<void>;
   deleteAncestors(upstreamId: string, apiKeyId: string, prefixHash: string): Promise<number>;
+  deleteAncestorsByResponseIds(
+    upstreamId: string,
+    apiKeyId: string,
+    responseIds: readonly string[],
+  ): Promise<number>;
 }
 
 export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBackend {
   deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
+}
+
+export interface StoredResponsesUpstreamLink {
+  readonly apiKeyId: string;
+  readonly downstreamResponseId: string;
+  readonly upstreamId: string;
+  readonly upstreamSessionKey: string;
+  readonly upstreamModelId: string;
+  readonly upstreamResponseId: string;
+  readonly parentDownstreamResponseId: string | null;
+  readonly expiresAt: number;
+  readonly createdAt: number;
+}
+
+export interface ResponsesUpstreamLinksRepo {
+  lookup(
+    apiKeyId: string,
+    downstreamResponseId: string,
+    nowMs: number,
+  ): Promise<StoredResponsesUpstreamLink | null>;
+  upsert(record: StoredResponsesUpstreamLink): Promise<void>;
+  delete(apiKeyId: string, downstreamResponseId: string): Promise<boolean>;
+  deleteAncestors(apiKeyId: string, downstreamResponseId: string): Promise<readonly string[]>;
+  deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
+  deleteExpiredBatchForKey(apiKeyId: string, nowMs: number, limit: number): Promise<number>;
+  findOldestExpiresAt(apiKeyId: string): Promise<number | null>;
+  deleteAll(): Promise<void>;
 }
 
 export interface SpilledFilesRepo {
@@ -678,6 +716,7 @@ export interface Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: OpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: OpenAIResponsesSnapshotsRepo;
+  responsesUpstreamLinks: ResponsesUpstreamLinksRepo;
   upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;

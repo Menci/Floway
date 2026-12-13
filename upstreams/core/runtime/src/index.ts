@@ -97,7 +97,11 @@ export {
 } from './pipeline/stages/decode-protocol-response.ts';
 export type { DecodeOpenAIResponsesCompactFn } from './pipeline/stages/decode-protocol-response.ts';
 
-export { deriveUpstreamResponsesPrefixHashKey } from './pipeline/lib/openai-responses-session.ts';
+export {
+  classifyOpenAIResponsesPreviousResponseMismatch,
+  computeUpstreamResponsesSessionKey,
+  deriveUpstreamResponsesPrefixHashKey,
+} from './pipeline/lib/openai-responses-session.ts';
 export { createManageOpenAIResponsesSessionStage } from './pipeline/stages/manage-openai-responses-session.ts';
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';
@@ -133,6 +137,7 @@ export type {
 } from './pipeline/space.ts';
 
 export type {
+  UpstreamResponsesCompletedLink,
   UpstreamResponsesSessionMatch,
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
@@ -145,6 +150,7 @@ export type {
 
 export { upstreamRegistry, upstreamRequiresNetworkForModels } from './registry.ts';
 export type {
+  OpenAIResponsesSessionPolicy,
   UpstreamGetModelsOptions,
   UpstreamRegistration,
 } from './registry.ts';

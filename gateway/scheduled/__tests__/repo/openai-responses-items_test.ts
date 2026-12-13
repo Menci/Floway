@@ -466,3 +466,45 @@ test('SQL hydration retries with every current item identity column after a repl
 
   expect(await repo.openaiResponsesItems.lookupMany(replacement.apiKeyId, [replacement.id], 0)).toEqual([replacement]);
 });
+
+describe.each(backends)('%s OpenAI Responses refreshManyByIds', (backend, makeRepo) => {
+  test('updates refreshed_at by ID without reading payloads or FileStore blobs and throws when an ID is missing', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(atDay(1));
+    const files = new MemoryFileStore();
+    initFileStore(files);
+    const repo = backend === 'sql' ? new SqlRepo(await createSqliteTestDb(), files) : await makeRepo();
+    await saveKeyWithRetention(repo, 7 * RETENTION_SECONDS);
+
+    const spilled = storedItem('msg-spilled-refresh', atDay(1), [
+      { type: 'input_image', image_url: makeBase64DataUrl('image/png', 36 * 1024, 7) },
+    ]);
+    const inline = storedItem('msg-inline-refresh', atDay(2), 'hello');
+    await repo.openaiResponsesItems.insertMany([spilled, inline], 0, TEST_POLY_KEY);
+
+    const getSpy = vi.spyOn(files, 'get');
+    const getStreamSpy = vi.spyOn(files, 'getStream');
+
+    vi.setSystemTime(atDay(5, 12_345));
+    const refreshed = await repo.openaiResponsesItems.refreshManyByIds(
+      'key-a',
+      [spilled.id, inline.id],
+      atDay(5, 12_345),
+      atDay(1),
+    );
+    expect(refreshed).toEqual({ minRefreshedAt: atDay(5) });
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    expect(getStreamSpy).toHaveBeenCalledTimes(0);
+
+    // Items are now visible under a cutoff that would have excluded Day 1 & Day 2.
+    const visible = await repo.openaiResponsesItems.lookupMany('key-a', [spilled.id, inline.id], atDay(5));
+    expect(visible.map(item => [item.id, item.refreshedAt])).toEqual([
+      [spilled.id, atDay(5)],
+      [inline.id, atDay(5)],
+    ]);
+
+    await expect(
+      repo.openaiResponsesItems.refreshManyByIds('key-a', [spilled.id, 'msg-missing'], atDay(6), atDay(5)),
+    ).rejects.toThrow('OpenAI Responses item disappeared before retention refresh: msg-missing');
+  });
+});

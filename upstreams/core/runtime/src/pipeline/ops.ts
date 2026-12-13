@@ -116,6 +116,7 @@ export interface ProtocolOpMap {
     readonly request: {
       payload: CanonicalOpenAIResponsesPayload;
       action: OpenAIResponsesAction;
+      mode1UpstreamResponseId?: string;
     };
     readonly response: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>;
     readonly error: OpenAIResponsesErrorBodyEx;

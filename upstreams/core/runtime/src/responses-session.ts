@@ -14,6 +14,14 @@ export interface UpstreamResponsesSessionRecord {
   readonly expiresAt: number;
 }
 
+export interface UpstreamResponsesCompletedLink {
+  readonly upstreamId: string;
+  readonly upstreamSessionKey: string;
+  readonly upstreamModelId: string;
+  readonly upstreamResponseId: string;
+  readonly expiresAt: number;
+}
+
 // Caller-scoped persistence contract for upstream OpenAI Responses prefix
 // chaining (`previous_response_id`). Hosts bind caller isolation (such as a
 // gateway API key) and its `Poly130` prefix-hash key when constructing
@@ -28,4 +36,7 @@ export interface UpstreamResponsesSessionStore {
   ): Promise<UpstreamResponsesSessionMatch | null>;
   upsert(record: UpstreamResponsesSessionRecord): Promise<void>;
   deleteAncestors(upstreamId: string, prefixHash: string): Promise<number>;
+  deleteAncestorsByResponseIds?(upstreamId: string, responseIds: readonly string[]): Promise<number>;
+  noteCompletedResponse?(link: UpstreamResponsesCompletedLink): void;
+  isWriteSuppressedForUpstream?(upstreamId: string): boolean;
 }

@@ -25,6 +25,7 @@ import { readHttpResponseStage } from '../src/pipeline/stages/read-http-response
 import { sendHttpStage } from '../src/pipeline/stages/send-http.ts';
 import {
   upstreamRegistry,
+  type OpenAIResponsesSessionPolicy,
   type UpstreamCatalogMode,
   type UpstreamRegistration,
 } from '../src/registry.ts';
@@ -112,6 +113,17 @@ const buildMockHttpRequest = <Op extends ProtocolOp>(
     build: input => build(input, readMockConfig(input.upstream.config)),
   });
 
+const mockOpenAIResponsesSessionPolicy: OpenAIResponsesSessionPolicy = {
+  resolveRetentionSeconds: (upstream, model) =>
+    model.options.openaiResponsesStore === 'force-false'
+      ? 0
+      : (readMockConfig(upstream.config).openaiResponsesRetentionSeconds ?? 0),
+  resolveScopeKey: upstream => {
+    const config = readMockConfig(upstream.config);
+    return JSON.stringify([joinBaseAndPath(config.baseUrl, '/responses'), config.apiKey ?? '']);
+  },
+};
+
 export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMap => ({
   alphaSearch: compose({
     name: `${namePrefix}:${PROTOCOL_OPS.alphaSearch.slug}`,
@@ -175,14 +187,7 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
     stages: [
       createManageOpenAIResponsesSessionStage({
         name: `${namePrefix}:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
-        resolveRetentionSeconds: (upstream, model) =>
-          model.options.openaiResponsesStore === 'force-false'
-            ? 0
-            : (readMockConfig(upstream.config).openaiResponsesRetentionSeconds ?? 0),
-        resolveScopeKey: upstream => {
-          const config = readMockConfig(upstream.config);
-          return JSON.stringify([joinBaseAndPath(config.baseUrl, '/responses'), config.apiKey ?? '']);
-        },
+        ...mockOpenAIResponsesSessionPolicy,
       }),
       buildMockHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
         const isCompact = action === 'compact';
@@ -462,6 +467,7 @@ export interface MockUpstreamRegistrationOptions {
   readonly sameRemoteConnection?: UpstreamRegistration['sameRemoteConnection'];
   readonly runScheduledTask?: UpstreamRegistration['runScheduledTask'];
   readonly codexModelMetadata?: UpstreamRegistration['codexModelMetadata'];
+  readonly openaiResponsesSessionPolicy?: OpenAIResponsesSessionPolicy;
 }
 
 export const createMockUpstreamRegistration = (
@@ -525,6 +531,7 @@ export const createMockUpstreamRegistration = (
     ...(projectManual ? { projectManualModels: projectManual } : {}),
     ...(options.runScheduledTask ? { runScheduledTask: options.runScheduledTask } : {}),
     ...(options.codexModelMetadata ? { codexModelMetadata: options.codexModelMetadata } : {}),
+    openaiResponsesSessionPolicy: options.openaiResponsesSessionPolicy ?? mockOpenAIResponsesSessionPolicy,
   };
 };
 

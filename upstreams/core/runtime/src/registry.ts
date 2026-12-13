@@ -3,7 +3,12 @@ import type { UpstreamPipelineMap } from './pipeline/space.ts';
 import type { UpstreamRuntimeRepo } from './repo.ts';
 import type { UpstreamScheduledOptions } from './scheduled.ts';
 import type { Fetcher } from '@floway-dev/http';
-import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamOptionDefaults, UpstreamRecord } from '@floway-dev/upstream-shared';
+import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamOptionDefaults, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream-shared';
+
+export interface OpenAIResponsesSessionPolicy {
+  readonly resolveRetentionSeconds: (upstream: UpstreamSnapshot, model: UpstreamModel) => number;
+  readonly resolveScopeKey: (upstream: UpstreamSnapshot) => string;
+}
 
 export interface UpstreamGetModelsOptions {
   readonly fetcher: Fetcher;
@@ -31,6 +36,7 @@ export interface UpstreamRegistration {
   readonly projectManualModels?: (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]) => readonly UpstreamModel[];
   readonly runScheduledTask?: (record: UpstreamRecord, options: UpstreamScheduledOptions) => Promise<void>;
   readonly codexModelMetadata?: (model: UpstreamModel) => CodexModelMetadata | undefined;
+  readonly openaiResponsesSessionPolicy?: OpenAIResponsesSessionPolicy;
 }
 
 export interface UpstreamRegistry {

@@ -27,22 +27,33 @@ const findNextOpenAIResponsesCleanupAt = async (keyId: string): Promise<number |
     await repo.clientSettings.getEffectiveLayers(key.userId, key.id),
   ).openaiResponsesRetentionSeconds.value;
   if (retentionSeconds === 0) return null;
-  const [itemRefresh, snapshotRefresh] = await Promise.all([
+  const [itemRefresh, snapshotRefresh, oldestLinkExpiresAt] = await Promise.all([
     repo.openaiResponsesItems.findOldestRefreshedAt(keyId),
     repo.openaiResponsesSnapshots.findOldestRefreshedAt(keyId),
+    repo.responsesUpstreamLinks.findOldestExpiresAt(keyId),
   ]);
   const oldest = [itemRefresh, snapshotRefresh].filter((value): value is number => value !== null);
-  return oldest.length === 0
-    ? null
-    : Math.min(...oldest) + retentionSeconds * 1000 + OPENAI_RESPONSES_REFRESH_GRANULARITY_MS + 1;
+  const dueTimes: number[] = [];
+  if (oldest.length > 0) {
+    dueTimes.push(Math.min(...oldest) + retentionSeconds * 1000 + OPENAI_RESPONSES_REFRESH_GRANULARITY_MS + 1);
+  }
+  if (oldestLinkExpiresAt !== null) {
+    dueTimes.push(oldestLinkExpiresAt + 1);
+  }
+  return dueTimes.length === 0 ? null : Math.min(...dueTimes);
 };
 
 const openaiResponsesAdapter: ExpirationAdapter = {
   async sweepKey(keyId, now) {
     const repo = getRepo();
+    const deletedLinks = await repo.responsesUpstreamLinks.deleteExpiredBatchForKey(keyId, now, OPENAI_RESPONSES_DELETE_BATCH_SIZE);
     const deletedSnapshots = await repo.openaiResponsesSnapshots.deleteExpiredBatch(keyId, now, OPENAI_RESPONSES_DELETE_BATCH_SIZE);
     const deletedItems = await repo.openaiResponsesItems.deleteExpiredBatch(keyId, now, OPENAI_RESPONSES_DELETE_BATCH_SIZE);
-    if (deletedSnapshots === OPENAI_RESPONSES_DELETE_BATCH_SIZE || deletedItems === OPENAI_RESPONSES_DELETE_BATCH_SIZE) {
+    if (
+      deletedLinks === OPENAI_RESPONSES_DELETE_BATCH_SIZE
+      || deletedSnapshots === OPENAI_RESPONSES_DELETE_BATCH_SIZE
+      || deletedItems === OPENAI_RESPONSES_DELETE_BATCH_SIZE
+    ) {
       return { kind: 'partial', retryAt: now + PARTIAL_RETRY_MS };
     }
     return { kind: 'drained', nextDueAt: await findNextOpenAIResponsesCleanupAt(keyId) };

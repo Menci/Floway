@@ -7,7 +7,10 @@ import {
   openaiResponsesRoutingUnavailableError,
   openaiResponsesUnsupportedModelError,
 } from './lib/errors.ts';
+import { openaiResponsesSessionSpace } from './lib/mode1.ts';
 import { openaiResponsesTargetPicker } from './lib/shape.ts';
+import { createPrioritizeOpenAIResponsesMode1CandidatesStage } from './stages/prioritize-mode1-candidates.ts';
+import { resolveOpenAIResponsesDeferredHistoryStage } from './stages/resolve-deferred-history.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { shimOpenAIResponsesCompactStage } from './stages/shim-compact.ts';
@@ -49,6 +52,7 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
     unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
     routingUnavailableError: openaiResponsesRoutingUnavailableError,
   }),
+  createPrioritizeOpenAIResponsesMode1CandidatesStage(namePrefix),
   applyChatTranslationDumpStage,
   runFailoverStage,
   createProjectAffinityIngressStage('openaiResponses', {
@@ -60,10 +64,19 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
 
 export const openaiResponsesDispatchTail = compose({
   name: 'gateway:openai-responses:dispatch',
-  spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
-  request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
+  spaces: [
+    gatewaySpace,
+    protocolOpSpaces.openaiResponses,
+    chatTranslationSpace,
+    openaiResponsesSessionSpace,
+  ],
+  request: {
+    ...CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
+    deferredHistory: optional,
+  },
   response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
   stages: [
+    resolveOpenAIResponsesDeferredHistoryStage,
     shimOpenAIResponsesCompactStage,
     runOpenAIResponsesHostedToolsStage,
     routeOpenAIResponsesTargetStage.to({

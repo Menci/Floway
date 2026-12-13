@@ -385,6 +385,61 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     }
   }
 
+  async refreshManyByIds(
+    apiKeyId: string,
+    ids: readonly string[],
+    refreshedAt: number,
+    earliestVisibleCutoff: number,
+  ): Promise<{ readonly minRefreshedAt: number }> {
+    const unique = [...new Set(ids)];
+    const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
+    if (unique.length === 0) return { minRefreshedAt: quantizedRefreshedAt };
+
+    const statements: SqlPreparedStatement[] = [];
+    for (let index = 0; index < unique.length; index += OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE) {
+      const chunk = unique.slice(index, index + OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      statements.push(this.db
+        .prepare(
+          `UPDATE responses_items SET refreshed_at = ?
+           WHERE api_key_id = ?
+             AND refreshed_at >= ?
+             AND refreshed_at < ?
+             AND json_extract(payload_json, '$.version') = 2
+             AND id IN (${placeholders})`,
+        )
+        .bind(quantizedRefreshedAt, apiKeyId, earliestVisibleCutoff, quantizedRefreshedAt, ...chunk));
+    }
+    await runStatements(this.db, statements);
+
+    const checks: Promise<SqlResult<{ id: string; refreshed_at: number }>>[] = [];
+    for (let index = 0; index < unique.length; index += OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE) {
+      const chunk = unique.slice(index, index + OPENAI_RESPONSES_IN_QUERY_CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      checks.push(this.db
+        .prepare(
+          `SELECT id, refreshed_at FROM responses_items
+           WHERE api_key_id = ?
+             AND refreshed_at >= ?
+             AND json_extract(payload_json, '$.version') = 2
+             AND id IN (${placeholders})`,
+        )
+        .bind(apiKeyId, earliestVisibleCutoff, ...chunk)
+        .all<{ id: string; refreshed_at: number }>());
+    }
+    const rows = (await Promise.all(checks)).flatMap(result => result.results);
+    const byId = new Map(rows.map(row => [row.id, row.refreshed_at] as const));
+    const missing = unique.find(id => !byId.has(id));
+    if (missing !== undefined) {
+      throw new Error(`OpenAI Responses item disappeared before retention refresh: ${missing}`);
+    }
+    let minRefreshedAt = quantizedRefreshedAt;
+    for (const row of rows) {
+      if (row.refreshed_at < minRefreshedAt) minRefreshedAt = row.refreshed_at;
+    }
+    return { minRefreshedAt };
+  }
+
   async deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number> {
     // D1 derives meta.changes from total_changes(), so payload retirement
     // triggers can inflate it. RETURNING counts only OpenAI Responses item rows.

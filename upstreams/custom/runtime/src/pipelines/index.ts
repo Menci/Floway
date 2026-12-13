@@ -33,10 +33,25 @@ import {
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
+  type OpenAIResponsesSessionPolicy,
   type OutboundHttpRequest,
   type ProtocolOp,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
+
+export const customOpenAIResponsesSessionPolicy: OpenAIResponsesSessionPolicy = {
+  resolveRetentionSeconds: (upstream, model) =>
+    model.options.openaiResponsesStore === 'force-false'
+      ? 0
+      : parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
+  resolveScopeKey: upstream => {
+    const config = parseCustomConfigFromSnapshot(upstream);
+    return JSON.stringify([
+      joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
+      config.apiKey,
+    ]);
+  },
+};
 
 const buildCustomHttpRequest = <Op extends ProtocolOp>(
   op: Op,
@@ -114,17 +129,7 @@ export const customPipelines = {
       customFilterInboundHeadersStage,
       createManageOpenAIResponsesSessionStage({
         name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
-        resolveRetentionSeconds: (upstream, model) =>
-          model.options.openaiResponsesStore === 'force-false'
-            ? 0
-            : parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
-        resolveScopeKey: upstream => {
-          const config = parseCustomConfigFromSnapshot(upstream);
-          return JSON.stringify([
-            joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
-            config.apiKey,
-          ]);
-        },
+        ...customOpenAIResponsesSessionPolicy,
       }),
       buildCustomHttpRequest('openaiResponses', ({ model, payload, headers, action }, config) => {
         const isCompact = action === 'compact';

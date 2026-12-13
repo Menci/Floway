@@ -1327,6 +1327,10 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
       return { response: prepared.error };
     }
 
+    // Hosted-tool rewriting alters the upstream conversation items relative to
+    // downstream canonical items; suppress Mode 1 linking for this turn.
+    scope.services.responsesSession.suppressCompletedLink();
+
     const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
     const turn1Req = { ...req, payload: turn1Payload };
 

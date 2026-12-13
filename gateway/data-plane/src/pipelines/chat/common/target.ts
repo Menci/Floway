@@ -68,6 +68,7 @@ export const CHAT_ANTHROPIC_TARGET_REQUEST = {
 export const CHAT_OPENAI_RESPONSES_TARGET_REQUEST = {
   ...CHAT_TARGET_REQUEST,
   action: required,
+  mode1UpstreamResponseId: optional,
 } as const;
 
 export const chatTranslatedResponseEdge = <

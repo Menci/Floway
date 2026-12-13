@@ -27,6 +27,7 @@ import {
   type HttpResponseHead,
   type OperationStreamError,
   type ProtocolOp,
+  type ProtocolOperationError,
   type ProtocolOperationResult,
   type ProtocolOpMap,
   type ProtocolResponse,
@@ -65,6 +66,10 @@ export const createRecordMeteringStage = <
     readonly isInBandError?: [ProtocolStreamEvent<Op>] extends [never]
       ? never
       : (event: ProtocolStreamEvent<Op>) => boolean;
+    readonly skipErrorMetering?: (
+      error: ProtocolOperationError<Op>,
+      request: PickTypedSpec<ExtraNeeds>,
+    ) => boolean;
     readonly usage?: MeteringUsageOptions<Op>;
   },
 ) => {
@@ -109,6 +114,9 @@ export const createRecordMeteringStage = <
       );
 
       if (!response.ok) {
+        if (options.skipErrorMetering?.(response.error, req as unknown as PickTypedSpec<ExtraNeeds>)) {
+          return rest;
+        }
         const errorHead = response.error.kind === 'aborted' ? null : (response.error.head ?? null);
         const context: MeteringUsageContext<Op, HttpResponseHead | null> = {
           upstream,

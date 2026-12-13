@@ -20,9 +20,13 @@ import {
   createEnforceStreamCompletenessStage,
   isOpenAIResponsesFirstOutputToken,
 } from '../common/index.ts';
-import { compose, required } from '@floway-dev/pipeline';
+import { compose, optional, required } from '@floway-dev/pipeline';
 import { OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE } from '@floway-dev/protocols/openai-responses';
-import { protocolOpSpaces, type OpenAIResponsesAction } from '@floway-dev/upstream';
+import {
+  classifyOpenAIResponsesPreviousResponseMismatch,
+  protocolOpSpaces,
+  type OpenAIResponsesAction,
+} from '@floway-dev/upstream';
 
 export const openaiResponsesTarget = compose({
   name: 'gateway:openai-responses:target',
@@ -36,10 +40,16 @@ export const openaiResponsesTarget = compose({
     shimOpenAIResponsesCustomToolStage,
     createRecordMeteringStage('openaiResponses', {
       operation: 'chat',
-      needs: { action: required<OpenAIResponsesAction>() },
+      needs: {
+        action: required<OpenAIResponsesAction>(),
+        mode1UpstreamResponseId: optional<string>(),
+      },
       measureStreamingTiming: req => req.action !== 'compact',
       isFirstOutputToken: isOpenAIResponsesFirstOutputToken,
       isInBandError: event => event.type === 'error' || event.type === 'response.failed',
+      skipErrorMetering: (error, req) =>
+        req.mode1UpstreamResponseId !== undefined
+        && classifyOpenAIResponsesPreviousResponseMismatch(error) !== 'none',
       usage: openaiResponsesUsageOptions,
     }),
     // Final stateless gateway shaping pass (canonical input normalization +

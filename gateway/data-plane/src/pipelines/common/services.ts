@@ -21,6 +21,7 @@ import {
   deriveUpstreamResponsesPrefixHashKey,
   type HttpCapture,
   type UpstreamHttpService,
+  type UpstreamResponsesCompletedLink,
   type UpstreamResponsesSessionStore,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -40,21 +41,69 @@ export const responsesPrefixHashKeyFor = (auth: GatewayAuth): PolyHashKey => {
   return key;
 };
 
+export interface GatewayResponsesSessionService extends UpstreamResponsesSessionStore {
+  deleteAncestorsByResponseIds(upstreamId: string, responseIds: readonly string[]): Promise<number>;
+  noteCompletedResponse(link: UpstreamResponsesCompletedLink): void;
+  isWriteSuppressedForUpstream(upstreamId: string): boolean;
+  beginAttempt(): void;
+  suppressCompletedLink(): void;
+  consumeCompletedLink(): UpstreamResponsesCompletedLink | null;
+  suppressWriteForUpstream(upstreamId: string): void;
+  setMode1ChainedParent(downstreamResponseId: string | null): void;
+  getMode1ChainedParent(): string | null;
+}
+
 const createScopedResponsesSessionStore = (
   backend: UpstreamResponsesStateBackend,
   apiKeyId: string,
   getPrefixHashKey: () => PolyHashKey,
-): UpstreamResponsesSessionStore => ({
-  get prefixHashKey() {
-    return getPrefixHashKey();
-  },
-  lookupLongestPrefix: (upstreamId, candidateHashesDesc, nowMs) =>
-    backend.lookupLongestPrefix(upstreamId, apiKeyId, candidateHashesDesc, nowMs),
-  upsert: record =>
-    backend.upsert({ ...record, apiKeyId }),
-  deleteAncestors: (upstreamId, prefixHash) =>
-    backend.deleteAncestors(upstreamId, apiKeyId, prefixHash),
-});
+): GatewayResponsesSessionService => {
+  let completedLink: UpstreamResponsesCompletedLink | null = null;
+  let completedLinkSuppressed = false;
+  let mode1ChainedParent: string | null = null;
+  const suppressedWriteUpstreams = new Set<string>();
+
+  return {
+    get prefixHashKey() {
+      return getPrefixHashKey();
+    },
+    lookupLongestPrefix: (upstreamId, candidateHashesDesc, nowMs) =>
+      backend.lookupLongestPrefix(upstreamId, apiKeyId, candidateHashesDesc, nowMs),
+    upsert: record =>
+      backend.upsert({ ...record, apiKeyId }),
+    deleteAncestors: (upstreamId, prefixHash) =>
+      backend.deleteAncestors(upstreamId, apiKeyId, prefixHash),
+    deleteAncestorsByResponseIds: (upstreamId, responseIds) =>
+      backend.deleteAncestorsByResponseIds(upstreamId, apiKeyId, responseIds),
+    noteCompletedResponse: link => {
+      if (!completedLinkSuppressed) completedLink = link;
+    },
+    isWriteSuppressedForUpstream: upstreamId =>
+      suppressedWriteUpstreams.has(upstreamId),
+    beginAttempt: () => {
+      completedLink = null;
+      completedLinkSuppressed = false;
+      mode1ChainedParent = null;
+    },
+    suppressCompletedLink: () => {
+      completedLinkSuppressed = true;
+      completedLink = null;
+    },
+    consumeCompletedLink: () => {
+      if (completedLinkSuppressed) return null;
+      const link = completedLink;
+      completedLink = null;
+      return link;
+    },
+    suppressWriteForUpstream: upstreamId => {
+      suppressedWriteUpstreams.add(upstreamId);
+    },
+    setMode1ChainedParent: downstreamResponseId => {
+      mode1ChainedParent = downstreamResponseId;
+    },
+    getMode1ChainedParent: () => mode1ChainedParent,
+  };
+};
 
 export interface GatewayAuth {
   readonly user: User;
@@ -67,6 +116,7 @@ export interface GatewayServices extends UpstreamServices {
   readonly auth: GatewayAuth;
   readonly startedAt: number;
   readonly runtimeLocation: string;
+  readonly responsesSession: GatewayResponsesSessionService;
   readonly gatewayRepo: Repo;
   readonly fileStore: FileStore;
   readonly imageProcessor: ImageProcessor;

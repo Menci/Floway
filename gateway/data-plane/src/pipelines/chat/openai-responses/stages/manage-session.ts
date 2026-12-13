@@ -1,17 +1,26 @@
 import type { GatewayServices } from '../../../common/index.ts';
 import { createOpenAIResponsesResponseId } from '../lib/items.ts';
 import {
+  clearDeferredOpenAIResponsesHistory,
+  type DeferredOpenAIResponsesHistory,
+} from '../lib/mode1.ts';
+import {
   resolveSessionInput,
   sessionErrorToOperationError,
   wrapOpenAIResponsesSessionOutputStream,
 } from '../lib/session.ts';
 import {
   defineStep,
+  optional,
   required,
   service,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { operationOk, type ProtocolOperationResult } from '@floway-dev/upstream';
+import {
+  operationOk,
+  type OpenAIResponsesAction,
+  type ProtocolOperationResult,
+} from '@floway-dev/upstream';
 
 export const manageOpenAIResponsesHttpSessionStage = defineStep({
   name: 'gateway:openai-responses:manage-session',
@@ -19,9 +28,11 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
+      action: required<OpenAIResponsesAction>(),
     },
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
+      deferredHistory: optional<DeferredOpenAIResponsesHistory>(),
     },
   },
   response: {
@@ -32,21 +43,32 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const resolved = await resolveSessionInput(req.payload, scope.services);
+    const resolved = await resolveSessionInput(req.payload, scope.services, {
+      allowDeferredMode1: req.action === 'generate',
+    });
     if (!resolved.ok) {
       return { response: sessionErrorToOperationError(resolved.error) };
     }
 
-    const res = await scope.next({
-      ...req,
-      payload: resolved.session.hydratedPayload,
-    });
+    const downstreamResponseId = createOpenAIResponsesResponseId();
+    let res: Awaited<ReturnType<typeof scope.next>>;
+    try {
+      res = await scope.next({
+        ...req,
+        payload: resolved.session.hydratedPayload,
+        ...(resolved.session.deferredHistory !== undefined
+          ? { deferredHistory: resolved.session.deferredHistory }
+          : {}),
+      });
+    } finally {
+      clearDeferredOpenAIResponsesHistory(scope.services);
+    }
     if (!res.response.ok) return res;
 
     const { head, body } = res.response.value;
     const wrappedStream = wrapOpenAIResponsesSessionOutputStream(scope, body, {
       store: resolved.session.store,
-      responseId: createOpenAIResponsesResponseId(),
+      responseId: downstreamResponseId,
     });
     return {
       ...res,

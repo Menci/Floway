@@ -30,6 +30,7 @@ import {
 const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 
 export const UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN = 'floway:egress-prefix:v2';
+const UPSTREAM_RESPONSES_SESSION_KEY_DOMAIN = 'floway:egress-session-key:v1';
 const PREFIX_HASH_OUTPUT_PREFIX = 'v2:';
 
 export const deriveUpstreamResponsesPrefixHashKey = (
@@ -588,6 +589,17 @@ export const computeUpstreamResponsesPrefixSeed = (
   writeCanonicalJsonToPolyHasher([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, scopeKey, upstreamModelId], hasher);
   hasher.updateUtf8String(RECORD_DELIMITER);
   return hasher.digest();
+};
+
+// Keyed digest of the upstream-declared scope key so Mode 1 links can compare
+// endpoint/credential scope without storing raw upstream API keys in SQL.
+export const computeUpstreamResponsesSessionKey = (
+  key: PolyHashKey,
+  scopeKey: string,
+): string => {
+  const hasher = createPolyHasher(key);
+  writeCanonicalJsonToPolyHasher([UPSTREAM_RESPONSES_SESSION_KEY_DOMAIN, scopeKey], hasher);
+  return formatUpstreamResponsesPrefixHash(key, hasher.digest());
 };
 
 export const advanceUpstreamResponsesPrefixHashMany = (

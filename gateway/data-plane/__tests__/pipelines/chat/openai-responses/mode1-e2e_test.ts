@@ -1,0 +1,904 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { invokeHttpEntry, seedUpstreamModel } from './fixtures.ts';
+import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import {
+  createTestPipelineEnv,
+  makeTestApiKey,
+  makeTestCustomUpstreamConfig,
+} from '../../common/test-fixtures.ts';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
+import { SqlRepo } from '@floway-dev/gateway-repo';
+import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
+import { encodeBase64 } from '@floway-dev/protocols/common';
+import type { OpenAIResponsesOutputItemEx } from '@floway-dev/protocols/openai-responses';
+import { jsonResponse, MemoryFileStore, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DAY_ZERO = Date.UTC(2026, 3, 1);
+const atDay = (day: number, offsetMs = 0): number => DAY_ZERO + day * DAY_MS + offsetMs;
+
+// Minimal valid 1x1 PNG header padded past the 32 KiB spill threshold with a
+// benign trailing chunk payload so image_generation edit validation accepts it.
+const makeLargePngDataUrl = (seed: number): string => {
+  const basePng = Uint8Array.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41,
+    0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+    0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d,
+    0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+  ]);
+  const bytes = new Uint8Array(36 * 1024);
+  bytes.set(basePng, 0);
+  for (let i = basePng.length; i < bytes.length; i++) bytes[i] = (i * 31 + seed) & 0xff;
+  return `data:image/png;base64,${encodeBase64(bytes)}`;
+};
+
+const sseFor = (options: {
+  readonly responseId: string;
+  readonly model?: string;
+  readonly output: readonly OpenAIResponsesOutputItemEx[];
+  readonly previousResponseId?: string;
+}): Response => {
+  const baseResponse = {
+    id: options.responseId,
+    object: 'response',
+    model: options.model ?? 'gpt-test-wire',
+    error: null,
+    incomplete_details: null,
+    ...(options.previousResponseId !== undefined ? { previous_response_id: options.previousResponseId } : {}),
+  };
+  let seq = 0;
+  const events: Record<string, unknown>[] = [
+    { type: 'response.created', sequence_number: seq++, response: { ...baseResponse, status: 'in_progress', output: [] } },
+    { type: 'response.in_progress', sequence_number: seq++, response: { ...baseResponse, status: 'in_progress', output: [] } },
+  ];
+  for (const [outputIndex, item] of options.output.entries()) {
+    if (item.type === 'message' && item.role === 'assistant' && item.content[0]?.type === 'output_text') {
+      const text = item.content[0].text;
+      events.push(
+        { type: 'response.output_item.added', sequence_number: seq++, output_index: outputIndex, item: { ...item, status: 'in_progress', content: [] } },
+        { type: 'response.content_part.added', sequence_number: seq++, item_id: item.id, output_index: outputIndex, content_index: 0, part: { type: 'output_text', text: '', annotations: [] } },
+        { type: 'response.output_text.delta', sequence_number: seq++, item_id: item.id, output_index: outputIndex, content_index: 0, delta: text },
+        { type: 'response.output_text.done', sequence_number: seq++, item_id: item.id, output_index: outputIndex, content_index: 0, text },
+        { type: 'response.content_part.done', sequence_number: seq++, item_id: item.id, output_index: outputIndex, content_index: 0, part: { type: 'output_text', text, annotations: [] } },
+        { type: 'response.output_item.done', sequence_number: seq++, output_index: outputIndex, item },
+      );
+    } else {
+      events.push(
+        { type: 'response.output_item.added', sequence_number: seq++, output_index: outputIndex, item },
+        { type: 'response.output_item.done', sequence_number: seq++, output_index: outputIndex, item },
+      );
+    }
+  }
+  events.push({
+    type: 'response.completed',
+    sequence_number: seq++,
+    response: {
+      ...baseResponse,
+      status: 'completed',
+      output: [...options.output],
+      usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 },
+    },
+  });
+  return sseResponse(events.map(ev => `event: ${ev.type as string}\ndata: ${JSON.stringify(ev)}\n\n`).join(''));
+};
+
+const textMessage = (id: string, text: string): OpenAIResponsesOutputItemEx => ({
+  type: 'message',
+  id,
+  role: 'assistant',
+  status: 'completed',
+  content: [{ type: 'output_text', text, annotations: [] }],
+});
+
+const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+const runResponses = (
+  env: Parameters<typeof invokeHttpEntry>[1],
+  options: Parameters<typeof invokeHttpEntry>[2],
+) => invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, options);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
+  it('Mode 1 happy path skips historical DB reads, blob reads, and prefix lookups, refreshes historical TTLs by ID, and preserves complete 3-turn history on Turn 3 failover', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(atDay(1, 1000));
+
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_mode1_happy', key: 'sk-mode1-happy', serverSecret: '11'.repeat(32) });
+    const retentionSeconds = 7 * 86400;
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: retentionSeconds });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_stateful',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://stateful.example.test',
+        openaiResponsesRetentionSeconds: 30 * 86400,
+      }),
+    });
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_stateless_backup',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://backup.example.test',
+        openaiResponsesRetentionSeconds: 0,
+      }),
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: retentionSeconds } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const largeImageUrl = makeLargePngDataUrl(11);
+    const seenRequests: Array<{ readonly host: string; readonly body: Record<string, unknown> }> = [];
+    let failPrimary = false;
+
+    const lookupManySpy = vi.spyOn(repo.openaiResponsesItems, 'lookupMany');
+    const lookupPrefixSpy = vi.spyOn(repo.upstreamResponsesState, 'lookupLongestPrefix');
+    const fileGetSpy = vi.spyOn(files, 'get');
+    const fileGetStreamSpy = vi.spyOn(files, 'getStream');
+
+    await withMockedFetch(async request => {
+      const host = new URL(request.url).hostname;
+      const body = await request.json() as Record<string, unknown>;
+      seenRequests.push({ host, body });
+      if (host === 'stateful.example.test' && failPrimary) {
+        return jsonResponse({ error: { message: 'temporary outage', type: 'server_error' } }, 503);
+      }
+      const n = seenRequests.length;
+      return sseFor({
+        responseId: `resp_up_${n}`,
+        output: [textMessage(`msg_up_${n}`, `Reply ${n}`)],
+        ...(typeof body.previous_response_id === 'string' ? { previousResponseId: body.previous_response_id } : {}),
+      });
+    }, async () => {
+      // Turn 1 (Day 1): large spilled PNG stored in responses_item_blobs + Mode 1 link recorded.
+      const t1 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          input: [{
+            type: 'message',
+            role: 'user',
+            content: [
+              { type: 'input_image', image_url: largeImageUrl },
+              { type: 'input_text', text: 'Analyze this PNG' },
+            ],
+          }],
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Body = JSON.parse(t1.bodyText) as { id: string; previous_response_id: string | null };
+      expect(t1Body.id).not.toBe('resp_up_1');
+      expect(t1Body.previous_response_id).toBeNull();
+      expect(seenRequests[0]!.host).toBe('stateful.example.test');
+      expect(seenRequests[0]!.body.previous_response_id).toBeUndefined();
+
+      const t1Link = await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Body.id, Date.now());
+      expect(t1Link).not.toBeNull();
+      expect(t1Link!.upstreamId).toBe('up_stateful');
+      expect(t1Link!.upstreamResponseId).toBe('resp_up_1');
+      expect(t1Link!.parentDownstreamResponseId).toBeNull();
+
+      // Turn 2 (Day 3): Mode 1 happy path — 0 historical DB item reads, 0 FileStore reads, 0 prefix lookups!
+      vi.setSystemTime(atDay(3, 5000));
+      lookupManySpy.mockClear();
+      lookupPrefixSpy.mockClear();
+      fileGetSpy.mockClear();
+      fileGetStreamSpy.mockClear();
+
+      const t2 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t1Body.id,
+          input: 'Mode 1 follow-up 2',
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      const t2Body = JSON.parse(t2.bodyText) as { id: string; previous_response_id: string | null };
+      expect(t2Body.id).not.toBe('resp_up_2');
+      expect(t2Body.id).not.toBe(t1Body.id);
+      expect(t2Body.previous_response_id).toBe(t1Body.id);
+
+      // Verify zero historical reads and zero prefix hashing on Turn 2!
+      // Note: insertMany for NEW Turn 2 items calls lookupMany only for those new IDs, never Turn 1 IDs.
+      const t1Snapshot = await repo.openaiResponsesSnapshots.lookup(apiKey.id, t1Body.id, 0);
+      expect(t1Snapshot).not.toBeNull();
+      const t1ItemIds = new Set(t1Snapshot!.itemIds);
+      for (const [, queriedIds] of lookupManySpy.mock.calls) {
+        for (const id of queriedIds) {
+          expect(t1ItemIds.has(id)).toBe(false);
+        }
+      }
+      expect(lookupPrefixSpy).toHaveBeenCalledTimes(0);
+      expect(fileGetSpy).toHaveBeenCalledTimes(0);
+      expect(fileGetStreamSpy).toHaveBeenCalledTimes(0);
+
+      expect(seenRequests[1]!.host).toBe('stateful.example.test');
+      expect(seenRequests[1]!.body.previous_response_id).toBe('resp_up_1');
+      expect(seenRequests[1]!.body.input).toEqual([{ type: 'message', role: 'user', content: 'Mode 1 follow-up 2' }]);
+
+      // Verify Turn 1 historical items had refreshed_at bumped to Day 3 in SQL without reading payloads.
+      const refreshedRows = await db
+        .prepare('SELECT id, refreshed_at FROM responses_items WHERE api_key_id = ?')
+        .bind(apiKey.id)
+        .all<{ id: string; refreshed_at: number }>();
+      for (const row of refreshedRows.results) {
+        expect(row.refreshed_at).toBe(atDay(3));
+      }
+
+      const t2Link = await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Body.id, Date.now());
+      expect(t2Link).not.toBeNull();
+      expect(t2Link!.upstreamResponseId).toBe('resp_up_2');
+      expect(t2Link!.parentDownstreamResponseId).toBe(t1Body.id);
+
+      // Turn 3 (Day 9): Day 1 would have expired under 7-day retention if Turn 2 hadn't refreshed historical IDs!
+      // Candidate 1 fails 503 -> failover expands complete 3-turn history cleanly for Candidate 2!
+      vi.setSystemTime(atDay(9, 1000));
+      failPrimary = true;
+      fileGetSpy.mockClear();
+      fileGetStreamSpy.mockClear();
+
+      const t3 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t2Body.id,
+          input: 'Turn 3 failover question',
+        },
+      });
+      expect(t3.response.status, t3.bodyText).toBe(200);
+      expect(seenRequests).toHaveLength(4);
+      // Attempt 1 hit primary with Mode 1 suffix -> 503.
+      expect(seenRequests[2]!.host).toBe('stateful.example.test');
+      expect(seenRequests[2]!.body.previous_response_id).toBe('resp_up_2');
+      // Attempt 2 failed over to stateless backup -> expanded complete 3-turn history and streamed spilled PNG via getStream!
+      expect(seenRequests[3]!.host).toBe('backup.example.test');
+      expect(seenRequests[3]!.body.previous_response_id).toBeUndefined();
+      expect(fileGetSpy).toHaveBeenCalledTimes(0);
+      expect(fileGetStreamSpy).toHaveBeenCalledTimes(1);
+
+      const failoverInput = seenRequests[3]!.body.input as Array<{ type: string; role?: string; content?: unknown }>;
+      // Synthetic affinity reasoning carriers must be stripped during on-demand expansion.
+      expect(failoverInput.some(item => item.type === 'reasoning')).toBe(false);
+      expect(failoverInput).toHaveLength(5);
+      expect(failoverInput[0]!.content).toEqual([
+        { type: 'input_image', image_url: largeImageUrl },
+        { type: 'input_text', text: 'Analyze this PNG' },
+      ]);
+      expect(failoverInput[2]).toEqual({ type: 'message', role: 'user', content: 'Mode 1 follow-up 2' });
+      expect(failoverInput[4]).toEqual({ type: 'message', role: 'user', content: 'Turn 3 failover question' });
+    });
+  });
+
+  it('Mode 1 pre-stream rejection deletes stale link, expands full history through shims, naturally runs Mode 2 -> Mode 3, and records both attempts in dump', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({
+      id: 'key_mode1_reject',
+      key: 'sk-mode1-reject',
+      serverSecret: '22'.repeat(32),
+      dumpRetentionSeconds: 3600,
+    });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_shimmed',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://shimmed.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+      model: {
+        options: stubUpstreamOptions({
+          openaiResponsesAgentMessages: 'shim',
+          openaiResponsesCollaboration: 'shim',
+        }),
+      },
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const collaborationTools = [{
+      type: 'namespace',
+      name: 'collaboration',
+      description: 'Agent collaboration',
+      tools: [{
+        type: 'function',
+        name: 'send_message',
+        description: 'Send message',
+        parameters: { type: 'object', properties: { message: { type: 'string' } } },
+      }],
+    }];
+
+    const wireBodies: Record<string, unknown>[] = [];
+    const lookupPrefixSpy = vi.spyOn(repo.upstreamResponsesState, 'lookupLongestPrefix');
+
+    await withMockedFetch(async request => {
+      const body = await request.json() as Record<string, unknown>;
+      wireBodies.push(body);
+      const n = wireBodies.length;
+      if (n === 2) {
+        return jsonResponse({
+          error: {
+            message: "Previous response with id 'resp_up_1' not found.",
+            type: 'invalid_request_error',
+            param: 'previous_response_id',
+            code: 'previous_response_not_found',
+          },
+        }, 400);
+      }
+      return sseFor({
+        responseId: `resp_up_${n}`,
+        output: [textMessage(`msg_up_${n}`, `Reply ${n}`)],
+      });
+    }, async () => {
+      const t1 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          tools: collaborationTools,
+          input: [{
+            type: 'agent_message',
+            author: 'planner',
+            recipient: 'worker',
+            content: [{ type: 'input_text', text: 'Turn 1 agent task' }],
+          }],
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).not.toBeNull();
+
+      lookupPrefixSpy.mockClear();
+      const envT2 = makeEnv();
+      const t2 = await runResponses(envT2, {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t1Id,
+          tools: collaborationTools,
+          input: [{
+            type: 'agent_message',
+            author: 'planner',
+            recipient: 'worker',
+            content: [{ type: 'input_text', text: 'Turn 2 agent follow-up' }],
+          }],
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      expect(wireBodies).toHaveLength(3);
+
+      // Attempt 1 (Mode 1): shimmed suffix + previous_response_id: resp_up_1 -> 400.
+      expect(wireBodies[1]!.previous_response_id).toBe('resp_up_1');
+      expect((wireBodies[1]!.tools as Array<{ name: string }>)[0]!.name).toBe('collaboration-optimize');
+      expect(wireBodies[1]!.input).toHaveLength(1);
+      expect((wireBodies[1]!.input as Array<{ type: string }>)[0]!.type).toBe('message');
+
+      // Mode 2 ran naturally (not skipped) and missed after dead resp_up_1 was invalidated!
+      expect(lookupPrefixSpy).toHaveBeenCalledTimes(1);
+
+      // Attempt 2 (Mode 3 stateless full payload): BOTH Turn 1 and Turn 2 agent_messages lowered once, collaboration rewritten.
+      expect(wireBodies[2]!.previous_response_id).toBeUndefined();
+      expect((wireBodies[2]!.tools as Array<{ name: string }>)[0]!.name).toBe('collaboration-optimize');
+      const retryInput = wireBodies[2]!.input as Array<{ type: string; role?: string; content?: unknown }>;
+      expect(retryInput).toHaveLength(3);
+      expect(retryInput.every(item => item.type === 'message')).toBe(true);
+      expect(JSON.stringify(retryInput[0])).toContain('Turn 1 agent task');
+      expect(JSON.stringify(retryInput[2])).toContain('Turn 2 agent follow-up');
+
+      // Stale Turn 1 Mode 1 link was deleted; new Turn 2 Mode 1 link points to resp_up_3.
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).toBeNull();
+      const t2Id = (JSON.parse(t2.bodyText) as { id: string }).id;
+      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_up_3');
+
+      // Dump records BOTH attempts cleanly with overall 200 success.
+      expect(envT2.dumpStubs.stored).toHaveLength(1);
+      const dumped = envT2.dumpStubs.stored[0]!.record;
+      expect(dumped.meta.status).toBe(200);
+      expect(dumped.meta.error).toBeNull();
+      expect(dumped.capture?.exchanges).toHaveLength(2);
+      expect(dumped.capture?.exchanges?.[0]?.response?.status).toBe(400);
+      expect(dumped.capture?.exchanges?.[1]?.response?.status).toBe(200);
+    });
+  });
+
+  it('Mode 1 link prioritizes its owning upstream deterministically ahead of random load balancing', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_mode1_affinity', key: 'sk-mode1-affinity', serverSecret: '33'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, {
+      openaiResponsesRetentionSeconds: 86400,
+      randomizeUpstreams: true,
+    });
+
+    // Seed upstream-b first to generate Turn 1 there, then add upstream-a ahead of it.
+    await seedUpstreamModel(repo, {
+      upstreamId: 'upstream-b',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://upstream-b.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({
+          key: { openaiResponsesRetentionSeconds: 86400, randomizeUpstreams: true },
+        }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const hosts: string[] = [];
+    await withMockedFetch(async request => {
+      const host = new URL(request.url).hostname;
+      hosts.push(host);
+      return sseFor({
+        responseId: `resp_aff_${hosts.length}`,
+        output: [textMessage(`msg_aff_${hosts.length}`, `From ${host}`)],
+      });
+    }, async () => {
+      const t1 = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: true, input: 'Anchor on upstream-b' },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect(hosts).toEqual(['upstream-b.example.test']);
+
+      // Add upstream-a as a competing candidate and exercise both ends of Math.random.
+      await seedUpstreamModel(repo, {
+        upstreamId: 'upstream-a',
+        config: makeTestCustomUpstreamConfig({
+          baseUrl: 'https://upstream-a.example.test',
+          openaiResponsesRetentionSeconds: 3600,
+        }),
+      });
+
+      const randomValues = [0.0, 0.99, 0.01, 0.95, 0.5, 0.1];
+      let randomIndex = 0;
+      vi.spyOn(Math, 'random').mockImplementation(() => randomValues[randomIndex++ % randomValues.length]!);
+
+      hosts.length = 0;
+      for (let i = 0; i < 6; i++) {
+        const res = await runResponses(makeEnv(), {
+          body: {
+            model: 'gpt-test',
+            stream: false,
+            store: false,
+            previous_response_id: t1Id,
+            input: `Follow-up ${i}`,
+          },
+        });
+        expect(res.response.status, res.bodyText).toBe(200);
+      }
+      expect(hosts).toEqual(Array(6).fill('upstream-b.example.test'));
+    });
+  });
+
+  it('skips Mode 1 and expands full history when upstreamSessionKey or upstreamModelId changes, and honors store:false on Turn 2', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_mode1_mismatch', key: 'sk-mode1-mismatch', serverSecret: '44'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    const { upstream, model } = await seedUpstreamModel(repo, {
+      upstreamId: 'up_mutable',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://mutable.example.test',
+        apiKey: 'secret-v1',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+      model: {
+        id: 'gpt-test',
+        upstreamModelId: 'gpt-wire-v1',
+      },
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const wireBodies: Record<string, unknown>[] = [];
+    const lookupManySpy = vi.spyOn(repo.openaiResponsesItems, 'lookupMany');
+    const lookupPrefixSpy = vi.spyOn(repo.upstreamResponsesState, 'lookupLongestPrefix');
+
+    await withMockedFetch(async request => {
+      const body = await request.json() as Record<string, unknown>;
+      wireBodies.push(body);
+      const n = wireBodies.length;
+      return sseFor({
+        responseId: `resp_mut_${n}`,
+        model: String(body.model ?? 'gpt-wire-v1'),
+        output: [textMessage(`msg_mut_${n}`, `Reply ${n}`)],
+      });
+    }, async () => {
+      const t1 = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: true, input: 'Initial prompt' },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+
+      // Turn 2 with store:false still hits Mode 1 (0 historical reads, 0 prefix lookups) without persisting Turn 2 snapshot or link.
+      lookupManySpy.mockClear();
+      lookupPrefixSpy.mockClear();
+      const t2NoStore = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: false,
+          previous_response_id: t1Id,
+          input: 'Ephemeral follow-up',
+        },
+      });
+      expect(t2NoStore.response.status, t2NoStore.bodyText).toBe(200);
+      const t2NoStoreBody = JSON.parse(t2NoStore.bodyText) as { id: string; store: boolean };
+      expect(t2NoStoreBody.store).toBe(false);
+      expect(lookupManySpy).toHaveBeenCalledTimes(0);
+      expect(lookupPrefixSpy).toHaveBeenCalledTimes(0);
+      expect(wireBodies[1]!.previous_response_id).toBe('resp_mut_1');
+      expect(wireBodies[1]!.store).toBe(false);
+      expect(await repo.openaiResponsesSnapshots.lookup(apiKey.id, t2NoStoreBody.id, 0)).toBeNull();
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t2NoStoreBody.id, Date.now())).toBeNull();
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).not.toBeNull();
+
+      // Rotate upstream apiKey (changes upstreamSessionKey) -> skips Mode 1 and expands full history.
+      const storedUp = (await repo.upstreams.getById(upstream.id))!;
+      await repo.upstreams.replace({
+        previous: storedUp,
+        upstream: {
+          ...storedUp,
+          config: makeTestCustomUpstreamConfig({
+            baseUrl: 'https://mutable.example.test',
+            apiKey: 'secret-v2',
+            openaiResponsesRetentionSeconds: 3600,
+          }),
+        },
+      });
+      const t3ScopeMismatch = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: false,
+          previous_response_id: t1Id,
+          input: 'After apiKey rotation',
+        },
+      });
+      expect(t3ScopeMismatch.response.status, t3ScopeMismatch.bodyText).toBe(200);
+      expect(wireBodies[2]!.previous_response_id).toBeUndefined();
+      expect(wireBodies[2]!.input).toHaveLength(3);
+
+      // Restore apiKey, change upstreamModelId -> skips Mode 1 and expands full history.
+      const storedUp2 = (await repo.upstreams.getById(upstream.id))!;
+      await repo.upstreams.replace({
+        previous: storedUp2,
+        upstream: {
+          ...storedUp2,
+          config: makeTestCustomUpstreamConfig({
+            baseUrl: 'https://mutable.example.test',
+            apiKey: 'secret-v1',
+            openaiResponsesRetentionSeconds: 3600,
+          }),
+        },
+        modelsWrite: {
+          models: [{ model: { ...model, upstreamModelId: 'gpt-wire-v2' }, source: 'auto' }],
+          cacheAction: { kind: 'set-fresh', revision: 1, fetchedAt: Date.now() },
+        },
+      });
+      const t4ModelMismatch = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: false,
+          previous_response_id: t1Id,
+          input: 'After upstreamModelId change',
+        },
+      });
+      expect(t4ModelMismatch.response.status, t4ModelMismatch.bodyText).toBe(200);
+      expect(wireBodies[3]!.model).toBe('gpt-wire-v2');
+      expect(wireBodies[3]!.previous_response_id).toBeUndefined();
+      expect(wireBodies[3]!.input).toHaveLength(3);
+    });
+  });
+
+  it('expands deferred history on demand for cross-protocol translation and hosted image_generation edits', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_mode1_expand', key: 'sk-mode1-expand', serverSecret: '55'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    const { upstream: responsesUp } = await seedUpstreamModel(repo, {
+      upstreamId: 'up_responses',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://responses.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+      model: {
+        id: 'gpt-multi',
+        upstreamModelId: 'gpt-multi-wire',
+        endpoints: { openaiResponses: {} },
+        options: stubUpstreamOptions({
+          openaiResponsesImageGeneration: 'shim',
+        }),
+      },
+      extraModels: [{
+        id: 'gpt-image-2',
+        upstreamModelId: 'gpt-image-2',
+        kind: 'image',
+        endpoints: { openaiImagesEdits: {}, openaiImagesGenerations: {} },
+      }],
+    });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_chat_only',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://chatonly.example.test',
+        openaiResponsesRetentionSeconds: 0,
+      }),
+      model: {
+        id: 'gpt-chat-target',
+        upstreamModelId: 'gpt-chat-target-wire',
+        endpoints: { openaiChatCompletions: {} },
+      },
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const largeImageUrl = makeLargePngDataUrl(77);
+    const largeText = `Historical text for translation\n${'cross-protocol-history-line\n'.repeat(2_000)}`;
+    const seenChatBodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+    const lookupPrefixSpy = vi.spyOn(repo.upstreamResponsesState, 'lookupLongestPrefix');
+    let imageEditCalls = 0;
+    let imageEditUploadedBytes = 0;
+    let responsesCalls = 0;
+
+    await withMockedFetch(async request => {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith('/chat/completions')) {
+        const parsed = await request.json() as { messages: Array<{ role: string; content: unknown }> };
+        seenChatBodies.push(parsed);
+        const chunk = {
+          id: 'chatcmpl_xproto',
+          object: 'chat.completion.chunk',
+          created: 1_700_000_000,
+          model: 'gpt-chat-target-wire',
+          choices: [{ index: 0, delta: { role: 'assistant', content: 'Chat translated answer' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+        };
+        return sseResponse(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+      }
+      if (url.pathname.endsWith('/images/edits')) {
+        imageEditCalls += 1;
+        const form = await request.formData();
+        const uploaded = form.get('image[]') ?? form.get('image');
+        if (uploaded instanceof Blob) {
+          imageEditUploadedBytes = uploaded.size;
+        }
+        return jsonResponse({ created: 1_700_000_000, data: [{ b64_json: TINY_PNG_B64 }] });
+      }
+      const parsed = await request.json() as Record<string, unknown>;
+      responsesCalls += 1;
+      if (responsesCalls === 2) {
+        // Hosted image_generation Turn 2 sub-turn 1: deferred history expanded ahead of
+        // run-hosted-tools while Mode 2 still chains naturally against Turn 1's prefix.
+        expect(parsed.previous_response_id).toBe('resp_exp_1');
+        return sseFor({
+          responseId: 'resp_img_sub1',
+          output: [{
+            type: 'function_call',
+            id: 'fc_img_1',
+            call_id: 'call_img_1',
+            name: 'image_generation',
+            arguments: JSON.stringify({ prompt: 'Make the sky purple' }),
+            status: 'completed',
+          }],
+        });
+      }
+      return sseFor({
+        responseId: `resp_exp_${responsesCalls}`,
+        output: [textMessage(`msg_exp_${responsesCalls}`, `Responses reply ${responsesCalls}`)],
+      });
+    }, async () => {
+      // Turn 1: store large PNG + large text on stateful Responses upstream -> creates Mode 1 link.
+      const t1 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-multi',
+          stream: false,
+          store: true,
+          input: [{
+            type: 'message',
+            role: 'user',
+            content: [
+              { type: 'input_image', image_url: largeImageUrl },
+              { type: 'input_text', text: largeText },
+            ],
+          }],
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).not.toBeNull();
+
+      // Turn 2a (hosted image_generation edit): bypasses Mode 1 (Mode 2 lookup runs),
+      // expands deferred history on demand, locates Turn 1's spilled 36 KiB PNG, and
+      // uploads it to /images/edits cleanly!
+      lookupPrefixSpy.mockClear();
+      const t2ImageEdit = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-multi',
+          stream: false,
+          store: true,
+          previous_response_id: t1Id,
+          tools: [{ type: 'image_generation', action: 'edit' }],
+          input: 'Edit the previous image to have a purple sky',
+        },
+      });
+      expect(t2ImageEdit.response.status, t2ImageEdit.bodyText).toBe(200);
+      expect(lookupPrefixSpy).toHaveBeenCalled();
+      expect(imageEditCalls).toBe(1);
+      expect(imageEditUploadedBytes).toBe(36 * 1024);
+      const t2ImageEditBody = JSON.parse(t2ImageEdit.bodyText) as { id: string; output: Array<{ type: string }> };
+      expect(t2ImageEditBody.output.some(item => item.type === 'image_generation_call')).toBe(true);
+      // Hosted-tool rewritten turn does not record a Mode 1 link.
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t2ImageEditBody.id, Date.now())).toBeNull();
+
+      // Turn 2b (cross-protocol target): route previous_response_id: t1Id to Chat Completions-only model.
+      // Must expand deferred history, materialize spilled LazyText, and translate full history!
+      const t2CrossProto = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-chat-target',
+          stream: false,
+          store: false,
+          previous_response_id: t1Id,
+          input: 'Summarize our conversation',
+        },
+      });
+      expect(t2CrossProto.response.status, t2CrossProto.bodyText).toBe(200);
+      expect(seenChatBodies).toHaveLength(1);
+      const firstChatContent = seenChatBodies[0]!.messages[0]!.content as Array<{ type: string; text?: string }>;
+      expect(firstChatContent[1]!.text).toBe(largeText);
+      expect(seenChatBodies[0]!.messages.at(-1)).toEqual({ role: 'user', content: 'Summarize our conversation' });
+      expect(responsesUp.id).toBe('up_responses');
+    });
+  });
+
+  it('Mode 1 pre-stream rejection naturally hits a surviving Mode 2 prefix without falling all the way to Mode 3', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_mode1_to_mode2', key: 'sk-mode1-to-mode2', serverSecret: '66'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_mode1_to_mode2',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://m1-to-m2.example.test',
+        openaiResponsesRetentionSeconds: 3600,
+      }),
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const wireBodies: Record<string, unknown>[] = [];
+    const lookupPrefixSpy = vi.spyOn(repo.upstreamResponsesState, 'lookupLongestPrefix');
+
+    await withMockedFetch(async request => {
+      const body = await request.json() as Record<string, unknown>;
+      wireBodies.push(body);
+      const n = wireBodies.length;
+      if (body.previous_response_id === 'resp_stale_mode1_only') {
+        return jsonResponse({
+          error: {
+            message: "Previous response with id 'resp_stale_mode1_only' not found.",
+            type: 'invalid_request_error',
+            param: 'previous_response_id',
+            code: 'previous_response_not_found',
+          },
+        }, 400);
+      }
+      return sseFor({
+        responseId: `resp_m12_${n}`,
+        output: [textMessage(`msg_m12_${n}`, `Reply ${n}`)],
+      });
+    }, async () => {
+      const t1 = await runResponses(makeEnv(), {
+        body: { model: 'gpt-test', stream: false, store: true, input: 'Shared prefix turn 1' },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+
+      // Simulate a stale Mode 1 link pointing to an expired upstream response while
+      // Turn 1's valid prefix (`resp_m12_1`) still survives in upstream_responses_state.
+      const existingLink = (await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now()))!;
+      await repo.responsesUpstreamLinks.upsert({
+        ...existingLink,
+        upstreamResponseId: 'resp_stale_mode1_only',
+      });
+
+      lookupPrefixSpy.mockClear();
+      const t2 = await runResponses(makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t1Id,
+          input: 'Turn 2 after stale Mode 1 link',
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      expect(wireBodies).toHaveLength(3);
+      // Attempt 1 (Mode 1): sent stale upstream response id -> 400.
+      expect(wireBodies[1]!.previous_response_id).toBe('resp_stale_mode1_only');
+      expect(wireBodies[1]!.input).toHaveLength(1);
+      // Attempt 2 (Mode 2 natural hit!): matched surviving resp_m12_1 prefix and sent only suffix.
+      expect(lookupPrefixSpy).toHaveBeenCalledTimes(1);
+      expect(wireBodies[2]!.previous_response_id).toBe('resp_m12_1');
+      expect(wireBodies[2]!.input).toEqual([
+        { type: 'message', role: 'user', content: 'Turn 2 after stale Mode 1 link' },
+      ]);
+      // Stale link was deleted and Turn 2 wrote a fresh Mode 1 link to resp_m12_3.
+      expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now())).toBeNull();
+      const t2Id = (JSON.parse(t2.bodyText) as { id: string }).id;
+      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_m12_3');
+    });
+  });
+});

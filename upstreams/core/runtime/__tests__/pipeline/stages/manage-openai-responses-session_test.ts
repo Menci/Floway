@@ -40,6 +40,7 @@ import {
   defineTerminal,
   err,
   ok,
+  optional,
   required,
   type Result,
 } from '@floway-dev/pipeline';
@@ -610,6 +611,7 @@ describe('createManageOpenAIResponsesSessionStage', () => {
         model: required,
         payload: required,
         action: required,
+        mode1UpstreamResponseId: optional,
       },
       response: {
         response: required,
@@ -633,6 +635,7 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       invokeOptions: {
         readonly scope?: string;
         readonly action?: OpenAIResponsesAction;
+        readonly mode1UpstreamResponseId?: string;
       } = {},
     ): Promise<readonly Result<OpenAIResponsesStreamEventEx, OperationStreamError>[]> => {
       const collected: Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] = [];
@@ -646,6 +649,9 @@ describe('createManageOpenAIResponsesSessionStage', () => {
           model,
           payload,
           action: invokeOptions.action ?? 'generate',
+          ...(invokeOptions.mode1UpstreamResponseId !== undefined
+            ? { mode1UpstreamResponseId: invokeOptions.mode1UpstreamResponseId }
+            : {}),
         },
         stubUpstreamServices(store !== undefined ? { responsesSession: store } : {}),
         {
@@ -1156,5 +1162,116 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       { type: 'message', role: 'user', content: 'next turn' },
     ]);
     expect(lazyScan.candidatesDesc).toEqual(flatScan.candidatesDesc);
+  });
+
+  it('Mode 1 fast path skips prefix lookup/upsert, forwards previous_response_id, notes completed links, and returns pre-stream rejections without internal retry', async () => {
+    const notedLinks: Array<{
+      readonly upstreamId: string;
+      readonly upstreamSessionKey: string;
+      readonly upstreamModelId: string;
+      readonly upstreamResponseId: string;
+      readonly expiresAt: number;
+    }> = [];
+    let lookupCalls = 0;
+    let upsertCalls = 0;
+    let suppressed = false;
+    const baseStore = createMemorySessionStore();
+    const store: UpstreamResponsesSessionStore = {
+      prefixHashKey: baseStore.prefixHashKey,
+      lookupLongestPrefix: async (...args) => {
+        lookupCalls += 1;
+        return await baseStore.lookupLongestPrefix(...args);
+      },
+      upsert: async record => {
+        upsertCalls += 1;
+        await baseStore.upsert(record);
+      },
+      deleteAncestors: (upstreamId, prefixHash) => baseStore.deleteAncestors(upstreamId, prefixHash),
+      noteCompletedResponse: link => { notedLinks.push(link); },
+      isWriteSuppressedForUpstream: () => suppressed,
+    };
+
+    let mode: 'ok' | 'store_false' | 'not_found' = 'ok';
+    const { invoke, seenPayloads } = makeHarness({
+      handler: () => {
+        if (mode === 'not_found') {
+          return {
+            kind: 'error',
+            error: {
+              kind: 'protocol',
+              head: { status: 400, headers: [] },
+              error: {
+                error: {
+                  type: 'invalid_request_error',
+                  code: 'previous_response_not_found',
+                  param: 'previous_response_id',
+                  message: "Previous response with id 'resp_up_1' not found.",
+                },
+              },
+            },
+          };
+        }
+        return {
+          kind: 'events',
+          events: makeEvents({
+            responseId: 'resp_up_2',
+            output: [assistantText('msg_2', 'Mode 1 reply')],
+            ...(mode === 'store_false' ? { store: false } : {}),
+          }),
+        };
+      },
+    });
+
+    await invoke(
+      { input: [{ type: 'message', role: 'user', content: 'Suffix only' }] },
+      store,
+      { mode1UpstreamResponseId: 'resp_up_1' },
+    );
+    expect(lookupCalls).toBe(0);
+    expect(upsertCalls).toBe(0);
+    expect(seenPayloads).toHaveLength(1);
+    expect(seenPayloads[0]!.previous_response_id).toBe('resp_up_1');
+    expect(seenPayloads[0]!.input).toEqual([{ type: 'message', role: 'user', content: 'Suffix only' }]);
+    expect(notedLinks).toHaveLength(1);
+    expect(notedLinks[0]).toMatchObject({
+      upstreamId: 'up_1',
+      upstreamModelId: 'gpt-test-wire',
+      upstreamResponseId: 'resp_up_2',
+    });
+
+    notedLinks.length = 0;
+    await invoke(
+      { store: false, input: [{ type: 'message', role: 'user', content: 'No store' }] },
+      store,
+      { mode1UpstreamResponseId: 'resp_up_1' },
+    );
+    mode = 'store_false';
+    await invoke(
+      { input: [{ type: 'message', role: 'user', content: 'Upstream no store' }] },
+      store,
+      { mode1UpstreamResponseId: 'resp_up_1' },
+    );
+    mode = 'ok';
+    suppressed = true;
+    await invoke(
+      { input: [{ type: 'message', role: 'user', content: 'Suppressed' }] },
+      store,
+      { mode1UpstreamResponseId: 'resp_up_1' },
+    );
+    expect(notedLinks).toHaveLength(0);
+    expect(lookupCalls).toBe(0);
+    expect(upsertCalls).toBe(0);
+
+    suppressed = false;
+    mode = 'not_found';
+    const beforeReject = seenPayloads.length;
+    const events = await invoke(
+      { input: [{ type: 'message', role: 'user', content: 'Expired link' }] },
+      store,
+      { mode1UpstreamResponseId: 'resp_up_1' },
+    );
+    expect(events).toEqual([]);
+    expect(seenPayloads).toHaveLength(beforeReject + 1);
+    expect(lookupCalls).toBe(0);
   });
 });
