@@ -3,7 +3,7 @@ import { createReplayableRequest, type ReplayableRequest } from './replayable-re
 import { runUpstreamTransport } from './transport-error.ts';
 import { DIRECT_CONNECT_ID, DIRECT_FETCH_ID, entryMatchesColo, isDirectFallbackId } from '@floway-dev/gateway-repo';
 import type { Repo } from '@floway-dev/gateway-repo';
-import type { Fetcher, FetchInit, HttpContentDecoders, HttpRequest } from '@floway-dev/http';
+import { findHttpBodySourceError, type Fetcher, type FetchInit, type HttpContentDecoders, type HttpRequest } from '@floway-dev/http';
 import type { SocketDial } from '@floway-dev/platform';
 import { ProxyDialError, type ProxyConfig, type ProxyRequestTarget, type RunDirectConnectRequestOptions, type RunProxiedRequestOptions } from '@floway-dev/proxy';
 import type { ProxyFallbackEntry } from '@floway-dev/upstream';
@@ -234,6 +234,12 @@ const tryOne = async (
     // the deadline budget against every other entry in the list.
     if (request.signal?.aborted) {
       throw err;
+    }
+    // Local body-source failures (missing/corrupt FileStore blobs) are not
+    // proxy or transport faults and must never trigger fallback or backoff.
+    const bodySourceError = findHttpBodySourceError(err);
+    if (bodySourceError !== null) {
+      throw bodySourceError;
     }
     if (id === DIRECT_FETCH_ID) {
       // Direct egress can fail for the same dial-shaped reasons a proxy can

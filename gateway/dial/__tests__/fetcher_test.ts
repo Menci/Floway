@@ -4,6 +4,7 @@ import { createFetcher } from '../src/fetcher.ts';
 import type { ProxyEntry } from '../src/proxy-catalog.ts';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import {
+  HttpBodySourceError,
   HttpTransportError,
   isFailoverTransportError,
   isReplayableBody,
@@ -475,5 +476,123 @@ describe('createFetcher', () => {
 
     expect(await response.text()).toBe('direct');
     expect(directFetchHeaders).toEqual(wireHeaders);
+  });
+
+  it('rethrows HttpBodySourceError immediately across direct_fetch, proxy, and direct_connect without fallback or backoff', async () => {
+    const repo = await seededRepo();
+    const bodyErr = new HttpBodySourceError('missing spilled blob');
+    const undiciWrapped = new TypeError('fetch failed', { cause: bodyErr });
+
+    // 1. direct_fetch failing with Undici-wrapped HttpBodySourceError must NOT fall back to proxy a.
+    const calls1: string[] = [];
+    const fetcherDirectFirst = createFetcher({
+      repo,
+      upstreamId: 'u',
+      fallbackList: [{ id: 'direct_fetch' }, { id: 'a' }],
+      runtimeLocation: 'TEST',
+      proxyById: new Map([['a', proxyA]]),
+      runDirectFetch: async () => {
+        calls1.push('direct_fetch');
+        throw undiciWrapped;
+      },
+      runProxied: async () => {
+        calls1.push('proxy:a');
+        return new Response('should-not-run');
+      },
+      runDirectConnect: async () => new Response('unused'),
+      socketDial: () => stubSocketDial,
+    });
+    const err1 = await fetcherDirectFirst('https://api.openai.com/v1/responses', { method: 'POST' }).catch((e: unknown) => e);
+    expect(err1).toBe(bodyErr);
+    expect(calls1).toEqual(['direct_fetch']);
+    expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
+
+    // 2. Proxy failing with HttpBodySourceError must NOT fall back to proxy b / direct_fetch and must NOT record backoff.
+    const calls2: string[] = [];
+    const fetcherProxyFirst = createFetcher({
+      repo,
+      upstreamId: 'u',
+      fallbackList: [{ id: 'a' }, { id: 'b' }, { id: 'direct_fetch' }],
+      runtimeLocation: 'TEST',
+      proxyById: new Map([['a', proxyA], ['b', proxyB]]),
+      runProxied: async config => {
+        calls2.push(`proxy:${config.host}`);
+        throw bodyErr;
+      },
+      runDirectFetch: async () => {
+        calls2.push('direct_fetch');
+        return new Response('should-not-run');
+      },
+      runDirectConnect: async () => new Response('unused'),
+      socketDial: () => stubSocketDial,
+    });
+    const err2 = await fetcherProxyFirst('https://api.openai.com/v1/responses', { method: 'POST' }).catch((e: unknown) => e);
+    expect(err2).toBe(bodyErr);
+    expect(calls2).toEqual(['proxy:a']);
+    expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
+
+    // 3. direct_connect failing with HttpBodySourceError must NOT fall back to implicit fetch or sibling proxies.
+    const calls3: string[] = [];
+    const cloudflareDial: SocketDial & { shouldConnectErrorFallbackToFetch(error: unknown): boolean } = {
+      ...stubSocketDial,
+      shouldConnectErrorFallbackToFetch: () => true,
+    };
+    const fetcherConnectFirst = createFetcher({
+      repo,
+      upstreamId: 'u',
+      fallbackList: [{ id: 'direct_connect' }, { id: 'a' }],
+      runtimeLocation: 'HKG',
+      proxyById: new Map([['a', proxyA]]),
+      runDirectConnect: async () => {
+        calls3.push('direct_connect');
+        throw new ProxyDialError('wrapped body source failure', 'tcp-connect', { cause: bodyErr });
+      },
+      runDirectFetch: async () => {
+        calls3.push('direct_fetch');
+        return new Response('should-not-run');
+      },
+      runProxied: async () => {
+        calls3.push('proxy:a');
+        return new Response('should-not-run');
+      },
+      socketDial: () => cloudflareDial,
+    });
+    const err3 = await fetcherConnectFirst('https://api.openai.com/v1/responses', { method: 'POST' }).catch((e: unknown) => e);
+    expect(err3).toBe(bodyErr);
+    expect(calls3).toEqual(['direct_connect']);
+    expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
+
+    // 4. direct_connect falling back to implicit runDirectFetch which rejects with Undici-wrapped HttpBodySourceError
+    //    must unwrap directly without falling back to proxy a.
+    const calls4: string[] = [];
+    const blocked = new Error('blocked by workerd');
+    const implicitFallbackDial: SocketDial & { shouldConnectErrorFallbackToFetch(error: unknown): boolean } = {
+      ...stubSocketDial,
+      shouldConnectErrorFallbackToFetch: error => error === blocked,
+    };
+    const fetcherImplicitFetch = createFetcher({
+      repo,
+      upstreamId: 'u',
+      fallbackList: [{ id: 'direct_connect' }, { id: 'a' }],
+      runtimeLocation: 'HKG',
+      proxyById: new Map([['a', proxyA]]),
+      runDirectConnect: async () => {
+        calls4.push('direct_connect');
+        throw new ProxyDialError('tcp connect failed', 'tcp-connect', { cause: blocked });
+      },
+      runDirectFetch: async () => {
+        calls4.push('implicit_direct_fetch');
+        throw undiciWrapped;
+      },
+      runProxied: async () => {
+        calls4.push('proxy:a');
+        return new Response('should-not-run');
+      },
+      socketDial: () => implicitFallbackDial,
+    });
+    const err4 = await fetcherImplicitFetch('https://api.openai.com/v1/responses', { method: 'POST' }).catch((e: unknown) => e);
+    expect(err4).toBe(bodyErr);
+    expect(calls4).toEqual(['direct_connect', 'implicit_direct_fetch']);
+    expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
   });
 });

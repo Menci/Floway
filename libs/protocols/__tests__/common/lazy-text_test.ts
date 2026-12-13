@@ -80,16 +80,19 @@ const makeStore = (entries: ReadonlyArray<readonly [string, Uint8Array]>): {
   const map = new Map(entries);
   const getSpy = vi.fn(async (key: string) => map.get(key) ?? null);
   const getStream = async (key: string): Promise<ReadableStream<Uint8Array> | null> => {
-    const data = map.get(key);
-    if (data === undefined) return null;
-    let remaining: Uint8Array | null = data.slice();
+    const bytes = map.get(key);
+    if (bytes === undefined) return null;
+    let remaining: Uint8Array | null = bytes.slice();
     return new ReadableStream<Uint8Array>({
       pull(controller) {
         if (remaining !== null && remaining.byteLength > 0) controller.enqueue(remaining);
         remaining = null;
         controller.close();
       },
-    });
+      cancel() {
+        remaining = null;
+      },
+    }, { highWaterMark: 0 });
   };
   return {
     store: { get: getSpy, getStream },

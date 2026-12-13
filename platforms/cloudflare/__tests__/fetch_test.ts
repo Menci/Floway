@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { cloudflareFetch } from '../src/fetch.ts';
+import { HttpBodySourceError } from '@floway-dev/http';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -139,4 +140,36 @@ test('rejects a replayable body with invalid content length', async () => {
     body: { contentLength: -1, open: () => new ReadableStream<Uint8Array>() },
   })).rejects.toThrow(RangeError);
   expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+test('rethrows HttpBodySourceError when FixedLengthStream transfer fails and workerd fetch strips the error', async () => {
+  const bodySourceError = new HttpBodySourceError('spilled blob missing');
+  vi.stubGlobal('FixedLengthStream', class extends TransformStream<ArrayBufferView, Uint8Array> {
+    constructor(_contentLength: number) {
+      super();
+    }
+  });
+  vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+    try {
+      await new Response(init?.body).text();
+    } catch {
+      // Simulate workerd stripping custom subclasses/symbols/cause across kj::Exception.
+      throw new Error('Network connection lost');
+    }
+    return new Response('unreachable');
+  }));
+
+  const thrown = await cloudflareFetch('https://example.com/v1/responses', {
+    method: 'POST',
+    body: {
+      contentLength: 10,
+      open: () => new ReadableStream<Uint8Array>({
+        pull() {
+          throw bodySourceError;
+        },
+      }),
+    },
+  }).catch((e: unknown) => e);
+
+  expect(thrown).toBe(bodySourceError);
 });
