@@ -4,6 +4,7 @@ import {
   required,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 
 // Filters caller `anthropicBeta` tokens to Copilot's accepted subset and pairs
 // thinking / context-management flags before `attachAnthropicBetaHeaderStage`
@@ -12,7 +13,7 @@ export const copilotAnthropicMessagesNormalizeBetaStage = defineStep({
   name: 'copilot:normalize-anthropic-beta',
   request: {
     needs: {
-      payload: required<AnthropicMessagesPayload>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
       anthropicBeta: required<readonly string[]>(),
     },
     provides: {

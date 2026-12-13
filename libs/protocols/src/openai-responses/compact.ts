@@ -24,7 +24,8 @@ export interface OpenAIResponsesCompactPayloadEx {
   store?: boolean | null;
 }
 
-export type CanonicalOpenAIResponsesCompactPayload<TText extends TextValue = string> = Omit<OpenAIResponsesCompactPayloadEx, 'input'> & {
+export type CanonicalOpenAIResponsesCompactPayload<TText extends TextValue = string> = Omit<OpenAIResponsesCompactPayloadEx, 'input' | 'instructions'> & {
+  instructions?: TText | null;
   input: CanonicalOpenAIResponsesInputItem<TText>[];
 };
 

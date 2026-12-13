@@ -1,7 +1,7 @@
 import { parseOllamaConfigFromSnapshot, type OllamaUpstreamConfig } from '../config.ts';
 import { ollamaArmProbesStage } from './stages/arm-probes.ts';
 import { compose, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import type { HttpRequestBody, TextValue } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -49,8 +49,8 @@ const ollamaHeaders = (
 // https://github.com/ollama/ollama/blob/9a4b136efefecb51b428d22e79b0f3d15769a1f8/openai/openai.go#L110-L125
 // https://github.com/ollama/ollama/blob/9a4b136efefecb51b428d22e79b0f3d15769a1f8/openai/openai.go#L753-L755
 const renameOutputCap = (
-  payload: OpenAIChatCompletionsPayloadEx,
-): OpenAIChatCompletionsPayloadEx => {
+  payload: OpenAIChatCompletionsPayloadEx<TextValue>,
+): OpenAIChatCompletionsPayloadEx<TextValue> => {
   const cap = payload.max_completion_tokens;
   if (cap !== undefined && payload.max_tokens === undefined) {
     const { max_completion_tokens: _modern, ...rest } = payload;

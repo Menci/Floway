@@ -20,6 +20,11 @@ import type {
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
+import {
+  isTextValue,
+  isTextValueNonEmpty,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsNamedToolChoice,
   OpenAIChatCompletionsPayloadEx,
@@ -31,7 +36,8 @@ const AUDIO_MEDIA_TYPES: Readonly<Record<string, string>> = { wav: 'audio/wav', 
 
 // Explicit empty user and assistant messages retain their turn boundaries.
 // A caller can explicitly keep or omit an empty text part.
-const textPartsToIR = (value: string, options: { keepEmpty?: boolean } = {}): IRInputTextPart[] => value === '' && options.keepEmpty === false ? [] : [{ type: 'text', text: value }];
+const textPartsToIR = (value: TextValue, options: { keepEmpty?: boolean } = {}): IRInputTextPart[] =>
+  !isTextValueNonEmpty(value) && options.keepEmpty === false ? [] : [{ type: 'text', text: value }];
 
 interface OpenAIChatCompletionsInputContext {
   readonly callKinds: ReadonlyMap<string, 'function' | 'custom'>;
@@ -41,7 +47,7 @@ interface OpenAIChatCompletionsInputContext {
 // A legacy call and result correlate by name and occurrence. Reserve modern
 // ids before choosing their synthetic spelling, including ids later in history.
 // This inventory also advances across assistant turns restored without the IR.
-const openaiChatCompletionsInputContext = (payload: OpenAIChatCompletionsPayloadEx): OpenAIChatCompletionsInputContext => {
+const openaiChatCompletionsInputContext = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): OpenAIChatCompletionsInputContext => {
   const claimed = new Set(payload.messages.flatMap(message => message.role === 'assistant' ? (message.tool_calls ?? []).map(call => call.id) : []));
   const occurrences = new Map<string, string[]>();
   const calls = new Map<string, number>();
@@ -67,7 +73,7 @@ const openaiChatCompletionsInputContext = (payload: OpenAIChatCompletionsPayload
   return { callKinds: openaiChatCompletionsCallKinds(payload), legacyIds };
 };
 
-const userContentPart = (part: OpenAIChatCompletionsUserContentPart): IRInputUserContentPart => {
+const userContentPart = (part: OpenAIChatCompletionsUserContentPart<TextValue>): IRInputUserContentPart => {
   switch (part.type) {
   case 'text':
     return { type: 'text', text: part.text };
@@ -99,14 +105,14 @@ const userContentPart = (part: OpenAIChatCompletionsUserContentPart): IRInputUse
 // Chat's `tool` content array is transport fragments of one payload. The input IR
 // keeps the parts so a target that accepts structured content can use them; a
 // target that only carries strings decides how to flatten.
-const toolResultContent = (content: string | readonly { text: string }[]): string | readonly IRInputToolResultContentPart[] => typeof content === 'string'
+const toolResultContent = (content: TextValue | readonly { text: TextValue }[]): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(content)
   ? content
   : content.map(part => ({ type: 'text' as const, text: part.text }));
 
 const assistantItems = (turn: Extract<OpenAIChatCompletionsConversationTurn, { role: 'assistant' }>, context: OpenAIChatCompletionsInputContext, messageIndex: number): IRInputAssistantItem[] => {
   const message = turn.items[0];
 
-  const content: IRInputAssistantContentPart[] = typeof message.content === 'string'
+  const content: IRInputAssistantContentPart[] = isTextValue(message.content)
     ? textPartsToIR(message.content)
     : (message.content ?? []).map(part => part.type === 'text'
         ? { type: 'text' as const, text: part.text }
@@ -146,7 +152,7 @@ const assistantItems = (turn: Extract<OpenAIChatCompletionsConversationTurn, { r
  * Call kinds keyed by call ID. A Chat `tool` message does not state which kind
  * it answers; only the preceding assistant message's `tool_calls` do.
  */
-const openaiChatCompletionsCallKinds = (payload: OpenAIChatCompletionsPayloadEx): ReadonlyMap<string, 'function' | 'custom'> => {
+const openaiChatCompletionsCallKinds = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): ReadonlyMap<string, 'function' | 'custom'> => {
   const kinds = new Map<string, 'function' | 'custom'>();
   for (const message of payload.messages) {
     if (message.role !== 'assistant') continue;
@@ -174,7 +180,7 @@ const clientItems = (message: Exclude<OpenAIChatCompletionsConversationMessage, 
       role: message.role,
       // A non-text part in system/developer content has no representation on
       // any target, so it is rejected here rather than dropped silently.
-      content: typeof message.content === 'string'
+      content: isTextValue(message.content)
         ? textPartsToIR(message.content, { keepEmpty: false })
         : (message.content ?? []).map(part => {
             if (part.type !== 'text') throw new TranslateInputException(`Invalid '${part.type}' content part in system or developer message. Only 'text' content parts are supported in system messages on this model.`);
@@ -185,7 +191,7 @@ const clientItems = (message: Exclude<OpenAIChatCompletionsConversationMessage, 
     return [{
       type: 'message',
       role: 'user',
-      content: message.content == null ? [{ type: 'text', text: '' }] : typeof message.content === 'string' ? textPartsToIR(message.content) : message.content.map(userContentPart),
+      content: message.content == null ? [{ type: 'text', text: '' }] : isTextValue(message.content) ? textPartsToIR(message.content) : message.content.map(userContentPart),
     }];
   case 'tool': {
     if (!message.tool_call_id) throw new TranslateInputException("Missing required field 'tool_call_id' on a 'tool' role message.");
@@ -258,7 +264,7 @@ const toolChoiceToIR = (choice: NonNullable<OpenAIChatCompletionsPayloadEx['tool
   return selectionToIR(choice);
 };
 
-const openaiChatCompletionsToolsToIR = (payload: OpenAIChatCompletionsPayloadEx): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
+const openaiChatCompletionsToolsToIR = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
   const declarations = payload.tools ?? payload.functions?.map(fn => ({ type: 'function' as const, function: fn }));
   const tools = declarations?.map(toolToIR);
   const legacyChoice = payload.function_call;
@@ -271,12 +277,12 @@ const openaiChatCompletionsToolsToIR = (payload: OpenAIChatCompletionsPayloadEx)
   };
 };
 
-const openaiChatCompletionsRequestToIR = (payload: OpenAIChatCompletionsPayloadEx): IRInputRequestHeader => ({
+const openaiChatCompletionsRequestToIR = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): IRInputRequestHeader => ({
   settings: openaiChatCompletionsSettingsToIR(payload),
   ...openaiChatCompletionsToolsToIR(payload),
 });
 
-const openaiChatCompletionsSettingsToIR = (payload: OpenAIChatCompletionsPayloadEx): IRInputSettings => {
+const openaiChatCompletionsSettingsToIR = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): IRInputSettings => {
   if (payload.prompt_cache_options === null) {
     throw new TranslateInputException("Invalid 'prompt_cache_options': expected an object when present.");
   }
@@ -326,12 +332,12 @@ const openaiChatCompletionsSettingsToIR = (payload: OpenAIChatCompletionsPayload
   };
 };
 
-const openaiChatCompletionsCallIds = (turn: OpenAIChatCompletionsSourceAssistantTurn): readonly (string | undefined)[] => [
+const openaiChatCompletionsCallIds = (turn: OpenAIChatCompletionsSourceAssistantTurn<TextValue>): readonly (string | undefined)[] => [
   ...(turn.function_call == null ? [] : [undefined]),
   ...(turn.tool_calls?.map(call => call.id) ?? []),
 ];
 
-export const readOpenAIChatCompletionsRequest = (payload: OpenAIChatCompletionsPayloadEx): SourceReading<OpenAIChatCompletionsSourceAssistantTurn> => {
+export const readOpenAIChatCompletionsRequest = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): SourceReading<OpenAIChatCompletionsSourceAssistantTurn<TextValue>> => {
   const context = openaiChatCompletionsInputContext(payload);
   let messageIndex = 0;
   return {

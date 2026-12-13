@@ -4,27 +4,38 @@ import { restoreAssistantTurn } from './reference/restore.ts';
 import type { ReplayContent } from './reference/types.ts';
 import { decodeRoundTripSidecar, hasRoundTripTarget, type AnyRoundTripSidecar } from './sidecar.ts';
 import type { RoundTripTurnDigest } from './turn-digest.ts';
+import {
+  unspillAllLazyText,
+  type LazyTextBlobStore,
+  type TextValue,
+  type UnspilledText,
+} from '@floway-dev/protocols/common';
 
 export interface SidecarOccurrence<Turn> {
   readonly data: string;
   readonly withoutSidecar: () => Turn;
 }
 
-export interface SidecarRecognition<Turn> {
-  readonly inspect: (turn: Turn) => SidecarOccurrence<Turn>[];
-  readonly verify: (turn: Turn, digest: RoundTripTurnDigest, version: number) => Promise<boolean>;
-  readonly collectCandidates: (turn: Turn) => ReplayContent[];
+export interface SidecarRecognition<RawTurn> {
+  readonly inspect: (turn: RawTurn) => SidecarOccurrence<RawTurn>[];
+  readonly verify: (turn: UnspilledText<RawTurn>, digest: RoundTripTurnDigest, version: number) => Promise<boolean>;
+  readonly collectCandidates: (turn: RawTurn) => ReplayContent[];
 }
 
-export const roundTripAssistantTurn = async <Source extends keyof InputAssistantTurnByProtocol, Target extends keyof InputAssistantTurnByProtocol, SourceTurn>(
+export const roundTripAssistantTurn = async <
+  Source extends keyof InputAssistantTurnByProtocol,
+  Target extends keyof InputAssistantTurnByProtocol,
+  RawSourceTurn,
+>(
   source: Source,
   target: Target,
-  turn: SourceTurn,
+  turn: RawSourceTurn,
   codec: SidecarCodec,
-  recognition: SidecarRecognition<SourceTurn>,
-): Promise<InputAssistantTurnFor<Target> | undefined> => {
+  recognition: SidecarRecognition<RawSourceTurn>,
+  fileStore?: LazyTextBlobStore,
+): Promise<InputAssistantTurnFor<Target, TextValue> | undefined> => {
   const { inspect, verify, collectCandidates } = recognition;
-  let selected: { carrier: SidecarOccurrence<SourceTurn>; sidecar: AnyRoundTripSidecar } | undefined;
+  let selected: { carrier: SidecarOccurrence<RawSourceTurn>; sidecar: AnyRoundTripSidecar } | undefined;
   for (const carrier of inspect(turn)) {
     const sidecar = await decodeRoundTripSidecar(codec, source, carrier.data);
     if (sidecar === undefined) continue;
@@ -32,9 +43,17 @@ export const roundTripAssistantTurn = async <Source extends keyof InputAssistant
     selected = { carrier, sidecar };
   }
   if (selected === undefined || !hasRoundTripTarget(selected.sidecar, target)) return undefined;
-  const sourceTurn = selected.carrier.withoutSidecar();
+  const rawSourceTurn = selected.carrier.withoutSidecar();
+  const blobCache = new Map<string, Promise<string>>();
+  const sourceTurn = await unspillAllLazyText(rawSourceTurn, fileStore, blobCache);
   if (!(await verify(sourceTurn, selected.sidecar.sourceTurnDigest, selected.sidecar.v))) return undefined;
-  const resolved = await restoreAssistantTurn(target, collectCandidates(sourceTurn), selected.sidecar.targetTurn, selected.sidecar.referencedContentHashes);
+  const resolved = await restoreAssistantTurn(
+    target,
+    collectCandidates(rawSourceTurn),
+    selected.sidecar.targetTurn,
+    selected.sidecar.referencedContentHashes,
+    { fileStore, blobCache },
+  );
   if (!resolved.ok) throw new Error(`Authenticated assistant-turn sidecar restoration failed: ${resolved.reason}`);
   return resolved.value;
 };

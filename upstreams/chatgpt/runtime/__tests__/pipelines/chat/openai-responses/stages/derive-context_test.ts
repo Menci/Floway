@@ -25,7 +25,7 @@ import {
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { MemoryFileStore, runPipeline } from '@floway-dev/test-utils';
 import {
-  createUnspillOpenAIResponsesPayloadStage,
+  createUnspillPayloadStage,
   protocolOpSpaces,
   upstreamSpace,
 } from '@floway-dev/upstream';
@@ -86,7 +86,7 @@ const runDeriveContext = async (args: {
     },
     response: {},
     stages: [
-      createUnspillOpenAIResponsesPayloadStage('test:chatgpt-unspill-lazy-payload'),
+      createUnspillPayloadStage('openaiResponses', 'test:chatgpt-unspill-lazy-payload'),
       chatgptOpenAIResponsesDeriveContextStage,
       defineTerminal({
         name: 'test:capture-context',

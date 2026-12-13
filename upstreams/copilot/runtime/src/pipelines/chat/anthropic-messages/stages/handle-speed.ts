@@ -8,6 +8,7 @@ import {
   type Err,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   operationOk,
   protocolError,
@@ -28,7 +29,7 @@ export const copilotAnthropicMessagesHandleSpeedStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<AnthropicMessagesPayload>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
     },
   },
   response: {

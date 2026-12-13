@@ -18,7 +18,14 @@ import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../sha
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
 import { generateContentServiceTierFromIR } from '../service-tier.ts';
-import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import {
+  concatTextValues,
+  isLazyText,
+  isTextValue,
+  isTextValueNonEmpty,
+  parseJSONWithRawNumbers,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentBlob,
   GeminiGenerateContentContent,
@@ -42,17 +49,17 @@ type GeminiGenerateContentToolResultLookup = ReadonlyMap<IRInputToolResultItemWi
 
 const DEFAULT_BINARY_MEDIA_TYPE = 'application/octet-stream';
 
-const inlineBlob = (data: string, mediaType: string | undefined): GeminiGenerateContentBlob => ({
+const inlineBlob = (data: TextValue, mediaType: string | undefined): GeminiGenerateContentBlob<TextValue> => ({
   mimeType: mediaType ?? DEFAULT_BINARY_MEDIA_TYPE,
   data,
 });
 
-const dataURLPart = (value: string): GeminiGenerateContentPart => {
+const dataURLPart = (value: TextValue): GeminiGenerateContentPart<TextValue> => {
   const parsed = parseDataURL(value);
   return { inlineData: inlineBlob(parsed.data, parsed.media_type) };
 };
 
-const mediaPart = (media: IRInputMedia): GeminiGenerateContentPart => {
+const mediaPart = (media: IRInputMedia): GeminiGenerateContentPart<TextValue> => {
   switch (media.source_kind) {
   case 'url':
     return isDataURL(media.url)
@@ -74,9 +81,9 @@ const mediaPart = (media: IRInputMedia): GeminiGenerateContentPart => {
   }
 };
 
-const documentParts = (document: IRInputDocument): GeminiGenerateContentPart[] => {
+const documentParts = (document: IRInputDocument): GeminiGenerateContentPart<TextValue>[] => {
   const source = document.source;
-  const content: GeminiGenerateContentPart[] = source.source_kind === 'media'
+  const content: GeminiGenerateContentPart<TextValue>[] = source.source_kind === 'media'
     ? [mediaPart(source.media)]
     : source.source_kind === 'text'
       ? [{ text: source.text }]
@@ -101,9 +108,14 @@ const parseFunctionCallArguments = (argumentsJson: string): Record<string, unkno
 // GenerateContent `FunctionResponse.response` must be a JSON object (`google.protobuf.Struct`).
 // Plain-object tool outputs pass through directly (matching `as-source/input-to.ts`,
 // which serializes `response` with `JSON.stringify`); non-object outputs and
-// error flags use Google's documented `output` / `error` keys.
+// error flags use Google's documented `output` / `error` keys. Callers targeting
+// Gemini unspill `LazyText` tool-result text before this boundary so JSON-object
+// outputs parse identically across turns.
 // https://ai.google.dev/api/caching#FunctionResponse
-const wrapFunctionResponseText = (text: string, isError: boolean): Record<string, unknown> => {
+const wrapFunctionResponseText = (text: TextValue, isError: boolean): Record<string, unknown> => {
+  if (isLazyText(text)) {
+    throw new TypeError('Gemini functionResponse tool output contains spilled LazyText; unspill before writing');
+  }
   try {
     const parsed = parseJSONWithRawNumbers(text);
     if (isPlainJSONObject(parsed)) {
@@ -117,8 +129,8 @@ const wrapFunctionResponseText = (text: string, isError: boolean): Record<string
 };
 
 interface BuiltToolResult {
-  readonly responsePart: GeminiGenerateContentPart;
-  readonly liftedParts: readonly GeminiGenerateContentPart[];
+  readonly responsePart: GeminiGenerateContentPart<TextValue>;
+  readonly liftedParts: readonly GeminiGenerateContentPart<TextValue>[];
   readonly order: number;
 }
 
@@ -133,13 +145,13 @@ const buildToolResult = (
   const matched = matchedToolResults.get(item)!;
   const isError = item.is_error === true;
   let response: Record<string, unknown>;
-  const inlineParts: GeminiGenerateContentFunctionResponsePart[] = [];
-  let liftedParts: GeminiGenerateContentPart[] = [];
-  if (typeof item.output === 'string') {
+  const inlineParts: GeminiGenerateContentFunctionResponsePart<TextValue>[] = [];
+  let liftedParts: GeminiGenerateContentPart<TextValue>[] = [];
+  if (isTextValue(item.output)) {
     response = wrapFunctionResponseText(item.output, isError);
   } else {
-    const texts: string[] = [];
-    const rawLiftedParts: GeminiGenerateContentPart[] = [];
+    const texts: TextValue[] = [];
+    const rawLiftedParts: GeminiGenerateContentPart<TextValue>[] = [];
     const liftedKinds = new Set<'image' | 'file' | 'document'>();
     for (const part of item.output) {
       switch (part.type) {
@@ -180,8 +192,8 @@ const buildToolResult = (
       ];
     }
 
-    const joinedText = texts.join('');
-    response = joinedText !== ''
+    const joinedText = concatTextValues(...texts);
+    response = isTextValueNonEmpty(joinedText)
       ? wrapFunctionResponseText(joinedText, isError)
       : isError ? { error: liftedPlaceholder } : { output: liftedPlaceholder };
   }
@@ -200,8 +212,8 @@ const buildToolResult = (
   };
 };
 
-const userMessageParts = (item: Extract<IRInputClientItem, { type: 'message'; role: 'user' }>): GeminiGenerateContentPart[] => {
-  const parts: GeminiGenerateContentPart[] = [];
+const userMessageParts = (item: Extract<IRInputClientItem, { type: 'message'; role: 'user' }>): GeminiGenerateContentPart<TextValue>[] => {
+  const parts: GeminiGenerateContentPart<TextValue>[] = [];
   for (const part of item.content) {
     switch (part.type) {
     case 'text':
@@ -229,13 +241,13 @@ const userMessageParts = (item: Extract<IRInputClientItem, { type: 'message'; ro
 // https://ai.google.dev/gemini-api/docs/thought-signatures
 const SKIP_THOUGHT_SIGNATURE_VALIDATOR = 'skip_thought_signature_validator';
 
-type NormalizedContent = GeminiGenerateContentContent & { role: 'user' | 'model'; parts: GeminiGenerateContentPart[] };
+type NormalizedContent = GeminiGenerateContentContent<TextValue> & { role: 'user' | 'model'; parts: GeminiGenerateContentPart<TextValue>[] };
 
 const assistantParts = (
   items: readonly IRInputAssistantItemWithCallIds[],
   hasPriorFunctionCall: boolean,
-): GeminiGenerateContentPart[] => {
-  const parts: GeminiGenerateContentPart[] = [];
+): GeminiGenerateContentPart<TextValue>[] => {
+  const parts: GeminiGenerateContentPart<TextValue>[] = [];
   let sawFunctionCall = hasPriorFunctionCall;
 
   for (const item of items) {
@@ -255,7 +267,7 @@ const assistantParts = (
       break;
     case 'function_call':
     case 'custom_tool_call': {
-      const part: GeminiGenerateContentPart = {
+      const part: GeminiGenerateContentPart<TextValue> = {
         functionCall: {
           id: item.call_id,
           name: item.name,
@@ -280,7 +292,7 @@ const assistantParts = (
 
 const appendModelContent = (
   contents: NormalizedContent[],
-  parts: readonly GeminiGenerateContentPart[],
+  parts: readonly GeminiGenerateContentPart<TextValue>[],
 ): void => {
   const last = contents.at(-1);
   if (last?.role === 'model') {
@@ -291,10 +303,10 @@ const appendModelContent = (
 };
 
 const buildConversation = (
-  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>)[],
+  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>)[],
   matchedToolResults: GeminiGenerateContentToolResultLookup,
-): { readonly systemParts: GeminiGenerateContentPart[]; readonly contents: NormalizedContent[] } => {
-  const systemParts: GeminiGenerateContentPart[] = [];
+): { readonly systemParts: GeminiGenerateContentPart<TextValue>[]; readonly contents: NormalizedContent[] } => {
+  const systemParts: GeminiGenerateContentPart<TextValue>[] = [];
   const contents: NormalizedContent[] = [];
   let hoisting = true;
   let pendingEmptyModelBoundary = false;
@@ -307,7 +319,7 @@ const buildConversation = (
     appendModelContent(contents, [{ text: '' }]);
   };
 
-  const appendModelParts = (parts: readonly GeminiGenerateContentPart[]): void => {
+  const appendModelParts = (parts: readonly GeminiGenerateContentPart<TextValue>[]): void => {
     if (parts.length > 0) {
       pendingEmptyModelBoundary = false;
       appendModelContent(contents, parts);
@@ -331,7 +343,7 @@ const buildConversation = (
     }
 
     const toolResults: BuiltToolResult[] = [];
-    const userParts: GeminiGenerateContentPart[] = [];
+    const userParts: GeminiGenerateContentPart<TextValue>[] = [];
     for (const item of piece.items) {
       if (item.type === 'tool_result') {
         hoisting = false;
@@ -341,7 +353,7 @@ const buildConversation = (
       if (item.type === 'instruction' || (item.type === 'message' && item.role !== 'user')) {
         // GenerateContent `contents` only admits `'user'` and `'model'` roles; non-hoisted
         // instruction/system/developer items lower inline into user text parts.
-        (hoisting ? systemParts : userParts).push(...item.content.flatMap(part => (part.text === '' ? [] : [{ text: part.text }])));
+        (hoisting ? systemParts : userParts).push(...item.content.flatMap(part => (!isTextValueNonEmpty(part.text) ? [] : [{ text: part.text }])));
         if (item.type === 'instruction') hoisting = false;
         continue;
       }
@@ -496,9 +508,9 @@ const generationConfigFromIR = (
 
 export const geminiGenerateContentPayloadFromIR = (
   request: IRInputRequestHeader,
-  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>)[],
+  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>)[],
   matchedToolResults: GeminiGenerateContentToolResultLookup,
-): GeminiGenerateContentPayload => {
+): GeminiGenerateContentPayload<TextValue> => {
   requireStreaming(request.settings);
   const declaredTools = request.tools ?? [];
   const declarations = declaredTools.map(toolFromIR);

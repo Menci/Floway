@@ -182,7 +182,8 @@ export type OpenAIResponsesRequestPayloadEx = Omit<OpenAIResponsesPayloadEx, 'in
   input?: string | OpenAIResponsesRequestInputItem[];
 };
 
-export type CanonicalOpenAIResponsesPayload<TText extends TextValue = string> = Omit<OpenAIResponsesPayloadEx, 'input'> & {
+export type CanonicalOpenAIResponsesPayload<TText extends TextValue = string> = Omit<OpenAIResponsesPayloadEx, 'input' | 'instructions'> & {
+  instructions?: TText | null;
   input: CanonicalOpenAIResponsesInputItem<TText>[];
 };
 

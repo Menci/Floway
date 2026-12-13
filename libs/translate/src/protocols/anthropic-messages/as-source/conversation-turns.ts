@@ -1,10 +1,11 @@
 import type { AnthropicMessagesAssistantMessage, AnthropicMessagesMessage } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 
 export type AnthropicMessagesConversationTurn =
-  | { role: 'assistant'; items: AnthropicMessagesAssistantMessage[] }
-  | { role: 'client'; items: Exclude<AnthropicMessagesMessage, { role: 'assistant' }>[] };
+  | { role: 'assistant'; items: AnthropicMessagesAssistantMessage<TextValue>[] }
+  | { role: 'client'; items: Exclude<AnthropicMessagesMessage<TextValue>, { role: 'assistant' }>[] };
 
-export const partitionAnthropicMessagesTurns = (messages: readonly AnthropicMessagesMessage[]): AnthropicMessagesConversationTurn[] => {
+export const partitionAnthropicMessagesTurns = (messages: readonly AnthropicMessagesMessage<TextValue>[]): AnthropicMessagesConversationTurn[] => {
   const turns: AnthropicMessagesConversationTurn[] = [];
   for (const message of messages) {
     const previous = turns.at(-1);

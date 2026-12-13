@@ -1,7 +1,10 @@
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import type { CanonicalOpenAIResponsesInputItem, OpenAIResponsesPayloadEx } from '@floway-dev/protocols/openai-responses';
+import type { TextValue } from '@floway-dev/protocols/common';
+import type { CanonicalOpenAIResponsesInputItem, CanonicalOpenAIResponsesPayload, OpenAIResponsesPayloadEx } from '@floway-dev/protocols/openai-responses';
 
-export const rejectProgrammaticOpenAIResponsesPayload = (payload: OpenAIResponsesPayloadEx): void => {
+export const rejectProgrammaticOpenAIResponsesPayload = (
+  payload: Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'tools' | 'tool_choice' | 'input'> | OpenAIResponsesPayloadEx,
+): void => {
   const toolChoice = payload.tool_choice;
   const tools = [
     ...(payload.tools ?? []),
@@ -30,7 +33,7 @@ const hasDeferredTool = (tool: unknown): boolean => {
   return Array.isArray(record.tools) && record.tools.some(hasDeferredTool);
 };
 
-export const rejectProgramCaller = (item: CanonicalOpenAIResponsesInputItem): void => {
+export const rejectProgramCaller = (item: CanonicalOpenAIResponsesInputItem<TextValue>): void => {
   if (!('caller' in item)) return;
   const caller = item.caller;
   if (typeof caller === 'object' && caller !== null && 'type' in caller && caller.type === 'program') {

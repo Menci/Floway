@@ -5,6 +5,7 @@ import type {
   AnthropicMessagesPayloadEx,
   AnthropicMessagesSystemMessage,
 } from '@floway-dev/protocols/anthropic-messages';
+import { isTextValueNonEmpty, type TextValue } from '@floway-dev/protocols/common';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
 export const anthropicMessagesGenerateTargetPicker = chatTargetPicker([
@@ -22,8 +23,8 @@ const CLAUDE_CODE_BETA = 'claude-code-20250219';
 const stripBillingText = (text: string): string =>
   text.replace(BILLING_HEADER_LINE_RE, '').replace(CCH_HASH_RE, '').trim();
 
-export const stripBillingAttributionFromPayload = (
-  payload: AnthropicMessagesPayloadEx,
+export const stripBillingAttributionFromPayload = <TText extends TextValue = string>(
+  payload: AnthropicMessagesPayloadEx<TText>,
   anthropicBeta: readonly string[],
   options: UpstreamOptionValues,
 ) => {
@@ -32,13 +33,15 @@ export const stripBillingAttributionFromPayload = (
 
   let nextPayload = payload;
   if (typeof payload.system === 'string') {
-    const system = stripBillingText(payload.system);
+    const system = stripBillingText(payload.system) as TText;
     const { system: _system, ...rest } = payload;
-    nextPayload = system.length > 0 ? { ...rest, system } : rest;
+    nextPayload = isTextValueNonEmpty(system) ? { ...rest, system } : rest;
   } else if (Array.isArray(payload.system)) {
     const system = payload.system
-      .map(block => ({ ...block, text: stripBillingText(block.text) }))
-      .filter(block => block.text.length > 0);
+      .map(block => (typeof block.text === 'string'
+        ? { ...block, text: stripBillingText(block.text) as TText }
+        : block))
+      .filter(block => isTextValueNonEmpty(block.text));
     const { system: _system, ...rest } = payload;
     nextPayload = system.length > 0 ? { ...rest, system } : rest;
   }
@@ -46,16 +49,16 @@ export const stripBillingAttributionFromPayload = (
   return { payload: nextPayload, anthropicBeta: nextBeta };
 };
 
-export const disableReasoningOnForcedToolChoice = (
-  payload: AnthropicMessagesPayloadEx,
+export const disableReasoningOnForcedToolChoice = <TText extends TextValue = string>(
+  payload: AnthropicMessagesPayloadEx<TText>,
   options: UpstreamOptionValues,
-): AnthropicMessagesPayloadEx => {
+): AnthropicMessagesPayloadEx<TText> => {
   if (!options.disableReasoningOnForcedToolChoice) return payload;
   const type = payload.tool_choice?.type;
   if (type !== 'tool' && type !== 'any') return payload;
 
   const { output_config, ...rest } = payload;
-  const next: AnthropicMessagesPayloadEx = { ...rest, thinking: { type: 'disabled' as const } };
+  const next: AnthropicMessagesPayloadEx<TText> = { ...rest, thinking: { type: 'disabled' as const } };
   if (output_config !== undefined) {
     const { effort: _effort, ...remaining } = output_config;
     if (Object.keys(remaining).length > 0) next.output_config = remaining;
@@ -63,10 +66,10 @@ export const disableReasoningOnForcedToolChoice = (
   return next;
 };
 
-export const normalizeEmptyToolsToolChoice = (
-  payload: AnthropicMessagesPayloadEx,
+export const normalizeEmptyToolsToolChoice = <TText extends TextValue = string>(
+  payload: AnthropicMessagesPayloadEx<TText>,
   options: UpstreamOptionValues,
-): AnthropicMessagesPayloadEx => {
+): AnthropicMessagesPayloadEx<TText> => {
   if (!options.emptyToolsToolChoiceNone) return payload;
   if (!Array.isArray(payload.tools) || payload.tools.length !== 0) return payload;
   return { ...payload, tool_choice: { type: 'none' } };
@@ -82,12 +85,12 @@ const SERVER_TOOL_RESULT_TYPES = new Set([
   'web_search_tool_result',
 ]);
 
-const isDirectiveOnlySystemMessage = (message: AnthropicMessagesSystemMessage): boolean =>
+const isDirectiveOnlySystemMessage = (message: AnthropicMessagesSystemMessage<TextValue>): boolean =>
   Array.isArray(message.content) && message.content.length === 0 && message.output_config != null;
 
 const assistantEndsWithServerToolResult = (
-  message: AnthropicMessagesMessage | undefined,
-): message is AnthropicMessagesAssistantMessage => {
+  message: AnthropicMessagesMessage<TextValue> | undefined,
+): message is AnthropicMessagesAssistantMessage<TextValue> => {
   if (message?.role !== 'assistant' || !Array.isArray(message.content)) return false;
   const lastBlock = message.content.at(-1);
   return lastBlock !== undefined && SERVER_TOOL_RESULT_TYPES.has(lastBlock.type);
@@ -95,7 +98,7 @@ const assistantEndsWithServerToolResult = (
 
 // https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages#limitations
 const disallowedContentSystemMessageIndexes = (
-  messages: readonly AnthropicMessagesMessage[],
+  messages: readonly AnthropicMessagesMessage<TextValue>[],
 ): ReadonlySet<number> => {
   const invalid = new Set<number>();
 
@@ -107,7 +110,7 @@ const disallowedContentSystemMessageIndexes = (
 
     let end = start + 1;
     while (messages[end]?.role === 'system') end += 1;
-    const group = messages.slice(start, end) as AnthropicMessagesSystemMessage[];
+    const group = messages.slice(start, end) as AnthropicMessagesSystemMessage<TextValue>[];
     const contentIndexes = group.flatMap((message, offset) =>
       isDirectiveOnlySystemMessage(message) ? [] : [start + offset]);
     if (contentIndexes.length > 0) {
@@ -125,10 +128,10 @@ const disallowedContentSystemMessageIndexes = (
   return invalid;
 };
 
-export const applyAnthropicRoleCompatibility = (
-  payload: AnthropicMessagesPayloadEx,
+export const applyAnthropicRoleCompatibility = <TText extends TextValue = string>(
+  payload: AnthropicMessagesPayloadEx<TText>,
   options: UpstreamOptionValues,
-): AnthropicMessagesPayloadEx => {
+): AnthropicMessagesPayloadEx<TText> => {
   const inlineSystem = options.inlineSystem;
   if (inlineSystem === 'keep') return payload;
 

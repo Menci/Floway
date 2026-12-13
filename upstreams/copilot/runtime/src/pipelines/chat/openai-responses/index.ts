@@ -22,7 +22,6 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   createDecodeOpenAIResponsesStage,
-  createUnspillOpenAIResponsesPayloadWhenStage,
   decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
   protocolOpSpaces,
@@ -71,12 +70,6 @@ export const copilotOpenAIResponsesPipeline = compose({
   response: OPERATION_RESPONSE,
   stages: [
     copilotOpenAIResponsesSelectVariantStage,
-    // Copilot synthesizes compaction output by echoing recent `req.payload.input`
-    // messages back to the client, so unspill any `LazyText` before compact dispatch.
-    createUnspillOpenAIResponsesPayloadWhenStage({
-      name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:unspill-compact-input`,
-      when: req => req.action === 'compact',
-    }),
     createCopilotCompressImagesStage({
       name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:compress-images`,
       compress: compressResponsesPayload,

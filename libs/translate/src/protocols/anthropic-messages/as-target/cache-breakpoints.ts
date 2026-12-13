@@ -9,6 +9,7 @@ import type {
   AnthropicMessagesTextBlockParam,
   AnthropicMessagesTool,
 } from '@floway-dev/protocols/anthropic-messages';
+import { isTextValue, type TextValue } from '@floway-dev/protocols/common';
 
 const ephemeralCacheControl = (): AnthropicMessagesCacheControl => ({ type: 'ephemeral' });
 
@@ -26,17 +27,17 @@ export const applyLastToolCacheBreakpoint = (tools: AnthropicMessagesTool[] | un
   }
 };
 
-export const applyLastSystemCacheBreakpoint = (system: AnthropicMessagesTextBlockParam[] | undefined): void => {
+export const applyLastSystemCacheBreakpoint = (system: AnthropicMessagesTextBlockParam<TextValue>[] | undefined): void => {
   if (!system || system.length === 0) return;
   system[system.length - 1].cache_control = ephemeralCacheControl();
 };
 
-export const applyLastMessageCacheBreakpoint = (messages: AnthropicMessagesMessage[]): void => {
+export const applyLastMessageCacheBreakpoint = (messages: AnthropicMessagesMessage<TextValue>[]): void => {
   for (let m = messages.length - 1; m >= 0; m--) {
     const message = messages[m];
 
-    if (typeof message.content === 'string') {
-      const block: AnthropicMessagesTextBlockParam = { type: 'text', text: message.content, cache_control: ephemeralCacheControl() };
+    if (isTextValue(message.content)) {
+      const block: AnthropicMessagesTextBlockParam<TextValue> = { type: 'text', text: message.content, cache_control: ephemeralCacheControl() };
       message.content = [block];
       return;
     }

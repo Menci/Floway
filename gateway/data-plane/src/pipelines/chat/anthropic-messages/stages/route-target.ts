@@ -11,6 +11,7 @@ import {
   service,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -30,7 +31,7 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
   services: service<GatewayServices>(),
   request: {
     model: required<UpstreamModel>(),
-    payload: required<AnthropicMessagesPayloadEx>(),
+    payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
   },
   shortCircuit: {
     response: required<ProtocolOperationResult<'anthropicMessages'>>(),
@@ -40,7 +41,7 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
     openaiResponses: {
       request: {
         provides: {
-          payload: required<CanonicalOpenAIResponsesPayload>(),
+          payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
           action: required<OpenAIResponsesAction>(),
         },
       },
@@ -49,7 +50,7 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
     openaiChatCompletions: {
       request: {
         provides: {
-          payload: required<OpenAIChatCompletionsPayloadEx>(),
+          payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
         },
       },
       response: chatTranslatedResponseEdge<'anthropicMessages', 'openaiChatCompletions'>(),
@@ -57,7 +58,7 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
     geminiGenerateContent: {
       request: {
         provides: {
-          payload: required<GeminiGenerateContentPayloadEx>(),
+          payload: required<GeminiGenerateContentPayloadEx<TextValue>>(),
         },
       },
       response: chatTranslatedResponseEdge<'anthropicMessages', 'geminiGenerateContent'>(),

@@ -1,4 +1,4 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import {
   applyTopLevelCacheControl,
@@ -17,6 +17,14 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesToolResultBlock,
 } from '@floway-dev/protocols/anthropic-messages';
+import {
+  createLazyText,
+  encodeBase64,
+  encodeHex,
+  isLazyText,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
 const spyProcessor = (): { processor: ImageProcessor; inputs: Uint8Array[]; targets: (ImageDimensions | null)[] } => {
@@ -288,4 +296,78 @@ test('stripEagerInputStreaming strips eager_input_streaming from tools copy-on-w
   const result = stripEagerInputStreaming(payload);
   assert(result.tools?.[0] === keepTool);
   assertEquals(result.tools?.[1], { name: 'streamed', input_schema: { type: 'object' } });
+});
+
+test('compressAnthropicInlineImages unspills LazyText base64 images via fileStore and applyTopLevelCacheControl wraps LazyText message content', async () => {
+  const rawBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+  const base64 = encodeBase64(rawBytes);
+  const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', rawBytes)));
+  const fileKey = 'blobs/anthropic-img.bin';
+  const fileStore: LazyTextBlobStore = {
+    get: async key => (key === fileKey ? rawBytes : null),
+    getStream: async key => (key === fileKey
+      ? new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(rawBytes);
+            controller.close();
+          },
+        })
+      : null),
+  };
+  const lazyImageData = createLazyText([{
+    kind: 'blob',
+    blob: {
+      fileKey,
+      encoding: 'base64-binary',
+      rawByteLength: rawBytes.byteLength,
+      textByteLength: base64.length,
+      jsonEscapedByteLength: base64.length,
+      sha256: digest,
+      jsonEscapedPolyHash: { hash: 1n, byteLength: base64.length },
+    },
+  }]);
+
+  const { processor } = spyProcessor();
+  const payload: AnthropicMessagesPayload<TextValue> = {
+    max_tokens: 10,
+    messages: [{
+      role: 'user',
+      content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: lazyImageData } }],
+    }],
+  };
+
+  await expect(compressAnthropicInlineImages(payload, 'claude-sonnet-4-6', processor))
+    .rejects.toThrow('Cannot unspill LazyText without a fileStore');
+
+  const compressed = await compressAnthropicInlineImages(payload, 'claude-sonnet-4-6', processor, fileStore);
+  const blocks = compressed.messages[0]!.content;
+  if (!Array.isArray(blocks) || blocks[0]?.type !== 'image' || blocks[0].source.type !== 'base64') {
+    throw new Error('expected compressed base64 image block');
+  }
+  assertEquals(blocks[0].source.media_type, 'image/webp');
+  assertEquals(blocks[0].source.data, 'AQID');
+
+  const lazyText = createLazyText([{
+    kind: 'blob',
+    blob: {
+      fileKey: 'blobs/anthropic-text.txt',
+      encoding: 'utf8',
+      rawByteLength: 5,
+      textByteLength: 5,
+      jsonEscapedByteLength: 5,
+      sha256: 'c'.repeat(64),
+      jsonEscapedPolyHash: { hash: 2n, byteLength: 5 },
+    },
+  }]);
+  const ported = applyTopLevelCacheControl({
+    max_tokens: 10,
+    cache_control: { type: 'ephemeral' },
+    messages: [{ role: 'user', content: lazyText }],
+  } as AnthropicMessagesPayload<TextValue>);
+  const portedContent = ported.messages[0]!.content;
+  if (!Array.isArray(portedContent) || portedContent[0]?.type !== 'text') {
+    throw new Error('expected text block array after porting cache_control');
+  }
+  expect(isLazyText(portedContent[0].text)).toBe(true);
+  assertEquals(portedContent[0].cache_control, { type: 'ephemeral' });
 });

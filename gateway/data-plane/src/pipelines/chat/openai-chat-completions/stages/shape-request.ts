@@ -8,6 +8,7 @@ import {
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { defineStep, required } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
@@ -25,10 +26,10 @@ export const shapeOpenAIChatCompletionsRequestStage = defineStep({
     needs: {
       candidate: required<GatewayModelCandidate>(),
       model: required<UpstreamModel>(),
-      payload: required<OpenAIChatCompletionsPayloadEx>(),
+      payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
     },
     provides: {
-      payload: required<OpenAIChatCompletionsPayloadEx>(),
+      payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
     },
   },
   execute: async (req, scope) => {

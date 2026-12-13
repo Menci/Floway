@@ -1,6 +1,7 @@
 import { resolveReading } from './reading.ts';
 import type { SourceReading, RestoredAssistantTurn } from './reading.ts';
 import type { IRInputRequestHeader, IRInputTurn } from '../ir/input/types.ts';
+import { unspillIRLazyTurns, type UnspillIRLazyOptions } from '../ir/input/unspill-lazy.ts';
 import type { IRErrorPayload } from '../ir/output/error.ts';
 import type { IRRecord } from '../ir/output/records.ts';
 import { createRoundTripCoordinator } from '../round-trip/coordinator.ts';
@@ -12,12 +13,12 @@ import type { SourceAssistantTurnFor } from '../round-trip/source-assistant-turn
 import type { RoundTripWriter } from '../round-trip/writer.ts';
 import { TranslateInputException } from '../shared/input-error.ts';
 import type { TranslateOptions, Translator } from '../types.ts';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
+import type { ProtocolFrame, TextValue } from '@floway-dev/protocols/common';
 
 export interface SourceProtocol<Name extends AssistantTurnProtocol, Payload, Event> {
   readonly name: Name;
-  readonly read: (payload: Payload) => SourceReading<SourceAssistantTurnFor<Name>>;
-  readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<Name>>;
+  readonly read: (payload: Payload) => SourceReading<SourceAssistantTurnFor<Name, TextValue>>;
+  readonly sidecarRecognition: SidecarRecognition<SourceAssistantTurnFor<Name, TextValue>>;
   readonly writeError: (error: IRErrorPayload, status: number) => { readonly body: unknown; readonly status?: number };
   /**
    * States the returned stream to this protocol's client.
@@ -42,9 +43,10 @@ export interface TargetProtocol<Name extends AssistantTurnProtocol, Payload, Eve
    * paired with the authenticated source-side call IDs needed when this target
    * emits id-less calls whose results later arrive addressed by a source ID.
    */
+  readonly unspillLazy?: UnspillIRLazyOptions;
   readonly write: (
     request: IRInputRequestHeader,
-    turns: readonly (IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<Name>>)[],
+    turns: readonly (IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<Name, TextValue>>)[],
     options: TranslateOptions,
   ) => { readonly payload: Payload; readonly context: Context };
   /** Where request writing allocates names, this context preserves their logical identities for event reading. */
@@ -66,11 +68,13 @@ export const composeTranslation = <
 ): Translator<SrcPayload, SrcEvent, TgtPayload, TgtEvent> => async (payload, options) => {
   try {
     const reading = source.read(payload);
-    const { payload: targetPayload, context } = target.write(
-      reading.request, await resolveReading(reading, turn => roundTripAssistantTurn(
-        source.name, target.name, turn.assistantTurn, options.sidecarCodec, source.sidecarRecognition,
-      )), options,
-    );
+    const resolvedTurns = await resolveReading(reading, turn => roundTripAssistantTurn(
+      source.name, target.name, turn.assistantTurn, options.sidecarCodec, source.sidecarRecognition, options.fileStore,
+    ));
+    const preparedTurns = target.unspillLazy === undefined
+      ? resolvedTurns
+      : await unspillIRLazyTurns(resolvedTurns, options.fileStore, target.unspillLazy);
+    const { payload: targetPayload, context } = target.write(reading.request, preparedTurns, options);
     return {
       type: 'trip',
       target: targetPayload,

@@ -18,6 +18,7 @@ import type {
 import {
   OPAQUE_BLOB_AFFINITY,
   type OpaqueBlobCompatibilityIdentity,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 
 interface AnthropicMessagesBlobLocation {
@@ -26,18 +27,18 @@ interface AnthropicMessagesBlobLocation {
   readonly decoded: DecodedAffinityBlob;
 }
 
-const stripAnthropicBlockAffinity = (
-  block: AnthropicMessagesAssistantInputContentBlockEx,
-): AnthropicMessagesAssistantInputContentBlockEx => {
+const stripAnthropicBlockAffinity = <TText extends TextValue>(
+  block: AnthropicMessagesAssistantInputContentBlockEx<TText>,
+): AnthropicMessagesAssistantInputContentBlockEx<TText> => {
   if (!(OPAQUE_BLOB_AFFINITY in block)) return block;
   const { [OPAQUE_BLOB_AFFINITY]: _affinity, ...clean } = block;
-  return clean as AnthropicMessagesAssistantInputContentBlockEx;
+  return clean as AnthropicMessagesAssistantInputContentBlockEx<TText>;
 };
 
-export const unwrapAnthropicMessagesAffinity = async (
-  payload: AnthropicMessagesPayloadEx,
+export const unwrapAnthropicMessagesAffinity = async <TText extends TextValue = string>(
+  payload: AnthropicMessagesPayloadEx<TText>,
   codec: AffinityCodec,
-): Promise<AffinityUnwrapResult<AnthropicMessagesPayloadEx>> => {
+): Promise<AffinityUnwrapResult<AnthropicMessagesPayloadEx<TText>>> => {
   const locations: AnthropicMessagesBlobLocation[] = [];
   let hasOwned = false;
 
@@ -75,12 +76,12 @@ export const unwrapAnthropicMessagesAffinity = async (
     map.set(location.blockIndex, location.decoded);
   }
 
-  const annotatedMessages: AnthropicMessagesMessageEx[] = payload.messages.map((message, messageIndex) => {
+  const annotatedMessages: AnthropicMessagesMessageEx<TText>[] = payload.messages.map((message, messageIndex) => {
     const ownedBlocks = ownedByMessage.get(messageIndex);
     if (ownedBlocks === undefined || message.role !== 'assistant' || !Array.isArray(message.content)) {
       return message;
     }
-    const nextContent = message.content.map((block, blockIndex): AnthropicMessagesAssistantInputContentBlockEx => {
+    const nextContent = message.content.map((block, blockIndex): AnthropicMessagesAssistantInputContentBlockEx<TText> => {
       const decoded = ownedBlocks.get(blockIndex);
       if (decoded === undefined) return block;
       if (block.type === 'thinking') {
@@ -128,17 +129,17 @@ export const unwrapAnthropicMessagesAffinity = async (
   };
 };
 
-export const projectAnthropicMessagesAffinityIngress = (
-  payload: AnthropicMessagesPayloadEx,
+export const projectAnthropicMessagesAffinityIngress = <TText extends TextValue = string>(
+  payload: AnthropicMessagesPayloadEx<TText>,
   target: OpaqueBlobCompatibilityIdentity,
-): AnthropicMessagesPayloadEx => {
+): AnthropicMessagesPayloadEx<TText> => {
   const hasAnnotated = payload.messages.some(message =>
     message.role === 'assistant'
     && Array.isArray(message.content)
     && message.content.some(block => OPAQUE_BLOB_AFFINITY in block));
   if (!hasAnnotated) return payload;
 
-  const nextMessages: AnthropicMessagesMessageEx[] = [];
+  const nextMessages: AnthropicMessagesMessageEx<TText>[] = [];
   for (const message of payload.messages) {
     if (
       message.role !== 'assistant'
@@ -168,22 +169,22 @@ export const projectAnthropicMessagesAffinityIngress = (
     }
 
     const dropped = incompatibleReasoningParts(content, projections, block => block.type === 'thinking');
-    const nextContent = content.flatMap<AnthropicMessagesAssistantInputContentBlockEx>((block, blockIndex) => {
+    const nextContent = content.flatMap<AnthropicMessagesAssistantInputContentBlockEx<TText>>((block, blockIndex) => {
       if (dropped.has(blockIndex)) return [];
       const clean = stripAnthropicBlockAffinity(block);
       if (block.type === 'redacted_thinking' && block[OPAQUE_BLOB_AFFINITY]?.data !== undefined) {
         const action = projections.get(blockIndex)!;
         return action.kind === 'preserve'
-          ? [{ ...clean, data: action.value } as AnthropicMessagesAssistantInputContentBlockEx]
+          ? [{ ...clean, data: action.value } as AnthropicMessagesAssistantInputContentBlockEx<TText>]
           : [];
       }
       if (block.type === 'thinking' && block[OPAQUE_BLOB_AFFINITY]?.signature !== undefined) {
         const action = projections.get(blockIndex)!;
         if (action.kind === 'preserve') {
-          return [{ ...clean, signature: action.value } as AnthropicMessagesAssistantInputContentBlockEx];
+          return [{ ...clean, signature: action.value } as AnthropicMessagesAssistantInputContentBlockEx<TText>];
         }
-        const { signature: _signature, ...unsigned } = clean as Extract<AnthropicMessagesAssistantInputContentBlockEx, { type: 'thinking' }>;
-        return [unsigned as AnthropicMessagesAssistantInputContentBlockEx];
+        const { signature: _signature, ...unsigned } = clean as Extract<AnthropicMessagesAssistantInputContentBlockEx<TText>, { type: 'thinking' }>;
+        return [unsigned as AnthropicMessagesAssistantInputContentBlockEx<TText>];
       }
       return [clean];
     });

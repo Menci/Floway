@@ -6,13 +6,24 @@ import {
   createTestPipelineEnv,
   makeTestApiKey,
   makeTestCustomUpstreamConfig,
+  withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
-import { encodeBase64 } from '@floway-dev/protocols/common';
+import { createStream, ok, type Result } from '@floway-dev/pipeline';
+import {
+  createAnthropicMessagesUsage,
+  toAnthropicMessagesUsageDeltaEx,
+  type AnthropicMessagesPayloadEx,
+  type AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
+import { encodeBase64, isLazyText, type TextValue } from '@floway-dev/protocols/common';
+import type { GeminiGenerateContentPayloadEx, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
+import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesOutputItemEx } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, MemoryFileStore, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { operationOk, type OperationStreamError } from '@floway-dev/upstream';
 
 const sseFor = (options: {
   readonly responseId: string;
@@ -495,7 +506,153 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     });
   });
 
-  it('loads hydrated LazyText items at route-target before cross-protocol translation to Chat Completions', async () => {
+  it('propagates hydrated LazyText text and data-URL images through route-target without loading before upstream dispatch across Anthropic, Gemini, and Chat Completions', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_lazy_xproto_no_mat', key: 'sk-lazy-xproto-no-mat', serverSecret: '45'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+    await seedUpstreamModel(repo, {
+      config: statefulConfig(0),
+      model: {
+        id: 'claude-only',
+        upstreamModelId: 'claude-only-wire',
+        endpoints: { anthropicMessages: {} },
+      },
+      extraModels: [
+        {
+          id: 'gemini-only',
+          upstreamModelId: 'gemini-only-wire',
+          endpoints: { geminiGenerateContent: {} },
+        },
+        {
+          id: 'chat-only',
+          upstreamModelId: 'chat-only-wire',
+          endpoints: { openaiChatCompletions: {} },
+        },
+      ],
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const largeText = `Cross-protocol lazy text 中文\n${'segment-content-line\n'.repeat(2_000)}`;
+    const imageBytes = new Uint8Array(36 * 1024);
+    for (let i = 0; i < imageBytes.length; i++) imageBytes[i] = (i * 17 + 9) & 0xff;
+    const largeImageUrl = `data:image/png;base64,${encodeBase64(imageBytes)}`;
+
+    const seenAnthropic: AnthropicMessagesPayloadEx<TextValue>[] = [];
+    const seenGemini: GeminiGenerateContentPayloadEx<TextValue>[] = [];
+    const seenChat: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
+    const getSpy = vi.spyOn(files, 'get');
+
+    await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (req, scope) => {
+          seenAnthropic.push(req.payload);
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              type: 'message_start',
+              message: {
+                id: `msg_${seenAnthropic.length}`,
+                type: 'message',
+                role: 'assistant',
+                model: 'claude-only-wire',
+                content: [],
+                stop_reason: null,
+                stop_details: null,
+                container: null,
+                stop_sequence: null,
+                usage: createAnthropicMessagesUsage(10, 0),
+              },
+            });
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `Anthropic reply ${seenAnthropic.length}` } });
+            yield ok({ type: 'content_block_stop', index: 0 });
+            yield ok({ type: 'message_delta', delta: { container: null, stop_reason: 'end_turn', stop_details: null, stop_sequence: null }, usage: toAnthropicMessagesUsageDeltaEx(createAnthropicMessagesUsage(10, 4)) });
+            yield ok({ type: 'message_stop' });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+        geminiGenerateContent: async (req, scope) => {
+          seenGemini.push(req.payload);
+          const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              candidates: [{
+                index: 0,
+                content: { role: 'model', parts: [{ text: `Gemini reply ${seenGemini.length}` }] },
+                finishReason: 'STOP',
+              }],
+              usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 4, totalTokenCount: 14 },
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+        openaiChatCompletions: async (req, scope) => {
+          seenChat.push(req.payload);
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              id: `chatcmpl_${seenChat.length}`,
+              object: 'chat.completion.chunk',
+              created: 1_700_000_000,
+              model: 'chat-only-wire',
+              choices: [{ index: 0, delta: { role: 'assistant', content: `Chat reply ${seenChat.length}` }, finish_reason: 'stop' }],
+              usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const turn1Input = [{
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text: largeText },
+          { type: 'input_image', image_url: largeImageUrl, detail: 'auto' },
+        ],
+      }];
+
+      for (const model of ['claude-only', 'gemini-only', 'chat-only'] as const) {
+        const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+          body: { model, stream: false, store: true, input: turn1Input },
+        });
+        expect(t1.response.status, t1.bodyText).toBe(200);
+        const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+
+        getSpy.mockClear();
+        const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+          body: { model, stream: false, store: true, previous_response_id: t1Id, input: 'Follow-up' },
+        });
+        expect(t2.response.status, t2.bodyText).toBe(200);
+        // LazyText reaches upstream dispatch with zero FileStore reads.
+        expect(getSpy).not.toHaveBeenCalled();
+      }
+    });
+
+    const anthropicTurn2Blocks = seenAnthropic[1]!.messages[0]!.content as Array<Record<string, unknown>>;
+    expect(isLazyText(anthropicTurn2Blocks[0]!.text)).toBe(true);
+    expect(anthropicTurn2Blocks[1]).toMatchObject({ type: 'image', source: { type: 'base64', media_type: 'image/png' } });
+    expect(isLazyText((anthropicTurn2Blocks[1]!.source as { data: unknown }).data)).toBe(true);
+
+    const geminiTurn2Parts = seenGemini[1]!.contents[0]!.parts!;
+    expect(isLazyText(geminiTurn2Parts[0]!.text)).toBe(true);
+    expect(geminiTurn2Parts[1]!.inlineData?.mimeType).toBe('image/png');
+    expect(isLazyText(geminiTurn2Parts[1]!.inlineData?.data)).toBe(true);
+
+    const chatTurn2Parts = seenChat[1]!.messages[0]!.content as Array<Record<string, unknown>>;
+    expect(isLazyText(chatTurn2Parts[0]!.text)).toBe(true);
+    expect(isLazyText((chatTurn2Parts[1]!.image_url as { url: unknown }).url)).toBe(true);
+  });
+
+  it('delivers exact wire JSON when hydrated LazyText items route cross-protocol through sendHttp to Anthropic, Gemini, and Chat Completions', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
@@ -505,10 +662,22 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     await seedUpstreamModel(repo, {
       config: statefulConfig(0),
       model: {
-        id: 'gpt-chat-only',
-        upstreamModelId: 'gpt-chat-only-wire',
-        endpoints: { openaiChatCompletions: {} },
+        id: 'claude-xproto',
+        upstreamModelId: 'claude-xproto-wire',
+        endpoints: { anthropicMessages: {} },
       },
+      extraModels: [
+        {
+          id: 'gemini-xproto',
+          upstreamModelId: 'gemini-xproto-wire',
+          endpoints: { geminiGenerateContent: {} },
+        },
+        {
+          id: 'gpt-chat-only',
+          upstreamModelId: 'gpt-chat-only-wire',
+          endpoints: { openaiChatCompletions: {} },
+        },
+      ],
     });
 
     const makeEnv = () => createTestPipelineEnv({
@@ -521,9 +690,44 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     });
 
     const largeText = `Cross-protocol lazy body 中文\n${'segment-content-line\n'.repeat(2_000)}`;
+    const imageBytes = new Uint8Array(36 * 1024);
+    for (let i = 0; i < imageBytes.length; i++) imageBytes[i] = (i * 23 + 5) & 0xff;
+    const imageBase64 = encodeBase64(imageBytes);
+    const largeImageUrl = `data:image/png;base64,${imageBase64}`;
+
+    const seenAnthropicBodies: Array<Record<string, unknown>> = [];
+    const seenGeminiBodies: Array<Record<string, unknown>> = [];
     const seenChatBodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
 
     await withMockedFetch(async request => {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith('/messages')) {
+        const parsed = await request.json() as Record<string, unknown>;
+        seenAnthropicBodies.push(parsed);
+        const n = seenAnthropicBodies.length;
+        const events = [
+          `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id: `msg_${n}`, type: 'message', role: 'assistant', model: 'claude-xproto-wire', content: [], stop_reason: null, stop_details: null, container: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } })}`,
+          `event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}`,
+          `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `Anthropic reply ${n}` } })}`,
+          `event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}`,
+          `event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { container: null, stop_reason: 'end_turn', stop_details: null, stop_sequence: null }, usage: { output_tokens: 4 } })}`,
+          `event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}`,
+        ];
+        return sseResponse(`${events.join('\n\n')}\n\n`);
+      }
+      if (url.pathname.includes(':streamGenerateContent')) {
+        const parsed = await request.json() as Record<string, unknown>;
+        seenGeminiBodies.push(parsed);
+        const n = seenGeminiBodies.length;
+        return sseResponse(`data: ${JSON.stringify({
+          candidates: [{
+            index: 0,
+            content: { role: 'model', parts: [{ text: `Gemini reply ${n}` }] },
+            finishReason: 'STOP',
+          }],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 4, totalTokenCount: 14 },
+        })}\n\n`);
+      }
       const parsed = await request.json() as { messages: Array<{ role: string; content: unknown }> };
       seenChatBodies.push(parsed);
       const n = seenChatBodies.length;
@@ -537,32 +741,61 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       };
       return sseResponse(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
     }, async () => {
-      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
-        body: {
-          model: 'gpt-chat-only',
-          stream: false,
-          store: true,
-          input: largeText,
-        },
-      });
-      expect(t1.response.status, t1.bodyText).toBe(200);
-      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
-      expect((await db.prepare('SELECT COUNT(*) AS count FROM responses_item_blobs').first<{ count: number }>())?.count).toBe(1);
-
+      const turn1Input = [{
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text: largeText },
+          { type: 'input_image', image_url: largeImageUrl, detail: 'auto' },
+        ],
+      }];
       const getSpy = vi.spyOn(files, 'get');
-      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
-        body: {
-          model: 'gpt-chat-only',
-          stream: false,
-          store: true,
-          previous_response_id: t1Id,
-          input: 'Follow-up across protocol',
-        },
+      const getStreamSpy = vi.spyOn(files, 'getStream');
+
+      for (const model of ['claude-xproto', 'gemini-xproto', 'gpt-chat-only'] as const) {
+        const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+          body: { model, stream: false, store: true, input: turn1Input },
+        });
+        expect(t1.response.status, t1.bodyText).toBe(200);
+        const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+
+        getSpy.mockClear();
+        getStreamSpy.mockClear();
+        const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+          body: { model, stream: false, store: true, previous_response_id: t1Id, input: 'Follow-up across protocol' },
+        });
+        expect(t2.response.status, t2.bodyText).toBe(200);
+        // Streamed directly at sendHttp via getStream with zero eager get() unspills.
+        expect(getSpy).not.toHaveBeenCalled();
+        expect(getStreamSpy).toHaveBeenCalledTimes(2);
+      }
+
+      expect(seenAnthropicBodies).toHaveLength(2);
+      expect((seenAnthropicBodies[1]!.messages as Array<{ role: string; content: unknown }>)[0]).toEqual({
+        role: 'user',
+        content: [
+          { type: 'text', text: largeText },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageBase64 } },
+        ],
       });
-      expect(t2.response.status, t2.bodyText).toBe(200);
-      expect(getSpy).toHaveBeenCalledTimes(1);
+
+      expect(seenGeminiBodies).toHaveLength(2);
+      expect((seenGeminiBodies[1]!.contents as Array<{ role: string; parts: unknown }>)[0]).toEqual({
+        role: 'user',
+        parts: [
+          { text: largeText },
+          { inlineData: { mimeType: 'image/png', data: imageBase64 } },
+        ],
+      });
+
       expect(seenChatBodies).toHaveLength(2);
-      expect(seenChatBodies[1]!.messages[0]).toEqual({ role: 'user', content: largeText });
+      expect(seenChatBodies[1]!.messages[0]).toEqual({
+        role: 'user',
+        content: [
+          { type: 'text', text: largeText },
+          { type: 'image_url', image_url: { url: largeImageUrl, detail: 'auto' } },
+        ],
+      });
       expect(seenChatBodies[1]!.messages.at(-1)).toEqual({ role: 'user', content: 'Follow-up across protocol' });
     });
   });

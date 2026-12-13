@@ -25,7 +25,6 @@ import {
   doneFrame,
   encodeJsonBody,
   eventFrame,
-  type UnspilledText,
   type ProtocolFrame,
 } from '@floway-dev/protocols/common';
 import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
@@ -130,21 +129,21 @@ export const executePairwiseTranslation = async <
     readonly sourceApi: SourceOp;
     readonly targetApi: TargetOp;
     readonly model: UpstreamModel;
-    readonly payload: UnspilledText<ProtocolOpMap[SourceOp]['request']['payload']>;
+    readonly payload: ProtocolOpMap[SourceOp]['request']['payload'];
     readonly scope: StageScope<GatewayServices>;
     readonly translate: (
-      payload: UnspilledText<ProtocolOpMap[SourceOp]['request']['payload']>,
+      payload: ProtocolOpMap[SourceOp]['request']['payload'],
       options: TranslateOptions,
     ) => Promise<
       | TranslateTrip<
-        UnspilledText<ProtocolOpMap[TargetOp]['request']['payload']>,
+        ProtocolOpMap[TargetOp]['request']['payload'],
         ProtocolStreamEvent<SourceOp>,
         ProtocolStreamEvent<TargetOp>
       >
       | TranslateInputError
     >;
     readonly renderInputError: (error: TranslateInputError) => Err<OperationError<ProtocolError<SourceOp>>>;
-    readonly callTarget: (targetPayload: UnspilledText<ProtocolOpMap[TargetOp]['request']['payload']>) => Promise<TargetRes>;
+    readonly callTarget: (targetPayload: ProtocolOpMap[TargetOp]['request']['payload']) => Promise<TargetRes>;
   },
 ): Promise<
   | { readonly response: Err<OperationError<ProtocolError<SourceOp>>> }
@@ -155,6 +154,7 @@ export const executePairwiseTranslation = async <
   const { scope, model, targetApi } = options;
   const translateOptions: TranslateOptions = {
     sidecarCodec: sidecarCodecFactoryFor(scope.services).codecFor(SidecarDomain.TranslatedAssistantTurn),
+    fileStore: scope.services.fileStore,
     fallbackModel: model.id,
     ...(model.limits.max_output_tokens !== undefined
       ? { fallbackMaxOutputTokens: model.limits.max_output_tokens }

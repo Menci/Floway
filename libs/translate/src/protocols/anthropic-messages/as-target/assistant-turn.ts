@@ -1,7 +1,8 @@
 import type { IRJSONObject } from '../../../ir/common/json.ts';
-import type { ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule, JSONRule } from '../../../round-trip/reference/types.ts';
+import type { LazyRestoreSchema, ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule, JSONRule } from '../../../round-trip/reference/types.ts';
 import type { ToolArgumentsEnvelope } from '../../../shared/tool-schema-envelope.ts';
 import type { AnthropicMessagesAssistantContentBlock } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 
 type AnthropicMessagesTextBlockRule<Block> = Block extends { type: 'text' }
   ? { text: TextRule }
@@ -22,15 +23,24 @@ type AnthropicMessagesBlockState<Block, States extends ReferenceStateLeaves> = B
   ? { input: States['json'] | ToolArgumentsEnvelope<States['json']> | { input: States['text'] } }
   : AnthropicMessagesTextBlockRule<Block> extends never ? never : ReferenceState<Block, AnthropicMessagesTextBlockRule<Block>, States>;
 
+export const anthropicMessagesLazyRestoreSchema: LazyRestoreSchema = {
+  fields: {
+    content: {
+      text: true,
+      items: { fields: { text: true, thinking: true } },
+    },
+  },
+};
+
 export type AnthropicMessagesReferenceableInputAssistantTurn<Reference> = {
   role: 'assistant';
   content: AnthropicMessagesReferenceableBlock<AnthropicMessagesAssistantContentBlock, Reference>[];
 };
-export type AnthropicMessagesInputAssistantTurn = {
+export type AnthropicMessagesInputAssistantTurn<TText extends TextValue = string> = {
   role: 'assistant';
   content: (
-    Exclude<AnthropicMessagesAssistantContentBlock, { type: 'tool_use' }>
-    | (Extract<AnthropicMessagesAssistantContentBlock, { type: 'tool_use' }> & { input: IRJSONObject })
+    Exclude<AnthropicMessagesAssistantContentBlock<TText>, { type: 'tool_use' }>
+    | (Extract<AnthropicMessagesAssistantContentBlock<TText>, { type: 'tool_use' }> & { input: IRJSONObject })
   )[];
 };
 

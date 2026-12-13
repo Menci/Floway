@@ -1,3 +1,5 @@
+import type { TextValue } from '@floway-dev/protocols/common';
+
 // Input Fit IR contains cross-protocol request semantics; authenticated native replay bypasses it.
 // Coverage comments name the source protocols that can populate each type or field.
 // All
@@ -176,13 +178,13 @@ export type IRInputAssistantContentPart = IRInputTextPart | IRInputRefusalPart;
 // All
 export interface IRInputTextPart {
   readonly type: 'text'; // All
-  readonly text: string; // All
+  readonly text: TextValue; // All
 }
 
 // ChatCompletions, Responses
 export interface IRInputRefusalPart {
   readonly type: 'refusal'; // ChatCompletions, Responses
-  readonly refusal: string; // ChatCompletions, Responses
+  readonly refusal: TextValue; // ChatCompletions, Responses
 }
 
 // All
@@ -229,7 +231,7 @@ export type IRInputDocumentSource =
   | {
     readonly source_kind: 'text'; // Messages
     readonly media_type: 'text/plain' | (string & {}); // Messages
-    readonly text: string; // Messages
+    readonly text: TextValue; // Messages
   }
   | {
     readonly source_kind: 'content'; // Messages
@@ -257,24 +259,24 @@ export interface IRInputAudioPart {
 // ChatCompletions, GenerateContent
 export interface IRInputAudio {
   readonly media_type: string; // ChatCompletions, GenerateContent
-  readonly data: string; // ChatCompletions, GenerateContent
+  readonly data: TextValue; // ChatCompletions, GenerateContent
 }
 
 // All
 export type IRInputMedia =
   | {
     readonly source_kind: 'url'; // ChatCompletions, Responses, Messages
-    readonly url: string; // ChatCompletions, Responses, Messages
+    readonly url: TextValue; // ChatCompletions, Responses, Messages
     readonly media_type?: string; // Messages
   }
   | {
     readonly source_kind: 'data'; // ChatCompletions, Responses
-    readonly data: string; // ChatCompletions, Responses
+    readonly data: TextValue; // ChatCompletions, Responses
   }
   | {
     readonly source_kind: 'base64'; // Messages, GenerateContent
     readonly media_type?: string; // Messages, GenerateContent
-    readonly data: string; // Messages, GenerateContent
+    readonly data: TextValue; // Messages, GenerateContent
   }
   | {
     readonly source_kind: 'file'; // ChatCompletions, Responses, Messages
@@ -286,8 +288,8 @@ export type IRInputMedia =
 export interface IRInputReasoningItem {
   readonly type: 'reasoning'; // Messages, Responses, GenerateContent
   readonly id?: string; // GenerateContent
-  readonly summary?: readonly string[]; // Messages, Responses, GenerateContent
-  readonly content?: readonly string[]; // Responses
+  readonly summary?: readonly TextValue[]; // Messages, Responses, GenerateContent
+  readonly content?: readonly TextValue[]; // Responses
 }
 
 // All
@@ -302,7 +304,7 @@ export interface IRInputFunctionCallItem extends Pick<IRInputToolSelector, 'name
 export interface IRInputCustomToolCallItem extends Pick<IRInputToolSelector, 'name' | 'namespace'> {
   readonly type: 'custom_tool_call'; // ChatCompletions, Responses
   readonly call_id?: string; // ChatCompletions, Responses
-  readonly input: string; // ChatCompletions, Responses
+  readonly input: TextValue; // ChatCompletions, Responses
 }
 
 // All
@@ -311,7 +313,7 @@ export interface IRInputToolResultItem {
   readonly call_id?: string; // All
   readonly name?: string; // GenerateContent
   // Strings stay opaque; arrays preserve structured multimodal output.
-  readonly output: string | readonly IRInputToolResultContentPart[]; // All
+  readonly output: TextValue | readonly IRInputToolResultContentPart[]; // All
   readonly tool_kind?: 'function' | 'custom'; // ChatCompletions, Responses
   readonly is_error?: boolean; // Messages, Responses
 }

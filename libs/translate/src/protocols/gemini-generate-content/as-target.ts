@@ -9,6 +9,7 @@ import { allocateToolNames, type ToolNameContext } from '../../composition/reque
 import type { IRInputRequestHeader, IRInputTurn } from '../../ir/input/types.ts';
 import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
 import type { TranslateOptions } from '../../types.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 
 interface GenerateContentTargetContext extends ToolNameContext {
@@ -21,7 +22,7 @@ interface RestoredGenerateContentCall extends PendingCall {
 }
 
 const restoredCallsOf = (
-  piece: RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>,
+  piece: RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>,
 ): readonly RestoredGenerateContentCall[] => {
   const calls = piece.turn.flatMap(entry => entry.parts.flatMap(part => (part.functionCall === undefined ? [] : [part.functionCall])));
   if (calls.length !== piece.sourceCallIds.length) {
@@ -44,17 +45,18 @@ const restoredCallsOf = (
 
 export const geminiGenerateContentTargetProtocol: TargetProtocol<
   'geminiGenerateContent',
-  GeminiGenerateContentPayload,
+  GeminiGenerateContentPayload<TextValue>,
   GeminiGenerateContentStreamEvent,
   GenerateContentTargetContext
 > = {
   name: 'geminiGenerateContent',
+  unspillLazy: { nonCanonicalDataUrls: true, toolResultText: true },
   write: (
     request: IRInputRequestHeader,
-    turns: readonly (IRInputTurn | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>)[],
+    turns: readonly (IRInputTurn | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>)[],
     options: TranslateOptions,
   ) => {
-    const restoredCallCounts = new Map<RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>, number>();
+    const restoredCallCounts = new Map<RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>, number>();
     const matched = new Map<IRInputToolResultItemWithCallId, MatchedCall<RestoredGenerateContentCall>>();
     const assigned = assignCallIds(turns, piece => {
       const calls = restoredCallsOf(piece);

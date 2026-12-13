@@ -1,15 +1,18 @@
 import type { IRJSONObject } from '../../../ir/common/json.ts';
 import type { ReplayContent } from '../../../round-trip/reference/types.ts';
 import type { SidecarOccurrence } from '../../../round-trip/resolve.ts';
-import { collectTextGroups, collectTextPlacementIndex, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
+import { collectTextGroups, collectTextPlacementIndex, collectTextValueGroups, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
 import { createTurnDigestComputer, createTurnDigestVerifier } from '../../../round-trip/turn-digest.ts';
 import { isPlainJSONObject, requireJSONObject } from '../../../shared/json/object.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentContent, GeminiGenerateContentPart } from '@floway-dev/protocols/gemini-generate-content';
 
-const geminiVisibleTextGroup = (part: GeminiGenerateContentPart): TextContribution<'visible'> | undefined =>
+const geminiVisibleTextGroup = <TText extends TextValue = string>(
+  part: GeminiGenerateContentPart<TText>,
+): TextContribution<'visible', TText> | undefined =>
   part.thought !== true && part.text !== undefined ? { channel: 'visible', field: 'text', text: part.text } : undefined;
 
-export type GeminiGenerateContentSourceAssistantTurn = GeminiGenerateContentContent[];
+export type GeminiGenerateContentSourceAssistantTurn<TText extends TextValue = string> = GeminiGenerateContentContent<TText>[];
 export type GeminiGenerateContentSidecarPart = GeminiGenerateContentPart & { thoughtSignature: string };
 
 const geminiTurnDigestMaterialV1 = (turn: GeminiGenerateContentSourceAssistantTurn): IRJSONObject => {
@@ -35,7 +38,9 @@ const geminiTurnDigestMaterialV1 = (turn: GeminiGenerateContentSourceAssistantTu
   return { contents };
 };
 
-export const findGeminiGenerateContentSidecarOccurrences = (turn: GeminiGenerateContentSourceAssistantTurn): SidecarOccurrence<GeminiGenerateContentSourceAssistantTurn>[] =>
+export const findGeminiGenerateContentSidecarOccurrences = <TText extends TextValue = string>(
+  turn: GeminiGenerateContentSourceAssistantTurn<TText>,
+): SidecarOccurrence<GeminiGenerateContentSourceAssistantTurn<TText>>[] =>
   turn.flatMap((content, contentIndex) => {
     const nativeParts = content.parts;
     return nativeParts?.flatMap((part, partIndex) => typeof part.thoughtSignature !== 'string' ? [] : [{
@@ -50,11 +55,11 @@ export const findGeminiGenerateContentSidecarOccurrences = (turn: GeminiGenerate
 
 export const computeGeminiGenerateContentTurnDigest = createTurnDigestComputer(geminiTurnDigestMaterialV1);
 
-export const collectGeminiGenerateContentReplayContents = (turn: GeminiGenerateContentSourceAssistantTurn): ReplayContent[] => {
+export const collectGeminiGenerateContentReplayContents = (turn: GeminiGenerateContentSourceAssistantTurn<TextValue>): ReplayContent[] => {
   const candidates: ReplayContent[] = [];
   for (const content of turn) {
-    const visible = collectTextGroups(content.parts ?? [], geminiVisibleTextGroup).get('visible');
-    if (visible !== undefined) candidates.push(visible.text);
+    const visible = collectTextValueGroups(content.parts ?? [], geminiVisibleTextGroup).get('visible');
+    if (visible !== undefined) candidates.push(visible);
     for (const part of content.parts ?? []) {
       if (part.inlineData !== undefined) candidates.push(part.inlineData.data);
       if (part.audioTranscription !== undefined) candidates.push(part.audioTranscription.text);
@@ -71,7 +76,7 @@ export const verifyGeminiGenerateContentTurnDigest = createTurnDigestVerifier(ge
 // https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures
 export const createGeminiGenerateContentSidecarPart = (data: string): GeminiGenerateContentSidecarPart => ({ thoughtSignature: data });
 
-export const collectGeminiGenerateContentTextPlacements = (turn: GeminiGenerateContentSourceAssistantTurn): TextPlacementIndex => {
+export const collectGeminiGenerateContentTextPlacements = (turn: readonly GeminiGenerateContentContent[]): TextPlacementIndex => {
   const views: TextPlacementIndex = new Map();
   for (const content of turn) {
     if (content.parts !== undefined) collectTextPlacementIndex(collectTextGroups(content.parts, geminiVisibleTextGroup), views);

@@ -11,6 +11,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,
@@ -27,7 +28,7 @@ describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
   test('promotes thinking display to summarized on request and omits thinking deltas while preserving signatures on response', async () => {
     expect(copilotAnthropicMessagesNormalizeThinkingStage.name).toBe('copilot:anthropic-messages:normalize-thinking');
 
-    let downstreamPayload: AnthropicMessagesPayload | undefined;
+    let downstreamPayload: AnthropicMessagesPayload<TextValue> | undefined;
     const pipeline = compose({
       name: 'test:normalize-thinking',
       spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
@@ -38,7 +39,7 @@ describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
         defineTerminal({
           name: 'test:emit-thinking',
           request: {
-            payload: required<AnthropicMessagesPayload>(),
+            payload: required<AnthropicMessagesPayload<TextValue>>(),
           },
           response: {
             response: required<ProtocolOperationResult<'anthropicMessages'>>(),
