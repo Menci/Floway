@@ -104,7 +104,7 @@ describe('unspill OpenAI Responses payload stages', () => {
     });
   });
 
-  test('createUnspillOpenAIResponsesPayloadStage updates both payload and unspilledPayload to the same pure-string reference', async () => {
+  test('createUnspillOpenAIResponsesPayloadStage updates both payload and payload.unspilled to the same pure-string reference', async () => {
     const { store: fileStore, put } = makeStore();
     const lazyContent = await makeLazyText(put, 'lazy-stage-2', 'hello-unspilled');
 
@@ -122,13 +122,13 @@ describe('unspill OpenAI Responses payload stages', () => {
           name: 'test:capture-unspilled',
           request: {
             payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-            unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
+            'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
           },
           response: {},
           execute: async req => {
-            expectTypeOf(req.unspilledPayload).toEqualTypeOf<CanonicalOpenAIResponsesPayload>();
+            expectTypeOf(req['payload.unspilled']).toEqualTypeOf<CanonicalOpenAIResponsesPayload>();
             capturedPayload = req.payload;
-            capturedUnspilled = req.unspilledPayload;
+            capturedUnspilled = req['payload.unspilled'];
             return {};
           },
         }),

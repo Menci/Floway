@@ -35,7 +35,7 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
+      'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
       'chatgpt.account': required<ChatGPTActiveAccount>(),
       'outbound.http.headers': required<HttpHeaders>(),
     },
@@ -44,7 +44,7 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const payload = req.unspilledPayload;
+    const payload = req['payload.unspilled'];
     const headers = req['outbound.http.headers'];
     const responsesLite = chatgptModelUsesResponsesLite(req.model);
 

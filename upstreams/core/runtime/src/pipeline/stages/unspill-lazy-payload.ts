@@ -9,7 +9,7 @@ import { unspillAllLazyText, type TextValue } from '@floway-dev/protocols/common
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
 // Unspills every `LazyText` value in `req.payload`, updating both `payload` and
-// the pure-string `unspilledPayload` slot to the same object reference so
+// the pure-string `'payload.unspilled'` slot to the same object reference so
 // downstream stages receive compile-time string payloads without retaining a
 // stale lazy copy.
 export const createUnspillOpenAIResponsesPayloadStage = (name: string) =>
@@ -22,15 +22,15 @@ export const createUnspillOpenAIResponsesPayloadStage = (name: string) =>
       },
       provides: {
         payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-        unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
+        'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
       },
     },
     execute: async (req, scope) => {
-      const unspilledPayload = await unspillAllLazyText(req.payload, scope.services.fileStore);
+      const unspilled = await unspillAllLazyText(req.payload, scope.services.fileStore);
       return await scope.next({
         ...req,
-        payload: unspilledPayload,
-        unspilledPayload,
+        payload: unspilled,
+        'payload.unspilled': unspilled,
       });
     },
   });
