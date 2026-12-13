@@ -1,4 +1,6 @@
+import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -15,10 +17,10 @@ import {
 const REFERENCE_PRIME = (1n << 130n) - 5n;
 const textEncoder = new TextEncoder();
 
-const referenceR = (secret: string | Uint8Array, domain: string): bigint => {
+const referenceSubkey = (tagText: string, secret: string | Uint8Array, domain: string): Uint8Array => {
   const secretBytes = typeof secret === 'string' ? textEncoder.encode(secret) : secret;
   const domainBytes = textEncoder.encode(domain);
-  const tag = textEncoder.encode('floway:poly130:r:v1');
+  const tag = textEncoder.encode(tagText);
   const buf = new Uint8Array(tag.byteLength + 4 + domainBytes.byteLength + 4 + secretBytes.byteLength);
   const view = new DataView(buf.buffer);
   let offset = 0;
@@ -31,11 +33,32 @@ const referenceR = (secret: string | Uint8Array, domain: string): bigint => {
   view.setUint32(offset, secretBytes.byteLength, false);
   offset += 4;
   buf.set(secretBytes, offset);
+  return sha256(buf);
+};
 
-  const seed = sha256(buf);
+const referenceR = (secret: string | Uint8Array, domain: string): bigint => {
+  const seed = referenceSubkey('floway:poly130:r:v1', secret, domain);
   let value = 0n;
   for (const b of seed) value = (value << 8n) | BigInt(b);
   return (value % (REFERENCE_PRIME - 1n)) + 1n;
+};
+
+const referenceFinalizeHex = (
+  secret: string | Uint8Array,
+  domain: string,
+  digest: PolyHashDigest,
+): string => {
+  const finalizeKey = referenceSubkey('floway:poly130:f:v1', secret, domain);
+  const msg = new Uint8Array(25);
+  let rem = digest.hash;
+  for (let i = 16; i >= 0; i--) {
+    msg[i] = Number(rem & 0xffn);
+    rem >>= 8n;
+  }
+  const view = new DataView(msg.buffer);
+  view.setUint32(17, Math.floor(digest.byteLength / 4_294_967_296), false);
+  view.setUint32(21, digest.byteLength >>> 0, false);
+  return bytesToHex(hmac(sha256, finalizeKey, msg));
 };
 
 const referenceHashBytes = (r: bigint, bytes: Uint8Array): PolyHashDigest => {
@@ -133,6 +156,12 @@ describe('@floway-dev/poly-hash', () => {
     for (const hex of finalized) {
       expect(hex).toMatch(/^[0-9a-f]{64}$/);
     }
+    expect(finalizePolyHashHex(key, zeroA)).toBe(
+      referenceFinalizeHex('leading-zero-secret', 'floway:test:v1', zeroA),
+    );
+    expect(finalizePolyHashHex(key, empty)).toBe(
+      referenceFinalizeHex('leading-zero-secret', 'floway:test:v1', empty),
+    );
   });
 
   it('satisfies associative concatenation laws across small, multi-block, and >2^32 byteLength values', () => {
@@ -342,5 +371,60 @@ describe('@floway-dev/poly-hash', () => {
       { hash: 1n, byteLength: Number.MAX_SAFE_INTEGER },
       { hash: 1n, byteLength: 1 },
     )).toThrow(RangeError);
+
+    // Non-bigint `digest.hash` values must fail with TypeError even when paired with `EMPTY_POLY_HASH_DIGEST`.
+    for (const invalidHash of [123, '0', null, undefined]) {
+      const badDigest = { hash: invalidHash, byteLength: 1 } as unknown as PolyHashDigest;
+      expect(() => combinePolyHash(key, EMPTY_POLY_HASH_DIGEST, badDigest)).toThrow(TypeError);
+      expect(() => combinePolyHash(key, badDigest, EMPTY_POLY_HASH_DIGEST)).toThrow(TypeError);
+      expect(() => createPolyHasher(key, badDigest)).toThrow(TypeError);
+      expect(() => createPolyHasher(key).updateDigest(badDigest)).toThrow(TypeError);
+      expect(() => finalizePolyHashHex(key, badDigest)).toThrow(TypeError);
+    }
+  });
+
+  it('rejects streaming byteLength overflows atomically without mutating prior hasher state', () => {
+    const key = derivePolyHashKey('overflow-secret', 'floway:overflow:v1');
+
+    // At MAX_SAFE_INTEGER, single-byte updates throw immediately without modifying state.
+    const atLimit: PolyHashDigest = { hash: 42n, byteLength: Number.MAX_SAFE_INTEGER };
+    const limitHasher = createPolyHasher(key, atLimit);
+    expect(() => limitHasher.updateBytes(new Uint8Array([1]))).toThrow(RangeError);
+    expect(() => limitHasher.updateUtf8String('a')).toThrow(RangeError);
+    expect(() => limitHasher.updateDigest({ hash: 7n, byteLength: 1 })).toThrow(RangeError);
+    expect(limitHasher.digest()).toEqual(atLimit);
+
+    // Multi-block updates that would cross MAX_SAFE_INTEGER fail atomically with zero partial-block commit,
+    // including when unflushed bytes are already buffered in the hasher.
+    const nearLimitBase: PolyHashDigest = { hash: 42n, byteLength: Number.MAX_SAFE_INTEGER - 2_000 };
+    const nearLimitHasher = createPolyHasher(key, nearLimitBase);
+    nearLimitHasher.updateBytes(new Uint8Array([0x61, 0x62]));
+    const expectedNearLimit = combinePolyHash(key, nearLimitBase, hashBytes(key, new Uint8Array([0x61, 0x62])));
+
+    expect(() => nearLimitHasher.updateBytes(new Uint8Array(2_500))).toThrow(RangeError);
+    expect(() => nearLimitHasher.updateUtf8String('a'.repeat(2_500))).toThrow(RangeError);
+    expect(() => nearLimitHasher.updateDigest({ hash: 7n, byteLength: 2_500 })).toThrow(RangeError);
+    expect(nearLimitHasher.digest()).toEqual(expectedNearLimit);
+
+    // Exact UTF-8 byte length boundary when `text.length * 3` exceeds remaining headroom:
+    // 2 ASCII bytes fit into 2 remaining bytes, while 3 ASCII / 3-byte BMP / 4-byte astral fail atomically.
+    const twoLeftBase: PolyHashDigest = { hash: 42n, byteLength: Number.MAX_SAFE_INTEGER - 2 };
+    const exactFitHasher = createPolyHasher(key, twoLeftBase);
+    exactFitHasher.updateUtf8String('ab');
+    expect(exactFitHasher.digest()).toEqual(combinePolyHash(key, twoLeftBase, hashUtf8String(key, 'ab')));
+
+    const twoLeftRejectHasher = createPolyHasher(key, twoLeftBase);
+    expect(() => twoLeftRejectHasher.updateUtf8String('abc')).toThrow(RangeError);
+    expect(() => twoLeftRejectHasher.updateUtf8String('中')).toThrow(RangeError);
+    expect(() => twoLeftRejectHasher.updateUtf8String('\u{1F680}')).toThrow(RangeError);
+    expect(twoLeftRejectHasher.digest()).toEqual(twoLeftBase);
+
+    // Surrogate pair (4 bytes) vs lone surrogate (3 bytes) exact-length boundary near MAX_SAFE_INTEGER.
+    const threeLeftBase: PolyHashDigest = { hash: 42n, byteLength: Number.MAX_SAFE_INTEGER - 3 };
+    const surrogateBoundaryHasher = createPolyHasher(key, threeLeftBase);
+    expect(() => surrogateBoundaryHasher.updateUtf8String('\u{1F680}')).toThrow(RangeError);
+    expect(surrogateBoundaryHasher.digest()).toEqual(threeLeftBase);
+    surrogateBoundaryHasher.updateUtf8String('\ud83d');
+    expect(surrogateBoundaryHasher.digest()).toEqual(combinePolyHash(key, threeLeftBase, hashUtf8String(key, '\ud83d')));
   });
 });

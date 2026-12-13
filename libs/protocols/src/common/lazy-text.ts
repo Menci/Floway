@@ -28,6 +28,7 @@ export type TextValue = string | LazyText;
 
 export interface LazyTextBlobStore {
   get(key: string): Promise<Uint8Array | null>;
+  getStream(key: string): Promise<ReadableStream<Uint8Array> | null>;
 }
 
 export interface InlineDataUrlMatch {
@@ -41,7 +42,8 @@ const JSON_STRING_ESCAPE_CHUNK_CHARS = 32 * 1024;
 // need no JSON escaping and can be framed directly without copying multi-MB values.
 const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f\ud800-\udfff]/;
 const INLINE_BASE64_DATA_URL_PREFIX = /^data:([!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+)(?:;[^,;]*)*;base64,$/i;
-const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+// Preserve leading U+FEFF verbatim to invert TextEncoder.encode() and match jsonEscapedByteLength.
+const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const jsonWithRawCheck = JSON as typeof JSON & { isRawJSON?: (value: unknown) => boolean };
 
 const isRawJson = (value: unknown): boolean => jsonWithRawCheck.isRawJSON?.(value) === true;

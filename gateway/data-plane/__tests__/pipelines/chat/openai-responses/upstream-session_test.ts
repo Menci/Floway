@@ -375,7 +375,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     });
   });
 
-  it('matches Mode 2 stateful prefix with 0 FileStore reads on lazy v2 items and materializes byte-identically on mismatch fallback', async () => {
+  it('matches Mode 2 stateful prefix with 0 FileStore reads on lazy v2 items and streams byte-identically on mismatch fallback', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
@@ -402,6 +402,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
 
     const wireBodies: Record<string, unknown>[] = [];
     const getSpy = vi.spyOn(files, 'get');
+    const getStreamSpy = vi.spyOn(files, 'getStream');
 
     await withMockedFetch(async request => {
       const parsed = await request.json() as Record<string, unknown>;
@@ -451,6 +452,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
 
       // Turn 2: Mode 2 stateful hit must perform ZERO FileStore reads!
       getSpy.mockClear();
+      getStreamSpy.mockClear();
       const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
         body: {
           model: 'gpt-test',
@@ -463,13 +465,15 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(t2.response.status, t2.bodyText).toBe(200);
       const t2Id = (JSON.parse(t2.bodyText) as { id: string }).id;
       expect(getSpy).toHaveBeenCalledTimes(0);
+      expect(getStreamSpy).toHaveBeenCalledTimes(0);
       expect(wireBodies).toHaveLength(2);
       expect(wireBodies[1]!.previous_response_id).toBe('resp_up_1');
       expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'Tiny follow-up 2' }]);
 
       // Turn 3: Upstream previous_response_not_found triggers stateless retry,
-      // reading spilled blobs from FileStore and sending exact byte-identical full payload!
+      // streaming spilled blobs from FileStore via getStream and sending exact byte-identical full payload!
       getSpy.mockClear();
+      getStreamSpy.mockClear();
       const t3 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
         body: {
           model: 'gpt-test',
@@ -484,8 +488,9 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       // Attempt 1 hit upstream with resp_up_2 and tiny delta (400 mismatch).
       expect(wireBodies[2]!.previous_response_id).toBe('resp_up_2');
       expect(wireBodies[2]!.input).toEqual([{ type: 'message', role: 'user', content: 'Follow-up after eviction 3' }]);
-      // Attempt 2 fell back statelessly, materialized both blobs, and sent exact original bytes!
-      expect(getSpy).toHaveBeenCalledTimes(2);
+      // Attempt 2 fell back statelessly, streamed both blobs via getStream (0 buffered get() calls), and sent exact original bytes!
+      expect(getSpy).toHaveBeenCalledTimes(0);
+      expect(getStreamSpy).toHaveBeenCalledTimes(2);
       expect(wireBodies[3]!.previous_response_id).toBeUndefined();
       const retryInput = wireBodies[3]!.input as Array<{
         type: string;
@@ -789,6 +794,89 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
         ],
       });
       expect(seenChatBodies[1]!.messages.at(-1)).toEqual({ role: 'user', content: 'Follow-up across protocol' });
+    });
+  });
+
+  it('panics with HTTP 500 without failing over to Candidate 2 when a spilled LazyText blob fails while streaming', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_lazy_failover', key: 'sk-lazy-failover', serverSecret: '55'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_primary',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://primary.example.test',
+        openaiResponsesRetentionSeconds: 0,
+      }),
+    });
+    await seedUpstreamModel(repo, {
+      upstreamId: 'up_secondary',
+      config: makeTestCustomUpstreamConfig({
+        baseUrl: 'https://secondary.example.test',
+        openaiResponsesRetentionSeconds: 0,
+      }),
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const largeText = `Failover body-source guard 中文\n${'failover-line-payload\n'.repeat(2_000)}`;
+    const calledHosts: string[] = [];
+
+    await withMockedFetch(async request => {
+      const host = new URL(request.url).hostname;
+      calledHosts.push(host);
+      try {
+        await request.text();
+      } catch (cause) {
+        throw new TypeError('fetch failed', { cause });
+      }
+      return sseFor({
+        responseId: `resp_${calledHosts.length}`,
+        output: [textMessage(`msg_${calledHosts.length}`, 'Saved turn 1')],
+      });
+    }, async () => {
+      // Turn 1: spill largeText into FileStore via Candidate 1.
+      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          input: largeText,
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect(calledHosts).toEqual(['primary.example.test']);
+
+      // Remove spilled blob from FileStore so streaming Turn 2 triggers HttpBodySourceError.
+      const blobRow = await db.prepare('SELECT file_key FROM responses_item_blobs LIMIT 1').first<{ file_key: string }>();
+      expect(blobRow?.file_key).toBeTruthy();
+      await files.deleteKeys([blobRow!.file_key]);
+
+      // Undici-wrapped `TypeError('fetch failed', { cause: HttpBodySourceError })` panics 500 without calling Candidate 2.
+      calledHosts.length = 0;
+      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: false,
+          previous_response_id: t1Id,
+          input: 'Turn 2 missing blob undici',
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(500);
+      expect(t2.bodyText).toContain('External lazy-text blob missing');
+      expect(calledHosts).toEqual(['primary.example.test']);
     });
   });
 });

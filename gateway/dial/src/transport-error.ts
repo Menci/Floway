@@ -1,4 +1,4 @@
-import { HttpTransportError, isFailoverTransportError } from '@floway-dev/http';
+import { findHttpBodySourceError, HttpTransportError, isFailoverTransportError } from '@floway-dev/http';
 import { ProxyDialError } from '@floway-dev/proxy';
 
 // Only rejections from the network call itself are eligible for upstream failover.
@@ -9,6 +9,10 @@ export const runUpstreamTransport = async (
   try {
     return await run();
   } catch (error) {
+    const bodySourceError = findHttpBodySourceError(error);
+    if (bodySourceError !== null) {
+      throw bodySourceError;
+    }
     if (signal?.aborted || error instanceof ProxyDialError || isFailoverTransportError(error)) {
       throw error;
     }
