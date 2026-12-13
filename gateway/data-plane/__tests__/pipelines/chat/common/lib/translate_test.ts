@@ -124,7 +124,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           services: service<GatewayServices>(),
           request: {
             model: required<UpstreamModel>(),
-            payload: required<OpenAIChatCompletionsPayloadEx>(),
+            payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
           },
           shortCircuit: { response: required<ProtocolOperationResult<'openaiChatCompletions'>>() },
           to: {
@@ -319,7 +319,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         services: service<GatewayServices>(),
         request: {
           model: required<UpstreamModel>(),
-          payload: required<OpenAIChatCompletionsPayloadEx>(),
+          payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
         },
         shortCircuit: { response: required<ProtocolOperationResult<'openaiChatCompletions'>>() },
         to: {
@@ -440,7 +440,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       stages: [defineTerminal({
         name: 'target:gemini',
         request: {
-          payload: required<GeminiGenerateContentPayload>(),
+          payload: required<GeminiGenerateContentPayload<TextValue>>(),
         },
         response: { response: required<ProtocolOperationResult<'geminiGenerateContent'>>() },
         execute: async (req, scope) => {
@@ -471,14 +471,14 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         services: service<GatewayServices>(),
         request: {
           model: required<UpstreamModel>(),
-          payload: required<AnthropicMessagesPayload>(),
+          payload: required<AnthropicMessagesPayload<TextValue>>(),
         },
         shortCircuit: { response: required<ProtocolOperationResult<'anthropicMessages'>>() },
         to: {
           geminiGenerateContent: {
             request: {
               provides: {
-                payload: required<GeminiGenerateContentPayload>(),
+                payload: required<GeminiGenerateContentPayload<TextValue>>(),
               },
             },
             response: chatTranslatedResponseEdge<'anthropicMessages', 'geminiGenerateContent'>(),
@@ -562,14 +562,14 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         services: service<GatewayServices>(),
         request: {
           model: required<UpstreamModel>(),
-          payload: required<OpenAIChatCompletionsPayloadEx>(),
+          payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
         },
         shortCircuit: { response: required<ProtocolOperationResult<'openaiChatCompletions'>>() },
         to: {
           anthropicMessages: {
             request: {
               provides: {
-                payload: required<AnthropicMessagesPayload>(),
+                payload: required<AnthropicMessagesPayload<TextValue>>(),
                 anthropicBeta: required<readonly string[]>(),
               },
             },

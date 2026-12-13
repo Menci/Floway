@@ -15,13 +15,13 @@ import {
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
-  asWireText,
   createLazyText,
   encodeHex,
   isLazyText,
-  loadAllLazyText,
+  unspillAllLazyText,
   type HttpRequestBody,
   type LazyTextBlobStore,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
@@ -66,7 +66,7 @@ const upstreamSnapshot = toUpstreamSnapshot({
 const runBuild = async (args: {
   readonly model?: typeof sonnetModel;
   readonly headers?: HttpHeaders;
-  readonly payload: AnthropicMessagesPayload;
+  readonly payload: AnthropicMessagesPayload<TextValue>;
   readonly fileStore?: LazyTextBlobStore;
 }) => {
   let capturedUrl = '';
@@ -258,7 +258,7 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
     };
     const getSpy = vi.spyOn(fileStore, 'get');
 
-    const lazyUser = asWireText(createLazyText([{
+    const lazyUser = createLazyText([{
       kind: 'blob',
       blob: {
         fileKey: 'blobs/cc-user.txt',
@@ -269,8 +269,8 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
         sha256: userSha,
         jsonEscapedPolyHash: { hash: 11n, byteLength: userBytes.byteLength },
       },
-    }]));
-    const lazySystem = asWireText(createLazyText([{
+    }]);
+    const lazySystem = createLazyText([{
       kind: 'blob',
       blob: {
         fileKey: 'blobs/cc-system.txt',
@@ -281,14 +281,14 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
         sha256: systemSha,
         jsonEscapedPolyHash: { hash: 12n, byteLength: systemBytes.byteLength },
       },
-    }]));
+    }]);
 
     await expect(runBuild({
       payload: {
         max_tokens: 128,
         messages: [{ role: 'user', content: lazyUser }],
       },
-    })).rejects.toThrow('Cannot apply Claude Code mimicry over LazyText without a fileStore');
+    })).rejects.toThrow('Cannot unspill LazyText without a fileStore');
 
     expect(isClaudeCodeShapedRequest({
       headers: new Headers({
@@ -334,7 +334,7 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
     const lazyMessages = lazyValue.messages as Array<{ content: unknown }>;
     expect(isLazyText((lazyMessages[0]!.content as Array<{ text: unknown }>)[0]!.text)).toBe(true);
     expect(isLazyText(lazyMessages[2]!.content)).toBe(true);
-    expect(await loadAllLazyText(lazyValue, fileStore)).toEqual(flatValue);
+    expect(await unspillAllLazyText(lazyValue, fileStore)).toEqual(flatValue);
 
     // Without system prompt, fingerprint also matches Turn 1 plain text identically.
     getSpy.mockClear();
@@ -351,6 +351,6 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
     expect(lazyNoSysValue.metadata).toEqual(flatNoSysValue.metadata);
     expect(lazyNoSysValue.system).toEqual(flatNoSysValue.system);
     expect(isLazyText((lazyNoSysValue.messages as Array<{ content: unknown }>)[0]!.content)).toBe(true);
-    expect(await loadAllLazyText(lazyNoSysValue, fileStore)).toEqual(flatNoSysValue);
+    expect(await unspillAllLazyText(lazyNoSysValue, fileStore)).toEqual(flatNoSysValue);
   });
 });

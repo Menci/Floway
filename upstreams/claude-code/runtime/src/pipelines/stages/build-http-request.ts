@@ -1,9 +1,6 @@
 import { isClaudeCodeShapedRequest } from '../../detection.ts';
 import { pickClaudeCodeHeaders } from '../../headers.ts';
-import {
-  applyClaudeCodeMimicry,
-  resolveClaudeCodeMimicryLazyInputs,
-} from '../lib/mimicry.ts';
+import { applyClaudeCodeMimicry } from '../lib/mimicry.ts';
 import {
   defineStep,
   hasHeader,
@@ -15,7 +12,7 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import type { HttpRequestBody, TextValue } from '@floway-dev/protocols/common';
 import {
   PROTOCOL_OPS,
   type UpstreamModel,
@@ -35,7 +32,7 @@ export const claudeCodeAnthropicMessagesBuildHttpRequestStage = defineStep({
     needs: {
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      payload: required<AnthropicMessagesPayloadEx>(),
+      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
       'outbound.http.headers': optional<HttpHeaders>(),
     },
     provides: {
@@ -54,13 +51,9 @@ export const claudeCodeAnthropicMessagesBuildHttpRequestStage = defineStep({
       upstreamModelId,
     });
 
-    const resolvedInputs = looksShaped
-      ? undefined
-      : await resolveClaudeCodeMimicryLazyInputs(req.payload, scope.services.fileStore);
-
     const shapedBody = looksShaped
       ? req.payload
-      : applyClaudeCodeMimicry(req.payload, req.model, req.upstream.id, resolvedInputs);
+      : await applyClaudeCodeMimicry(req.payload, req.model, req.upstream.id, scope.services.fileStore);
 
     const wireHeaders: HttpHeaders = looksShaped
       ? (hasHeader(headers, 'content-type')

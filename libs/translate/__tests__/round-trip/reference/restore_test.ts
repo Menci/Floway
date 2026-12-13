@@ -68,7 +68,7 @@ describe('restoreAssistantTurn', () => {
     expect(await restoreAssistantTurn('openaiChatCompletions', [], turn, [await hashRoundTripContent('answer')])).toEqual({ ok: false, reason: 'missing-reference' });
   });
 
-  it('preserves LazyText for whole-candidate text references while using loaded strings for partial slices and JSON references', async () => {
+  it('preserves LazyText for whole-candidate text references while using unspilled strings for partial slices and JSON references', async () => {
     const rawWhole = createLazyText([{
       kind: 'blob',
       blob: {
@@ -93,8 +93,8 @@ describe('restoreAssistantTurn', () => {
         jsonEscapedPolyHash: { hash: 2n, byteLength: 17 },
       },
     }]);
-    const loadedText = '[01234567]';
-    const loadedJson = '{"answer":"lazy"}';
+    const unspilledText = '[01234567]';
+    const unspilledJson = '{"answer":"lazy"}';
 
     const wholeBlock = { type: 'text' as const, text: new ContentReference('text', [0]), citations: null };
     const slicedBlock = { type: 'text' as const, text: new ContentReference('text', [[0, 1, 9]]), citations: null };
@@ -106,9 +106,9 @@ describe('restoreAssistantTurn', () => {
 
     const hydrated = await restoreAssistantTurn(
       'anthropicMessages',
-      [loadedText, loadedJson],
+      [unspilledText, unspilledJson],
       turn,
-      [await hashRoundTripContent(loadedText), await hashRoundTripContent(loadedJson)],
+      [await hashRoundTripContent(unspilledText), await hashRoundTripContent(unspilledJson)],
       [rawWhole, rawJson],
     );
     if (!hydrated.ok) throw new Error('Expected lazy reference restoration');

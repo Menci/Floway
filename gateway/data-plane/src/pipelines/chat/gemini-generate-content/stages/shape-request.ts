@@ -5,6 +5,7 @@ import {
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { defineStep, required } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
@@ -22,10 +23,10 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
     needs: {
       candidate: required<GatewayModelCandidate>(),
       model: required<UpstreamModel>(),
-      payload: required<GeminiGenerateContentPayloadEx>(),
+      payload: required<GeminiGenerateContentPayloadEx<TextValue>>(),
     },
     provides: {
-      payload: required<GeminiGenerateContentPayloadEx>(),
+      payload: required<GeminiGenerateContentPayloadEx<TextValue>>(),
     },
   },
   execute: async (req, scope) => {

@@ -1,7 +1,7 @@
 import { resolveReading } from './reading.ts';
 import type { SourceReading, RestoredAssistantTurn } from './reading.ts';
-import { loadIRLazyTurns, type LoadIRLazyOptions } from '../ir/input/load-lazy.ts';
 import type { IRInputRequestHeader, IRInputTurn } from '../ir/input/types.ts';
+import { unspillIRLazyTurns, type UnspillIRLazyOptions } from '../ir/input/unspill-lazy.ts';
 import type { IRErrorPayload } from '../ir/output/error.ts';
 import type { IRRecord } from '../ir/output/records.ts';
 import { createRoundTripCoordinator } from '../round-trip/coordinator.ts';
@@ -43,7 +43,7 @@ export interface TargetProtocol<Name extends AssistantTurnProtocol, Payload, Eve
    * paired with the authenticated source-side call IDs needed when this target
    * emits id-less calls whose results later arrive addressed by a source ID.
    */
-  readonly loadLazy?: LoadIRLazyOptions;
+  readonly unspillLazy?: UnspillIRLazyOptions;
   readonly write: (
     request: IRInputRequestHeader,
     turns: readonly (IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<Name>>)[],
@@ -71,9 +71,9 @@ export const composeTranslation = <
     const resolvedTurns = await resolveReading(reading, turn => roundTripAssistantTurn(
       source.name, target.name, turn.assistantTurn, options.sidecarCodec, source.sidecarRecognition, options.fileStore,
     ));
-    const preparedTurns = target.loadLazy === undefined
+    const preparedTurns = target.unspillLazy === undefined
       ? resolvedTurns
-      : await loadIRLazyTurns(resolvedTurns, options.fileStore, target.loadLazy);
+      : await unspillIRLazyTurns(resolvedTurns, options.fileStore, target.unspillLazy);
     const { payload: targetPayload, context } = target.write(reading.request, preparedTurns, options);
     return {
       type: 'trip',

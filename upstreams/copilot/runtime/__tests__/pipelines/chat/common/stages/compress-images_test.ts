@@ -82,7 +82,7 @@ describe('createCopilotCompressImagesStage', () => {
     });
     expect(stage.name).toBe('copilot:openai-chat-completions:compress-images');
 
-    let downstreamPayload: OpenAIChatCompletionsPayloadEx | undefined;
+    let downstreamPayload: OpenAIChatCompletionsPayloadEx<TextValue> | undefined;
     const pipeline = compose({
       name: 'test:copilot-chat-completions-compress-images',
       spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
@@ -92,7 +92,7 @@ describe('createCopilotCompressImagesStage', () => {
         stage,
         defineTerminal({
           name: 'test:capture',
-          request: { payload: required<OpenAIChatCompletionsPayloadEx>() },
+          request: { payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>() },
           response: {},
           execute: async req => {
             downstreamPayload = req.payload;
@@ -131,7 +131,7 @@ describe('createCopilotCompressImagesStage', () => {
     });
     expect(stage.name).toBe('copilot:anthropic-messages:compress-images');
 
-    let downstreamPayload: AnthropicMessagesPayload | undefined;
+    let downstreamPayload: AnthropicMessagesPayload<TextValue> | undefined;
     const pipeline = compose({
       name: 'test:copilot-compress-anthropic-images',
       spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
@@ -141,7 +141,7 @@ describe('createCopilotCompressImagesStage', () => {
         stage,
         defineTerminal({
           name: 'test:capture',
-          request: { payload: required<AnthropicMessagesPayload>() },
+          request: { payload: required<AnthropicMessagesPayload<TextValue>>() },
           response: {},
           execute: async req => {
             downstreamPayload = req.payload;

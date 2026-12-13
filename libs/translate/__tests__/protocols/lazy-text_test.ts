@@ -10,7 +10,6 @@ import {
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
-  asWireText,
   createLazyText,
   doneFrame,
   encodeBase64,
@@ -18,7 +17,7 @@ import {
   eventFrame,
   isLazyText,
   lazy,
-  loadAllLazyText,
+  unspillAllLazyText,
   type LazyText,
   type LazyTextBlobStore,
   type ProtocolFrame,
@@ -138,7 +137,7 @@ const buildResponsesFixture = async (
 
   const lazyPayload: CanonicalOpenAIResponsesPayload<TextValue> = {
     stream: true,
-    instructions: asWireText(lazyInstructions),
+    instructions: lazyInstructions,
     tools: [
       { type: 'custom', name: 'apply_patch', description: 'Patch files' },
     ],
@@ -181,7 +180,7 @@ const buildResponsesFixture = async (
     ],
   };
 
-  const flatPayload = await loadAllLazyText(lazyPayload, fixture.store);
+  const flatPayload = await unspillAllLazyText(lazyPayload, fixture.store);
   fixture.getSpy.mockClear();
 
   return {
@@ -225,10 +224,10 @@ test('OpenAI Responses -> Anthropic Messages preserves LazyText across text, dat
   expect(secondUserBlocks[1]).toMatchObject({ type: 'text', cache_control: { type: 'ephemeral' } });
   expect(isLazyText(secondUserBlocks[1]!.text)).toBe(true);
 
-  expect(await loadAllLazyText(target, fixture.store)).toEqual(flatTrip.target);
+  expect(await unspillAllLazyText(target, fixture.store)).toEqual(flatTrip.target);
 });
 
-test('OpenAI Responses -> Gemini GenerateContent preserves LazyText across systemInstruction, text, inlineData, and custom tool calls while loading only tool_result text', async () => {
+test('OpenAI Responses -> Gemini GenerateContent preserves LazyText across systemInstruction, text, inlineData, and custom tool calls while unspilling only tool_result text', async () => {
   const fixture = createLazyFixtureStore();
   const { lazyPayload, flatPayload, toolOutputText } = await buildResponsesFixture(fixture);
   const sidecarCodec = createTestSidecarCodec('lazy-responses-to-gemini');
@@ -236,7 +235,7 @@ test('OpenAI Responses -> Gemini GenerateContent preserves LazyText across syste
   const lazyTrip = await requireTrip(routeOpenAIResponsesViaGeminiGenerateContent(lazyPayload, { sidecarCodec, fileStore: fixture.store }));
   const flatTrip = await requireTrip(routeOpenAIResponsesViaGeminiGenerateContent(flatPayload, { sidecarCodec }));
 
-  // Only the single tool_result text blob is loaded; instructions, user text, images, files, and model text stay unread.
+  // Only the single tool_result text blob is unspilled; instructions, user text, images, files, and model text stay unread.
   expect(fixture.getSpy).toHaveBeenCalledTimes(1);
 
   const target = lazyTrip.target;
@@ -261,7 +260,7 @@ test('OpenAI Responses -> Gemini GenerateContent preserves LazyText across syste
   const trailingUserPart = target.contents[3]!.parts![0]!;
   expect(isLazyText(trailingUserPart.text)).toBe(true);
 
-  expect(await loadAllLazyText(target, fixture.store)).toEqual(flatTrip.target);
+  expect(await unspillAllLazyText(target, fixture.store)).toEqual(flatTrip.target);
 });
 
 test('OpenAI Responses -> OpenAI Chat Completions preserves LazyText across system, user text, data-URL images, files, reasoning, custom tools, and tool results with zero blob reads', async () => {
@@ -291,7 +290,7 @@ test('OpenAI Responses -> OpenAI Chat Completions preserves LazyText across syst
   expect(isLazyText(target.messages[3]!.content)).toBe(true);
   expect(isLazyText(target.messages[4]!.content)).toBe(true);
 
-  expect(await loadAllLazyText(target, fixture.store)).toEqual(flatTrip.target);
+  expect(await unspillAllLazyText(target, fixture.store)).toEqual(flatTrip.target);
 });
 
 test('Anthropic, Gemini, and Chat Completions -> OpenAI Responses preserve LazyText and reassemble data URLs with zero blob reads', async () => {
@@ -301,15 +300,15 @@ test('Anthropic, Gemini, and Chat Completions -> OpenAI Responses preserve LazyT
   const { lazy: lazyPng } = await fixture.base64Lazy(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]));
   fixture.getSpy.mockClear();
 
-  const anthropicPayload: AnthropicMessagesPayload = {
+  const anthropicPayload: AnthropicMessagesPayload<TextValue> = {
     stream: true,
     max_tokens: 128,
-    system: asWireText(lazyText),
+    system: lazyText,
     messages: [{
       role: 'user',
       content: [
-        { type: 'text', text: asWireText(lazyText) },
-        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: asWireText(lazyPng) } },
+        { type: 'text', text: lazyText },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: lazyPng } },
       ],
     }],
   };
@@ -319,13 +318,13 @@ test('Anthropic, Gemini, and Chat Completions -> OpenAI Responses preserve LazyT
   expect(isLazyText(anthropicUserParts[0]!.text)).toBe(true);
   expect(isLazyText(anthropicUserParts[1]!.image_url)).toBe(true);
 
-  const geminiPayload: GeminiGenerateContentPayload = {
-    systemInstruction: { parts: [{ text: asWireText(lazyText) }] },
+  const geminiPayload: GeminiGenerateContentPayload<TextValue> = {
+    systemInstruction: { parts: [{ text: lazyText }] },
     contents: [{
       role: 'user',
       parts: [
-        { text: asWireText(lazyText) },
-        { inlineData: { mimeType: 'image/png', data: asWireText(lazyPng) } },
+        { text: lazyText },
+        { inlineData: { mimeType: 'image/png', data: lazyPng } },
       ],
     }],
   };
@@ -335,13 +334,13 @@ test('Anthropic, Gemini, and Chat Completions -> OpenAI Responses preserve LazyT
   expect(isLazyText(geminiUserParts[0]!.text)).toBe(true);
   expect(isLazyText(geminiUserParts[1]!.image_url)).toBe(true);
 
-  const chatPayload: OpenAIChatCompletionsPayloadEx = {
+  const chatPayload: OpenAIChatCompletionsPayloadEx<TextValue> = {
     stream: true,
     messages: [{
       role: 'user',
       content: [
-        { type: 'text', text: asWireText(lazyText) },
-        { type: 'image_url', image_url: { url: asWireText(lazy`data:image/png;base64,${lazyPng}`) } },
+        { type: 'text', text: lazyText },
+        { type: 'image_url', image_url: { url: lazy`data:image/png;base64,${lazyPng}` } },
       ],
     }],
   };
@@ -475,7 +474,7 @@ test('round-trip sidecar matches Turn 1 plain strings against Turn 2 hydrated La
       ...hydratedOutput,
       { type: 'message', role: 'user', content: 'Turn 2 follow-up' },
     ],
-  }, { sidecarCodec })).rejects.toThrow('Cannot verify or restore round-trip sidecar over LazyText without a fileStore');
+  }, { sidecarCodec })).rejects.toThrow('Cannot unspill LazyText without a fileStore');
 
   // With fileStore -> Turn 2 matches Turn 1 digest identically, restores signed thinking block,
   // preserves LazyText on both the untouched user turn AND the restored assistant text block,
@@ -499,10 +498,10 @@ test('round-trip sidecar matches Turn 1 plain strings against Turn 2 hydrated La
   });
   expect(restoredAssistantBlocks[1]!.type).toBe('text');
   expect(isLazyText(restoredAssistantBlocks[1]!.text)).toBe(true);
-  expect(await loadAllLazyText(restoredAssistantBlocks[1]!.text, fixture.store)).toBe(largeAssistantText);
+  expect(await unspillAllLazyText(restoredAssistantBlocks[1]!.text, fixture.store)).toBe(largeAssistantText);
 });
 
-test('Gemini target loads LazyText JSON-object tool output so Turn 2 matches Turn 1 functionResponse.response verbatim', async () => {
+test('Gemini target unspills LazyText JSON-object tool output so Turn 2 matches Turn 1 functionResponse.response verbatim', async () => {
   const fixture = createLazyFixtureStore();
   const sidecarCodec = createTestSidecarCodec('lazy-gemini-json-tool');
   const jsonToolOutput = JSON.stringify({
@@ -531,7 +530,7 @@ test('Gemini target loads LazyText JSON-object tool output so Turn 2 matches Tur
 
   const lazyPayload = buildPayload(lazyJsonOutput, lazyUserPrompt);
   await expect(routeOpenAIResponsesViaGeminiGenerateContent(lazyPayload, { sidecarCodec }))
-    .rejects.toThrow('Cannot load LazyText Gemini tool result without a fileStore');
+    .rejects.toThrow('Cannot unspill LazyText without a fileStore');
 
   const lazyTrip = await requireTrip(routeOpenAIResponsesViaGeminiGenerateContent(lazyPayload, {
     sidecarCodec,
@@ -544,10 +543,10 @@ test('Gemini target loads LazyText JSON-object tool output so Turn 2 matches Tur
   expect(lazyTrip.target.contents[2]!.parts![0]!.functionResponse?.response).toEqual(
     flatTrip.target.contents[2]!.parts![0]!.functionResponse?.response,
   );
-  expect(await loadAllLazyText(lazyTrip.target, fixture.store)).toEqual(flatTrip.target);
+  expect(await unspillAllLazyText(lazyTrip.target, fixture.store)).toEqual(flatTrip.target);
 });
 
-test('non-canonical UTF-8 blob LazyText data URLs load selectively for Anthropic and Gemini and stay lazy for Chat Completions', async () => {
+test('non-canonical UTF-8 blob LazyText data URLs unspill selectively for Anthropic and Gemini and stay lazy for Chat Completions', async () => {
   const fixture = createLazyFixtureStore();
   const sidecarCodec = createTestSidecarCodec('lazy-noncanonical-data-url');
   const rawImage = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5, 6]);
@@ -570,26 +569,26 @@ test('non-canonical UTF-8 blob LazyText data URLs load selectively for Anthropic
       ],
     }],
   };
-  const flatPayload = await loadAllLazyText(lazyPayload, fixture.store);
+  const flatPayload = await unspillAllLazyText(lazyPayload, fixture.store);
   fixture.getSpy.mockClear();
 
   await expect(routeOpenAIResponsesViaAnthropicMessages(lazyPayload, { sidecarCodec }))
-    .rejects.toThrow('Cannot load non-canonical LazyText data URL without a fileStore');
+    .rejects.toThrow('Cannot unspill LazyText without a fileStore');
   await expect(routeOpenAIResponsesViaGeminiGenerateContent(lazyPayload, { sidecarCodec }))
-    .rejects.toThrow('Cannot load non-canonical LazyText data URL without a fileStore');
+    .rejects.toThrow('Cannot unspill LazyText without a fileStore');
 
   const anthropicFlat = await requireTrip(routeOpenAIResponsesViaAnthropicMessages(flatPayload, { sidecarCodec }));
   const anthropicLazy = await requireTrip(routeOpenAIResponsesViaAnthropicMessages(lazyPayload, { sidecarCodec, fileStore: fixture.store }));
   expect(fixture.getSpy).toHaveBeenCalledTimes(2);
   expect(isLazyText((anthropicLazy.target.messages[0]!.content as Array<Record<string, unknown>>)[0]!.text)).toBe(true);
-  expect(await loadAllLazyText(anthropicLazy.target, fixture.store)).toEqual(anthropicFlat.target);
+  expect(await unspillAllLazyText(anthropicLazy.target, fixture.store)).toEqual(anthropicFlat.target);
 
   fixture.getSpy.mockClear();
   const geminiFlat = await requireTrip(routeOpenAIResponsesViaGeminiGenerateContent(flatPayload, { sidecarCodec }));
   const geminiLazy = await requireTrip(routeOpenAIResponsesViaGeminiGenerateContent(lazyPayload, { sidecarCodec, fileStore: fixture.store }));
   expect(fixture.getSpy).toHaveBeenCalledTimes(2);
   expect(isLazyText(geminiLazy.target.contents[0]!.parts![0]!.text)).toBe(true);
-  expect(await loadAllLazyText(geminiLazy.target, fixture.store)).toEqual(geminiFlat.target);
+  expect(await unspillAllLazyText(geminiLazy.target, fixture.store)).toEqual(geminiFlat.target);
 
   fixture.getSpy.mockClear();
   const chatFlat = await requireTrip(routeOpenAIResponsesViaOpenAIChatCompletions(flatPayload, { sidecarCodec }));
@@ -598,10 +597,10 @@ test('non-canonical UTF-8 blob LazyText data URLs load selectively for Anthropic
   const chatParts = chatLazy.target.messages[0]!.content as Array<Record<string, unknown>>;
   expect(isLazyText((chatParts[1]!.image_url as { url: unknown }).url)).toBe(true);
   expect(isLazyText((chatParts[2]!.file as { file_data: unknown }).file_data)).toBe(true);
-  expect(await loadAllLazyText(chatLazy.target, fixture.store)).toEqual(chatFlat.target);
+  expect(await unspillAllLazyText(chatLazy.target, fixture.store)).toEqual(chatFlat.target);
 });
 
-test('createTurnDigestComputer and createTurnDigestVerifier reject unloaded LazyText before calling materialOf', async () => {
+test('createTurnDigestComputer and createTurnDigestVerifier reject spilled LazyText before calling materialOf', async () => {
   const fixture = createLazyFixtureStore();
   const lazyText = await fixture.utf8Lazy('never coerce to [object Object]');
   const materialOf = vi.fn((turn: { readonly text: TextValue }) => ({ text: `${turn.text as string}` }));

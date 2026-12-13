@@ -1,6 +1,6 @@
 import type { AnthropicMessagesCacheTtl } from '@floway-dev/gateway-contracts';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 
 // https://github.com/anthropics/anthropic-sdk-typescript/blob/3f13f60335f8bcf91a782785f4f16e4267c999ad/src/resources/beta/beta.ts#L1109
 // https://platform.claude.com/docs/en/build-with-claude/prompt-caching#1-hour-cache-duration
@@ -62,12 +62,12 @@ const rewriteMessageBlockCacheControl = <T>(
   return inner === updated.content ? updated : ({ ...updated, content: inner } as T);
 };
 
-export const overrideAnthropicMessagesCacheTtl = (
-  payload: AnthropicMessagesPayloadEx,
+export const overrideAnthropicMessagesCacheTtl = <TText extends TextValue = string>(
+  payload: AnthropicMessagesPayloadEx<TText>,
   anthropicBeta: readonly string[],
   ttl: AnthropicMessagesCacheTtl,
 ): {
-  readonly payload: AnthropicMessagesPayloadEx;
+  readonly payload: AnthropicMessagesPayloadEx<TText>;
   readonly anthropicBeta: readonly string[];
 } => {
   if (ttl === 'off') return { payload, anthropicBeta };
@@ -109,7 +109,7 @@ export const overrideAnthropicMessagesCacheTtl = (
         ...(nextTools !== payload.tools ? { tools: nextTools } : {}),
         ...(nextSystem !== payload.system ? { system: nextSystem } : {}),
         ...(nextMessages !== payload.messages ? { messages: nextMessages } : {}),
-      } as AnthropicMessagesPayloadEx);
+      } as AnthropicMessagesPayloadEx<TText>);
 
   const nextBeta = ttl === '1h'
     && state.sawBreakpoint

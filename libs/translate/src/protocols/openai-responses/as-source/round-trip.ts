@@ -30,7 +30,7 @@ const responsesReasoningTextGroup = <Part extends { readonly text: string }>(par
 const responsesReasoningTextValueGroup = <Part extends { readonly text: TextValue }>(part: Part): { readonly channel: 'text'; readonly text: TextValue } =>
   ({ channel: 'text', text: part.text });
 
-type LoadedOpenAIResponsesSourceAssistantItem = CanonicalOpenAIResponsesInputItem | OpenAIResponsesOutputItemEx;
+type UnspilledOpenAIResponsesSourceAssistantItem = CanonicalOpenAIResponsesInputItem | OpenAIResponsesOutputItemEx;
 export type OpenAIResponsesSourceAssistantItem = CanonicalOpenAIResponsesInputItem<TextValue> | OpenAIResponsesOutputItemEx;
 export type OpenAIResponsesSourceAssistantTurn = OpenAIResponsesSourceAssistantItem[];
 
@@ -55,11 +55,11 @@ const responseMessageMaterials = (content: string | OpenAIResponsesMessagePart[]
 const concatenateResponseText = <Part extends object & { readonly text: string }>(parts: readonly Part[]): string =>
   collectTextGroups(parts, responsesReasoningTextGroup).get('text')?.text ?? '';
 
-const replayItemStatus = (item: LoadedOpenAIResponsesSourceAssistantItem): { status?: string | null } =>
+const replayItemStatus = (item: UnspilledOpenAIResponsesSourceAssistantItem): { status?: string | null } =>
   'status' in item && item.status !== undefined ? { status: item.status } : {};
 
 const replayItemMaterial = (
-  item: LoadedOpenAIResponsesSourceAssistantItem,
+  item: UnspilledOpenAIResponsesSourceAssistantItem,
   includeStatus: boolean,
 ): TypedReplayMaterial => {
   const status = includeStatus ? replayItemStatus(item) : {};
@@ -112,9 +112,9 @@ const responsesTurnDigestMaterial: TurnDigestMaterialProjector<OpenAIResponsesSo
   const includeStatus = version < 4;
   // `createTurnDigestComputer` and `createTurnDigestVerifier` reject any turn
   // containing `LazyText` before calling this projector.
-  const loadedTurn = turn as readonly LoadedOpenAIResponsesSourceAssistantItem[];
+  const unspilledTurn = turn as readonly UnspilledOpenAIResponsesSourceAssistantItem[];
   return replayMaterialsByType(
-    loadedTurn.map(item => replayItemMaterial(item, includeStatus)),
+    unspilledTurn.map(item => replayItemMaterial(item, includeStatus)),
     version >= 3 ? responsesToolCallBucket : undefined,
   );
 };
@@ -158,7 +158,7 @@ export const createOpenAIResponsesSidecarItem = (id: string, data: string): Open
   encrypted_content: data,
 });
 
-export const collectOpenAIResponsesTextPlacements = (turn: readonly LoadedOpenAIResponsesSourceAssistantItem[]): TextPlacementIndex => {
+export const collectOpenAIResponsesTextPlacements = (turn: readonly UnspilledOpenAIResponsesSourceAssistantItem[]): TextPlacementIndex => {
   const views: TextPlacementIndex = new Map();
   for (const item of turn) {
     if (item.type === 'message' && Array.isArray(item.content)) {

@@ -7,7 +7,6 @@ import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../sha
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { reasoningEffortForBudget } from '../../../shared/reasoning-budget.ts';
 import {
-  asWireText,
   concatTextValues,
   isTextValue,
   isTextValueNonEmpty,
@@ -181,7 +180,7 @@ export const openaiResponsesConversationFromIR = (
     });
   });
 
-  return { ...(instructions === undefined ? {} : { instructions: asWireText(instructions) }), input };
+  return { ...(instructions === undefined ? {} : { instructions }), input };
 };
 
 const requireSchema = (format: IRInputOutputFormat): Readonly<Record<string, unknown>> => {

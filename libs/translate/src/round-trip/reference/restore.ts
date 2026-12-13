@@ -5,7 +5,6 @@ import { rawJSON } from '../../shared/json/raw-json.ts';
 import { hashRoundTripContent } from '../hash.ts';
 import type { InputAssistantTurnByProtocol, InputAssistantTurnFor } from '../input-assistant-turn.ts';
 import {
-  asWireText,
   concatTextValues,
   containsLazyText,
   encodeHex,
@@ -56,7 +55,7 @@ const restoreValue = (
     if (text === undefined) return { ok: false, reason: 'missing-reference' };
     return {
       ok: true,
-      value: value.kind === 'text' ? asWireText(text) : parseJSONObject(text as string),
+      value: value.kind === 'text' ? text : parseJSONObject(text as string),
     };
   }
   if (typeof value === 'object' && value !== null) {
@@ -80,11 +79,11 @@ export const restoreAssistantTurn = async <Protocol extends keyof InputAssistant
   const textsByHash = new Map<string, IndexedReplayText>();
   if (referencedContentHashes !== undefined) {
     if (rawCandidates !== undefined && rawCandidates.length !== candidates.length) {
-      throw new Error('Raw and loaded replay candidate counts do not match');
+      throw new Error('Raw and unspilled replay candidate counts do not match');
     }
     for (const [index, candidate] of candidates.entries()) {
       if (containsLazyText(candidate)) {
-        throw new TypeError('Replay candidate contains unloaded LazyText; load before restoring');
+        throw new TypeError('Replay candidate contains spilled LazyText; unspill before restoring');
       }
       const text = typeof candidate === 'string' ? candidate : JSON.stringify(candidate);
       if (text === undefined) throw new TypeError('Replay candidate is not JSON-serializable');

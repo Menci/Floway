@@ -31,7 +31,7 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
   services: service<GatewayServices>(),
   request: {
     model: required<UpstreamModel>(),
-    payload: required<OpenAIChatCompletionsPayloadEx>(),
+    payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
   },
   shortCircuit: {
     response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
@@ -41,7 +41,7 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     anthropicMessages: {
       request: {
         provides: {
-          payload: required<AnthropicMessagesPayloadEx>(),
+          payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
           anthropicBeta: required<readonly string[]>(),
         },
       },
@@ -59,7 +59,7 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     geminiGenerateContent: {
       request: {
         provides: {
-          payload: required<GeminiGenerateContentPayloadEx>(),
+          payload: required<GeminiGenerateContentPayloadEx<TextValue>>(),
         },
       },
       response: chatTranslatedResponseEdge<'openaiChatCompletions', 'geminiGenerateContent'>(),

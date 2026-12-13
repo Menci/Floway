@@ -36,16 +36,16 @@ const runShape = async (
   const pipeline = compose({
     name: 'test:chatgpt-shape-payload',
     spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
-    request: { 'chatgpt.payload': required, 'chatgpt.responsesContext': required },
+    request: { unspilledPayload: required, 'chatgpt.responsesContext': required },
     response: {},
     stages: [
       chatgptOpenAIResponsesShapePayloadStage,
       defineTerminal({
         name: 'test:capture-payload',
-        request: { 'chatgpt.payload': required<CanonicalOpenAIResponsesPayload>() },
+        request: { unspilledPayload: required<CanonicalOpenAIResponsesPayload>() },
         response: {},
         execute: async req => {
-          observed = req['chatgpt.payload'];
+          observed = req.unspilledPayload;
           return {};
         },
       }),
@@ -54,7 +54,7 @@ const runShape = async (
 
   await runPipeline(
     pipeline,
-    { 'chatgpt.payload': payload, 'chatgpt.responsesContext': makeContext(responsesLite) },
+    { unspilledPayload: payload, 'chatgpt.responsesContext': makeContext(responsesLite) },
     stubUpstreamServices(),
   );
 

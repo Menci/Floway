@@ -9,7 +9,7 @@ import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { iterate } from '../shared/iterables.ts';
 import { expectTrip } from '../trip.ts';
 import { collectAnthropicMessagesProtocolEventsToResult, type AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { doneFrame, eventFrame, type ProtocolFrame, type TextValue } from '@floway-dev/protocols/common';
 import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { collectOpenAIResponsesProtocolEventsToResult, type CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -39,7 +39,7 @@ const nativeFrames = (mode: 'legacy' | 'modern' | 'mixed', name: string, argumen
  * gets the `function` message this wire pairs with it by name.
  */
 const assertNativeHistory = (
-  target: OpenAIChatCompletionsPayloadEx,
+  target: OpenAIChatCompletionsPayloadEx<TextValue>,
   name: string,
   contents: string[],
 ): void => {

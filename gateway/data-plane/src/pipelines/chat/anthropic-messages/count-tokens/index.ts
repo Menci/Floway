@@ -41,6 +41,7 @@ import { stripAnthropicMessagesBillingAttributionStage } from '../stages/strip-b
 import { anthropicMessagesCountTokensTarget } from '../target.ts';
 import { compose, defineStep, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   protocolOpSpaces,
   type ProtocolOperationResult,
@@ -57,10 +58,10 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<AnthropicMessagesPayloadEx>(),
+      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
     },
     provides: {
-      payload: required<AnthropicMessagesPayloadEx>(),
+      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
     },
   },
   shortCircuit: {

@@ -8,6 +8,7 @@ import { applyCustomProtocolHeaders } from './lib/headers.ts';
 import { customFilterInboundHeadersStage } from './stages/filter-inbound-headers.ts';
 import { customNormalizeGeminiModelStage } from './stages/normalize-gemini-model.ts';
 import { compose, required } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
@@ -225,7 +226,7 @@ export const customPipelines = {
         // and rejects generate fields at its top level. The envelope counts the
         // system instruction, tools, and config too, and requires the model name.
         // https://ai.google.dev/api/tokens#method:-models.counttokens
-        const request: GeminiCountTokensPayload = {
+        const request: GeminiCountTokensPayload<TextValue> = {
           generateContentRequest: { ...payload, model: `models/${model.upstreamModelId}` },
         };
         return {

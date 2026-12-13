@@ -7,6 +7,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesTextBlockParam,
 } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 
 // `claude-opus-4-8` remains on the default `vscode-chat` identity: Copilot's
 // WAF returned HTTP 403 (`x-endpoint-integration-forbidden`) for the
@@ -55,7 +56,7 @@ const CONTEXT_MANAGEMENT_BETA = 'context-management-2025-06-27';
 
 export type AnthropicCompactClass = 'compact-request' | 'auto-continue' | null;
 
-const lastUserMessageText = (message: AnthropicMessagesMessage): string => {
+const lastUserMessageText = (message: AnthropicMessagesMessage<TextValue>): string => {
   if (message.role !== 'user') return '';
   if (typeof message.content === 'string') return message.content;
   if (!Array.isArray(message.content)) return '';
@@ -66,7 +67,7 @@ const lastUserMessageText = (message: AnthropicMessagesMessage): string => {
     .join('\n\n');
 };
 
-const isCompactLastMessage = (message: AnthropicMessagesMessage | undefined): boolean => {
+const isCompactLastMessage = (message: AnthropicMessagesMessage<TextValue> | undefined): boolean => {
   if (!message) return false;
   const text = lastUserMessageText(message);
   if (!text) return false;
@@ -77,7 +78,7 @@ const isCompactLastMessage = (message: AnthropicMessagesMessage | undefined): bo
   );
 };
 
-const isAutoContinueLastMessage = (message: AnthropicMessagesMessage | undefined): boolean => {
+const isAutoContinueLastMessage = (message: AnthropicMessagesMessage<TextValue> | undefined): boolean => {
   if (!message) return false;
   const text = lastUserMessageText(message);
   if (!text) return false;
@@ -87,14 +88,14 @@ const isAutoContinueLastMessage = (message: AnthropicMessagesMessage | undefined
 const startsWithCompactSystemPrompt = (text: string): boolean =>
   COMPACT_SYSTEM_PROMPT_STARTS.some(prefix => text.startsWith(prefix));
 
-const isCompactSystemPrompt = (system: string | AnthropicMessagesTextBlockParam[] | undefined): boolean => {
+const isCompactSystemPrompt = (system: TextValue | AnthropicMessagesTextBlockParam<TextValue>[] | undefined): boolean => {
   if (typeof system === 'string') return startsWithCompactSystemPrompt(system);
   if (Array.isArray(system)) return system.some(block => typeof block.text === 'string' && startsWithCompactSystemPrompt(block.text));
   return false;
 };
 
 export const classifyAnthropicCompact = (
-  payload: Pick<AnthropicMessagesPayload, 'messages' | 'system'>,
+  payload: Pick<AnthropicMessagesPayload<TextValue>, 'messages' | 'system'>,
 ): AnthropicCompactClass => {
   const last = payload.messages.at(-1);
   if (isCompactLastMessage(last)) return 'compact-request';
@@ -104,7 +105,7 @@ export const classifyAnthropicCompact = (
 };
 
 export const deriveAnthropicInitiator = (
-  messages: readonly AnthropicMessagesMessage[],
+  messages: readonly AnthropicMessagesMessage<TextValue>[],
 ): 'user' | 'agent' => {
   const lastMessage = messages.at(-1);
   if (lastMessage?.role !== 'user') return 'agent';
@@ -117,7 +118,7 @@ export const deriveAnthropicInitiator = (
 // and nested `tool_result.content[]`.
 // https://github.com/caozhiyuan/copilot-api/commit/1f6b98924ae092db9b2010846c32e5cbf10817df
 export const anthropicMessagesHaveImage = (
-  messages: readonly AnthropicMessagesMessage[],
+  messages: readonly AnthropicMessagesMessage<TextValue>[],
 ): boolean =>
   messages.some(message => {
     if (!Array.isArray(message.content)) return false;
@@ -138,7 +139,7 @@ export const anthropicMessagesHaveImage = (
 // https://github.com/microsoft/vscode/blob/a234109a108ad2ca78b7d0883688b0a84e3fab42/extensions/copilot/src/extension/chatSessions/claude/node/claudeLanguageModelServer.ts#L413-L427
 export const normalizeCopilotAnthropicBeta = (
   anthropicBeta: readonly string[],
-  body: AnthropicMessagesPayload,
+  body: AnthropicMessagesPayload<TextValue>,
 ): string[] => {
   const callerSuppliedBeta = anthropicBeta.length > 0;
   const nextBeta = [...new Set(anthropicBeta.filter(beta => ALLOWED_ANTHROPIC_BETAS.has(beta)))];
@@ -148,7 +149,7 @@ export const normalizeCopilotAnthropicBeta = (
     nextBeta.push(INTERLEAVED_THINKING_BETA);
   }
 
-  const withContextManagement = body as AnthropicMessagesPayload & { context_management?: unknown };
+  const withContextManagement = body as AnthropicMessagesPayload<TextValue> & { context_management?: unknown };
   if (withContextManagement.context_management !== undefined && !nextBeta.includes(CONTEXT_MANAGEMENT_BETA)) {
     nextBeta.push(CONTEXT_MANAGEMENT_BETA);
   }
@@ -160,8 +161,8 @@ export const normalizeCopilotAnthropicBeta = (
 // summary and auto-continue turns stay `x-initiator: agent`, and compact
 // summary requests mark `x-interaction-type: conversation-compaction`.
 export const deriveAnthropicMessagesWireHeaders = (
-  preMutationPayload: Pick<AnthropicMessagesPayload, 'messages' | 'system'>,
-  wireBody: Pick<AnthropicMessagesPayload, 'messages'>,
+  preMutationPayload: Pick<AnthropicMessagesPayload<TextValue>, 'messages' | 'system'>,
+  wireBody: Pick<AnthropicMessagesPayload<TextValue>, 'messages'>,
 ): HttpHeaders => {
   const compactKind = classifyAnthropicCompact(preMutationPayload);
   const initiator: 'user' | 'agent' = compactKind !== null
@@ -179,7 +180,7 @@ export const deriveAnthropicMessagesWireHeaders = (
 };
 
 export const deriveAnthropicCountTokensWireHeaders = (
-  wireBody: Pick<AnthropicMessagesPayload, 'messages'>,
+  wireBody: Pick<AnthropicMessagesPayload<TextValue>, 'messages'>,
 ): HttpHeaders => {
   let headers: HttpHeaders = [['x-initiator', deriveAnthropicInitiator(wireBody.messages)]];
   if (anthropicMessagesHaveImage(wireBody.messages)) {

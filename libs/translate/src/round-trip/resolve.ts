@@ -6,7 +6,7 @@ import { decodeRoundTripSidecar, hasRoundTripTarget, type AnyRoundTripSidecar } 
 import type { RoundTripTurnDigest } from './turn-digest.ts';
 import {
   containsLazyText,
-  loadAllLazyText,
+  unspillAllLazyText,
   type LazyTextBlobStore,
 } from '@floway-dev/protocols/common';
 
@@ -40,13 +40,7 @@ export const roundTripAssistantTurn = async <Source extends keyof InputAssistant
   if (selected === undefined || !hasRoundTripTarget(selected.sidecar, target)) return undefined;
   const rawSourceTurn = selected.carrier.withoutSidecar();
   const hasLazy = containsLazyText(rawSourceTurn);
-  let sourceTurn = rawSourceTurn;
-  if (hasLazy) {
-    if (fileStore === undefined) {
-      throw new Error('Cannot verify or restore round-trip sidecar over LazyText without a fileStore');
-    }
-    sourceTurn = await loadAllLazyText(rawSourceTurn, fileStore) as SourceTurn;
-  }
+  const sourceTurn = await unspillAllLazyText(rawSourceTurn, fileStore) as SourceTurn;
   if (!(await verify(sourceTurn, selected.sidecar.sourceTurnDigest, selected.sidecar.v))) return undefined;
   const resolved = await restoreAssistantTurn(
     target,

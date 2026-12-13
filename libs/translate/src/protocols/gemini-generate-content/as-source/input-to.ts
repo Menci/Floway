@@ -43,7 +43,7 @@ const geminiGenerateContentReasoningEffortToIR = (thinkingConfig?: GeminiGenerat
   }
 };
 
-const inlinePart = (part: GeminiGenerateContentPart): IRInputUserContentPart => {
+const inlinePart = (part: GeminiGenerateContentPart<TextValue>): IRInputUserContentPart => {
   const inlineData = geminiGenerateContentInlineData(part);
   if (inlineData === null) throw new TranslateInputException('Expected inline data.');
   const media = { source_kind: 'base64' as const, media_type: inlineData.mimeType, data: inlineData.data };
@@ -58,7 +58,7 @@ const inlinePart = (part: GeminiGenerateContentPart): IRInputUserContentPart => 
 };
 
 const functionResponsePart = (
-  part: NonNullable<NonNullable<GeminiGenerateContentPart['functionResponse']>['parts']>[number],
+  part: NonNullable<NonNullable<GeminiGenerateContentPart<TextValue>['functionResponse']>['parts']>[number],
 ): IRInputToolResultContentPart => {
   const media = { source_kind: 'base64' as const, media_type: part.inlineData.mimeType, data: part.inlineData.data };
   return geminiGenerateContentInlineData({ inlineData: part.inlineData })?.kind === 'image'
@@ -66,7 +66,7 @@ const functionResponsePart = (
     : { type: 'file', file: media };
 };
 
-const userParts = (content: GeminiGenerateContentContent): IRInputClientItem[] => {
+const userParts = (content: GeminiGenerateContentContent<TextValue>): IRInputClientItem[] => {
   const items: IRInputClientItem[] = [];
   const pending: IRInputUserContentPart[] = [];
   const flush = (): void => {
@@ -109,7 +109,7 @@ const userParts = (content: GeminiGenerateContentContent): IRInputClientItem[] =
   return items;
 };
 
-const assistantItems = (content: GeminiGenerateContentContent, contentIndex: number): IRInputAssistantItem[] => {
+const assistantItems = (content: GeminiGenerateContentContent<TextValue>, contentIndex: number): IRInputAssistantItem[] => {
   const items: IRInputAssistantItem[] = [];
   const pending: IRInputAssistantContentPart[] = [];
   const flush = (): void => {
@@ -155,7 +155,7 @@ const assistantItems = (content: GeminiGenerateContentContent, contentIndex: num
   return items;
 };
 
-const systemParts = (content: GeminiGenerateContentContent | undefined): IRInputTextPart[] => {
+const systemParts = (content: GeminiGenerateContentContent<TextValue> | undefined): IRInputTextPart[] => {
   const text = geminiGenerateContentText(content);
   return text === null ? [] : [{ type: 'text', text }];
 };
@@ -183,14 +183,14 @@ const turnToIRTurns = (
       }),
     }];
 
-const geminiGenerateContentSystemToIR = (content: GeminiGenerateContentContent | undefined): IRInputTurn | undefined => {
+const geminiGenerateContentSystemToIR = (content: GeminiGenerateContentContent<TextValue> | undefined): IRInputTurn | undefined => {
   const parts = systemParts(content);
   return parts.length === 0 ? undefined : { kind: 'client', items: [{ type: 'instruction', content: parts }] };
 };
 
 // GenerateContent's allowedFunctionNames becomes an IR allowed_tools choice while retaining all declarations.
 // https://github.com/googleapis/googleapis/blob/bc7e3baa28fbb223fa93782e130260fab8205bfc/google/ai/generativelanguage/v1beta/content.proto
-const toolsToIR = (payload: GeminiGenerateContentPayload): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
+const toolsToIR = (payload: GeminiGenerateContentPayload<TextValue>): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
   const declarations = payload.tools?.flatMap(group => group.functionDeclarations ?? []) ?? [];
   const config = payload.toolConfig?.functionCallingConfig;
   const allowedNames = config?.allowedFunctionNames ?? undefined;
@@ -238,7 +238,7 @@ const geminiGenerateContentCallIds = (turn: GeminiGenerateContentSourceAssistant
   return callIds;
 };
 
-export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentPayload): SourceReading<GeminiGenerateContentSourceAssistantTurn> => {
+export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentPayload<TextValue>): SourceReading<GeminiGenerateContentSourceAssistantTurn> => {
   let contentIndex = 0;
   const instruction = geminiGenerateContentSystemToIR(payload.systemInstruction);
 
@@ -262,7 +262,7 @@ export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentP
   };
 };
 
-const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload): IRInputSettings => {
+const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload<TextValue>): IRInputSettings => {
   const config = payload.generationConfig ?? undefined;
   const thinkingConfig = config?.thinkingConfig ?? undefined;
   const budget = thinkingConfig?.thinkingBudget ?? undefined;
@@ -322,19 +322,19 @@ type GeminiGenerateContentInlineData =
   // Any other MIME type: carried as a file and left for the target to judge.
   | { kind: 'other'; mimeType: string; data: TextValue };
 
-const geminiGenerateContentPartText = (part: GeminiGenerateContentPart): TextValue | null => (isTextValue(part.text) ? part.text : null);
+const geminiGenerateContentPartText = (part: GeminiGenerateContentPart<TextValue>): TextValue | null => (isTextValue(part.text) ? part.text : null);
 
-const geminiGenerateContentThoughtText = (part: GeminiGenerateContentPart): TextValue | null => (part.thought === true && isTextValue(part.text) ? part.text : null);
+const geminiGenerateContentThoughtText = (part: GeminiGenerateContentPart<TextValue>): TextValue | null => (part.thought === true && isTextValue(part.text) ? part.text : null);
 
-const geminiGenerateContentVisibleText = (part: GeminiGenerateContentPart): TextValue | null => (part.thought === true ? null : geminiGenerateContentPartText(part));
+const geminiGenerateContentVisibleText = (part: GeminiGenerateContentPart<TextValue>): TextValue | null => (part.thought === true ? null : geminiGenerateContentPartText(part));
 
-const geminiGenerateContentText = (content?: GeminiGenerateContentContent): TextValue | null => {
+const geminiGenerateContentText = (content?: GeminiGenerateContentContent<TextValue>): TextValue | null => {
   const texts = content?.parts?.map(geminiGenerateContentPartText).filter((text): text is TextValue => text !== null);
 
   return texts?.length ? concatTextValues(...texts) : null;
 };
 
-const geminiGenerateContentInlineData = (part: GeminiGenerateContentPart): GeminiGenerateContentInlineData | null => {
+const geminiGenerateContentInlineData = (part: GeminiGenerateContentPart<TextValue>): GeminiGenerateContentInlineData | null => {
   const inlineData = part.inlineData;
   if (!inlineData) return null;
 

@@ -6,7 +6,7 @@ import { invokeHttpEntry, seedUpstreamModel, withStubResponses } from '../../ope
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
-import { isLazyText } from '@floway-dev/protocols/common';
+import { isLazyText, type TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { assertEquals, MemoryFileStore } from '@floway-dev/test-utils';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
@@ -64,7 +64,7 @@ test('translated Responses -> Chat Completions forwards native custom tools when
     }],
   });
 
-  const capturedNative: OpenAIChatCompletionsPayloadEx[] = [];
+  const capturedNative: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
   const nativeRes = await withStubResponses({
     onChatCompletions: async ({ payload }) => {
       capturedNative.push(payload);
@@ -116,7 +116,7 @@ test('translated Responses -> Chat Completions forwards native custom tools when
     input: '*** Patch',
   }));
 
-  const capturedShimmed: OpenAIChatCompletionsPayloadEx[] = [];
+  const capturedShimmed: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
   const shimmedRes = await withStubResponses({
     onChatCompletions: async ({ payload }) => {
       capturedShimmed.push(payload);
@@ -175,7 +175,7 @@ test('translated Responses -> Chat Completions forwards native custom tools when
   }));
 });
 
-test('shimOpenAIChatCompletionsCustomToolStage loads only LazyText custom.input while leaving user LazyText intact', async () => {
+test('shimOpenAIChatCompletionsCustomToolStage unspills only LazyText custom.input while leaving user LazyText intact', async () => {
   const db = await createSqliteTestDb();
   const files = new MemoryFileStore();
   const repo = new SqlRepo(db, files);
@@ -200,7 +200,7 @@ test('shimOpenAIChatCompletionsCustomToolStage loads only LazyText custom.input 
 
   const largeUserText = `Huge user prompt ${'u'.repeat(40_000)}`;
   const largeCustomInput = `*** Begin Patch\n${'+diff-line\n'.repeat(4_000)}*** End Patch`;
-  const captured: OpenAIChatCompletionsPayloadEx[] = [];
+  const captured: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
 
   await withStubResponses({
     onChatCompletions: async ({ payload }) => {

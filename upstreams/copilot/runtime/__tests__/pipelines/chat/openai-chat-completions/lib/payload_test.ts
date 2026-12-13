@@ -7,16 +7,18 @@ import {
 } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/payload.ts';
 import type { ImageProcessor } from '@floway-dev/platform';
 import {
-  concatTextValues,
   createLazyText,
   encodeBase64,
   encodeHex,
   isLazyText,
+  lazy,
   type LazyTextBlobStore,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantMessageEx,
   OpenAIChatCompletionsMessage,
+  OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsToolCall,
 } from '@floway-dev/protocols/openai-chat-completions';
@@ -32,7 +34,7 @@ const toolCall: OpenAIChatCompletionsToolCall = {
   function: { name: 'check_job', arguments: '{}' },
 };
 
-const markedIndexes = (messages: readonly OpenAIChatCompletionsMessage[]): number[] =>
+const markedIndexes = (messages: readonly OpenAIChatCompletionsMessageEx<TextValue>[]): number[] =>
   messages.flatMap((m, i) => ((m as { copilot_cache_control?: unknown }).copilot_cache_control ? [i] : []));
 
 test('compressChatCompletionsInlineImages rewrites base64 image_url copy-on-write across all message roles', async () => {
@@ -180,7 +182,7 @@ test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyT
         })
       : null),
   };
-  const lazyUrl = concatTextValues('data:image/png;base64,', createLazyText([{
+  const lazyUrl = lazy`data:image/png;base64,${createLazyText([{
     kind: 'blob',
     blob: {
       fileKey,
@@ -191,13 +193,13 @@ test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyT
       sha256: digest,
       jsonEscapedPolyHash: { hash: 5n, byteLength: base64.length },
     },
-  }])) as unknown as string;
+  }])}`;
 
-  const imgPayload: OpenAIChatCompletionsPayloadEx = {
+  const imgPayload: OpenAIChatCompletionsPayloadEx<TextValue> = {
     messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: lazyUrl } }] }],
   };
   await expect(compressChatCompletionsInlineImages(imgPayload, 'gpt-test', fixedProcessor))
-    .rejects.toThrow('Cannot load LazyText without a fileStore');
+    .rejects.toThrow('Cannot unspill LazyText without a fileStore');
 
   const compressed = await compressChatCompletionsInlineImages(imgPayload, 'gpt-test', fixedProcessor, fileStore);
   const parts = compressed.messages[0]!.content;
@@ -215,7 +217,7 @@ test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyT
       sha256: 'e'.repeat(64),
       jsonEscapedPolyHash: { hash: 6n, byteLength: 20 },
     },
-  }]) as unknown as string;
+  }]);
 
   const split = splitGeminiToolCallContent({
     messages: [{ role: 'assistant', content: lazyText, tool_calls: [toolCall] }],

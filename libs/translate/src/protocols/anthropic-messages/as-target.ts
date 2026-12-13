@@ -10,6 +10,7 @@ import type { InputAssistantTurnFor } from '../../round-trip/input-assistant-tur
 import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
 import type { TranslateOptions } from '../../types.ts';
 import type { AnthropicMessagesMessage, AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 
 // Restored tool calls supply IDs for matching later results.
 const callsOf = ({ turn }: RestoredAssistantTurn<Extract<AnthropicMessagesMessage, { role: 'assistant' }>>): readonly PendingCall[] =>
@@ -18,10 +19,10 @@ const callsOf = ({ turn }: RestoredAssistantTurn<Extract<AnthropicMessagesMessag
     : [];
 
 export const anthropicMessagesTargetProtocol: TargetProtocol<
-  'anthropicMessages', AnthropicMessagesPayload, AnthropicMessagesStreamEventEx, AnthropicMessagesTargetContext
+  'anthropicMessages', AnthropicMessagesPayload<TextValue>, AnthropicMessagesStreamEventEx, AnthropicMessagesTargetContext
 > = {
   name: 'anthropicMessages',
-  loadLazy: { nonCanonicalDataUrls: true },
+  unspillLazy: { nonCanonicalDataUrls: true },
   write: (request: IRInputRequestHeader, turns: readonly (IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<'anthropicMessages'>>)[], options: TranslateOptions) => {
     // This wire addresses a callable by one bare name, so every grouped
     // declaration and call is stated under the flat spelling it computes.

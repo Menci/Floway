@@ -288,7 +288,7 @@ const toolChoiceToIR = (
 // A group is a declaration container, not a callable: this IR carries the
 // callables it holds, each stating the group it belongs to, so a target that
 // has no groups can still spell it out.
-const toolGroupToIR = (tool: OpenAIResponsesTool): IRInputTool[] => {
+const toolGroupToIR = (tool: OpenAIResponsesTool<TextValue>): IRInputTool[] => {
   if (tool.type === 'namespace') {
     return tool.tools.flatMap(child => {
       if (child.type !== 'function' && child.type !== 'custom') {
@@ -312,7 +312,7 @@ const toolGroupToIR = (tool: OpenAIResponsesTool): IRInputTool[] => {
 
 // A request can defer declarations to an inventory item inside the
 // conversation; those are tools like any other, not things the model said.
-const toolInventories = (payload: CanonicalOpenAIResponsesPayload<TextValue>): OpenAIResponsesTool[] => [
+const toolInventories = (payload: CanonicalOpenAIResponsesPayload<TextValue>): OpenAIResponsesTool<TextValue>[] => [
   ...(payload.tools ?? []),
   ...payload.input.flatMap(item => item.type === 'additional_tools' || item.type === 'tool_search_output' ? item.tools : []),
 ];

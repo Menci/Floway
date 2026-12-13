@@ -154,8 +154,8 @@ type HostedToolDispatcher = (args: HostedToolDispatchArgs) => HostedToolResultSl
 
 interface HostedToolDispatchSpec {
   readonly hostedTypes: readonly string[];
-  recognizeHostedTool(raw: OpenAIResponsesTool): OpenAIResponsesHostedTool | undefined;
-  buildFunctionTool(canonical: OpenAIResponsesHostedTool, toolName: string): OpenAIResponsesFunctionTool;
+  recognizeHostedTool<TText extends TextValue>(raw: OpenAIResponsesTool<TText>): OpenAIResponsesHostedTool<TText> | undefined;
+  buildFunctionTool(canonical: OpenAIResponsesHostedTool<TextValue>, toolName: string): OpenAIResponsesFunctionTool;
   readonly dispatcher: HostedToolDispatcher;
 }
 
@@ -311,13 +311,13 @@ const restoreEchoedTools = (
 
 const resolveServerToolName = (
   baseName: string,
-  tools: readonly OpenAIResponsesTool[],
+  tools: readonly OpenAIResponsesTool<TextValue>[],
   input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[] = [],
   choice?: OpenAIResponsesToolChoice | null,
 ): string => {
   const MAX_NAME_RESOLUTION_ATTEMPTS = 1000;
   const taken = new Set<string>();
-  const reserveTools = (inventory: readonly OpenAIResponsesTool[]): void => {
+  const reserveTools = (inventory: readonly OpenAIResponsesTool<TextValue>[]): void => {
     for (const tool of inventory) {
       if (tool.type === 'function' || tool.type === 'custom') taken.add(tool.name);
       else if (tool.type === 'namespace' && Array.isArray(tool.tools)) {
@@ -378,13 +378,13 @@ const historicalClientCallableUsesName = (
     && item.name === name;
 });
 
-const rewriteToolsForHostedShim = (
-  tools: readonly OpenAIResponsesTool[],
+const rewriteToolsForHostedShim = <TText extends TextValue>(
+  tools: readonly OpenAIResponsesTool<TText>[],
   hosted: HostedToolDispatchSpec,
   toolName: string,
-): { readonly rewritten: OpenAIResponsesTool[]; readonly canonicalHostedTool: OpenAIResponsesHostedTool } => {
-  const rewritten: OpenAIResponsesTool[] = [];
-  let canonicalHostedTool: OpenAIResponsesHostedTool | undefined;
+): { readonly rewritten: OpenAIResponsesTool<TText>[]; readonly canonicalHostedTool: OpenAIResponsesHostedTool<TText> } => {
+  const rewritten: OpenAIResponsesTool<TText>[] = [];
+  let canonicalHostedTool: OpenAIResponsesHostedTool<TText> | undefined;
   let replacementIndex = -1;
   for (const raw of tools) {
     const canonical = hosted.recognizeHostedTool(raw);
@@ -413,21 +413,27 @@ const rewriteHostedDeclarations = (
   readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly canonicalTopLevelHostedTool: OpenAIResponsesHostedTool | undefined;
 } => {
-  let canonicalHostedTool: OpenAIResponsesHostedTool | undefined;
-  const rewrite = (tools: OpenAIResponsesTool[]): OpenAIResponsesTool[] => {
+  let matchedAny = false;
+  let canonicalTopLevelHostedTool: OpenAIResponsesHostedTool | undefined;
+  const rewrite = <TText extends TextValue>(
+    tools: OpenAIResponsesTool<TText>[],
+    onCanonical?: (canonical: OpenAIResponsesHostedTool<TText>) => void,
+  ): OpenAIResponsesTool<TText>[] => {
     if (!tools.some(tool => hosted.recognizeHostedTool(tool) !== undefined)) return tools;
     const result = rewriteToolsForHostedShim(tools, hosted, toolName);
-    canonicalHostedTool = result.canonicalHostedTool;
+    matchedAny = true;
+    onCanonical?.(result.canonicalHostedTool);
     return result.rewritten;
   };
-  const tools = Array.isArray(payload.tools) ? rewrite(payload.tools) : undefined;
-  const canonicalTopLevelHostedTool = canonicalHostedTool;
+  const tools = Array.isArray(payload.tools)
+    ? rewrite(payload.tools, canonical => { canonicalTopLevelHostedTool = canonical; })
+    : undefined;
   const input = payload.input.map(item => {
     if (item.type !== 'additional_tools' && item.type !== 'tool_search_output') return item;
     const rewritten = rewrite(item.tools);
     return rewritten === item.tools ? item : { ...item, tools: rewritten };
   });
-  if (canonicalHostedTool === undefined) {
+  if (!matchedAny) {
     throw new Error('Hosted server-tool registration did not match any request tool');
   }
   return {

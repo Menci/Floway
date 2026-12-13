@@ -2,7 +2,7 @@ import type { GatewayServices } from '../../../common/index.ts';
 import { restoreLoweredStream } from '../../common/index.ts';
 import { openaiChatCompletionsInputError } from '../lib/errors.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import { loadLazyFields } from '@floway-dev/protocols/common';
+import { unspillLazyFields, type TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { lowerOpenAIChatCompletionsCustomTools } from '@floway-dev/translate/lowering';
 import {
@@ -17,10 +17,10 @@ export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<OpenAIChatCompletionsPayloadEx>(),
+      payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
     },
     provides: {
-      payload: required<OpenAIChatCompletionsPayloadEx>(),
+      payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
     },
   },
   response: {
@@ -33,7 +33,7 @@ export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
   execute: async (req, scope) => {
     if (req.model.options.openaiChatCompletionsCustomTools !== 'shim') return await scope.next(req);
 
-    const payload = await loadLazyFields(
+    const payload = await unspillLazyFields(
       req.payload,
       scope.services.fileStore,
       (parent, key) => parent.type === 'custom' && key === 'custom',

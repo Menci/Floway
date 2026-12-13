@@ -2,6 +2,7 @@ import type { ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
 import type * as Beta from './sdk-beta.ts';
 import type * as Native from './sdk-stable.ts';
 import type { AnthropicMessagesUsage, AnthropicMessagesUsageDelta, AnthropicMessagesUsageDeltaEx } from './usage.ts';
+import type { TextValue } from '../common/lazy-text.ts';
 import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 
@@ -12,10 +13,10 @@ export interface AnthropicMessagesMetadataEx extends Native.Metadata { [field: s
 export type AnthropicMessagesThinkingConfig = OpenWire<Beta.BetaThinkingConfigParam>;
 export type AnthropicMessagesThinkingDisplay = NonNullable<OpenWire<Beta.BetaThinkingConfigEnabled['display']>>;
 
-export interface AnthropicMessagesPayload extends Omit<Native.MessageCreateParamsBase & Beta.MessageCreateParamsBase, 'model' | 'messages' | 'max_tokens' | 'system' | 'metadata' | 'stop_sequences' | 'stream' | 'temperature' | 'top_p' | 'top_k' | 'tools' | 'tool_choice' | 'thinking' | 'output_config' | 'service_tier' | 'speed'> {
-  messages: AnthropicMessagesMessage[];
+export interface AnthropicMessagesPayload<TText extends TextValue = string> extends Omit<Native.MessageCreateParamsBase & Beta.MessageCreateParamsBase, 'model' | 'messages' | 'max_tokens' | 'system' | 'metadata' | 'stop_sequences' | 'stream' | 'temperature' | 'top_p' | 'top_k' | 'tools' | 'tool_choice' | 'thinking' | 'output_config' | 'service_tier' | 'speed'> {
+  messages: AnthropicMessagesMessage<TText>[];
   max_tokens: number;
-  system?: string | AnthropicMessagesTextBlockParam[];
+  system?: TText | AnthropicMessagesTextBlockParam<TText>[];
   metadata?: { user_id?: string | null };
   stop_sequences?: string[];
   stream?: boolean;
@@ -35,8 +36,8 @@ export interface AnthropicMessagesPayload extends Omit<Native.MessageCreateParam
   speed?: OpenWire<Beta.MessageCreateParamsBase['speed']>;
 }
 
-export interface AnthropicMessagesPayloadEx extends Omit<AnthropicMessagesPayload, 'messages'> {
-  messages: AnthropicMessagesMessageEx[];
+export interface AnthropicMessagesPayloadEx<TText extends TextValue = string> extends Omit<AnthropicMessagesPayload<TText>, 'messages'> {
+  messages: AnthropicMessagesMessageEx<TText>[];
 }
 
 // Request citation parameters and output citations differ in nullable file metadata.
@@ -51,18 +52,42 @@ export type AnthropicMessagesTextCitationParam = OpenWire<Native.TextCitationPar
 // should omit the field and accept the default.
 export type AnthropicMessagesCacheControl = OpenWire<Native.CacheControlEphemeral>;
 
-export type AnthropicMessagesTextBlock = OpenWire<Native.TextBlock>;
-export type AnthropicMessagesTextBlockParam = OpenWire<Native.TextBlockParam>;
-export type AnthropicMessagesImageBlock = OpenWire<Native.ImageBlockParam>;
-export type AnthropicMessagesImageSource = AnthropicMessagesImageBlock['source'];
+type WithAnthropicSourceText<TSource, TText extends TextValue> =
+  TSource extends { readonly type: 'base64'; readonly data: string }
+    ? Omit<TSource, 'data'> & { data: TText }
+    : TSource extends { readonly type: 'text'; readonly data: string }
+      ? Omit<TSource, 'data'> & { data: TText }
+      : TSource extends { readonly type: 'url'; readonly url: string }
+        ? Omit<TSource, 'url'> & { url: TText }
+        : TSource extends { readonly type: 'content'; readonly content: string | readonly (infer TItem)[] }
+          ? Omit<TSource, 'content'> & { content: TText | WithAnthropicBlockText<TItem, TText>[] }
+          : TSource;
+
+type WithAnthropicBlockText<TBlock, TText extends TextValue> =
+  TBlock extends { readonly type: 'text'; readonly text: string }
+    ? Omit<TBlock, 'text'> & { text: TText }
+    : TBlock extends { readonly type: 'thinking'; readonly thinking: string }
+      ? Omit<TBlock, 'thinking'> & { thinking: TText }
+      : TBlock extends { readonly type: 'image'; readonly source: infer TSource }
+        ? Omit<TBlock, 'source'> & { source: WithAnthropicSourceText<TSource, TText> }
+        : TBlock extends { readonly type: 'document'; readonly source: infer TSource }
+          ? Omit<TBlock, 'source'> & { source: WithAnthropicSourceText<TSource, TText> }
+          : TBlock extends { readonly type: 'tool_result'; readonly content?: string | readonly (infer TItem)[] }
+            ? Omit<TBlock, 'content'> & { content?: TText | WithAnthropicBlockText<TItem, TText>[] }
+            : TBlock;
+
+export type AnthropicMessagesTextBlock<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.TextBlock>, TText>;
+export type AnthropicMessagesTextBlockParam<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.TextBlockParam>, TText>;
+export type AnthropicMessagesImageBlock<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.ImageBlockParam>, TText>;
+export type AnthropicMessagesImageSource<TText extends TextValue = string> = AnthropicMessagesImageBlock<TText>['source'];
 
 // The official snapshot pins a binary document's `media_type` to
 // `'application/pdf'`. Floway keeps this extension open so translation can
 // forward caller-provided MIME values for upstream validation without
 // relabelling non-PDF bytes as PDF.
-export type AnthropicMessagesDocumentBlockEx = {
+export type AnthropicMessagesDocumentBlockEx<TText extends TextValue = string> = {
   type: 'document';
-  source: Omit<Extract<Native.DocumentBlockParam['source'], { type: 'base64' }>, 'media_type'> & { media_type: string };
+  source: Omit<Extract<Native.DocumentBlockParam['source'], { type: 'base64' }>, 'media_type' | 'data'> & { media_type: string; data: TText };
   cache_control?: AnthropicMessagesCacheControl | null;
   citations?: Native.CitationsConfigParam | null;
   context?: string | null;
@@ -73,18 +98,20 @@ export type AnthropicMessagesSearchResultBlock = OpenWire<Native.SearchResultBlo
 
 export type AnthropicMessagesWebSearchResultBlock = OpenWire<Native.WebSearchResultBlock | Beta.BetaWebSearchResultBlock>;
 
-type AnthropicMessagesNativeToolResultContentBlock = OpenWire<
+type AnthropicMessagesNativeToolResultContentBlock<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<
   | Exclude<NonNullable<Native.ToolResultBlockParam['content']>, string>[number]
   | Exclude<NonNullable<Beta.BetaToolResultBlockParam['content']>, string>[number]
->;
+>, TText>;
 
-export type AnthropicMessagesToolResultContentBlock = AnthropicMessagesNativeToolResultContentBlock | AnthropicMessagesDocumentBlockEx;
+export type AnthropicMessagesToolResultContentBlock<TText extends TextValue = string> = AnthropicMessagesNativeToolResultContentBlock<TText> | AnthropicMessagesDocumentBlockEx<TText>;
 
-export type AnthropicMessagesToolResultBlockEx = Omit<OpenWire<Native.ToolResultBlockParam>, 'content'> & {
-  content?: string | AnthropicMessagesToolResultContentBlock[];
+export type AnthropicMessagesToolResultBlockEx<TText extends TextValue = string> = Omit<OpenWire<Native.ToolResultBlockParam>, 'content'> & {
+  content?: TText | AnthropicMessagesToolResultContentBlock<TText>[];
 };
 
-export type AnthropicMessagesToolResultBlock = OpenWire<Native.ToolResultBlockParam | Beta.BetaToolResultBlockParam> | AnthropicMessagesToolResultBlockEx;
+export type AnthropicMessagesToolResultBlock<TText extends TextValue = string> =
+  | WithAnthropicBlockText<OpenWire<Native.ToolResultBlockParam | Beta.BetaToolResultBlockParam>, TText>
+  | AnthropicMessagesToolResultBlockEx<TText>;
 
 export type AnthropicMessagesToolUseBlock = OpenWire<Native.ToolUseBlock>;
 export type AnthropicMessagesToolUseBlockParam = OpenWire<Native.ToolUseBlockParam | Beta.BetaToolUseBlockParam>;
@@ -117,25 +144,28 @@ export type AnthropicMessagesRefusalStopDetails = OpenWire<Native.RefusalStopDet
 
 export type AnthropicMessagesRefusalCategory = AnthropicMessagesRefusalStopDetails['category'];
 
-export type AnthropicMessagesUserContentBlock = AnthropicMessagesInputContentBlock;
+export type AnthropicMessagesUserContentBlock<TText extends TextValue = string> = AnthropicMessagesInputContentBlock<TText>;
 
 export type AnthropicMessagesAssistantContentBlock = OpenWire<Native.ContentBlock | Beta.BetaContentBlock>;
-export type AnthropicMessagesAssistantInputContentBlock = OpenWire<Native.ContentBlockParam | Beta.BetaContentBlockParam>;
-export type AnthropicMessagesAssistantInputContentBlockEx = AnnotateAnthropicOpaqueBlocks<AnthropicMessagesAssistantInputContentBlock>;
-export type AnthropicMessagesInputContentBlock = AnthropicMessagesAssistantInputContentBlock | AnthropicMessagesDocumentBlockEx | AnthropicMessagesToolResultBlockEx;
+export type AnthropicMessagesAssistantInputContentBlock<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.ContentBlockParam | Beta.BetaContentBlockParam>, TText>;
+export type AnthropicMessagesAssistantInputContentBlockEx<TText extends TextValue = string> = AnnotateAnthropicOpaqueBlocks<AnthropicMessagesAssistantInputContentBlock<TText>>;
+export type AnthropicMessagesInputContentBlock<TText extends TextValue = string> =
+  | AnthropicMessagesAssistantInputContentBlock<TText>
+  | AnthropicMessagesDocumentBlockEx<TText>
+  | AnthropicMessagesToolResultBlockEx<TText>;
 
-export interface AnthropicMessagesUserMessage extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {
+export interface AnthropicMessagesUserMessage<TText extends TextValue = string> extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {
   role: 'user';
-  content: string | AnthropicMessagesUserContentBlock[];
+  content: TText | AnthropicMessagesUserContentBlock<TText>[];
 }
 
-export interface AnthropicMessagesAssistantMessage extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {
+export interface AnthropicMessagesAssistantMessage<TText extends TextValue = string> extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {
   role: 'assistant';
-  content: string | AnthropicMessagesAssistantInputContentBlock[];
+  content: TText | AnthropicMessagesAssistantInputContentBlock<TText>[];
 }
 
-export interface AnthropicMessagesAssistantMessageEx extends Omit<AnthropicMessagesAssistantMessage, 'content'> {
-  content: string | AnthropicMessagesAssistantInputContentBlockEx[];
+export interface AnthropicMessagesAssistantMessageEx<TText extends TextValue = string> extends Omit<AnthropicMessagesAssistantMessage<TText>, 'content'> {
+  content: TText | AnthropicMessagesAssistantInputContentBlockEx<TText>[];
 }
 
 // The Anthropic Messages API role enum is "user" | "assistant" | "system"
@@ -143,13 +173,19 @@ export interface AnthropicMessagesAssistantMessageEx extends Omit<AnthropicMessa
 // stale line saying "there is no system role for input messages", but the
 // schema and live behavior (Claude Code 2.1.154+ ships these and the
 // Anthropic backend accepts them) include role: "system". Honor the schema.
-export interface AnthropicMessagesSystemMessage extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {
+export interface AnthropicMessagesSystemMessage<TText extends TextValue = string> extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {
   role: 'system';
-  content: string | AnthropicMessagesInputContentBlock[];
+  content: TText | AnthropicMessagesInputContentBlock<TText>[];
 }
 
-export type AnthropicMessagesMessage = AnthropicMessagesUserMessage | AnthropicMessagesAssistantMessage | AnthropicMessagesSystemMessage;
-export type AnthropicMessagesMessageEx = AnthropicMessagesUserMessage | AnthropicMessagesAssistantMessageEx | AnthropicMessagesSystemMessage;
+export type AnthropicMessagesMessage<TText extends TextValue = string> =
+  | AnthropicMessagesUserMessage<TText>
+  | AnthropicMessagesAssistantMessage<TText>
+  | AnthropicMessagesSystemMessage<TText>;
+export type AnthropicMessagesMessageEx<TText extends TextValue = string> =
+  | AnthropicMessagesUserMessage<TText>
+  | AnthropicMessagesAssistantMessageEx<TText>
+  | AnthropicMessagesSystemMessage<TText>;
 
 export interface AnthropicMessagesClientTool {
   type?: 'custom' | null;

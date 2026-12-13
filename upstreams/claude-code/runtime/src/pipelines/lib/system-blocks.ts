@@ -63,7 +63,7 @@ const MAX_FINGERPRINT_INDEX = Math.max(...FINGERPRINT_INDICES);
 
 const encoder = new TextEncoder();
 
-export const extractFirstUserText = (body: Pick<AnthropicMessagesPayload, 'messages'>): TextValue => {
+export const extractFirstUserText = (body: Pick<AnthropicMessagesPayload<TextValue>, 'messages'>): TextValue => {
   for (const msg of body.messages) {
     if (msg.role !== 'user') continue;
     if (isTextValue(msg.content)) return msg.content;
@@ -84,13 +84,13 @@ const inlineFingerprintBytes = (text: TextValue): Uint8Array | null => {
 };
 
 const leadingFingerprintBytes = (
-  body: AnthropicMessagesPayload,
+  body: AnthropicMessagesPayload<TextValue>,
   firstUserTextOverride?: string,
 ): Uint8Array => {
   const inline = inlineFingerprintBytes(extractFirstUserText(body));
   if (inline !== null) return inline;
   if (firstUserTextOverride !== undefined) return encoder.encode(firstUserTextOverride);
-  throw new Error('Cannot compute Claude Code version fingerprint from unloaded LazyText without a fileStore');
+  throw new Error('Cannot compute Claude Code version fingerprint from spilled LazyText without a fileStore');
 };
 
 // SHA-256(salt + body-derived 3 bytes + version), first 3 hex chars. The
@@ -98,7 +98,7 @@ const leadingFingerprintBytes = (
 // user-message text; positions past the end are filled with 0x30 ('0').
 export const computeCcVersionFingerprint = (
   version: string,
-  body: AnthropicMessagesPayload,
+  body: AnthropicMessagesPayload<TextValue>,
   firstUserTextOverride?: string,
 ): string => {
   const utf8 = leadingFingerprintBytes(body, firstUserTextOverride);
@@ -116,7 +116,7 @@ export const computeCcVersionFingerprint = (
   return bytesToHex(sha256(input)).slice(0, 3);
 };
 
-export const needsFirstUserFingerprintLoad = (text: TextValue): text is LazyText =>
+export const firstUserFingerprintNeedsUnspill = (text: TextValue): text is LazyText =>
   isLazyText(text) && inlineFingerprintBytes(text) === null;
 
 // Billing-attribution block we drop at `system[0]` on the re-mimicry path.

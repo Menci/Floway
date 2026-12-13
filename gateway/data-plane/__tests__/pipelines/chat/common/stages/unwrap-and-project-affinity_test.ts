@@ -38,6 +38,7 @@ import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic
 import {
   OPAQUE_BLOB_AFFINITY,
   openaiErrorBody,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { runStepStageContract } from '@floway-dev/test-utils';
@@ -70,7 +71,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
     });
 
     let seenCandidates: readonly GatewayModelCandidate[] = [];
-    let seenPayload: OpenAIChatCompletionsPayloadEx | undefined;
+    let seenPayload: OpenAIChatCompletionsPayloadEx<TextValue> | undefined;
     await runStepStageContract({
       space: defineSpace<
         {
@@ -179,7 +180,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
       'anthropic-messages.thinking.signature',
     );
 
-    const seenByAttempt: Array<{ readonly upstreamId: string; readonly payload: AnthropicMessagesPayloadEx }> = [];
+    const seenByAttempt: Array<{ readonly upstreamId: string; readonly payload: AnthropicMessagesPayloadEx<TextValue> }> = [];
 
     const pipeline = compile(compose({
       name: 'test:unwrap-failover-project-affinity',
@@ -202,7 +203,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
           name: 'test:capture-attempt',
           request: {
             upstream: required<GatewayModelCandidate['upstream']>(),
-            payload: required<AnthropicMessagesPayloadEx>(),
+            payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
           },
           response: {
             response: required<OperationResponse<'anthropicMessages'>['response']>(),

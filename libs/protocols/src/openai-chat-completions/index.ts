@@ -1,16 +1,17 @@
 import type * as Official from './sdk.ts';
+import type { TextValue } from '../common/lazy-text.ts';
 import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 
 // Request, response and chunk shapes follow the official Chat Completions wire contracts.
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/chat/completions/completions.ts
 
-export type OpenAIChatCompletionsPayload = Omit<OpenWire<Official.ChatCompletionCreateParamsBase>, 'model' | 'messages' | 'tools' | 'tool_choice' | 'functions' | 'prediction'> & {
-  messages: OpenAIChatCompletionsMessage[];
+export type OpenAIChatCompletionsPayload<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionCreateParamsBase>, 'model' | 'messages' | 'tools' | 'tool_choice' | 'functions' | 'prediction'> & {
+  messages: OpenAIChatCompletionsMessage<TText>[];
   tools?: OpenAIChatCompletionsTool[];
   tool_choice?: OpenAIChatCompletionsToolChoice;
   functions?: OpenAIChatCompletionsFunctionDefinition[];
-  prediction?: { type: 'content'; content: string | OpenAIChatCompletionsTextPart[] } | null;
+  prediction?: { type: 'content'; content: TText | OpenAIChatCompletionsTextPart<TText>[] } | null;
 };
 
 export type OpenAIChatCompletionsStreamOptions = OpenWire<Official.ChatCompletionStreamOptions>;
@@ -22,8 +23,8 @@ export interface OpenAIChatCompletionsStreamOptionsEx extends OpenAIChatCompleti
 
 // OpenAI-compatible clients send an explicit `null` for every absent control,
 // including the two the request contract declares non-nullable.
-export type OpenAIChatCompletionsPayloadEx = Omit<OpenAIChatCompletionsPayload, 'messages' | 'stream_options' | 'prompt_cache_options' | 'user'> & {
-  messages: OpenAIChatCompletionsMessageEx[];
+export type OpenAIChatCompletionsPayloadEx<TText extends TextValue = string> = Omit<OpenAIChatCompletionsPayload<TText>, 'messages' | 'stream_options' | 'prompt_cache_options' | 'user'> & {
+  messages: OpenAIChatCompletionsMessageEx<TText>[];
   stream_options?: OpenAIChatCompletionsStreamOptionsEx | null;
   prompt_cache_options?: OpenAIChatCompletionsPayload['prompt_cache_options'] | null;
   user?: string | null;
@@ -37,30 +38,72 @@ export type OpenAIChatCompletionsNamedToolChoice = OpenWire<Official.ChatComplet
 export type OpenAIChatCompletionsToolChoice = OpenWire<Official.ChatCompletionToolChoiceOption>;
 export type OpenAIChatCompletionsResponseFormat = OpenWire<NonNullable<Official.ChatCompletionCreateParamsBase['response_format']>>;
 
-export type OpenAIChatCompletionsSystemMessage = OpenWire<Official.ChatCompletionSystemMessageParam>;
-export type OpenAIChatCompletionsDeveloperMessage = OpenWire<Official.ChatCompletionDeveloperMessageParam>;
-export type OpenAIChatCompletionsUserMessage = OpenWire<Official.ChatCompletionUserMessageParam>;
-export type OpenAIChatCompletionsToolMessage = OpenWire<Official.ChatCompletionToolMessageParam>;
-export type OpenAIChatCompletionsFunctionMessage = OpenWire<Official.ChatCompletionFunctionMessageParam>;
-export type OpenAIChatCompletionsAssistantMessage = OpenWire<Official.ChatCompletionAssistantMessageParam>;
-export type OpenAIChatCompletionsMessage = OpenAIChatCompletionsSystemMessage | OpenAIChatCompletionsDeveloperMessage | OpenAIChatCompletionsUserMessage | OpenAIChatCompletionsAssistantMessage | OpenAIChatCompletionsToolMessage | OpenAIChatCompletionsFunctionMessage;
-export type OpenAIChatCompletionsMessageEx = OpenAIChatCompletionsSystemMessage | OpenAIChatCompletionsDeveloperMessage | OpenAIChatCompletionsUserMessage | OpenAIChatCompletionsAssistantMessageEx | OpenAIChatCompletionsToolMessage | OpenAIChatCompletionsFunctionMessage;
+export type OpenAIChatCompletionsSystemMessage<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionSystemMessageParam>, 'content'> & {
+  content: TText | OpenAIChatCompletionsTextPart<TText>[];
+};
+export type OpenAIChatCompletionsDeveloperMessage<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionDeveloperMessageParam>, 'content'> & {
+  content: TText | OpenAIChatCompletionsTextPart<TText>[];
+};
+export type OpenAIChatCompletionsUserMessage<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionUserMessageParam>, 'content'> & {
+  content: TText | OpenAIChatCompletionsUserContentPart<TText>[];
+};
+export type OpenAIChatCompletionsToolMessage<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionToolMessageParam>, 'content'> & {
+  content: TText | OpenAIChatCompletionsTextPart<TText>[];
+};
+export type OpenAIChatCompletionsFunctionMessage<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionFunctionMessageParam>, 'content'> & {
+  content: TText | null;
+};
+export type OpenAIChatCompletionsAssistantMessage<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionAssistantMessageParam>, 'content' | 'refusal' | 'tool_calls'> & {
+  content?: TText | OpenAIChatCompletionsAssistantContentPart<TText>[] | null;
+  refusal?: TText | null;
+  tool_calls?: OpenAIChatCompletionsToolCall<TText>[];
+};
+export type OpenAIChatCompletionsMessage<TText extends TextValue = string> =
+  | OpenAIChatCompletionsSystemMessage<TText>
+  | OpenAIChatCompletionsDeveloperMessage<TText>
+  | OpenAIChatCompletionsUserMessage<TText>
+  | OpenAIChatCompletionsAssistantMessage<TText>
+  | OpenAIChatCompletionsToolMessage<TText>
+  | OpenAIChatCompletionsFunctionMessage<TText>;
+export type OpenAIChatCompletionsMessageEx<TText extends TextValue = string> =
+  | OpenAIChatCompletionsSystemMessage<TText>
+  | OpenAIChatCompletionsDeveloperMessage<TText>
+  | OpenAIChatCompletionsUserMessage<TText>
+  | OpenAIChatCompletionsAssistantMessageEx<TText>
+  | OpenAIChatCompletionsToolMessage<TText>
+  | OpenAIChatCompletionsFunctionMessage<TText>;
 
 export type OpenAIChatCompletionsAssistantOutputMessage = OpenWire<Official.ChatCompletionMessage>;
 export type OpenAIChatCompletionsAnnotation = OpenWire<Official.ChatCompletionMessage.Annotation>;
 export type OpenAIChatCompletionsAudio = OpenWire<Official.ChatCompletionAudio>;
 
 export type OpenAIChatCompletionsFunctionToolCall = OpenWire<Official.ChatCompletionMessageFunctionToolCall>;
-export type OpenAIChatCompletionsCustomToolCall = OpenWire<Official.ChatCompletionMessageCustomToolCall>;
-export type OpenAIChatCompletionsToolCall = OpenAIChatCompletionsFunctionToolCall | OpenAIChatCompletionsCustomToolCall;
+export type OpenAIChatCompletionsCustomToolCall<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionMessageCustomToolCall>, 'custom'> & {
+  custom: Omit<OpenWire<Official.ChatCompletionMessageCustomToolCall['custom']>, 'input'> & { input: TText };
+};
+export type OpenAIChatCompletionsToolCall<TText extends TextValue = string> =
+  | OpenAIChatCompletionsFunctionToolCall
+  | OpenAIChatCompletionsCustomToolCall<TText>;
 
-export type OpenAIChatCompletionsTextPart = OpenWire<Official.ChatCompletionContentPartText>;
-export type OpenAIChatCompletionsImagePart = OpenWire<Official.ChatCompletionContentPartImage>;
-export type OpenAIChatCompletionsInputAudioPart = OpenWire<Official.ChatCompletionContentPartInputAudio>;
-export type OpenAIChatCompletionsFilePart = OpenWire<Official.ChatCompletionContentPart.File>;
-export type OpenAIChatCompletionsRefusalPart = OpenWire<Official.ChatCompletionContentPartRefusal>;
-export type OpenAIChatCompletionsUserContentPart = OpenAIChatCompletionsTextPart | OpenAIChatCompletionsImagePart | OpenAIChatCompletionsInputAudioPart | OpenAIChatCompletionsFilePart;
-export type OpenAIChatCompletionsAssistantContentPart = OpenAIChatCompletionsTextPart | OpenAIChatCompletionsRefusalPart;
+export type OpenAIChatCompletionsTextPart<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionContentPartText>, 'text'> & { text: TText };
+export type OpenAIChatCompletionsImagePart<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionContentPartImage>, 'image_url'> & {
+  image_url: Omit<OpenWire<Official.ChatCompletionContentPartImage['image_url']>, 'url'> & { url: TText };
+};
+export type OpenAIChatCompletionsInputAudioPart<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionContentPartInputAudio>, 'input_audio'> & {
+  input_audio: Omit<OpenWire<Official.ChatCompletionContentPartInputAudio['input_audio']>, 'data'> & { data: TText };
+};
+export type OpenAIChatCompletionsFilePart<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionContentPart.File>, 'file'> & {
+  file: Omit<OpenWire<Official.ChatCompletionContentPart.File['file']>, 'file_data'> & { file_data?: TText };
+};
+export type OpenAIChatCompletionsRefusalPart<TText extends TextValue = string> = Omit<OpenWire<Official.ChatCompletionContentPartRefusal>, 'refusal'> & { refusal: TText };
+export type OpenAIChatCompletionsUserContentPart<TText extends TextValue = string> =
+  | OpenAIChatCompletionsTextPart<TText>
+  | OpenAIChatCompletionsImagePart<TText>
+  | OpenAIChatCompletionsInputAudioPart<TText>
+  | OpenAIChatCompletionsFilePart<TText>;
+export type OpenAIChatCompletionsAssistantContentPart<TText extends TextValue = string> =
+  | OpenAIChatCompletionsTextPart<TText>
+  | OpenAIChatCompletionsRefusalPart<TText>;
 
 export interface OpenAIChatCompletionsEncryptedReasoningDetail extends Record<string, unknown> {
   type: 'reasoning.encrypted';
@@ -71,14 +114,14 @@ export interface OpenAIChatCompletionsEncryptedReasoningDetailEx
   extends OpenAIChatCompletionsEncryptedReasoningDetail, WithOpaqueBlobAffinity<'data'> {}
 
 // Provider extension types belong only at the assistant boundary.
-export interface OpenAIChatCompletionsAssistantExtensions {
+export interface OpenAIChatCompletionsAssistantExtensions<TText extends TextValue = string> {
   // Copilot: https://github.com/microsoft/vscode/blob/3d5764c14dea123b0fd50fb61788328c33c076b8/extensions/copilot/src/platform/thinking/common/thinking.ts#L6-L33
-  reasoning_text?: string | null;
+  reasoning_text?: TText | null;
   reasoning_opaque?: string | null;
   // DeepSeek and compatible providers: https://api-docs.deepseek.com/guides/reasoning_model
-  reasoning_content?: string | null;
+  reasoning_content?: TText | null;
   // OpenRouter: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#reasoning-details
-  reasoning?: string | null;
+  reasoning?: TText | null;
   reasoning_details?: unknown;
   // LiteLLM: https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/types/llms/openai.py#L646-L651
   reasoning_items?: unknown;
@@ -87,8 +130,8 @@ export interface OpenAIChatCompletionsAssistantExtensions {
   [field: string]: unknown;
 }
 export interface OpenAIChatCompletionsAssistantOutputMessageEx extends OpenAIChatCompletionsAssistantOutputMessage, OpenAIChatCompletionsAssistantExtensions { tool_calls?: OpenAIChatCompletionsToolCallEx[] }
-export interface OpenAIChatCompletionsAssistantMessageEx extends OpenAIChatCompletionsAssistantMessage, OpenAIChatCompletionsAssistantExtensions, WithOpaqueBlobAffinity<'reasoning_opaque'> { tool_calls?: OpenAIChatCompletionsToolCallEx[] }
-export type OpenAIChatCompletionsToolCallEx = OpenAIChatCompletionsToolCall & {
+export interface OpenAIChatCompletionsAssistantMessageEx<TText extends TextValue = string> extends Omit<OpenAIChatCompletionsAssistantMessage<TText>, 'tool_calls'>, OpenAIChatCompletionsAssistantExtensions<TText>, WithOpaqueBlobAffinity<'reasoning_opaque'> { tool_calls?: OpenAIChatCompletionsToolCallEx<TText>[] }
+export type OpenAIChatCompletionsToolCallEx<TText extends TextValue = string> = OpenAIChatCompletionsToolCall<TText> & {
   // Gemini-compatible upstreams and signature proxies: https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures#openai
   extra_content?: unknown;
   // LiteLLM tool metadata: https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/litellm_core_utils/streaming_chunk_builder_utils.py#L572-L600
@@ -96,7 +139,7 @@ export type OpenAIChatCompletionsToolCallEx = OpenAIChatCompletionsToolCall & {
 };
 // LiteLLM `reasoning_items` entries.
 // https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/types/llms/openai.py#L646-L651
-export interface OpenAIChatCompletionsReasoningItemEx { type: 'reasoning'; id?: string; summary?: { type: 'summary_text'; text: string }[] }
+export interface OpenAIChatCompletionsReasoningItemEx<TText extends TextValue = string> { type: 'reasoning'; id?: string; summary?: { type: 'summary_text'; text: TText }[] }
 
 export type OpenAIChatCompletionsUsage = NonNullable<Official.ChatCompletion['usage']>;
 

@@ -3,7 +3,7 @@
 // frozen pipeline fact dictionaries remain untouched.
 
 import type { AnthropicMessagesPayloadEx, AnthropicMessagesThinkingDisplay } from '@floway-dev/protocols/anthropic-messages';
-import { FAST_SERVICE_TIER, isFastServiceTier, type AliasRules } from '@floway-dev/protocols/common';
+import { FAST_SERVICE_TIER, isFastServiceTier, type AliasRules, type TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesPayloadEx } from '@floway-dev/protocols/openai-responses';
@@ -11,10 +11,10 @@ import type { OpenAIResponsesPayloadEx } from '@floway-dev/protocols/openai-resp
 const hasReasoning = (rules: AliasRules): rules is AliasRules & { reasoning: NonNullable<AliasRules['reasoning']> } =>
   rules.reasoning !== undefined;
 
-export const applyRulesToOpenAIChatCompletions = (
-  body: OpenAIChatCompletionsPayloadEx,
+export const applyRulesToOpenAIChatCompletions = <TText extends TextValue = string>(
+  body: OpenAIChatCompletionsPayloadEx<TText>,
   rules: AliasRules,
-): OpenAIChatCompletionsPayloadEx => {
+): OpenAIChatCompletionsPayloadEx<TText> => {
   const effort = hasReasoning(rules) ? rules.reasoning.effort : undefined;
   const { verbosity, serviceTier } = rules;
   if (effort === undefined && verbosity === undefined && serviceTier === undefined) return body;
@@ -26,7 +26,7 @@ export const applyRulesToOpenAIChatCompletions = (
   };
 };
 
-export const applyRulesToOpenAIResponses = <TPayload extends Omit<OpenAIResponsesPayloadEx, 'input'>>(
+export const applyRulesToOpenAIResponses = <TPayload extends Pick<OpenAIResponsesPayloadEx, 'reasoning' | 'text' | 'service_tier'>>(
   body: TPayload,
   rules: AliasRules,
 ): Omit<TPayload, 'reasoning' | 'text' | 'service_tier'> & Pick<OpenAIResponsesPayloadEx, 'reasoning' | 'text' | 'service_tier'> => {
@@ -67,11 +67,11 @@ const mapSummaryToAnthropicMessagesDisplay = (summary: string): AnthropicMessage
   }
 };
 
-export const applyRulesToAnthropicMessages = (
-  body: AnthropicMessagesPayloadEx,
+export const applyRulesToAnthropicMessages = <TText extends TextValue = string>(
+  body: AnthropicMessagesPayloadEx<TText>,
   rules: AliasRules,
-): AnthropicMessagesPayloadEx => {
-  let next: AnthropicMessagesPayloadEx = body;
+): AnthropicMessagesPayloadEx<TText> => {
+  let next: AnthropicMessagesPayloadEx<TText> = body;
   if (hasReasoning(rules)) {
     const { effort, budget_tokens, adaptive, summary } = rules.reasoning;
     if (effort !== undefined) {
@@ -116,11 +116,11 @@ const GEMINI_GENERATE_CONTENT_THINKING_LEVELS = new Map<string, string>([
   ['xhigh', 'XHIGH'],
 ]);
 
-export const applyRulesToGeminiGenerateContent = (
-  body: GeminiGenerateContentPayloadEx,
+export const applyRulesToGeminiGenerateContent = <TText extends TextValue = string>(
+  body: GeminiGenerateContentPayloadEx<TText>,
   rules: AliasRules,
-): GeminiGenerateContentPayloadEx => {
-  let next: GeminiGenerateContentPayloadEx = body;
+): GeminiGenerateContentPayloadEx<TText> => {
+  let next: GeminiGenerateContentPayloadEx<TText> = body;
   if (hasReasoning(rules)) {
     const { effort, budget_tokens } = rules.reasoning;
     const existingThinking = next.generationConfig?.thinkingConfig ?? {};

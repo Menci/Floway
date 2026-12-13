@@ -7,7 +7,6 @@ import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../sha
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { reasoningEffortForBudget } from '../../../shared/reasoning-budget.ts';
 import {
-  asWireText,
   concatTextValues,
   isTextValue,
   isTextValueNonEmpty,
@@ -15,7 +14,7 @@ import {
 } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsPayloadEx,
-  OpenAIChatCompletionsMessage,
+  OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsStreamOptionsEx,
   OpenAIChatCompletionsToolCall,
   OpenAIChatCompletionsTool,
@@ -33,48 +32,48 @@ const dataUrl = (media: Extract<IRInputMedia, { source_kind: 'base64' }>, requir
   ? media.data
   : toBase64DataURL(media.media_type ?? 'application/octet-stream', media.data);
 
-const imageUrlPart = (media: IRInputMedia, detail?: string | null): OpenAIChatCompletionsUserContentPart => ({
+const imageUrlPart = (media: IRInputMedia, detail?: string | null): OpenAIChatCompletionsUserContentPart<TextValue> => ({
   type: 'image_url',
   image_url: {
-    url: asWireText(media.source_kind === 'url' ? media.url
+    url: media.source_kind === 'url' ? media.url
       : media.source_kind === 'data' ? isDataURL(media.data) ? media.data : toBase64DataURL('application/octet-stream', media.data)
         : media.source_kind === 'base64' ? dataUrl(media, true)
-          : (() => { throw new TranslateInputException('Cannot translate file_id-only image content to OpenAI Chat Completions.'); })()),
+          : (() => { throw new TranslateInputException('Cannot translate file_id-only image content to OpenAI Chat Completions.'); })(),
     ...(detail == null ? {} : { detail }),
   },
 });
 
-const filePart = (media: IRInputMedia, filename?: string | null): OpenAIChatCompletionsUserContentPart => {
+const filePart = (media: IRInputMedia, filename?: string | null): OpenAIChatCompletionsUserContentPart<TextValue> => {
   const name = filename == null ? {} : { filename };
   switch (media.source_kind) {
   case 'file': return { type: 'file', file: { file_id: media.file_id, ...name } };
-  case 'data': return { type: 'file', file: { file_data: asWireText(media.data), ...name } };
-  case 'base64': return { type: 'file', file: { file_data: asWireText(dataUrl(media, false)), ...name } };
+  case 'data': return { type: 'file', file: { file_data: media.data, ...name } };
+  case 'base64': return { type: 'file', file: { file_data: dataUrl(media, false), ...name } };
   case 'url': throw new TranslateInputException('Cannot translate a file URL to OpenAI Chat Completions.');
   }
 };
 
-const documentParts = (document: IRInputDocument): OpenAIChatCompletionsUserContentPart[] => {
+const documentParts = (document: IRInputDocument): OpenAIChatCompletionsUserContentPart<TextValue>[] => {
   const source = document.source;
   const content = source.source_kind === 'media'
     ? [filePart(source.media)]
     : source.source_kind === 'text'
-      ? [{ type: 'text' as const, text: asWireText(source.text) }]
+      ? [{ type: 'text' as const, text: source.text }]
       : source.content.map(part => part.type === 'text'
-          ? { type: 'text' as const, text: asWireText(part.text) }
+          ? { type: 'text' as const, text: part.text }
           : imageUrlPart(documentImage(part), part.detail));
   return [{ type: 'text', text: documentOpening(document) }, ...content, { type: 'text', text: DOCUMENT_CLOSE_TAG }];
 };
 
-const userContent = (item: Extract<IRInputClientItem, { type: 'message'; role: 'user' }>): string | OpenAIChatCompletionsUserContentPart[] => {
-  if (item.content.every(part => part.type === 'text')) return asWireText(concatTextValues(...item.content.map(part => part.text)));
+const userContent = (item: Extract<IRInputClientItem, { type: 'message'; role: 'user' }>): TextValue | OpenAIChatCompletionsUserContentPart<TextValue>[] => {
+  if (item.content.every(part => part.type === 'text')) return concatTextValues(...item.content.map(part => part.text));
   return item.content.flatMap(part => {
     switch (part.type) {
-    case 'text': return { type: 'text' as const, text: asWireText(part.text) };
+    case 'text': return { type: 'text' as const, text: part.text };
     case 'image': return imageUrlPart(part.image, part.detail);
     case 'file': return filePart(part.file, part.filename);
     case 'document': return documentParts(part.document);
-    case 'audio': return { type: 'input_audio' as const, input_audio: { data: asWireText(part.audio.data), format: audioFormat(part.audio.media_type) } };
+    case 'audio': return { type: 'input_audio' as const, input_audio: { data: part.audio.data, format: audioFormat(part.audio.media_type) } };
     }
   });
 };
@@ -90,27 +89,27 @@ const userContent = (item: Extract<IRInputClientItem, { type: 'message'; role: '
 const openaiChatCompletionsToolResultContent = (
   callId: string,
   output: TextValue | readonly IRInputToolResultContentPart[],
-): { readonly content: string; readonly lifted: OpenAIChatCompletionsUserContentPart[] } => {
-  if (isTextValue(output)) return { content: asWireText(output), lifted: [] };
+): { readonly content: TextValue; readonly lifted: OpenAIChatCompletionsUserContentPart<TextValue>[] } => {
+  if (isTextValue(output)) return { content: output, lifted: [] };
   const text = concatTextValues(...output.flatMap(part => part.type === 'text' ? [part.text] : []));
   const lifted = output.flatMap(part => part.type === 'image'
     ? [imageUrlPart(part.image, part.detail)]
     : part.type === 'file' ? [filePart(part.file, part.filename)]
       : part.type === 'document' ? documentParts(part.document) : []);
-  if (lifted.length === 0) return { content: asWireText(text), lifted: [] };
+  if (lifted.length === 0) return { content: text, lifted: [] };
   const kinds = new Set(output.flatMap(part => part.type === 'image' || part.type === 'file' || part.type === 'document' ? [part.type] : []));
   const noun = kinds.size > 1 ? 'Attachments' : kinds.has('image') ? 'Image output' : kinds.has('file') ? 'File output' : 'Document output';
   return {
-    content: !isTextValueNonEmpty(text) ? `${noun} is attached in the following user message.` : asWireText(text),
+    content: !isTextValueNonEmpty(text) ? `${noun} is attached in the following user message.` : text,
     lifted: [{ type: 'text', text: `${noun} from tool call ${callId}:` }, ...lifted],
   };
 };
 
-const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): OpenAIChatCompletionsMessage[] => {
+const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): OpenAIChatCompletionsMessageEx<TextValue>[] => {
   const text: TextValue[] = [];
   const refusals: TextValue[] = [];
   const reasoning: TextValue[] = [];
-  const toolCalls: OpenAIChatCompletionsToolCall[] = [];
+  const toolCalls: OpenAIChatCompletionsToolCall<TextValue>[] = [];
   let hasMessage = false;
   for (const item of items) {
     switch (item.type) {
@@ -132,7 +131,7 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
       });
       break;
     case 'custom_tool_call':
-      toolCalls.push({ id: item.call_id, type: 'custom', custom: { name: item.name, input: asWireText(item.input) } });
+      toolCalls.push({ id: item.call_id, type: 'custom', custom: { name: item.name, input: item.input } });
       break;
     }
   }
@@ -141,9 +140,9 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
   // null; a turn with neither is an explicitly empty message and keeps ''.
   return [{
     role: 'assistant',
-    content: text.length === 0 && (toolCalls.length > 0 || reasoning.length > 0) ? null : asWireText(concatTextValues(...text)),
-    ...(refusals.length === 0 ? {} : { refusal: asWireText(concatTextValues(...refusals)) }),
-    ...(reasoning.length === 0 ? {} : { reasoning_text: asWireText(concatTextValues(...reasoning)) }),
+    content: text.length === 0 && (toolCalls.length > 0 || reasoning.length > 0) ? null : concatTextValues(...text),
+    ...(refusals.length === 0 ? {} : { refusal: concatTextValues(...refusals) }),
+    ...(reasoning.length === 0 ? {} : { reasoning_text: concatTextValues(...reasoning) }),
     ...(toolCalls.length === 0 ? {} : { tool_calls: toolCalls }),
   }];
 };
@@ -156,10 +155,10 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
 const clientMessages = (
   items: readonly IRInputClientItemWithCallIds[],
   legacyCallNames: ReadonlyMap<IRInputToolResultItemWithCallId, string>,
-): OpenAIChatCompletionsMessage[] => {
-  const toolMessages: OpenAIChatCompletionsMessage[] = [];
-  const liftedAttachments: OpenAIChatCompletionsUserContentPart[] = [];
-  const trailingMessages: OpenAIChatCompletionsMessage[] = [];
+): OpenAIChatCompletionsMessageEx<TextValue>[] => {
+  const toolMessages: OpenAIChatCompletionsMessageEx<TextValue>[] = [];
+  const liftedAttachments: OpenAIChatCompletionsUserContentPart<TextValue>[] = [];
+  const trailingMessages: OpenAIChatCompletionsMessageEx<TextValue>[] = [];
   for (const item of items) {
     if (item.type === 'tool_result') {
       const projected = openaiChatCompletionsToolResultContent(item.call_id, item.output);
@@ -181,10 +180,10 @@ const clientMessages = (
     trailingMessages.push({
       role: item.type === 'instruction' ? 'system' : item.role,
       content: item.content.length === 1
-        ? asWireText(item.content[0].text)
+        ? item.content[0].text
         : item.content.length === 0
           ? ''
-          : item.content.map(part => ({ type: 'text' as const, text: asWireText(part.text) })),
+          : item.content.map(part => ({ type: 'text' as const, text: part.text })),
     });
   }
   return [
@@ -197,7 +196,7 @@ const clientMessages = (
 export const openaiChatCompletionsConversationFromIR = (
   turns: readonly IRInputTurnWithCallIds[],
   legacyCallNames: ReadonlyMap<IRInputToolResultItemWithCallId, string>,
-): OpenAIChatCompletionsMessage[] => turns.flatMap(turn => turn.kind === 'assistant'
+): OpenAIChatCompletionsMessageEx<TextValue>[] => turns.flatMap(turn => turn.kind === 'assistant'
   ? assistantMessage(turn.items)
   : clientMessages(turn.items, legacyCallNames));
 

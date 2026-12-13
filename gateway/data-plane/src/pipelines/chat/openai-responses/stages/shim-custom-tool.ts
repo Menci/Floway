@@ -2,7 +2,7 @@ import type { GatewayServices } from '../../../common/index.ts';
 import { restoreLoweredStream } from '../../common/index.ts';
 import { openaiResponsesInputError } from '../lib/errors.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import { loadLazyFields, type TextValue } from '@floway-dev/protocols/common';
+import { unspillLazyFields, type TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesCustomTools } from '@floway-dev/translate/lowering';
 import {
@@ -33,7 +33,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
   execute: async (req, scope) => {
     if (req.model.options.openaiResponsesCustomTools !== 'shim') return await scope.next(req);
 
-    const payload = await loadLazyFields(
+    const payload = await unspillLazyFields(
       req.payload,
       scope.services.fileStore,
       (parent, key) => parent.type === 'custom_tool_call' && key === 'input',

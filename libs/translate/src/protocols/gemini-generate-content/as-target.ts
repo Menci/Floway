@@ -9,6 +9,7 @@ import { allocateToolNames, type ToolNameContext } from '../../composition/reque
 import type { IRInputRequestHeader, IRInputTurn } from '../../ir/input/types.ts';
 import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
 import type { TranslateOptions } from '../../types.ts';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 
 interface GenerateContentTargetContext extends ToolNameContext {
@@ -44,12 +45,12 @@ const restoredCallsOf = (
 
 export const geminiGenerateContentTargetProtocol: TargetProtocol<
   'geminiGenerateContent',
-  GeminiGenerateContentPayload,
+  GeminiGenerateContentPayload<TextValue>,
   GeminiGenerateContentStreamEvent,
   GenerateContentTargetContext
 > = {
   name: 'geminiGenerateContent',
-  loadLazy: { nonCanonicalDataUrls: true, toolResultText: true },
+  unspillLazy: { nonCanonicalDataUrls: true, toolResultText: true },
   write: (
     request: IRInputRequestHeader,
     turns: readonly (IRInputTurn | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>)[],

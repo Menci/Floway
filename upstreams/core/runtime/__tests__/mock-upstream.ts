@@ -29,7 +29,7 @@ import {
   type UpstreamRegistration,
 } from '../src/registry.ts';
 import { compose, required, type HttpHeaders } from '@floway-dev/pipeline';
-import type { ModelEndpoints, ModelPricing, PublicModelLimits } from '@floway-dev/protocols/common';
+import type { ModelEndpoints, ModelPricing, PublicModelLimits, TextValue } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
@@ -267,7 +267,7 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
     response: OPERATION_RESPONSE,
     stages: [
       buildMockHttpRequest('geminiGenerateContentCountTokens', ({ model, payload }, config) => {
-        const request: GeminiCountTokensPayload = {
+        const request: GeminiCountTokensPayload<TextValue> = {
           generateContentRequest: { ...payload, model: `models/${model.upstreamModelId}` },
         };
         return {

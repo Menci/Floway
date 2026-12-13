@@ -6,6 +6,7 @@ import { segmentTurns } from '../../../composition/request/segments.ts';
 import type { IRInputRequestHeader } from '../../../ir/input/types.ts';
 import type { TranslateOptions } from '../../../types.ts';
 import type { AnthropicMessagesMessage, AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 
 /**
  * Preserve restored native Messages turns verbatim and compute request-wide fields once.
@@ -15,10 +16,10 @@ export const anthropicMessagesPayloadFromSegments = (
   request: IRInputRequestHeader,
   turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<AnthropicMessagesMessage>)[],
   options: Pick<TranslateOptions, 'fallbackMaxOutputTokens'>,
-): AnthropicMessagesPayload => {
-  const system: AnthropicMessagesTextBlockParam[] = [];
-  const messages: AnthropicMessagesMessage[] = [];
-  const restored = new Set<AnthropicMessagesMessage>();
+): AnthropicMessagesPayload<TextValue> => {
+  const system: AnthropicMessagesTextBlockParam<TextValue>[] = [];
+  const messages: AnthropicMessagesMessage<TextValue>[] = [];
+  const restored = new Set<AnthropicMessagesMessage<TextValue>>();
   for (const piece of segmentTurns(turns)) {
     if (piece.kind === 'restored') {
       messages.push(piece.turn);
@@ -32,7 +33,7 @@ export const anthropicMessagesPayloadFromSegments = (
     messages.push(...segment.messages);
   }
 
-  const target: AnthropicMessagesPayload = {
+  const target: AnthropicMessagesPayload<TextValue> = {
     ...anthropicMessagesHeaderFromIR(request, options),
     messages,
     ...(system.length === 0 ? {} : { system }),

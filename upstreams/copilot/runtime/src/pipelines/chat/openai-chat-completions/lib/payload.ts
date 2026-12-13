@@ -7,21 +7,22 @@ import {
   isBase64ImageDataUrl,
   isTextValue,
   isTextValueNonEmpty,
-  loadLazyText,
+  unspillLazyText,
   type LazyTextBlobStore,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import type {
-  OpenAIChatCompletionsAssistantMessage,
+  OpenAIChatCompletionsAssistantMessageEx,
   OpenAIChatCompletionsImagePart,
-  OpenAIChatCompletionsMessage,
+  OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 
-type CopilotCacheableMessage = OpenAIChatCompletionsMessage & {
+type CopilotCacheableMessage = OpenAIChatCompletionsMessageEx<TextValue> & {
   copilot_cache_control?: { type: 'ephemeral' };
 };
 
-const isImageUrlPart = (part: unknown): part is OpenAIChatCompletionsImagePart =>
+const isImageUrlPart = (part: unknown): part is OpenAIChatCompletionsImagePart<TextValue> =>
   typeof part === 'object'
   && part !== null
   && (part as { type?: unknown }).type === 'image_url'
@@ -31,12 +32,12 @@ const isImageUrlPart = (part: unknown): part is OpenAIChatCompletionsImagePart =
 // WebP copy-on-write. The request-local memoizer goes out of scope when this
 // async activation finishes, strictly before the upstream SSE stream starts.
 export const compressChatCompletionsInlineImages = async (
-  payload: OpenAIChatCompletionsPayloadEx,
+  payload: OpenAIChatCompletionsPayloadEx<TextValue>,
   upstreamModelId: string,
   imageProcessor: ImageProcessor,
   fileStore?: LazyTextBlobStore,
-): Promise<OpenAIChatCompletionsPayloadEx> => {
-  const targets: OpenAIChatCompletionsImagePart[] = [];
+): Promise<OpenAIChatCompletionsPayloadEx<TextValue>> => {
+  const targets: OpenAIChatCompletionsImagePart<TextValue>[] = [];
   for (const message of payload.messages) {
     if (!Array.isArray(message.content)) continue;
     for (const part of message.content) {
@@ -49,11 +50,11 @@ export const compressChatCompletionsInlineImages = async (
   if (targets.length === 0) return payload;
 
   const compress = memoizedDataUrlCompressor(targetSizeForOpenAIResponsesChat(upstreamModelId), imageProcessor);
-  const compressedUrls = new Map<OpenAIChatCompletionsImagePart, string>();
+  const compressedUrls = new Map<OpenAIChatCompletionsImagePart<TextValue>, string>();
   const blobCache = new Map<string, Promise<string>>();
   await Promise.all(
     targets.map(async target => {
-      const imageUrl = await loadLazyText(target.image_url.url, fileStore, blobCache);
+      const imageUrl = await unspillLazyText(target.image_url.url, fileStore, blobCache);
       compressedUrls.set(target, await compress(imageUrl));
     }),
   );
@@ -66,7 +67,7 @@ export const compressChatCompletionsInlineImages = async (
   };
 
   let changed = false;
-  const messages = payload.messages.map((message): OpenAIChatCompletionsMessage => {
+  const messages = payload.messages.map((message): OpenAIChatCompletionsMessageEx<TextValue> => {
     if (!Array.isArray(message.content)) return message;
     let contentChanged = false;
     const content = message.content.map(part => {
@@ -76,7 +77,7 @@ export const compressChatCompletionsInlineImages = async (
     });
     if (!contentChanged) return message;
     changed = true;
-    return { ...message, content } as OpenAIChatCompletionsMessage;
+    return { ...message, content } as OpenAIChatCompletionsMessageEx<TextValue>;
   });
 
   return changed ? { ...payload, messages } : payload;
@@ -93,11 +94,11 @@ export const compressChatCompletionsInlineImages = async (
 // followed by the `tool_calls` message with `content: null` preserves both
 // visible text and `reasoning_opaque` continuity (`reasoning_opaque` must stay
 // on the `tool_calls` message or Copilot drops both).
-type SplittableAssistantMessage = OpenAIChatCompletionsAssistantMessage & {
-  content: NonNullable<OpenAIChatCompletionsAssistantMessage['content']>;
+type SplittableAssistantMessage = OpenAIChatCompletionsAssistantMessageEx<TextValue> & {
+  content: NonNullable<OpenAIChatCompletionsAssistantMessageEx<TextValue>['content']>;
 };
 
-const shouldSplitAssistantMessage = (message: OpenAIChatCompletionsMessage): message is SplittableAssistantMessage => {
+const shouldSplitAssistantMessage = (message: OpenAIChatCompletionsMessageEx<TextValue>): message is SplittableAssistantMessage => {
   if (message.role !== 'assistant' || !Array.isArray(message.tool_calls) || message.tool_calls.length === 0) {
     return false;
   }
@@ -107,7 +108,7 @@ const shouldSplitAssistantMessage = (message: OpenAIChatCompletionsMessage): mes
 
 const splitAssistantMessage = (
   message: SplittableAssistantMessage,
-): [OpenAIChatCompletionsAssistantMessage, OpenAIChatCompletionsAssistantMessage] => [
+): [OpenAIChatCompletionsAssistantMessageEx<TextValue>, OpenAIChatCompletionsAssistantMessageEx<TextValue>] => [
   {
     role: 'assistant',
     content: message.content,
@@ -120,15 +121,15 @@ const splitAssistantMessage = (
 ];
 
 export const splitGeminiToolCallContent = (
-  payload: OpenAIChatCompletionsPayloadEx,
+  payload: OpenAIChatCompletionsPayloadEx<TextValue>,
   upstreamModelId: string,
-): OpenAIChatCompletionsPayloadEx => {
+): OpenAIChatCompletionsPayloadEx<TextValue> => {
   if (!upstreamModelId.startsWith('gemini') || !payload.messages.some(shouldSplitAssistantMessage)) {
     return payload;
   }
   return {
     ...payload,
-    messages: payload.messages.flatMap(message =>
+    messages: payload.messages.flatMap((message): OpenAIChatCompletionsMessageEx<TextValue>[] =>
       shouldSplitAssistantMessage(message) ? splitAssistantMessage(message) : [message]),
   };
 };
@@ -144,13 +145,13 @@ export const splitGeminiToolCallContent = (
 const COPILOT_CONTEXT_CACHE_SYSTEM_MARKER_LIMIT = 2;
 const COPILOT_CONTEXT_CACHE_NON_SYSTEM_MARKER_LIMIT = 2;
 
-const isCacheMarkerEligible = (message: OpenAIChatCompletionsMessage): boolean => {
+const isCacheMarkerEligible = (message: OpenAIChatCompletionsMessageEx<TextValue>): boolean => {
   const { content } = message;
   if (isTextValue(content)) return isTextValueNonEmpty(content);
   return Array.isArray(content) && content.length > 0;
 };
 
-const selectCacheMarkerIndexes = (messages: readonly OpenAIChatCompletionsMessage[]): Set<number> => {
+const selectCacheMarkerIndexes = (messages: readonly OpenAIChatCompletionsMessageEx<TextValue>[]): Set<number> => {
   const systemIndexes: number[] = [];
   for (let i = 0; i < messages.length && systemIndexes.length < COPILOT_CONTEXT_CACHE_SYSTEM_MARKER_LIMIT; i++) {
     if (messages[i]!.role === 'system' && isCacheMarkerEligible(messages[i]!)) systemIndexes.push(i);
@@ -165,12 +166,12 @@ const selectCacheMarkerIndexes = (messages: readonly OpenAIChatCompletionsMessag
 };
 
 export const attachCacheControlMarkers = (
-  payload: OpenAIChatCompletionsPayloadEx,
-): OpenAIChatCompletionsPayloadEx => {
+  payload: OpenAIChatCompletionsPayloadEx<TextValue>,
+): OpenAIChatCompletionsPayloadEx<TextValue> => {
   const indexes = selectCacheMarkerIndexes(payload.messages);
   if (indexes.size === 0) return payload;
 
-  const messages = payload.messages.map((message, index): OpenAIChatCompletionsMessage =>
+  const messages = payload.messages.map((message, index): OpenAIChatCompletionsMessageEx<TextValue> =>
     indexes.has(index)
       ? ({ ...message, copilot_cache_control: { type: 'ephemeral' } } as CopilotCacheableMessage)
       : message);

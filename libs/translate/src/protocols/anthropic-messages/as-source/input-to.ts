@@ -38,7 +38,7 @@ import {
   type TextValue,
 } from '@floway-dev/protocols/common';
 
-const imageMedia = (source: AnthropicMessagesImageBlock['source']): IRInputMedia => {
+const imageMedia = (source: AnthropicMessagesImageBlock<TextValue>['source']): IRInputMedia => {
   switch (source.type) {
   case 'base64': return { source_kind: 'base64', media_type: source.media_type, data: source.data };
   case 'url': return { source_kind: 'url', url: source.url };
@@ -46,14 +46,14 @@ const imageMedia = (source: AnthropicMessagesImageBlock['source']): IRInputMedia
   }
 };
 
-const textPartsToIR = (content: TextValue | readonly AnthropicMessagesTextBlockParam[]): IRInputTextPart[] => isTextValue(content)
+const textPartsToIR = (content: TextValue | readonly AnthropicMessagesTextBlockParam<TextValue>[]): IRInputTextPart[] => isTextValue(content)
   ? !isTextValueNonEmpty(content) ? [] : [{ type: 'text', text: content }]
   : content.map(block => {
       if (block.type !== 'text') throw new TranslateInputException('Only text system content is supported.');
       return { type: 'text', text: block.text };
     });
 
-const documentFromBlock = (block: Extract<AnthropicMessagesUserContentBlock, { type: 'document' }>): IRInputDocument => {
+const documentFromBlock = (block: Extract<AnthropicMessagesUserContentBlock<TextValue>, { type: 'document' }>): IRInputDocument => {
   const native = block.source;
   let source: IRInputDocument['source'];
   switch (native.type) {
@@ -97,7 +97,7 @@ interface MessagePosition {
 }
 
 const userContentPart = (
-  block: Exclude<AnthropicMessagesUserContentBlock, AnthropicMessagesToolResultBlock>,
+  block: Exclude<AnthropicMessagesUserContentBlock<TextValue>, AnthropicMessagesToolResultBlock<TextValue>>,
   at: MessagePosition,
 ): IRInputUserContentPart => {
   switch (block.type) {
@@ -108,7 +108,7 @@ const userContentPart = (
   }
 };
 
-const toolResultPart = (block: AnthropicMessagesToolResultBlock['content']): IRInputToolResultContentPart[] => {
+const toolResultPart = (block: AnthropicMessagesToolResultBlock<TextValue>['content']): IRInputToolResultContentPart[] => {
   if (block === undefined) return [];
   if (isTextValue(block)) return [{ type: 'text', text: block }];
   const parts: IRInputToolResultContentPart[] = [];
@@ -136,11 +136,11 @@ const toolResultPart = (block: AnthropicMessagesToolResultBlock['content']): IRI
 };
 
 const clientItems = (
-  message: Exclude<AnthropicMessagesMessage, { role: 'assistant' }>,
+  message: Exclude<AnthropicMessagesMessage<TextValue>, { role: 'assistant' }>,
   messageIdx: number,
 ): IRInputClientItem[] => {
   if (message.role === 'system') {
-    return [{ type: 'message', role: 'system', content: textPartsToIR(message.content as string | readonly AnthropicMessagesTextBlockParam[]) }];
+    return [{ type: 'message', role: 'system', content: textPartsToIR(message.content as TextValue | readonly AnthropicMessagesTextBlockParam<TextValue>[]) }];
   }
   if (isTextValue(message.content)) {
     return [{ type: 'message', role: 'user', content: !isTextValueNonEmpty(message.content) ? [] : [{ type: 'text', text: message.content }] }];
@@ -176,11 +176,11 @@ const clientItems = (
 
 // Server tools return results inside assistant content. Lower each call/result round into assistant and client turns to preserve source order.
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
-type ServerToolResultBlock = Extract<AnthropicMessagesAssistantInputContentBlock, {
+type ServerToolResultBlock = Extract<AnthropicMessagesAssistantInputContentBlock<TextValue>, {
   type: 'web_search_tool_result' | 'web_fetch_tool_result' | 'code_execution_tool_result'
   | 'bash_code_execution_tool_result' | 'text_editor_code_execution_tool_result' | 'tool_search_tool_result';
 }>;
-const SERVER_TOOL_RESULT_TYPES: ReadonlySet<AnthropicMessagesAssistantInputContentBlock['type']> = new Set([
+const SERVER_TOOL_RESULT_TYPES: ReadonlySet<AnthropicMessagesAssistantInputContentBlock<TextValue>['type']> = new Set([
   'web_search_tool_result',
   'web_fetch_tool_result',
   'code_execution_tool_result',
@@ -189,7 +189,7 @@ const SERVER_TOOL_RESULT_TYPES: ReadonlySet<AnthropicMessagesAssistantInputConte
   'tool_search_tool_result',
 ]);
 
-const isServerToolResult = (block: AnthropicMessagesAssistantInputContentBlock): block is ServerToolResultBlock =>
+const isServerToolResult = (block: AnthropicMessagesAssistantInputContentBlock<TextValue>): block is ServerToolResultBlock =>
   SERVER_TOOL_RESULT_TYPES.has(block.type);
 
 interface AnthropicMessagesAssistantSegments {
@@ -200,7 +200,7 @@ interface AnthropicMessagesAssistantSegments {
   }[];
 }
 
-const assistantSegments = (message: Extract<AnthropicMessagesMessage, { role: 'assistant' }>, messageIdx: number): AnthropicMessagesAssistantSegments => {
+const assistantSegments = (message: Extract<AnthropicMessagesMessage<TextValue>, { role: 'assistant' }>, messageIdx: number): AnthropicMessagesAssistantSegments => {
   if (isTextValue(message.content)) {
     // An explicitly empty assistant message still occupies a turn of its own;
     // dropping it would let two client turns merge across where it stood.
@@ -270,7 +270,7 @@ const assistantSegments = (message: Extract<AnthropicMessagesMessage, { role: 'a
   return { segments };
 };
 
-const anthropicMessagesSystemToIR = (system: AnthropicMessagesPayload['system']): IRInputTurn | undefined => {
+const anthropicMessagesSystemToIR = (system: AnthropicMessagesPayload<TextValue>['system']): IRInputTurn | undefined => {
   if (system === undefined) return undefined;
   const content = textPartsToIR(system);
   return content.length === 0 ? undefined : { kind: 'client', items: [{ type: 'instruction', content }] };
@@ -332,7 +332,7 @@ const toolChoiceToIR = (choice: NonNullable<AnthropicMessagesPayload['tool_choic
   }
 };
 
-const anthropicMessagesToolsToIR = (payload: AnthropicMessagesPayload): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
+const anthropicMessagesToolsToIR = (payload: AnthropicMessagesPayload<TextValue>): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
   // A hosted declaration runs on the vendor's own infrastructure and has no
   // meaning in another protocol, so only the callable arms are read.
   const declarations = (payload.tools ?? [])
@@ -347,7 +347,7 @@ const anthropicMessagesToolsToIR = (payload: AnthropicMessagesPayload): Pick<IRI
   };
 };
 
-const anthropicMessagesSettingsToIR = (payload: AnthropicMessagesPayload): IRInputSettings => {
+const anthropicMessagesSettingsToIR = (payload: AnthropicMessagesPayload<TextValue>): IRInputSettings => {
   const format = payload.output_config?.format;
   // Messages schemas are strict. We assign a stable name because the source format has none.
   // https://platform.claude.com/docs/en/build-with-claude/structured-outputs
@@ -390,7 +390,7 @@ const metadataToIR = (metadata: AnthropicMessagesMetadataEx | undefined): Record
 
 // Messages speed takes precedence over service_tier when projecting onto the shared tier field.
 // https://docs.claude.com/en/build-with-claude/fast-mode
-const serviceTierToIR = (payload: AnthropicMessagesPayload): string | undefined => {
+const serviceTierToIR = (payload: AnthropicMessagesPayload<TextValue>): string | undefined => {
   if (payload.speed === 'fast') return FAST_SERVICE_TIER;
 
   if (payload.speed === 'standard') return undefined;
@@ -399,7 +399,7 @@ const serviceTierToIR = (payload: AnthropicMessagesPayload): string | undefined 
 
 // Only an explicit effort or disabled thinking states a level on the IR;
 // `thinking: { type: 'adaptive' }` travels independently on `reasoning_budget_dynamic`.
-const reasoningEffortToIR = (payload: AnthropicMessagesPayload): string | undefined => {
+const reasoningEffortToIR = (payload: AnthropicMessagesPayload<TextValue>): string | undefined => {
   if (payload.output_config?.effort != null) return payload.output_config.effort;
   if (payload.thinking?.type === 'disabled') return 'none';
   return undefined;
@@ -428,7 +428,7 @@ const anthropicMessagesCallIds = (turn: AnthropicMessagesSourceAssistantTurn): r
   return callIds;
 };
 
-export const readAnthropicMessagesRequest = (payload: AnthropicMessagesPayload): SourceReading<AnthropicMessagesSourceAssistantTurn> => {
+export const readAnthropicMessagesRequest = (payload: AnthropicMessagesPayload<TextValue>): SourceReading<AnthropicMessagesSourceAssistantTurn> => {
   const request: IRInputRequestHeader = {
     settings: anthropicMessagesSettingsToIR(payload),
     ...anthropicMessagesToolsToIR(payload),

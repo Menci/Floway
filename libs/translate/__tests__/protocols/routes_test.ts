@@ -247,9 +247,9 @@ const moveCarrierBeforeBody = (assistant: AssistantTurn, carrier: string): Assis
 
 type TargetPayload =
   | { protocol: 'openai-responses'; payload: CanonicalOpenAIResponsesPayload<TextValue> }
-  | { protocol: 'openai-chat-completions'; payload: OpenAIChatCompletionsPayloadEx }
-  | { protocol: 'anthropic-messages'; payload: AnthropicMessagesPayload }
-  | { protocol: 'gemini-generate-content'; payload: GeminiGenerateContentPayload };
+  | { protocol: 'openai-chat-completions'; payload: OpenAIChatCompletionsPayloadEx<TextValue> }
+  | { protocol: 'anthropic-messages'; payload: AnthropicMessagesPayload<TextValue> }
+  | { protocol: 'gemini-generate-content'; payload: GeminiGenerateContentPayload<TextValue> };
 
 const replayAssistantTurn = async (assistant: AssistantTurn, target: Protocol): Promise<TargetPayload> => {
   if (assistant.protocol === 'openai-responses') {

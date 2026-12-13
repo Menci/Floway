@@ -18,7 +18,7 @@ import {
   type AnthropicMessagesPayloadEx,
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { encodeBase64, isLazyText } from '@floway-dev/protocols/common';
+import { encodeBase64, isLazyText, type TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayloadEx, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesOutputItemEx } from '@floway-dev/protocols/openai-responses';
@@ -548,9 +548,9 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     for (let i = 0; i < imageBytes.length; i++) imageBytes[i] = (i * 17 + 9) & 0xff;
     const largeImageUrl = `data:image/png;base64,${encodeBase64(imageBytes)}`;
 
-    const seenAnthropic: AnthropicMessagesPayloadEx[] = [];
-    const seenGemini: GeminiGenerateContentPayloadEx[] = [];
-    const seenChat: OpenAIChatCompletionsPayloadEx[] = [];
+    const seenAnthropic: AnthropicMessagesPayloadEx<TextValue>[] = [];
+    const seenGemini: GeminiGenerateContentPayloadEx<TextValue>[] = [];
+    const seenChat: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
     const getSpy = vi.spyOn(files, 'get');
 
     await withUpstreamHandlers({
@@ -765,7 +765,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
           body: { model, stream: false, store: true, previous_response_id: t1Id, input: 'Follow-up across protocol' },
         });
         expect(t2.response.status, t2.bodyText).toBe(200);
-        // Streamed directly at sendHttp via getStream with zero eager get() loads.
+        // Streamed directly at sendHttp via getStream with zero eager get() unspills.
         expect(getSpy).not.toHaveBeenCalled();
         expect(getStreamSpy).toHaveBeenCalledTimes(2);
       }

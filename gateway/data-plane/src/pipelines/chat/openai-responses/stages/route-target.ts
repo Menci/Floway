@@ -40,7 +40,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
     anthropicMessages: {
       request: {
         provides: {
-          payload: required<AnthropicMessagesPayloadEx>(),
+          payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
           anthropicBeta: required<readonly string[]>(),
         },
       },
@@ -49,7 +49,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
     geminiGenerateContent: {
       request: {
         provides: {
-          payload: required<GeminiGenerateContentPayloadEx>(),
+          payload: required<GeminiGenerateContentPayloadEx<TextValue>>(),
         },
       },
       response: chatTranslatedResponseEdge<'openaiResponses', 'geminiGenerateContent'>(),
@@ -57,7 +57,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
     openaiChatCompletions: {
       request: {
         provides: {
-          payload: required<OpenAIChatCompletionsPayloadEx>(),
+          payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
         },
       },
       response: chatTranslatedResponseEdge<'openaiResponses', 'openaiChatCompletions'>(),

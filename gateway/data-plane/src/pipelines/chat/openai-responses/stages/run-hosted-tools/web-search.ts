@@ -241,11 +241,11 @@ const buildShimFunctionTool = (
   };
 };
 
-const isHostedWebSearchTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesWebSearchTool =>
+const isHostedWebSearchTool = (tool: OpenAIResponsesTool<TextValue>): tool is OpenAIResponsesWebSearchTool =>
   typeof tool.type === 'string' && WEB_SEARCH_HOSTED_TYPES.has(tool.type);
 
 // https://github.com/openai/openai-python/blob/main/src/openai/types/responses/web_search_tool.py
-const recognizeWebSearchTool = (raw: OpenAIResponsesTool): OpenAIResponsesWebSearchTool | undefined => {
+const recognizeWebSearchTool = (raw: OpenAIResponsesTool<TextValue>): OpenAIResponsesWebSearchTool | undefined => {
   if (!isHostedWebSearchTool(raw)) return undefined;
   return {
     ...raw,
@@ -357,7 +357,7 @@ const validateHostedEntry = (tool: OpenAIResponsesWebSearchTool): PrepareToolsEr
 };
 
 const prepareToolsForShim = (
-  tools: readonly OpenAIResponsesTool[],
+  tools: readonly OpenAIResponsesTool<TextValue>[],
   paths?: readonly string[],
 ): { readonly ok: true; readonly filters: WebSearchFilters } | { readonly ok: false; readonly error: PrepareToolsError } => {
   let selectedFilters: WebSearchFilters = {};

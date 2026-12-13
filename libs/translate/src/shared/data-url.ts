@@ -4,7 +4,6 @@ import {
   isLazyText,
   lazy,
   type LazyText,
-  type LazyTextChunk,
   type TextValue,
 } from '@floway-dev/protocols/common';
 
@@ -57,50 +56,17 @@ const stringOfBytes = (bytes: readonly number[]): string => {
   return value;
 };
 
-const hasInlinePercent = (tail: string, chunks: readonly LazyTextChunk[]): boolean =>
-  tail.includes('%') || chunks.some(chunk => chunk.kind === 'inline' && chunk.text.includes('%'));
-
-const hasNonBase64Blob = (chunks: readonly LazyTextChunk[]): boolean =>
-  chunks.some(chunk => chunk.kind === 'blob' && chunk.blob.encoding !== 'base64-binary');
-
-export const needsLazyDataURLLoad = (value: TextValue): value is LazyText => {
-  if (!isLazyText(value) || !isDataURL(value)) return false;
-  const first = value.chunks[0];
-  if (first?.kind !== 'inline') return true;
-  const comma = first.text.indexOf(',');
-  if (comma === -1) return true;
-  const headerMatch = DATA_URL_HEADER.exec(first.text.slice(0, comma));
-  if (!headerMatch?.[1]!.toLowerCase().endsWith(BASE64_MARKER)) return true;
-  const trailingChunks = value.chunks.slice(1);
-  if (hasNonBase64Blob(trailingChunks)) return true;
-  return hasInlinePercent(first.text.slice(comma + 1), trailingChunks);
-};
-
-const parseLazyDataURL = (url: LazyText): ParsedDataURL => {
+const tryParseLazyDataURL = (url: LazyText): ParsedDataURL | null => {
   const first = url.chunks[0];
-  if (first?.kind !== 'inline') {
-    throw new TranslateInputException('Expected a data URL, got a lazy text value without a data URL prefix.');
-  }
+  if (first?.kind !== 'inline') return null;
   const comma = first.text.indexOf(',');
-  if (comma === -1) {
-    throw new TranslateInputException(`Expected a data URL, got '${first.text.slice(0, 32)}'.`);
-  }
-  const headerMatch = DATA_URL_HEADER.exec(first.text.slice(0, comma));
-  if (headerMatch === null) {
-    throw new TranslateInputException(`Expected a data URL, got '${first.text.slice(0, 32)}'.`);
-  }
-  const header = headerMatch[1]!;
-  if (!header.toLowerCase().endsWith(BASE64_MARKER)) {
-    throw new TranslateInputException('Non-base64 data URLs with lazy blobs are not supported.');
-  }
+  if (comma === -1) return null;
+  const header = DATA_URL_HEADER.exec(first.text.slice(0, comma))?.[1];
+  if (!header?.toLowerCase().endsWith(BASE64_MARKER)) return null;
   const trailingChunks = url.chunks.slice(1);
-  if (hasNonBase64Blob(trailingChunks)) {
-    throw new TranslateInputException('UTF-8 blob data URLs must be loaded before parsing.');
-  }
+  if (trailingChunks.some(chunk => chunk.kind === 'blob' && chunk.blob.encoding !== 'base64-binary')) return null;
   const tail = first.text.slice(comma + 1);
-  if (hasInlinePercent(tail, trailingChunks)) {
-    throw new TranslateInputException('Percent-encoded base64 data URLs with lazy blobs are not supported.');
-  }
+  if (tail.includes('%') || trailingChunks.some(chunk => chunk.kind === 'inline' && chunk.text.includes('%'))) return null;
   const rest = createLazyText([
     ...(tail.length > 0 ? [{ kind: 'inline' as const, text: tail }] : []),
     ...trailingChunks,
@@ -113,8 +79,17 @@ const parseLazyDataURL = (url: LazyText): ParsedDataURL => {
   };
 };
 
+export const dataUrlNeedsUnspill = (value: TextValue): value is LazyText =>
+  isLazyText(value) && isDataURL(value) && tryParseLazyDataURL(value) === null;
+
 export const parseDataURL = (url: TextValue): ParsedDataURL => {
-  if (isLazyText(url)) return parseLazyDataURL(url);
+  if (isLazyText(url)) {
+    const parsed = tryParseLazyDataURL(url);
+    if (parsed === null) {
+      throw new TranslateInputException('Lazy data URL requires unspilling before parsing.');
+    }
+    return parsed;
+  }
   const match = DATA_URL.exec(url);
   if (match === null) throw new TranslateInputException(`Expected a data URL, got '${url.slice(0, 32)}'.`);
   const header = match[1]!;

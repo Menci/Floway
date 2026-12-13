@@ -15,7 +15,7 @@ export const openaiResponsesPayloadFromSegments = (
   turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<readonly CanonicalOpenAIResponsesInputItem[]>)[],
 ): CanonicalOpenAIResponsesPayload<TextValue> => {
   const input: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
-  let instructions: string | undefined;
+  let instructions: TextValue | undefined;
   for (const piece of segmentTurns(turns)) {
     if (piece.kind === 'restored') { input.push(...piece.turn); continue; }
     const segment = openaiResponsesConversationFromIR(piece.turns, piece.leading);

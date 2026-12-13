@@ -14,10 +14,10 @@ import {
   type AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
-  asWireText,
   isTextValue,
-  loadLazyText,
+  unspillLazyText,
   type LazyTextBlobStore,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   formatBufferedBodySnippet,
@@ -67,8 +67,8 @@ export const claudeImageCaps = (upstreamModelId: string): SizeCaps => {
     : STANDARD_CLAUDE_CAPS;
 };
 
-const collectImageBlocks = (messages: readonly AnthropicMessagesMessage[]): AnthropicMessagesImageBlock[] => {
-  const blocks: AnthropicMessagesImageBlock[] = [];
+const collectImageBlocks = (messages: readonly AnthropicMessagesMessage<TextValue>[]): AnthropicMessagesImageBlock<TextValue>[] => {
+  const blocks: AnthropicMessagesImageBlock<TextValue>[] = [];
   for (const message of messages) {
     if (!Array.isArray(message.content)) continue;
     for (const block of message.content) {
@@ -83,9 +83,9 @@ const collectImageBlocks = (messages: readonly AnthropicMessagesMessage[]): Anth
   return blocks;
 };
 
-const rewriteImageBlock = <TBlock extends AnthropicMessagesInputContentBlock>(
+const rewriteImageBlock = <TBlock extends AnthropicMessagesInputContentBlock<TextValue>>(
   block: TBlock,
-  compressedData: ReadonlyMap<AnthropicMessagesImageBlock, string>,
+  compressedData: ReadonlyMap<AnthropicMessagesImageBlock<TextValue>, string>,
 ): TBlock => {
   if (block.type === 'image') {
     const data = compressedData.get(block);
@@ -113,9 +113,9 @@ const rewriteImageBlock = <TBlock extends AnthropicMessagesInputContentBlock>(
 };
 
 const rewriteMessageImages = (
-  message: AnthropicMessagesMessage,
-  compressedData: ReadonlyMap<AnthropicMessagesImageBlock, string>,
-): AnthropicMessagesMessage => {
+  message: AnthropicMessagesMessage<TextValue>,
+  compressedData: ReadonlyMap<AnthropicMessagesImageBlock<TextValue>, string>,
+): AnthropicMessagesMessage<TextValue> => {
   if (!Array.isArray(message.content)) return message;
   let changed = false;
   if (message.role === 'assistant') {
@@ -140,23 +140,23 @@ const rewriteMessageImages = (
 // long-lived upstream SSE stream starts — so source base64 strings are not
 // retained on heap during streaming.
 export const compressAnthropicInlineImages = async (
-  body: AnthropicMessagesPayload,
+  body: AnthropicMessagesPayload<TextValue>,
   upstreamModelId: string,
   imageProcessor: ImageProcessor,
   fileStore?: LazyTextBlobStore,
-): Promise<AnthropicMessagesPayload> => {
+): Promise<AnthropicMessagesPayload<TextValue>> => {
   const blocks = collectImageBlocks(body.messages);
   if (blocks.length === 0) return body;
 
   const caps = claudeImageCaps(upstreamModelId);
   const targetSize: ImageSizeCalculator = source => fitWithin(source, caps);
   const compress = memoizedBase64Compressor(targetSize, imageProcessor);
-  const compressedData = new Map<AnthropicMessagesImageBlock, string>();
+  const compressedData = new Map<AnthropicMessagesImageBlock<TextValue>, string>();
   const blobCache = new Map<string, Promise<string>>();
   await Promise.all(
     blocks.map(async block => {
       if (block.source.type !== 'base64') throw new Error('Image compressor received a non-base64 source');
-      const rawData = await loadLazyText(block.source.data, fileStore, blobCache);
+      const rawData = await unspillLazyText(block.source.data, fileStore, blobCache);
       compressedData.set(block, await compress(rawData));
     }),
   );
@@ -175,7 +175,7 @@ const isAnthropicMessagesThinkingDisplay = (value: unknown): value is AnthropicM
   value === 'omitted' || value === 'summarized' || value === 'full';
 
 export const resolveAnthropicMessagesDownstreamThinkingDisplay = (
-  body: Pick<AnthropicMessagesPayload, 'thinking'>,
+  body: Pick<AnthropicMessagesPayload<TextValue>, 'thinking'>,
   upstreamModelId: string,
 ): AnthropicMessagesThinkingDisplay | undefined => {
   const thinking = body.thinking;
@@ -198,9 +198,9 @@ export const resolveAnthropicMessagesDownstreamThinkingDisplay = (
 // - https://github.com/microsoft/vscode-copilot-release/issues/7640
 // - https://github.com/anthropics/claude-code/issues/46987
 export const promoteAnthropicThinkingDisplay = (
-  body: AnthropicMessagesPayload,
+  body: AnthropicMessagesPayload<TextValue>,
   upstreamModelId: string,
-): { readonly body: AnthropicMessagesPayload; readonly shouldExposeOmitted: boolean } => {
+): { readonly body: AnthropicMessagesPayload<TextValue>; readonly shouldExposeOmitted: boolean } => {
   const downstreamDisplay = resolveAnthropicMessagesDownstreamThinkingDisplay(body, upstreamModelId);
   const thinking = body.thinking;
   const hasActiveThinking = thinking?.type === 'enabled' || thinking?.type === 'adaptive';
@@ -247,8 +247,8 @@ export const omitThinkingTextFromEvent = (
 // verbatim so Copilot rejects invalid caller input directly.
 // https://docs.claude.com/en/build-with-claude/fast-mode
 export const stripKnownSpeed = (
-  body: AnthropicMessagesPayload,
-): { readonly body: AnthropicMessagesPayload; readonly stampFast: boolean } => {
+  body: AnthropicMessagesPayload<TextValue>,
+): { readonly body: AnthropicMessagesPayload<TextValue>; readonly stampFast: boolean } => {
   const speed = body.speed;
   const stampFast = speed === 'fast';
   if (speed === 'fast' || speed === 'standard') {
@@ -259,12 +259,12 @@ export const stripKnownSpeed = (
 };
 
 type CacheableBlock = Extract<
-  AnthropicMessagesUserContentBlock | AnthropicMessagesAssistantInputContentBlock,
+  AnthropicMessagesUserContentBlock<TextValue> | AnthropicMessagesAssistantInputContentBlock<TextValue>,
   { cache_control?: unknown }
 >;
 
 const isCacheableBlock = (
-  block: AnthropicMessagesUserContentBlock | AnthropicMessagesAssistantInputContentBlock,
+  block: AnthropicMessagesUserContentBlock<TextValue> | AnthropicMessagesAssistantInputContentBlock<TextValue>,
 ): block is CacheableBlock =>
   block.type === 'text' || block.type === 'image' || block.type === 'tool_use' || block.type === 'tool_result';
 
@@ -273,8 +273,8 @@ const isCacheableBlock = (
 // with `Extra inputs are not permitted`).
 // https://github.com/anthropics/anthropic-sdk-typescript/blob/a53f60d59ca904f3e79296586642aac3ce68ae02/src/resources/messages/messages.ts#L2909-L2913
 // https://github.com/caozhiyuan/copilot-api/issues/269
-export const applyTopLevelCacheControl = (body: AnthropicMessagesPayload): AnthropicMessagesPayload => {
-  const { cache_control: topLevel, ...withoutTopLevel } = body as AnthropicMessagesPayload & {
+export const applyTopLevelCacheControl = (body: AnthropicMessagesPayload<TextValue>): AnthropicMessagesPayload<TextValue> => {
+  const { cache_control: topLevel, ...withoutTopLevel } = body as AnthropicMessagesPayload<TextValue> & {
     cache_control?: { type: 'ephemeral' };
   };
   if (topLevel === undefined) return body;
@@ -283,11 +283,11 @@ export const applyTopLevelCacheControl = (body: AnthropicMessagesPayload): Anthr
     const message = withoutTopLevel.messages[m]!;
 
     if (isTextValue(message.content)) {
-      const block: AnthropicMessagesTextBlockParam = { type: 'text', text: asWireText(message.content), cache_control: topLevel };
+      const block: AnthropicMessagesTextBlockParam<TextValue> = { type: 'text', text: message.content, cache_control: topLevel };
       const updatedMessage = {
         ...message,
         content: [block],
-      } as AnthropicMessagesMessage;
+      } as AnthropicMessagesMessage<TextValue>;
       const messages = withoutTopLevel.messages.map((item, idx) => (idx === m ? updatedMessage : item));
       return { ...withoutTopLevel, messages };
     }
@@ -300,7 +300,7 @@ export const applyTopLevelCacheControl = (body: AnthropicMessagesPayload): Anthr
       }
       const updatedBlock = { ...block, cache_control: topLevel };
       const content = message.content.map((item, idx) => (idx === b ? updatedBlock : item));
-      const updatedMessage = { ...message, content } as AnthropicMessagesMessage;
+      const updatedMessage = { ...message, content } as AnthropicMessagesMessage<TextValue>;
       const messages = withoutTopLevel.messages.map((item, idx) => (idx === m ? updatedMessage : item));
       return { ...withoutTopLevel, messages };
     }
@@ -355,7 +355,7 @@ const stripExtensionsFromContentBlock = <T>(block: T): T => {
 // https://github.com/caozhiyuan/copilot-api/issues/143
 // https://github.com/caozhiyuan/copilot-api/issues/144
 // https://github.com/caozhiyuan/copilot-api/issues/269
-export const stripCacheControlExtensions = (body: AnthropicMessagesPayload): AnthropicMessagesPayload => {
+export const stripCacheControlExtensions = (body: AnthropicMessagesPayload<TextValue>): AnthropicMessagesPayload<TextValue> => {
   const system = Array.isArray(body.system)
     ? mapIfChanged(body.system, stripExtensionsFromBlock)
     : body.system;
@@ -383,7 +383,7 @@ export const stripCacheControlExtensions = (body: AnthropicMessagesPayload): Ant
 
 // Copilot rejects `tools[N].eager_input_streaming` with `Extra inputs are not permitted`.
 // https://github.com/anthropics/anthropic-sdk-typescript/blob/a53f60d59ca904f3e79296586642aac3ce68ae02/src/resources/messages/messages.ts#L1761
-export const stripEagerInputStreaming = (body: AnthropicMessagesPayload): AnthropicMessagesPayload => {
+export const stripEagerInputStreaming = (body: AnthropicMessagesPayload<TextValue>): AnthropicMessagesPayload<TextValue> => {
   const tools = body.tools;
   if (!tools?.some(tool => 'eager_input_streaming' in tool)) return body;
 

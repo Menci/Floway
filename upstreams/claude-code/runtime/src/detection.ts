@@ -1,5 +1,6 @@
 import { logWarn } from './log.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { TextValue } from '@floway-dev/protocols/common';
 
 // Decide whether an inbound /v1/messages request is already shaped like a
 // real Claude Code session and can pass through unmodified, or whether it
@@ -128,10 +129,10 @@ const looksLikeBillingBlock = (text: string): boolean =>
 
 // Real Claude Code's periodic connectivity probe carries max_tokens=1 against
 // a Haiku wire model id and omits `system` and `metadata.user_id`.
-const detectHaikuProbe = (upstreamModelId: string, body: AnthropicMessagesPayload): boolean =>
+const detectHaikuProbe = (upstreamModelId: string, body: AnthropicMessagesPayload<TextValue>): boolean =>
   upstreamModelId.includes('haiku') && body.max_tokens === 1;
 
-const extractSystemTexts = (body: AnthropicMessagesPayload): string[] => {
+const extractSystemTexts = (body: AnthropicMessagesPayload<TextValue>): string[] => {
   const { system } = body;
   if (!system) return [];
   if (typeof system === 'string') return [system];
@@ -146,7 +147,7 @@ const extractSystemTexts = (body: AnthropicMessagesPayload): string[] => {
 
 export interface ClaudeCodeShapedRequestInput {
   headers: Headers;
-  body: AnthropicMessagesPayload;
+  body: AnthropicMessagesPayload<TextValue>;
   upstreamModelId: string;
 }
 

@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
 
 import {
+  dataUrlNeedsUnspill,
   isDataURL,
-  needsLazyDataURLLoad,
   parseDataURL,
   toBase64DataURL,
   urlScheme,
@@ -41,19 +41,19 @@ test('decodes base64 and percent-encoded data URLs including case-insensitive sc
   expect(() => parseDataURL('https://example.com/a.png')).toThrow(TranslateInputException);
 });
 
-test('splits and reassembles LazyText base64 data URLs without loading blobs', () => {
+test('splits and reassembles LazyText base64 data URLs without unspilling blobs', () => {
   const rawBase64 = createLazyText([{ kind: 'blob', blob: fakeBlob('base64-binary') }]);
   expect(isLazyText(rawBase64)).toBe(true);
   expect(isDataURL(rawBase64)).toBe(false);
   expect(urlScheme(rawBase64)).toBe('');
-  expect(needsLazyDataURLLoad(rawBase64)).toBe(false);
+  expect(dataUrlNeedsUnspill(rawBase64)).toBe(false);
   expect(() => parseDataURL(rawBase64)).toThrow(TranslateInputException);
 
   const lazyDataUrl = toBase64DataURL('image/png', rawBase64);
   expect(isLazyText(lazyDataUrl)).toBe(true);
   expect(isDataURL(lazyDataUrl)).toBe(true);
   expect(urlScheme(lazyDataUrl)).toBe('data');
-  expect(needsLazyDataURLLoad(lazyDataUrl)).toBe(false);
+  expect(dataUrlNeedsUnspill(lazyDataUrl)).toBe(false);
 
   const parsed = parseDataURL(lazyDataUrl);
   expect(parsed.media_type).toBe('image/png');
@@ -65,7 +65,7 @@ test('splits and reassembles LazyText base64 data URLs without loading blobs', (
     { kind: 'blob', blob: fakeBlob('base64-binary') },
   ]);
   expect(isDataURL(withParams)).toBe(true);
-  expect(needsLazyDataURLLoad(withParams)).toBe(false);
+  expect(dataUrlNeedsUnspill(withParams)).toBe(false);
   const parsedWithParams = parseDataURL(withParams);
   expect(parsedWithParams.media_type).toBe('image/png;charset=utf-8');
   expect(isLazyText(parsedWithParams.data)).toBe(true);
@@ -74,14 +74,14 @@ test('splits and reassembles LazyText base64 data URLs without loading blobs', (
     { kind: 'inline', text: 'data:;base64,' },
     { kind: 'blob', blob: fakeBlob('base64-binary') },
   ]);
-  expect(needsLazyDataURLLoad(emptyMime)).toBe(false);
+  expect(dataUrlNeedsUnspill(emptyMime)).toBe(false);
   expect(parseDataURL(emptyMime)).toEqual({ data: rawBase64 });
 
   const omittedTextPlainMime = createLazyText([
     { kind: 'inline', text: 'data:;charset=utf-8;base64,' },
     { kind: 'blob', blob: fakeBlob('base64-binary') },
   ]);
-  expect(needsLazyDataURLLoad(omittedTextPlainMime)).toBe(false);
+  expect(dataUrlNeedsUnspill(omittedTextPlainMime)).toBe(false);
   expect(parseDataURL(omittedTextPlainMime)).toEqual({
     media_type: 'text/plain;charset=utf-8',
     data: rawBase64,
@@ -93,27 +93,27 @@ test('splits and reassembles LazyText base64 data URLs without loading blobs', (
   ]);
   expect(isDataURL(lazyHttps)).toBe(false);
   expect(urlScheme(lazyHttps)).toBe('https');
-  expect(needsLazyDataURLLoad(lazyHttps)).toBe(false);
+  expect(dataUrlNeedsUnspill(lazyHttps)).toBe(false);
   expect(() => parseDataURL(lazyHttps)).toThrow(TranslateInputException);
 
   const percentEncoded = createLazyText([
     { kind: 'inline', text: 'data:image/png;base64,aGVs%3D' },
     { kind: 'blob', blob: fakeBlob('base64-binary') },
   ]);
-  expect(needsLazyDataURLLoad(percentEncoded)).toBe(true);
+  expect(dataUrlNeedsUnspill(percentEncoded)).toBe(true);
   expect(() => parseDataURL(percentEncoded)).toThrow(TranslateInputException);
 
   const nonBase64 = createLazyText([
     { kind: 'inline', text: 'data:text/plain,' },
     { kind: 'blob', blob: fakeBlob('utf8') },
   ]);
-  expect(needsLazyDataURLLoad(nonBase64)).toBe(true);
+  expect(dataUrlNeedsUnspill(nonBase64)).toBe(true);
   expect(() => parseDataURL(nonBase64)).toThrow(TranslateInputException);
 
   const utf8Base64 = createLazyText([
     { kind: 'inline', text: 'data:image/png;base64,' },
     { kind: 'blob', blob: fakeBlob('utf8') },
   ]);
-  expect(needsLazyDataURLLoad(utf8Base64)).toBe(true);
+  expect(dataUrlNeedsUnspill(utf8Base64)).toBe(true);
   expect(() => parseDataURL(utf8Base64)).toThrow(TranslateInputException);
 });

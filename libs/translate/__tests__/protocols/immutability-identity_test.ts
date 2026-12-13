@@ -83,7 +83,7 @@ interface ExtractedTargetSchemas {
   readonly outputSchema: Record<string, unknown>;
 }
 
-const extractFromAnthropic = (target: AnthropicMessagesPayload): ExtractedTargetSchemas => {
+const extractFromAnthropic = (target: AnthropicMessagesPayload<TextValue>): ExtractedTargetSchemas => {
   const tool = target.tools?.[0];
   if (tool === undefined || (tool.type !== undefined && tool.type !== 'custom')) throw new Error('expected custom tool');
   const format = target.output_config?.format;
@@ -91,7 +91,7 @@ const extractFromAnthropic = (target: AnthropicMessagesPayload): ExtractedTarget
   return { toolSchema: tool.input_schema, outputSchema: format.schema };
 };
 
-const extractFromChat = (target: OpenAIChatCompletionsPayloadEx): ExtractedTargetSchemas => {
+const extractFromChat = (target: OpenAIChatCompletionsPayloadEx<TextValue>): ExtractedTargetSchemas => {
   const tool = target.tools?.[0];
   if (tool?.type !== 'function' || tool.function.parameters === undefined) throw new Error('expected function tool');
   const format = target.response_format;
@@ -107,7 +107,7 @@ const extractFromResponses = (target: CanonicalOpenAIResponsesPayload<TextValue>
   return { toolSchema: tool.parameters, outputSchema: format.schema as Record<string, unknown> };
 };
 
-const extractFromGemini = (target: GeminiGenerateContentPayload): ExtractedTargetSchemas => {
+const extractFromGemini = (target: GeminiGenerateContentPayload<TextValue>): ExtractedTargetSchemas => {
   const declaration = target.tools?.[0]?.functionDeclarations?.[0];
   if (declaration?.parametersJsonSchema === undefined) throw new Error('expected parametersJsonSchema');
   const responseSchema = target.generationConfig?.responseJsonSchema;

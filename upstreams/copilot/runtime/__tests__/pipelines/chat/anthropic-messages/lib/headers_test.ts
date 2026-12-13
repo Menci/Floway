@@ -12,7 +12,7 @@ import {
 } from '../../../../../src/pipelines/chat/anthropic-messages/lib/headers.ts';
 import { getHeader, hasHeader } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { createLazyText } from '@floway-dev/protocols/common';
+import { createLazyText, type TextValue } from '@floway-dev/protocols/common';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const COMPACT_LAST_MESSAGE_TEXT =
@@ -20,7 +20,7 @@ const COMPACT_LAST_MESSAGE_TEXT =
   'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n' +
   'Pending Tasks:\n- finish refactor\n\nCurrent Work:\n- reviewing diff';
 
-const basePayload = (overrides: Partial<AnthropicMessagesPayload> = {}): AnthropicMessagesPayload => ({
+const basePayload = (overrides: Partial<AnthropicMessagesPayload<TextValue>> = {}): AnthropicMessagesPayload<TextValue> => ({
   max_tokens: 10,
   messages: [{ role: 'user', content: 'hi' }],
   ...overrides,
@@ -179,7 +179,7 @@ test('deriveAnthropicMessagesWireHeaders handles LazyText message content and sy
       sha256: 'd'.repeat(64),
       jsonEscapedPolyHash: { hash: 3n, byteLength: 12 },
     },
-  }]) as unknown as string;
+  }]);
 
   const stringContentPayload = basePayload({
     system: [{ type: 'text', text: lazy }],

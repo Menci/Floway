@@ -13,12 +13,12 @@ export const WEB_SEARCH_HOSTED_TYPE_NAMES = [
   'web_search_preview_2025_03_11',
 ] as const;
 
-export const collectOpenAIResponsesToolEntries = (
+export const collectOpenAIResponsesToolEntries = <TText extends TextValue = string>(
   payload: {
-    readonly tools?: CanonicalOpenAIResponsesPayload<TextValue>['tools'];
-    readonly input?: CanonicalOpenAIResponsesPayload<TextValue>['input'];
+    readonly tools?: CanonicalOpenAIResponsesPayload<TText>['tools'];
+    readonly input?: CanonicalOpenAIResponsesPayload<TText>['input'];
   },
-): Array<{ tool: OpenAIResponsesTool; path: string }> => [
+): Array<{ tool: OpenAIResponsesTool<string | TText>; path: string }> => [
   ...(payload.tools ?? []).map((tool, index) => ({ tool, path: `tools[${index}]` })),
   ...(payload.input ?? []).flatMap((item, inputIndex) =>
     item.type === 'additional_tools' || item.type === 'tool_search_output'
@@ -26,19 +26,28 @@ export const collectOpenAIResponsesToolEntries = (
       : []),
 ];
 
-export const collectOpenAIResponsesTools = (
+export const collectOpenAIResponsesTools = <TText extends TextValue = string>(
   payload: {
-    readonly tools?: CanonicalOpenAIResponsesPayload<TextValue>['tools'];
-    readonly input?: CanonicalOpenAIResponsesPayload<TextValue>['input'];
+    readonly tools?: CanonicalOpenAIResponsesPayload<TText>['tools'];
+    readonly input?: CanonicalOpenAIResponsesPayload<TText>['input'];
   },
-): OpenAIResponsesTool[] =>
+): OpenAIResponsesTool<string | TText>[] =>
   collectOpenAIResponsesToolEntries(payload).map(entry => entry.tool);
 
-export const mapOpenAIResponsesTools = <TText extends TextValue = string>(
-  payload: CanonicalOpenAIResponsesPayload<TText>,
+export function mapOpenAIResponsesTools(
+  payload: CanonicalOpenAIResponsesPayload,
   transform: (tool: OpenAIResponsesTool) => OpenAIResponsesTool,
-): CanonicalOpenAIResponsesPayload<TText> => {
-  const mapTools = (tools: OpenAIResponsesTool[]): OpenAIResponsesTool[] => tools.map(transform);
+): CanonicalOpenAIResponsesPayload;
+export function mapOpenAIResponsesTools<TText extends TextValue>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+  transform: <ToolText extends TextValue>(tool: OpenAIResponsesTool<ToolText>) => OpenAIResponsesTool<ToolText>,
+): CanonicalOpenAIResponsesPayload<TText>;
+export function mapOpenAIResponsesTools<TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+  transform: (tool: OpenAIResponsesTool<TText>) => OpenAIResponsesTool<TText>,
+): CanonicalOpenAIResponsesPayload<TText> {
+  const mapTools = <ToolText extends TextValue>(tools: OpenAIResponsesTool<ToolText>[]): OpenAIResponsesTool<ToolText>[] =>
+    tools.map(tool => transform(tool as OpenAIResponsesTool<TText>) as OpenAIResponsesTool<ToolText>);
   const input = payload.input.map(item => {
     switch (item.type) {
     case 'additional_tools':
@@ -53,13 +62,13 @@ export const mapOpenAIResponsesTools = <TText extends TextValue = string>(
     input,
     ...(Array.isArray(payload.tools) ? { tools: mapTools(payload.tools) } : {}),
   };
-};
+}
 
 // OpenAI Responses removed the former minLength on namespace tool descriptions
 // and now permits an empty string. Upstreams that still enforce the older
 // schema constraint call this helper to supply a deterministic description.
 // https://github.com/openai/openai-openapi/commit/466c74a42f51c02f1927bc666815251dc53845dc
-const fillEmptyNamespaceDescription = (tool: OpenAIResponsesTool): OpenAIResponsesTool =>
+const fillEmptyNamespaceDescription = <TText extends TextValue>(tool: OpenAIResponsesTool<TText>): OpenAIResponsesTool<TText> =>
   tool.type === 'namespace' && tool.description === ''
     ? { ...tool, description: `Tools in the ${tool.name} namespace.` }
     : tool;

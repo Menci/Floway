@@ -11,8 +11,11 @@ import {
   type OpaqueBlobIngressAction,
 } from '../../common/index.ts';
 import {
+  isTextValue,
+  isTextValueNonEmpty,
   OPAQUE_BLOB_AFFINITY,
   type OpaqueBlobCompatibilityIdentity,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentContentEx,
@@ -26,21 +29,21 @@ interface GeminiGenerateContentBlobLocation {
   readonly decoded: DecodedAffinityBlob;
 }
 
-const hasPartContent = (part: GeminiGenerateContentPartEx): boolean => {
+const hasPartContent = (part: GeminiGenerateContentPartEx<TextValue>): boolean => {
   const { text, thought: _thought, thoughtSignature: _signature, ...data } = part;
-  return (typeof text === 'string' && text.length > 0) || Object.keys(data).length > 0;
+  return (isTextValue(text) && isTextValueNonEmpty(text)) || Object.keys(data).length > 0;
 };
 
-const stripGeminiPartAffinity = (part: GeminiGenerateContentPartEx): GeminiGenerateContentPartEx => {
+const stripGeminiPartAffinity = <TText extends TextValue>(part: GeminiGenerateContentPartEx<TText>): GeminiGenerateContentPartEx<TText> => {
   if (!(OPAQUE_BLOB_AFFINITY in part)) return part;
   const { [OPAQUE_BLOB_AFFINITY]: _affinity, ...clean } = part;
-  return clean as GeminiGenerateContentPartEx;
+  return clean as GeminiGenerateContentPartEx<TText>;
 };
 
-export const unwrapGeminiGenerateContentAffinity = async (
-  payload: GeminiGenerateContentPayloadEx,
+export const unwrapGeminiGenerateContentAffinity = async <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayloadEx<TText>,
   codec: AffinityCodec,
-): Promise<AffinityUnwrapResult<GeminiGenerateContentPayloadEx>> => {
+): Promise<AffinityUnwrapResult<GeminiGenerateContentPayloadEx<TText>>> => {
   const locations: GeminiGenerateContentBlobLocation[] = [];
   let hasOwned = false;
 
@@ -73,10 +76,10 @@ export const unwrapGeminiGenerateContentAffinity = async (
     map.set(location.partIndex, location.decoded);
   }
 
-  const annotatedContents: GeminiGenerateContentContentEx[] = payload.contents.map((content, contentIndex) => {
+  const annotatedContents: GeminiGenerateContentContentEx<TText>[] = payload.contents.map((content, contentIndex) => {
     const ownedParts = ownedByContent.get(contentIndex);
     if (ownedParts === undefined || content.parts === undefined) return content;
-    const nextParts = content.parts.map((part, partIndex): GeminiGenerateContentPartEx => {
+    const nextParts = content.parts.map((part, partIndex): GeminiGenerateContentPartEx<TText> => {
       const decoded = ownedParts.get(partIndex);
       if (decoded === undefined) return part;
       return {
@@ -115,16 +118,16 @@ export const unwrapGeminiGenerateContentAffinity = async (
   };
 };
 
-export const projectGeminiGenerateContentAffinityIngress = (
-  payload: GeminiGenerateContentPayloadEx,
+export const projectGeminiGenerateContentAffinityIngress = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayloadEx<TText>,
   target: OpaqueBlobCompatibilityIdentity,
-): GeminiGenerateContentPayloadEx => {
+): GeminiGenerateContentPayloadEx<TText> => {
   const hasAnnotated = (payload.contents ?? []).some(content =>
     content.role === 'model'
     && (content.parts ?? []).some(part => OPAQUE_BLOB_AFFINITY in part));
   if (!hasAnnotated) return payload;
 
-  const nextContents: GeminiGenerateContentContentEx[] = [];
+  const nextContents: GeminiGenerateContentContentEx<TText>[] = [];
   for (const content of payload.contents) {
     if (
       content.role !== 'model'
@@ -149,15 +152,15 @@ export const projectGeminiGenerateContentAffinityIngress = (
       projections,
       part => part.thought === true && part.functionCall === undefined && part.functionResponse === undefined,
     );
-    const nextParts = content.parts.flatMap((part, partIndex): GeminiGenerateContentPartEx[] => {
+    const nextParts = content.parts.flatMap((part, partIndex): GeminiGenerateContentPartEx<TText>[] => {
       if (dropped.has(partIndex)) return [];
       const clean = stripGeminiPartAffinity(part);
       if (part[OPAQUE_BLOB_AFFINITY]?.thoughtSignature === undefined) return [clean];
       const action = projections.get(partIndex)!;
       if (action.kind === 'preserve') return [{ ...clean, thoughtSignature: action.value }];
       const { thoughtSignature: _signature, ...replacement } = clean;
-      return hasPartContent(replacement as GeminiGenerateContentPartEx)
-        ? [replacement as GeminiGenerateContentPartEx]
+      return hasPartContent(replacement as GeminiGenerateContentPartEx<TText>)
+        ? [replacement as GeminiGenerateContentPartEx<TText>]
         : [];
     });
 

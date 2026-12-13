@@ -32,7 +32,7 @@ describe('Claude Code mimicry transforms', () => {
     expect(out.temperature).toBe(1);
   });
 
-  test('synthesizeMetadataUserId emits deterministic JSON user_id and runs before hoist', () => {
+  test('synthesizeMetadataUserId emits deterministic JSON user_id and runs before hoist', async () => {
     const out = synthesizeMetadataUserId({
       max_tokens: 16,
       messages: [{ role: 'user', content: 'hello' }],
@@ -53,12 +53,12 @@ describe('Claude Code mimicry transforms', () => {
     // distinct session IDs because synthesize runs before hoist.
     const model = stubUpstreamModel({ endpoints: { anthropicMessages: {} } });
     const sharedSystem = 'You are a careful research assistant. Always cite sources.';
-    const a = applyClaudeCodeMimicry({
+    const a = await applyClaudeCodeMimicry({
       max_tokens: 1,
       system: sharedSystem,
       messages: [{ role: 'user', content: 'What is the capital of France?' }],
     }, model, 'up_test');
-    const b = applyClaudeCodeMimicry({
+    const b = await applyClaudeCodeMimicry({
       max_tokens: 1,
       system: sharedSystem,
       messages: [{ role: 'user', content: 'Who wrote The Great Gatsby?' }],

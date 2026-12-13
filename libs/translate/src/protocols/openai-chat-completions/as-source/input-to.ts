@@ -47,7 +47,7 @@ interface OpenAIChatCompletionsInputContext {
 // A legacy call and result correlate by name and occurrence. Reserve modern
 // ids before choosing their synthetic spelling, including ids later in history.
 // This inventory also advances across assistant turns restored without the IR.
-const openaiChatCompletionsInputContext = (payload: OpenAIChatCompletionsPayloadEx): OpenAIChatCompletionsInputContext => {
+const openaiChatCompletionsInputContext = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): OpenAIChatCompletionsInputContext => {
   const claimed = new Set(payload.messages.flatMap(message => message.role === 'assistant' ? (message.tool_calls ?? []).map(call => call.id) : []));
   const occurrences = new Map<string, string[]>();
   const calls = new Map<string, number>();
@@ -73,7 +73,7 @@ const openaiChatCompletionsInputContext = (payload: OpenAIChatCompletionsPayload
   return { callKinds: openaiChatCompletionsCallKinds(payload), legacyIds };
 };
 
-const userContentPart = (part: OpenAIChatCompletionsUserContentPart): IRInputUserContentPart => {
+const userContentPart = (part: OpenAIChatCompletionsUserContentPart<TextValue>): IRInputUserContentPart => {
   switch (part.type) {
   case 'text':
     return { type: 'text', text: part.text };
@@ -152,7 +152,7 @@ const assistantItems = (turn: Extract<OpenAIChatCompletionsConversationTurn, { r
  * Call kinds keyed by call ID. A Chat `tool` message does not state which kind
  * it answers; only the preceding assistant message's `tool_calls` do.
  */
-const openaiChatCompletionsCallKinds = (payload: OpenAIChatCompletionsPayloadEx): ReadonlyMap<string, 'function' | 'custom'> => {
+const openaiChatCompletionsCallKinds = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): ReadonlyMap<string, 'function' | 'custom'> => {
   const kinds = new Map<string, 'function' | 'custom'>();
   for (const message of payload.messages) {
     if (message.role !== 'assistant') continue;
@@ -264,7 +264,7 @@ const toolChoiceToIR = (choice: NonNullable<OpenAIChatCompletionsPayloadEx['tool
   return selectionToIR(choice);
 };
 
-const openaiChatCompletionsToolsToIR = (payload: OpenAIChatCompletionsPayloadEx): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
+const openaiChatCompletionsToolsToIR = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
   const declarations = payload.tools ?? payload.functions?.map(fn => ({ type: 'function' as const, function: fn }));
   const tools = declarations?.map(toolToIR);
   const legacyChoice = payload.function_call;
@@ -277,12 +277,12 @@ const openaiChatCompletionsToolsToIR = (payload: OpenAIChatCompletionsPayloadEx)
   };
 };
 
-const openaiChatCompletionsRequestToIR = (payload: OpenAIChatCompletionsPayloadEx): IRInputRequestHeader => ({
+const openaiChatCompletionsRequestToIR = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): IRInputRequestHeader => ({
   settings: openaiChatCompletionsSettingsToIR(payload),
   ...openaiChatCompletionsToolsToIR(payload),
 });
 
-const openaiChatCompletionsSettingsToIR = (payload: OpenAIChatCompletionsPayloadEx): IRInputSettings => {
+const openaiChatCompletionsSettingsToIR = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): IRInputSettings => {
   if (payload.prompt_cache_options === null) {
     throw new TranslateInputException("Invalid 'prompt_cache_options': expected an object when present.");
   }
@@ -337,7 +337,7 @@ const openaiChatCompletionsCallIds = (turn: OpenAIChatCompletionsSourceAssistant
   ...(turn.tool_calls?.map(call => call.id) ?? []),
 ];
 
-export const readOpenAIChatCompletionsRequest = (payload: OpenAIChatCompletionsPayloadEx): SourceReading<OpenAIChatCompletionsSourceAssistantTurn> => {
+export const readOpenAIChatCompletionsRequest = (payload: OpenAIChatCompletionsPayloadEx<TextValue>): SourceReading<OpenAIChatCompletionsSourceAssistantTurn> => {
   const context = openaiChatCompletionsInputContext(payload);
   let messageIndex = 0;
   return {

@@ -23,6 +23,7 @@ import {
   encodeHex,
   isLazyText,
   type LazyTextBlobStore,
+  type TextValue,
 } from '@floway-dev/protocols/common';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
@@ -297,7 +298,7 @@ test('stripEagerInputStreaming strips eager_input_streaming from tools copy-on-w
   assertEquals(result.tools?.[1], { name: 'streamed', input_schema: { type: 'object' } });
 });
 
-test('compressAnthropicInlineImages loads LazyText base64 images via fileStore and applyTopLevelCacheControl wraps LazyText message content', async () => {
+test('compressAnthropicInlineImages unspills LazyText base64 images via fileStore and applyTopLevelCacheControl wraps LazyText message content', async () => {
   const rawBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
   const base64 = encodeBase64(rawBytes);
   const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', rawBytes)));
@@ -327,16 +328,16 @@ test('compressAnthropicInlineImages loads LazyText base64 images via fileStore a
   }]);
 
   const { processor } = spyProcessor();
-  const payload: AnthropicMessagesPayload = {
+  const payload: AnthropicMessagesPayload<TextValue> = {
     max_tokens: 10,
     messages: [{
       role: 'user',
-      content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: lazyImageData as unknown as string } }],
+      content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: lazyImageData } }],
     }],
   };
 
   await expect(compressAnthropicInlineImages(payload, 'claude-sonnet-4-6', processor))
-    .rejects.toThrow('Cannot load LazyText without a fileStore');
+    .rejects.toThrow('Cannot unspill LazyText without a fileStore');
 
   const compressed = await compressAnthropicInlineImages(payload, 'claude-sonnet-4-6', processor, fileStore);
   const blocks = compressed.messages[0]!.content;
@@ -361,8 +362,8 @@ test('compressAnthropicInlineImages loads LazyText base64 images via fileStore a
   const ported = applyTopLevelCacheControl({
     max_tokens: 10,
     cache_control: { type: 'ephemeral' },
-    messages: [{ role: 'user', content: lazyText as unknown as string }],
-  } as AnthropicMessagesPayload);
+    messages: [{ role: 'user', content: lazyText }],
+  } as AnthropicMessagesPayload<TextValue>);
   const portedContent = ported.messages[0]!.content;
   if (!Array.isArray(portedContent) || portedContent[0]?.type !== 'text') {
     throw new Error('expected text block array after porting cache_control');
