@@ -225,5 +225,5 @@ test('FileDumpStore streams gzip writes through putStream and gunzip reads throu
   // Missing file key from getStream surfaces an explicit error.
   const firstKey = putStreamSpy.mock.calls[0]![0];
   await files.deleteKeys([firstKey]);
-  await expect(store.get('key_x', record.meta.id)).rejects.toThrow(`dump body missing for key=${firstKey}`);
+  await expect(store.get('key_x', record.meta.id)).rejects.toThrow(firstKey);
 });

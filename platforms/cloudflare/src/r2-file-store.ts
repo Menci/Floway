@@ -1,4 +1,4 @@
-import type { FileStore, FileStorePutStreamOptions } from '@floway-dev/platform';
+import type { FileStore } from '@floway-dev/platform';
 
 export interface R2ObjectBodyLike {
   readonly body: ReadableStream<Uint8Array>;
@@ -33,8 +33,8 @@ const R2_BATCH_LIMIT = 1000;
 
 // Cloudflare R2 requires every multipart part except the final part to share
 // one uniform size of at least 5 MiB.
-// https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#r2multipartupload
-// https://developers.cloudflare.com/r2/platform/limits/
+// https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#r2multipartupload-definition
+// https://developers.cloudflare.com/r2/objects/multipart-objects/#part-size-limits
 const R2_MULTIPART_PART_SIZE = 5 * 1024 * 1024;
 
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
@@ -56,37 +56,11 @@ export class R2FileStore implements FileStore {
     await this.bucket.put(key, body);
   }
 
-  async putStream(
-    key: string,
-    body: ReadableStream<Uint8Array>,
-    options?: FileStorePutStreamOptions,
-  ): Promise<void> {
-    const contentLength = options?.contentLength;
-    if (contentLength !== undefined) {
-      if (!Number.isSafeInteger(contentLength) || contentLength < 0) {
-        throw new RangeError(`R2FileStore: invalid contentLength (${contentLength})`);
-      }
-      // R2Bucket.put rejects ReadableStreams without a runtime-known length;
-      // FixedLengthStream supplies fixed framing without buffering.
-      // https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#put
-      const fixed = new FixedLengthStream(contentLength);
-      const transfer = body.pipeTo(fixed.writable);
-      void transfer.catch(() => undefined);
-      try {
-        await this.bucket.put(key, fixed.readable);
-      } catch (error) {
-        await fixed.readable.cancel(error).catch(() => {});
-        throw error;
-      }
-      await transfer;
-      return;
-    }
-
+  async putStream(key: string, body: ReadableStream<Uint8Array>): Promise<void> {
     const reader = body.getReader();
     let pendingChunks: Uint8Array[] = [];
     let pendingBytes = 0;
     let multipart: R2MultipartUploadLike | null = null;
-    let completed = false;
     const uploadedParts: R2UploadedPartLike[] = [];
 
     try {
@@ -139,7 +113,6 @@ export class R2FileStore implements FileStore {
           );
         }
         await multipart.complete(uploadedParts);
-        completed = true;
       }
     } catch (error) {
       try {
@@ -147,7 +120,7 @@ export class R2FileStore implements FileStore {
       } catch {
         // Preserve the causal upload or stream error.
       }
-      if (multipart !== null && !completed) {
+      if (multipart !== null) {
         try {
           await multipart.abort();
         } catch {

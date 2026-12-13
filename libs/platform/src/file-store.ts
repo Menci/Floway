@@ -1,14 +1,6 @@
-export interface FileStorePutStreamOptions {
-  readonly contentLength?: number;
-}
-
 export interface FileStore {
   put(key: string, body: Uint8Array): Promise<void>;
-  putStream(
-    key: string,
-    body: ReadableStream<Uint8Array>,
-    options?: FileStorePutStreamOptions,
-  ): Promise<void>;
+  putStream(key: string, body: ReadableStream<Uint8Array>): Promise<void>;
   get(key: string): Promise<Uint8Array | null>;
   getStream(key: string): Promise<ReadableStream<Uint8Array> | null>;
   deleteKeys(keys: readonly string[]): Promise<void>;

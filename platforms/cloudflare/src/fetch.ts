@@ -1,5 +1,14 @@
 import { isReplayableBody, toRequestInit, type Fetcher } from '@floway-dev/http';
 
+interface FixedLengthStreamConstructor {
+  new(contentLength: number): {
+    readable: ReadableStream<Uint8Array>;
+    writable: WritableStream<ArrayBuffer | ArrayBufferView>;
+  };
+}
+
+declare const FixedLengthStream: FixedLengthStreamConstructor;
+
 export const cloudflareFetch: Fetcher = (url, init) => {
   const body = init.body;
   if (!isReplayableBody(body)) return fetch(url, toRequestInit(init, body));

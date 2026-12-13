@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 
 import {
   R2FileStore,
@@ -11,8 +11,6 @@ import { assertEquals } from '@floway-dev/test-utils';
 
 const MIB = 1024 * 1024;
 const R2_MIN_PART_SIZE = 5 * MIB;
-
-afterEach(() => vi.unstubAllGlobals());
 
 const streamFromChunks = (chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> => {
   let index = 0;
@@ -139,51 +137,11 @@ test('R2FileStore deletes exact keys in one R2 batch', async () => {
   assertEquals(bucket.deleteCalls, [['drop/a', 'missing']]);
 });
 
-test('R2FileStore putStream uses FixedLengthStream when contentLength is provided and getStream returns object body', async () => {
-  let observedLength: number | undefined;
-  vi.stubGlobal('FixedLengthStream', class extends TransformStream<ArrayBufferView, Uint8Array> {
-    constructor(contentLength: number) {
-      let seen = 0;
-      super({
-        transform(chunk, controller) {
-          const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-          seen += bytes.byteLength;
-          if (seen > contentLength) throw new TypeError('exceeded fixed length');
-          controller.enqueue(bytes);
-        },
-        flush() {
-          if (seen !== contentLength) throw new TypeError('short fixed length');
-        },
-      });
-      observedLength = contentLength;
-    }
-  });
-
+test('R2FileStore putStream uses a single put up to 5 MiB and getStream returns object body or null', async () => {
   const bucket = new FakeR2Bucket();
   const store = new R2FileStore(bucket);
-  const payload = new TextEncoder().encode('streamed-with-known-length');
 
-  await store.putStream('known/a.bin', streamFromChunks([payload.subarray(0, 8), payload.subarray(8)]), {
-    contentLength: payload.byteLength,
-  });
-
-  expect(observedLength).toBe(payload.byteLength);
-  expect(bucket.putCalls).toEqual([{ key: 'known/a.bin', wasStream: true }]);
-  expect(bucket.multiparts).toHaveLength(0);
-
-  const stream = await store.getStream('known/a.bin');
-  expect(stream).not.toBeNull();
-  assertEquals(await readStream(stream!), payload);
-  assertEquals(await store.getStream('known/missing.bin'), null);
-
-  await expect(
-    store.putStream('known/invalid.bin', streamFromChunks([]), { contentLength: -1 }),
-  ).rejects.toThrow(RangeError);
-});
-
-test('R2FileStore putStream uses a single put for unknown-length streams up to 5 MiB', async () => {
-  const bucket = new FakeR2Bucket();
-  const store = new R2FileStore(bucket);
+  assertEquals(await store.getStream('small/missing.bin'), null);
 
   await store.putStream('small/empty.bin', streamFromChunks([]));
   assertEquals(await store.get('small/empty.bin'), new Uint8Array(0));
@@ -201,10 +159,12 @@ test('R2FileStore putStream uses a single put for unknown-length streams up to 5
     { key: 'small/empty.bin', wasStream: false },
     { key: 'small/five-mib.bin', wasStream: false },
   ]);
-  const stored = await store.get('small/five-mib.bin');
-  expect(stored?.byteLength).toBe(R2_MIN_PART_SIZE);
-  expect(stored?.[0]).toBe(0x11);
-  expect(stored?.[R2_MIN_PART_SIZE - 1]).toBe(0x99);
+  const stream = await store.getStream('small/five-mib.bin');
+  expect(stream).not.toBeNull();
+  const stored = await readStream(stream!);
+  expect(stored.byteLength).toBe(R2_MIN_PART_SIZE);
+  expect(stored[0]).toBe(0x11);
+  expect(stored[R2_MIN_PART_SIZE - 1]).toBe(0x99);
 });
 
 test('R2FileStore putStream splits unknown-length streams over 5 MiB into uniform 5 MiB multipart parts', async () => {

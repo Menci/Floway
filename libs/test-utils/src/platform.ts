@@ -1,4 +1,4 @@
-import type { FileStore, FileStorePutStreamOptions, ImageProcessor } from '@floway-dev/platform';
+import type { FileStore, ImageProcessor } from '@floway-dev/platform';
 
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
   if (totalBytes === 0) return new Uint8Array(0);
@@ -19,15 +19,7 @@ export class MemoryFileStore implements FileStore {
     this.files.set(key, body.slice());
   }
 
-  async putStream(
-    key: string,
-    body: ReadableStream<Uint8Array>,
-    options?: FileStorePutStreamOptions,
-  ): Promise<void> {
-    const expectedLength = options?.contentLength;
-    if (expectedLength !== undefined && (!Number.isSafeInteger(expectedLength) || expectedLength < 0)) {
-      throw new RangeError(`MemoryFileStore: invalid contentLength (${expectedLength})`);
-    }
+  async putStream(key: string, body: ReadableStream<Uint8Array>): Promise<void> {
     const reader = body.getReader();
     const chunks: Uint8Array[] = [];
     let totalBytes = 0;
@@ -39,13 +31,7 @@ export class MemoryFileStore implements FileStore {
           throw new TypeError('MemoryFileStore: putStream yielded a non-Uint8Array chunk');
         }
         totalBytes += value.byteLength;
-        if (expectedLength !== undefined && totalBytes > expectedLength) {
-          throw new RangeError(`MemoryFileStore: stream exceeded declared contentLength (${expectedLength})`);
-        }
         if (value.byteLength > 0) chunks.push(value.slice());
-      }
-      if (expectedLength !== undefined && totalBytes !== expectedLength) {
-        throw new RangeError(`MemoryFileStore: stream ended at ${totalBytes} bytes, expected ${expectedLength}`);
       }
       this.files.set(key, concatChunks(chunks, totalBytes));
     } catch (error) {

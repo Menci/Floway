@@ -280,6 +280,40 @@ describe('sendHttp', () => {
     expect(dialFailRes.ok).toBe(false);
     expect(await dialFailCapturePromise!).toBe(expectedJson);
 
+    // 2b. Fetcher opens wireBody and rejects with a transport error without cancelling the
+    // wire stream: capture still detaches cleanly and drains the complete body without hanging.
+    let uncancelledFailCapturePromise: Promise<string> | null = null;
+    const uncancelledFailErr = new HttpTransportError(new Error('socket reset mid-upload'));
+    const uncancelledFailRes = await sendHttp({
+      upstreamId: 'up-open-fail',
+      url: 'https://api.example.test/v1/open-fail',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: largeValue },
+    }, {
+      fetcher: async (_url, init) => {
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+        const reader = init.body.open().getReader();
+        const first = await reader.read();
+        expect(first.done).toBe(false);
+        reader.releaseLock();
+        throw uncancelledFailErr;
+      },
+      signal: new AbortController().signal,
+      capture: request => {
+        uncancelledFailCapturePromise = new Response(request.body as ReadableStream<Uint8Array>).text();
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      },
+    });
+    expect(uncancelledFailRes.ok).toBe(false);
+    expect(await uncancelledFailCapturePromise!).toBe(expectedJson);
+
     // 3. Mid-upload abort closes capture cleanly without hanging or leaking rejections.
     const abortController = new AbortController();
     const abortReason = new DOMException('client disconnected', 'AbortError');

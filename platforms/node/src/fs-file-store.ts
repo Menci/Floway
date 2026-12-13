@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { mkdir, open, readFile, rm, writeFile, type FileHandle } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve, sep } from 'node:path';
 
-import type { FileStore, FileStorePutStreamOptions } from '@floway-dev/platform';
+import type { FileStore } from '@floway-dev/platform';
 
 const READ_CHUNK_SIZE = 64 * 1024;
 
@@ -37,31 +37,19 @@ export class FsFileStore implements FileStore {
     await writeFile(path, body);
   }
 
-  async putStream(
-    key: string,
-    body: ReadableStream<Uint8Array>,
-    options?: FileStorePutStreamOptions,
-  ): Promise<void> {
+  async putStream(key: string, body: ReadableStream<Uint8Array>): Promise<void> {
     const path = this.pathFor(key);
-    const expectedLength = options?.contentLength;
-    if (expectedLength !== undefined && (!Number.isSafeInteger(expectedLength) || expectedLength < 0)) {
-      throw new RangeError(`FsFileStore: invalid contentLength (${expectedLength})`);
-    }
-    await mkdir(dirname(path), { recursive: true });
-    const handle = await open(path, 'w');
     const reader = body.getReader();
-    let written = 0;
+    let handle: FileHandle | null = null;
     let succeeded = false;
     try {
+      await mkdir(dirname(path), { recursive: true });
+      handle = await open(path, 'w');
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
         if (!(value instanceof Uint8Array)) {
           throw new TypeError('FsFileStore: putStream yielded a non-Uint8Array chunk');
-        }
-        written += value.byteLength;
-        if (expectedLength !== undefined && written > expectedLength) {
-          throw new RangeError(`FsFileStore: stream exceeded declared contentLength (${expectedLength})`);
         }
         let offset = 0;
         while (offset < value.byteLength) {
@@ -71,9 +59,6 @@ export class FsFileStore implements FileStore {
           }
           offset += bytesWritten;
         }
-      }
-      if (expectedLength !== undefined && written !== expectedLength) {
-        throw new RangeError(`FsFileStore: stream ended at ${written} bytes, expected ${expectedLength}`);
       }
       succeeded = true;
     } catch (error) {
@@ -85,17 +70,19 @@ export class FsFileStore implements FileStore {
       throw error;
     } finally {
       reader.releaseLock();
-      let closeError: unknown;
-      try {
-        await handle.close();
-      } catch (error) {
-        closeError = error;
-      }
-      if (!succeeded) {
-        await rm(path, { force: true }).catch(() => {});
-      } else if (closeError !== undefined) {
-        await rm(path, { force: true }).catch(() => {});
-        throw closeError;
+      if (handle !== null) {
+        let closeError: unknown;
+        try {
+          await handle.close();
+        } catch (error) {
+          closeError = error;
+        }
+        if (!succeeded) {
+          await rm(path, { force: true }).catch(() => {});
+        } else if (closeError !== undefined) {
+          await rm(path, { force: true }).catch(() => {});
+          throw closeError;
+        }
       }
     }
   }

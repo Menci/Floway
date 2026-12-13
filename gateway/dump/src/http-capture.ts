@@ -1,4 +1,4 @@
-import { chunksToStream, createGunzipTransform, createGzipTransform } from './gzip-stream.ts';
+import { chunksToStream, createGunzipTransform, createGzipTransform } from './stream.ts';
 import { encodeBodyForWire, encodeBodyStreamForWire } from './wire.ts';
 import { REDACTED_HEADER_VALUE, type DumpCapture } from '@floway-dev/gateway-contracts';
 import { isSecret, type HttpHeaders } from '@floway-dev/pipeline';
@@ -30,7 +30,7 @@ const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8A
   return out;
 };
 
-export interface HttpCaptureSession {
+interface HttpCaptureSession {
   readonly capture: HttpCapture;
   readonly finalize: () => Promise<void>;
 }
@@ -59,8 +59,7 @@ export const createHttpCapture = (exchanges: DumpCapture['exchanges']): HttpCapt
     exchanges.push(exchange);
 
     if (isStreamBody) {
-      // Lock and compress the outbound request stream synchronously while the
-      // wire upload is running so uncompressed bytes are never buffered in RAM.
+      // Lock the outbound request stream synchronously so sendHttp runs lockstep tee, gzipping chunks incrementally while the upload is in flight.
       const gzChunks: Uint8Array[] = [];
       let captureError: { readonly value: unknown } | null = null;
       const gzReader = request.body.pipeThrough(createGzipTransform()).getReader();

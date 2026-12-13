@@ -1,12 +1,4 @@
 import {
-  bytesToStream,
-  createGunzipTransform,
-  createGzipTransform,
-  jsonToStream,
-  readStreamBytes,
-  readStreamText,
-} from './gzip-stream.ts';
-import {
   decodeDumpBodyDescriptor,
   decodeDumpHeaders,
   decodeDumpStreamEvents,
@@ -18,6 +10,14 @@ import {
   type DumpBodyDescriptor,
 } from './storage-codec.ts';
 import type { DumpListOptions, DumpStore } from './store-contract.ts';
+import {
+  bytesToStream,
+  createGunzipTransform,
+  createGzipTransform,
+  jsonToStream,
+  readStreamBytes,
+  readStreamText,
+} from './stream.ts';
 import { upstreamResponseToWire } from './wire.ts';
 import type {
   DumpMetadata,

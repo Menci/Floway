@@ -30,15 +30,3 @@ interface DurableObjectState {
 interface SubtleCrypto {
   timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean;
 }
-
-// Workers-specific identity TransformStream enforcing an exact byte length so
-// fetch() and R2Bucket.put() can frame streamed bodies without buffering.
-// https://developers.cloudflare.com/workers/runtime-apis/streams/transformstream/#fixedlengthstream
-interface FixedLengthStreamConstructor {
-  new(contentLength: number): {
-    readable: ReadableStream<Uint8Array>;
-    writable: WritableStream<ArrayBuffer | ArrayBufferView>;
-  };
-}
-
-declare const FixedLengthStream: FixedLengthStreamConstructor;

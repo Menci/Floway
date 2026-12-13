@@ -73,13 +73,13 @@ test('putStream and getStream round-trip multi-chunk and empty payloads across n
     large.subarray(0, 40 * 1024),
     large.subarray(40 * 1024, 100 * 1024),
     large.subarray(100 * 1024),
-  ]), { contentLength: large.byteLength });
+  ]));
 
   const stream = await store.getStream('nested/deep/large.bin');
   expect(stream).not.toBeNull();
   assertEquals(await readAll(stream!), large);
 
-  await store.putStream('nested/empty.bin', streamFromChunks([]), { contentLength: 0 });
+  await store.putStream('nested/empty.bin', streamFromChunks([]));
   const emptyStream = await store.getStream('nested/empty.bin');
   expect(emptyStream).not.toBeNull();
   assertEquals(await readAll(emptyStream!), new Uint8Array(0));
@@ -106,7 +106,7 @@ test('getStream returns null immediately for missing keys and closes handle clea
   assertEquals(await store.get('cancel/file.bin'), null);
 }));
 
-test('putStream removes partial file and propagates original error on source failure or length mismatch', () => withTempRoot(async root => {
+test('putStream removes partial file on source failure and rejects a locked stream without creating a file', () => withTempRoot(async root => {
   const store = new FsFileStore(root);
   const boom = new Error('source stream failed');
   let sent = false;
@@ -124,17 +124,12 @@ test('putStream removes partial file and propagates original error on source fai
   await expect(store.putStream('err/partial.bin', failingStream)).rejects.toBe(boom);
   assertEquals(await store.get('err/partial.bin'), null);
 
-  await expect(
-    store.putStream('err/short.bin', streamFromChunks([new Uint8Array([1, 2])]), { contentLength: 5 }),
-  ).rejects.toThrow(RangeError);
-  assertEquals(await store.get('err/short.bin'), null);
-
-  await expect(
-    store.putStream('err/long.bin', streamFromChunks([new Uint8Array([1, 2, 3, 4])]), { contentLength: 2 }),
-  ).rejects.toThrow(RangeError);
-  assertEquals(await store.get('err/long.bin'), null);
-
-  await expect(
-    store.putStream('err/bad-len.bin', streamFromChunks([]), { contentLength: -1 }),
-  ).rejects.toThrow(RangeError);
+  const lockedStream = streamFromChunks([new Uint8Array([1, 2, 3])]);
+  const existingReader = lockedStream.getReader();
+  try {
+    await expect(store.putStream('err/locked.bin', lockedStream)).rejects.toThrow(TypeError);
+    assertEquals(await store.get('err/locked.bin'), null);
+  } finally {
+    existingReader.releaseLock();
+  }
 }));
