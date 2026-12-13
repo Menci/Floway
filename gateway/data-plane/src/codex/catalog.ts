@@ -24,6 +24,7 @@ import bundledCatalog from './catalog/bundled.json' with { type: 'json' };
 
 export interface CatalogModel {
   slug: string;
+  auto_review_model_override?: string | null;
   context_window?: number | null;
   input_modalities?: string[];
   max_context_window?: number | null;

@@ -21,6 +21,7 @@ import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema
 import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
   CUSTOM_API_KEY_MAX_LENGTH,
+  isValidCodexAutoApprovalPattern,
   KEY_SOURCES,
   normalizeClientSettingsOverrides,
   OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
@@ -174,12 +175,17 @@ const earlyStreamResponseOverrideSchema = z.discriminatedUnion('mode', [
   }).strict(),
 ]);
 
+const codexAutoApprovalModelsSchema = z.array(
+  z.string().refine(isValidCodexAutoApprovalPattern, 'Enter a non-empty regular expression.'),
+);
+
 export const clientSettingsOverridesBody = z.object({
   randomizeUpstreams: z.boolean().exactOptional(),
   openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
   earlyStreamResponse: earlyStreamResponseOverrideSchema.exactOptional(),
   openaiResponsesPingKeepAlive: z.boolean().exactOptional(),
   anthropicMessagesCacheTtl: z.enum(ANTHROPIC_MESSAGES_CACHE_TTL_VALUES).exactOptional(),
+  codexAutoApprovalModels: codexAutoApprovalModelsSchema.exactOptional(),
 }).strict().transform(normalizeClientSettingsOverrides);
 
 export const createKeyBody = z.object({
