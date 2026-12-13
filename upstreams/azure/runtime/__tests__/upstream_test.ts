@@ -651,7 +651,9 @@ describe('azureUpstreamRegistration', () => {
         if (!res.response.ok || !isStream(res.response.value.body)) return;
         for await (const item of host.open(res.response.value.body)) {
           expect(item.ok).toBe(true);
-          if (item.ok) events.push(item.value.event.type);
+          if (item.ok && 'type' in item.value.event && typeof item.value.event.type === 'string') {
+            events.push(item.value.event.type);
+          }
         }
       },
     );
