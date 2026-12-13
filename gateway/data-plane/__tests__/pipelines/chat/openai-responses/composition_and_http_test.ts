@@ -264,7 +264,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
               type: 'agent_message',
               author: 'worker-1',
               recipient: 'coordinator',
-              content: [{ type: 'input_text', text: 'from agent' }],
+              content: [{ type: 'input_text', text: 'from agent <1 & 2>' }],
             },
             { type: 'function_call_output', name: 'fetch_status', output: 'standalone output' },
             {
@@ -299,7 +299,14 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     expect(wire.prompt_cache_key).toBeUndefined();
     expect(wire.reasoning).toBeUndefined();
     expect(wire.input[0]).toMatchObject({ type: 'message', role: 'system' });
-    expect(wire.input[1]).toMatchObject({ type: 'message', role: 'user' });
+    expect(wire.input[1]).toMatchObject({
+      type: 'message',
+      role: 'user',
+      content: [{
+        type: 'input_text',
+        text: expect.stringContaining('\nfrom agent <1 & 2>\n</agent-message>'),
+      }],
+    });
     expect(wire.input[2]).toMatchObject({ type: 'message', role: 'user' });
     expect(wire.input[4]).toMatchObject({ type: 'function_call', name: 'lookup', namespace: null });
 
