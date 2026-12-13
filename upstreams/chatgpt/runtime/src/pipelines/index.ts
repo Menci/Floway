@@ -132,11 +132,11 @@ export const chatgptPipelines = {
       createBuildHttpRequestStage('openaiResponses', {
         name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
         needs: {
-          unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
+          'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
           'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
         },
-        consumes: ['unspilledPayload', 'chatgpt.responsesContext'],
-        build: ({ model, action, unspilledPayload: payload, 'chatgpt.responsesContext': context }) => {
+        consumes: ['payload.unspilled', 'chatgpt.responsesContext'],
+        build: ({ model, action, 'payload.unspilled': payload, 'chatgpt.responsesContext': context }) => {
           const isCompact = action === 'compact';
           const turnMetadata = buildChatGPTTurnMetadataJson(
             context.identity,

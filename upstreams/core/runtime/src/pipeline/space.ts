@@ -79,7 +79,7 @@ export const upstreamSpace: Space<UpstreamRequest, UpstreamResponse, UpstreamSer
 
 type ProtocolOpSpaceRequest<Op extends ProtocolOp> =
   Op extends 'openaiResponses'
-    ? Required<ProtocolOpMap['openaiResponses']['request']> & { unspilledPayload: CanonicalOpenAIResponsesPayload }
+    ? Required<ProtocolOpMap['openaiResponses']['request']> & { 'payload.unspilled': CanonicalOpenAIResponsesPayload }
     : Required<ProtocolOpMap[Op]['request']>;
 
 type ProtocolOpSpaceMap = {

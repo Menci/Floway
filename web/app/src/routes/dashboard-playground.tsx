@@ -34,6 +34,7 @@ import {
   type PlaygroundMessage,
 } from '../components/playground/request';
 import { streamPlaygroundText } from '../components/playground/stream';
+import { sortApiKeysByName } from '@floway-dev/gateway-contracts';
 import { errorMessage, isAbortError, prefersReducedMotion, useMediaQuery } from '@floway-dev/web-lib';
 import {
   PageHeader,
@@ -100,7 +101,7 @@ export async function clientLoader(): Promise<LoaderData> {
     callApi(() => api.api.models.$get({ query: {} })),
   ]);
   return {
-    keys: keys.data ?? null,
+    keys: keys.data ? sortApiKeysByName(keys.data) : null,
     models: models.data?.data ?? null,
     error: keys.error?.message ?? models.error?.message ?? null,
   };
@@ -149,8 +150,12 @@ const randomId = () => crypto.randomUUID();
 export default function DashboardPlayground({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const s = useStyles();
+  const sortedKeys = useMemo(
+    () => (loaderData.keys ? sortApiKeysByName(loaderData.keys) : null),
+    [loaderData.keys],
+  );
   const [playgroundApi, setPlaygroundApi] = useState<PlaygroundApi>('openaiResponses');
-  const [keyId, setKeyId] = useState(loaderData.keys?.[0]?.id ?? '');
+  const [keyId, setKeyId] = useState(sortedKeys?.[0]?.id ?? '');
   const [publicModelId, setPublicModelId] = useState('');
   // `null` shows the selection; a string is a live search term. Opening the list
   // clears the field so the first keystroke starts a query.
@@ -173,7 +178,7 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
   const scrollRef = useRef<HTMLDivElement>(null);
   const narrow = useMediaQuery('(max-width: 1100px)');
 
-  const selectedKey = loaderData.keys?.find(key => key.id === keyId) ?? null;
+  const selectedKey = sortedKeys?.find(key => key.id === keyId) ?? null;
   const cap = selectedKey?.upstream_ids ?? null;
   const catalog = useMemo(() => indexCatalog(loaderData.models), [loaderData.models]);
   const models = reachableModels(loaderData.models ?? [], cap, model => playgroundApisFor(model).length > 0);
@@ -348,16 +353,16 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
   const settingsContent = <ScrollArea axes="vertical" className="h-full min-h-0" contentClassName="p-4 grid content-start gap-5" noTabIndex>
     <SettingsSection title={t('playground.settings.connection')}>
       <Field
-        hint={loaderData.keys?.length === 0 ? t('playground.noKey') : undefined}
+        hint={sortedKeys?.length === 0 ? t('playground.noKey') : undefined}
         label={t('playground.key')}
       >
         <Dropdown
-          disabled={!loaderData.keys?.length}
+          disabled={!sortedKeys?.length}
           selectedOptions={[keyId]}
           value={selectedKey ? `${selectedKey.name} (${selectedKey.key.slice(-4)})` : t('playground.noKeyOption')}
           onOptionSelect={(_, data) => data.optionValue !== undefined && changeContext(() => setKeyId(data.optionValue!))}
         >
-          {loaderData.keys?.map(key => <Option key={key.id} text={`${key.name} (${key.key.slice(-4)})`} value={key.id}>{key.name} ({key.key.slice(-4)})</Option>)}
+          {sortedKeys?.map(key => <Option key={key.id} text={`${key.name} (${key.key.slice(-4)})`} value={key.id}>{key.name} ({key.key.slice(-4)})</Option>)}
         </Dropdown>
       </Field>
       <Field label={t('playground.api')}>

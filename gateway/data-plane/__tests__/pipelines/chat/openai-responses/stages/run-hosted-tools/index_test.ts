@@ -15,23 +15,41 @@ import { hashOpenAIResponsesJson, quantizeOpenAIResponsesRefreshedAt, SqlRepo } 
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
+import { isReplayableBody, readReplayableBody } from '@floway-dev/http';
 import { createHostScope, createStream, err, ok, type Result } from '@floway-dev/pipeline';
-import { encodeBase64, sseFrame, type TextValue } from '@floway-dev/protocols/common';
-import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
+import {
+  encodeBase64,
+  isLazyText,
+  isLazyUploadedFile,
+  sseFrame,
+  type LazyText,
+  type TextValue,
+} from '@floway-dev/protocols/common';
+import {
+  serializeOpenAIImagesEditsJsonPayload,
+  type OpenAIImagesEditsRequest,
+  type OpenAIImagesGenerationsPayload,
+  type OpenAIImagesStreamItem,
+} from '@floway-dev/protocols/openai-images';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesOutputItemEx,
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { jsonResponse, MemoryFileStore, withMockedFetch } from '@floway-dev/test-utils';
+import { jsonResponse, MemoryFileStore, runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import {
   deriveUpstreamResponsesPrefixHashKey,
   operationOk,
   transportError,
   type OperationStreamError,
 } from '@floway-dev/upstream';
-import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
+import {
+  createMockHttpPipelines,
+  stubUpstreamOptions,
+  stubUpstreamServices,
+  stubUpstreamSnapshot,
+} from '@floway-dev/upstream/testing';
 
 const makeFunctionCallTurnEvents = (args: {
   readonly model: string;
@@ -1072,7 +1090,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(frames.at(-1)?.data).toBe('[DONE]');
   });
 
-  it('deduplicates shared LazyText blobs across image_generation edit sources and loads LazyText revised_prompt', async () => {
+  it('deduplicates shared LazyText blobs across image_generation edit sources and unspills LazyText revised_prompt', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
@@ -1145,6 +1163,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     const getSpy = vi.spyOn(files, 'get');
+    const getStreamSpy = vi.spyOn(files, 'getStream');
     let forwardedWithTool: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
     const withToolRes = await withStubResponses({
       onGenerate: async ({ payload }) => {
@@ -1167,16 +1186,19 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     }));
     expect(withToolRes.response.status, withToolRes.bodyText).toBe(200);
-    // Duplicate references to `msg_lazy_img` collapse to 1 read (+ 1 read for `revised_prompt`).
-    expect(getSpy).toHaveBeenCalledTimes(2);
+    // Spilled image sources stay lazy (0 get / 0 getStream reads when the tool is not invoked);
+    // only `revised_prompt` is unspilled.
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(getStreamSpy).toHaveBeenCalledTimes(0);
     const synthesizedCall = forwardedWithTool!.input.find(item => item.type === 'function_call');
     expect(synthesizedCall?.type).toBe('function_call');
     if (synthesizedCall?.type === 'function_call') {
       expect(JSON.parse(synthesizedCall.arguments)).toEqual({ prompt: revisedPromptText });
     }
 
-    // Replay-only turn (no hosted image_generation tool) still loads `revised_prompt` without reading input images.
+    // Replay-only turn (no hosted image_generation tool) still unspills `revised_prompt` without reading input images.
     getSpy.mockClear();
+    getStreamSpy.mockClear();
     let forwardedReplayOnly: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
     const replayOnlyRes = await withStubResponses({
       onGenerate: async ({ payload }) => {
@@ -1199,10 +1221,598 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     }));
     expect(replayOnlyRes.response.status, replayOnlyRes.bodyText).toBe(200);
     expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(getStreamSpy).toHaveBeenCalledTimes(0);
     const replayCall = forwardedReplayOnly!.input.find(item => item.type === 'function_call');
     expect(replayCall?.type).toBe('function_call');
     if (replayCall?.type === 'function_call') {
       expect(JSON.parse(replayCall.arguments)).toEqual({ prompt: revisedPromptText });
+    }
+  });
+
+  it('streams spilled PNG/JPEG/WEBP LazyText images via header-prefix sniff into multipart and ChatGPT JSON edits without fileStore.get, while transcoding GIFs', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_img_stream', key: 'sk-img-stream', serverSecret: '66'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+    await seedUpstreamModel(repo, {
+      model: {
+        id: 'gpt-img-stream',
+        endpoints: { openaiResponses: {} },
+        options: stubUpstreamOptions({ openaiResponsesImageGeneration: 'shim' }),
+      },
+      extraModels: [
+        {
+          id: 'gpt-image-2',
+          kind: 'image',
+          endpoints: { openaiImagesEdits: {} },
+        },
+      ],
+    });
+
+    const makeImageBytes = (header: readonly number[], size: number, seed: number): Uint8Array => {
+      const bytes = new Uint8Array(size);
+      bytes.set(header, 0);
+      for (let i = header.length; i < size; i += 1) bytes[i] = (i * 17 + seed) & 0xff;
+      return bytes;
+    };
+    const pngBytes = makeImageBytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 40 * 1024, 1);
+    const jpegBytes = makeImageBytes([0xff, 0xd8, 0xff, 0xe0], 40 * 1024, 2);
+    const webpBytes = makeImageBytes(
+      [0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
+      40 * 1024,
+      3,
+    );
+    const gifBytes = makeImageBytes([0x47, 0x49, 0x46, 0x38, 0x39, 0x61], 40 * 1024, 4);
+    const revisedPromptText = `Alpine studio photo\n${'detail-segment '.repeat(2_400)}`;
+
+    const polyKey = deriveUpstreamResponsesPrefixHashKey(
+      Uint8Array.from({ length: 32 }, (_, i) => Number.parseInt(apiKey.serverSecret.slice(i * 2, i * 2 + 2), 16)),
+    );
+    const refreshedAt = quantizeOpenAIResponsesRefreshedAt(Date.now());
+
+    const pngMsg = {
+      type: 'message',
+      id: 'msg_png',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: `data:image/png;base64,${encodeBase64(pngBytes)}` }],
+    };
+    // Historical image_generation_call with omitted output_format and JPEG magic bytes.
+    const jpegHistoryCall = {
+      type: 'image_generation_call',
+      id: 'ig_hist_jpeg',
+      status: 'completed',
+      result: encodeBase64(jpegBytes),
+      revised_prompt: revisedPromptText,
+    };
+    // Historical image_generation_call with WEBP magic bytes.
+    const webpHistoryCall = {
+      type: 'image_generation_call',
+      id: 'ig_hist_webp',
+      status: 'completed',
+      result: encodeBase64(webpBytes),
+      revised_prompt: 'Prior webp prompt',
+    };
+    const gifMsg = {
+      type: 'message',
+      id: 'msg_gif',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: `data:image/gif;base64,${encodeBase64(gifBytes)}` }],
+    };
+
+    await repo.openaiResponsesItems.insertMany([
+      { id: 'msg_png', apiKeyId: apiKey.id, payload: { item: pngMsg }, itemHash: hashOpenAIResponsesJson(pngMsg, polyKey), refreshedAt },
+      { id: 'ig_hist_jpeg', apiKeyId: apiKey.id, payload: { item: jpegHistoryCall }, itemHash: hashOpenAIResponsesJson(jpegHistoryCall, polyKey), refreshedAt },
+      { id: 'ig_hist_webp', apiKeyId: apiKey.id, payload: { item: webpHistoryCall }, itemHash: hashOpenAIResponsesJson(webpHistoryCall, polyKey), refreshedAt },
+      { id: 'msg_gif', apiKeyId: apiKey.id, payload: { item: gifMsg }, itemHash: hashOpenAIResponsesJson(gifMsg, polyKey), refreshedAt },
+    ], 0, polyKey);
+    await repo.openaiResponsesSnapshots.insert({
+      id: 'resp_lazy_supported',
+      apiKeyId: apiKey.id,
+      // Duplicate `msg_png` verifies header-sniff deduplication across repeated refs.
+      itemIds: ['msg_png', 'msg_png', 'ig_hist_jpeg', 'ig_hist_webp'],
+      refreshedAt,
+    });
+    await repo.openaiResponsesSnapshots.insert({
+      id: 'resp_lazy_gif',
+      apiKeyId: apiKey.id,
+      // Duplicate `msg_gif` verifies transcode deduplication across repeated refs.
+      itemIds: ['msg_gif', 'msg_gif'],
+      refreshedAt,
+    });
+
+    // Track every 4 KiB chunk pull and cancellation on getStream() to prove header sniffing
+    // reads only the minimal prefix chunk and cancels immediately.
+    interface StreamReadRecord {
+      readonly key: string;
+      chunksPulled: number;
+      cancelled: boolean;
+    }
+    const streamReads: StreamReadRecord[] = [];
+    const baseGet = files.get.bind(files);
+    const getSpy = vi.fn(async (key: string) => await baseGet(key));
+    const getStreamSpy = vi.fn(async (key: string): Promise<ReadableStream<Uint8Array> | null> => {
+      const full = await baseGet(key);
+      if (full === null) return null;
+      const record: StreamReadRecord = { key, chunksPulled: 0, cancelled: false };
+      streamReads.push(record);
+      let offset = 0;
+      const chunkSize = 4 * 1024;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (offset >= full.byteLength) {
+            controller.close();
+            return;
+          }
+          record.chunksPulled += 1;
+          const end = Math.min(full.byteLength, offset + chunkSize);
+          controller.enqueue(full.subarray(offset, end));
+          offset = end;
+        },
+        cancel() {
+          record.cancelled = true;
+        },
+      }, { highWaterMark: 0 });
+    });
+    const trackedFiles = {
+      put: files.put.bind(files),
+      putStream: files.putStream.bind(files),
+      deleteKeys: files.deleteKeys.bind(files),
+      get: getSpy,
+      getStream: getStreamSpy,
+    };
+
+    const transcodeSpy = vi.fn(async (input: Uint8Array) => {
+      const webpOut = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, ...input.subarray(0, 16)]);
+      return webpOut;
+    });
+
+    const makeEnv = () => {
+      const base = createTestPipelineEnv({
+        auth: {
+          apiKey,
+          clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+        },
+        repo,
+        fileStore: trackedFiles,
+      });
+      return {
+        ...base,
+        bindings: {
+          ...base.bindings,
+          imageProcessor: { compressToWebp: transcodeSpy },
+        },
+      };
+    };
+
+    // 1. Supported spilled PNG + JPEG + WEBP sources: 0 image `fileStore.get` calls,
+    // prefix-only header sniff, streaming multipart upload, AND LazyText preservation for ChatGPT JSON.
+    let capturedEditRequest: OpenAIImagesEditsRequest | undefined;
+    let sniffRecordsSnapshot: StreamReadRecord[] = [];
+    let streamedFormFiles: { name: string; type: string; bytes: Uint8Array }[] = [];
+    let chatgptJsonPayload: Record<string, unknown> | undefined;
+    let round = 0;
+    const supportedRes = await withStubResponses({
+      onGenerate: async () => {
+        round += 1;
+        if (round === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-img-stream',
+                callId: 'call_stream_edit',
+                itemId: 'fc_stream_edit',
+                name: 'image_generation',
+                argumentsJson: JSON.stringify({ prompt: 'combine all three' }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-img-stream', text: 'Edited!' }).map(e => ok(e)),
+          },
+        };
+      },
+      onImageEdits: async ({ model, payload }, scope) => {
+        capturedEditRequest = payload;
+        sniffRecordsSnapshot = streamReads.map(r => ({ ...r }));
+
+        // Verify ChatGPT JSON path preserves LazyText ropes without calling fileStore.get.
+        chatgptJsonPayload = serializeOpenAIImagesEditsJsonPayload(payload, model.id);
+
+        // Drive real multipart upstream pipeline (`serializeOpenAIImagesEditsRequest` -> `sendHttp` -> `encodeMultipartBody`).
+        const mockPipelines = createMockHttpPipelines('mock-edit');
+        const multipartResult = await runPipeline(
+          mockPipelines.openaiImagesEdits!,
+          {
+            upstream: stubUpstreamSnapshot({ config: { baseUrl: 'https://mock-edit.test/v1' } }),
+            model,
+            payload,
+            'inbound.http.headers': [],
+          },
+          stubUpstreamServices({
+            fileStore: scope.services.fileStore,
+            http: {
+              fetcher: () => async (_url, init) => {
+                expect(isReplayableBody(init.body)).toBe(true);
+                if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody');
+                const bodyBytes = await readReplayableBody(init.body);
+                expect(bodyBytes.byteLength).toBe(init.body.contentLength);
+                const contentType = new Headers(init.headers).get('content-type')!;
+                const form = await new Response(bodyBytes, { headers: { 'content-type': contentType } }).formData();
+                streamedFormFiles = await Promise.all(
+                  form.getAll('image[]').map(async entry => {
+                    const file = entry as File;
+                    return {
+                      name: file.name,
+                      type: file.type,
+                      bytes: new Uint8Array(await file.arrayBuffer()),
+                    };
+                  }),
+                );
+                return jsonResponse({
+                  created: 1_700_000_000,
+                  data: [{ b64_json: encodeBase64(new Uint8Array([1, 2, 3])) }],
+                });
+              },
+            },
+          }),
+        );
+        return multipartResult.response;
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      body: {
+        model: 'gpt-img-stream',
+        stream: false,
+        store: false,
+        previous_response_id: 'resp_lazy_supported',
+        tools: [{ type: 'image_generation', model: 'gpt-image-2', action: 'edit' }],
+        input: 'Combine them',
+      },
+    }));
+
+    expect(supportedRes.response.status, supportedRes.bodyText).toBe(200);
+    const supportedParsed = JSON.parse(supportedRes.bodyText) as {
+      output: Array<{ type: string; status?: string; action?: string; result?: string | null }>;
+    };
+    expect(supportedParsed.output.find(i => i.type === 'image_generation_call')).toMatchObject({
+      status: 'completed',
+      action: 'edit',
+      result: encodeBase64(new Uint8Array([1, 2, 3])),
+    });
+    // Only 1 `fileStore.get` call in the entire request: `revised_prompt` (0 for PNG/JPEG/WEBP!).
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(transcodeSpy).toHaveBeenCalledTimes(0);
+
+    // Header-prefix sniffing deduplicated the duplicate PNG (3 unique blobs: PNG, JPEG, WEBP)
+    // and cancelled each stream after reading only 1 chunk (4 KiB out of 40 KiB).
+    expect(sniffRecordsSnapshot).toHaveLength(3);
+    for (const sniff of sniffRecordsSnapshot) {
+      expect(sniff.chunksPulled).toBe(1);
+      expect(sniff.cancelled).toBe(true);
+    }
+
+    // All 4 upload sources in the OpenAIImagesEditsRequest stayed lazy with sniffed MIME types.
+    expect(capturedEditRequest?.images).toHaveLength(4);
+    const uploadFiles = capturedEditRequest!.images.map(source => {
+      expect(source.type).toBe('upload');
+      if (source.type !== 'upload') throw new Error('expected upload');
+      expect(isLazyUploadedFile(source.file)).toBe(true);
+      return source.file;
+    });
+    expect(uploadFiles.map(f => [f.name, f.mediaType])).toEqual([
+      ['image_0.png', 'image/png'],
+      ['image_1.png', 'image/png'],
+      ['image_2.jpg', 'image/jpeg'],
+      ['image_3.webp', 'image/webp'],
+    ]);
+
+    // Real multipart upload streamed exact raw bytes for all 4 images with 0 `fileStore.get` calls.
+    expect(streamedFormFiles).toHaveLength(4);
+    expect(streamedFormFiles[0]!.bytes).toEqual(pngBytes);
+    expect(streamedFormFiles[1]!.bytes).toEqual(pngBytes);
+    expect(streamedFormFiles[2]!.bytes).toEqual(jpegBytes);
+    expect(streamedFormFiles[3]!.bytes).toEqual(webpBytes);
+
+    // ChatGPT JSON edits preserved LazyText ropes directly without unspilling.
+    const chatgptImages = (chatgptJsonPayload!.images as Array<{ image_url: unknown }>);
+    expect(chatgptImages).toHaveLength(4);
+    for (const [idx, expectedPrefix] of [
+      'data:image/png;base64,',
+      'data:image/png;base64,',
+      'data:image/jpeg;base64,',
+      'data:image/webp;base64,',
+    ].entries()) {
+      expect(isLazyText(chatgptImages[idx]!.image_url)).toBe(true);
+      expect((chatgptImages[idx]!.image_url as LazyText).chunks[0]).toEqual({
+        kind: 'inline',
+        text: expectedPrefix,
+      });
+    }
+
+    // 2. Spilled unsupported GIF source: header sniff detects GIF, unspills & transcodes ONCE
+    // for duplicate references, and uploads eager image/webp bytes.
+    getSpy.mockClear();
+    getStreamSpy.mockClear();
+    streamReads.length = 0;
+    transcodeSpy.mockClear();
+    let gifEditRequest: OpenAIImagesEditsRequest | undefined;
+    let gifRound = 0;
+    const gifRes = await withStubResponses({
+      onGenerate: async () => {
+        gifRound += 1;
+        if (gifRound === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-img-stream',
+                callId: 'call_gif_edit',
+                itemId: 'fc_gif_edit',
+                name: 'image_generation',
+                argumentsJson: JSON.stringify({ prompt: 'recolor gif' }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-img-stream', text: 'Transcoded!' }).map(e => ok(e)),
+          },
+        };
+      },
+      onImageEdits: async ({ payload }) => {
+        gifEditRequest = payload;
+        return {
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
+            created: 1_700_000_000,
+            data: [{ b64_json: encodeBase64(new Uint8Array([4, 5, 6])) }],
+          }),
+        };
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      body: {
+        model: 'gpt-img-stream',
+        stream: false,
+        store: false,
+        previous_response_id: 'resp_lazy_gif',
+        tools: [{ type: 'image_generation', model: 'gpt-image-2', action: 'edit' }],
+        input: 'Recolor the gifs',
+      },
+    }));
+
+    expect(gifRes.response.status, gifRes.bodyText).toBe(200);
+    // Duplicate GIF references collapsed to 1 prefix sniff + 1 full read + 1 transcode.
+    expect(streamReads).toHaveLength(1);
+    expect(streamReads[0]!.chunksPulled).toBe(1);
+    expect(streamReads[0]!.cancelled).toBe(true);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(transcodeSpy).toHaveBeenCalledTimes(1);
+    expect(transcodeSpy.mock.calls[0]![0]).toEqual(gifBytes);
+    expect(gifEditRequest?.images).toHaveLength(2);
+    for (const source of gifEditRequest!.images) {
+      expect(source.type).toBe('upload');
+      if (source.type === 'upload') {
+        expect(isLazyUploadedFile(source.file)).toBe(false);
+        expect(source.file.mediaType).toBe('image/webp');
+      }
+    }
+
+    // 3. Mislabeled MIME (`data:image/png;base64,<GIF bytes>`), lazy `input_image_mask` (stays lazy
+    // with 0 get calls + invalid lazy mask returns 400), and line-wrapped utf8-spilled input_image fallback.
+    const mislabeledGifMsg = {
+      type: 'message',
+      id: 'msg_mislabeled_gif',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: `data:image/png;base64,${encodeBase64(gifBytes)}` }],
+    };
+    const wrappedPngB64 = encodeBase64(pngBytes).replace(/(.{76})/g, '$1\n');
+    const utf8WrappedPngMsg = {
+      type: 'message',
+      id: 'msg_utf8_wrapped_png',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: `data:image/png;base64,${wrappedPngB64}` }],
+    };
+    const lazyMaskToolsItem = {
+      type: 'additional_tools',
+      id: 'add_lazy_mask',
+      tools: [{
+        type: 'image_generation',
+        model: 'gpt-image-2',
+        action: 'edit',
+        input_image_mask: { image_url: `data:image/png;base64,${encodeBase64(pngBytes)}` },
+      }],
+    };
+    const invalidLazyMaskToolsItem = {
+      type: 'additional_tools',
+      id: 'add_invalid_lazy_mask',
+      tools: [{
+        type: 'image_generation',
+        model: 'gpt-image-2',
+        action: 'edit',
+        input_image_mask: { image_url: `data:image/png,${'not-base64-'.repeat(4_000)}` },
+      }],
+    };
+    await repo.openaiResponsesItems.insertMany([
+      { id: 'msg_mislabeled_gif', apiKeyId: apiKey.id, payload: { item: mislabeledGifMsg }, itemHash: hashOpenAIResponsesJson(mislabeledGifMsg, polyKey), refreshedAt },
+      { id: 'msg_utf8_wrapped_png', apiKeyId: apiKey.id, payload: { item: utf8WrappedPngMsg }, itemHash: hashOpenAIResponsesJson(utf8WrappedPngMsg, polyKey), refreshedAt },
+      { id: 'add_lazy_mask', apiKeyId: apiKey.id, payload: { item: lazyMaskToolsItem }, itemHash: hashOpenAIResponsesJson(lazyMaskToolsItem, polyKey), refreshedAt },
+      { id: 'add_invalid_lazy_mask', apiKeyId: apiKey.id, payload: { item: invalidLazyMaskToolsItem }, itemHash: hashOpenAIResponsesJson(invalidLazyMaskToolsItem, polyKey), refreshedAt },
+    ], 0, polyKey);
+    await repo.openaiResponsesSnapshots.insert({
+      id: 'resp_lazy_mask_only',
+      apiKeyId: apiKey.id,
+      itemIds: ['add_lazy_mask'],
+      refreshedAt,
+    });
+    await repo.openaiResponsesSnapshots.insert({
+      id: 'resp_invalid_lazy_mask',
+      apiKeyId: apiKey.id,
+      itemIds: ['add_invalid_lazy_mask'],
+      refreshedAt,
+    });
+    await repo.openaiResponsesSnapshots.insert({
+      id: 'resp_mislabeled_and_utf8',
+      apiKeyId: apiKey.id,
+      itemIds: ['msg_mislabeled_gif', 'msg_utf8_wrapped_png'],
+      refreshedAt,
+    });
+
+    // 3a. Spilled lazy input_image_mask stays lazy with 0 fileStore.get calls and 1-chunk header sniff.
+    getSpy.mockClear();
+    streamReads.length = 0;
+    transcodeSpy.mockClear();
+    let maskEditRequest: OpenAIImagesEditsRequest | undefined;
+    let maskRound = 0;
+    const maskRes = await withStubResponses({
+      onGenerate: async () => {
+        maskRound += 1;
+        if (maskRound === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-img-stream',
+                callId: 'call_mask_edit',
+                itemId: 'fc_mask_edit',
+                name: 'image_generation',
+                argumentsJson: JSON.stringify({ prompt: 'apply lazy mask' }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-img-stream', text: 'Masked!' }).map(e => ok(e)),
+          },
+        };
+      },
+      onImageEdits: async ({ payload }) => {
+        maskEditRequest = payload;
+        return {
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
+            created: 1_700_000_000,
+            data: [{ b64_json: encodeBase64(new Uint8Array([7, 8, 9])) }],
+          }),
+        };
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      body: {
+        model: 'gpt-img-stream',
+        stream: false,
+        store: false,
+        previous_response_id: 'resp_lazy_mask_only',
+        input: 'Edit with lazy mask',
+      },
+    }));
+    expect(maskRes.response.status, maskRes.bodyText).toBe(200);
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    expect(streamReads).toHaveLength(1);
+    expect(streamReads[0]!.chunksPulled).toBe(1);
+    expect(streamReads[0]!.cancelled).toBe(true);
+    expect(maskEditRequest?.mask?.type).toBe('upload');
+    if (maskEditRequest?.mask?.type === 'upload') {
+      expect(isLazyUploadedFile(maskEditRequest.mask.file)).toBe(true);
+      expect(maskEditRequest.mask.file.mediaType).toBe('image/png');
+    }
+
+    // 3b. Invalid spilled lazy input_image_mask returns 400 invalid_value.
+    const badMaskRes = await withStubResponses({}, async () =>
+      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-img-stream',
+          stream: false,
+          store: false,
+          previous_response_id: 'resp_invalid_lazy_mask',
+          input: 'Invalid lazy mask',
+        },
+      }));
+    expect(badMaskRes.response.status, badMaskRes.bodyText).toBe(400);
+    expect(JSON.parse(badMaskRes.bodyText)).toMatchObject({
+      error: {
+        type: 'invalid_request_error',
+        code: 'invalid_value',
+        message: 'image_generation input_image_mask.image_url must contain valid base64 image data.',
+      },
+    });
+
+    // 3c. Mislabeled `data:image/png;base64,<GIF>` overrides MIME via header sniff and transcodes to WebP;
+    // line-wrapped utf8-spilled PNG takes unspill fallback and uploads as eager PNG.
+    getSpy.mockClear();
+    streamReads.length = 0;
+    transcodeSpy.mockClear();
+    let mixedEditRequest: OpenAIImagesEditsRequest | undefined;
+    let mixedRound = 0;
+    const mixedRes = await withStubResponses({
+      onGenerate: async () => {
+        mixedRound += 1;
+        if (mixedRound === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-img-stream',
+                callId: 'call_mixed_edit',
+                itemId: 'fc_mixed_edit',
+                name: 'image_generation',
+                argumentsJson: JSON.stringify({ prompt: 'mix mislabeled gif and wrapped png' }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-img-stream', text: 'Mixed!' }).map(e => ok(e)),
+          },
+        };
+      },
+      onImageEdits: async ({ payload }) => {
+        mixedEditRequest = payload;
+        return {
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
+            created: 1_700_000_000,
+            data: [{ b64_json: encodeBase64(new Uint8Array([10, 11])) }],
+          }),
+        };
+      },
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      body: {
+        model: 'gpt-img-stream',
+        stream: false,
+        store: false,
+        previous_response_id: 'resp_mislabeled_and_utf8',
+        tools: [{ type: 'image_generation', model: 'gpt-image-2', action: 'edit' }],
+        input: 'Edit both',
+      },
+    }));
+    expect(mixedRes.response.status, mixedRes.bodyText).toBe(200);
+    // 1 get for utf8-spilled line-wrapped PNG during registration + 1 get for mislabeled GIF transcode.
+    expect(getSpy).toHaveBeenCalledTimes(2);
+    expect(streamReads).toHaveLength(1);
+    expect(streamReads[0]!.chunksPulled).toBe(1);
+    expect(streamReads[0]!.cancelled).toBe(true);
+    expect(transcodeSpy).toHaveBeenCalledTimes(1);
+    expect(transcodeSpy.mock.calls[0]![0]).toEqual(gifBytes);
+    expect(mixedEditRequest?.images).toHaveLength(2);
+    const [firstMixed, secondMixed] = mixedEditRequest!.images;
+    expect(firstMixed?.type).toBe('upload');
+    if (firstMixed?.type === 'upload') {
+      expect(isLazyUploadedFile(firstMixed.file)).toBe(false);
+      expect(firstMixed.file.mediaType).toBe('image/webp');
+    }
+    expect(secondMixed?.type).toBe('upload');
+    if (secondMixed?.type === 'upload' && !isLazyUploadedFile(secondMixed.file)) {
+      expect(secondMixed.file.mediaType).toBe('image/png');
+      expect(secondMixed.file.bytes).toEqual(pngBytes);
+    } else {
+      throw new Error('expected eager unspilled PNG from utf8-spilled line-wrapped base64');
     }
   });
 });

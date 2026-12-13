@@ -7,6 +7,7 @@ import {
   openaiErrorPayloadMessage,
   type SseFrame,
   type SseReadableFrame,
+  type TextValue,
 } from '../common/index.ts';
 
 // JSON payload accepted by POST /v1/images/generations. Field set follows
@@ -44,7 +45,7 @@ export {
 } from './edits-request.ts';
 
 export type OpenAIImageEditReference =
-  | { image_url: string; file_id?: never; [key: string]: unknown }
+  | { image_url: TextValue; file_id?: never; [key: string]: unknown }
   | { file_id: string; image_url?: never; [key: string]: unknown };
 
 // Official scalar response from POST /v1/images/generations and /v1/images/edits.

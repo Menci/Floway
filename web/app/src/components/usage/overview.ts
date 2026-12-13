@@ -1,10 +1,15 @@
 import type { DisplayUsageRecord, UsageGroupBy, UsageOverviewResponse } from './types';
-import type { TokenUsageOverviewBucket, TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
+import { compareApiKeysByName, sortApiKeyIdsByName, sortApiKeysByName, type TokenUsageOverviewBucket, type TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
 import { addDecimalStrings, usageUpstreamFromDimensionValue } from '@floway-dev/protocols/common';
 
 type UsageAxis = keyof TokenUsageOverviewBucket['axes'];
 
-const sumAxis = (buckets: readonly TokenUsageOverviewBucket[], axis: UsageAxis, series: boolean): DisplayUsageRecord[] => {
+const sumAxis = (
+  buckets: readonly TokenUsageOverviewBucket[],
+  axis: UsageAxis,
+  series: boolean,
+  keyNames?: ReadonlyMap<string, string>,
+): DisplayUsageRecord[] => {
   const rows = new Map<string, DisplayUsageRecord>();
   for (const bucket of buckets) {
     const period = series ? bucket.bucket : 'all';
@@ -23,15 +28,24 @@ const sumAxis = (buckets: readonly TokenUsageOverviewBucket[], axis: UsageAxis, 
       if (row.cost !== null) aggregate.cost = addDecimalStrings(aggregate.cost ?? '0', row.cost);
     }
   }
-  return [...rows.values()].sort((left, right) => left.bucket.localeCompare(right.bucket) || left.group.localeCompare(right.group));
+  return [...rows.values()].sort((left, right) => left.bucket.localeCompare(right.bucket) || (
+    axis === 'keyId' && keyNames !== undefined
+      ? compareApiKeysByName(
+          { id: left.group, name: keyNames.get(left.group) ?? left.group },
+          { id: right.group, name: keyNames.get(right.group) ?? right.group },
+        )
+      : left.group.localeCompare(right.group)
+  ));
 };
 
 const union = (values: readonly string[]): string[] => [...new Set(values)].sort();
 
 export const usageOverviewForDisplay = (data: TokenUsageOverviewResponse, groupBy: UsageGroupBy): UsageOverviewResponse => {
   const { buckets } = data;
+  const keys = sortApiKeysByName(data.keys);
+  const keyNames = new Map(keys.map(key => [key.id, key.name]));
   const dimensionValues = {
-    keyIds: union(buckets.flatMap(bucket => bucket.dimensionValues.keyIds)),
+    keyIds: sortApiKeyIdsByName([...new Set(buckets.flatMap(bucket => bucket.dimensionValues.keyIds))], keyNames),
     userIds: [...new Set(buckets.flatMap(bucket => bucket.dimensionValues.userIds))].sort((left, right) => left - right),
     models: union(buckets.flatMap(bucket => bucket.dimensionValues.models)),
     upstreams: union(buckets.flatMap(bucket => bucket.dimensionValues.upstreams)),
@@ -40,10 +54,10 @@ export const usageOverviewForDisplay = (data: TokenUsageOverviewResponse, groupB
   const upstreamIds = new Set([...data.metadataVisibility.upstreamIds, ...dimensionValues.upstreams.map(usageUpstreamFromDimensionValue)]);
   const users = data.users.filter(user => userIds.has(user.id)).sort((left, right) => left.id - right.id);
   return {
-    series: sumAxis(buckets, groupBy, true),
+    series: sumAxis(buckets, groupBy, true, keyNames),
     axes: {
       none: sumAxis(buckets, 'none', false),
-      keyId: sumAxis(buckets, 'keyId', false),
+      keyId: sumAxis(buckets, 'keyId', false, keyNames),
       userId: sumAxis(buckets, 'userId', false),
       model: sumAxis(buckets, 'model', false),
       upstream: sumAxis(buckets, 'upstream', false),
@@ -52,6 +66,6 @@ export const usageOverviewForDisplay = (data: TokenUsageOverviewResponse, groupB
     users,
     auditableUserIds: users.map(user => user.id),
     upstreams: data.upstreams.filter(upstream => upstreamIds.has(upstream.id)).sort((left, right) => left.id.localeCompare(right.id)),
-    keys: data.keys,
+    keys,
   };
 };

@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import {
+  canonicalBase64DecodedByteLength,
   concatTextValues,
   containsLazyText,
   createLazyText,
@@ -16,6 +17,7 @@ import {
   unspillLazyText,
   matchInlineDataUrlPrefix,
   parseJSONWithRawNumbers,
+  strictBinaryLazyBase64DecodedByteLength,
   writeJsonStringContent,
   type ExternalBlobRef,
   type LazyText,
@@ -328,5 +330,108 @@ describe('LazyText pure-data rope', () => {
     expect(loaded.tools[0]!.input_image_mask.image_url).toBe(`data:image/png;base64,${imgEntry.base64}`);
     expect(getSpy).toHaveBeenCalledTimes(1);
     expect(getSpy).toHaveBeenCalledWith('k-img');
+  });
+
+  it('computes canonicalBase64DecodedByteLength and strictBinaryLazyBase64DecodedByteLength without reading blobs and rejects ambiguous or malformed layouts', async () => {
+    expect(canonicalBase64DecodedByteLength('')).toBe(0);
+    expect(canonicalBase64DecodedByteLength('AAAA')).toBe(3);
+    expect(canonicalBase64DecodedByteLength('AAA=')).toBe(2);
+    expect(canonicalBase64DecodedByteLength('AA==')).toBe(1);
+    expect(canonicalBase64DecodedByteLength('ABC')).toBeNull();
+    expect(canonicalBase64DecodedByteLength('A===')).toBeNull();
+    expect(canonicalBase64DecodedByteLength('AA==AAAA')).toBeNull();
+    expect(canonicalBase64DecodedByteLength('A=AA')).toBeNull();
+
+    for (const byteLen of [0, 1, 2, 3]) {
+      const raw = new Uint8Array(byteLen);
+      for (let i = 0; i < byteLen; i += 1) raw[i] = (i * 7 + 3) & 0xff;
+      const { blob } = await makeBase64Blob(`len-${byteLen}`, raw);
+      const lazy = createLazyText([{ kind: 'blob', blob }]) as LazyText;
+      expect(canonicalBase64DecodedByteLength(lazy)).toBe(byteLen);
+      expect(strictBinaryLazyBase64DecodedByteLength(lazy)).toBe(byteLen);
+    }
+
+    const zeroBytes = await makeBase64Blob('b-0', new Uint8Array(0));
+    const sixBytes = await makeBase64Blob('b-6', new Uint8Array([1, 2, 3, 4, 5, 6]));
+    const twoBytes = await makeBase64Blob('b-2', new Uint8Array([7, 8]));
+    const oneByte = await makeBase64Blob('b-1', new Uint8Array([9]));
+    const utf8Chunk = await makeUtf8Blob('u-4', 'AAAA');
+
+    // Multi-chunk with base64-binary tail or inline tail.
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AAAA' },
+      { kind: 'blob', blob: twoBytes.blob },
+    ]))).toBe(5);
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AAA' },
+      { kind: 'blob', blob: sixBytes.blob },
+      { kind: 'inline', text: '=' },
+    ]))).toBe(8);
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AAA' },
+      { kind: 'blob', blob: twoBytes.blob },
+      { kind: 'inline', text: '=' },
+    ]))).toBe(4);
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'blob', blob: utf8Chunk.blob },
+      { kind: 'inline', text: 'AA==' },
+    ]))).toBe(4);
+
+    // Interior '=' in final inline chunk and corrupt 0-length base64-binary blob -> null.
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'blob', blob: sixBytes.blob },
+      { kind: 'inline', text: 'AA==AAAA' },
+    ]))).toBeNull();
+    const corruptZeroTextBlob: ExternalBlobRef = {
+      ...zeroBytes.blob,
+      rawByteLength: 5,
+      textByteLength: 0,
+      jsonEscapedByteLength: 0,
+      jsonEscapedPolyHash: { hash: 0n, byteLength: 0 },
+    };
+    expect(canonicalBase64DecodedByteLength(createLazyText([{ kind: 'blob', blob: corruptZeroTextBlob }]))).toBeNull();
+
+    // Ambiguous utf8 tail, interior padding, triple '=', or unaligned length -> null.
+    expect(canonicalBase64DecodedByteLength(createLazyText([{ kind: 'blob', blob: utf8Chunk.blob }]))).toBeNull();
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'blob', blob: utf8Chunk.blob },
+      { kind: 'inline', text: '=' },
+    ]))).toBeNull();
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'blob', blob: twoBytes.blob },
+      { kind: 'inline', text: 'AAAA' },
+    ]))).toBeNull();
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AAA' },
+      { kind: 'blob', blob: oneByte.blob },
+      { kind: 'inline', text: '=' },
+    ]))).toBeNull();
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AA==' },
+      { kind: 'blob', blob: sixBytes.blob },
+    ]))).toBeNull();
+    expect(canonicalBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'A' },
+      { kind: 'blob', blob: sixBytes.blob },
+    ]))).toBeNull();
+
+    // Strict untrusted LazyText helper rejects utf8 blobs, non-canonical inline chars,
+    // and invalid padding bits even when followed by a trailing 0-byte blob.
+    expect(strictBinaryLazyBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AA==' },
+      { kind: 'blob', blob: zeroBytes.blob },
+    ]) as LazyText)).toBe(1);
+    expect(strictBinaryLazyBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AB==' },
+      { kind: 'blob', blob: zeroBytes.blob },
+    ]) as LazyText)).toBeNull();
+    expect(strictBinaryLazyBase64DecodedByteLength(createLazyText([
+      { kind: 'blob', blob: utf8Chunk.blob },
+      { kind: 'inline', text: 'AA==' },
+    ]) as LazyText)).toBeNull();
+    expect(strictBinaryLazyBase64DecodedByteLength(createLazyText([
+      { kind: 'inline', text: 'AA A' },
+      { kind: 'blob', blob: sixBytes.blob },
+    ]) as LazyText)).toBeNull();
   });
 });

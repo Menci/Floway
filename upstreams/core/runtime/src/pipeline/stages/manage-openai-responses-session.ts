@@ -64,7 +64,6 @@ interface Mode1LinkWriteContext {
   readonly upstreamModelId: string;
   readonly retentionSeconds: number;
 }
-
 const hasExternalStateReference = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
   payload.previous_response_id != null || payload.conversation != null || payload.prompt != null;
 

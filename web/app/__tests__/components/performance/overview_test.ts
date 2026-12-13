@@ -141,4 +141,27 @@ describe('performance chart series', () => {
     expect(chart.data.lineChartData?.map(series => series.legend)).toEqual(['Shared name (1)', 'Shared name (2)']);
     expect(chart.details.get(0)?.get('key-1')).toEqual({ outputSpeed: 50, ttft: 20 });
   });
+
+  it('orders API key chart series by key name rather than key id', () => {
+    const overview = emptyOverview();
+    overview.keys = [
+      { id: 'id-a', name: 'Zulu', createdAt: '' },
+      { id: 'id-b', name: 'key-10', createdAt: '' },
+      { id: 'id-z', name: 'Key-2', createdAt: '' },
+    ];
+    const chart = buildPerformanceChart(
+      [record('id-a'), record('id-b'), record('id-z')],
+      'ttft',
+      'p95',
+      'keyId',
+      performanceLabels(overview, []),
+      buckets,
+      'today',
+    );
+    expect(chart.entries.map(entry => [entry.id, entry.label])).toEqual([
+      ['id-z', 'Key-2'],
+      ['id-b', 'key-10'],
+      ['id-a', 'Zulu'],
+    ]);
+  });
 });

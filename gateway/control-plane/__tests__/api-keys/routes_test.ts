@@ -214,3 +214,32 @@ test('POST /api/keys and PATCH /api/keys/:id persist the enabled state', async (
   assertEquals(((await reenabled.json()) as { enabled: boolean }).enabled, true);
   assertEquals((await repo.apiKeys.getById(createdBody.id))?.enabled, true);
 });
+
+test('GET /api/keys returns the user\'s keys sorted by name and updates order after rename', async () => {
+  const { apiKey } = await setupAppTest();
+  const create = async (name: string) => {
+    const res = await requestApp('/api/keys', {
+      method: 'POST',
+      headers: { 'x-api-key': apiKey.key, 'content-type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    assertEquals(res.status, 201);
+    return (await res.json()) as { id: string; name: string };
+  };
+
+  const zulu = await create('Zulu');
+  await create('key-10');
+  await create('key-2');
+  await create('alpha');
+
+  const listNames = async () => {
+    const res = await requestApp('/api/keys', { headers: { 'x-api-key': apiKey.key } });
+    assertEquals(res.status, 200);
+    return ((await res.json()) as Array<{ name: string }>).map(key => key.name);
+  };
+
+  assertEquals(await listNames(), ['alpha', 'key-2', 'key-10', 'Primary key', 'Zulu']);
+
+  assertEquals((await ownerPatch(zulu.id, { name: 'Aardvark' }, apiKey.key)).status, 200);
+  assertEquals(await listNames(), ['Aardvark', 'alpha', 'key-2', 'key-10', 'Primary key']);
+});

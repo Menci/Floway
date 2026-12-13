@@ -44,10 +44,10 @@ export interface LazyTextBlobStore {
   getStream(key: string): Promise<ReadableStream<Uint8Array> | null>;
 }
 
-export interface InlineDataUrlMatch {
+export interface InlineDataUrlMatch<TRest extends TextValue = TextValue> {
   readonly header: string;
   readonly mimeType: string;
-  readonly rest: TextValue;
+  readonly rest: TRest;
 }
 
 const JSON_STRING_ESCAPE_CHUNK_CHARS = 32 * 1024;
@@ -186,7 +186,127 @@ export const isTextValueNonEmpty = (value: TextValue): boolean => {
     chunk.kind === 'inline' ? chunk.text.length > 0 : chunk.blob.textByteLength > 0);
 };
 
-export const matchInlineDataUrlPrefix = (value: TextValue): InlineDataUrlMatch | null => {
+const CANONICAL_BASE64_INLINE_PATTERN = /^[A-Za-z0-9+/=]*$/;
+// Final data chars before `=` (low 2 bits zero) and `==` (low 4 bits zero).
+const VALID_SINGLE_PAD_PREV = /^[AEIMQUYcgkosw048]$/;
+const VALID_DOUBLE_PAD_PREV = /^[AQgw]$/;
+
+const trailingPaddingOfInlineText = (text: string): number | null => {
+  const firstEq = text.indexOf('=');
+  if (firstEq === -1) return 0;
+  const padding = text.length - firstEq;
+  if (padding > 2 || text.slice(firstEq) !== '='.repeat(padding)) return null;
+  return padding;
+};
+
+// Computes the exact decoded byte length of a canonical Base64 TextValue
+// without reading external blobs. Returns null when the value is not aligned to
+// 4-char groups, contains interior padding, carries inconsistent base64-binary
+// metadata, or ends with a utf8 blob whose trailing `=` count cannot be
+// determined from metadata alone.
+export const canonicalBase64DecodedByteLength = (value: TextValue): number | null => {
+  if (typeof value === 'string') {
+    if (value.length === 0) return 0;
+    if (value.length % 4 !== 0) return null;
+    const padding = trailingPaddingOfInlineText(value);
+    if (padding === null) return null;
+    return (value.length / 4) * 3 - padding;
+  }
+
+  const nonEmpty: LazyTextChunk[] = [];
+  let totalChars = 0;
+  for (const chunk of value.chunks) {
+    if (chunk.kind === 'blob' && chunk.blob.encoding === 'base64-binary') {
+      if (chunk.blob.textByteLength !== Math.ceil(chunk.blob.rawByteLength / 3) * 4) return null;
+    }
+    const len = chunk.kind === 'inline' ? chunk.text.length : chunk.blob.textByteLength;
+    if (len === 0) continue;
+    totalChars += len;
+    if (!Number.isSafeInteger(totalChars)) return null;
+    nonEmpty.push(chunk);
+  }
+
+  if (nonEmpty.length === 0) return 0;
+  if (totalChars % 4 !== 0) return null;
+
+  const lastIndex = nonEmpty.length - 1;
+  const last = nonEmpty[lastIndex]!;
+  for (let i = 0; i < lastIndex; i += 1) {
+    const chunk = nonEmpty[i]!;
+    if (chunk.kind === 'inline') {
+      if (chunk.text.includes('=')) return null;
+      continue;
+    }
+    if (chunk.blob.encoding === 'base64-binary' && chunk.blob.rawByteLength % 3 !== 0) {
+      const canPairWithSingleTrailingEquals = i === lastIndex - 1
+        && last.kind === 'inline'
+        && last.text === '='
+        && chunk.blob.rawByteLength % 3 === 2;
+      if (!canPairWithSingleTrailingEquals) return null;
+    }
+  }
+
+  let padding: number;
+  if (last.kind === 'blob') {
+    if (last.blob.encoding !== 'base64-binary') return null;
+    const rem = last.blob.rawByteLength % 3;
+    padding = rem === 0 ? 0 : 3 - rem;
+  } else if (last.text.length >= 2) {
+    const inlinePadding = trailingPaddingOfInlineText(last.text);
+    if (inlinePadding === null) return null;
+    padding = inlinePadding;
+  } else if (last.text !== '=') {
+    padding = 0;
+  } else {
+    const prev = nonEmpty[lastIndex - 1];
+    if (prev?.kind !== 'blob' || prev.blob.encoding !== 'base64-binary') return null;
+    const prevRem = prev.blob.rawByteLength % 3;
+    if (prevRem === 1) return null;
+    padding = prevRem === 2 ? 2 : 1;
+  }
+
+  return (totalChars / 4) * 3 - padding;
+};
+
+// Strict variant for untrusted LazyText values that must be verified as valid
+// canonical Base64 without reading blobs: every blob chunk must be
+// `base64-binary`, every inline chunk must contain only canonical Base64 chars,
+// and trailing padding bits on the last non-empty inline chunk must be zero.
+export const strictBinaryLazyBase64DecodedByteLength = (value: LazyText): number | null => {
+  let lastNonEmpty: LazyTextChunk | undefined;
+  for (const chunk of value.chunks) {
+    if (chunk.kind === 'blob') {
+      if (chunk.blob.encoding !== 'base64-binary') return null;
+      if (chunk.blob.textByteLength > 0) lastNonEmpty = chunk;
+    } else {
+      if (!CANONICAL_BASE64_INLINE_PATTERN.test(chunk.text)) return null;
+      if (chunk.text.length > 0) lastNonEmpty = chunk;
+    }
+  }
+
+  const byteLength = canonicalBase64DecodedByteLength(value);
+  if (byteLength === null) return null;
+
+  if (lastNonEmpty?.kind === 'inline') {
+    const firstEq = lastNonEmpty.text.indexOf('=');
+    if (firstEq !== -1) {
+      if (firstEq === 0) return null;
+      const padLen = lastNonEmpty.text.length - firstEq;
+      const prevChar = lastNonEmpty.text[firstEq - 1]!;
+      const validPrev = padLen === 1
+        ? VALID_SINGLE_PAD_PREV.test(prevChar)
+        : VALID_DOUBLE_PAD_PREV.test(prevChar);
+      if (!validPrev) return null;
+    }
+  }
+
+  return byteLength;
+};
+
+export function matchInlineDataUrlPrefix(value: string): InlineDataUrlMatch<string> | null;
+export function matchInlineDataUrlPrefix(value: LazyText): InlineDataUrlMatch<LazyText> | null;
+export function matchInlineDataUrlPrefix(value: TextValue): InlineDataUrlMatch | null;
+export function matchInlineDataUrlPrefix(value: TextValue): InlineDataUrlMatch | null {
   if (typeof value === 'string') {
     if (value.length < 5 || value.slice(0, 5).toLowerCase() !== 'data:') return null;
     const comma = value.indexOf(',');
@@ -212,13 +332,13 @@ export const matchInlineDataUrlPrefix = (value: TextValue): InlineDataUrlMatch |
   const rest = createLazyText([
     ...(tail.length > 0 ? [{ kind: 'inline' as const, text: tail }] : []),
     ...value.chunks.slice(1),
-  ]);
+  ]) as LazyText;
   return {
     header,
     mimeType: match[1]!,
     rest,
   };
-};
+}
 
 // Streams JSON-escaped string content (excluding surrounding quotes) in fixed
 // slices while keeping UTF-16 surrogate pairs intact across slice boundaries.

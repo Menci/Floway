@@ -11,7 +11,8 @@ import {
   type PerformanceRange,
 } from './overview';
 import type { ChartBucket } from '../telemetry/dashboard-time';
-import { hueForSeriesSlot, lineSeries, type ChartSeries, type SeriesLegendEntry, withUniqueSeriesLegends } from '@floway-dev/web-charts';
+import { compareApiKeysByName } from '@floway-dev/gateway-contracts';
+import { hueForSeriesSlot, lineSeries, OTHER_SERIES_ID, type ChartSeries, type SeriesLegendEntry, withUniqueSeriesLegends } from '@floway-dev/web-charts';
 
 export interface PerformanceChartPointDetails { outputSpeed: number | null; ttft: number | null }
 export interface PerformancePlot {
@@ -38,7 +39,17 @@ export const buildPerformanceChart = (
   range: PerformanceRange,
   options?: PerformanceChartOptions,
 ): PerformancePlot => {
-  const groups = [...new Set(records.map(record => record.group))].sort();
+  const uniqueGroups = [...new Set(records.map(record => record.group))];
+  const groups = groupBy === 'keyId'
+    ? uniqueGroups.toSorted((left, right) => {
+        if (left === OTHER_SERIES_ID) return 1;
+        if (right === OTHER_SERIES_ID) return -1;
+        return compareApiKeysByName(
+          { id: left, name: resolvePerformanceGroup(left, 'keyId', labels) },
+          { id: right, name: resolvePerformanceGroup(right, 'keyId', labels) },
+        );
+      })
+    : uniqueGroups.sort();
   const entries = withUniqueSeriesLegends(groups.map((group, slot) => {
     if (options !== undefined) {
       const provided = options.seriesByGroup.get(group);

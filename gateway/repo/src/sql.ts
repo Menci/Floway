@@ -80,6 +80,7 @@ import {
 } from '@floway-dev/gateway-agent-setup';
 import {
   assertWebSearchBackendName,
+  compareApiKeysByName,
   parsePerformanceOperation,
   parseStoredClientSettingsOverrides,
   serializeClientSettingsOverrides,
@@ -159,32 +160,32 @@ class SqlApiKeyRepo implements ApiKeyRepo {
 
   async list(): Promise<ApiKey[]> {
     const { results } = await this.db
-      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE deleted_at IS NULL ORDER BY created_at`)
+      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE deleted_at IS NULL`)
       .all<ApiKeyRow>();
-    return results.map(toApiKey);
+    return results.map(toApiKey).sort(compareApiKeysByName);
   }
 
   async listIncludingDeleted(): Promise<ApiKey[]> {
     const { results } = await this.db
-      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys ORDER BY created_at`)
+      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys`)
       .all<ApiKeyRow>();
-    return results.map(toApiKey);
+    return results.map(toApiKey).sort(compareApiKeysByName);
   }
 
   async listByUserId(userId: number): Promise<ApiKey[]> {
     const { results } = await this.db
-      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at`)
+      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE user_id = ? AND deleted_at IS NULL`)
       .bind(userId)
       .all<ApiKeyRow>();
-    return results.map(toApiKey);
+    return results.map(toApiKey).sort(compareApiKeysByName);
   }
 
   async listByUserIdIncludingDeleted(userId: number): Promise<ApiKey[]> {
     const { results } = await this.db
-      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE user_id = ? ORDER BY created_at`)
+      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE user_id = ?`)
       .bind(userId)
       .all<ApiKeyRow>();
-    return results.map(toApiKey);
+    return results.map(toApiKey).sort(compareApiKeysByName);
   }
 
   async findByRawKey(rawKey: string): Promise<ApiKey | null> {

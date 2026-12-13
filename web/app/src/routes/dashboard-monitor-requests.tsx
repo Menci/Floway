@@ -13,7 +13,7 @@ import { refreshRequestKeys } from '../components/requests/key-refresh';
 import { RequestListPanel } from '../components/requests/list';
 import { collectKindFromTargetApi, collectStream, detectCollectKind, type CollectedStream } from '../components/requests/stream-render';
 import { useDumpSubscription } from '../components/requests/use-dump-subscription';
-import type { DumpMetadata, DumpRecord } from '@floway-dev/gateway-contracts';
+import { sortApiKeysByName, type DumpMetadata, type DumpRecord } from '@floway-dev/gateway-contracts';
 import { useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import { PageHeader, EmptyState, EmptyStateLine, PANE_GAP_CLASS, OpenLinkLabel, OutcomeMessageBar, Panel, RouteLink, usePollWhileVisible, useRefresh } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
@@ -40,7 +40,9 @@ interface LoaderData {
 export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
   requireDashboardSession();
   const keysResult = await callApi(() => api.api.keys.$get());
-  const keys = keysResult.data?.filter(key => key.dump_retention_seconds !== null) ?? null;
+  const keys = keysResult.data
+    ? sortApiKeysByName(keysResult.data.filter(key => key.dump_retention_seconds !== null))
+    : null;
   const url = new URL(request.url);
   const requestedKeyId = url.searchParams.get('key');
   const selectedKeyId = keys === null

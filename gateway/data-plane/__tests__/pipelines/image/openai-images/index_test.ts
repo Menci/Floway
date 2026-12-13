@@ -17,6 +17,7 @@ import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } f
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { createHostScope } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
+import { isLazyUploadedFile } from '@floway-dev/protocols/common';
 import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
   operationOk,
@@ -237,17 +238,21 @@ describe('pipelines/image/openai-images', () => {
       expect(multipartPayload.images).toHaveLength(1);
       const uploadedImg = multipartPayload.images[0]!;
       expect(uploadedImg.type).toBe('upload');
-      if (uploadedImg.type === 'upload') {
+      if (uploadedImg.type === 'upload' && !isLazyUploadedFile(uploadedImg.file)) {
         expect(uploadedImg.file.name).toBe('photo.png');
         expect(uploadedImg.file.mediaType).toBe('image/png');
         expect(uploadedImg.file.bytes).toBeInstanceOf(Uint8Array);
         expect(uploadedImg.file.bytes).not.toBeInstanceOf(Blob);
         expect(Array.from(uploadedImg.file.bytes)).toEqual([1, 2, 3]);
+      } else {
+        throw new Error('expected eager uploaded image');
       }
       expect(multipartPayload.mask?.type).toBe('upload');
-      if (multipartPayload.mask?.type === 'upload') {
+      if (multipartPayload.mask?.type === 'upload' && !isLazyUploadedFile(multipartPayload.mask.file)) {
         expect(multipartPayload.mask.file.name).toBe('mask.png');
         expect(Array.from(multipartPayload.mask.file.bytes)).toEqual([9, 8]);
+      } else {
+        throw new Error('expected eager uploaded mask');
       }
 
       // 3. Invalid content-type & invalid source validation return 400.

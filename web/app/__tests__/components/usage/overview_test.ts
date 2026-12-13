@@ -3,7 +3,10 @@ import { expect, test, vi } from 'vitest';
 import { dashboardFixedRangeQuery } from '../../../src/components/telemetry/dashboard-time';
 import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot } from '../../../src/components/telemetry/snapshot';
 import { createUsageOverviewLoader } from '../../../src/components/usage/data';
+import { usageDimensions } from '../../../src/components/usage/dimensions';
 import { usageOverviewForDisplay } from '../../../src/components/usage/overview';
+import { i18n } from '../../../src/i18n';
+import type { TFunction } from '../../../src/i18n/translation';
 import type { TokenUsageOverviewBucket, TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
 
 const bucket = (
@@ -101,4 +104,45 @@ test('Usage keeps a baseline across metadata and display changes and replaces it
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test('Usage overview and dimension options order API keys by name rather than key id', () => {
+  const response: TokenUsageOverviewResponse = {
+    cursor: 'c1', reset: true, start: '2026-04-30T00', end: '2026-05-01T00',
+    buckets: [{
+      start: '2026-04-30T10', end: '2026-04-30T11', bucket: '2026-04-30T10',
+      axes: {
+        none: [{ group: 'all', requests: 3, metrics: [], cost: null }],
+        keyId: [
+          { group: 'id-a', requests: 1, metrics: [], cost: null },
+          { group: 'id-b', requests: 1, metrics: [], cost: null },
+          { group: 'id-z', requests: 1, metrics: [], cost: null },
+        ],
+        userId: [], model: [], upstream: [],
+      },
+      dimensionValues: { keyIds: ['id-a', 'id-b', 'id-z'], userIds: [], models: [], upstreams: [] },
+    }],
+    scope: { actorId: 1, ownedKeyIds: ['id-a', 'id-b', 'id-z'], visibility: 'owned-keys' },
+    metadataVisibility: { complete: true, userIds: [], upstreamIds: [] },
+    keys: [
+      { id: 'id-a', name: 'Zulu', createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'id-b', name: 'key-10', createdAt: '2026-02-01T00:00:00.000Z' },
+      { id: 'id-z', name: 'Key-2', createdAt: '2026-03-01T00:00:00.000Z' },
+    ],
+    upstreams: [],
+    users: [],
+  };
+
+  const display = usageOverviewForDisplay(response, 'keyId');
+  expect(display.keys.map(k => k.name)).toEqual(['Key-2', 'key-10', 'Zulu']);
+  expect(display.dimensionValues.keyIds).toEqual(['id-z', 'id-b', 'id-a']);
+  expect(display.axes.keyId.map(row => row.group)).toEqual(['id-z', 'id-b', 'id-a']);
+
+  const keyDimension = usageDimensions({ usage: display, upstreams: [], currentUserId: '1', t: ((key: Parameters<TFunction>[0]) => i18n.t(key)) as TFunction })
+    .find(dimension => dimension.key === 'keyId')!;
+  expect(keyDimension.options).toEqual([
+    { value: 'id-z', label: 'Key-2' },
+    { value: 'id-b', label: 'key-10' },
+    { value: 'id-a', label: 'Zulu' },
+  ]);
 });
