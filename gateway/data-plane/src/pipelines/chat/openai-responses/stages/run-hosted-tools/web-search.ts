@@ -35,7 +35,7 @@ import {
   type WebSearchFilters,
   type WebSearchOperation,
 } from '@floway-dev/gateway-web-search';
-import { isJsonObject, type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
+import { isJsonObject, type OpenAIErrorBodyEx, type TextValue } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesToolEntries,
   createRandomOpenAIResponsesItemId,
@@ -241,11 +241,11 @@ const buildShimFunctionTool = (
   };
 };
 
-const isHostedWebSearchTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesWebSearchTool =>
+const isHostedWebSearchTool = (tool: OpenAIResponsesTool<TextValue>): tool is OpenAIResponsesWebSearchTool =>
   typeof tool.type === 'string' && WEB_SEARCH_HOSTED_TYPES.has(tool.type);
 
 // https://github.com/openai/openai-python/blob/main/src/openai/types/responses/web_search_tool.py
-const recognizeWebSearchTool = (raw: OpenAIResponsesTool): OpenAIResponsesWebSearchTool | undefined => {
+const recognizeWebSearchTool = (raw: OpenAIResponsesTool<TextValue>): OpenAIResponsesWebSearchTool | undefined => {
   if (!isHostedWebSearchTool(raw)) return undefined;
   return {
     ...raw,
@@ -357,7 +357,7 @@ const validateHostedEntry = (tool: OpenAIResponsesWebSearchTool): PrepareToolsEr
 };
 
 const prepareToolsForShim = (
-  tools: readonly OpenAIResponsesTool[],
+  tools: readonly OpenAIResponsesTool<TextValue>[],
   paths?: readonly string[],
 ): { readonly ok: true; readonly filters: WebSearchFilters } | { readonly ok: false; readonly error: PrepareToolsError } => {
   let selectedFilters: WebSearchFilters = {};
@@ -499,7 +499,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
   readonly sessionId: string;
   readonly commands: Record<string, unknown>;
   readonly settings: Record<string, unknown>;
-  readonly input: readonly CanonicalOpenAIResponsesInputItem[];
+  readonly input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
   readonly action: OpenAIResponsesWebSearchAction;
 }): Promise<WebSearchSlotResolution> => {
   const { producerCtx, sessionId, commands, settings, input, action } = args;
@@ -612,7 +612,7 @@ const planShimSlot = (args: {
   readonly passthroughAlpha: boolean;
   readonly sessionId: string;
   readonly settings: Record<string, unknown>;
-  readonly currentInput: readonly CanonicalOpenAIResponsesInputItem[];
+  readonly currentInput: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
   readonly producerCtx: HostedToolProducerContext;
 }): { readonly id: string; readonly resolve: () => Promise<WebSearchSlotResolution> } => {
   const {

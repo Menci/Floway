@@ -3,11 +3,11 @@ import {
   defineStep,
   required,
 } from '@floway-dev/pipeline';
-import { isFastServiceTier } from '@floway-dev/protocols/common';
+import { isFastServiceTier, type TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { OpenAIResponsesAction, UpstreamModel } from '@floway-dev/upstream';
 
-const openaiResponsesReasoningEffort = (body: CanonicalOpenAIResponsesPayload): string | undefined =>
+const openaiResponsesReasoningEffort = (body: CanonicalOpenAIResponsesPayload<TextValue>): string | undefined =>
   body.reasoning?.effort && body.reasoning.effort !== 'none' ? body.reasoning.effort : undefined;
 
 // `service_tier` naming the accelerated lane selects `-fast` when available and
@@ -19,7 +19,7 @@ export const copilotOpenAIResponsesSelectVariantStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       action: required<OpenAIResponsesAction>(),
     },
     provides: {

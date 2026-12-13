@@ -20,6 +20,7 @@ import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import type { StoredResponsesUpstreamLink } from '@floway-dev/gateway-repo';
 import { defineSpace, type Err } from '@floway-dev/pipeline';
 import type { PolyHashKey } from '@floway-dev/poly-hash';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesToolEntries,
   WEB_SEARCH_HOSTED_TYPE_NAMES,
@@ -51,7 +52,7 @@ export const openaiResponsesSessionSpace = defineSpace<
 type CachedHistoricalExpansion =
   | {
     readonly ok: true;
-    readonly unwrapped: AffinityUnwrapResult<{ readonly input: CanonicalOpenAIResponsesInputItem[] }>;
+    readonly unwrapped: AffinityUnwrapResult<{ readonly input: CanonicalOpenAIResponsesInputItem<TextValue>[] }>;
   }
   | { readonly ok: false; readonly previousResponseId: string };
 
@@ -82,7 +83,7 @@ export const clearDeferredOpenAIResponsesHistory = (services: GatewayServices): 
 const WEB_SEARCH_HOSTED_TYPES: ReadonlySet<string> = new Set<string>(WEB_SEARCH_HOSTED_TYPE_NAMES);
 
 const hostedToolShimWillActivate = (
-  payload: CanonicalOpenAIResponsesPayload,
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
   model: UpstreamModel,
 ): boolean => {
   const webSearchShimmed = model.options.openaiResponsesWebSearch === 'shim';
@@ -124,7 +125,7 @@ const candidateMatchesMode1Link = (
 export const canUseOpenAIResponsesMode1 = (args: {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
-  readonly payload: CanonicalOpenAIResponsesPayload;
+  readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly action: OpenAIResponsesAction;
   readonly link: StoredResponsesUpstreamLink;
   readonly prefixHashKey: PolyHashKey;
@@ -173,7 +174,7 @@ const loadCachedHistoricalExpansion = async (
       );
       return { ok: false, previousResponseId: controller.previousResponseId };
     }
-    const rawInput = items.map(row => row.payload.item as CanonicalOpenAIResponsesInputItem);
+    const rawInput = items.map(row => row.payload.item as CanonicalOpenAIResponsesInputItem<TextValue>);
     const unwrapped = await unwrapOpenAIResponsesAffinity(
       { input: rawInput },
       affinityCodecFor(services),
@@ -185,13 +186,13 @@ const loadCachedHistoricalExpansion = async (
 
 export const expandDeferredOpenAIResponsesHistory = async (args: {
   readonly deferredHistory: DeferredOpenAIResponsesHistory;
-  readonly suffixPayload: CanonicalOpenAIResponsesPayload;
+  readonly suffixPayload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly candidate: GatewayModelCandidate;
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly services: GatewayServices;
 }): Promise<
-  | { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload }
+  | { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload<TextValue> }
   | { readonly ok: false; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> }
 > => {
   const { deferredHistory, suffixPayload, candidate, upstream, model, services } = args;

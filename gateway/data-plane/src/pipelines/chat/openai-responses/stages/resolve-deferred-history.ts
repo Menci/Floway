@@ -15,6 +15,7 @@ import {
   required,
   service,
 } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   classifyOpenAIResponsesPreviousResponseMismatch,
@@ -44,13 +45,13 @@ export const resolveOpenAIResponsesDeferredHistoryStage = defineStep({
       candidate: required<GatewayModelCandidate>(),
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       action: required<OpenAIResponsesAction>(),
       deferredHistory: optional<DeferredOpenAIResponsesHistory>(),
     },
     consumes: ['deferredHistory'],
     provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       mode1UpstreamResponseId: optional<string>(),
     },
   },

@@ -24,6 +24,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { PolyHashKey } from '@floway-dev/poly-hash';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
@@ -56,7 +57,7 @@ const finalizedRowForItem = (
 };
 
 export const resolveSessionInput = async <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id' | 'store' | 'conversation' | 'prompt'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id' | 'store' | 'conversation' | 'prompt'>,
 >(
   originalPayload: TPayload,
   services: GatewayServices,

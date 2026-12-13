@@ -6,6 +6,7 @@ import {
   stripServiceTier,
 } from '../../../../../src/pipelines/chat/openai-responses/lib/payload.ts';
 import type { ImageProcessor } from '@floway-dev/platform';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -19,7 +20,7 @@ const fixedProcessor: ImageProcessor = {
   compressToWebp: () => Promise.resolve(new Uint8Array([1, 2, 3])),
 };
 
-const imageUrlOf = (item: CanonicalOpenAIResponsesInputItem): string | null | undefined => {
+const imageUrlOf = (item: CanonicalOpenAIResponsesInputItem<TextValue>): TextValue | null | undefined => {
   const content = item.type === 'message'
     ? item.content
     : item.type === 'function_call_output' || item.type === 'custom_tool_call_output' ? item.output : undefined;

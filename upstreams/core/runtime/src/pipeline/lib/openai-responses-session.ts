@@ -219,7 +219,7 @@ const writeCoalescedContentParts = (
 };
 
 const keepItemKey = (
-  type: CanonicalOpenAIResponsesInputItem['type'],
+  type: CanonicalOpenAIResponsesInputItem<TextValue>['type'],
   key: string,
   value: unknown,
 ): boolean => {
@@ -275,7 +275,7 @@ const writeShellCallOutputEntries = (
 // keys via `keepItemKey`, normalizes `function_call.arguments` as semantic
 // JSON, and streams coalesced content parts directly into the hash sink.
 const writeCanonicalItem = (
-  item: CanonicalOpenAIResponsesInputItem,
+  item: CanonicalOpenAIResponsesInputItem<TextValue>,
   hasher: PolyHasher,
 ): void => {
   const type = item.type;
@@ -419,7 +419,7 @@ const extractAssistantExtraEntries = (
 
 const toPendingAssistantMessage = (
   key: PolyHashKey,
-  item: CanonicalOpenAIResponsesInputItem,
+  item: CanonicalOpenAIResponsesInputItem<TextValue>,
 ): PendingAssistantMessage | null => {
   if (item.type !== 'message') return null;
   const record = item as unknown as Readonly<Record<string, unknown>>;
@@ -525,7 +525,7 @@ const feedItemToPrefixHasher = (
   key: PolyHashKey,
   hasher: PolyHasher,
   pending: PendingAssistantMessage | null,
-  item: CanonicalOpenAIResponsesInputItem,
+  item: CanonicalOpenAIResponsesInputItem<TextValue>,
 ): PendingAssistantMessage | null => {
   if (item.type === 'reasoning') return pending;
 
@@ -551,7 +551,7 @@ const feedItemToPrefixHasher = (
 export const advanceUpstreamResponsesPrefixStateMany = (
   key: PolyHashKey,
   initialState: UpstreamResponsesPrefixState,
-  items: readonly CanonicalOpenAIResponsesInputItem[],
+  items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): UpstreamResponsesPrefixState => {
   if (items.length === 0) return initialState;
   const hasher = createPolyHasher(key, initialState.sealedDigest);
@@ -605,7 +605,7 @@ export const computeUpstreamResponsesSessionKey = (
 export const advanceUpstreamResponsesPrefixHashMany = (
   key: PolyHashKey,
   seedDigest: PolyHashDigest,
-  items: readonly CanonicalOpenAIResponsesInputItem[],
+  items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): string =>
   finalizeUpstreamResponsesPrefixHash(
     key,
@@ -626,7 +626,7 @@ export interface UpstreamResponsesPrefixScan {
 }
 
 const findOpenAIResponsesBoundaryIndices = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): number[] => {
   const boundaries: number[] = [];
   let sawNonReasoningInRun = false;
@@ -651,7 +651,7 @@ const findOpenAIResponsesBoundaryIndices = (
 export const scanOpenAIResponsesPrefixCandidates = (
   key: PolyHashKey,
   seedDigest: PolyHashDigest,
-  input: readonly CanonicalOpenAIResponsesInputItem[],
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): UpstreamResponsesPrefixScan => {
   const initialState = createUpstreamResponsesPrefixState(seedDigest);
   const boundariesAsc = findOpenAIResponsesBoundaryIndices(input);
@@ -708,7 +708,7 @@ export const outputItemsToReplayableInputItems = (
 };
 
 export const findLastCompactionIndex = (
-  items: readonly CanonicalOpenAIResponsesInputItem[],
+  items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): number => {
   for (let index = items.length - 1; index >= 0; index--) {
     if (isOpenAIResponsesCompactionItem(items[index]!)) return index;

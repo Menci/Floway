@@ -10,15 +10,10 @@ import {
 import {
   defineStep,
   required,
-  service,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import {
-  containsLazyText,
-  materializeLazyTextInValue,
-} from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamModel, UpstreamServices } from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Inbound hint headers consumed when deriving Codex session identity and turn
 // metadata for `/codex/responses` and `/codex/responses/compact`.
@@ -32,33 +27,24 @@ export const CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS = [
 ] as const;
 
 // Derives deterministic Codex session identity, cleaned client metadata, turn
-// metadata overrides, and Lite mode from the caller's unmodified payload and
+// metadata overrides, and Lite mode from the caller's unspilled payload and
 // filtered hint headers. Runs ahead of Standard default-instruction injection
 // so Standard and Lite models hash identically when instructions are omitted.
 export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
   name: 'chatgpt:derive-openai-responses-context',
-  services: service<UpstreamServices>(),
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      unspilledPayload: required<CanonicalOpenAIResponsesPayload>(),
       'chatgpt.account': required<ChatGPTActiveAccount>(),
       'outbound.http.headers': required<HttpHeaders>(),
     },
     provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
       'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
     },
   },
   execute: async (req, scope) => {
-    let payload = req.payload;
-    if (containsLazyText(payload)) {
-      if (scope.services.fileStore === undefined) {
-        throw new Error('Cannot materialize LazyText ChatGPT OpenAI Responses payload without a fileStore');
-      }
-      payload = await materializeLazyTextInValue(payload, scope.services.fileStore);
-    }
-
+    const payload = req.unspilledPayload;
     const headers = req['outbound.http.headers'];
     const responsesLite = chatgptModelUsesResponsesLite(req.model);
 
@@ -77,7 +63,6 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
 
     return await scope.next({
       ...req,
-      payload,
       'chatgpt.responsesContext': {
         identity,
         clientMetadata,

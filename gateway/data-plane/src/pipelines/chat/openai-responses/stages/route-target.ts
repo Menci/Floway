@@ -11,7 +11,7 @@ import {
   service,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
-import { materializeLazyTextInValue } from '@floway-dev/protocols/common';
+import { unspillAllLazyText, type TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -30,7 +30,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
   services: service<GatewayServices>(),
   request: {
     model: required<UpstreamModel>(),
-    payload: required<CanonicalOpenAIResponsesPayload>(),
+    payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
   },
   shortCircuit: {
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -69,14 +69,14 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
       return await scope.to.self(req);
     }
 
-    const materializedPayload = await materializeLazyTextInValue(req.payload, scope.services.fileStore);
+    const unspilledPayload = await unspillAllLazyText(req.payload, scope.services.fileStore);
 
     if (targetApi === 'anthropicMessages') {
       return await executePairwiseTranslation({
         sourceApi: 'openaiResponses',
         targetApi: 'anthropicMessages',
         model: req.model,
-        payload: materializedPayload,
+        payload: unspilledPayload,
         scope,
         translate: (payload, options) => routeOpenAIResponsesViaAnthropicMessages({ ...payload, stream: true }, options),
         renderInputError: openaiResponsesInputError,
@@ -93,7 +93,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
         sourceApi: 'openaiResponses',
         targetApi: 'geminiGenerateContent',
         model: req.model,
-        payload: materializedPayload,
+        payload: unspilledPayload,
         scope,
         translate: (payload, options) => routeOpenAIResponsesViaGeminiGenerateContent({ ...payload, stream: true }, options),
         renderInputError: openaiResponsesInputError,
@@ -105,7 +105,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
       sourceApi: 'openaiResponses',
       targetApi: 'openaiChatCompletions',
       model: req.model,
-      payload: materializedPayload,
+      payload: unspilledPayload,
       scope,
       translate: (payload, options) => routeOpenAIResponsesViaOpenAIChatCompletions({ ...payload, stream: true }, options),
       renderInputError: error => openaiResponsesInputError(error),

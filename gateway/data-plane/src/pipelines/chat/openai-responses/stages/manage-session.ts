@@ -15,6 +15,7 @@ import {
   required,
   service,
 } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,
@@ -27,11 +28,11 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
   services: service<GatewayServices>(),
   request: {
     needs: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       action: required<OpenAIResponsesAction>(),
     },
     provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       deferredHistory: optional<DeferredOpenAIResponsesHistory>(),
     },
   },

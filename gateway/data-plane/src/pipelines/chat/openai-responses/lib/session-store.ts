@@ -15,6 +15,7 @@ import type {
   StoredOpenAIResponsesSnapshot,
 } from '@floway-dev/gateway-repo';
 import type { PolyHashKey } from '@floway-dev/poly-hash';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -62,11 +63,11 @@ export interface OpenAIResponsesStatefulStore {
   expandDeferredSnapshot(): Promise<readonly StoredOpenAIResponsesItem[] | null>;
   loadSnapshot(id: string): Promise<StoredOpenAIResponsesSnapshot | null>;
   loadInputItems(
-    sourceItems: readonly CanonicalOpenAIResponsesInputItem[],
-    inputItemsToStage: readonly CanonicalOpenAIResponsesInputItem[],
+    sourceItems: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
+    inputItemsToStage: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   ): Promise<void>;
   getItemById(id: string): StoredOpenAIResponsesItem | undefined;
-  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem[]): void;
+  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[]): void;
   persistOutputItem(row: StoredOpenAIResponsesItem): Promise<void>;
   commitSnapshot(
     responseId: string,
@@ -83,7 +84,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
   private deferredSnapshot: StoredOpenAIResponsesSnapshot | null = null;
   private readonly pinnedDeferredWrites = new Map<OpenAIResponsesStatefulBacking, number>();
   private readonly committedItemIds = new Set<string>();
-  private readonly inputItemHashes = new WeakMap<CanonicalOpenAIResponsesInputItem, string>();
+  private readonly inputItemHashes = new WeakMap<CanonicalOpenAIResponsesInputItem<TextValue>, string>();
 
   constructor(private readonly options: LayeredOpenAIResponsesStatefulStoreOptions) {}
 
@@ -253,8 +254,8 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
   }
 
   async loadInputItems(
-    sourceItems: readonly CanonicalOpenAIResponsesInputItem[],
-    inputItemsToStage: readonly CanonicalOpenAIResponsesInputItem[],
+    sourceItems: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
+    inputItemsToStage: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   ): Promise<void> {
     const ids = new Set<string>();
     for (const item of sourceItems) {
@@ -275,7 +276,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     return row === undefined ? undefined : cloneStoredOpenAIResponsesItem(row);
   }
 
-  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem[]): void {
+  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[]): void {
     if (!this.writesState) return;
     for (const item of items) this.stageInputItem(item);
   }
@@ -384,7 +385,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     }
   }
 
-  private stageInputItem(item: CanonicalOpenAIResponsesInputItem): void {
+  private stageInputItem(item: CanonicalOpenAIResponsesInputItem<TextValue>): void {
     if (item.type === 'compaction_trigger') return;
     if (item.type === 'item_reference') {
       const row = this.loadedItems.get(item.id);
@@ -431,7 +432,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     this.rememberItem(row);
   }
 
-  private hashInputItem(item: CanonicalOpenAIResponsesInputItem): string {
+  private hashInputItem(item: CanonicalOpenAIResponsesInputItem<TextValue>): string {
     const cached = this.inputItemHashes.get(item);
     if (cached !== undefined) return cached;
     const hash = hashOpenAIResponsesItem(item, this.polyHashKey);
@@ -673,7 +674,7 @@ export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocke
 
 // OpenAI's verbatim previous_response_not_found envelope. Codex compares this
 export const expandPreviousResponseId = async <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id'>,
 >(
   payload: TPayload,
   store: OpenAIResponsesStatefulStore,
@@ -702,12 +703,12 @@ export const expandPreviousResponseId = async <
 };
 
 export const hydrateOpenAIResponsesPayload = <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input'>,
 >(
   payload: TPayload,
   store: OpenAIResponsesStatefulStore,
 ): { readonly ok: true; readonly payload: TPayload } | { readonly ok: false; readonly itemId: string } => {
-  const hydrated: CanonicalOpenAIResponsesInputItem[] = [];
+  const hydrated: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
   let changed = false;
   for (const item of payload.input) {
     const id = openaiResponsesItemId(item);
@@ -721,7 +722,7 @@ export const hydrateOpenAIResponsesPayload = <
       hydrated.push(item);
       continue;
     }
-    hydrated.push(stored.payload.item as CanonicalOpenAIResponsesInputItem);
+    hydrated.push(stored.payload.item as CanonicalOpenAIResponsesInputItem<TextValue>);
     changed = true;
   }
   return {

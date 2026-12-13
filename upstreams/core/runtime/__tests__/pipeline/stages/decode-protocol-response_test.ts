@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import { decodeJsonObjectFromBufferedBody } from '../../../src/http/body.ts';
 import {
@@ -46,7 +46,12 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import { isRawNumber, type HttpRequestBody } from '@floway-dev/protocols/common';
+import {
+  createLazyText,
+  isRawNumber,
+  type HttpRequestBody,
+  type LazyTextBlobStore,
+} from '@floway-dev/protocols/common';
 import {
   requireDecisionTarget,
   requireRerankTarget,
@@ -2122,5 +2127,77 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(unopenedPulls).toBe(0);
     expect(unopenedCancelled).toBe(true);
     expect(unopenedRun.background.every(item => item.status === 'fulfilled')).toBe(true);
+  });
+
+  test('default native OpenAI Responses compact decode does not load LazyText payloads or touch fileStore', async () => {
+    const lazyText = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'compact-never-read',
+        encoding: 'utf8',
+        rawByteLength: 4,
+        textByteLength: 4,
+        jsonEscapedByteLength: 4,
+        sha256: '00'.repeat(32),
+        jsonEscapedPolyHash: { hash: 1n, byteLength: 4 },
+      },
+    }]);
+    const getSpy = vi.fn(async (_key: string) => null);
+    const getStreamSpy = vi.fn(async (_key: string) => null);
+    const fileStore: LazyTextBlobStore = { get: getSpy, getStream: getStreamSpy };
+    const compactBody = JSON.stringify({
+      id: 'resp_cmp_1',
+      object: 'response.compaction',
+      created_at: 1_700_000_000,
+      output: [{ type: 'compaction', id: 'cmp_1', encrypted_content: 'opaque' }],
+      usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+    });
+
+    for (const services of [
+      stubUpstreamServices({
+        fileStore,
+        http: {
+          fetcher: () => async () => new Response(compactBody, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        },
+      }),
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(compactBody, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        },
+      }),
+    ]) {
+      const events: unknown[] = [];
+      await runPipeline(
+        defaultPipelines.openaiResponses,
+        {
+          upstream: stubUpstreamSnapshot(),
+          model: stubUpstreamModel(),
+          action: 'compact',
+          payload: {
+            input: [{ type: 'message', role: 'user', content: lazyText }],
+          },
+        },
+        services,
+        {
+          onResponse: async (res, host) => {
+            expect(res.response.ok).toBe(true);
+            if (!res.response.ok) return;
+            for await (const item of host.open(res.response.value.body)) {
+              if (item.ok) events.push(item.value);
+            }
+          },
+        },
+      );
+      expect(events.some(event => (event as { type?: string }).type === 'response.completed')).toBe(true);
+    }
+
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    expect(getStreamSpy).toHaveBeenCalledTimes(0);
   });
 });

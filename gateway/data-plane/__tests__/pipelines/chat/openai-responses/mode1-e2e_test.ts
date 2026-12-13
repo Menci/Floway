@@ -794,7 +794,7 @@ describe('OpenAI Responses Mode 1 end-to-end stateful chaining', () => {
       expect(await repo.responsesUpstreamLinks.lookup(apiKey.id, t2ImageEditBody.id, Date.now())).toBeNull();
 
       // Turn 2b (cross-protocol target): route previous_response_id: t1Id to Chat Completions-only model.
-      // Must expand deferred history, materialize spilled LazyText, and translate full history!
+      // Must expand deferred history, unspill LazyText, and translate full history!
       const t2CrossProto = await runResponses(makeEnv(), {
         body: {
           model: 'gpt-chat-target',

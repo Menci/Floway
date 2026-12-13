@@ -15,8 +15,8 @@ import {
   encodeBase64url,
   isLazyText,
   isRawNumber,
+  unspillLazyText,
   matchInlineDataUrlPrefix,
-  materializeLazyText,
   writeJsonStringContent,
   type ExternalBlobEncoding,
   type ExternalBlobRef,
@@ -206,7 +206,7 @@ const encodeLazyText = async (
   allowSpill: boolean,
 ): Promise<unknown> => {
   if (!allowSpill) {
-    return await materializeLazyText(lazy, ctx.fileStore);
+    return await unspillLazyText(lazy, ctx.fileStore);
   }
 
   const encodedChunks: SerializedLazyTextChunk[] = [];

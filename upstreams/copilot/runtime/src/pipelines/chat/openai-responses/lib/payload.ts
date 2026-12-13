@@ -5,12 +5,8 @@ import {
 import type { ImageProcessor } from '@floway-dev/platform';
 import {
   isBase64ImageDataUrl,
-  isImageMediaType,
-  isLazyText,
   isTextValue,
-  matchInlineDataUrlPrefix,
-  materializeLazyText,
-  mediaTypeEssence,
+  unspillLazyText,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/protocols/common';
@@ -21,7 +17,6 @@ import {
   type OpenAIResponsesAssistantInputContent,
   type OpenAIResponsesInputContent,
   type OpenAIResponsesInputImage,
-  type OpenAIResponsesOutputRefusal,
   type OpenAIResponsesTool,
   type OpenAIResponsesToolChoice,
   type OpenAIResponsesToolOutputContent,
@@ -32,20 +27,17 @@ import {
 // part. Stamp the generated URL non-enumerably on our freshly cloned copy so
 // re-entry skips lossy WebP re-encoding without mutating caller inputs.
 const compressedImageUrl = Symbol('compressedImageUrl');
-type CompressibleImagePart = OpenAIResponsesInputImage & { image_url: string; [compressedImageUrl]?: string };
-
-const isCompressibleImageDataUrl = (imageUrl: TextValue): boolean => {
-  if (typeof imageUrl === 'string') return isBase64ImageDataUrl(imageUrl);
-  const matched = matchInlineDataUrlPrefix(imageUrl);
-  return matched !== null && isImageMediaType(mediaTypeEssence(matched.mimeType));
+type CompressibleImagePart = OpenAIResponsesInputImage<TextValue> & {
+  image_url: TextValue;
+  [compressedImageUrl]?: string;
 };
 
 export const compressResponsesInlineImages = async (
-  input: CanonicalOpenAIResponsesInputItem[],
+  input: CanonicalOpenAIResponsesInputItem<TextValue>[],
   upstreamModelId: string,
   imageProcessor: ImageProcessor,
   fileStore?: LazyTextBlobStore,
-): Promise<CanonicalOpenAIResponsesInputItem[]> => {
+): Promise<CanonicalOpenAIResponsesInputItem<TextValue>[]> => {
   const targets: Array<{ part: CompressibleImagePart; imageUrl: TextValue }> = [];
   for (const item of input) {
     const parts = item.type === 'message'
@@ -56,7 +48,7 @@ export const compressResponsesInlineImages = async (
       if (part.type !== 'input_image' || !isTextValue(part.image_url)) continue;
       const imagePart = part as CompressibleImagePart;
       const rawUrl: TextValue = imagePart.image_url;
-      if (imagePart[compressedImageUrl] === rawUrl || !isCompressibleImageDataUrl(rawUrl)) continue;
+      if (imagePart[compressedImageUrl] === rawUrl || !isBase64ImageDataUrl(rawUrl)) continue;
       targets.push({ part: imagePart, imageUrl: rawUrl });
     }
   }
@@ -68,21 +60,13 @@ export const compressResponsesInlineImages = async (
   const blobCache = new Map<string, Promise<string>>();
   await Promise.all(
     targets.map(async target => {
-      let imageUrl: string;
-      if (isLazyText(target.imageUrl)) {
-        if (fileStore === undefined) {
-          throw new Error('Cannot compress LazyText OpenAI Responses image without a fileStore');
-        }
-        imageUrl = await materializeLazyText(target.imageUrl, fileStore, blobCache);
-      } else {
-        imageUrl = target.imageUrl;
-      }
+      const imageUrl = await unspillLazyText(target.imageUrl, fileStore, blobCache);
       compressedUrls.set(target.part, await compress(imageUrl));
     }),
   );
 
   const hasCompressedImage = (
-    part: OpenAIResponsesInputContent | OpenAIResponsesOutputRefusal | OpenAIResponsesAssistantInputContent,
+    part: OpenAIResponsesInputContent<TextValue> | OpenAIResponsesAssistantInputContent<TextValue>,
   ): part is CompressibleImagePart =>
     part.type === 'input_image' && compressedUrls.has(part as CompressibleImagePart);
 
@@ -98,7 +82,7 @@ export const compressResponsesInlineImages = async (
     return rewritten;
   };
 
-  const rewriteParts = <TPart extends OpenAIResponsesInputContent | OpenAIResponsesOutputRefusal | OpenAIResponsesToolOutputContent>(
+  const rewriteParts = <TPart extends OpenAIResponsesInputContent<TextValue> | OpenAIResponsesAssistantInputContent<TextValue> | OpenAIResponsesToolOutputContent<TextValue>>(
     parts: TPart[],
   ): TPart[] =>
     parts.map(part => (hasCompressedImage(part) ? rewriteImage(part) as TPart : part));
@@ -106,7 +90,7 @@ export const compressResponsesInlineImages = async (
   return input.map(item => {
     if (item.type === 'message' && Array.isArray(item.content)) {
       return item.content.some(hasCompressedImage)
-        ? { ...item, content: rewriteParts(item.content) } as CanonicalOpenAIResponsesInputItem
+        ? { ...item, content: rewriteParts(item.content) } as CanonicalOpenAIResponsesInputItem<TextValue>
         : item;
     }
     if ((item.type === 'function_call_output' || item.type === 'custom_tool_call_output') && Array.isArray(item.output)) {
@@ -119,11 +103,11 @@ export const compressResponsesInlineImages = async (
 };
 
 export const compressResponsesPayload = async (
-  payload: CanonicalOpenAIResponsesPayload,
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
   upstreamModelId: string,
   imageProcessor: ImageProcessor,
   fileStore?: LazyTextBlobStore,
-): Promise<CanonicalOpenAIResponsesPayload> => {
+): Promise<CanonicalOpenAIResponsesPayload<TextValue>> => {
   const compressedInput = await compressResponsesInlineImages(
     payload.input,
     upstreamModelId,
@@ -138,9 +122,9 @@ export const compressResponsesPayload = async (
 // Copilot rejects any `service_tier` value on `/responses` with HTTP 400
 // `unsupported_value`, even on `-fast` variants.
 // https://github.com/caozhiyuan/copilot-api/commit/f7835a44f06976cab874700e4d94a5f5c0379369
-export const stripServiceTier = (
-  payload: CanonicalOpenAIResponsesPayload,
-): CanonicalOpenAIResponsesPayload => {
+export const stripServiceTier = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+): CanonicalOpenAIResponsesPayload<TText> => {
   if (!('service_tier' in payload)) return payload;
   const { service_tier: _stripped, ...rest } = payload;
   return rest;
@@ -149,14 +133,14 @@ export const stripServiceTier = (
 // Copilot rejects public `image_generation` tools on `/responses`.
 // https://developers.openai.com/api/docs/guides/tools-image-generation
 // https://github.com/caozhiyuan/copilot-api/blob/5d37d5b1ac6566c935a5c26d046396ee5fa423cc/src/routes/responses/handler.ts#L187-L204
-const isImageGenerationTool = (tool: OpenAIResponsesTool): boolean => tool.type === 'image_generation';
+const isImageGenerationTool = (tool: OpenAIResponsesTool<TextValue>): boolean => tool.type === 'image_generation';
 
 const isImageGenerationToolChoice = (choice: OpenAIResponsesToolChoice | null | undefined): boolean =>
   typeof choice === 'object' && choice !== null && choice.type === 'image_generation';
 
-export const stripImageGenerationFromPayload = (
-  payload: CanonicalOpenAIResponsesPayload,
-): CanonicalOpenAIResponsesPayload => {
+export const stripImageGenerationFromPayload = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+): CanonicalOpenAIResponsesPayload<TText> => {
   let removedTool = false;
   let toolsChanged = false;
   let nextTools = payload.tools;
@@ -186,7 +170,7 @@ export const stripImageGenerationFromPayload = (
     return { ...item, tools: filtered };
   });
 
-  let next: CanonicalOpenAIResponsesPayload;
+  let next: CanonicalOpenAIResponsesPayload<TText>;
   if (toolsChanged || inputChanged) {
     const { tools: _oldTools, ...rest } = payload;
     next = {

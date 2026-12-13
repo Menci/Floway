@@ -8,6 +8,7 @@ import type {
   OpenAIResponsesPromptCacheRetention,
   OpenAIResponsesResultEx,
 } from './index.ts';
+import type { TextValue } from '../common/lazy-text.ts';
 
 export interface OpenAIResponsesCompactPayloadEx {
   input?: string | OpenAIResponsesRequestInputItem[] | null;
@@ -23,8 +24,8 @@ export interface OpenAIResponsesCompactPayloadEx {
   store?: boolean | null;
 }
 
-export type CanonicalOpenAIResponsesCompactPayload = Omit<OpenAIResponsesCompactPayloadEx, 'input'> & {
-  input: CanonicalOpenAIResponsesInputItem[];
+export type CanonicalOpenAIResponsesCompactPayload<TText extends TextValue = string> = Omit<OpenAIResponsesCompactPayloadEx, 'input'> & {
+  input: CanonicalOpenAIResponsesInputItem<TText>[];
 };
 
 // Project a (possibly-wider) ResponsesPayload-shaped object into the strict
@@ -34,9 +35,9 @@ export type CanonicalOpenAIResponsesCompactPayload = Omit<OpenAIResponsesCompact
 // (tools/temperature/reasoning/...) cannot leak them onto the compact wire.
 // `store` is gateway-only and stripped here; `model` is attached by the
 // upstream at serialization time.
-export const toCompactPayloadShape = (
-  payload: CanonicalOpenAIResponsesPayload | CanonicalOpenAIResponsesCompactPayload,
-): Omit<CanonicalOpenAIResponsesCompactPayload, 'store'> => ({
+export const toCompactPayloadShape = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText> | CanonicalOpenAIResponsesCompactPayload<TText>,
+): Omit<CanonicalOpenAIResponsesCompactPayload<TText>, 'store'> => ({
   input: payload.input,
   ...(payload.instructions !== undefined && { instructions: payload.instructions }),
   ...(payload.previous_response_id !== undefined && { previous_response_id: payload.previous_response_id }),
