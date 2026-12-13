@@ -1,5 +1,6 @@
 import { resolveReading } from './reading.ts';
 import type { SourceReading, RestoredAssistantTurn } from './reading.ts';
+import { materializeIRLazyTurns, type MaterializeIRLazyOptions } from '../ir/input/materialize-lazy.ts';
 import type { IRInputRequestHeader, IRInputTurn } from '../ir/input/types.ts';
 import type { IRErrorPayload } from '../ir/output/error.ts';
 import type { IRRecord } from '../ir/output/records.ts';
@@ -42,6 +43,7 @@ export interface TargetProtocol<Name extends AssistantTurnProtocol, Payload, Eve
    * paired with the authenticated source-side call IDs needed when this target
    * emits id-less calls whose results later arrive addressed by a source ID.
    */
+  readonly materializeLazy?: MaterializeIRLazyOptions;
   readonly write: (
     request: IRInputRequestHeader,
     turns: readonly (IRInputTurn | RestoredAssistantTurn<InputAssistantTurnFor<Name>>)[],
@@ -66,11 +68,13 @@ export const composeTranslation = <
 ): Translator<SrcPayload, SrcEvent, TgtPayload, TgtEvent> => async (payload, options) => {
   try {
     const reading = source.read(payload);
-    const { payload: targetPayload, context } = target.write(
-      reading.request, await resolveReading(reading, turn => roundTripAssistantTurn(
-        source.name, target.name, turn.assistantTurn, options.sidecarCodec, source.sidecarRecognition, options.fileStore,
-      )), options,
-    );
+    const resolvedTurns = await resolveReading(reading, turn => roundTripAssistantTurn(
+      source.name, target.name, turn.assistantTurn, options.sidecarCodec, source.sidecarRecognition, options.fileStore,
+    ));
+    const preparedTurns = target.materializeLazy === undefined
+      ? resolvedTurns
+      : await materializeIRLazyTurns(resolvedTurns, options.fileStore, target.materializeLazy);
+    const { payload: targetPayload, context } = target.write(reading.request, preparedTurns, options);
     return {
       type: 'trip',
       target: targetPayload,

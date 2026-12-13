@@ -154,3 +154,53 @@ test('large structural skeletons still spill to an external skeleton file with i
     parseStoredOpenAIResponsesPayload('msg_skeleton', prepared.payloadJson, prepared.file.key, requestFiles),
   ).rejects.toThrow();
 });
+
+test('preserves short data URL headers and URL schemes inline when spilling large UTF-8 values', async () => {
+  const files = new MemoryFileStore();
+  initFileStore(files);
+
+  const nonCanonicalBase64DataUrl = `data:image/png;base64,${makeLargeBase64(30 * 1024, 9).replace(/(.{76})/g, '$1\n')}`;
+  const omittedMimeDataUrl = `data:;charset=utf-8;base64,${makeLargeBase64(30 * 1024, 10)}`;
+  const plainTextDataUrl = `data:text/plain,${'hello%20world-'.repeat(3_000)}`;
+  const largeHttpsUrl = `https://cdn.example.com/assets/file.png?token=${'a'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 1024)}`;
+
+  const original = {
+    item: {
+      type: 'message',
+      id: 'msg_url_prefixes',
+      role: 'user',
+      content: [
+        { type: 'input_image', image_url: nonCanonicalBase64DataUrl },
+        { type: 'input_file', file_data: omittedMimeDataUrl },
+        { type: 'input_file', file_data: plainTextDataUrl },
+        { type: 'input_image', image_url: largeHttpsUrl },
+      ],
+    },
+  };
+
+  const prepared = await prepareStoredOpenAIResponsesPayload('msg_url_prefixes', 'key-b', original, POLY_KEY, files);
+  expect(prepared.blobs).toHaveLength(4);
+  await writePreparedStoredOpenAIResponsesPayload(prepared, files);
+
+  const parsed = await parseStoredOpenAIResponsesPayload('msg_url_prefixes', prepared.payloadJson, null, files);
+  expect(parsed).not.toBeNull();
+  const content = (parsed!.item as { content: Array<Record<string, unknown>> }).content;
+
+  const expectInlinePrefixWithUtf8Blob = (value: unknown, expectedPrefix: string): void => {
+    expect(isLazyText(value)).toBe(true);
+    const lazy = value as LazyText;
+    expect(lazy.chunks).toHaveLength(2);
+    expect(lazy.chunks[0]).toEqual({ kind: 'inline', text: expectedPrefix });
+    expect(lazy.chunks[1]?.kind).toBe('blob');
+    if (lazy.chunks[1]?.kind === 'blob') {
+      expect(lazy.chunks[1].blob.encoding).toBe('utf8');
+    }
+  };
+
+  expectInlinePrefixWithUtf8Blob(content[0]!.image_url, 'data:image/png;base64,');
+  expectInlinePrefixWithUtf8Blob(content[1]!.file_data, 'data:;charset=utf-8;base64,');
+  expectInlinePrefixWithUtf8Blob(content[2]!.file_data, 'data:text/plain,');
+  expectInlinePrefixWithUtf8Blob(content[3]!.image_url, 'https://');
+
+  expect(await materializeLazyTextInValue(parsed!, files)).toEqual(original);
+});

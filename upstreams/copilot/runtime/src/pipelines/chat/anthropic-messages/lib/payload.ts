@@ -1,5 +1,5 @@
 import { stripClaudeDateSuffix } from '../../../../model-name.ts';
-import { memoizedBase64Compressor } from '../../common/lib/image-compression.ts';
+import { materializeImageText, memoizedBase64Compressor } from '../../common/lib/image-compression.ts';
 import { fitWithin, type ImageProcessor, type ImageSizeCalculator, type SizeCaps } from '@floway-dev/platform';
 import {
   PROMPT_TOO_LONG_MESSAGE,
@@ -14,9 +14,8 @@ import {
   type AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
-  isLazyText,
+  asWireText,
   isTextValue,
-  materializeLazyText,
   type LazyTextBlobStore,
 } from '@floway-dev/protocols/common';
 import {
@@ -156,15 +155,7 @@ export const compressAnthropicInlineImages = async (
   await Promise.all(
     blocks.map(async block => {
       if (block.source.type !== 'base64') throw new Error('Image compressor received a non-base64 source');
-      let rawData: string;
-      if (isLazyText(block.source.data)) {
-        if (fileStore === undefined) {
-          throw new Error('Cannot compress LazyText Anthropic Messages image without a fileStore');
-        }
-        rawData = await materializeLazyText(block.source.data, fileStore, blobCache);
-      } else {
-        rawData = block.source.data;
-      }
+      const rawData = await materializeImageText(block.source.data, 'Anthropic Messages', fileStore, blobCache);
       compressedData.set(block, await compress(rawData));
     }),
   );
@@ -291,7 +282,7 @@ export const applyTopLevelCacheControl = (body: AnthropicMessagesPayload): Anthr
     const message = withoutTopLevel.messages[m]!;
 
     if (isTextValue(message.content)) {
-      const block: AnthropicMessagesTextBlockParam = { type: 'text', text: message.content as unknown as string, cache_control: topLevel };
+      const block: AnthropicMessagesTextBlockParam = { type: 'text', text: asWireText(message.content), cache_control: topLevel };
       const updatedMessage = {
         ...message,
         content: [block],

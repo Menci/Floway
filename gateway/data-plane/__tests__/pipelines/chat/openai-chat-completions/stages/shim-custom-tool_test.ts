@@ -251,14 +251,13 @@ test('shimOpenAIChatCompletionsCustomToolStage materializes only LazyText custom
     const readKeys = new Set(getSpy.mock.calls.map(([key]) => key));
     expect(readKeys.size).toBe(1);
     const userContent = captured[1]!.messages[0]!.content;
-    expect(isLazyText(userContent)).toBe(true);
-    if (isLazyText(userContent) && userContent.chunks[0]?.kind === 'blob') {
-      expect(readKeys.has(userContent.chunks[0].blob.fileKey)).toBe(false);
+    if (!isLazyText(userContent) || userContent.chunks[0]?.kind !== 'blob') {
+      throw new Error('Expected user message content to remain a LazyText with a leading blob chunk');
     }
+    expect(readKeys.has(userContent.chunks[0].blob.fileKey)).toBe(false);
   });
 
   expect(captured).toHaveLength(2);
-  expect(isLazyText(captured[1]!.messages[0]!.content)).toBe(true);
   const assistantCalls = (captured[1]!.messages[1] as { tool_calls?: Array<{ type: string; function?: { arguments: string } }> }).tool_calls;
   expect(assistantCalls?.[0]).toMatchObject({
     type: 'function',

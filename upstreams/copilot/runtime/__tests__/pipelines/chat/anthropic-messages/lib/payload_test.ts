@@ -304,6 +304,14 @@ test('compressAnthropicInlineImages materializes LazyText base64 images via file
   const fileKey = 'blobs/anthropic-img.bin';
   const fileStore: LazyTextBlobStore = {
     get: async key => (key === fileKey ? rawBytes : null),
+    getStream: async key => (key === fileKey
+      ? new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(rawBytes);
+            controller.close();
+          },
+        })
+      : null),
   };
   const lazyImageData = createLazyText([{
     kind: 'blob',

@@ -6,7 +6,7 @@ export interface TextContribution<Channel extends string> {
   readonly text: string;
 }
 
-export interface TextValueContribution<Channel extends string> {
+interface TextValueContribution<Channel extends string> {
   readonly channel: Channel;
   readonly text: TextValue;
 }

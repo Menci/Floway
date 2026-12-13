@@ -6,8 +6,8 @@ import { isDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { reasoningEffortForBudget } from '../../../shared/reasoning-budget.ts';
-import { asWireText } from '../../../shared/wire-text.ts';
 import {
+  asWireText,
   concatTextValues,
   isTextValue,
   isTextValueNonEmpty,

@@ -171,6 +171,14 @@ test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyT
   const fileKey = 'blobs/chat-img.bin';
   const fileStore: LazyTextBlobStore = {
     get: async key => (key === fileKey ? rawBytes : null),
+    getStream: async key => (key === fileKey
+      ? new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(rawBytes);
+            controller.close();
+          },
+        })
+      : null),
   };
   const lazyUrl = concatTextValues('data:image/png;base64,', createLazyText([{
     kind: 'blob',

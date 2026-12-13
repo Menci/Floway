@@ -64,6 +64,10 @@ export const isLazyText = (value: unknown): value is LazyText =>
 export const isTextValue = (value: unknown): value is TextValue =>
   typeof value === 'string' || isLazyText(value);
 
+// `LazyText` rides inside string-typed wire slots until outbound serialization so
+// translation and lowering preserve spilled blobs in O(1).
+export const asWireText = (value: TextValue): string => value as unknown as string;
+
 export const createLazyText = (chunks: readonly LazyTextChunk[]): TextValue => {
   const normalized: LazyTextChunk[] = [];
   let hasBlob = false;

@@ -1,7 +1,7 @@
 import type { OpenAIResponsesLoweredContentResult } from './agent-message.ts';
-import { asWireText } from '../../shared/wire-text.ts';
 import type { LowerRequestResult } from '../types.ts';
 import {
+  asWireText,
   concatTextValues,
   isTextValue,
 } from '@floway-dev/protocols/common';

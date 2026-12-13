@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 
+import { isClaudeCodeShapedRequest } from '../../../src/detection.ts';
 import { CLAUDE_CODE_HEADERS_HAIKU, CLAUDE_CODE_HEADERS_SONNET_OPUS } from '../../../src/headers.ts';
 import {
   ANTHROPIC_MESSAGES_ENDPOINT,
@@ -14,6 +15,7 @@ import {
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
+  asWireText,
   createLazyText,
   encodeHex,
   isLazyText,
@@ -241,10 +243,22 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
       ['blobs/cc-user.txt', userBytes],
       ['blobs/cc-system.txt', systemBytes],
     ]);
-    const fileStore: LazyTextBlobStore = { get: async key => blobs.get(key) ?? null };
+    const fileStore: LazyTextBlobStore = {
+      get: async key => blobs.get(key) ?? null,
+      getStream: async key => {
+        const bytes = blobs.get(key);
+        if (bytes === undefined) return null;
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes);
+            controller.close();
+          },
+        });
+      },
+    };
     const getSpy = vi.spyOn(fileStore, 'get');
 
-    const lazyUser = createLazyText([{
+    const lazyUser = asWireText(createLazyText([{
       kind: 'blob',
       blob: {
         fileKey: 'blobs/cc-user.txt',
@@ -255,8 +269,8 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
         sha256: userSha,
         jsonEscapedPolyHash: { hash: 11n, byteLength: userBytes.byteLength },
       },
-    }]) as unknown as string;
-    const lazySystem = createLazyText([{
+    }]));
+    const lazySystem = asWireText(createLazyText([{
       kind: 'blob',
       blob: {
         fileKey: 'blobs/cc-system.txt',
@@ -267,7 +281,30 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
         sha256: systemSha,
         jsonEscapedPolyHash: { hash: 12n, byteLength: systemBytes.byteLength },
       },
-    }]) as unknown as string;
+    }]));
+
+    await expect(runBuild({
+      payload: {
+        max_tokens: 128,
+        messages: [{ role: 'user', content: lazyUser }],
+      },
+    })).rejects.toThrow('Cannot apply Claude Code mimicry over LazyText without a fileStore');
+
+    expect(isClaudeCodeShapedRequest({
+      headers: new Headers({
+        'user-agent': 'claude-cli/2.1.280 (external, cli)',
+        'x-app': 'cli',
+        'anthropic-version': '2023-06-01',
+        'anthropic-beta': 'oauth-2025-04-20',
+      }),
+      body: {
+        max_tokens: 128,
+        system: lazySystem,
+        metadata: { user_id: JSON.stringify({ device_id: 'dev-1', account_uuid: '', session_id: 'sess-1' }) },
+        messages: [{ role: 'user', content: lazyUser }],
+      },
+      upstreamModelId: 'claude-sonnet-4-5-20250929',
+    })).toBe(false);
 
     const flatWithSystem = await runBuild({
       payload: {

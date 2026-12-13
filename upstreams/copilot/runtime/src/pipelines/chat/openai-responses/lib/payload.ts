@@ -1,18 +1,13 @@
 import {
+  isCompressibleImageDataUrl,
+  materializeImageText,
   memoizedDataUrlCompressor,
   targetSizeForOpenAIResponsesChat,
 } from '../../common/lib/image-compression.ts';
 import type { ImageProcessor } from '@floway-dev/platform';
 import {
-  isBase64ImageDataUrl,
-  isImageMediaType,
-  isLazyText,
   isTextValue,
-  matchInlineDataUrlPrefix,
-  materializeLazyText,
-  mediaTypeEssence,
   type LazyTextBlobStore,
-  type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesTools,
@@ -34,19 +29,13 @@ import {
 const compressedImageUrl = Symbol('compressedImageUrl');
 type CompressibleImagePart = OpenAIResponsesInputImage & { image_url: string; [compressedImageUrl]?: string };
 
-const isCompressibleImageDataUrl = (imageUrl: TextValue): boolean => {
-  if (typeof imageUrl === 'string') return isBase64ImageDataUrl(imageUrl);
-  const matched = matchInlineDataUrlPrefix(imageUrl);
-  return matched !== null && isImageMediaType(mediaTypeEssence(matched.mimeType));
-};
-
 export const compressResponsesInlineImages = async (
   input: CanonicalOpenAIResponsesInputItem[],
   upstreamModelId: string,
   imageProcessor: ImageProcessor,
   fileStore?: LazyTextBlobStore,
 ): Promise<CanonicalOpenAIResponsesInputItem[]> => {
-  const targets: Array<{ part: CompressibleImagePart; imageUrl: TextValue }> = [];
+  const targets: CompressibleImagePart[] = [];
   for (const item of input) {
     const parts = item.type === 'message'
       ? item.content
@@ -55,9 +44,8 @@ export const compressResponsesInlineImages = async (
     for (const part of parts) {
       if (part.type !== 'input_image' || !isTextValue(part.image_url)) continue;
       const imagePart = part as CompressibleImagePart;
-      const rawUrl: TextValue = imagePart.image_url;
-      if (imagePart[compressedImageUrl] === rawUrl || !isCompressibleImageDataUrl(rawUrl)) continue;
-      targets.push({ part: imagePart, imageUrl: rawUrl });
+      if (imagePart[compressedImageUrl] === imagePart.image_url || !isCompressibleImageDataUrl(imagePart.image_url)) continue;
+      targets.push(imagePart);
     }
   }
 
@@ -68,16 +56,8 @@ export const compressResponsesInlineImages = async (
   const blobCache = new Map<string, Promise<string>>();
   await Promise.all(
     targets.map(async target => {
-      let imageUrl: string;
-      if (isLazyText(target.imageUrl)) {
-        if (fileStore === undefined) {
-          throw new Error('Cannot compress LazyText OpenAI Responses image without a fileStore');
-        }
-        imageUrl = await materializeLazyText(target.imageUrl, fileStore, blobCache);
-      } else {
-        imageUrl = target.imageUrl;
-      }
-      compressedUrls.set(target.part, await compress(imageUrl));
+      const imageUrl = await materializeImageText(target.image_url, 'OpenAI Responses', fileStore, blobCache);
+      compressedUrls.set(target, await compress(imageUrl));
     }),
   );
 

@@ -1,6 +1,6 @@
-import { asWireText } from '../../shared/wire-text.ts';
 import type { LowerRequestResult } from '../types.ts';
 import {
+  asWireText,
   concatTextValues,
   isTextValue,
   type TextValue,

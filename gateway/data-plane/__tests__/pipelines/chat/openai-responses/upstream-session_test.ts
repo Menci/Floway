@@ -632,7 +632,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
           body: { model, stream: false, store: true, previous_response_id: t1Id, input: 'Follow-up' },
         });
         expect(t2.response.status, t2.bodyText).toBe(200);
-        // Zero FileStore reads prior to upstream dispatch: route-target no longer materializes LazyText.
+        // LazyText reaches upstream dispatch with zero FileStore reads.
         expect(getSpy).not.toHaveBeenCalled();
       }
     });
@@ -750,6 +750,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
         ],
       }];
       const getSpy = vi.spyOn(files, 'get');
+      const getStreamSpy = vi.spyOn(files, 'getStream');
 
       for (const model of ['claude-xproto', 'gemini-xproto', 'gpt-chat-only'] as const) {
         const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
@@ -759,12 +760,14 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
         const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
 
         getSpy.mockClear();
+        getStreamSpy.mockClear();
         const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
           body: { model, stream: false, store: true, previous_response_id: t1Id, input: 'Follow-up across protocol' },
         });
         expect(t2.response.status, t2.bodyText).toBe(200);
-        // Materialized once per blob at sendHttp.
-        expect(getSpy).toHaveBeenCalledTimes(2);
+        // Streamed directly at sendHttp via getStream with zero eager get() materialization.
+        expect(getSpy).not.toHaveBeenCalled();
+        expect(getStreamSpy).toHaveBeenCalledTimes(2);
       }
 
       expect(seenAnthropicBodies).toHaveLength(2);

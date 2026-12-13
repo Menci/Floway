@@ -41,11 +41,20 @@ export type TurnDigestMaterialProjector<Turn> = (turn: Turn, version: RoundTripS
 /** Protocols provide native digest material; the shared digest format owns version selection. */
 export const createTurnDigestComputer = <Turn>(
   materialOf: TurnDigestMaterialProjector<Turn>,
-): (turn: Turn) => Promise<RoundTripTurnDigest> => turn => computeRoundTripTurnDigest(materialOf(turn, ROUND_TRIP_SIDECAR_VERSION));
+): (turn: Turn) => Promise<RoundTripTurnDigest> => async turn => {
+  if (containsLazyText(turn)) {
+    throw new TypeError('Turn contains unmaterialized LazyText; materialize before computing turn digest');
+  }
+  return await computeRoundTripTurnDigest(materialOf(turn, ROUND_TRIP_SIDECAR_VERSION));
+};
 
 export const createTurnDigestVerifier = <Turn>(
   materialOf: TurnDigestMaterialProjector<Turn>,
-): (turn: Turn, sourceTurnDigest: RoundTripTurnDigest, version: number) => Promise<boolean> => (turn, sourceTurnDigest, version) =>
-  isSupportedSidecarVersion(version)
-    ? verifyRoundTripTurnDigest(materialOf(turn, version), sourceTurnDigest)
-    : Promise.resolve(false);
+): (turn: Turn, sourceTurnDigest: RoundTripTurnDigest, version: number) => Promise<boolean> => async (turn, sourceTurnDigest, version) => {
+  if (containsLazyText(turn)) {
+    throw new TypeError('Turn contains unmaterialized LazyText; materialize before verifying turn digest');
+  }
+  return isSupportedSidecarVersion(version)
+    ? await verifyRoundTripTurnDigest(materialOf(turn, version), sourceTurnDigest)
+    : false;
+};

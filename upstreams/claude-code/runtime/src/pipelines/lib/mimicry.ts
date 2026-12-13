@@ -18,6 +18,7 @@ import {
   type AnthropicMessagesTextBlockParam,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
+  asWireText,
   concatTextValues,
   isLazyText,
   isTextValue,
@@ -109,6 +110,9 @@ export const resolveClaudeCodeMimicryLazyInputs = async (
   const sessionParts = needsSessionId ? firstUserMessageTextParts(payload.messages) : [];
   const hasLazySession = sessionParts.some(isLazyText);
 
+  // When `payload.system` is non-empty, `hoistUserSystemToMessages` prepends the
+  // 22-byte inline `'[System Instructions]\n'` banner as the first user turn,
+  // covering all fingerprint indices (`[4, 7, 20]`) without reading blobs.
   const firstText = !hasNonEmptySystemPrompt(payload.system)
     ? extractFirstUserText(payload)
     : '';
@@ -128,7 +132,7 @@ export const resolveClaudeCodeMimicryLazyInputs = async (
   }
 
   let firstUserFingerprintText: string | undefined;
-  if (hasLazyFingerprint && isLazyText(firstText)) {
+  if (hasLazyFingerprint) {
     firstUserFingerprintText = await materializeLazyText(firstText, fileStore, blobCache);
   }
 
@@ -193,7 +197,7 @@ export const hoistUserSystemToMessages = (
   delete nextPayload.system;
 
   if (isTextValueNonEmpty(captured)) {
-    const hoistedText = concatTextValues('[System Instructions]\n', captured) as unknown as string;
+    const hoistedText = asWireText(concatTextValues('[System Instructions]\n', captured));
     const synthetic: AnthropicMessagesMessage[] = [
       { role: 'user', content: [{ type: 'text', text: hoistedText }] },
       { role: 'assistant', content: [{ type: 'text', text: SYNTHETIC_ACK }] },

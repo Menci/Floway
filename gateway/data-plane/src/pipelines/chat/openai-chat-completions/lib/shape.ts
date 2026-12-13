@@ -1,5 +1,5 @@
 import { chatTargetPicker } from '../../common/index.ts';
-import { concatTextValues, isTextValue, type TextValue } from '@floway-dev/protocols/common';
+import { asWireText, concatTextValues, isTextValue, type TextValue } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantDeltaEx,
   OpenAIChatCompletionsAssistantMessageEx,
@@ -101,7 +101,7 @@ const rewriteDeepSeekOutboundMessage = (message: OpenAIChatCompletionsMessage): 
     ? reasoning_text
     : synthesizeReasoningFromItems(reasoning_items as OpenAIChatCompletionsReasoningItemEx[] | null | undefined);
   if (text === undefined) return rest as OpenAIChatCompletionsMessage;
-  return { ...rest, reasoning_content: text as unknown as string } as OpenAIChatCompletionsMessage;
+  return { ...rest, reasoning_content: asWireText(text) } as OpenAIChatCompletionsMessage;
 };
 
 export const normalizeVendorDeepSeekOutbound = (

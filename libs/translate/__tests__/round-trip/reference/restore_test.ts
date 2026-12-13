@@ -5,6 +5,7 @@ import type { OpenAIChatCompletionsReferenceableInputAssistantTurn } from '../..
 import { hashRoundTripContent } from '../../../src/round-trip/hash.ts';
 import { restoreAssistantTurn } from '../../../src/round-trip/reference/restore.ts';
 import { ContentReference } from '../../../src/round-trip/reference/types.ts';
+import { createLazyText, isLazyText } from '@floway-dev/protocols/common';
 
 describe('restoreAssistantTurn', () => {
   it('keeps ordinary reference-shaped JSON objects and literal arrays as data', async () => {
@@ -65,6 +66,57 @@ describe('restoreAssistantTurn', () => {
       content: new ContentReference('text', [0]),
     };
     expect(await restoreAssistantTurn('openaiChatCompletions', [], turn, [await hashRoundTripContent('answer')])).toEqual({ ok: false, reason: 'missing-reference' });
+  });
+
+  it('preserves LazyText for whole-candidate text references while materializing partial slices and JSON references', async () => {
+    const rawWhole = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'blobs/restore-text.txt',
+        encoding: 'utf8',
+        rawByteLength: 10,
+        textByteLength: 10,
+        jsonEscapedByteLength: 10,
+        sha256: 'a'.repeat(64),
+        jsonEscapedPolyHash: { hash: 1n, byteLength: 10 },
+      },
+    }]);
+    const rawJson = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'blobs/restore-json.txt',
+        encoding: 'utf8',
+        rawByteLength: 17,
+        textByteLength: 17,
+        jsonEscapedByteLength: 17,
+        sha256: 'b'.repeat(64),
+        jsonEscapedPolyHash: { hash: 2n, byteLength: 17 },
+      },
+    }]);
+    const materializedText = '[01234567]';
+    const materializedJson = '{"answer":"lazy"}';
+
+    const wholeBlock = { type: 'text' as const, text: new ContentReference('text', [0]), citations: null };
+    const slicedBlock = { type: 'text' as const, text: new ContentReference('text', [[0, 1, 9]]), citations: null };
+    const toolBlock = { type: 'tool_use' as const, id: 'call_1', name: 'lookup', input: new ContentReference('json', [1]) };
+    const turn: AnthropicMessagesReferenceableInputAssistantTurn<ContentReference> = {
+      role: 'assistant',
+      content: [wholeBlock, slicedBlock, toolBlock],
+    };
+
+    const hydrated = await restoreAssistantTurn(
+      'anthropicMessages',
+      [materializedText, materializedJson],
+      turn,
+      [await hashRoundTripContent(materializedText), await hashRoundTripContent(materializedJson)],
+      [rawWhole, rawJson],
+    );
+    if (!hydrated.ok) throw new Error('Expected lazy reference restoration');
+
+    expect(isLazyText(wholeBlock.text)).toBe(true);
+    expect(wholeBlock.text).toStrictEqual(rawWhole);
+    expect(slicedBlock.text).toBe('01234567');
+    expect(toolBlock.input).toEqual({ answer: 'lazy' });
   });
 
 });

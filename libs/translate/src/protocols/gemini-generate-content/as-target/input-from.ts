@@ -17,10 +17,11 @@ import { isDataURL, parseDataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
-import { asWireText } from '../../../shared/wire-text.ts';
 import { generateContentServiceTierFromIR } from '../service-tier.ts';
 import {
+  asWireText,
   concatTextValues,
+  isLazyText,
   isTextValue,
   isTextValueNonEmpty,
   parseJSONWithRawNumbers,
@@ -108,21 +109,24 @@ const parseFunctionCallArguments = (argumentsJson: string): Record<string, unkno
 // GenerateContent `FunctionResponse.response` must be a JSON object (`google.protobuf.Struct`).
 // Plain-object tool outputs pass through directly (matching `as-source/input-to.ts`,
 // which serializes `response` with `JSON.stringify`); non-object outputs and
-// error flags use Google's documented `output` / `error` keys.
+// error flags use Google's documented `output` / `error` keys. Callers targeting
+// Gemini materialize `LazyText` tool-result text before this boundary so
+// JSON-object outputs parse identically across turns.
 // https://ai.google.dev/api/caching#FunctionResponse
 const wrapFunctionResponseText = (text: TextValue, isError: boolean): Record<string, unknown> => {
-  if (typeof text === 'string') {
-    try {
-      const parsed = parseJSONWithRawNumbers(text);
-      if (isPlainJSONObject(parsed)) {
-        if (!isError) return parsed;
-        return 'error' in parsed ? parsed : { error: parsed };
-      }
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-    }
+  if (isLazyText(text)) {
+    throw new TypeError('Gemini functionResponse tool output contains unmaterialized LazyText; materialize before writing');
   }
-  return isError ? { error: asWireText(text) } : { output: asWireText(text) };
+  try {
+    const parsed = parseJSONWithRawNumbers(text);
+    if (isPlainJSONObject(parsed)) {
+      if (!isError) return parsed;
+      return 'error' in parsed ? parsed : { error: parsed };
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  return isError ? { error: text } : { output: text };
 };
 
 interface BuiltToolResult {

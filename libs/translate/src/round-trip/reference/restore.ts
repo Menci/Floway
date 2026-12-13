@@ -2,10 +2,10 @@ import { type ReferenceableInputAssistantTurnFor } from './assistant-turn-types.
 import { ContentReference, type ReplayContent, type ContentReferenceSegment } from './types.ts';
 import { parseJSONObject } from '../../shared/json/object.ts';
 import { rawJSON } from '../../shared/json/raw-json.ts';
-import { asWireText } from '../../shared/wire-text.ts';
 import { hashRoundTripContent } from '../hash.ts';
 import type { InputAssistantTurnByProtocol, InputAssistantTurnFor } from '../input-assistant-turn.ts';
 import {
+  asWireText,
   concatTextValues,
   containsLazyText,
   encodeHex,

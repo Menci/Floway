@@ -4,7 +4,6 @@ import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolCho
 import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
 import { isDataURL, parseDataURL, urlScheme, type ParsedDataURL } from '../../../shared/data-url.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { asWireText } from '../../../shared/wire-text.ts';
 import { type TranslateOptions } from '../../../types.ts';
 import type {
   AnthropicMessagesAssistantInputContentBlock,
@@ -20,6 +19,7 @@ import type {
 } from '@floway-dev/protocols/anthropic-messages';
 import { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS } from '@floway-dev/protocols/anthropic-messages';
 import {
+  asWireText,
   concatTextValues,
   isFastServiceTier,
   isTextValue,

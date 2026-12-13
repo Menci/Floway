@@ -2,7 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
-import { isLazyText, isTextValue, type TextValue } from '@floway-dev/protocols/common';
+import { isLazyText, isTextValue, type LazyText, type TextValue } from '@floway-dev/protocols/common';
 
 // Three-block `system` array we send to Anthropic on the re-mimicry path,
 // plus the per-request fingerprint helper that feeds the billing block.
@@ -59,7 +59,7 @@ const FINGERPRINT_SALT_ASCII = '59cf53e54c78';
 
 // Byte indices into the first user-role text; see FINGERPRINT_SALT_ASCII source.
 const FINGERPRINT_INDICES = [4, 7, 20] as const;
-const MAX_FINGERPRINT_INDEX = 20;
+const MAX_FINGERPRINT_INDEX = Math.max(...FINGERPRINT_INDICES);
 
 const encoder = new TextEncoder();
 
@@ -75,17 +75,20 @@ export const extractFirstUserText = (body: Pick<AnthropicMessagesPayload, 'messa
   return '';
 };
 
+const inlineFingerprintBytes = (text: TextValue): Uint8Array | null => {
+  if (typeof text === 'string') return encoder.encode(text);
+  const firstChunk = text.chunks[0];
+  if (firstChunk?.kind !== 'inline') return null;
+  const prefix = encoder.encode(firstChunk.text);
+  return prefix.byteLength > MAX_FINGERPRINT_INDEX ? prefix : null;
+};
+
 const leadingFingerprintBytes = (
   body: AnthropicMessagesPayload,
   firstUserTextOverride?: string,
 ): Uint8Array => {
-  const raw = extractFirstUserText(body);
-  if (typeof raw === 'string') return encoder.encode(raw);
-  const firstChunk = raw.chunks[0];
-  if (firstChunk?.kind === 'inline') {
-    const prefix = encoder.encode(firstChunk.text);
-    if (prefix.byteLength > MAX_FINGERPRINT_INDEX) return prefix;
-  }
+  const inline = inlineFingerprintBytes(extractFirstUserText(body));
+  if (inline !== null) return inline;
   if (firstUserTextOverride !== undefined) return encoder.encode(firstUserTextOverride);
   throw new Error('Cannot compute Claude Code version fingerprint from unmaterialized LazyText without a fileStore');
 };
@@ -113,11 +116,8 @@ export const computeCcVersionFingerprint = (
   return bytesToHex(sha256(input)).slice(0, 3);
 };
 
-export const needsFirstUserFingerprintMaterialization = (text: TextValue): boolean => {
-  if (!isLazyText(text)) return false;
-  const firstChunk = text.chunks[0];
-  return firstChunk?.kind !== 'inline' || encoder.encode(firstChunk.text).byteLength <= MAX_FINGERPRINT_INDEX;
-};
+export const needsFirstUserFingerprintMaterialization = (text: TextValue): text is LazyText =>
+  isLazyText(text) && inlineFingerprintBytes(text) === null;
 
 // Billing-attribution block we drop at `system[0]` on the re-mimicry path.
 // Sits BEFORE the cache breakpoint on `system[2]` so the per-request
