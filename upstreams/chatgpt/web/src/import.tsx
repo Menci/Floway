@@ -189,7 +189,7 @@ export function ChatGPTImportForm({ buildPreviewRecord, hasAccount, onImported, 
                   {t('upstreamVendors.chatgpt.editor.accessOnly')}
                 </StatusBadge>}
               </div>
-              <Text size={200} className="text-fui-fg3 font-mono mono-size-xs">
+              <Text size={200} className="text-fui-fg3 font-mono">
                 {candidate.chatgptAccountId ?? t('upstreamVendors.chatgpt.editor.unknownAccountId')}
               </Text>
               <div className="flex flex-wrap gap-x-3 text-fui-fg3">

@@ -73,7 +73,7 @@ export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = fals
           </Tooltip>}
           {plan && <StatusBadge tone="accent">{plan}</StatusBadge>}
           <TruncationTooltip content={account.accountUuid} relationship="description">
-            {measureRef => <Text size={200} className="winui-focus-rect text-fui-fg3 font-mono mono-size-xs" ref={measureRef} tabIndex={0}>{accountUuidShort}</Text>}
+            {measureRef => <Text size={200} className="winui-focus-rect text-fui-fg3 font-mono" ref={measureRef} tabIndex={0}>{accountUuidShort}</Text>}
           </TruncationTooltip>
           {account.email === null && <Tooltip content={t('upstreamVendors.claude-code.editor.noEmailScopeHint')} relationship="description">
             <Text size={200} className="winui-focus-rect text-fui-fg3" tabIndex={0}>{t('upstreamVendors.claude-code.editor.noEmailScope')}</Text>
@@ -154,13 +154,13 @@ export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = fals
 }
 
 function EntryList({ entries }: { entries: [string, string][] }) {
-  return <dl className="grid gap-1 m-0">
+  return <dl className="grid gap-1 m-0 text-fui-base200 leading-[var(--lineHeightBase200)]">
     {entries.map(([key, value]) => <div key={key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3">
       <TruncationTooltip content={key} relationship="label">
-        {measureRef => <dt className="winui-focus-rect truncate font-mono mono-size-xs text-fui-fg3" ref={measureRef} tabIndex={0}>{key}</dt>}
+        {measureRef => <dt className="winui-focus-rect truncate font-mono text-fui-fg3" ref={measureRef} tabIndex={0}>{key}</dt>}
       </TruncationTooltip>
       <TruncationTooltip content={value} relationship="label">
-        {measureRef => <dd className="winui-focus-rect truncate font-mono mono-size-xs text-fui-fg2 m-0" ref={measureRef} tabIndex={0}>{value}</dd>}
+        {measureRef => <dd className="winui-focus-rect truncate font-mono text-fui-fg2 m-0" ref={measureRef} tabIndex={0}>{value}</dd>}
       </TruncationTooltip>
     </div>)}
   </dl>;

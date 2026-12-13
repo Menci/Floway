@@ -11,6 +11,8 @@ import type { FluentComponents, PropCarrier } from './wrap';
 export const winuiAppearanceAttribute = 'data-winui-appearance';
 export const winuiIntentAttribute = 'data-winui-intent';
 const winuiSizeAttribute = 'data-winui-size';
+export const winuiTextSizeAttribute = 'data-winui-text-size';
+export const winuiFontAttribute = 'data-winui-font';
 const winuiSeverityMarkAttribute = 'data-winui-severity-mark';
 export const winuiCheckedAttribute = 'data-winui-checked';
 
@@ -84,6 +86,32 @@ const useCheckedProps = (props: CheckedCarrier) => {
 const rootIsPrimary: readonly string[] = [];
 const rootAndPrimary = ['root'] as const;
 const splitButtonSlots = ['primaryActionButton', 'menuButton'] as const;
+const tagPrimaryTextSlot = ['primaryText'] as const;
+
+const mapControlSize = (raw: string): string => {
+  switch (raw) {
+  case 'small': return '200';
+  case 'large': return '400';
+  default: return '300';
+  }
+};
+
+const mapBadgeSize = (raw: string): string => {
+  switch (raw) {
+  case 'tiny':
+  case 'extra-small':
+  case 'small': return '100';
+  default: return '200';
+  }
+};
+
+const mapTagSize = (raw: string): string => {
+  switch (raw) {
+  case 'extra-small':
+  case 'small': return '200';
+  default: return '300';
+  }
+};
 
 // Each fallback below is Fluent's own default for that component, read from its
 // state hook — they do not agree, so none may be assumed. The Toolbar buttons
@@ -126,22 +154,48 @@ export const withWinuiAppearance = (components: FluentComponents): FluentCompone
 
   const stamp = <Component>(
     component: Component,
-    axis: { prop: string; attribute: string; fallback: string; slots: readonly string[] },
+    ...axes: readonly { prop: string; attribute: string; fallback: string; slots: readonly string[]; map?: (raw: string) => string }[]
   ): Component => wrapFluent(component, (props: PropCarrier) => {
-    const mark = { [axis.attribute]: props[axis.prop] ?? axis.fallback };
-    const stampedSlotProps = Object.fromEntries(
-      axis.slots
-        .filter(name => props[name] !== null)
-        .map(name => [name, { ...resolveSlotProps(props[name]), ...mark }]),
-    );
+    const rootMarks: PropCarrier = {};
+    const slotMarks = new Map<string, PropCarrier>();
 
-    return { ...props, ...mark, ...stampedSlotProps };
+    for (const axis of axes) {
+      const raw = String(props[axis.prop] ?? axis.fallback);
+      const value = axis.map ? axis.map(raw) : raw;
+      rootMarks[axis.attribute] = value;
+      for (const slot of axis.slots) {
+        if (props[slot] === null) continue;
+        const marks = slotMarks.get(slot) ?? {};
+        marks[axis.attribute] = value;
+        slotMarks.set(slot, marks);
+      }
+    }
+
+    const stampedSlotProps: PropCarrier = {};
+    for (const [name, marks] of slotMarks) {
+      stampedSlotProps[name] = { ...resolveSlotProps(props[name]), ...marks };
+    }
+
+    return { ...props, ...rootMarks, ...stampedSlotProps };
   });
+
+  // Fluent's typography components resolve `size` and `font` to hashed Griffel
+  // atoms. Stamping the resolved step and monospace font lets monospace.css.ts
+  // reduce every step by 1px without callers pairing a second utility class.
+  // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-text/library/src/components/Text/useText.ts#L19-L26
+  const stampTypography = <Component>(component: Component, defaultSize: number): Component =>
+    wrapFluent(component, (props: PropCarrier) => ({
+      ...props,
+      [winuiTextSizeAttribute]: String(props.size ?? defaultSize),
+      ...(props.font === 'monospace' ? { [winuiFontAttribute]: 'monospace' } : {}),
+    }));
 
   const appearance = (fallback: string, slots: readonly string[]) =>
     ({ prop: 'appearance', attribute: winuiAppearanceAttribute, fallback, slots });
   const size = (fallback: string, slots: readonly string[]) =>
     ({ prop: 'size', attribute: winuiSizeAttribute, fallback, slots });
+  const textSize = (fallback: string, slots: readonly string[], map: (raw: string) => string) =>
+    ({ prop: 'size', attribute: winuiTextSizeAttribute, fallback, slots, map });
 
   // The table builds the selection cell's check box out of Fluent's own
   // Checkbox rather than the wrapped one above, so the stamp reaches it through
@@ -198,20 +252,41 @@ export const withWinuiAppearance = (components: FluentComponents): FluentCompone
     })),
     AccordionHeader: winuiChevron(components.AccordionHeader),
     MessageBar: stampIntent(components.MessageBar),
-    Button: stamp(components.Button, appearance('secondary', rootIsPrimary)),
-    ToggleButton: stamp(components.ToggleButton, appearance('secondary', rootIsPrimary)),
-    CompoundButton: stamp(components.CompoundButton, appearance('secondary', rootIsPrimary)),
-    MenuButton: stamp(components.MenuButton, appearance('secondary', rootIsPrimary)),
-    SplitButton: stamp(components.SplitButton, appearance('secondary', splitButtonSlots)),
+    Button: stamp(components.Button, appearance('secondary', rootIsPrimary), textSize('medium', rootIsPrimary, mapControlSize)),
+    ToggleButton: stamp(components.ToggleButton, appearance('secondary', rootIsPrimary), textSize('medium', rootIsPrimary, mapControlSize)),
+    CompoundButton: stamp(components.CompoundButton, appearance('secondary', rootIsPrimary), textSize('medium', rootIsPrimary, mapControlSize)),
+    MenuButton: stamp(components.MenuButton, appearance('secondary', rootIsPrimary), textSize('medium', rootIsPrimary, mapControlSize)),
+    SplitButton: stamp(components.SplitButton, appearance('secondary', splitButtonSlots), textSize('medium', splitButtonSlots, mapControlSize)),
     ToolbarButton: stamp(components.ToolbarButton, appearance('subtle', rootIsPrimary)),
     ToolbarToggleButton: stamp(components.ToolbarToggleButton, appearance('subtle', rootIsPrimary)),
     ToolbarRadioButton: stamp(components.ToolbarRadioButton, appearance('subtle', rootIsPrimary)),
     Link: stamp(components.Link, appearance('default', rootIsPrimary)),
-    Input: stamp(components.Input, appearance('outline', rootAndPrimary)),
-    Textarea: stamp(components.Textarea, appearance('outline', rootAndPrimary)),
-    Select: stamp(components.Select, appearance('outline', rootAndPrimary)),
-    Combobox: stamp(components.Combobox, appearance('outline', rootAndPrimary)),
-    Dropdown: stamp(components.Dropdown, appearance('outline', rootAndPrimary)),
+    Input: stamp(components.Input, appearance('outline', rootAndPrimary), textSize('medium', rootAndPrimary, mapControlSize)),
+    Textarea: stamp(components.Textarea, appearance('outline', rootAndPrimary), textSize('medium', rootAndPrimary, mapControlSize)),
+    Select: stamp(components.Select, appearance('outline', rootAndPrimary), textSize('medium', rootAndPrimary, mapControlSize)),
+    Combobox: stamp(components.Combobox, appearance('outline', rootAndPrimary), textSize('medium', rootAndPrimary, mapControlSize)),
+    Dropdown: stamp(components.Dropdown, appearance('outline', rootAndPrimary), textSize('medium', rootAndPrimary, mapControlSize)),
+    Badge: stamp(components.Badge, textSize('medium', rootIsPrimary, mapBadgeSize)),
+    CounterBadge: stamp(components.CounterBadge, textSize('medium', rootIsPrimary, mapBadgeSize)),
+    Tag: stamp(components.Tag, textSize('medium', tagPrimaryTextSlot, mapTagSize)),
+    Text: stampTypography(components.Text, 300),
+    Caption2: stampTypography(components.Caption2, 100),
+    Caption2Strong: stampTypography(components.Caption2Strong, 100),
+    Caption1: stampTypography(components.Caption1, 200),
+    Caption1Strong: stampTypography(components.Caption1Strong, 200),
+    Caption1Stronger: stampTypography(components.Caption1Stronger, 200),
+    Body1: stampTypography(components.Body1, 300),
+    Body1Strong: stampTypography(components.Body1Strong, 300),
+    Body1Stronger: stampTypography(components.Body1Stronger, 300),
+    Body2: stampTypography(components.Body2, 400),
+    Subtitle2: stampTypography(components.Subtitle2, 400),
+    Subtitle2Stronger: stampTypography(components.Subtitle2Stronger, 400),
+    Subtitle1: stampTypography(components.Subtitle1, 500),
+    Title3: stampTypography(components.Title3, 600),
+    Title2: stampTypography(components.Title2, 700),
+    Title1: stampTypography(components.Title1, 800),
+    LargeTitle: stampTypography(components.LargeTitle, 900),
+    Display: stampTypography(components.Display, 1000),
     Card: stamp(components.Card, appearance('filled', rootIsPrimary)),
     TableRow: stamp(components.TableRow, appearance('none', rootIsPrimary)),
     TabList: stamp(components.TabList, appearance('transparent', rootIsPrimary)),

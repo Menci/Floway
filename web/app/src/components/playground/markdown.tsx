@@ -106,8 +106,6 @@ const useStyles = makeStyles({
     '& pre': { margin: 0 },
     '& code': {
       color: tokens.colorNeutralForeground1,
-      fontFamily: tokens.fontFamilyMonospace,
-      fontSize: 'var(--floway-font-size-mono)',
       lineHeight: tokens.lineHeightBase400,
       whiteSpace: 'pre',
     },
@@ -120,7 +118,8 @@ type MarkdownCodeProps = ComponentProps<'code'> & { streaming: boolean };
 function MarkdownCode({ children, className, streaming, ...props }: MarkdownCodeProps) {
   const match = /language-([\w-]+)/.exec(className ?? '');
   // Inline code keeps the surrounding prose's colour and surface, its face
-  // coming from global.css: WinUI has no inline-code chip.
+  // and -1px sizing coming from the WinUI monospace rules: WinUI has no
+  // inline-code chip.
   if (!match) return <code {...props}>{children}</code>;
 
   const language = match[1]!;

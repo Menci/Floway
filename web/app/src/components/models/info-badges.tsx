@@ -12,10 +12,6 @@ import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Text } = fluentComponents;
 
-// One step under the 12px caption, so the monospace face does not out-measure
-// the proportional text beside it.
-const modelValueClassName = 'font-mono mono-size-xs';
-
 // The badge builder gives this field a token count; the surrounding union is
 // wide enough to hold the string-valued rules too, so the number is asserted
 // rather than stringified — the interpolation has to receive a number to be
@@ -87,7 +83,7 @@ const factContent = (
       values={{ value: fact.value }}
     />;
   case 'aliasOfModel':
-    return <Trans components={{ model: <strong className={modelValueClassName} /> }} i18nKey="models.badges.aliasOfModel" values={{ target: fact.target }} />;
+    return <Trans components={{ model: <strong className="font-mono" /> }} i18nKey="models.badges.aliasOfModel" values={{ target: fact.target }} />;
   case 'aliasOfCount':
     return <Trans components={strong} count={fact.count} i18nKey="models.badges.aliasOfCount" />;
   case 'ruleVaries': {

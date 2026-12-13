@@ -5,7 +5,7 @@ import { highlight, prismTokenStyles } from './prism';
 import { ScrollArea } from './scroll-area';
 import { useTranslation } from './translation';
 import { copyOutcomeIcon, useCopyLabel, type CopyOutcome } from './use-copy-to-clipboard';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { fluentComponents, monoTextStyle } from '@floway-dev/web-winui';
 
 const { Button, makeStyles, mergeClasses } = fluentComponents;
 
@@ -52,9 +52,8 @@ const useStyles = makeStyles({
   // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L6
   // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L210
   lang: {
+    ...monoTextStyle(300),
     color: 'var(--winui-text-fill-secondary)',
-    fontFamily: 'var(--fontFamilyMonospace)',
-    fontSize: 'var(--floway-font-size-mono)',
   },
   // Under an auto min-width the scrollable region ends where the text does, so
   // the trailing padding is never reachable and the last character sits against

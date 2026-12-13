@@ -139,28 +139,6 @@
   }
 }
 
-/* The monospace ramp. WinUI states none, so nothing here transcribes: monospace
-   runs one pixel under whatever the same position would be set at were it not
-   monospace. A custom property cannot say "one less than whatever this element
-   inherits", so the subtraction is precomputed against each step of the type
-   ramp -- 14 becomes 13, 12 becomes 11, 10 becomes 9, 18 becomes 17.
-
-   Each size carries its leading, because a size alone inherits whatever leading
-   its context happens to have: one 13px identifier was measured 13/20 in a list
-   row, 13/16 in a detail pane and 13/13 in a table cell. Each step is paired
-   with the proportional leading its size sits closest to, so a mono cell lines
-   up with the ordinary text in the same row. */
-:root {
-  --floway-font-size-mono: 13px;
-  --floway-line-height-mono: 20px;
-  --floway-font-size-mono-base100: 9px;
-  --floway-line-height-mono-base100: 14px;
-  --floway-font-size-mono-base500: 17px;
-  --floway-line-height-mono-base500: 24px;
-  --floway-font-size-mono-xs: 11px;
-  --floway-line-height-mono-xs: 16px;
-}
-
 button,
 input,
 select,
@@ -177,68 +155,8 @@ input[inputmode='decimal'] {
   font-variant-numeric: tabular-nums;
 }
 
-code,
-kbd,
-pre,
-samp {
-  font-family: var(--fontFamilyMonospace, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-}
-
-/* Inline code is never a boxed token: WinUI has no inline-code chip, and a
-   background plus a border plus its own foreground turns a word in a sentence
-   into a control. A `pre` states a surface only where it is a framed block --
-   web/ui/src/code-block.tsx -- not merely because it is preformatted.
-
-   `:where()` contributes no specificity, so the size is marked important for the
-   reason ./components/upstream-editor/mono-label.ts states -- inline code does
-   receive Griffel atoms, which a bare zero-specificity rule loses to. The other
-   two declarations need no flag: nothing states a colour or surface for these
-   elements to lose to.
-
-   The rules below hand `font-size: inherit` to code nested in a `pre` or a
-   `.font-mono` subtree, so a compound control does not step down per level. */
-:where(code, kbd, samp) {
-  font-size: calc(1em - 1px) !important;
-  background-color: transparent;
-  color: inherit;
-}
-
 /* WinUI's BodyStrong is the 600 weight; the 700 a browser gives `strong` by
    default is heavier than anything the type ramp uses. */
 :where(strong, b) {
   font-weight: var(--fontWeightSemibold);
-}
-
-pre,
-.font-mono {
-  font-size: var(--floway-font-size-mono) !important;
-  line-height: var(--floway-line-height-mono) !important;
-}
-
-.font-mono :where(button, input, select, textarea, code, kbd, pre, samp),
-pre :where(code, kbd, samp) {
-  font-size: inherit !important;
-}
-
-.mono-size-100 {
-  --floway-font-size-mono: var(--floway-font-size-mono-base100);
-  --floway-line-height-mono: var(--floway-line-height-mono-base100);
-}
-
-.mono-size-xs {
-  --floway-font-size-mono: var(--floway-font-size-mono-xs);
-  --floway-line-height-mono: var(--floway-line-height-mono-xs);
-}
-
-.mono-display {
-  font-size: var(--floway-font-size-mono-base500) !important;
-  line-height: var(--floway-line-height-mono-base500) !important;
-}
-
-.font-mono,
-.font-mono button,
-.font-mono input,
-.font-mono select,
-.font-mono textarea {
-  font-family: var(--fontFamilyMonospace) !important;
 }

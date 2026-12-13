@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react';
 import YamlWorker from './models-yaml.worker.ts?worker';
 import { DARK_SCHEME_QUERY, useMediaQuery } from '@floway-dev/web-lib';
 import { registerMonacoWorker } from '@floway-dev/web-ui/monaco-workers';
-import { monospaceStack } from '@floway-dev/web-winui';
+import { monoEditorFont } from '@floway-dev/web-winui';
 
 registerMonacoWorker('yaml', () => new YamlWorker());
 
@@ -48,8 +48,7 @@ export default function ModelsYamlEditor({ onChange, value }: { onChange: (value
     );
     const editor = monaco.editor.create(container, {
       automaticLayout: true,
-      fontFamily: monospaceStack,
-      fontSize: 13,
+      ...monoEditorFont(300),
       formatOnPaste: true,
       formatOnType: true,
       minimap: { enabled: false },
