@@ -1,19 +1,26 @@
 // Keyed byte-level associative polynomial hash over the prime field
-// GF(2^130 - 5), paired with Carter-Wegman-Shoup SHA-256 finalization.
+// GF(2^130 - 5), paired with Wegman-Carter HMAC-SHA-256 PRF finalization.
 //
 // Each 1024-byte block accumulates `sum b_i * r^(len - 1 - i)` in four
 // unsigned float64 limbs (33 + 33 + 32 + 32 = 130 bits), keeping every sum
 // <= 1024 * 255 * (2^33 - 1) < 2^51 << 2^53 (exact in IEEE 754 float64),
-// followed by one native BigInt reduction modulo `2^130 - 5`.
+// followed by one native BigInt reduction modulo `p = 2^130 - 5`.
+//
+// Inner polynomial evaluation binds distinct equal-length messages of length L
+// with collision probability <= (L - 1) * ceil(2^256 / (p - 1)) / 2^256;
+// finalization binds `byteLength` alongside the 130-bit polynomial value under
+// HMAC-SHA-256 so leading-zero-padded messages are distinct and raw polynomial
+// values (and `r`) remain hidden behind a keyed PRF.
 //
 // References:
 // - Bernstein (2005), prime field `2^130 - 5`: https://cr.yp.to/mac.html
-// - Shoup (CRYPTO '96), Carter-Wegman-Shoup universal hashing + PRF:
-//   https://link.springer.com/chapter/10.1007/3-540-68697-5_24
+// - RFC 2104, HMAC-SHA-256 keyed PRF finalization:
+//   https://datatracker.ietf.org/doc/html/rfc2104
 // - RFC 8439 §2.5 (byte-level polynomial evaluation for associative
 //   concatenation rather than 16-byte block framing):
 //   https://datatracker.ietf.org/doc/html/rfc8439#section-2.5
 
+import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
@@ -29,10 +36,9 @@ const POW2_BITS = 53;
 const TWO32 = 4_294_967_296;
 const MASK33_BIG = (1n << 33n) - 1n;
 const MASK32_BIG = (1n << 32n) - 1n;
-const FINALIZE_KEY_BYTES = 32;
 const DIGEST_HASH_BYTES = 17;
 const DIGEST_LENGTH_BYTES = 8;
-const FINALIZE_PAYLOAD_BYTES = FINALIZE_KEY_BYTES + DIGEST_HASH_BYTES + DIGEST_LENGTH_BYTES;
+const FINALIZE_MESSAGE_BYTES = DIGEST_HASH_BYTES + DIGEST_LENGTH_BYTES;
 
 const textEncoder = new TextEncoder();
 const KDF_R_TAG = textEncoder.encode('floway:poly130:r:v1');
@@ -59,6 +65,9 @@ export interface PolyHashKey {
   readonly [POLY_HASH_KEY_INTERNAL]: PolyHashKeyInternals;
 }
 
+// Trusted internal intermediate polynomial state bound to the `PolyHashKey`
+// that produced it (for example, `H([1, 0]) = r`). Combine digests only under
+// the same key, and expose hashes externally only through `finalizePolyHashHex`.
 export interface PolyHashDigest {
   readonly hash: bigint;
   readonly byteLength: number;
@@ -75,6 +84,7 @@ export interface PolyHasher {
   // `TextEncoder`); callers must not split a UTF-16 surrogate pair across
   // consecutive calls.
   updateUtf8String(text: string): this;
+  // Combines a precomputed `PolyHashDigest` produced with the same `PolyHashKey`.
   updateDigest(digest: PolyHashDigest): this;
   digest(): PolyHashDigest;
 }
@@ -90,6 +100,9 @@ const createAccumulator = (): PolyAccumulator => ({
 });
 
 const assertValidDigest = (digest: PolyHashDigest): void => {
+  if (typeof digest.hash !== 'bigint') {
+    throw new TypeError('PolyHashDigest.hash must be a bigint');
+  }
   if (digest.hash < 0n || digest.hash >= POLY130_PRIME) {
     throw new RangeError('PolyHashDigest.hash must be in [0, 2^130 - 6]');
   }
@@ -101,12 +114,41 @@ const assertValidDigest = (digest: PolyHashDigest): void => {
   }
 };
 
-const addByteLength = (state: PolyAccumulator, delta: number): void => {
-  const next = state.byteLength + delta;
-  if (next > Number.MAX_SAFE_INTEGER) {
+const assertSafeByteLengthAddition = (currentByteLength: number, delta: number): void => {
+  if (delta > Number.MAX_SAFE_INTEGER - currentByteLength) {
     throw new RangeError('PolyHash byteLength exceeds Number.MAX_SAFE_INTEGER');
   }
-  state.byteLength = next;
+};
+
+const addByteLength = (state: PolyAccumulator, delta: number): void => {
+  assertSafeByteLengthAddition(state.byteLength, delta);
+  state.byteLength += delta;
+};
+
+const exactUtf8ByteLength = (text: string): number => {
+  let total = 0;
+  const len = text.length;
+  for (let pos = 0; pos < len;) {
+    const c = text.charCodeAt(pos++);
+    if (c < 0x80) {
+      total += 1;
+    } else if (c < 0x800) {
+      total += 2;
+    } else if (c >= 0xd800 && c <= 0xdbff) {
+      if (pos < len) {
+        const c2 = text.charCodeAt(pos);
+        if (c2 >= 0xdc00 && c2 <= 0xdfff) {
+          pos += 1;
+          total += 4;
+          continue;
+        }
+      }
+      total += 3;
+    } else {
+      total += 3;
+    }
+  }
+  return total;
 };
 
 const writeU32Be = (out: Uint8Array, offset: number, value: number): void => {
@@ -156,7 +198,7 @@ export const derivePolyHashKey = (
   const rSeed = deriveSubkeyBytes(KDF_R_TAG, domainBytes, secretBytes);
   const finalizeKey = deriveSubkeyBytes(KDF_FINALIZE_TAG, domainBytes, secretBytes);
 
-  // Reduce 256 uniform bits modulo (p - 1) and add 1 so r is uniform in [1, p - 1] (never 0).
+  // Reduce 256 bits modulo (p - 1) and add 1 so r is nearly uniform in [1, p - 1] (never 0; bias < 2^-126).
   const r = (bytesToBigIntBe(rSeed) % POLY130_PRIME_MINUS_ONE) + 1n;
 
   const p0 = new Float64Array(BLOCK_SIZE + 1);
@@ -470,6 +512,7 @@ export const hashUtf8String = (key: PolyHashKey, text: string): PolyHashDigest =
   };
 };
 
+// Combines two trusted `PolyHashDigest` values produced under the same `key`.
 export const combinePolyHash = (
   key: PolyHashKey,
   left: PolyHashDigest,
@@ -515,12 +558,18 @@ export const createPolyHasher = (
 
   const hasher: PolyHasher = {
     updateBytes(bytes: Uint8Array) {
+      if (bytes.byteLength === 0) return hasher;
+      assertSafeByteLengthAddition(state.byteLength + bufLen, bytes.byteLength);
       bufLen = absorbBytesWithBuffer(state, internals, buf, bufLen, bytes);
       return hasher;
     },
 
     updateUtf8String(text: string) {
       if (text.length === 0) return hasher;
+      const logicalLength = state.byteLength + bufLen;
+      if (text.length * 3 > Number.MAX_SAFE_INTEGER - logicalLength) {
+        assertSafeByteLengthAddition(logicalLength, exactUtf8ByteLength(text));
+      }
       bufLen = absorbUtf8StringIntoBuffer(state, internals, buf, bufLen, text);
       return hasher;
     },
@@ -528,6 +577,7 @@ export const createPolyHasher = (
     updateDigest(digest: PolyHashDigest) {
       assertValidDigest(digest);
       if (digest.byteLength === 0) return hasher;
+      assertSafeByteLengthAddition(state.byteLength + bufLen, digest.byteLength);
       flushBuffer();
       combineDigestIntoState(state, internals, digest);
       return hasher;
@@ -545,32 +595,33 @@ export const createPolyHasher = (
   return hasher;
 };
 
-// Carter-Wegman-Shoup finalization binds both the 130-bit polynomial value and
-// the 64-bit byteLength under a domain-separated key via SHA-256 so leading
-// zero bytes never collide and observed outputs never leak the polynomial key `r`.
+// Wegman-Carter hash-then-PRF finalization via HMAC-SHA-256 (RFC 2104):
+// binding `byteLength` alongside the 130-bit polynomial value distinguishes
+// leading-zero-padded messages, and HMAC-SHA-256 hides the raw polynomial
+// value and secret `r` behind a keyed PRF.
 const finalizePolyHashBytes = (
   key: PolyHashKey,
   digest: PolyHashDigest,
 ): Uint8Array => {
   assertValidDigest(digest);
-  const buf = new Uint8Array(FINALIZE_PAYLOAD_BYTES);
-  buf.set(key[POLY_HASH_KEY_INTERNAL].finalizeKey, 0);
+  const msg = new Uint8Array(FINALIZE_MESSAGE_BYTES);
 
   let rem = digest.hash;
-  for (let i = FINALIZE_KEY_BYTES + DIGEST_HASH_BYTES - 1; i >= FINALIZE_KEY_BYTES; i--) {
-    buf[i] = Number(rem & 0xffn);
+  for (let i = DIGEST_HASH_BYTES - 1; i >= 0; i--) {
+    msg[i] = Number(rem & 0xffn);
     rem >>= 8n;
   }
 
-  const lenOffset = FINALIZE_KEY_BYTES + DIGEST_HASH_BYTES;
   const lenHi = Math.floor(digest.byteLength / TWO32);
   const lenLo = digest.byteLength >>> 0;
-  writeU32Be(buf, lenOffset, lenHi);
-  writeU32Be(buf, lenOffset + 4, lenLo);
+  writeU32Be(msg, DIGEST_HASH_BYTES, lenHi);
+  writeU32Be(msg, DIGEST_HASH_BYTES + 4, lenLo);
 
-  return sha256(buf);
+  return hmac(sha256, key[POLY_HASH_KEY_INTERNAL].finalizeKey, msg);
 };
 
+// Finalizes a `PolyHashDigest` produced under `key` via HMAC-SHA-256 so raw
+// polynomial values (and `r`) are never exposed externally.
 export const finalizePolyHashHex = (
   key: PolyHashKey,
   digest: PolyHashDigest,
