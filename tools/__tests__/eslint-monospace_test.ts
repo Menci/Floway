@@ -16,26 +16,47 @@ interface LintCaseResult {
   readonly messageIds: string[];
 }
 
-// Run the repository's real eslint.config.ts against synthetic in-memory files
-// via a single Node child process so tools/ stays free of an eslint dependency
-// while still exercising WEB_FILES scoping and per-file exemptions.
+// Resolve each path's real merged config through the repository's eslint.config.ts
+// via ESLint.calculateConfigForFile, then run only `floway/monospace-sizing` in
+// pure-AST Linter mode. Running without TS project loading keeps in-memory text
+// deterministic under CI=true (where typescript-eslint's singleRun reads files
+// from disk) while still exercising real WEB_FILES scoping and exemptions.
 const lintWithRepoConfig = (cases: readonly LintCase[]): LintCaseResult[] => {
   const runner = `
-    import { ESLint } from 'eslint';
+    import { ESLint, Linter } from 'eslint';
     let raw = '';
     for await (const chunk of process.stdin) raw += chunk;
     const cases = JSON.parse(raw);
     const eslint = new ESLint({ cwd: process.cwd() });
+    const linter = new Linter();
     const out = [];
     for (const item of cases) {
-      const [result] = await eslint.lintText(item.code, { filePath: item.filePath });
-      const fatalMessages = result.messages
-        .filter(m => m.fatal)
-        .map(m => m.message);
-      const ids = result.messages
-        .filter(m => m.ruleId === 'floway/monospace-sizing')
-        .map(m => m.messageId);
-      out.push({ fatalMessages, messageIds: ids });
+      const resolved = await eslint.calculateConfigForFile(item.filePath);
+      const ruleConfig = resolved?.rules?.['floway/monospace-sizing'];
+      const flowayPlugin = resolved?.plugins?.floway;
+      if (!ruleConfig || !flowayPlugin) {
+        out.push({ fatalMessages: [], messageIds: [] });
+        continue;
+      }
+      const messages = linter.verify(item.code, [{
+        files: ['**/*.{ts,tsx}'],
+        languageOptions: {
+          parser: resolved.languageOptions.parser,
+          ecmaVersion: resolved.languageOptions.ecmaVersion,
+          sourceType: resolved.languageOptions.sourceType,
+          parserOptions: {
+            ecmaFeatures: resolved.languageOptions.parserOptions?.ecmaFeatures,
+          },
+        },
+        plugins: { floway: flowayPlugin },
+        rules: { 'floway/monospace-sizing': ruleConfig },
+      }], item.filePath);
+      out.push({
+        fatalMessages: messages.filter(m => m.fatal).map(m => m.message),
+        messageIds: messages
+          .filter(m => m.ruleId === 'floway/monospace-sizing')
+          .map(m => m.messageId),
+      });
     }
     process.stdout.write(JSON.stringify(out));
   `;
@@ -50,10 +71,7 @@ const lintWithRepoConfig = (cases: readonly LintCase[]): LintCaseResult[] => {
   return JSON.parse(stdout) as LintCaseResult[];
 };
 
-// Use an existing project file path so @typescript-eslint/parser's
-// projectService parses the in-memory code against web/app/tsconfig.json
-// without raising a file-not-in-project fatal error.
-const appFile = 'web/app/src/root.tsx';
+const appFile = 'web/app/src/__monospace-lint-fixture__.tsx';
 
 describe('floway/monospace-sizing ESLint rule', () => {
   it('blocks every pattern that bypasses or breaks the -1px monospace invariant and permits compliant patterns', () => {
