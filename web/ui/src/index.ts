@@ -58,6 +58,7 @@ export {
 } from './page-header';
 export { Panel, PANEL_BAND_CLASS, PANEL_INSET_CLASS } from './panel';
 export { ProgressRing } from './progress-ring';
+export { RegexInput, type RegexInputProps } from './regex-input';
 export {
   moveItem,
   ReorderHandle,

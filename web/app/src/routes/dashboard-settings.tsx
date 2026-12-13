@@ -10,7 +10,9 @@ import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-settings';
 import { requireDashboardSession } from './guards';
 import { changeOwnPassword, updateOwnPreferences } from '../api/auth';
+import { api, callApi } from '../api/client';
 import { getClientSettings, putOwnClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
+import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { useAuthStore } from '../stores/auth-store';
 import { useUserPreferences } from '../stores/use-preferences';
@@ -33,14 +35,18 @@ const {
 interface LoaderData {
   clientSettings: ClientSettingsSnapshot | null;
   clientSettingsError: string | null;
+  codexPreview?: CodexModelsPreview | undefined;
 }
 
 export async function clientLoader(): Promise<LoaderData> {
   requireDashboardSession();
-  const result = await getClientSettings();
+  const [result, modelsResult] = await Promise.all([
+    getClientSettings(),
+    callApi(() => api.api.models.$get({ query: {} })),
+  ]);
   return result.error
-    ? { clientSettings: null, clientSettingsError: result.error.message }
-    : { clientSettings: result.data, clientSettingsError: null };
+    ? { clientSettings: null, clientSettingsError: result.error.message, codexPreview: codexPreviewFromModelsResult(modelsResult) }
+    : { clientSettings: result.data, clientSettingsError: null, codexPreview: codexPreviewFromModelsResult(modelsResult) };
 }
 
 const passwordSchema = z
@@ -110,6 +116,7 @@ export default function DashboardSettings({ loaderData }: Route.ComponentProps) 
           ? <OutcomeMessageBar>{loaderData.clientSettingsError}</OutcomeMessageBar>
           : loaderData.clientSettings !== null && (
             <ClientSettingsSection
+              codexPreview={loaderData.codexPreview}
               initialSettings={loaderData.clientSettings.user}
               onSave={async next => {
                 const res = await putOwnClientSettings(next);

@@ -3,7 +3,9 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { ClientSettingsCards } from '../../../src/components/client-settings/cards';
+import type { CodexModelsPreview } from '../../../src/components/client-settings/codex-auto-approval-card';
 import {
+  hasInvalidClientSettingsDraft,
   toClientSettingsOverrides,
   type ClientSettingsDraft,
 } from '../../../src/components/client-settings/draft';
@@ -21,11 +23,13 @@ beforeEach(async () => {
 });
 
 const renderCards = ({
+  codexPreview,
   initial = {},
   parentLayers = {},
   savedEffectiveOpenAIResponsesRetentionSeconds = null,
   scope = 'key',
 }: {
+  codexPreview?: CodexModelsPreview;
   initial?: ClientSettingsOverrides;
   parentLayers?: ClientSettingsLayers;
   savedEffectiveOpenAIResponsesRetentionSeconds?: number | null;
@@ -37,6 +41,7 @@ const renderCards = ({
     const [draft, setDraft] = useState<ClientSettingsDraft>(() => ({ ...initial }));
     return (
       <ClientSettingsCards
+        codexPreview={codexPreview}
         disabled={false}
         onChange={next => {
           latestDraft = next;
@@ -83,6 +88,7 @@ describe('ClientSettingsCards', () => {
       i18n.t('settings.client.earlyStreamResponse.title'),
       i18n.t('settings.client.openaiResponsesPingKeepAlive.title'),
       i18n.t('settings.client.anthropicMessagesCacheTtl.title'),
+      i18n.t('settings.client.codexAutoApproval.title'),
     ]);
 
     expect(comboboxes[0]!.textContent).toContain('On (Global)');
@@ -91,6 +97,7 @@ describe('ClientSettingsCards', () => {
     expect(comboboxes[2]!.textContent).toContain('Off (User)');
     expect(comboboxes[3]!.textContent).toContain('On (Global)');
     expect(comboboxes[4]!.textContent).toContain('Off (Default)');
+    expect(comboboxes[5]!.textContent).toContain('Auto (Default)');
 
     fireEvent.click(comboboxes[3]!);
     fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
@@ -217,5 +224,83 @@ describe('ClientSettingsCards', () => {
     fireEvent.click(combo);
     fireEvent.click(await screen.findByRole('option', { name: '1 hour (Global)' }));
     expect(toClientSettingsOverrides(getDraft())).toEqual({});
+  });
+
+  it('defaults to Auto, seeds codex-auto-review and auto-expands on Custom, and supports multi-level edits', async () => {
+    const { getDraft } = renderCards({
+      codexPreview: { status: 'ready', modelIds: ['gpt-5.6-luna', 'codex-auto-review'] },
+      parentLayers: {
+        global: { codexAutoApprovalModels: ['codex-auto-review'] },
+      },
+      scope: 'user',
+    });
+
+    const modeSelect = screen.getByRole('combobox', { name: i18n.t('settings.client.codexAutoApproval.title') });
+    expect(modeSelect.textContent).toContain('Custom (Global)');
+
+    // Expand to inspect inherited rules and live matched model preview.
+    const disclosure = screen.getByRole('button', { name: i18n.t('settings.client.codexAutoApproval.title') });
+    fireEvent.click(disclosure);
+    expect(screen.getByRole('status').textContent).toContain('codex-auto-review');
+
+    // Typing into the auto-appended trailing blank row promotes it into a real rule
+    // without remounting the input, and appends a fresh blank row below it.
+    const trailing = screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 2' });
+    expect(trailing.value).toBe('');
+    fireEvent.change(trailing, { target: { value: '[' } });
+    expect(screen.getByRole('textbox', { name: 'Rule 2' })).toBe(trailing);
+    expect(hasInvalidClientSettingsDraft(getDraft())).toBe(true);
+    expect(screen.getByText(i18n.t('settings.client.codexAutoApproval.invalidRegex'))).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 3' }).value).toBe('');
+
+    fireEvent.change(trailing, { target: { value: 'gpt-.*-luna' } });
+    expect(hasInvalidClientSettingsDraft(getDraft())).toBe(false);
+    expect(document.querySelector('.token.quantifier')?.textContent).toBe('*');
+
+    // Reorder rule 2 above rule 1 via keyboard chord and observe matched slug update.
+    const grip = screen.getByRole('button', { name: 'Reorder rule 2' });
+    grip.focus();
+    fireEvent.keyDown(grip, { key: 'ArrowUp', altKey: true, shiftKey: true });
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
+      codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
+    });
+    expect(screen.getByRole('status').textContent).toContain('gpt-5.6-luna');
+
+    // Clearing the final rule collapses it back into the trailing blank row without duplicating empty inputs.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rule 2' }), { target: { value: '' } });
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ codexAutoApprovalModels: ['gpt-.*-luna'] });
+    expect(screen.queryByRole('textbox', { name: 'Rule 3' })).toBeNull();
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 2' }).value).toBe('');
+
+    // Reverting an implicitly forked rule list back to the parent's list snaps back to Inherit.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rule 1' }), { target: { value: 'codex-auto-review' } });
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
+    expect(modeSelect.textContent).toContain('Custom (Global)');
+
+    // Explicitly selecting Custom from the dropdown pins the override even when edited back to the parent's list.
+    fireEvent.click(modeSelect);
+    fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.codexAutoApproval.custom') }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ codexAutoApprovalModels: ['codex-auto-review'] });
+    expect(modeSelect.textContent).toBe(i18n.t('settings.client.codexAutoApproval.custom'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rule 1' }), { target: { value: 'gpt-.*-luna' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rule 1' }), { target: { value: 'codex-auto-review' } });
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ codexAutoApprovalModels: ['codex-auto-review'] });
+    expect(modeSelect.textContent).toBe(i18n.t('settings.client.codexAutoApproval.custom'));
+
+    // Switching to Auto stores [] and collapses to a plain SettingsCard.
+    fireEvent.click(modeSelect);
+    fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.codexAutoApproval.auto') }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ codexAutoApprovalModels: [] });
+    expect(screen.queryByRole('button', { name: i18n.t('settings.client.codexAutoApproval.title') })).toBeNull();
+
+    // Switching from Auto to Custom seeds codex-auto-review, auto-expands, and shows the trailing blank row.
+    fireEvent.click(screen.getByRole('combobox', { name: i18n.t('settings.client.codexAutoApproval.title') }));
+    fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.codexAutoApproval.custom') }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ codexAutoApprovalModels: ['codex-auto-review'] });
+    const reopened = screen.getByRole('button', { name: i18n.t('settings.client.codexAutoApproval.title') });
+    expect(reopened.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 1' }).value).toBe('codex-auto-review');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 2' }).value).toBe('');
+    expect(screen.getByRole('button', { name: i18n.t('settings.client.codexAutoApproval.rulesHintLabel') })).toBeTruthy();
   });
 });

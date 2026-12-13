@@ -18,6 +18,7 @@ import { api, callApi } from '../../api/client';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { ClientSettingsCards } from '../client-settings/cards';
+import type { CodexModelsPreview } from '../client-settings/codex-auto-approval-card';
 import {
   hasInvalidClientSettingsDraft,
   toClientSettingsOverrides,
@@ -145,6 +146,14 @@ export function ApiKeyDetailPage({
     defaultValues: keyFormDefaults(initialKey),
   });
   const values = useWatch({ control }) as KeyFormValues;
+  const scopedCodexPreview = useMemo<CodexModelsPreview>(() => ({
+    status: 'ready',
+    modelIds: reachableModels(
+      models,
+      values.upstreamOverride ? values.upstreamIds : null,
+      model => model.kind === 'chat' && model.unlisted !== true,
+    ).map(model => model.id),
+  }), [models, values.upstreamOverride, values.upstreamIds]);
   const comparableClientSettings = hasInvalidClientSettingsDraft(clientSettings)
     ? clientSettings
     : toClientSettingsOverrides(clientSettings);
@@ -420,6 +429,7 @@ export function ApiKeyDetailPage({
       </div>
 
       <ClientSettingsCards
+        codexPreview={scopedCodexPreview}
         disabled={saving}
         onChange={setClientSettings}
         parent={parentClientSettings}

@@ -7,8 +7,10 @@ import { z } from 'zod';
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-admin-site-settings';
 import { requireDashboardAdmin } from './guards';
+import { api, callApi } from '../api/client';
 import { getClientSettings, putGlobalClientSettings } from '../api/client-settings';
 import { getSiteSettings, putSiteSettings } from '../api/site-settings';
+import { codexPreviewFromModelsResult, type CodexModelsPreview } from '../components/client-settings/codex-auto-approval-card';
 import { ClientSettingsSection } from '../components/client-settings/section';
 import { useSiteSettingsStore } from '../stores/site-settings-store';
 import { resolveClientSettings, type ClientSettingsOverrides } from '@floway-dev/gateway-contracts';
@@ -32,19 +34,22 @@ interface LoaderData {
   error: string | null;
   globalClientSettings: ClientSettingsOverrides | null;
   clientSettingsError: string | null;
+  codexPreview?: CodexModelsPreview | undefined;
 }
 
 export async function clientLoader(): Promise<LoaderData> {
   await requireDashboardAdmin();
-  const [siteResult, clientSettingsResult] = await Promise.all([
+  const [siteResult, clientSettingsResult, modelsResult] = await Promise.all([
     getSiteSettings(),
     getClientSettings(),
+    callApi(() => api.api.models.$get({ query: {} })),
   ]);
   return {
     siteName: siteResult.error ? null : siteResult.data.site_name,
     error: siteResult.error ? siteResult.error.message : null,
     globalClientSettings: clientSettingsResult.error ? null : clientSettingsResult.data.global,
     clientSettingsError: clientSettingsResult.error ? clientSettingsResult.error.message : null,
+    codexPreview: codexPreviewFromModelsResult(modelsResult),
   };
 }
 
@@ -147,6 +152,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
           ? <OutcomeMessageBar>{loaderData.clientSettingsError}</OutcomeMessageBar>
           : loaderData.globalClientSettings !== null && (
             <ClientSettingsSection
+              codexPreview={loaderData.codexPreview}
               initialSettings={loaderData.globalClientSettings}
               onSave={async next => {
                 const res = await putGlobalClientSettings(next);
