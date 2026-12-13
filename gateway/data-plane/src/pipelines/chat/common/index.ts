@@ -48,7 +48,6 @@ export {
   CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   CHAT_TARGET_REQUEST,
   chatTargetPicker,
-  chatTranslatedOpenAIResponsesEdge,
   chatTranslatedResponseEdge,
   chatTranslationSpace,
   type UpstreamTranslationMeta,

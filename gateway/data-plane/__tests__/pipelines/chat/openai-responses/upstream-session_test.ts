@@ -450,9 +450,8 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       const blobCount = (await db.prepare('SELECT COUNT(*) AS count FROM responses_item_blobs').first<{ count: number }>())?.count;
       expect(blobCount).toBe(2);
 
-      // Clear direct upstream links so Turn 2 exercises prefix-matched lazy v2
-      // hashing (with zero FileStore reads) rather than bypassing prefix lookup.
-      await repo.responsesUpstreamLinks.deleteAll();
+      // Clear direct upstream links so Turn 2 exercises prefix-matched session lookup.
+      await repo.openaiResponsesUpstreamLinks.delete(apiKey.id, t1Id);
 
       // Turn 2: Mode 2 stateful hit must perform ZERO FileStore reads!
       getSpy.mockClear();
@@ -474,7 +473,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(wireBodies[1]!.previous_response_id).toBe('resp_up_1');
       expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'Tiny follow-up 2' }]);
 
-      await repo.responsesUpstreamLinks.deleteAll();
+      await repo.openaiResponsesUpstreamLinks.delete(apiKey.id, t2Id);
 
       // Turn 3: Upstream previous_response_not_found triggers stateless retry,
       // streaming spilled blobs from FileStore via getStream and sending exact byte-identical full payload!

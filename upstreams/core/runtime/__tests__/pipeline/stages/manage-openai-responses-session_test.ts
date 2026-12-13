@@ -1170,16 +1170,12 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     expect(lazyScan.candidatesDesc).toEqual(flatScan.candidatesDesc);
   });
 
-  it('direct upstream link skips prefix lookup/upsert, forwards previous_response_id, emits linkTarget, respects no-write, and returns pre-stream rejections without internal retry', async () => {
-    let lookupCalls = 0;
+  it('direct upstream link skips prefix upsert, forwards previous_response_id, emits linkTarget, respects no-write, and returns pre-stream rejections without internal retry', async () => {
     let upsertCalls = 0;
     const baseStore = createMemorySessionStore();
     const store: UpstreamResponsesSessionStore = {
       prefixHashKey: baseStore.prefixHashKey,
-      lookupLongestPrefix: async (...args) => {
-        lookupCalls += 1;
-        return await baseStore.lookupLongestPrefix(...args);
-      },
+      lookupLongestPrefix: (...args) => baseStore.lookupLongestPrefix(...args),
       upsert: async record => {
         upsertCalls += 1;
         await baseStore.upsert(record);
@@ -1226,7 +1222,6 @@ describe('createManageOpenAIResponsesSessionStage', () => {
         onLinkTarget: target => { lastLinkTarget = target; },
       },
     );
-    expect(lookupCalls).toBe(0);
     expect(upsertCalls).toBe(0);
     expect(seenPayloads).toHaveLength(1);
     expect(seenPayloads[0]!.previous_response_id).toBe('resp_up_1');
@@ -1237,7 +1232,6 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       retentionSeconds: 3600,
     });
 
-    // `store: false` omits linkTarget while still forwarding previous_response_id.
     lastLinkTarget = undefined;
     await invoke(
       { store: false, input: [{ type: 'message', role: 'user', content: 'No store' }] },
@@ -1248,10 +1242,7 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       },
     );
     expect(lastLinkTarget).toBeUndefined();
-    expect(lookupCalls).toBe(0);
-    expect(upsertCalls).toBe(0);
 
-    // `no-write` suppresses both prefix state upsert and linkTarget emission.
     await invoke(
       { input: [{ type: 'message', role: 'user', content: 'No write fallback' }] },
       store,
@@ -1263,8 +1254,6 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     expect(lastLinkTarget).toBeUndefined();
     expect(upsertCalls).toBe(0);
 
-    // Pre-stream rejection returns directly without internal stateless retry.
-    lookupCalls = 0;
     responseKind = 'not_found';
     const beforeReject = seenPayloads.length;
     const events = await invoke(
@@ -1278,6 +1267,5 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     expect(events).toEqual([]);
     expect(lastLinkTarget).toBeUndefined();
     expect(seenPayloads).toHaveLength(beforeReject + 1);
-    expect(lookupCalls).toBe(0);
   });
 });

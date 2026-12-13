@@ -260,7 +260,7 @@ test('sweepUpstreamResponsesState drains expired rows and expired responses upst
     itemIds: ['item_1'],
     refreshedAt: 0,
   });
-  await repo.responsesUpstreamLinks.upsert({
+  await repo.openaiResponsesUpstreamLinks.upsert({
     apiKeyId: 'key_1',
     downstreamResponseId: 'down_exp',
     upstreamId: 'up_a',
@@ -270,7 +270,7 @@ test('sweepUpstreamResponsesState drains expired rows and expired responses upst
     expiresAt: 1_500,
     createdAt: 500,
   });
-  await repo.responsesUpstreamLinks.upsert({
+  await repo.openaiResponsesUpstreamLinks.upsert({
     apiKeyId: 'key_1',
     downstreamResponseId: 'down_live',
     upstreamId: 'up_a',
@@ -288,6 +288,6 @@ test('sweepUpstreamResponsesState drains expired rows and expired responses upst
     responseId: 'r_live',
     expiresAt: 10_000,
   });
-  expect(await repo.responsesUpstreamLinks.lookup('key_1', 'down_exp', 0)).toBeNull();
-  expect((await repo.responsesUpstreamLinks.lookup('key_1', 'down_live', 2_000))?.upstreamResponseId).toBe('r_live');
+  expect(await repo.openaiResponsesUpstreamLinks.lookup('key_1', 'down_exp', 0)).toBeNull();
+  expect((await repo.openaiResponsesUpstreamLinks.lookup('key_1', 'down_live', 2_000))?.upstreamResponseId).toBe('r_live');
 });

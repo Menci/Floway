@@ -24,7 +24,7 @@ import { getCompiledDataPlane } from '../../../../compiled.ts';
 import { chatTranslationSpace } from '../../../common/index.ts';
 import {
   openaiResponsesDispatchTail,
-  openaiResponsesGenerateRoutingStages,
+  openaiResponsesRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from '../../dispatch.ts';
 import { describeOpenAIResponsesSessionError } from '../../lib/errors.ts';
@@ -47,7 +47,6 @@ import {
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
   protocolOpSpaces,
-  type OpenAIResponsesUpstreamLinkTarget,
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
@@ -68,7 +67,7 @@ export const openaiResponsesWebSocketTurnPipeline = compose({
     'openaiResponses.stateful.linkTarget': optional,
   },
   stages: [
-    ...openaiResponsesGenerateRoutingStages('gateway:openai-responses-websocket'),
+    ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
     serializeOpenAIResponsesStreamItemsStage,
     answerOpenAIResponsesWebSocketWarmupStage,
     resolveOpenAIResponsesDeferredHistoryStage,
@@ -195,9 +194,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     };
     turn.cancelUpstream = teardownTurnCall;
 
-    let res: GatewayCoreOutput<'openaiResponses'> & {
-      readonly 'openaiResponses.stateful.linkTarget'?: OpenAIResponsesUpstreamLinkTarget;
-    };
+    let res: Awaited<typeof turnCall>;
     try {
       res = await turnCall;
     } catch (error) {

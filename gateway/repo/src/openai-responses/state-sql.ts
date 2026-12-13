@@ -385,7 +385,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     }
   }
 
-  async verifyItemsExist(
+  async verifyManyByIds(
     apiKeyId: string,
     ids: readonly string[],
     earliestVisibleCutoff: number,
@@ -411,13 +411,13 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     let totalCount = 0;
     let minRefreshedAt = Number.POSITIVE_INFINITY;
     for (const row of results) {
-      if (row === null) continue;
+      if (row === null) throw new Error('OpenAI Responses item existence aggregate returned no row');
       totalCount += row.count;
       if (row.min_refreshed_at !== null && row.min_refreshed_at < minRefreshedAt) {
         minRefreshedAt = row.min_refreshed_at;
       }
     }
-    if (totalCount !== unique.length || !Number.isFinite(minRefreshedAt)) return null;
+    if (totalCount !== unique.length) return null;
     return { minRefreshedAt };
   }
 
@@ -446,7 +446,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
         .bind(quantizedRefreshedAt, apiKeyId, earliestVisibleCutoff, quantizedRefreshedAt, ...chunk));
     }
     await runStatements(this.db, statements);
-    return await this.verifyItemsExist(apiKeyId, unique, earliestVisibleCutoff);
+    return await this.verifyManyByIds(apiKeyId, unique, earliestVisibleCutoff);
   }
 
   async deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number> {

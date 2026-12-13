@@ -2,7 +2,7 @@ import type {
   DeferredOpenAIResponsesHistory,
   GatewayServices,
 } from '../../../common/index.ts';
-import { sessionErrorToOperationError } from '../lib/errors.ts';
+import { openaiResponsesSessionErrorToOperationError } from '../lib/errors.ts';
 import { createOpenAIResponsesResponseId } from '../lib/items.ts';
 import {
   resolveSessionInput,
@@ -55,7 +55,7 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
       allowDeferredHistory,
     });
     if (!resolved.ok) {
-      return { response: sessionErrorToOperationError(resolved.error) };
+      return { response: openaiResponsesSessionErrorToOperationError(resolved.error) };
     }
 
     const res = await scope.next({
@@ -72,7 +72,7 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
     const wrappedStream = wrapOpenAIResponsesSessionOutputStream(scope, body, {
       store: resolved.session.store,
       responseId: createOpenAIResponsesResponseId(),
-      ...(allowDeferredHistory && upstreamLinkTarget !== undefined ? { upstreamLinkTarget } : {}),
+      ...(upstreamLinkTarget !== undefined ? { upstreamLinkTarget } : {}),
     });
     return {
       ...restRes,

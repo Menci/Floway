@@ -1,14 +1,10 @@
 import type { CodexModelMetadata } from './codex.ts';
 import type { UpstreamPipelineMap } from './pipeline/space.ts';
 import type { UpstreamRuntimeRepo } from './repo.ts';
+import type { OpenAIResponsesSessionPolicy } from './responses-session.ts';
 import type { UpstreamScheduledOptions } from './scheduled.ts';
 import type { Fetcher } from '@floway-dev/http';
-import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamOptionDefaults, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream-shared';
-
-export interface OpenAIResponsesSessionPolicy {
-  readonly resolveRetentionSeconds: (upstream: UpstreamSnapshot, model: UpstreamModel) => number;
-  readonly resolveScopeKey: (upstream: UpstreamSnapshot) => string;
-}
+import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamOptionDefaults, UpstreamRecord } from '@floway-dev/upstream-shared';
 
 export interface UpstreamGetModelsOptions {
   readonly fetcher: Fetcher;

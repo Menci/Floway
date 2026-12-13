@@ -8,12 +8,12 @@ import {
   openaiResponsesUnsupportedModelError,
 } from './lib/errors.ts';
 import { openaiResponsesTargetPicker } from './lib/shape.ts';
-import { createPrioritizeOpenAIResponsesLinkedCandidatesStage } from './stages/prioritize-linked-candidates.ts';
+import { prioritizeOpenAIResponsesLinkedCandidatesStage } from './stages/prioritize-linked-candidates.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { shimOpenAIResponsesCompactStage } from './stages/shim-compact.ts';
 import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
-import { openaiResponsesTarget } from './target.ts';
+import { openaiResponsesSessionTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
   GATEWAY_CORE_RESPONSE,
@@ -37,34 +37,20 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const serializeOpenAIResponsesStreamItemsStage = createSerializeStreamItemsStage('openaiResponses');
 
-const createOpenAIResponsesResolveCandidatesStage = (namePrefix?: string) =>
+export const openaiResponsesRoutingStages = (namePrefix?: string) => [
   createResolveCandidatesStage({
     ...(namePrefix !== undefined ? { name: `${namePrefix}:resolve-candidates` } : {}),
     kind: 'chat',
     supports: candidate => openaiResponsesTargetPicker.canServe(candidate.model.endpoints),
     missingModelError: openaiResponsesMissingModelError,
     unsupportedModelError: openaiResponsesUnsupportedModelError,
-  });
-
-const createOpenAIResponsesUnwrapAffinityStage = (namePrefix?: string) =>
+  }),
+  prioritizeOpenAIResponsesLinkedCandidatesStage,
   createUnwrapAffinityStage('openaiResponses', {
     ...(namePrefix !== undefined ? { name: `${namePrefix}:unwrap-affinity` } : {}),
     unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
     routingUnavailableError: openaiResponsesRoutingUnavailableError,
-  });
-
-export const openaiResponsesRoutingStages = (namePrefix?: string) => [
-  createOpenAIResponsesResolveCandidatesStage(namePrefix),
-  createOpenAIResponsesUnwrapAffinityStage(namePrefix),
-  applyChatTranslationDumpStage,
-  runFailoverStage,
-  stampOpenAIResponsesAffinityEgressStage,
-] as const;
-
-export const openaiResponsesGenerateRoutingStages = (namePrefix?: string) => [
-  createOpenAIResponsesResolveCandidatesStage(namePrefix),
-  createPrioritizeOpenAIResponsesLinkedCandidatesStage(namePrefix),
-  createOpenAIResponsesUnwrapAffinityStage(namePrefix),
+  }),
   applyChatTranslationDumpStage,
   runFailoverStage,
   stampOpenAIResponsesAffinityEgressStage,
@@ -77,7 +63,10 @@ export const openaiResponsesDispatchTail = compose({
     protocolOpSpaces.openaiResponses,
     chatTranslationSpace,
   ],
-  request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
+  request: {
+    ...CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
+    'openaiResponses.stateful.upstreamMode': optional,
+  },
   response: {
     ...GATEWAY_CORE_RESPONSE,
     upstreamTranslation: optional,
@@ -90,7 +79,7 @@ export const openaiResponsesDispatchTail = compose({
     shimOpenAIResponsesCompactStage,
     runOpenAIResponsesHostedToolsStage,
     routeOpenAIResponsesTargetStage.to({
-      self: openaiResponsesTarget,
+      self: openaiResponsesSessionTarget,
       anthropicMessages: anthropicMessagesTarget,
       geminiGenerateContent: geminiGenerateContentTarget,
       openaiChatCompletions: openaiChatCompletionsTarget,

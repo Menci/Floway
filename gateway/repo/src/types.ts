@@ -562,7 +562,7 @@ export interface OpenAIResponsesItemsRepo {
     earliestVisibleCutoff: number,
     polyHashKey: PolyHashKey,
   ): Promise<void>;
-  verifyItemsExist(
+  verifyManyByIds(
     apiKeyId: string,
     ids: readonly string[],
     earliestVisibleCutoff: number,
@@ -627,7 +627,7 @@ export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBacken
   deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
 }
 
-export interface StoredResponsesUpstreamLink {
+export interface StoredOpenAIResponsesUpstreamLink {
   readonly apiKeyId: string;
   readonly downstreamResponseId: string;
   readonly upstreamId: string;
@@ -638,16 +638,15 @@ export interface StoredResponsesUpstreamLink {
   readonly createdAt: number;
 }
 
-export interface ResponsesUpstreamLinksRepo {
+export interface OpenAIResponsesUpstreamLinksRepo {
   lookup(
     apiKeyId: string,
     downstreamResponseId: string,
     nowMs: number,
-  ): Promise<StoredResponsesUpstreamLink | null>;
-  upsert(record: StoredResponsesUpstreamLink): Promise<void>;
+  ): Promise<StoredOpenAIResponsesUpstreamLink | null>;
+  upsert(record: StoredOpenAIResponsesUpstreamLink): Promise<void>;
   delete(apiKeyId: string, downstreamResponseId: string): Promise<boolean>;
   deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
-  deleteAll(): Promise<void>;
 }
 
 export interface SpilledFilesRepo {
@@ -713,7 +712,7 @@ export interface Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: OpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: OpenAIResponsesSnapshotsRepo;
-  responsesUpstreamLinks: ResponsesUpstreamLinksRepo;
+  openaiResponsesUpstreamLinks: OpenAIResponsesUpstreamLinksRepo;
   upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;

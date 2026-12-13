@@ -26,10 +26,10 @@ import { readHttpResponseStage } from '../src/pipeline/stages/read-http-response
 import { sendHttpStage } from '../src/pipeline/stages/send-http.ts';
 import {
   upstreamRegistry,
-  type OpenAIResponsesSessionPolicy,
   type UpstreamCatalogMode,
   type UpstreamRegistration,
 } from '../src/registry.ts';
+import type { OpenAIResponsesSessionPolicy } from '../src/responses-session.ts';
 import { compose, required, type HttpHeaders } from '@floway-dev/pipeline';
 import type { ModelEndpoints, ModelPricing, PublicModelLimits, TextValue } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';

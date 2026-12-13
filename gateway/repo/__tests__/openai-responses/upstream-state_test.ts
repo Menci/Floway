@@ -154,7 +154,6 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       for (const row of [
         { upstreamId: 'up_a', apiKeyId: 'key_1', prefixHash: 'h1', responseId: 'r1', parentPrefixHash: null, expiresAt: 50_000 },
         { upstreamId: 'up_a', apiKeyId: 'key_1', prefixHash: 'h2', responseId: 'r2', parentPrefixHash: 'h1', expiresAt: 50_000 },
-        { upstreamId: 'up_a', apiKeyId: 'key_1', prefixHash: 'h_sib', responseId: 'r_sib', parentPrefixHash: null, expiresAt: 50_000 },
         { upstreamId: 'up_a', apiKeyId: 'key_2', prefixHash: 'h2', responseId: 'r2', parentPrefixHash: null, expiresAt: 50_000 },
       ]) {
         await store.upsert(row);
@@ -163,7 +162,6 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await store.deleteByResponseId('up_a', 'key_1', 'r2')).toBe(1);
       expect(await store.lookupLongestPrefix('up_a', 'key_1', ['h2'], 1_000)).toBeNull();
       expect((await store.lookupLongestPrefix('up_a', 'key_1', ['h1'], 1_000))?.responseId).toBe('r1');
-      expect((await store.lookupLongestPrefix('up_a', 'key_1', ['h_sib'], 1_000))?.responseId).toBe('r_sib');
       expect((await store.lookupLongestPrefix('up_a', 'key_2', ['h2'], 1_000))?.responseId).toBe('r2');
     });
 

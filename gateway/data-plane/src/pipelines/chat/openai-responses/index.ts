@@ -1,6 +1,5 @@
 import {
   openaiResponsesDispatchTail,
-  openaiResponsesGenerateRoutingStages,
   openaiResponsesRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from './dispatch.ts';
@@ -51,7 +50,7 @@ export const openaiResponsesRoute = defineHttpRoute(
       collectOpenAIResponsesStreamStage,
       completeOpenAIResponsesResourceStage,
       manageOpenAIResponsesHttpSessionStage,
-      ...openaiResponsesGenerateRoutingStages(),
+      ...openaiResponsesRoutingStages(),
       serializeOpenAIResponsesStreamItemsStage,
       resolveOpenAIResponsesDeferredHistoryStage,
       openaiResponsesDispatchTail,

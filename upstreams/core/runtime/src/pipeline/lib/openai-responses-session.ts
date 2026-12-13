@@ -592,8 +592,7 @@ export const computeUpstreamResponsesPrefixSeed = (
 };
 
 // Keyed digest of the upstream-declared scope key so responses upstream links
-// can compare endpoint/credential scope without storing raw upstream API keys
-// in SQL.
+// compare endpoint/credential scope without persisting raw upstream API keys.
 export const computeUpstreamResponsesSessionKey = (
   key: PolyHashKey,
   scopeKey: string,

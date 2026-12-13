@@ -32,7 +32,7 @@ interface OpenAIResponsesStatefulBacking {
   lookupItems(query: OpenAIResponsesStatefulItemLookup): Promise<StoredOpenAIResponsesItem[]>;
   insertItems(items: readonly StoredOpenAIResponsesItem[], polyHashKey: PolyHashKey): Promise<void>;
   refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number, polyHashKey: PolyHashKey): Promise<void>;
-  verifyItemsExist(
+  verifyItemsByIds(
     apiKeyId: string,
     ids: readonly string[],
   ): Promise<{ readonly minRefreshedAt: number } | null>;
@@ -82,9 +82,11 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
   private readonly loadedByItemHash = new Map<string, StoredOpenAIResponsesItem>();
   private readonly stagedInputItemIds: string[] = [];
   private previousSnapshotItemIds: string[] = [];
-  private deferredSnapshot: StoredOpenAIResponsesSnapshot | null = null;
-  private readonly deferredWriteBackings = new Set<OpenAIResponsesStatefulBacking>();
-  private deferredMinRefreshedAt = 0;
+  private deferred: {
+    readonly snapshot: StoredOpenAIResponsesSnapshot;
+    readonly writeBackings: ReadonlySet<OpenAIResponsesStatefulBacking>;
+    readonly minRefreshedAt: number;
+  } | null = null;
   private readonly committedItemIds = new Set<string>();
   private readonly inputItemHashes = new WeakMap<CanonicalOpenAIResponsesInputItem<TextValue>, string>();
 
@@ -103,19 +105,13 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
   }
 
   async prepareDeferredSnapshot(id: string): Promise<PrepareDeferredSnapshotResult> {
-    const writesDurable = this.options.writes.some(write => write.durable);
-
-    // HTTP `store: false`: verify snapshot and item visibility in read storage
-    // without mutating `refreshed_at` or loading payloads/blobs.
     if (this.options.writes.length === 0) {
       for (const backing of this.options.reads) {
         const snapshot = await backing.lookupSnapshot(this.apiKeyId, id);
         if (snapshot === null) continue;
-        const verified = await backing.verifyItemsExist(this.apiKeyId, snapshot.itemIds);
+        const verified = await backing.verifyItemsByIds(this.apiKeyId, snapshot.itemIds);
         if (verified === null) continue;
-        const cloned = cloneStoredOpenAIResponsesSnapshot(snapshot);
-        this.deferredSnapshot = cloned;
-        this.previousSnapshotItemIds = [...cloned.itemIds];
+        this.armDeferredSnapshot(snapshot, [], verified.minRefreshedAt);
         return 'deferred';
       }
       return 'missing';
@@ -123,15 +119,14 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
 
     const refreshedAt = quantizeOpenAIResponsesRefreshedAt(Date.now());
 
-    // Same-day turns only verify item visibility (read-only); cross-day turns
-    // bump `refreshed_at` at ingress so scheduled sweeps cannot collect items
-    // while the stream is open.
+    // Pin stale snapshots at ingress so scheduled retention sweeps cannot
+    // collect historical items while a streaming turn is still open.
     const verifyOrPin = async (
       backing: OpenAIResponsesStatefulBacking,
       snapshot: StoredOpenAIResponsesSnapshot,
     ): Promise<{ readonly minRefreshedAt: number } | null> => {
       if (snapshot.refreshedAt >= refreshedAt) {
-        return await backing.verifyItemsExist(this.apiKeyId, snapshot.itemIds);
+        return await backing.verifyItemsByIds(this.apiKeyId, snapshot.itemIds);
       }
       const refreshed = await backing.refreshItemsByIds(this.apiKeyId, snapshot.itemIds, refreshedAt);
       if (refreshed !== null) {
@@ -140,37 +135,29 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
       return refreshed;
     };
 
-    // Ephemeral-only writes (WebSocket `store: false`): defer only when the
-    // non-durable backing already holds the snapshot and its items; otherwise
-    // fall back to `loadSnapshot` so durable history hydrates into local memory.
-    if (!writesDurable) {
+    const durable = this.options.writes.find(write => write.durable);
+
+    // Ephemeral-only writes return 'fallback' when the local backing lacks the
+    // snapshot so loadSnapshot can hydrate durable history into local memory.
+    if (durable === undefined) {
       const local = this.options.writes[0]!;
       const snapshot = await local.lookupSnapshot(this.apiKeyId, id);
       if (snapshot === null) return 'fallback';
       const checked = await verifyOrPin(local, snapshot);
-      if (checked === null) return 'fallback';
-      const cloned = cloneStoredOpenAIResponsesSnapshot({
-        ...snapshot,
-        refreshedAt: Math.max(snapshot.refreshedAt, refreshedAt),
-      });
-      this.deferredSnapshot = cloned;
-      this.previousSnapshotItemIds = [...cloned.itemIds];
-      this.deferredWriteBackings.clear();
-      this.deferredWriteBackings.add(local);
-      this.deferredMinRefreshedAt = checked.minRefreshedAt;
+      if (checked === null) {
+        throw new Error(`Invariant broken: local OpenAI Responses snapshot "${id}" is missing items in memory`);
+      }
+      this.armDeferredSnapshot(
+        { ...snapshot, refreshedAt: Math.max(snapshot.refreshedAt, refreshedAt) },
+        [local],
+        checked.minRefreshedAt,
+      );
       return 'deferred';
     }
 
-    // Durable writes (HTTP `store: true` or WebSocket `store: true`): require
-    // the durable backing to hold all historical items (and pin them across day
-    // boundaries) so sweeps cannot collect them mid-stream. When only WS local
-    // memory holds the snapshot past durable retention, fall back to
-    // `loadSnapshot` to re-commit from local memory into durable storage.
-    const durableRead = this.options.reads.find(backing => backing.durable);
-    const durableWrite = this.options.writes.find(backing => backing.durable);
-    if (durableRead === undefined || durableWrite === undefined) {
-      return 'missing';
-    }
+    // Durable writes require the snapshot and its items in durable storage;
+    // when only an ephemeral read backing holds the snapshot, return 'fallback'
+    // so loadSnapshot copies it into durable storage.
     const hasEphemeralSnapshot = async (): Promise<boolean> => {
       for (const backing of this.options.reads) {
         if (backing.durable) continue;
@@ -179,52 +166,43 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
       return false;
     };
 
-    const snapshot = await durableRead.lookupSnapshot(this.apiKeyId, id);
+    const snapshot = await durable.lookupSnapshot(this.apiKeyId, id);
     if (snapshot === null) {
       return (await hasEphemeralSnapshot()) ? 'fallback' : 'missing';
     }
-    const durableChecked = await verifyOrPin(durableWrite, snapshot);
+    const durableChecked = await verifyOrPin(durable, snapshot);
     if (durableChecked === null) {
       return (await hasEphemeralSnapshot()) ? 'fallback' : 'missing';
     }
 
     let minRefreshedAt = durableChecked.minRefreshedAt;
-    this.deferredWriteBackings.clear();
-    this.deferredWriteBackings.add(durableWrite);
+    const writeBackings: OpenAIResponsesStatefulBacking[] = [durable];
     for (const write of this.options.writes) {
       if (write.durable) continue;
       const localChecked = await verifyOrPin(write, snapshot);
       if (localChecked === null) continue;
-      this.deferredWriteBackings.add(write);
+      writeBackings.push(write);
       if (localChecked.minRefreshedAt < minRefreshedAt) {
         minRefreshedAt = localChecked.minRefreshedAt;
       }
     }
 
-    const cloned = cloneStoredOpenAIResponsesSnapshot({
-      ...snapshot,
-      refreshedAt: Math.max(snapshot.refreshedAt, refreshedAt),
-    });
-    this.deferredSnapshot = cloned;
-    this.previousSnapshotItemIds = [...cloned.itemIds];
-    this.deferredMinRefreshedAt = minRefreshedAt;
+    this.armDeferredSnapshot(
+      { ...snapshot, refreshedAt: Math.max(snapshot.refreshedAt, refreshedAt) },
+      writeBackings,
+      minRefreshedAt,
+    );
     return 'deferred';
   }
 
   async expandDeferredSnapshot(): Promise<readonly StoredOpenAIResponsesItem[] | null> {
-    const snapshot = this.deferredSnapshot;
-    if (snapshot === null) {
+    const deferred = this.deferred;
+    if (deferred === null) {
       throw new Error('Cannot expand deferred OpenAI Responses snapshot when none was deferred');
     }
-    await this.loadItems({ ids: snapshot.itemIds, itemHashes: [] });
-    if (!snapshot.itemIds.every(itemId => this.loadedItems.has(itemId))) {
-      return null;
-    }
-    const items = snapshot.itemIds.map(itemId => this.loadedItems.get(itemId)!);
-    await this.refreshLoadedSnapshot(snapshot, items);
-    this.deferredSnapshot = null;
-    this.deferredWriteBackings.clear();
-    this.deferredMinRefreshedAt = 0;
+    const items = await this.hydrateSnapshotItems(deferred.snapshot);
+    if (items === null) return null;
+    this.deferred = null;
     return items.map(cloneStoredOpenAIResponsesItem);
   }
 
@@ -232,10 +210,8 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     for (const backing of this.options.reads) {
       const snapshot = await backing.lookupSnapshot(this.apiKeyId, id);
       if (snapshot === null) continue;
-      await this.loadItems({ ids: snapshot.itemIds, itemHashes: [] });
-      if (!snapshot.itemIds.every(itemId => this.loadedItems.has(itemId))) continue;
-      const items = snapshot.itemIds.map(itemId => this.loadedItems.get(itemId)!);
-      await this.refreshLoadedSnapshot(snapshot, items);
+      const items = await this.hydrateSnapshotItems(snapshot);
+      if (items === null) continue;
       this.previousSnapshotItemIds = [...snapshot.itemIds];
       return cloneStoredOpenAIResponsesSnapshot(snapshot);
     }
@@ -292,8 +268,9 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     if (itemIds.length === 0) return { durable: false };
 
     const uniqueItemIds = [...new Set(itemIds)];
+    const deferred = this.deferred;
     const deferredItemIdSet = new Set(
-      mode === 'replace' || this.deferredSnapshot === null ? [] : this.previousSnapshotItemIds,
+      mode === 'replace' || deferred === null ? [] : this.previousSnapshotItemIds,
     );
     const deferredIdsToRefresh: string[] = [];
     const loadedRows: StoredOpenAIResponsesItem[] = [];
@@ -322,35 +299,34 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
       ? Math.min(...loadedRows.map(row => row.refreshedAt))
       : refreshedAt;
 
-    const deferredSnapshot = this.deferredSnapshot;
-    const needsDeferredRefresh = this.deferredMinRefreshedAt < refreshedAt;
-    const eligibleWrites: OpenAIResponsesStatefulBacking[] = [];
-    for (const write of this.options.writes) {
-      if (deferredIdsToRefresh.length > 0) {
-        if (!this.deferredWriteBackings.has(write)) {
-          // A WebSocket `store: true` turn continuing a durable-only snapshot
-          // verified/pinned historical items in durable storage while its
-          // ephemeral local layer does not hold them; skip writing an
-          // incomplete copy to local memory so durable storage owns the chain.
-          continue;
-        }
-        if (needsDeferredRefresh) {
-          const refreshed = await write.refreshItemsByIds(this.apiKeyId, deferredIdsToRefresh, refreshedAt);
-          if (refreshed === null) continue;
-          if (refreshed.minRefreshedAt < snapshotRefreshedAt) {
-            snapshotRefreshedAt = refreshed.minRefreshedAt;
+    let eligibleWrites: readonly OpenAIResponsesStatefulBacking[];
+    if (deferred !== null && mode !== 'replace') {
+      const needsDeferredRefresh = deferred.minRefreshedAt < refreshedAt;
+      const writes: OpenAIResponsesStatefulBacking[] = [];
+      for (const write of this.options.writes) {
+        if (deferredIdsToRefresh.length > 0) {
+          // Only commit the snapshot to backings that hold the deferred historical
+          // items so backings without them (such as a WebSocket local layer
+          // continuing a durable-only chain) do not store an incomplete snapshot.
+          if (!deferred.writeBackings.has(write)) continue;
+          if (needsDeferredRefresh) {
+            const refreshed = await write.refreshItemsByIds(this.apiKeyId, deferredIdsToRefresh, refreshedAt);
+            if (refreshed === null) continue;
+            if (refreshed.minRefreshedAt < snapshotRefreshedAt) {
+              snapshotRefreshedAt = refreshed.minRefreshedAt;
+            }
+          } else if (deferred.minRefreshedAt < snapshotRefreshedAt) {
+            snapshotRefreshedAt = deferred.minRefreshedAt;
           }
-        } else if (this.deferredMinRefreshedAt < snapshotRefreshedAt) {
-          snapshotRefreshedAt = this.deferredMinRefreshedAt;
         }
+        if (deferred.snapshot.refreshedAt < refreshedAt) {
+          await write.insertSnapshot({ ...deferred.snapshot, refreshedAt });
+        }
+        writes.push(write);
       }
-      if (mode !== 'replace' && deferredSnapshot !== null && deferredSnapshot.refreshedAt < refreshedAt) {
-        await write.insertSnapshot({ ...deferredSnapshot, refreshedAt });
-      }
-      eligibleWrites.push(write);
-    }
-    if (needsDeferredRefresh && eligibleWrites.length > 0) {
-      this.deferredMinRefreshedAt = refreshedAt;
+      eligibleWrites = writes;
+    } else {
+      eligibleWrites = this.options.writes;
     }
 
     if (eligibleWrites.length === 0) {
@@ -365,6 +341,32 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     };
     await Promise.all(eligibleWrites.map(write => write.insertSnapshot(snapshot)));
     return { durable: eligibleWrites.some(write => write.durable) };
+  }
+
+  private armDeferredSnapshot(
+    snapshot: StoredOpenAIResponsesSnapshot,
+    writeBackings: readonly OpenAIResponsesStatefulBacking[],
+    minRefreshedAt: number,
+  ): void {
+    const cloned = cloneStoredOpenAIResponsesSnapshot(snapshot);
+    this.deferred = {
+      snapshot: cloned,
+      writeBackings: new Set(writeBackings),
+      minRefreshedAt,
+    };
+    this.previousSnapshotItemIds = [...cloned.itemIds];
+  }
+
+  private async hydrateSnapshotItems(
+    snapshot: StoredOpenAIResponsesSnapshot,
+  ): Promise<StoredOpenAIResponsesItem[] | null> {
+    await this.loadItems({ ids: snapshot.itemIds, itemHashes: [] });
+    if (!snapshot.itemIds.every(itemId => this.loadedItems.has(itemId))) {
+      return null;
+    }
+    const items = snapshot.itemIds.map(itemId => this.loadedItems.get(itemId)!);
+    await this.refreshLoadedSnapshot(snapshot, items);
+    return items;
   }
 
   private async refreshLoadedSnapshot(
@@ -511,11 +513,11 @@ class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacki
     await this.repo.openaiResponsesItems.refreshMany(items, refreshedAt, this.earliestVisibleCutoff, polyHashKey);
   }
 
-  async verifyItemsExist(
+  async verifyItemsByIds(
     apiKeyId: string,
     ids: readonly string[],
   ): Promise<{ readonly minRefreshedAt: number } | null> {
-    return await this.repo.openaiResponsesItems.verifyItemsExist(apiKeyId, ids, this.earliestVisibleCutoff);
+    return await this.repo.openaiResponsesItems.verifyManyByIds(apiKeyId, ids, this.earliestVisibleCutoff);
   }
 
   async refreshItemsByIds(
@@ -581,17 +583,26 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
     }
   }
 
-  verifyItemsExist(
+  private resolvePresentItems(apiKeyId: string, ids: readonly string[]): StoredOpenAIResponsesItem[] | null {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) {
+      throw new RangeError('MemoryOpenAIResponsesStatefulBacking requires at least one item id');
+    }
+    const present: StoredOpenAIResponsesItem[] = [];
+    for (const id of unique) {
+      const item = this.items.get(scopedOpenAIResponsesKey(apiKeyId, id));
+      if (item === undefined) return null;
+      present.push(item);
+    }
+    return present;
+  }
+
+  verifyItemsByIds(
     apiKeyId: string,
     ids: readonly string[],
   ): Promise<{ readonly minRefreshedAt: number } | null> {
-    const unique = [...new Set(ids)];
-    if (unique.length === 0) return Promise.resolve({ minRefreshedAt: 0 });
-    const existing = unique.map(id => this.items.get(scopedOpenAIResponsesKey(apiKeyId, id)));
-    if (existing.some(item => item === undefined)) {
-      return Promise.resolve(null);
-    }
-    const present = existing as StoredOpenAIResponsesItem[];
+    const present = this.resolvePresentItems(apiKeyId, ids);
+    if (present === null) return Promise.resolve(null);
     return Promise.resolve({ minRefreshedAt: Math.min(...present.map(item => item.refreshedAt)) });
   }
 
@@ -600,14 +611,9 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
     ids: readonly string[],
     refreshedAt: number,
   ): Promise<{ readonly minRefreshedAt: number } | null> {
-    const unique = [...new Set(ids)];
+    const present = this.resolvePresentItems(apiKeyId, ids);
+    if (present === null) return Promise.resolve(null);
     const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
-    if (unique.length === 0) return Promise.resolve({ minRefreshedAt: quantizedRefreshedAt });
-    const existing = unique.map(id => this.items.get(scopedOpenAIResponsesKey(apiKeyId, id)));
-    if (existing.some(item => item === undefined)) {
-      return Promise.resolve(null);
-    }
-    const present = existing as StoredOpenAIResponsesItem[];
     for (const item of present) {
       if (item.refreshedAt < quantizedRefreshedAt) item.refreshedAt = quantizedRefreshedAt;
     }

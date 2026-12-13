@@ -136,10 +136,12 @@ export type {
   UpstreamHttpService,
   UpstreamPipeline,
   UpstreamPipelineMap,
+  UpstreamPipelineRequest,
   UpstreamServices,
 } from './pipeline/space.ts';
 
 export type {
+  OpenAIResponsesSessionPolicy,
   OpenAIResponsesUpstreamLinkTarget,
   OpenAIResponsesUpstreamSessionMode,
   UpstreamResponsesSessionMatch,
@@ -154,7 +156,6 @@ export type {
 
 export { upstreamRegistry, upstreamRequiresNetworkForModels } from './registry.ts';
 export type {
-  OpenAIResponsesSessionPolicy,
   UpstreamGetModelsOptions,
   UpstreamRegistration,
 } from './registry.ts';

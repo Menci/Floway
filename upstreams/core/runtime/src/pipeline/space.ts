@@ -13,6 +13,7 @@ import type {
 import type { UpstreamRuntimeRepo } from '../repo.ts';
 import type {
   OpenAIResponsesUpstreamLinkTarget,
+  OpenAIResponsesUpstreamSessionMode,
   UpstreamResponsesSessionStore,
 } from '../responses-session.ts';
 import type { Fetcher } from '@floway-dev/http';
@@ -83,17 +84,20 @@ export const upstreamSpace: Space<UpstreamRequest, UpstreamResponse, UpstreamSer
   defineSpace<UpstreamRequest, UpstreamResponse, UpstreamServices>();
 
 type ProtocolOpSpaceRequest<Op extends ProtocolOp> =
-  Required<ProtocolOpMap[Op]['request']> & {
+  & ProtocolOpMap[Op]['request']
+  & {
     'payload.unspilled': UnspilledText<ProtocolOpMap[Op]['request']['payload']>;
-  };
+  }
+  & (Op extends 'openaiResponses'
+    ? { 'openaiResponses.stateful.upstreamMode': OpenAIResponsesUpstreamSessionMode }
+    : Record<never, never>);
 
 type ProtocolOpSpaceMap = {
   readonly [Op in ProtocolOp]: Space<ProtocolOpSpaceRequest<Op>, ProtocolOpSpaceResponse<Op>>;
 };
 
-// Pure service-free protocol op vocabularies (`payload`, op-specific sibling
-// fields such as `anthropicBeta`, and `response`), shared by upstream and
-// gateway pipelines.
+// Pure service-free protocol op vocabularies (`payload`, `response`, and
+// op-specific request/response slots), shared by upstream and gateway pipelines.
 export const protocolOpSpaces: ProtocolOpSpaceMap = Object.freeze({
   openaiChatCompletions: defineSpace<ProtocolOpSpaceRequest<'openaiChatCompletions'>, ProtocolOpSpaceResponse<'openaiChatCompletions'>>(),
   openaiResponses: defineSpace<ProtocolOpSpaceRequest<'openaiResponses'>, ProtocolOpSpaceResponse<'openaiResponses'>>(),
@@ -139,8 +143,11 @@ export const OPERATION_OPENAI_RESPONSES_RESPONSE = {
 } as const;
 
 export type UpstreamPipelineRequest<Op extends ProtocolOp> =
-  Pick<UpstreamRequest, 'upstream' | 'model' | 'inbound.http.headers'>
-  & ProtocolOpMap[Op]['request'];
+  & Pick<UpstreamRequest, 'upstream' | 'model' | 'inbound.http.headers'>
+  & ProtocolOpMap[Op]['request']
+  & (Op extends 'openaiResponses'
+    ? { readonly 'openaiResponses.stateful.upstreamMode'?: OpenAIResponsesUpstreamSessionMode }
+    : Record<never, never>);
 
 export type OperationResponse<Op extends ProtocolOp> =
   & {

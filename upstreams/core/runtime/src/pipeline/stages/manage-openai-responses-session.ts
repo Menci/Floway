@@ -1,5 +1,5 @@
-import type { OpenAIResponsesSessionPolicy } from '../../registry.ts';
 import type {
+  OpenAIResponsesSessionPolicy,
   OpenAIResponsesUpstreamLinkTarget,
   OpenAIResponsesUpstreamSessionMode,
   UpstreamResponsesSessionRecord,
@@ -60,6 +60,9 @@ interface UpstreamSessionWriteContext {
 
 const hasExternalStateReference = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
   payload.previous_response_id != null || payload.conversation != null || payload.prompt != null;
+
+const isPersistablePayload = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
+  payload.store !== false && payload.truncation !== 'auto' && payload.background !== true;
 
 const isRetainedCompactionPrefixItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean =>
   item.type === 'reasoning'
@@ -168,26 +171,27 @@ const wrapUpstreamSessionStream = (
   })(), { moveResources: [body] });
 
 // Maintains upstream OpenAI Responses stateful chains (`previous_response_id`)
-// inside an upstream's own `openaiResponses` pipeline, directly ahead of
-// outbound serialization so wire-level payload transforms see full input first.
+// inside an upstream's own `openaiResponses` pipeline. Runs ahead of outbound
+// serialization so wire-level payload transforms see full input before
+// prefix-matched delta slicing.
 //
 // - Direct upstream link (`upstreamMode.kind === 'direct'`): skips prefix
 //   scanning and `lookupLongestPrefix`, attaches `previous_response_id`
 //   directly, returns pre-stream errors to the gateway without internal retry
 //   so the gateway can expand deferred history and re-enter cleanly, and emits
-//   `'openaiResponses.stateful.linkTarget'` on writable responses with zero
-//   extra stream wrapping.
+//   `'openaiResponses.stateful.linkTarget'` on persistable responses without
+//   wrapping the stream.
 // - Prefix-matched session (decoupled read/write):
 //   - Read probes recent output boundaries whenever the upstream promises
 //     positive retention (including `store: false` turns). On a pre-stream
 //     mismatch it cancels the delta attempt, cascade-deletes ancestors, and
 //     retries once statelessly so both attempts remain in HTTP capture.
-//   - Write persists eligible turns when `payload.store !== false`,
-//     `upstreamMode?.kind !== 'no-write'`, `previous_response_id` was not
-//     rejected as unsupported, and the stream completes with a replayable
-//     boundary output and `response.store !== false`, awaiting persistence
-//     before yielding `response.completed` while emitting
-//     `'openaiResponses.stateful.linkTarget'` on the response.
+//   - Write: when persistable (`store !== false`, `truncation !== 'auto'`,
+//     `background !== true`, no external state ref, not suppressed via
+//     `upstreamMode.kind === 'no-write'` or an `unsupported` rejection), emits
+//     `'openaiResponses.stateful.linkTarget'` pre-stream and wraps the stream
+//     to persist the prefix hash before yielding `response.completed` when the
+//     output ends on a replayable boundary and `response.store !== false`.
 export const createManageOpenAIResponsesSessionStage = (
   options: ManageOpenAIResponsesSessionOptions,
 ) =>
@@ -250,10 +254,7 @@ export const createManageOpenAIResponsesSessionStage = (
         if (!directRes.response.ok) {
           return directRes;
         }
-        const canLink = req.payload.store !== false
-          && req.payload.truncation !== 'auto'
-          && req.payload.background !== true;
-        return canLink
+        return isPersistablePayload(req.payload)
           ? { ...directRes, 'openaiResponses.stateful.linkTarget': buildLinkTarget() }
           : directRes;
       }
@@ -318,11 +319,7 @@ export const createManageOpenAIResponsesSessionStage = (
         return finalRes;
       }
 
-      const shouldWrite = !suppressWrite
-        && req.payload.store !== false
-        && !externalState
-        && req.payload.truncation !== 'auto'
-        && req.payload.background !== true;
+      const shouldWrite = !suppressWrite && !externalState && isPersistablePayload(req.payload);
 
       if (!shouldWrite) {
         return finalRes;

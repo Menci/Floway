@@ -1,4 +1,10 @@
 import type { PolyHashKey } from '@floway-dev/poly-hash';
+import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream-shared';
+
+export interface OpenAIResponsesSessionPolicy {
+  readonly resolveRetentionSeconds: (upstream: UpstreamSnapshot, model: UpstreamModel) => number;
+  readonly resolveScopeKey: (upstream: UpstreamSnapshot) => string;
+}
 
 export interface UpstreamResponsesSessionMatch {
   readonly prefixHash: string;

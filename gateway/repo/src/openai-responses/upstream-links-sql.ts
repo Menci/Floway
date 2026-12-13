@@ -1,10 +1,11 @@
+import { requireChanges } from '../sql-batch.ts';
 import type {
-  ResponsesUpstreamLinksRepo,
-  StoredResponsesUpstreamLink,
+  OpenAIResponsesUpstreamLinksRepo,
+  StoredOpenAIResponsesUpstreamLink,
 } from '../types.ts';
 import type { SqlDatabase } from '@floway-dev/platform';
 
-interface ResponsesUpstreamLinkRow {
+interface OpenAIResponsesUpstreamLinkRow {
   api_key_id: string;
   downstream_response_id: string;
   upstream_id: string;
@@ -15,15 +16,7 @@ interface ResponsesUpstreamLinkRow {
   created_at: number;
 }
 
-const requireChanges = (
-  result: { readonly meta: { readonly changes?: number } } | undefined,
-  label: string,
-): number => {
-  if (result?.meta.changes === undefined) throw new Error(`SQLite driver omitted meta.changes for ${label}`);
-  return result.meta.changes;
-};
-
-const toStoredLink = (row: ResponsesUpstreamLinkRow): StoredResponsesUpstreamLink => ({
+const toStoredLink = (row: OpenAIResponsesUpstreamLinkRow): StoredOpenAIResponsesUpstreamLink => ({
   apiKeyId: row.api_key_id,
   downstreamResponseId: row.downstream_response_id,
   upstreamId: row.upstream_id,
@@ -34,14 +27,14 @@ const toStoredLink = (row: ResponsesUpstreamLinkRow): StoredResponsesUpstreamLin
   createdAt: row.created_at,
 });
 
-export class SqlResponsesUpstreamLinksRepo implements ResponsesUpstreamLinksRepo {
+export class SqlOpenAIResponsesUpstreamLinksRepo implements OpenAIResponsesUpstreamLinksRepo {
   constructor(private readonly db: SqlDatabase) {}
 
   async lookup(
     apiKeyId: string,
     downstreamResponseId: string,
     nowMs: number,
-  ): Promise<StoredResponsesUpstreamLink | null> {
+  ): Promise<StoredOpenAIResponsesUpstreamLink | null> {
     const row = await this.db
       .prepare(
         `SELECT
@@ -59,11 +52,11 @@ export class SqlResponsesUpstreamLinksRepo implements ResponsesUpstreamLinksRepo
            AND expires_at > ?`,
       )
       .bind(apiKeyId, downstreamResponseId, nowMs)
-      .first<ResponsesUpstreamLinkRow>();
+      .first<OpenAIResponsesUpstreamLinkRow>();
     return row === null ? null : toStoredLink(row);
   }
 
-  async upsert(record: StoredResponsesUpstreamLink): Promise<void> {
+  async upsert(record: StoredOpenAIResponsesUpstreamLink): Promise<void> {
     await this.db
       .prepare(
         `INSERT INTO responses_upstream_links (
@@ -107,7 +100,7 @@ export class SqlResponsesUpstreamLinksRepo implements ResponsesUpstreamLinksRepo
       )
       .bind(apiKeyId, downstreamResponseId)
       .run();
-    return requireChanges(result, `responsesUpstreamLinks.delete(${apiKeyId}, ${downstreamResponseId})`) > 0;
+    return requireChanges(result, `openaiResponsesUpstreamLinks.delete(${apiKeyId}, ${downstreamResponseId})`) > 0;
   }
 
   async deleteExpiredBatch(nowMs: number, limit: number): Promise<number> {
@@ -124,10 +117,6 @@ export class SqlResponsesUpstreamLinksRepo implements ResponsesUpstreamLinksRepo
       )
       .bind(nowMs, limit)
       .run();
-    return requireChanges(result, 'responsesUpstreamLinks.deleteExpiredBatch');
-  }
-
-  async deleteAll(): Promise<void> {
-    await this.db.prepare('DELETE FROM responses_upstream_links').run();
+    return requireChanges(result, 'openaiResponsesUpstreamLinks.deleteExpiredBatch');
   }
 }

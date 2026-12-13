@@ -48,8 +48,8 @@ import type {
   ResolvedUpstreamModelMatch,
   OpenAIResponsesItemsRepo,
   OpenAIResponsesSnapshotsRepo,
-  ResponsesUpstreamLinksRepo,
-  StoredResponsesUpstreamLink,
+  OpenAIResponsesUpstreamLinksRepo,
+  StoredOpenAIResponsesUpstreamLink,
   StoredUpstreamResponsesState,
   UpstreamResponsesStateMatch,
   UpstreamResponsesStateRepo,
@@ -513,7 +513,7 @@ class MemoryApiKeyRepo implements ApiKeyRepo {
 
   constructor(
     private readonly expirationSweeps: ExpirationSweepsRepo,
-    private readonly responsesUpstreamLinks: MemoryResponsesUpstreamLinkRows,
+    private readonly openaiResponsesUpstreamLinks: MemoryOpenAIResponsesUpstreamLinkRows,
   ) {}
 
   has(id: string): boolean {
@@ -635,7 +635,7 @@ class MemoryApiKeyRepo implements ApiKeyRepo {
         this.expirationSweeps.schedule('responses', key.id, 0),
         this.expirationSweeps.schedule('dumps', key.id, 0),
       ]));
-      this.responsesUpstreamLinks.clear();
+      this.openaiResponsesUpstreamLinks.clear();
     } catch (error) {
       this.keys = previous;
       throw error;
@@ -1342,7 +1342,7 @@ class MemoryUpstreamRepo implements UpstreamRepo {
   constructor(
     private readonly shared: MemoryUpstreamStore,
     private readonly backoffs: MemoryProxyBackoffRows,
-    private readonly responsesUpstreamLinks: MemoryResponsesUpstreamLinkRows,
+    private readonly openaiResponsesUpstreamLinks: MemoryOpenAIResponsesUpstreamLinkRows,
   ) {}
 
   has(id: string): boolean {
@@ -1474,7 +1474,7 @@ class MemoryUpstreamRepo implements UpstreamRepo {
       this.shared.models.delete(id);
       this.shared.manualModels.delete(id);
       this.backoffs.deleteWhere(row => row.upstreamId === id);
-      this.responsesUpstreamLinks.deleteWhere(row => row.upstreamId === id);
+      this.openaiResponsesUpstreamLinks.deleteWhere(row => row.upstreamId === id);
     }
     return Promise.resolve(deleted);
   }
@@ -1484,7 +1484,7 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     this.shared.models.clear();
     this.shared.manualModels.clear();
     this.backoffs.clear();
-    this.responsesUpstreamLinks.clear();
+    this.openaiResponsesUpstreamLinks.clear();
     return Promise.resolve();
   }
 
@@ -1851,7 +1851,7 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     }
   }
 
-  verifyItemsExist(
+  verifyManyByIds(
     apiKeyId: string,
     ids: readonly string[],
     earliestVisibleCutoff: number,
@@ -1932,7 +1932,7 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
     private readonly apiKeys: ApiKeyRepo,
     private readonly clientSettings: ClientSettingsRepo,
     private readonly expirationSweeps: ExpirationSweepsRepo,
-    private readonly responsesUpstreamLinks: MemoryResponsesUpstreamLinkRows,
+    private readonly openaiResponsesUpstreamLinks: MemoryOpenAIResponsesUpstreamLinkRows,
   ) {}
 
   has(apiKeyId: string, id: string): boolean {
@@ -1983,7 +1983,7 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
         || snapshot.refreshedAt < openaiResponsesStateCutoff(now, retentionSeconds)
       ) {
         this.store.delete(key);
-        this.responsesUpstreamLinks.deleteWhere(
+        this.openaiResponsesUpstreamLinks.deleteWhere(
           row => row.apiKeyId === snapshot.apiKeyId && row.downstreamResponseId === snapshot.id,
         );
         changes += 1;
@@ -1999,22 +1999,22 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
 
   deleteAll(): Promise<void> {
     this.store.clear();
-    this.responsesUpstreamLinks.clear();
+    this.openaiResponsesUpstreamLinks.clear();
     return Promise.resolve();
   }
 }
 
 // Shared by the api-key, upstream, and snapshot repos so their deletes cascade
 // the way the SQL foreign keys on responses_upstream_links do.
-class MemoryResponsesUpstreamLinkRows extends Map<string, StoredResponsesUpstreamLink> {
-  deleteWhere(predicate: (row: StoredResponsesUpstreamLink) => boolean): void {
+class MemoryOpenAIResponsesUpstreamLinkRows extends Map<string, StoredOpenAIResponsesUpstreamLink> {
+  deleteWhere(predicate: (row: StoredOpenAIResponsesUpstreamLink) => boolean): void {
     for (const [key, row] of this) if (predicate(row)) this.delete(key);
   }
 }
 
-class MemoryResponsesUpstreamLinksRepo implements ResponsesUpstreamLinksRepo {
+class MemoryOpenAIResponsesUpstreamLinksRepo implements OpenAIResponsesUpstreamLinksRepo {
   constructor(
-    private readonly rows: MemoryResponsesUpstreamLinkRows,
+    private readonly rows: MemoryOpenAIResponsesUpstreamLinkRows,
     private readonly apiKeys: MemoryApiKeyRepo,
     private readonly upstreams: MemoryUpstreamRepo,
     private readonly snapshots: MemoryOpenAIResponsesSnapshotsRepo,
@@ -2028,13 +2028,13 @@ class MemoryResponsesUpstreamLinksRepo implements ResponsesUpstreamLinksRepo {
     apiKeyId: string,
     downstreamResponseId: string,
     nowMs: number,
-  ): Promise<StoredResponsesUpstreamLink | null> {
+  ): Promise<StoredOpenAIResponsesUpstreamLink | null> {
     const row = this.rows.get(this.key(apiKeyId, downstreamResponseId));
     if (row === undefined || row.expiresAt <= nowMs) return Promise.resolve(null);
     return Promise.resolve({ ...row });
   }
 
-  upsert(record: StoredResponsesUpstreamLink): Promise<void> {
+  upsert(record: StoredOpenAIResponsesUpstreamLink): Promise<void> {
     if (
       !this.apiKeys.has(record.apiKeyId)
       || !this.upstreams.has(record.upstreamId)
@@ -2062,11 +2062,6 @@ class MemoryResponsesUpstreamLinksRepo implements ResponsesUpstreamLinksRepo {
       .slice(0, limit);
     for (const [k] of expired) this.rows.delete(k);
     return Promise.resolve(expired.length);
-  }
-
-  deleteAll(): Promise<void> {
-    this.rows.clear();
-    return Promise.resolve();
   }
 }
 
@@ -2562,7 +2557,7 @@ export class InMemoryRepo implements Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: MemoryOpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: MemoryOpenAIResponsesSnapshotsRepo;
-  responsesUpstreamLinks: MemoryResponsesUpstreamLinksRepo;
+  openaiResponsesUpstreamLinks: MemoryOpenAIResponsesUpstreamLinksRepo;
   upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;
@@ -2586,7 +2581,7 @@ export class InMemoryRepo implements Repo {
     this.expirationSweeps = new MemoryExpirationSweepsRepo();
     this.scheduledMaintenance = new MemoryScheduledMaintenanceRepo();
     const backoffRows = new MemoryProxyBackoffRows();
-    const linkRows = new MemoryResponsesUpstreamLinkRows();
+    const linkRows = new MemoryOpenAIResponsesUpstreamLinkRows();
     const upstreamStore = new MemoryUpstreamStore();
     const apiKeys = new MemoryApiKeyRepo(this.expirationSweeps, linkRows);
     this.apiKeys = apiKeys;
@@ -2623,7 +2618,7 @@ export class InMemoryRepo implements Repo {
       linkRows,
     );
     this.openaiResponsesSnapshots = snapshots;
-    this.responsesUpstreamLinks = new MemoryResponsesUpstreamLinksRepo(
+    this.openaiResponsesUpstreamLinks = new MemoryOpenAIResponsesUpstreamLinksRepo(
       linkRows,
       apiKeys,
       upstreams,

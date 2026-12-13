@@ -1,31 +1,14 @@
-import type {
-  DeferredOpenAIResponsesHistory,
-  GatewayServices,
-} from '../../../../common/index.ts';
-import { affinityCodecFor } from '../../../common/index.ts';
-import { selectAffinityCandidates } from '../../../common/lib/affinity.ts';
-import { hostedToolShimWillActivate } from '../../stages/run-hosted-tools/index.ts';
-import { unwrapOpenAIResponsesAffinity } from '../affinity.ts';
 import { isOpenAIResponsesCompactShimItem } from '../compact.ts';
-import {
-  openaiResponsesRoutingUnavailableError,
-  sessionErrorToOperationError,
-} from '../errors.ts';
+import { hostedToolShimWillActivate } from '../hosted-tools.ts';
 import { openaiResponsesTargetPicker } from '../shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
-import type { StoredResponsesUpstreamLink } from '@floway-dev/gateway-repo';
-import type { Err } from '@floway-dev/pipeline';
+import type { StoredOpenAIResponsesUpstreamLink } from '@floway-dev/gateway-repo';
 import type { PolyHashKey } from '@floway-dev/poly-hash';
 import type { TextValue } from '@floway-dev/protocols/common';
-import type {
-  CanonicalOpenAIResponsesInputItem,
-  CanonicalOpenAIResponsesPayload,
-} from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   computeUpstreamResponsesSessionKey,
   upstreamRegistry,
-  type OperationError,
-  type ProtocolError,
   type UpstreamModel,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -33,7 +16,7 @@ import {
 const candidateMatchesLink = (
   upstream: UpstreamSnapshot,
   model: UpstreamModel,
-  link: StoredResponsesUpstreamLink,
+  link: StoredOpenAIResponsesUpstreamLink,
   prefixHashKey: PolyHashKey,
 ): boolean => {
   if (upstream.id !== link.upstreamId) return false;
@@ -51,22 +34,20 @@ export const canUseOpenAIResponsesUpstreamLink = (options: {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
-  readonly link: StoredResponsesUpstreamLink;
+  readonly link: StoredOpenAIResponsesUpstreamLink;
   readonly prefixHashKey: PolyHashKey;
 }): boolean => {
   const { upstream, model, payload, link, prefixHashKey } = options;
   if (payload.background === true || payload.truncation === 'auto') return false;
   if (!candidateMatchesLink(upstream, model, link, prefixHashKey)) return false;
   if (payload.input.some(isOpenAIResponsesCompactShimItem)) return false;
-  if (hostedToolShimWillActivate(payload, model)) return false;
+  if (hostedToolShimWillActivate(payload, model.options)) return false;
   return true;
 };
 
-// Promotes candidates matching the active responses upstream link ahead of
-// randomized load-balancing while leaving relative order among ties intact.
 export const prioritizeOpenAIResponsesLinkedCandidates = (
   candidates: readonly GatewayModelCandidate[],
-  link: StoredResponsesUpstreamLink,
+  link: StoredOpenAIResponsesUpstreamLink,
   prefixHashKey: PolyHashKey,
 ): readonly GatewayModelCandidate[] => {
   if (candidates.length <= 1) return candidates;
@@ -81,54 +62,4 @@ export const prioritizeOpenAIResponsesLinkedCandidates = (
   }
   if (exactMatches.length === 0) return candidates;
   return [...exactMatches, ...rest];
-};
-
-// Loads the deferred historical snapshot on demand (memoized per request on
-// `services.responsesSession`), unwraps historical affinity annotations, checks
-// candidate affinity compatibility, and prepends unwrapped historical items to
-// the suffix so downstream `project-affinity-ingress` projects both in one pass.
-export const expandDeferredOpenAIResponsesHistory = async (options: {
-  readonly deferredHistory: DeferredOpenAIResponsesHistory;
-  readonly suffixPayload: CanonicalOpenAIResponsesPayload<TextValue>;
-  readonly candidate: GatewayModelCandidate;
-  readonly services: GatewayServices;
-}): Promise<
-  | { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload<TextValue> }
-  | { readonly ok: false; readonly error: Err<OperationError<ProtocolError<'openaiResponses'>>> }
-> => {
-  const { deferredHistory, suffixPayload, candidate, services } = options;
-  const items = await services.responsesSession.expandDeferredSnapshot(deferredHistory.previousResponseId);
-  if (items === null) {
-    await services.gatewayRepo.responsesUpstreamLinks.delete(
-      services.auth.apiKey.id,
-      deferredHistory.previousResponseId,
-    );
-    return {
-      ok: false,
-      error: sessionErrorToOperationError({
-        kind: 'previous_response_not_found',
-        previousResponseId: deferredHistory.previousResponseId,
-      }),
-    };
-  }
-
-  const unwrapped = await unwrapOpenAIResponsesAffinity(
-    { input: items.map(row => row.payload.item as CanonicalOpenAIResponsesInputItem<TextValue>) },
-    affinityCodecFor(services),
-  );
-  const selected = selectAffinityCandidates([candidate], unwrapped.analysis);
-  if ('kind' in selected) {
-    return {
-      ok: false,
-      error: openaiResponsesRoutingUnavailableError(selected.message),
-    };
-  }
-
-  return {
-    ok: true,
-    payload: {
-      ...suffixPayload,
-      input: [...unwrapped.payload.input, ...suffixPayload.input],
-    },
-  };
 };

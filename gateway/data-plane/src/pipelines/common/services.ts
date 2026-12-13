@@ -9,7 +9,6 @@ import {
   serverSecretBytes,
   type ApiKey,
   type Repo,
-  type StoredOpenAIResponsesItem,
   type UpstreamResponsesStateBackend,
   type User,
 } from '@floway-dev/gateway-repo';
@@ -41,54 +40,21 @@ export const responsesPrefixHashKeyFor = (auth: GatewayAuth): PolyHashKey => {
   return key;
 };
 
-export interface GatewayResponsesSessionService extends UpstreamResponsesSessionStore {
-  deleteByResponseId(upstreamId: string, responseId: string): Promise<number>;
-  registerDeferredSnapshotExpander(
-    previousResponseId: string,
-    expand: () => Promise<readonly StoredOpenAIResponsesItem[] | null>,
-  ): void;
-  expandDeferredSnapshot(
-    previousResponseId: string,
-  ): Promise<readonly StoredOpenAIResponsesItem[] | null>;
-}
-
 const createScopedResponsesSessionStore = (
   backend: UpstreamResponsesStateBackend,
   apiKeyId: string,
   getPrefixHashKey: () => PolyHashKey,
-): GatewayResponsesSessionService => {
-  let deferredExpander: {
-    readonly previousResponseId: string;
-    readonly expand: () => Promise<readonly StoredOpenAIResponsesItem[] | null>;
-    promise: Promise<readonly StoredOpenAIResponsesItem[] | null> | null;
-  } | null = null;
-
-  return {
-    get prefixHashKey() {
-      return getPrefixHashKey();
-    },
-    lookupLongestPrefix: (upstreamId, candidateHashesDesc, nowMs) =>
-      backend.lookupLongestPrefix(upstreamId, apiKeyId, candidateHashesDesc, nowMs),
-    upsert: record =>
-      backend.upsert({ ...record, apiKeyId }),
-    deleteAncestors: (upstreamId, prefixHash) =>
-      backend.deleteAncestors(upstreamId, apiKeyId, prefixHash),
-    deleteByResponseId: (upstreamId, responseId) =>
-      backend.deleteByResponseId(upstreamId, apiKeyId, responseId),
-    registerDeferredSnapshotExpander: (previousResponseId, expand) => {
-      deferredExpander = { previousResponseId, expand, promise: null };
-    },
-    expandDeferredSnapshot: async previousResponseId => {
-      if (deferredExpander?.previousResponseId !== previousResponseId) {
-        throw new Error(
-          `Invariant broken: deferred OpenAI Responses snapshot expander missing for "${previousResponseId}"`,
-        );
-      }
-      deferredExpander.promise ??= deferredExpander.expand();
-      return await deferredExpander.promise;
-    },
-  };
-};
+): UpstreamResponsesSessionStore => ({
+  get prefixHashKey() {
+    return getPrefixHashKey();
+  },
+  lookupLongestPrefix: (upstreamId, candidateHashesDesc, nowMs) =>
+    backend.lookupLongestPrefix(upstreamId, apiKeyId, candidateHashesDesc, nowMs),
+  upsert: record =>
+    backend.upsert({ ...record, apiKeyId }),
+  deleteAncestors: (upstreamId, prefixHash) =>
+    backend.deleteAncestors(upstreamId, apiKeyId, prefixHash),
+});
 
 export interface GatewayAuth {
   readonly user: User;
@@ -101,7 +67,6 @@ export interface GatewayServices extends UpstreamServices {
   readonly auth: GatewayAuth;
   readonly startedAt: number;
   readonly runtimeLocation: string;
-  readonly responsesSession: GatewayResponsesSessionService;
   readonly gatewayRepo: Repo;
   readonly fileStore: FileStore;
   readonly imageProcessor: ImageProcessor;

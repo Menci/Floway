@@ -218,7 +218,6 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
         repo.upstreamMetrics.deleteAll(),
         repo.upstreams.deleteAll(),
         repo.proxies.deleteAll(),
-        repo.responsesUpstreamLinks.deleteAll(),
         repo.openaiResponsesSnapshots.deleteAll(),
         repo.openaiResponsesItems.deleteAll(),
         repo.userPreferences.deleteAll(),

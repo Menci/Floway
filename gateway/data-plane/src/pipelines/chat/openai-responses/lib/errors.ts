@@ -91,7 +91,7 @@ export const describeOpenAIResponsesSessionError = (
       }
 );
 
-export const sessionErrorToOperationError = (
+export const openaiResponsesSessionErrorToOperationError = (
   error: OpenAIResponsesSessionError,
 ): Err<OperationError<OpenAIResponsesErrorBodyEx>> => {
   const described = describeOpenAIResponsesSessionError(error);

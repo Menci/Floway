@@ -90,7 +90,7 @@ export const runFailoverStage = defineStep({
           };
         }
 
-        dump?.beginFailoverAttempt();
+        dump?.clearUpstreamAttemptError();
         const call = scope.next({
           ...rest,
           candidate,

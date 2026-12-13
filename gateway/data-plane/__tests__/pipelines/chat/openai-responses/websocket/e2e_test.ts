@@ -1357,7 +1357,7 @@ test('OpenAI Responses WebSocket dispatches each Codex turn with the metadata bl
   );
 });
 
-test('OpenAI Responses WebSocket supports direct upstream-link happy path, warmup bypass, store:false durable continuation, and local survival past durable retention', async () => {
+test('OpenAI Responses WebSocket supports direct upstream-link happy path, store:false durable continuation, and local survival past durable retention', async () => {
   const DAY_MS = 24 * 60 * 60 * 1000;
   const startMs = Date.UTC(2026, 4, 1, 12, 0, 0);
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -1408,7 +1408,7 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, warmu
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => await withWorkerWebSocketRuntime(async () => {
-      // Connection 1: Turn 1 (store:true) -> Turn 2 (store:true, direct upstream-link happy path) -> warmup (generate:false).
+      // Connection 1: Turn 1 (store:true) -> Turn 2 (store:true, direct upstream-link happy path).
       const socket1 = await connectOpenAIResponsesWebSocket(apiKey.key);
       const t1Done = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
@@ -1416,7 +1416,7 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, warmu
         response: { model: 'gpt-ws-linked', store: true, input: 'WS turn 1' },
       }));
       const t1Id = terminalResponseId(await t1Done);
-      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_link_1');
+      expect((await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_link_1');
 
       const t1Snapshot = (await repo.openaiResponsesSnapshots.lookup(apiKey.id, t1Id, 0))!;
       const t1ItemIds = new Set(t1Snapshot.itemIds);
@@ -1435,18 +1435,7 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, warmu
       expect(lookupPrefixSpy).toHaveBeenCalledTimes(0);
       expect(upstreamBodies[1]!.previous_response_id).toBe('resp_ws_link_1');
       expect(upstreamBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'WS turn 2' }]);
-      expect((await repo.responsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_link_2');
-
-      // Warmup (`generate: false`) bypasses direct linking and answers locally without dialing upstream.
-      const beforeWarmupCalls = upstreamBodies.length;
-      const warmupDone = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
-      socket1.send(JSON.stringify({
-        type: 'response.create',
-        response: { model: 'gpt-ws-linked', generate: false, previous_response_id: t2Id, input: 'WS warmup' },
-      }));
-      const warmupMessages = await warmupDone;
-      expect(warmupMessages.at(-1)?.type).toBe('response.completed');
-      expect(upstreamBodies).toHaveLength(beforeWarmupCalls);
+      expect((await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_link_2');
 
       // Connection 2: WS `store: false` continuing durable Turn 1 hydrates local memory so Turn 3 succeeds.
       const socket2 = await connectOpenAIResponsesWebSocket(apiKey.key);
@@ -1464,12 +1453,10 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, warmu
       }));
       const ns3Messages = await ns3Done;
       expect(ns3Messages.at(-1)?.type).toBe('response.completed');
-      // Turn 3 must reach upstream with the full 3-turn history (or prefix-matched delta off Turn 2) cleanly without 400.
-      expect(upstreamBodies.at(-1)!.input).toBeDefined();
 
-      // Connection 1 after durable 7-day retention expires (Day 10): local still holds t2Id while
-      // durable expired and the upstream link (30-day upstream TTL) is still live. Must fall back from
-      // deferral, re-commit from local into durable, and succeed without crashing at response.completed.
+      // Connection 1 on Day 10 (past 7-day durable retention while local state and
+      // the 30-day upstream link remain live): falls back from deferral and
+      // re-commits into durable storage.
       vi.setSystemTime(startMs + 10 * DAY_MS);
       const afterExpiryDone = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({

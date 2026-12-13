@@ -13,7 +13,6 @@ import {
   openaiResponsesInputError,
   openaiResponsesStreamErrorMessage,
 } from '../../lib/errors.ts';
-import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
   createStream,
@@ -32,11 +31,9 @@ import {
 } from '@floway-dev/pipeline';
 import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 import {
-  collectOpenAIResponsesToolEntries,
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesAssistantInputItem,
   isOpenAIResponsesTerminalEvent,
-  WEB_SEARCH_HOSTED_TYPE_NAMES,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesErrorBodyEx,
@@ -1312,49 +1309,10 @@ const prepareHostedToolsRequest = async (
   };
 };
 
-const WEB_SEARCH_HOSTED_TYPE_SET: ReadonlySet<string> = new Set(WEB_SEARCH_HOSTED_TYPE_NAMES);
-
-// Pure preflight check matching `webSearchHostedTool` and
-// `imageGenerationHostedTool` activation rules so direct upstream-link routing
-// expands full history whenever a hosted-tool shim will rewrite declarations
-// or replay history items.
-export const hostedToolShimWillActivate = (
-  payload: CanonicalOpenAIResponsesPayload<TextValue>,
-  model: UpstreamModel,
-): boolean => {
-  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
-  const webSearchShimEnabled = targetApi !== 'openaiResponses'
-    || model.options.openaiResponsesWebSearch === 'shim';
-  const imageGenerationShimEnabled = targetApi !== 'openaiResponses'
-    || model.options.openaiResponsesImageGeneration === 'shim';
-  if (!webSearchShimEnabled && !imageGenerationShimEnabled) return false;
-
-  const declarations = collectOpenAIResponsesToolEntries(payload);
-  if (
-    webSearchShimEnabled
-    && (
-      declarations.some(entry => WEB_SEARCH_HOSTED_TYPE_SET.has(entry.tool.type))
-      || payload.input.some(item => item.type === 'web_search_call')
-    )
-  ) {
-    return true;
-  }
-  if (
-    imageGenerationShimEnabled
-    && (
-      declarations.some(entry => entry.tool.type === 'image_generation')
-      || payload.input.some(item => item.type === 'image_generation_call')
-    )
-  ) {
-    return true;
-  }
-  return false;
-};
-
-const hostedToolsResponseSlots = () => ({
+const HOSTED_TOOLS_RESPONSE_SLOTS = {
   response: required<ProtocolOperationResult<'openaiResponses'>>(),
   'openaiResponses.stateful.linkTarget': optional<OpenAIResponsesUpstreamLinkTarget>(),
-});
+} as const;
 
 // Hosted-tool rewriting alters upstream conversation items relative to
 // downstream canonical history; omit any upstream link target returned by the
@@ -1383,11 +1341,13 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     },
   },
   response: {
-    needs: hostedToolsResponseSlots(),
+    needs: HOSTED_TOOLS_RESPONSE_SLOTS,
     consumes: ['openaiResponses.stateful.linkTarget'],
-    provides: hostedToolsResponseSlots(),
+    provides: HOSTED_TOOLS_RESPONSE_SLOTS,
   },
-  shortCircuit: hostedToolsResponseSlots(),
+  shortCircuit: {
+    response: required<ProtocolOperationResult<'openaiResponses'>>(),
+  },
   execute: async (req, scope) => {
     const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope);
     if (prepared.kind === 'inactive') return await scope.next(req);
@@ -1401,7 +1361,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     // Native compaction returns a compacted snapshot that may echo recent
     // history items; only request-side hosted-tool rewriting applies.
     if (req.action === 'compact') {
-      return omitUpstreamLinkTarget(await scope.next(turn1Req));
+      return await scope.next(turn1Req);
     }
 
     const hostedActive = active.filter(
