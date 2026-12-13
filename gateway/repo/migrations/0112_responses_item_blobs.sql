@@ -65,7 +65,7 @@ BEGIN
 END;
 
 CREATE TRIGGER responses_items_replace_blobs
-AFTER UPDATE ON responses_items
+AFTER UPDATE OF payload_json, payload_hash ON responses_items
 WHEN OLD.payload_json IS NOT NEW.payload_json OR OLD.payload_hash IS NOT NEW.payload_hash
 BEGIN
   DELETE FROM responses_item_blobs

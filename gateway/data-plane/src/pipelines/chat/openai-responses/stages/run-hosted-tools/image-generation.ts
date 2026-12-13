@@ -322,11 +322,11 @@ const integerInRange = (value: unknown, param: string, min: number, max: number)
 };
 
 // https://developers.openai.com/api/docs/guides/tools-image-generation
-const resolveNonEmptyText = (
+const resolveLazyOrString = (
   value: unknown,
   materializedBlobs: ReadonlyMap<string, string>,
 ): string | null => {
-  if (typeof value === 'string') return value.length > 0 ? value : null;
+  if (typeof value === 'string') return value;
   if (!isLazyText(value)) return null;
   const parts: string[] = [];
   for (const chunk of value.chunks) {
@@ -340,44 +340,62 @@ const resolveNonEmptyText = (
       parts.push(resolved);
     }
   }
-  const joined = parts.join('');
-  return joined.length > 0 ? joined : null;
+  return parts.join('');
 };
 
-const materializeEditSourceBlobs = async (
+const resolveNonEmptyText = (
+  value: unknown,
+  materializedBlobs: ReadonlyMap<string, string>,
+): string | null => {
+  const resolved = resolveLazyOrString(value, materializedBlobs);
+  return resolved !== null && resolved.length > 0 ? resolved : null;
+};
+
+const materializeImageGenerationBlobs = async (
   tools: readonly OpenAIResponsesTool[],
   input: readonly CanonicalOpenAIResponsesInputItem[],
+  includeEditSources: boolean,
   fileStore: LazyTextBlobStore,
 ): Promise<ReadonlyMap<string, string>> => {
   const lazyValues: LazyText[] = [];
-  for (const tool of tools) {
-    if (!isHostedImageGenerationTool(tool)) continue;
-    const maskField = tool.input_image_mask;
-    if (typeof maskField === 'object' && maskField !== null && !Array.isArray(maskField)) {
-      const maskUrl = (maskField as { image_url?: unknown }).image_url;
-      if (isLazyText(maskUrl)) lazyValues.push(maskUrl);
+  if (includeEditSources) {
+    for (const tool of tools) {
+      if (!isHostedImageGenerationTool(tool)) continue;
+      const maskField = tool.input_image_mask;
+      if (typeof maskField === 'object' && maskField !== null && !Array.isArray(maskField)) {
+        const maskUrl = (maskField as { image_url?: unknown }).image_url;
+        if (isLazyText(maskUrl)) lazyValues.push(maskUrl);
+      }
     }
   }
   for (const [inputIndex, item] of input.entries()) {
-    for (const { image } of inputImagesOf(item, inputIndex)) {
-      if (isLazyText(image.image_url)) lazyValues.push(image.image_url);
+    if (includeEditSources) {
+      for (const { image } of inputImagesOf(item, inputIndex)) {
+        if (isLazyText(image.image_url)) lazyValues.push(image.image_url);
+      }
     }
-    if (item.type === 'image_generation_call' && isLazyText(item.result)) {
-      lazyValues.push(item.result);
+    if (item.type === 'image_generation_call') {
+      if (includeEditSources && isLazyText(item.result)) lazyValues.push(item.result);
+      if (isLazyText(item.revised_prompt)) lazyValues.push(item.revised_prompt);
     }
   }
   if (lazyValues.length === 0) return new Map();
 
+  const seenKeys = new Set<string>();
   const blobCache = new Map<string, Promise<string>>();
   const materialized = new Map<string, string>();
-  await Promise.all(lazyValues.flatMap(lazy =>
-    lazy.chunks.flatMap(chunk => {
-      if (chunk.kind !== 'blob' || materialized.has(chunk.blob.fileKey)) return [];
+  const tasks: Promise<void>[] = [];
+  for (const lazy of lazyValues) {
+    for (const chunk of lazy.chunks) {
+      if (chunk.kind !== 'blob' || seenKeys.has(chunk.blob.fileKey)) continue;
+      seenKeys.add(chunk.blob.fileKey);
       const singleChunk = createLazyText([chunk]) as LazyText;
-      return [materializeLazyText(singleChunk, fileStore, blobCache).then(text => {
+      tasks.push(materializeLazyText(singleChunk, fileStore, blobCache).then(text => {
         materialized.set(chunk.blob.fileKey, text);
-      })];
-    })));
+      }));
+    }
+  }
+  await Promise.all(tasks);
   return materialized;
 };
 
@@ -1269,12 +1287,14 @@ const runImageSubRequestWithRetries = async function* (args: {
 
 const expandImageGenerationCall = (
   item: OpenAIResponsesInputImageGenerationCall,
+  materializedBlobs: ReadonlyMap<string, string>,
   replay?: { readonly data: unknown },
 ): HostedToolHistoryExpansion => {
   if (replay !== undefined && !isJsonObject(replay.data)) {
     throw new TypeError('Invalid image generation replay data');
   }
   const id = item.id !== undefined && item.id.length > 0 ? item.id : synthesizeImageGenerationCallId();
+  const revisedPrompt = resolveLazyOrString(item.revised_prompt, materializedBlobs) ?? undefined;
   const output = item.status === 'failed'
     ? JSON.stringify({
         ok: false,
@@ -1299,12 +1319,13 @@ const expandImageGenerationCall = (
       ],
     });
   }
-  if (replay !== undefined && isEqual(replay.data, imageReplayInputs(item))) {
+  const replayInputs = imageReplayInputs(revisedPrompt === undefined ? item : { ...item, revised_prompt: revisedPrompt });
+  if (replay !== undefined && isEqual(replay.data, replayInputs)) {
     return { callSource: 'replay', output, feedback };
   }
   return {
     callSource: 'synthesized',
-    synthesizedCall: { callId: `cc_from_${id}`, arguments: JSON.stringify({ prompt: item.revised_prompt ?? '' }) },
+    synthesizedCall: { callId: `cc_from_${id}`, arguments: JSON.stringify({ prompt: revisedPrompt ?? '' }) },
     output,
     feedback,
   };
@@ -1322,8 +1343,14 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
   const hasReplayInput = payload.input.some(item => item.type === 'image_generation_call');
   if (!hasHostedTool && !hasReplayInput) return { type: 'inactive' };
 
+  const materializedBlobs = await materializeImageGenerationBlobs(
+    tools,
+    payload.input,
+    hasHostedTool,
+    scope.services.fileStore,
+  );
   const expandHistoryItem = (item: CanonicalOpenAIResponsesInputItem, replay?: { readonly data: unknown }) =>
-    (item.type === 'image_generation_call' ? expandImageGenerationCall(item, replay) : undefined);
+    (item.type === 'image_generation_call' ? expandImageGenerationCall(item, materializedBlobs, replay) : undefined);
 
   if (!hasHostedTool) {
     return {
@@ -1333,7 +1360,6 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
     };
   }
 
-  const materializedBlobs = await materializeEditSourceBlobs(tools, payload.input, scope.services.fileStore);
   const prepared = prepareImageGenerationConfig(tools, declarations.map(entry => entry.path), materializedBlobs);
   if (!prepared.ok) {
     return {

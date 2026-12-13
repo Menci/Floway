@@ -150,7 +150,7 @@ export const resolveSessionInput = async <
 
   // Stage user-supplied items from the original payload (not the expanded
   // `item_reference` prefix) so the next snapshot appends only new user items.
-  await store.stageInputItems(originalPayload.input);
+  store.stageInputItems(originalPayload.input);
 
   return {
     ok: true,

@@ -1,7 +1,7 @@
 import { encodeBase64, encodeHex } from './base-encoding.ts';
 import type { PolyHashDigest } from '@floway-dev/poly-hash';
 
-export const LAZY_TEXT_BRAND: unique symbol = Symbol('floway.lazyText');
+const LAZY_TEXT_BRAND: unique symbol = Symbol('floway.lazyText');
 
 export type ExternalBlobEncoding = 'utf8' | 'base64-binary';
 
@@ -52,31 +52,6 @@ const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
     : new Uint8Array(bytes);
   const digest = await crypto.subtle.digest('SHA-256', view);
   return encodeHex(new Uint8Array(digest));
-};
-
-const utf8ByteLength = (text: string): number => {
-  let bytes = 0;
-  for (let index = 0; index < text.length; index++) {
-    const code = text.charCodeAt(index);
-    if (code < 0x80) {
-      bytes += 1;
-    } else if (code < 0x800) {
-      bytes += 2;
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      if (index + 1 < text.length) {
-        const next = text.charCodeAt(index + 1);
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          bytes += 4;
-          index += 1;
-          continue;
-        }
-      }
-      bytes += 3;
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
 };
 
 export const isLazyText = (value: unknown): value is LazyText =>
@@ -158,22 +133,6 @@ export const isTextValueNonEmpty = (value: TextValue): boolean => {
   if (typeof value === 'string') return value.length > 0;
   return value.chunks.some(chunk =>
     chunk.kind === 'inline' ? chunk.text.length > 0 : chunk.blob.textByteLength > 0);
-};
-
-export const textValueByteLength = (value: TextValue): number => {
-  if (typeof value === 'string') return utf8ByteLength(value);
-  let total = 0;
-  for (const chunk of value.chunks) {
-    total += chunk.kind === 'inline' ? utf8ByteLength(chunk.text) : chunk.blob.textByteLength;
-  }
-  return total;
-};
-
-export const textValueStartsWith = (value: TextValue, prefix: string): boolean => {
-  if (prefix.length === 0) return true;
-  if (typeof value === 'string') return value.startsWith(prefix);
-  const first = value.chunks[0];
-  return first?.kind === 'inline' && first.text.startsWith(prefix);
 };
 
 export const matchInlineDataUrlPrefix = (value: TextValue): InlineDataUrlMatch | null => {

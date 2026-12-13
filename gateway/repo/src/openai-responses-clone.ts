@@ -5,7 +5,7 @@ import { isLazyText, isRawNumber } from '@floway-dev/protocols/common';
 
 // Deep-clones JSON object/array structure while sharing immutable `LazyText`
 // and `JSON.rawJSON` leaves by reference (`structuredClone` strips Symbol
-// brands and drops intrinsic `JSON.rawJSON` identity).
+// brands and throws `DataCloneError` on `JSON.rawJSON`).
 const cloneJsonWithLazyText = <T>(value: T): T => {
   if (value === null || typeof value !== 'object') return value;
   if (isLazyText(value) || isRawNumber(value)) return value;

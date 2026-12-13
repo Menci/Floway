@@ -105,21 +105,24 @@ export const makeTestCandidate = (overrides: {
   ...(overrides.rules !== undefined ? { rules: overrides.rules } : {}),
 });
 
-export interface TestPipelineEnv {
-  readonly repo: InMemoryRepo;
+export interface TestPipelineEnv<TRepo extends Repo = InMemoryRepo> {
+  readonly repo: TRepo;
   readonly fileStore: FileStore;
   readonly dumpStubs: DumpStubHandle;
   readonly bindings: GatewayRuntimeBindings;
   readonly services: GatewayServices;
 }
 
-export const createTestPipelineEnv = (options: {
+interface TestPipelineEnvBaseOptions {
   readonly auth?: Partial<GatewayAuth>;
   readonly dump?: DumpAccumulator | null;
   readonly runtimeLocation?: string;
-  readonly repo?: Repo;
   readonly fileStore?: FileStore;
-} = {}): TestPipelineEnv => {
+}
+
+export function createTestPipelineEnv<TRepo extends Repo>(options: TestPipelineEnvBaseOptions & { readonly repo: TRepo }): TestPipelineEnv<TRepo>;
+export function createTestPipelineEnv(options?: TestPipelineEnvBaseOptions): TestPipelineEnv<InMemoryRepo>;
+export function createTestPipelineEnv(options: TestPipelineEnvBaseOptions & { readonly repo?: Repo } = {}): TestPipelineEnv<Repo> {
   installMockUpstreamRegistrations();
   resetCompiledDataPlaneForTesting();
   const repo = options.repo ?? new InMemoryRepo();
@@ -141,8 +144,8 @@ export const createTestPipelineEnv = (options: {
     bindings,
     dump: options.dump ?? null,
   });
-  return { repo: repo as InMemoryRepo, fileStore, dumpStubs, bindings, services };
-};
+  return { repo, fileStore, dumpStubs, bindings, services };
+}
 
 export const makeTestUpstreamRegistration = (
   kind: UpstreamRegistration['kind'],

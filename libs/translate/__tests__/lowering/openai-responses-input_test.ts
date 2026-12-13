@@ -6,6 +6,10 @@ import {
 } from '../../src/lowering/index.ts';
 import { lowerOpenAIResponsesAgentMessageContent } from '../../src/lowering/openai-responses/agent-message.ts';
 import { lowerOpenAIResponsesStandaloneToolOutputContent } from '../../src/lowering/openai-responses/standalone-tool-output.ts';
+import {
+  createLazyText,
+  isLazyText,
+} from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
@@ -140,4 +144,37 @@ test('lowerOpenAIResponsesStandaloneToolOutputs leaves paired function_call_outp
     { type: 'function_call_output', call_id: 'call_1', output: 'paired' },
     { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<external_note>standalone</external_note>' }] },
   ]);
+});
+
+test('lowerOpenAIResponsesAgentMessageContent preserves LazyText input_audio audio_url without rejecting', () => {
+  const lazyAudioUrl = createLazyText([
+    { kind: 'inline', text: 'data:audio/wav;base64,' },
+    {
+      kind: 'blob',
+      blob: {
+        fileKey: 'audio-blob-1',
+        encoding: 'base64-binary',
+        rawByteLength: 3,
+        textByteLength: 4,
+        jsonEscapedByteLength: 4,
+        sha256: '00'.repeat(32),
+        jsonEscapedPolyHash: { hash: 42n, byteLength: 4 },
+      },
+    },
+  ]);
+
+  const lowered = lowerOpenAIResponsesAgentMessageContent({
+    type: 'agent_message',
+    author: 'voice-agent',
+    recipient: 'coordinator',
+    content: [
+      { type: 'input_audio', audio_url: lazyAudioUrl as unknown as string },
+    ],
+  });
+
+  assert(lowered.ok);
+  const audioPart = lowered.content.find(part => part.type === 'input_audio');
+  assert(audioPart?.type === 'input_audio');
+  expect(isLazyText(audioPart.audio_url)).toBe(true);
+  expect(audioPart.audio_url).toBe(lazyAudioUrl);
 });

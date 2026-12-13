@@ -53,7 +53,7 @@ export interface OpenAIResponsesStatefulStore {
     inputItemsToStage: readonly CanonicalOpenAIResponsesInputItem[],
   ): Promise<void>;
   getItemById(id: string): StoredOpenAIResponsesItem | undefined;
-  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem[]): Promise<void>;
+  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem[]): void;
   persistOutputItem(row: StoredOpenAIResponsesItem): Promise<void>;
   commitSnapshot(
     responseId: string,
@@ -133,7 +133,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     return row === undefined ? undefined : cloneStoredOpenAIResponsesItem(row);
   }
 
-  async stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem[]): Promise<void> {
+  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem[]): void {
     if (!this.writesState) return;
     for (const item of items) this.stageInputItem(item);
   }

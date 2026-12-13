@@ -34,7 +34,6 @@ export {
   scopedOpenAIResponsesKey,
 } from './openai-responses-clone.ts';
 export { hashOpenAIResponsesJson } from './openai-responses-hash.ts';
-export { BLOB_SPILL_THRESHOLD_BYTES } from './openai-responses-payload.ts';
 export {
   OPENAI_RESPONSES_REFRESH_GRANULARITY_MS,
   openaiResponsesStateCutoff,

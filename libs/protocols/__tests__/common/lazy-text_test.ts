@@ -14,8 +14,6 @@ import {
   materializeLazyText,
   materializeLazyTextInValue,
   parseJSONWithRawNumbers,
-  textValueByteLength,
-  textValueStartsWith,
   writeJsonStringContent,
   type ExternalBlobRef,
   type LazyText,
@@ -111,7 +109,6 @@ describe('LazyText pure-data rope', () => {
     expect(isTextValue(lazy)).toBe(true);
     expect(isJsonObject(lazy)).toBe(false);
     expect(isTextValueNonEmpty(lazy)).toBe(true);
-    expect(textValueByteLength(lazy)).toBe(9);
     expect((lazy as LazyText).chunks).toEqual([
       { kind: 'inline', text: 'ab' },
       { kind: 'blob', blob },
@@ -133,8 +130,6 @@ describe('LazyText pure-data rope', () => {
     const wrapped = concatTextValues('<external_tool>', middle, '</external_tool>');
 
     expect(isLazyText(wrapped)).toBe(true);
-    expect(textValueStartsWith(wrapped, '<external_tool>')).toBe(true);
-    expect(textValueStartsWith(wrapped, '<other>')).toBe(false);
     expect((wrapped as LazyText).chunks).toEqual([
       { kind: 'inline', text: '<external_tool>' },
       { kind: 'blob', blob },
@@ -218,18 +213,31 @@ describe('LazyText pure-data rope', () => {
     expect(resolved.wrapped).toEqual([`<tag>${utf8Text}</tag>`]);
     expect(getSpy).toHaveBeenCalledTimes(2);
 
-    // Missing file throws explicitly.
     const emptyStore = makeStore([]).store;
     await expect(materializeLazyText(lazyUtf8, emptyStore)).rejects.toThrow('missing');
 
-    // Byte length mismatch throws explicitly.
     const truncatedStore = makeStore([['k-utf8', utf8Entry.bytes.subarray(0, 3)]]).store;
     await expect(materializeLazyText(lazyUtf8, truncatedStore)).rejects.toThrow('size mismatch');
 
-    // SHA-256 mismatch throws explicitly.
     const corrupted = new Uint8Array(utf8Entry.bytes);
     corrupted[0] ^= 0xff;
     const corruptStore = makeStore([['k-utf8', corrupted]]).store;
     await expect(materializeLazyText(lazyUtf8, corruptStore)).rejects.toThrow('hash mismatch');
+
+    const invalidUtf8Bytes = new Uint8Array([0xff, 0xfe, 0x80, 0xc0]);
+    const invalidUtf8Lazy = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'k-invalid-utf8',
+        encoding: 'utf8',
+        rawByteLength: invalidUtf8Bytes.byteLength,
+        textByteLength: invalidUtf8Bytes.byteLength,
+        jsonEscapedByteLength: invalidUtf8Bytes.byteLength,
+        sha256: await sha256Hex(invalidUtf8Bytes),
+        jsonEscapedPolyHash: { hash: 1n, byteLength: invalidUtf8Bytes.byteLength },
+      },
+    }]) as LazyText;
+    const invalidUtf8Store = makeStore([['k-invalid-utf8', invalidUtf8Bytes]]).store;
+    await expect(materializeLazyText(invalidUtf8Lazy, invalidUtf8Store)).rejects.toThrow(TypeError);
   });
 });

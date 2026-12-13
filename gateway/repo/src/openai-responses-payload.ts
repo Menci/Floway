@@ -27,8 +27,8 @@ import {
 export const BLOB_SPILL_THRESHOLD_BYTES = 32 * 1024;
 
 // Caps the JSON descriptor written into D1's `payload_json` column. Large leaf
-// strings are spilled individually as external blobs; this cap only triggers if
-// the remaining structural skeleton itself compresses above 64 KiB.
+// strings spill as external blobs; this cap only triggers when the remaining
+// inline descriptor exceeds the limit.
 const INLINE_PAYLOAD_LIMIT_BYTES = 64 * 1024;
 const OPENAI_RESPONSES_ITEMS_FILE_ROOT = 'responses-items/v2/objects/';
 const OPENAI_RESPONSES_ITEM_BLOBS_FILE_ROOT = 'responses-items/v2/blobs/';
@@ -336,9 +336,8 @@ export const prepareStoredOpenAIResponsesPayload = async (
     };
   }
 
-  // File body holds the gzipped skeleton bytes only. The descriptor in D1's
-  // `payload_json` column carries version, storage discriminator, encoding,
-  // sha256 and byteLength; `payload_file_key` stores the associated object key.
+  // File body holds the gzipped skeleton bytes; `payload_file_key` stores the
+  // object key outside `payload_json`.
   const key = `${OPENAI_RESPONSES_ITEMS_FILE_ROOT}${apiKeyHash}/${itemScopeHash}/${skeletonSha256}-${randomFileSuffix()}.gz`;
   const payloadJson = JSON.stringify({
     version: 2,

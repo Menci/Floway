@@ -422,7 +422,7 @@ export const withStubResponses = async <T>(
 
 export const mountHttpEntryApp = (
   compiled: CompiledGatewayHttpRoute,
-  env: TestPipelineEnv,
+  env: TestPipelineEnv<Repo>,
   options: {
     readonly path?: string;
     readonly bg: Promise<unknown>[];
@@ -447,7 +447,7 @@ export const mountHttpEntryApp = (
 
 export const invokeHttpEntry = async (
   compiled: CompiledGatewayHttpRoute,
-  env: TestPipelineEnv,
+  env: TestPipelineEnv<Repo>,
   options: {
     readonly path?: string;
     readonly body: unknown;

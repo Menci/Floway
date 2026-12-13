@@ -10,10 +10,15 @@ import {
 import {
   defineStep,
   required,
+  service,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
+import {
+  containsLazyText,
+  materializeLazyTextInValue,
+} from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel, UpstreamServices } from '@floway-dev/upstream';
 
 // Inbound hint headers consumed when deriving Codex session identity and turn
 // metadata for `/codex/responses` and `/codex/responses/compact`.
@@ -32,6 +37,7 @@ export const CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS = [
 // so Standard and Lite models hash identically when instructions are omitted.
 export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
   name: 'chatgpt:derive-openai-responses-context',
+  services: service<UpstreamServices>(),
   request: {
     needs: {
       model: required<UpstreamModel>(),
@@ -40,28 +46,38 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
       'outbound.http.headers': required<HttpHeaders>(),
     },
     provides: {
+      payload: required<CanonicalOpenAIResponsesPayload>(),
       'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
     },
   },
   execute: async (req, scope) => {
+    let payload = req.payload;
+    if (containsLazyText(payload)) {
+      if (scope.services.fileStore === undefined) {
+        throw new Error('Cannot materialize LazyText ChatGPT OpenAI Responses payload without a fileStore');
+      }
+      payload = await materializeLazyTextInValue(payload, scope.services.fileStore);
+    }
+
     const headers = req['outbound.http.headers'];
     const responsesLite = chatgptModelUsesResponsesLite(req.model);
 
-    const clientMetadata = { ...clientChatGPTClientMetadata(req.payload) };
+    const clientMetadata = { ...clientChatGPTClientMetadata(payload) };
     delete clientMetadata[CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY];
     const clientTurnMetadata = callerTurnMetadata(headers, clientMetadata);
 
     const identity = buildChatGPTRequestIdentity({
       headers,
       openaiDeviceId: req['chatgpt.account'].account.openaiDeviceId,
-      input: req.payload.input,
-      instructions: req.payload.instructions,
+      input: payload.input,
+      instructions: payload.instructions,
       clientMetadata,
       clientTurnMetadata,
     });
 
     return await scope.next({
       ...req,
+      payload,
       'chatgpt.responsesContext': {
         identity,
         clientMetadata,

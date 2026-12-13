@@ -208,7 +208,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
              payload_file_key = excluded.payload_file_key,
              refreshed_at = excluded.refreshed_at
            WHERE responses_items.refreshed_at < ?
-              OR json_extract(responses_items.payload_json, '$.version') != 2`,
+              OR json_extract(responses_items.payload_json, '$.version') IS NOT 2`,
         )
         .bind(
           ...chunk.flatMap(({ item, payload, payloadHash }) => [

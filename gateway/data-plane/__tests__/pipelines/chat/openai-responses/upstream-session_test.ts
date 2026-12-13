@@ -489,4 +489,76 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(retryInput[4]).toEqual({ type: 'message', role: 'user', content: 'Follow-up after eviction 3' });
     });
   });
+
+  it('materializes hydrated LazyText items at route-target before cross-protocol translation to Chat Completions', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_lazy_xproto', key: 'sk-lazy-xproto', serverSecret: '44'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+    await seedUpstreamModel(repo, {
+      config: statefulConfig(0),
+      model: {
+        id: 'gpt-chat-only',
+        upstreamModelId: 'gpt-chat-only-wire',
+        endpoints: { openaiChatCompletions: {} },
+      },
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const largeText = `Cross-protocol lazy body 中文\n${'segment-content-line\n'.repeat(2_000)}`;
+    const seenChatBodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+
+    await withMockedFetch(async request => {
+      const parsed = await request.json() as { messages: Array<{ role: string; content: unknown }> };
+      seenChatBodies.push(parsed);
+      const n = seenChatBodies.length;
+      const chunk = {
+        id: `chatcmpl_${n}`,
+        object: 'chat.completion.chunk',
+        created: 1_700_000_000,
+        model: 'gpt-chat-only-wire',
+        choices: [{ index: 0, delta: { role: 'assistant', content: `Chat reply ${n}` }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+      };
+      return sseResponse(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+    }, async () => {
+      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-chat-only',
+          stream: false,
+          store: true,
+          input: largeText,
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect((await db.prepare('SELECT COUNT(*) AS count FROM responses_item_blobs').first<{ count: number }>())?.count).toBe(1);
+
+      const getSpy = vi.spyOn(files, 'get');
+      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-chat-only',
+          stream: false,
+          store: true,
+          previous_response_id: t1Id,
+          input: 'Follow-up across protocol',
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(seenChatBodies).toHaveLength(2);
+      expect(seenChatBodies[1]!.messages[0]).toEqual({ role: 'user', content: largeText });
+      expect(seenChatBodies[1]!.messages.at(-1)).toEqual({ role: 'user', content: 'Follow-up across protocol' });
+    });
+  });
 });

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { collectSpilledFiles } from '../../src/spilled-files.ts';
 import {
-  BLOB_SPILL_THRESHOLD_BYTES,
   gzipBytes,
   hashOpenAIResponsesJson,
   initRepo,
@@ -206,12 +205,10 @@ test('SQL v2 multi-blob items adopt N blobs, lookup without FileStore reads, ref
   const img1 = makeBase64DataUrl('image/png', 30 * 1024, 11);
   const img2 = makeBase64DataUrl('image/jpeg', 30 * 1024, 22);
   const utf8Text = `Large UTF-8 "quoted"\n中文😀${'body-segment\n'.repeat(3_000)}`;
-  const largeArgs = JSON.stringify({ big: 'a'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 2048) });
   const rawItem = {
     type: 'message',
     id: 'msg-multi-blob',
     role: 'user',
-    arguments: largeArgs,
     content: [
       { type: 'input_image', image_url: img1 },
       { type: 'input_image', image_url: img2 },
@@ -252,9 +249,7 @@ test('SQL v2 multi-blob items adopt N blobs, lookup without FileStore reads, ref
   expect(byId).toHaveLength(1);
   expect(byHash).toHaveLength(1);
 
-  const loaded = byId[0]!.payload.item as { arguments: unknown; content: Array<Record<string, unknown>> };
-  expect(typeof loaded.arguments).toBe('string');
-  expect(loaded.arguments).toBe(largeArgs);
+  const loaded = byId[0]!.payload.item as { content: Array<Record<string, unknown>> };
   expect(isLazyText(loaded.content[0]!.image_url)).toBe(true);
   expect(isLazyText(loaded.content[1]!.image_url)).toBe(true);
   expect(isLazyText(loaded.content[2]!.text)).toBe(true);
@@ -288,6 +283,59 @@ test('SQL v2 multi-blob items adopt N blobs, lookup without FileStore reads, ref
   expect(
     (await db.prepare('SELECT COUNT(*) AS count FROM spilled_files').first<{ count: number }>())?.count,
   ).toBe(0);
+});
+
+test('SQL overwriting an expired v2 blob-bearing item fires responses_items_replace_blobs, retires old blobs, and adopts replacement blobs', async () => {
+  const db = await createSqliteTestDb();
+  const files = new MemoryFileStore();
+  const repo = new SqlRepo(db, files);
+  initRepo(repo);
+  initFileStore(files);
+  const now = atDay(10, DAY_MS / 2);
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
+
+  const oldImg = makeBase64DataUrl('image/png', 30 * 1024, 3);
+  const oldItem = storedItem('msg-v2-overwrite', atDay(1), [{ type: 'input_image', image_url: oldImg }]);
+  await repo.openaiResponsesItems.insertMany([oldItem], 0, TEST_POLY_KEY);
+
+  const oldBlobs = (await db.prepare(
+    "SELECT file_key FROM responses_item_blobs WHERE item_id = 'msg-v2-overwrite'",
+  ).all<{ file_key: string }>()).results;
+  expect(oldBlobs).toHaveLength(1);
+  const oldBlobKey = oldBlobs[0]!.file_key;
+
+  const newImg1 = makeBase64DataUrl('image/png', 30 * 1024, 41);
+  const newImg2 = makeBase64DataUrl('image/jpeg', 30 * 1024, 59);
+  const replacementItem = storedItem('msg-v2-overwrite', now, [
+    { type: 'input_image', image_url: newImg1 },
+    { type: 'input_image', image_url: newImg2 },
+  ]);
+  await repo.openaiResponsesItems.insertMany([replacementItem], atDay(5), TEST_POLY_KEY);
+
+  expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(oldBlobKey).first<{ state: string }>())?.state)
+    .toBe('retired');
+
+  const newBlobs = (await db.prepare(
+    "SELECT blob_index, file_key FROM responses_item_blobs WHERE item_id = 'msg-v2-overwrite' ORDER BY blob_index",
+  ).all<{ blob_index: number; file_key: string }>()).results;
+  expect(newBlobs).toHaveLength(2);
+  for (const blob of newBlobs) {
+    expect(blob.file_key).not.toBe(oldBlobKey);
+    expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(blob.file_key).first<{ state: string }>())?.state)
+      .toBe('owned');
+  }
+
+  const restored = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-v2-overwrite'], atDay(5));
+  expect(restored).toHaveLength(1);
+  expect(await materializeLazyTextInValue(restored[0]!.payload, files)).toEqual(replacementItem.payload);
+
+  await collectSpilledFiles(now);
+  expect(await files.get(oldBlobKey)).toBeNull();
+  for (const blob of newBlobs) {
+    expect(await files.get(blob.file_key)).not.toBeNull();
+  }
 });
 
 test('SQL ignores legacy v1 rows on lookup, overwrites them cleanly on conflict while retiring v1 files, and sweeps expired v1 rows', async () => {

@@ -5,6 +5,7 @@ import type { HttpCaptureRecorder, HttpCaptureRequest } from '../../src/http/typ
 import { OAuthRefreshTimeoutError } from '../../src/oauth.ts';
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError, isReplayableBody, readReplayableBody } from '@floway-dev/http';
 import { getHeaders, isSecret, secret } from '@floway-dev/pipeline';
+import { createLazyText, encodeHex } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 
@@ -602,5 +603,59 @@ describe('sendHttp', () => {
 
       expect(captureSpy.events).toEqual(['start', `fail:${error.message}`]);
     }
+  });
+
+  test('throws explicitly when a LazyText JSON body reaches sendHttp without fileStore, and materializes when fileStore is provided', async () => {
+    const rawText = 'lazy outbound json text';
+    const bytes = textEncoder.encode(rawText);
+    const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+    const lazy = createLazyText([{
+      kind: 'blob',
+      blob: {
+        fileKey: 'send-lazy-1',
+        encoding: 'utf8',
+        rawByteLength: bytes.byteLength,
+        textByteLength: bytes.byteLength,
+        jsonEscapedByteLength: bytes.byteLength,
+        sha256,
+        jsonEscapedPolyHash: { hash: 7n, byteLength: bytes.byteLength },
+      },
+    }]);
+
+    await expect(sendHttp({
+      upstreamId: 'up-lazy-missing-store',
+      url: 'https://api.example.test/v1/responses',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: { text: lazy } },
+    }, {
+      fetcher: async () => new Response('ok'),
+      signal: new AbortController().signal,
+    })).rejects.toThrow('Cannot serialize LazyText JSON body without a fileStore');
+
+    const fileStore = {
+      get: async (key: string) => (key === 'send-lazy-1' ? bytes : null),
+    };
+    let sentJson = '';
+    const okRes = await sendHttp({
+      upstreamId: 'up-lazy-with-store',
+      url: 'https://api.example.test/v1/responses',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'json', value: { text: lazy } },
+    }, {
+      fetcher: async (_url, init) => {
+        sentJson = new TextDecoder().decode(
+          isReplayableBody(init.body)
+            ? await readReplayableBody(init.body)
+            : new Uint8Array(await new Response(init.body).arrayBuffer()),
+        );
+        return new Response('ok', { status: 200 });
+      },
+      signal: new AbortController().signal,
+      fileStore,
+    });
+    expect(okRes.ok).toBe(true);
+    expect(JSON.parse(sentJson)).toEqual({ text: rawText });
   });
 });
