@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
-import { createUpstreamMetricsRecorder } from '../src/upstream-metrics-recorder.ts';
+import { createUpstreamMetricsRecorder } from '../../src/upstreams/metrics-recorder.ts';
+import { InMemoryRepo } from '../memory.ts';
 
 it('propagates the original storage failure and retries an unchanged observation', async () => {
   const repo = new InMemoryRepo();

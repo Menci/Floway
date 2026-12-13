@@ -2,7 +2,7 @@ import type {
   StoredUpstreamResponsesState,
   UpstreamResponsesStateMatch,
   UpstreamResponsesStateRepo,
-} from './types.ts';
+} from '../types.ts';
 import type { SqlDatabase } from '@floway-dev/platform';
 
 interface UpstreamResponsesStateLookupRow {

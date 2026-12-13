@@ -10,7 +10,7 @@ import {
 import {
   createOpenAIResponsesWebSocketSession,
   type OpenAIResponsesWebSocketSession,
-} from '../../lib/session-store.ts';
+} from '../../lib/session/store.ts';
 import {
   parseInterruptControlMessage,
   serverErrorEnvelope,

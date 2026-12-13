@@ -1,4 +1,4 @@
-import type { PerformanceOverviewQueryOptions } from './types.ts';
+import type { PerformanceOverviewQueryOptions } from '../types.ts';
 import type {
   PerformanceDisplayRecord,
   PerformanceOverviewAxis,

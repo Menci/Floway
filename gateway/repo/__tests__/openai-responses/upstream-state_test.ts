@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
+import { SqlRepo } from '../../src/sql.ts';
+import type { Repo } from '../../src/types.ts';
+import { InMemoryRepo } from '../memory.ts';
 import {
   createSqlJsDatabase,
   createSqliteTestDb,
   migrationSqlByFilename,
   wrapSqlJsDatabase,
-} from './test-sqlite.ts';
-import { SqlRepo } from '../src/sql.ts';
-import type { Repo } from '../src/types.ts';
+} from '../test-sqlite.ts';
 
 const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
   describe(`UpstreamResponsesStateRepo (${label})`, () => {
