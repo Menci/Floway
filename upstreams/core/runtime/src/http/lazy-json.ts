@@ -4,7 +4,6 @@ import {
   encodeBase64,
   isLazyText,
   isRawNumber,
-  writeJsonStringContent,
   type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
@@ -12,6 +11,10 @@ import {
 
 const LAZY_JSON_PREFETCH_WINDOW = 4;
 
+const JSON_STRING_ESCAPE_CHUNK_CHARS = 32 * 1024;
+// Strings without quotes, backslashes, ASCII control chars, or UTF-16 surrogates
+// need no JSON escaping and can be framed directly without copying multi-MB values.
+const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f\ud800-\udfff]/;
 const LITERAL_FLUSH_CHARS = 16 * 1024;
 const LARGE_INLINE_STRING_THRESHOLD_CHARS = 32 * 1024;
 const UTF8_ENCODE_SLICE_CHARS = 32 * 1024;
@@ -66,6 +69,29 @@ const sliceEndOutsideSurrogatePair = (text: string, offset: number, maxChars: nu
     }
   }
   return end;
+};
+
+// Streams JSON-escaped string content (excluding surrounding quotes) in fixed
+// slices while keeping UTF-16 surrogate pairs intact across slice boundaries.
+const writeJsonStringContent = (
+  value: string,
+  write: (chunk: string) => void,
+): void => {
+  if (value.length === 0) return;
+  if (!NEEDS_JSON_ESCAPE_PATTERN.test(value)) {
+    write(value);
+    return;
+  }
+  if (value.length < JSON_STRING_ESCAPE_CHUNK_CHARS) {
+    write(JSON.stringify(value).slice(1, -1));
+    return;
+  }
+  for (let offset = 0; offset < value.length;) {
+    const end = sliceEndOutsideSurrogatePair(value, offset, JSON_STRING_ESCAPE_CHUNK_CHARS);
+    const escaped = JSON.stringify(value.slice(offset, end));
+    write(escaped.slice(1, -1));
+    offset = end;
+  }
 };
 
 // Mirrors `@discoveryjs/json-ext`'s `replaceValue` (used by `jsonByteChunks`)

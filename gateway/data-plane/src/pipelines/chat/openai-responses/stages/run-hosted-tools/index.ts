@@ -1296,7 +1296,7 @@ const prepareHostedToolsRequest = async (
   }
 
   const canonicalInput = workingPayload.input;
-  const replayCodec = sidecarCodecFactoryFor(scope.services).codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
+  const replayCodec = sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
   const expandedInput = await expandServerToolHistory(canonicalInput, active, replayCodec);
   return {
     kind: 'active',

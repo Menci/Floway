@@ -61,7 +61,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
     const trip = await routeAnthropicMessagesViaGeminiGenerateContent(
       { ...req.payload, stream: true },
       {
-        sidecarCodec: sidecarCodecFactoryFor(scope.services).codecFor(SidecarDomain.TranslatedAssistantTurn),
+        sidecarCodec: sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.TranslatedAssistantTurn),
         fallbackModel: req.model.id,
       },
     );

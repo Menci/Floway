@@ -212,7 +212,7 @@ export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
 
     const { head, body } = res.response.value;
     const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, body, {
-      codec: affinityCodecFor(scope.services),
+      codec: affinityCodecFor(scope.services.auth),
       affinity: affinityIdentity(req.upstream, req.model, req.candidate.rules),
     });
     return {

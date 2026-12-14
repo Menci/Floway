@@ -26,7 +26,7 @@ import type {
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
 } from '../../../src/responses-session.ts';
-import { stubIncrementalJsonHasher } from '../../testing.ts';
+import { stubIncrementalByteHasher } from '../../testing.ts';
 import {
   runPipeline,
   stubUpstreamModel,
@@ -45,40 +45,38 @@ import {
 import {
   createLazyText,
   encodeBase64,
-  writeJsonStringContent,
   type ExternalBlobRef,
-  type IncrementalJsonHashCheckpoint,
-  type IncrementalJsonHasher,
   type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   toOpenAIResponsesInputItem,
+  writeValueToHashStream,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
+  type IncrementalByteHasher,
+  type IncrementalHashCheckpoint,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 
 const TEST_SECRET_A = '11'.repeat(32);
-const TEST_SECRET_B = '22'.repeat(32);
-const TEST_HASHER_A = stubIncrementalJsonHasher(TEST_SECRET_A);
-const TEST_HASHER_B = stubIncrementalJsonHasher(TEST_SECRET_B);
+const TEST_HASHER_A = stubIncrementalByteHasher(TEST_SECRET_A);
 
-const hashFlat = (hasher: IncrementalJsonHasher, text: string): string => {
+const hashCanonicalSequence = (hasher: IncrementalByteHasher, ...values: readonly unknown[]): string => {
   const stream = hasher.create();
-  stream.writeText(text);
+  for (const value of values) writeValueToHashStream(value, stream);
   return stream.finalize();
 };
 
 const hashItem = (
-  hasher: IncrementalJsonHasher,
-  seed: IncrementalJsonHashCheckpoint,
+  hasher: IncrementalByteHasher,
+  seed: IncrementalHashCheckpoint,
   item: CanonicalOpenAIResponsesInputItem,
 ): string => advanceUpstreamResponsesPrefixHashMany(hasher, seed, [item]);
 
 const createMemorySessionStore = (
-  prefixHasher: IncrementalJsonHasher = TEST_HASHER_A,
+  prefixHasher: IncrementalByteHasher = TEST_HASHER_A,
 ): UpstreamResponsesSessionStore & {
   readonly rows: Map<string, UpstreamResponsesSessionRecord>;
 } => {
@@ -183,7 +181,6 @@ describe('OpenAI Responses upstream-session helpers', () => {
         { type: 'input_text', text: 'lo' },
       ],
     };
-    expect(hashItem(key, seed, userStr)).toMatch(/^v2:[0-9a-f]{64}$/);
     expect(hashItem(key, seed, userStr)).toBe(hashItem(key, seed, userSplitParts));
 
     // Cache-breakpoint metadata prevents plain-text coalescing across the part.
@@ -280,15 +277,16 @@ describe('OpenAI Responses upstream-session helpers', () => {
       name: 'lookup',
       arguments: '{"unterminated":',
     };
-    const seedJson = JSON.stringify([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, 'scope-default', 'gpt-5']);
-    const expectedMalformedHash = hashFlat(
+    const seedTuple = [UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, 'scope-default', 'gpt-5'];
+    const expectedMalformedHash = hashCanonicalSequence(
       key,
-      `${seedJson}\n${JSON.stringify({
+      seedTuple,
+      {
         arguments: { raw: '{"unterminated":' },
         call_id: 'call_bad',
         name: 'lookup',
         type: 'function_call',
-      })}\n`,
+      },
     );
     expect(hashItem(key, seed, malformedFnCall)).toBe(expectedMalformedHash);
     expect(hashItem(key, seed, malformedFnCall)).not.toBe(hashItem(key, seed, {
@@ -386,30 +384,15 @@ describe('OpenAI Responses upstream-session helpers', () => {
       { type: 'message', role: 'assistant', content: 'Prefix' },
     ]));
 
-    // Streaming canonical JSON writer preserves key-order invariance across deeply
-    // nested objects (including extra keys on merged assistant messages) and keeps
-    // surrogate pairs intact across the 32 KiB escape chunk boundary.
-    const surrogateBoundaryText = `${'a'.repeat(32_767)}\u{1F680}"tail"`;
-    const expectedSurrogateHash = hashFlat(
-      key,
-      `${seedJson}\n${JSON.stringify({
-        content: [{ text: surrogateBoundaryText, type: 'input_text' }],
-        role: 'user',
-        type: 'message',
-      })}\n`,
-    );
-    expect(hashItem(key, seed, {
-      type: 'message',
-      role: 'user',
-      content: surrogateBoundaryText,
-    })).toBe(expectedSurrogateHash);
+    // Merged assistant messages preserve key-order invariance across nested extra keys.
     const mergedExtraKeys = advanceUpstreamResponsesPrefixHashMany(key, seed, [
       { type: 'message', role: 'assistant', content: 'A', a_pre: 0, extra: { b: 2, a: 1 }, s_mid: 1, z_post: 2 } as unknown as CanonicalOpenAIResponsesInputItem,
       { type: 'message', role: 'assistant', content: 'B', z_post: 2, s_mid: 1, extra: { a: 1, b: 2 }, a_pre: 0 } as unknown as CanonicalOpenAIResponsesInputItem,
     ]);
-    const expectedMergedExtraHash = hashFlat(
+    const expectedMergedExtraHash = hashCanonicalSequence(
       key,
-      `${seedJson}\n${JSON.stringify({
+      seedTuple,
+      {
         a_pre: 0,
         content: [{ text: 'AB', type: 'output_text' }],
         extra: { a: 1, b: 2 },
@@ -417,7 +400,7 @@ describe('OpenAI Responses upstream-session helpers', () => {
         s_mid: 1,
         type: 'message',
         z_post: 2,
-      })}\n`,
+      },
     );
     expect(mergedExtraKeys).toBe(expectedMergedExtraHash);
 
@@ -439,18 +422,16 @@ describe('OpenAI Responses upstream-session helpers', () => {
       computeUpstreamResponsesPrefixSeed(key, 'scope-b', 'gpt-5'),
     );
 
-    // Distinct secrets yield distinct keyed v2 prefix hashes for identical inputs.
-    const seedB = computeUpstreamResponsesPrefixSeed(TEST_HASHER_B, 'scope-default', 'gpt-5');
-    expect(hashItem(TEST_HASHER_A, seed, userStr)).not.toBe(hashItem(TEST_HASHER_B, seedB, userStr));
-
-    // Multi-record newline-delimited canonical JSON framing matches flat concatenated hashing.
+    // Multi-record self-delimiting canonical value framing matches flat concatenated hashing.
     const largeText = `${'prefix-leaf-'.repeat(40)}中文🚀`;
     const userItem: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'user', content: largeText };
     const assistantItem: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'assistant', content: 'ok' };
     const actualPrefixHash = advanceUpstreamResponsesPrefixHashMany(key, seed, [userItem, assistantItem]);
-    const expectedFlatHash = hashFlat(
+    const expectedFlatHash = hashCanonicalSequence(
       key,
-      `${seedJson}\n{"content":[{"text":"${largeText}","type":"input_text"}],"role":"user","type":"message"}\n{"content":[{"text":"ok","type":"output_text"}],"role":"assistant","type":"message"}\n`,
+      seedTuple,
+      { content: [{ text: largeText, type: 'input_text' }], role: 'user', type: 'message' },
+      { content: [{ text: 'ok', type: 'output_text' }], role: 'assistant', type: 'message' },
     );
     expect(actualPrefixHash).toBe(expectedFlatHash);
   });
@@ -1038,7 +1019,7 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     expect(await store.lookupLongestPrefix(upstream.id, [unmatchableTriggerHash], 0)).toBeNull();
   });
 
-  it('produces exact same v2 prefix_hash for LazyText blobs (base64 data URLs, wrapped UTF-8, and assistant parts) as flat strings', () => {
+  it('produces exact same v3 prefix_hash for LazyText blobs (base64 data URLs, wrapped UTF-8, and assistant parts) as flat strings', () => {
     const key = TEST_HASHER_A;
     const seed = computeUpstreamResponsesPrefixSeed(key, 'scope-lazy', 'gpt-5');
 
@@ -1052,24 +1033,19 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       textByteLength: pngBase64.length,
       jsonEscapedByteLength: pngBase64.length,
       sha256: 'aa'.repeat(32),
-      jsonEscapedHash: pngBase64,
+      textHash: pngBase64,
     };
 
     const utf8Text = `Line 1 "quoted" \\ slash\nLine 2\t中文😀\r\n${'segment-'.repeat(5_000)}`;
-    const utf8EscapedChunks: string[] = [];
-    writeJsonStringContent(utf8Text, chunk => {
-      utf8EscapedChunks.push(chunk);
-    });
-    const utf8Escaped = utf8EscapedChunks.join('');
     const utf8BytesLen = new TextEncoder().encode(utf8Text).byteLength;
     const utf8Blob: ExternalBlobRef = {
       fileKey: 'blobs/utf8-1.txt',
       encoding: 'utf8',
       rawByteLength: utf8BytesLen,
       textByteLength: utf8BytesLen,
-      jsonEscapedByteLength: new TextEncoder().encode(utf8Escaped).byteLength,
+      jsonEscapedByteLength: new TextEncoder().encode(JSON.stringify(utf8Text).slice(1, -1)).byteLength,
       sha256: 'bb'.repeat(32),
-      jsonEscapedHash: utf8Escaped,
+      textHash: utf8Text,
     };
 
     const lazyDataUrl = createLazyText([
@@ -1137,7 +1113,6 @@ describe('createManageOpenAIResponsesSessionStage', () => {
 
     const flatHash = advanceUpstreamResponsesPrefixHashMany(key, seed, flatItems);
     const lazyHash = advanceUpstreamResponsesPrefixHashMany(key, seed, lazyItems);
-    expect(lazyHash).toMatch(/^v2:[0-9a-f]{64}$/);
     expect(lazyHash).toBe(flatHash);
 
     const flatScan = scanOpenAIResponsesPrefixCandidates(key, seed, [

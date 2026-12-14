@@ -22,7 +22,6 @@ import {
   isRawNumber,
   parseJSONWithRawNumbers,
   unspillAllLazyText,
-  writeJsonStringContent,
   type ExternalBlobRef,
   type LazyTextBlobStore,
   type UploadedFile,
@@ -37,13 +36,8 @@ const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
   return encodeHex(new Uint8Array(digest));
 };
 
-const jsonEscapedByteLength = (text: string): number => {
-  let len = 0;
-  writeJsonStringContent(text, chunk => {
-    len += textEncoder.encode(chunk).byteLength;
-  });
-  return len;
-};
+const jsonEscapedByteLength = (text: string): number =>
+  textEncoder.encode(JSON.stringify(text).slice(1, -1)).byteLength;
 
 const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: ExternalBlobRef; bytes: Uint8Array }> => {
   const bytes = textEncoder.encode(text);

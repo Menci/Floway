@@ -9,11 +9,12 @@ import {
   encodeBase64,
   parseJSONWithRawNumbers,
 } from '@floway-dev/protocols/common';
+import { writeValueToHashStream } from '@floway-dev/protocols/openai-responses';
 
 const SECRET_A = 'aa'.repeat(32);
 const SECRET_B = 'bb'.repeat(32);
 
-test('produces keyed v2 content hashes invariant to object key order and omitted keys', () => {
+test('produces keyed v3 content hashes invariant to object key order and omitted keys', () => {
   const hasherA = createOpenAIResponsesContentHasher(SECRET_A);
   const hasherB = createOpenAIResponsesContentHasher(SECRET_B);
   const left = {
@@ -34,21 +35,27 @@ test('produces keyed v2 content hashes invariant to object key order and omitted
     z: 1,
   };
 
-  const hashA = hasherA.hashJson(left);
-  expect(hashA).toMatch(/^v2:[0-9a-f]{64}$/);
-  expect(hasherA.hashJson(right)).toBe(hashA);
-  expect(hasherB.hashJson(left)).not.toBe(hashA);
+  const hashA = hasherA.hashValue(left);
+  expect(hashA).toMatch(/^v3:[0-9a-f]{64}$/);
+  expect(hasherA.hashValue(right)).toBe(hashA);
+  expect(hasherB.hashValue(left)).not.toBe(hashA);
+
+  // Domain-separated from bare incremental canonical streams (e.g. prefix chains).
+  const rawStream = hasherA.incrementalHasher.create();
+  writeValueToHashStream(left, rawStream);
+  expect(rawStream.finalize()).not.toBe(hashA);
 });
 
-test('hashes LazyText values identically to their flat loaded strings in O(1) and rejects blobs without jsonEscapedHash', () => {
+test('hashes LazyText values identically to their flat loaded strings via raw UTF-8 splicing in O(1) and rejects blobs without textHash', () => {
   const hasher = createInternalOpenAIResponsesHasher(SECRET_A);
   const rawBytes = new Uint8Array(64 * 1024);
   for (let i = 0; i < rawBytes.length; i++) rawBytes[i] = (i * 31) & 0xff;
   const b64 = encodeBase64(rawBytes);
-  const b64Hash = hasher.digestBase64(b64);
+  const b64Hash = hasher.digestText(b64);
 
-  const utf8Body = `line 1 "quoted" \\ slash\n中文😀${'x'.repeat(40_000)}`;
-  const utf8Digest = hasher.digestUtf8JsonEscaped(utf8Body);
+  const utf8Body = `line 1 "quoted" \\ slash\n\u0000\u0007中文😀${'x'.repeat(40_000)}`;
+  const utf8Bytes = new TextEncoder().encode(utf8Body);
+  const utf8Hash = hasher.digestBytes(utf8Bytes);
 
   const lazyImageUrl = createLazyText([
     { kind: 'inline', text: 'data:image/png;base64,' },
@@ -61,7 +68,7 @@ test('hashes LazyText values identically to their flat loaded strings in O(1) an
         textByteLength: b64.length,
         jsonEscapedByteLength: b64.length,
         sha256: '00'.repeat(32),
-        jsonEscapedHash: b64Hash,
+        textHash: b64Hash,
       },
     },
   ]);
@@ -72,11 +79,11 @@ test('hashes LazyText values identically to their flat loaded strings in O(1) an
       blob: {
         fileKey: 'blob-utf8',
         encoding: 'utf8',
-        rawByteLength: new TextEncoder().encode(utf8Body).byteLength,
-        textByteLength: new TextEncoder().encode(utf8Body).byteLength,
-        jsonEscapedByteLength: utf8Digest.jsonEscapedByteLength,
+        rawByteLength: utf8Bytes.byteLength,
+        textByteLength: utf8Bytes.byteLength,
+        jsonEscapedByteLength: new TextEncoder().encode(JSON.stringify(utf8Body).slice(1, -1)).byteLength,
         sha256: '11'.repeat(32),
-        jsonEscapedHash: utf8Digest.jsonEscapedHash,
+        textHash: utf8Hash,
       },
     },
     { kind: 'inline', text: '</external_tool>' },
@@ -99,7 +106,7 @@ test('hashes LazyText values identically to their flat loaded strings in O(1) an
     ],
   };
 
-  expect(hasher.hashJson(lazyItem)).toBe(hasher.hashJson(flatItem));
+  expect(hasher.hashValue(lazyItem)).toBe(hasher.hashValue(flatItem));
 
   const missingHashLazy = createLazyText([
     {
@@ -114,5 +121,5 @@ test('hashes LazyText values identically to their flat loaded strings in O(1) an
       },
     },
   ]);
-  expect(() => hasher.hashJson({ text: missingHashLazy })).toThrow('has no precomputed jsonEscapedHash');
+  expect(() => hasher.hashValue({ text: missingHashLazy })).toThrow();
 });

@@ -1,67 +1,69 @@
-import { parseServerSecret, serverSecretBytes } from '../server-secret.ts';
+import { deriveServerSecretSubkey } from '../server-secret.ts';
 import type { StoredOpenAIResponsesItem } from '../types.ts';
 import {
   createPolyHasher,
   derivePolyHashKey,
   finalizePolyHashHex,
   formatPolyHashDigestHex,
+  hashBytes,
   hashUtf8String,
   parsePolyHashDigestHex,
   type PolyHashDigest,
   type PolyHashKey,
 } from '@floway-dev/poly-hash';
+import type { ExternalBlobRef } from '@floway-dev/protocols/common';
 import {
-  writeCanonicalJson,
-  writeJsonStringContent,
-  type ExternalBlobRef,
-  type IncrementalJsonHashCheckpoint,
-  type IncrementalJsonHasher,
-  type IncrementalJsonHashStream,
-} from '@floway-dev/protocols/common';
+  writeValueToHashStream,
+  type IncrementalByteHasher,
+  type IncrementalHashCheckpoint,
+  type IncrementalHashStream,
+} from '@floway-dev/protocols/openai-responses';
 
-// Single KDF domain shared across all per-API-key keyed LazyText JSON hashes
-// (stored item/payload hashes and upstream Responses prefix chains) so spilled
-// blob digests combine in O(1) without re-reading external files.
-const RESPONSES_POLY_HASH_DOMAIN = 'floway:egress-prefix:v2';
-const JSON_HASH_DOMAIN_PREFIX = 'floway:responses-json:v2\n';
-const HASH_OUTPUT_PREFIX = 'v2:';
+// Shared PolyHash KDF domain across stored item/payload hashes, spilled blob
+// text digests, and upstream Responses prefix chains so external blobs combine
+// in O(1) without re-reading stored files.
+const RESPONSES_POLY_HASH_DOMAIN = 'floway:responses-content:v3';
+// Leading `'f'` (0x66) stays disjoint from canonical value tags (0x00..0x07),
+// separating single-value content hashes from upstream prefix chains.
+const CANONICAL_HASH_DOMAIN_PREFIX = new TextEncoder().encode('floway:responses-canonical:v3\n');
+const HASH_OUTPUT_PREFIX = 'v3:';
 
 export interface OpenAIResponsesContentHasher {
-  readonly incrementalJsonHasher: IncrementalJsonHasher;
-  hashJson(value: unknown): string;
+  readonly incrementalHasher: IncrementalByteHasher;
+  hashValue(value: unknown): string;
   assertSameItem(expected: StoredOpenAIResponsesItem, actual: StoredOpenAIResponsesItem): void;
 }
 
 export interface OpenAIResponsesSpillHasher {
-  digestBase64(base64: string): string;
-  digestUtf8JsonEscaped(text: string): {
-    readonly jsonEscapedByteLength: number;
-    readonly jsonEscapedHash: string;
-  };
+  digestText(text: string): string;
+  digestBytes(bytes: Uint8Array): string;
 }
 
 export interface InternalOpenAIResponsesHasher extends OpenAIResponsesContentHasher, OpenAIResponsesSpillHasher {}
 
-const toCheckpoint = (digest: PolyHashDigest): IncrementalJsonHashCheckpoint =>
-  digest as unknown as IncrementalJsonHashCheckpoint;
+const toCheckpoint = (digest: PolyHashDigest): IncrementalHashCheckpoint =>
+  digest as unknown as IncrementalHashCheckpoint;
 
-const fromCheckpoint = (checkpoint: IncrementalJsonHashCheckpoint): PolyHashDigest =>
+const fromCheckpoint = (checkpoint: IncrementalHashCheckpoint): PolyHashDigest =>
   checkpoint as unknown as PolyHashDigest;
 
-const createIncrementalJsonHasher = (key: PolyHashKey): IncrementalJsonHasher => ({
-  create(initial?: IncrementalJsonHashCheckpoint): IncrementalJsonHashStream {
+const createIncrementalByteHasher = (key: PolyHashKey): IncrementalByteHasher => ({
+  create(initial?: IncrementalHashCheckpoint): IncrementalHashStream {
     const hasher = createPolyHasher(key, initial === undefined ? undefined : fromCheckpoint(initial));
     return {
-      writeText(text: string) {
+      writeBytes(bytes: Uint8Array) {
+        hasher.updateBytes(bytes);
+      },
+      writeUtf8(text: string) {
         hasher.updateUtf8String(text);
       },
       writeBlob(blob: ExternalBlobRef) {
-        if (blob.jsonEscapedHash === undefined) {
-          throw new Error(`ExternalBlobRef ${blob.fileKey} has no precomputed jsonEscapedHash`);
+        if (blob.textHash === undefined) {
+          throw new Error(`ExternalBlobRef ${blob.fileKey} has no precomputed textHash`);
         }
-        hasher.updateDigest(parsePolyHashDigestHex(blob.jsonEscapedHash, blob.jsonEscapedByteLength));
+        hasher.updateDigest(parsePolyHashDigestHex(blob.textHash, blob.textByteLength));
       },
-      writeCheckpoint(checkpoint: IncrementalJsonHashCheckpoint) {
+      writeCheckpoint(checkpoint: IncrementalHashCheckpoint) {
         hasher.updateDigest(fromCheckpoint(checkpoint));
       },
       checkpoint() {
@@ -72,28 +74,31 @@ const createIncrementalJsonHasher = (key: PolyHashKey): IncrementalJsonHasher =>
       },
     };
   },
-  finalize(checkpoint: IncrementalJsonHashCheckpoint) {
+  finalize(checkpoint: IncrementalHashCheckpoint) {
     return `${HASH_OUTPUT_PREFIX}${finalizePolyHashHex(key, fromCheckpoint(checkpoint))}`;
   },
 });
 
 export const validateStoredOpenAIResponsesBlobHash = (
   hex: string,
-  jsonEscapedByteLength: number,
+  textByteLength: number,
 ): void => {
-  parsePolyHashDigestHex(hex, jsonEscapedByteLength);
+  parsePolyHashDigestHex(hex, textByteLength);
 };
 
 export const createInternalOpenAIResponsesHasher = (
   serverSecret: string,
 ): InternalOpenAIResponsesHasher => {
-  const key = derivePolyHashKey(serverSecretBytes(parseServerSecret(serverSecret)), RESPONSES_POLY_HASH_DOMAIN);
-  const incrementalJsonHasher = createIncrementalJsonHasher(key);
+  const key = derivePolyHashKey(
+    deriveServerSecretSubkey(serverSecret, 'responses-content'),
+    RESPONSES_POLY_HASH_DOMAIN,
+  );
+  const incrementalHasher = createIncrementalByteHasher(key);
 
-  const hashJson = (value: unknown): string => {
-    const stream = incrementalJsonHasher.create();
-    stream.writeText(JSON_HASH_DOMAIN_PREFIX);
-    writeCanonicalJson(value, stream);
+  const hashValue = (value: unknown): string => {
+    const stream = incrementalHasher.create();
+    stream.writeBytes(CANONICAL_HASH_DOMAIN_PREFIX);
+    writeValueToHashStream(value, stream);
     return stream.finalize();
   };
 
@@ -105,29 +110,21 @@ export const createInternalOpenAIResponsesHasher = (
       expected.id !== actual.id
       || expected.apiKeyId !== actual.apiKeyId
       || expected.itemHash !== actual.itemHash
-      || hashJson(expected.payload) !== hashJson(actual.payload)
+      || hashValue(expected.payload) !== hashValue(actual.payload)
     ) {
       throw new Error(`OpenAI Responses item id collision: ${expected.id}`);
     }
   };
 
   return {
-    incrementalJsonHasher,
-    hashJson,
+    incrementalHasher,
+    hashValue,
     assertSameItem,
-    digestBase64(base64: string): string {
-      return formatPolyHashDigestHex(hashUtf8String(key, base64));
+    digestText(text: string): string {
+      return formatPolyHashDigestHex(hashUtf8String(key, text));
     },
-    digestUtf8JsonEscaped(text: string): { readonly jsonEscapedByteLength: number; readonly jsonEscapedHash: string } {
-      const hasher = createPolyHasher(key);
-      writeJsonStringContent(text, chunk => {
-        hasher.updateUtf8String(chunk);
-      });
-      const digest = hasher.digest();
-      return {
-        jsonEscapedByteLength: digest.byteLength,
-        jsonEscapedHash: formatPolyHashDigestHex(digest),
-      };
+    digestBytes(bytes: Uint8Array): string {
+      return formatPolyHashDigestHex(hashBytes(key, bytes));
     },
   };
 };
@@ -137,8 +134,8 @@ export const createOpenAIResponsesContentHasher = (
 ): OpenAIResponsesContentHasher => {
   const internal = createInternalOpenAIResponsesHasher(serverSecret);
   return {
-    incrementalJsonHasher: internal.incrementalJsonHasher,
-    hashJson: internal.hashJson,
+    incrementalHasher: internal.incrementalHasher,
+    hashValue: internal.hashValue,
     assertSameItem: internal.assertSameItem,
   };
 };

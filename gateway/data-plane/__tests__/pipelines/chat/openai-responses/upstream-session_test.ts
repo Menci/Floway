@@ -165,7 +165,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     });
 
     // Separate deterministic run verifying identical prompt + identical upstream reply
-    // under two distinct serverSecrets produces distinct stored `v2:` prefix hashes.
+    // under two distinct serverSecrets produces distinct stored `v3:` prefix hashes.
     const sameReplyHashes: string[] = [];
     const envSecretA = createTestPipelineEnv({
       auth: { apiKey: makeTestApiKey({ id: 'key_sec_a', key: 'sk-sec-a', serverSecret: 'aa'.repeat(32) }) },
@@ -194,8 +194,8 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(rB.response.status, rB.bodyText).toBe(200);
     });
     expect(sameReplyHashes).toHaveLength(2);
-    expect(sameReplyHashes[0]).toMatch(/^v2:[0-9a-f]{64}$/);
-    expect(sameReplyHashes[1]).toMatch(/^v2:[0-9a-f]{64}$/);
+    expect(sameReplyHashes[0]).toMatch(/^v3:[0-9a-f]{64}$/);
+    expect(sameReplyHashes[1]).toMatch(/^v3:[0-9a-f]{64}$/);
     expect(sameReplyHashes[0]).not.toBe(sameReplyHashes[1]);
   });
 
@@ -379,7 +379,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     });
   });
 
-  it('matches Mode 2 stateful prefix with 0 FileStore reads on lazy v2 items and streams byte-identically on mismatch fallback', async () => {
+  it('matches Mode 2 stateful prefix with 0 FileStore reads on lazy v3 items and streams byte-identically on mismatch fallback', async () => {
     const db = await createSqliteTestDb();
     const files = new MemoryFileStore();
     const repo = new SqlRepo(db, files);
@@ -429,7 +429,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
         ...(prev !== undefined ? { previousResponseId: prev } : {}),
       });
     }, async () => {
-      // Turn 1: large image + large UTF-8 text stored via responses_items v2 blobs & chained upstream.
+      // Turn 1: large image + large UTF-8 text stored via responses_items v3 blobs & chained upstream.
       const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
         body: {
           model: 'gpt-test',

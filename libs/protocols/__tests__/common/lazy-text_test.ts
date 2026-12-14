@@ -18,7 +18,6 @@ import {
   matchInlineDataUrlPrefix,
   parseJSONWithRawNumbers,
   strictBinaryLazyBase64DecodedByteLength,
-  writeJsonStringContent,
   type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
@@ -35,13 +34,8 @@ const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
   return encodeHex(new Uint8Array(digest));
 };
 
-const jsonEscapedByteLength = (text: string): number => {
-  let len = 0;
-  writeJsonStringContent(text, chunk => {
-    len += textEncoder.encode(chunk).byteLength;
-  });
-  return len;
-};
+const jsonEscapedByteLength = (text: string): number =>
+  textEncoder.encode(JSON.stringify(text).slice(1, -1)).byteLength;
 
 const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: ExternalBlobRef; bytes: Uint8Array }> => {
   const bytes = textEncoder.encode(text);
@@ -174,17 +168,6 @@ describe('LazyText pure-data rope', () => {
 
     expect(matchInlineDataUrlPrefix('https://example.com/a.png')).toBeNull();
     expect(matchInlineDataUrlPrefix(createLazyText([{ kind: 'blob', blob }]))).toBeNull();
-  });
-
-  it('matches JSON.stringify escaping across quotes, controls, emojis, lone surrogates, and 32 KiB chunk boundaries', () => {
-    const boundaryStr = `${'a'.repeat(32 * 1024 - 1)}😀\n"\\${'\u0000\u001f\ud800\udfff'}中文`;
-    for (const sample of ['', 'plain-ascii', 'line1\n"quote"\\slash\t\r\b\f', boundaryStr]) {
-      let out = '';
-      writeJsonStringContent(sample, chunk => {
-        out += chunk;
-      });
-      expect(out).toBe(JSON.stringify(sample).slice(1, -1));
-    }
   });
 
   it('unspills utf8 and base64-binary blobs, deduplicates repeated keys, preserves untouched references and JSON.rawJSON, and fails fast on missing/corrupt blobs', async () => {

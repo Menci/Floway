@@ -1,4 +1,4 @@
-import type { IncrementalJsonHasher } from '@floway-dev/protocols/common';
+import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-responses';
 
 export interface UpstreamResponsesSessionMatch {
   readonly prefixHash: string;
@@ -16,11 +16,11 @@ export interface UpstreamResponsesSessionRecord {
 
 // Caller-scoped persistence contract for upstream OpenAI Responses prefix
 // chaining (`previous_response_id`). Hosts bind caller isolation (such as a
-// gateway API key) and its keyed `IncrementalJsonHasher` when constructing
+// gateway API key) and its keyed `IncrementalByteHasher` when constructing
 // `UpstreamServices`, keeping upstream packages decoupled from auth, hashing
 // primitives, and storage implementations.
 export interface UpstreamResponsesSessionStore {
-  readonly prefixHasher: IncrementalJsonHasher;
+  readonly prefixHasher: IncrementalByteHasher;
   lookupLongestPrefix(
     upstreamId: string,
     candidateHashesDesc: readonly string[],

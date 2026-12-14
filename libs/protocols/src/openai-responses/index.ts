@@ -1092,7 +1092,13 @@ export { openaiResponsesProtocolFrameToSSEFrame } from './to-sse.ts';
 
 export { canonicalizeOpenAIResponsesPayload, isCodexAudioReference } from './canonicalize-payload.ts';
 export {
-  OPENAI_RESPONSES_HISTORY_RECORD_DELIMITER,
+  writeValueToHashStream,
+  type HashByteSink,
+  type IncrementalByteHasher,
+  type IncrementalHashCheckpoint,
+  type IncrementalHashStream,
+} from './hash-framing.ts';
+export {
   advanceOpenAIResponsesCanonicalHistory,
   createOpenAIResponsesCanonicalHistoryCursor,
   createOpenAIResponsesCanonicalHistoryState,

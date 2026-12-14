@@ -101,7 +101,7 @@ export const anthropicMessagesCountTokensRoute = defineHttpRoute(
         unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages/count_tokens'),
       }),
       createUnwrapAffinityStage('anthropicMessagesCountTokens', {
-        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services)),
+        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services.auth)),
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
       applyChatTranslationDumpStage,

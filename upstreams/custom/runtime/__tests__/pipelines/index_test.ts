@@ -6,7 +6,7 @@ import { getHeader, getHeaders, isSecret, unwrapSecret } from '@floway-dev/pipel
 import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
 import type { HttpCaptureRequest } from '@floway-dev/upstream';
 import {
-  stubIncrementalJsonHasher,
+  stubIncrementalByteHasher,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
@@ -155,7 +155,7 @@ describe('customPipelines', () => {
   test('openaiResponses chains stored turns scoped by ingressHeadersRules and disables session when retention is 0 or store-false flag is enabled', async () => {
     const rows = new Map<string, { prefixHash: string; responseId: string; expiresAt: number }>();
     const responsesSession = {
-      prefixHasher: stubIncrementalJsonHasher('custom-test-secret'),
+      prefixHasher: stubIncrementalByteHasher('custom-test-secret'),
       lookupLongestPrefix: async (_upstreamId: string, hashes: readonly string[], nowMs: number) => {
         for (const h of hashes) {
           const row = rows.get(h);

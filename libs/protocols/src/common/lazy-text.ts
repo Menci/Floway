@@ -9,9 +9,11 @@ export interface ExternalBlobRef {
   readonly encoding: ExternalBlobEncoding;
   readonly rawByteLength: number;
   readonly textByteLength: number;
+  // Precomputed JSON-escaped UTF-8 byte length used by streaming HTTP JSON
+  // egress to emit exact `Content-Length` without reading external blobs.
   readonly jsonEscapedByteLength: number;
   readonly sha256: string;
-  readonly jsonEscapedHash?: string;
+  readonly textHash?: string;
 }
 
 export type LazyTextChunk =
@@ -49,12 +51,8 @@ export interface InlineDataUrlMatch<TRest extends TextValue = TextValue> {
   readonly rest: TRest;
 }
 
-const JSON_STRING_ESCAPE_CHUNK_CHARS = 32 * 1024;
-// Strings without quotes, backslashes, ASCII control chars, or UTF-16 surrogates
-// need no JSON escaping and can be framed directly without copying multi-MB values.
-const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f\ud800-\udfff]/;
 const INLINE_BASE64_DATA_URL_PREFIX = /^data:([!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+)(?:;[^,;]*)*;base64,$/i;
-// Preserve leading U+FEFF verbatim to invert TextEncoder.encode() and match jsonEscapedByteLength.
+// Preserve leading U+FEFF verbatim to invert TextEncoder.encode() faithfully.
 const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const jsonWithRawCheck = JSON as typeof JSON & { isRawJSON?: (value: unknown) => boolean };
 
@@ -330,36 +328,6 @@ export function matchInlineDataUrlPrefix(value: TextValue): InlineDataUrlMatch |
     rest,
   };
 }
-
-// Streams JSON-escaped string content (excluding surrounding quotes) in fixed
-// slices while keeping UTF-16 surrogate pairs intact across slice boundaries.
-export const writeJsonStringContent = (
-  value: string,
-  write: (chunk: string) => void,
-): void => {
-  if (value.length === 0) return;
-  if (!NEEDS_JSON_ESCAPE_PATTERN.test(value)) {
-    write(value);
-    return;
-  }
-  if (value.length < JSON_STRING_ESCAPE_CHUNK_CHARS) {
-    write(JSON.stringify(value).slice(1, -1));
-    return;
-  }
-  for (let offset = 0; offset < value.length;) {
-    let end = Math.min(value.length, offset + JSON_STRING_ESCAPE_CHUNK_CHARS);
-    if (end < value.length) {
-      const lastCode = value.charCodeAt(end - 1);
-      const nextCode = value.charCodeAt(end);
-      if (lastCode >= 0xd800 && lastCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
-        end += 1;
-      }
-    }
-    const escaped = JSON.stringify(value.slice(offset, end));
-    write(escaped.slice(1, -1));
-    offset = end;
-  }
-};
 
 export const containsLazyText = (value: unknown): boolean => {
   if (value === null || typeof value !== 'object') return false;

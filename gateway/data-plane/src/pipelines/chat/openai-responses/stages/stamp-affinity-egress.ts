@@ -36,7 +36,7 @@ export const stampOpenAIResponsesAffinityEgressStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
     const options: AffinityEgressOptions = {
-      codec: affinityCodecFor(scope.services),
+      codec: affinityCodecFor(scope.services.auth),
       affinity: affinityIdentity(req.upstream, req.model, req.candidate.rules),
     };
     const { head, body } = res.response.value;

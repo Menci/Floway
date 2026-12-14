@@ -67,7 +67,7 @@ const geminiGenerateContentGeneratePipeline = compose({
       unsupportedModelError: geminiGenerateContentUnsupportedModelError('generate'),
     }),
     createUnwrapAffinityStage('geminiGenerateContent', {
-      unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services)),
+      unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services.auth)),
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
     }),
     applyChatTranslationDumpStage,

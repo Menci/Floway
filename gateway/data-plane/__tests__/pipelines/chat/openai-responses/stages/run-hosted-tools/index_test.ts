@@ -1130,14 +1130,14 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         id: 'msg_lazy_img',
         apiKeyId: apiKey.id,
         payload: { item: imgItem },
-        itemHash: contentHasher.hashJson(imgItem),
+        itemHash: contentHasher.hashValue(imgItem),
         refreshedAt,
       },
       {
         id: 'ig_prior_lazy',
         apiKeyId: apiKey.id,
         payload: { item: priorCallItem },
-        itemHash: contentHasher.hashJson(priorCallItem),
+        itemHash: contentHasher.hashValue(priorCallItem),
         refreshedAt,
       },
     ], 0);
@@ -1297,10 +1297,10 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     };
 
     await repo.openaiResponsesItems.insertMany([
-      { id: 'msg_png', apiKeyId: apiKey.id, payload: { item: pngMsg }, itemHash: contentHasher.hashJson(pngMsg), refreshedAt },
-      { id: 'ig_hist_jpeg', apiKeyId: apiKey.id, payload: { item: jpegHistoryCall }, itemHash: contentHasher.hashJson(jpegHistoryCall), refreshedAt },
-      { id: 'ig_hist_webp', apiKeyId: apiKey.id, payload: { item: webpHistoryCall }, itemHash: contentHasher.hashJson(webpHistoryCall), refreshedAt },
-      { id: 'msg_gif', apiKeyId: apiKey.id, payload: { item: gifMsg }, itemHash: contentHasher.hashJson(gifMsg), refreshedAt },
+      { id: 'msg_png', apiKeyId: apiKey.id, payload: { item: pngMsg }, itemHash: contentHasher.hashValue(pngMsg), refreshedAt },
+      { id: 'ig_hist_jpeg', apiKeyId: apiKey.id, payload: { item: jpegHistoryCall }, itemHash: contentHasher.hashValue(jpegHistoryCall), refreshedAt },
+      { id: 'ig_hist_webp', apiKeyId: apiKey.id, payload: { item: webpHistoryCall }, itemHash: contentHasher.hashValue(webpHistoryCall), refreshedAt },
+      { id: 'msg_gif', apiKeyId: apiKey.id, payload: { item: gifMsg }, itemHash: contentHasher.hashValue(gifMsg), refreshedAt },
     ], 0);
     await repo.openaiResponsesSnapshots.insert({
       id: 'resp_lazy_supported',
@@ -1634,10 +1634,10 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       }],
     };
     await repo.openaiResponsesItems.insertMany([
-      { id: 'msg_mislabeled_gif', apiKeyId: apiKey.id, payload: { item: mislabeledGifMsg }, itemHash: contentHasher.hashJson(mislabeledGifMsg), refreshedAt },
-      { id: 'msg_utf8_wrapped_png', apiKeyId: apiKey.id, payload: { item: utf8WrappedPngMsg }, itemHash: contentHasher.hashJson(utf8WrappedPngMsg), refreshedAt },
-      { id: 'add_lazy_mask', apiKeyId: apiKey.id, payload: { item: lazyMaskToolsItem }, itemHash: contentHasher.hashJson(lazyMaskToolsItem), refreshedAt },
-      { id: 'add_invalid_lazy_mask', apiKeyId: apiKey.id, payload: { item: invalidLazyMaskToolsItem }, itemHash: contentHasher.hashJson(invalidLazyMaskToolsItem), refreshedAt },
+      { id: 'msg_mislabeled_gif', apiKeyId: apiKey.id, payload: { item: mislabeledGifMsg }, itemHash: contentHasher.hashValue(mislabeledGifMsg), refreshedAt },
+      { id: 'msg_utf8_wrapped_png', apiKeyId: apiKey.id, payload: { item: utf8WrappedPngMsg }, itemHash: contentHasher.hashValue(utf8WrappedPngMsg), refreshedAt },
+      { id: 'add_lazy_mask', apiKeyId: apiKey.id, payload: { item: lazyMaskToolsItem }, itemHash: contentHasher.hashValue(lazyMaskToolsItem), refreshedAt },
+      { id: 'add_invalid_lazy_mask', apiKeyId: apiKey.id, payload: { item: invalidLazyMaskToolsItem }, itemHash: contentHasher.hashValue(invalidLazyMaskToolsItem), refreshedAt },
     ], 0);
     await repo.openaiResponsesSnapshots.insert({
       id: 'resp_lazy_mask_only',
