@@ -27,7 +27,6 @@ import {
   type HttpResponseHead,
   type OperationStreamError,
   type ProtocolOp,
-  type ProtocolOperationError,
   type ProtocolOperationResult,
   type ProtocolOpMap,
   type ProtocolResponse,
@@ -45,9 +44,9 @@ type RecordMeteringBaseNeeds<Op extends ProtocolOp> = {
 
 // Unified metering, TTFT, and performance stage sitting at the upstream
 // attempt boundary. Every non-aborted failure passing through this stage
-// records an upstream attempt failure (`errorsNoOutput`) unless
-// `skipErrorMetering` returns true, and `'outbound.http.dialStartedAt'` is
-// consumed here solely to compute streaming TTFT.
+// records an upstream attempt failure (`errorsNoOutput`), and
+// `'outbound.http.dialStartedAt'` is consumed here solely to compute streaming
+// TTFT.
 export const createRecordMeteringStage = <
   Op extends ProtocolOp,
   const ExtraNeeds extends TypedKeySpec = Record<never, never>,
@@ -66,10 +65,6 @@ export const createRecordMeteringStage = <
     readonly isInBandError?: [ProtocolStreamEvent<Op>] extends [never]
       ? never
       : (event: ProtocolStreamEvent<Op>) => boolean;
-    readonly skipErrorMetering?: (
-      error: ProtocolOperationError<Op>,
-      request: PickTypedSpec<ExtraNeeds>,
-    ) => boolean;
     readonly usage?: MeteringUsageOptions<Op>;
   },
 ) => {
@@ -114,9 +109,6 @@ export const createRecordMeteringStage = <
       );
 
       if (!response.ok) {
-        if (options.skipErrorMetering?.(response.error, req as unknown as PickTypedSpec<ExtraNeeds>)) {
-          return rest;
-        }
         const errorHead = response.error.kind === 'aborted' ? null : (response.error.head ?? null);
         const context: MeteringUsageContext<Op, HttpResponseHead | null> = {
           upstream,

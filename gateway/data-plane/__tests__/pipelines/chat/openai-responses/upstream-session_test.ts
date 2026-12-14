@@ -6,6 +6,7 @@ import {
   createTestPipelineEnv,
   makeTestApiKey,
   makeTestCustomUpstreamConfig,
+  makeTestUpstreamModel,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
@@ -450,9 +451,6 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       const blobCount = (await db.prepare('SELECT COUNT(*) AS count FROM responses_item_blobs').first<{ count: number }>())?.count;
       expect(blobCount).toBe(2);
 
-      // Clear direct upstream links so Turn 2 exercises prefix-matched session lookup.
-      await repo.openaiResponsesUpstreamLinks.delete(apiKey.id, t1Id);
-
       // Turn 2: Mode 2 stateful hit must perform ZERO FileStore reads!
       getSpy.mockClear();
       getStreamSpy.mockClear();
@@ -472,8 +470,6 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(wireBodies).toHaveLength(2);
       expect(wireBodies[1]!.previous_response_id).toBe('resp_up_1');
       expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'Tiny follow-up 2' }]);
-
-      await repo.openaiResponsesUpstreamLinks.delete(apiKey.id, t2Id);
 
       // Turn 3: Upstream previous_response_not_found triggers stateless retry,
       // streaming spilled blobs from FileStore via getStream and sending exact byte-identical full payload!
@@ -885,6 +881,217 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(t2.response.status, t2.bodyText).toBe(500);
       expect(t2.bodyText).toContain('External lazy-text blob missing');
       expect(calledHosts).toEqual(['primary.example.test']);
+    });
+  });
+
+  it('keeps history-sensitive shapers and shims consistent on previous_response_id with zero blob reads, and replays full history on cross-turn tool-name collision', async () => {
+    const db = await createSqliteTestDb();
+    const files = new MemoryFileStore();
+    const repo = new SqlRepo(db, files);
+    const apiKey = makeTestApiKey({ id: 'key_hist_shims', key: 'sk-hist-shims', serverSecret: '66'.repeat(32) });
+    await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 86400 });
+
+    await seedUpstreamModel(repo, {
+      config: statefulConfig(3600),
+      model: {
+        options: {
+          ...makeTestUpstreamModel().options,
+          emptyToolsToolChoiceNone: true,
+          openaiResponsesCustomTools: 'shim',
+          openaiResponsesCollaboration: 'shim',
+          openaiResponsesNullUnresolvedFunctionCallNamespace: true,
+          inlineSystem: 'rewrite-all',
+        },
+      },
+    });
+
+    const makeEnv = () => createTestPipelineEnv({
+      auth: {
+        apiKey,
+        clientSettings: resolveClientSettings({ key: { openaiResponsesRetentionSeconds: 86400 } }),
+      },
+      repo,
+      fileStore: files,
+    });
+
+    const largeText = `History shim large payload 中文\n${'shim-blob-line\n'.repeat(2_500)}`;
+    const imageBytes = new Uint8Array(36 * 1024);
+    for (let i = 0; i < imageBytes.length; i++) imageBytes[i] = (i * 29 + 11) & 0xff;
+    const largeImageUrl = `data:image/png;base64,${encodeBase64(imageBytes)}`;
+
+    const wireBodies: Record<string, unknown>[] = [];
+    await withMockedFetch(async request => {
+      const parsed = await request.json() as Record<string, unknown>;
+      wireBodies.push(parsed);
+      const n = wireBodies.length;
+      const prev = typeof parsed.previous_response_id === 'string' ? parsed.previous_response_id : undefined;
+      if (n === 2) {
+        return sseFor({
+          responseId: 'resp_hist_2',
+          ...(prev !== undefined ? { previousResponseId: prev } : {}),
+          output: [
+            {
+              type: 'function_call',
+              id: 'fc_patch_2',
+              call_id: 'call_patch_2',
+              name: 'apply_patch',
+              arguments: JSON.stringify({ input: '*** Begin Patch\n' }),
+              status: 'completed',
+            },
+            {
+              type: 'function_call',
+              id: 'fc_collab_2',
+              call_id: 'call_collab_2',
+              name: 'spawn_agent',
+              namespace: 'collaboration-optimize',
+              arguments: JSON.stringify({ message: 'hi' }),
+              status: 'completed',
+            },
+          ],
+        });
+      }
+      return sseFor({
+        responseId: `resp_hist_${n}`,
+        ...(prev !== undefined ? { previousResponseId: prev } : {}),
+        output: [textMessage(`msg_hist_${n}`, `History reply ${n}`)],
+      });
+    }, async () => {
+      const getSpy = vi.spyOn(files, 'get');
+      const getStreamSpy = vi.spyOn(files, 'getStream');
+
+      // Turn 1: spill large text + image alongside additional_tools carrying custom, collaboration, and ordinary namespace tools.
+      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          tools: [],
+          input: [
+            {
+              type: 'message',
+              role: 'user',
+              content: [
+                { type: 'input_text', text: largeText },
+                { type: 'input_image', image_url: largeImageUrl, detail: 'auto' },
+              ],
+            },
+            {
+              type: 'additional_tools',
+              tools: [
+                { type: 'custom', name: 'apply_patch', description: 'Apply a patch' },
+                {
+                  type: 'namespace',
+                  name: 'collaboration',
+                  description: 'Collaboration tools',
+                  tools: [{
+                    type: 'function',
+                    name: 'spawn_agent',
+                    description: 'Spawn agent',
+                    parameters: { type: 'object', properties: { message: { type: 'string' } } },
+                  }],
+                },
+                {
+                  type: 'namespace',
+                  name: 'mcp_tools',
+                  description: 'MCP tools',
+                  tools: [{
+                    type: 'function',
+                    name: 'search_docs',
+                    description: 'Search docs',
+                    parameters: { type: 'object', properties: {} },
+                  }],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      expect(t1.response.status, t1.bodyText).toBe(200);
+      const t1Id = (JSON.parse(t1.bodyText) as { id: string }).id;
+      expect(wireBodies[0]!.tool_choice).not.toBe('none');
+
+      // Turn 2: continuation sees full expanded skeleton history without reading any spilled blobs,
+      // while still hitting the cached post-shaping upstream prefix and sending only Turn 2's suffix.
+      getSpy.mockClear();
+      getStreamSpy.mockClear();
+      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t1Id,
+          tools: [],
+          input: [
+            { type: 'message', role: 'system', content: 'Mid-turn system instruction' },
+            { type: 'function_call', call_id: 'call_bare_1', name: 'search_docs', arguments: '{}' },
+            { type: 'function_call_output', call_id: 'call_bare_1', output: 'docs result' },
+            { type: 'message', role: 'user', content: 'Use patch and collaboration' },
+          ],
+        },
+      });
+      expect(t2.response.status, t2.bodyText).toBe(200);
+      expect(getSpy).not.toHaveBeenCalled();
+      expect(getStreamSpy).not.toHaveBeenCalled();
+
+      const wire2 = wireBodies[1]!;
+      expect(wire2.previous_response_id).toBe('resp_hist_1');
+      expect(wire2.tool_choice).not.toBe('none');
+      const wire2Input = wire2.input as Array<Record<string, unknown>>;
+      expect(wire2Input).toHaveLength(4);
+      expect(wire2Input[0]).toMatchObject({ type: 'message', role: 'user' });
+      expect(wire2Input[1]).toMatchObject({ type: 'function_call', name: 'search_docs', namespace: null });
+
+      const t2Parsed = JSON.parse(t2.bodyText) as { id: string; output: Array<Record<string, unknown>> };
+      expect(t2Parsed.output.filter(item => item.type !== 'reasoning')).toEqual([
+        expect.objectContaining({
+          type: 'custom_tool_call',
+          name: 'apply_patch',
+          input: '*** Begin Patch\n',
+        }),
+        expect.objectContaining({
+          type: 'function_call',
+          name: 'spawn_agent',
+          namespace: 'collaboration',
+        }),
+      ]);
+
+      // Turn 3: introducing a top-level function tool named `apply_patch` collides with Turn 1's custom tool,
+      // shifting its lowered wire name to `apply_patch_2` across history so the post-shaping prefix cleanly misses
+      // and replays the consistent full history with streamed (never get()) spilled blobs.
+      getSpy.mockClear();
+      getStreamSpy.mockClear();
+      const t3 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: true,
+          previous_response_id: t2Parsed.id,
+          tools: [{
+            type: 'function',
+            name: 'apply_patch',
+            description: 'Function tool colliding with earlier custom tool',
+            parameters: { type: 'object', properties: {} },
+          }],
+          input: [
+            { type: 'custom_tool_call_output', call_id: 'call_patch_2', output: 'patched' },
+            { type: 'function_call_output', call_id: 'call_collab_2', output: 'spawned' },
+          ],
+        },
+      });
+      expect(t3.response.status, t3.bodyText).toBe(200);
+      expect(getSpy).not.toHaveBeenCalled();
+      expect(getStreamSpy).toHaveBeenCalledTimes(2);
+
+      const wire3 = wireBodies[2]!;
+      expect(wire3.previous_response_id).toBeUndefined();
+      const wire3Input = wire3.input as Array<Record<string, unknown>>;
+      const loweredAddTools = wire3Input.find(item => item.type === 'additional_tools') as
+        | { tools: Array<Record<string, unknown>> }
+        | undefined;
+      expect(loweredAddTools?.tools[0]).toMatchObject({ type: 'function', name: 'apply_patch_2' });
+      const loweredPatchCall = wire3Input.find(item => item.call_id === 'call_patch_2');
+      expect(loweredPatchCall).toMatchObject({ type: 'function_call', name: 'apply_patch_2' });
     });
   });
 });

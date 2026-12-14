@@ -1,4 +1,3 @@
-import { requireChanges } from '../sql-batch.ts';
 import type {
   StoredUpstreamResponsesState,
   UpstreamResponsesStateMatch,
@@ -15,6 +14,14 @@ interface UpstreamResponsesStateLookupRow {
 // Guard the recursive ancestor walk against corrupted cycles while remaining
 // well above any realistic conversation turn count between compactions.
 const MAX_ANCESTOR_DELETE_DEPTH = 1000;
+
+const requireChanges = (
+  result: { readonly meta: { readonly changes?: number } } | undefined,
+  label: string,
+): number => {
+  if (result?.meta.changes === undefined) throw new Error(`SQLite driver omitted meta.changes for ${label}`);
+  return result.meta.changes;
+};
 
 export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo {
   constructor(private readonly db: SqlDatabase) {}
@@ -109,23 +116,6 @@ export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo
       )
       .run();
     return requireChanges(result, `upstreamResponsesState.deleteAncestors(${upstreamId}, ${apiKeyId})`);
-  }
-
-  async deleteByResponseId(
-    upstreamId: string,
-    apiKeyId: string,
-    responseId: string,
-  ): Promise<number> {
-    const result = await this.db
-      .prepare(
-        `DELETE FROM upstream_responses_state
-         WHERE upstream_id = ?
-           AND api_key_id = ?
-           AND response_id = ?`,
-      )
-      .bind(upstreamId, apiKeyId, responseId)
-      .run();
-    return requireChanges(result, `upstreamResponsesState.deleteByResponseId(${upstreamId}, ${apiKeyId})`);
   }
 
   async deleteExpiredBatch(nowMs: number, limit: number): Promise<number> {

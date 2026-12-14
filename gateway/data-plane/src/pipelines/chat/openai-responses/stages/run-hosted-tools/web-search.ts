@@ -8,10 +8,6 @@ import type {
   HostedToolRegistration,
 } from './index.ts';
 import { getCompiledDataPlane } from '../../../../compiled.ts';
-import {
-  isHostedWebSearchTool,
-  webSearchHostedToolEnabled,
-} from '../../lib/hosted-tools.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import { shortId } from '@floway-dev/gateway-runtime';
 import { normalizeDomainEntry, truncatePreservingCodePoints } from '@floway-dev/gateway-web-search';
@@ -53,6 +49,10 @@ import {
   type OpenAIResponsesWebSearchTool,
 } from '@floway-dev/protocols/openai-responses';
 import { formatBufferedBodySnippet, type OperationError } from '@floway-dev/upstream';
+
+// https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_tool.py
+// https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_preview_tool.py
+const WEB_SEARCH_HOSTED_TYPES: ReadonlySet<string> = new Set<string>(WEB_SEARCH_HOSTED_TYPE_NAMES);
 
 const SHIM_TOOL_NAME = 'web_search';
 
@@ -240,6 +240,9 @@ const buildShimFunctionTool = (
     strict: false,
   };
 };
+
+const isHostedWebSearchTool = (tool: OpenAIResponsesTool<TextValue>): tool is OpenAIResponsesWebSearchTool =>
+  typeof tool.type === 'string' && WEB_SEARCH_HOSTED_TYPES.has(tool.type);
 
 // https://github.com/openai/openai-python/blob/main/src/openai/types/responses/web_search_tool.py
 const recognizeWebSearchTool = (raw: OpenAIResponsesTool<TextValue>): OpenAIResponsesWebSearchTool | undefined => {
@@ -748,7 +751,7 @@ const planShimSlot = (args: {
 
 export const webSearchHostedTool: HostedToolRegistration = async ({ payload, model, scope }) => {
   const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
-  if (!webSearchHostedToolEnabled(targetApi, model.options)) {
+  if (targetApi === 'openaiResponses' && model.options.openaiResponsesWebSearch !== 'shim') {
     return { type: 'inactive' };
   }
 

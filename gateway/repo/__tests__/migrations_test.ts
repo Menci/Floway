@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { migrationSqlByFilename } from './test-sqlite.ts';
+import { createSqliteTestDb, migrationSqlByFilename } from './test-sqlite.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 // Migration filenames must start with a unique NNNN_ prefix so lexical order
@@ -23,4 +23,20 @@ test('every migration file has a unique numeric prefix', () => {
     .filter(([prefix, bucket]) => bucket.length > 1 && !KNOWN_DUPLICATE_PREFIXES.has(prefix))
     .map(([, bucket]) => bucket);
   assertEquals(collisions, [], `duplicate migration numbers: ${JSON.stringify(collisions)}`);
+});
+
+test('migration 0114 drops responses_upstream_links and its response-id index while preserving snapshot and prefix-state tables', async () => {
+  const db = await createSqliteTestDb();
+  const dropped = await db.prepare(
+    `SELECT type, name FROM sqlite_master
+     WHERE name IN ('responses_upstream_links', 'idx_upstream_responses_state_response')`,
+  ).all<{ type: string; name: string }>();
+  assertEquals(dropped.results, []);
+
+  const kept = await db.prepare(
+    `SELECT name FROM sqlite_master
+     WHERE type = 'table' AND name IN ('responses_snapshots', 'upstream_responses_state')
+     ORDER BY name`,
+  ).all<{ name: string }>();
+  assertEquals(kept.results.map(row => row.name), ['responses_snapshots', 'upstream_responses_state']);
 });
