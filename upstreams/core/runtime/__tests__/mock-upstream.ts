@@ -1,5 +1,4 @@
 import { STUB_UPSTREAM_OPTIONS } from './testing.ts';
-import type { CodexModelMetadata } from '../src/codex.ts';
 import { fetchUpstreamModels } from '../src/models-fetch.ts';
 import { PROTOCOL_OPS, type ProtocolOp } from '../src/pipeline/ops.ts';
 import {
@@ -57,7 +56,6 @@ export interface MockUpstreamConfig {
     readonly enabled?: boolean;
     readonly endpoint?: string;
   };
-  readonly codexMetadata?: Record<string, CodexModelMetadata>;
   readonly openaiResponsesRetentionSeconds?: number;
 }
 
@@ -72,7 +70,6 @@ export interface MockModelListItem {
   readonly rerankTarget?: UpstreamModel['rerankTarget'];
   readonly decisionTarget?: UpstreamModel['decisionTarget'];
   readonly opaqueBlobCompatibilityScope?: UpstreamModel['opaqueBlobCompatibilityScope'];
-  readonly codexMetadata?: CodexModelMetadata;
 }
 
 const DEFAULT_MOCK_BASE_URL = 'https://mock-upstream.example.com';
@@ -461,7 +458,6 @@ export interface MockUpstreamRegistrationOptions {
   readonly requiresNetworkForModels?: UpstreamRegistration['requiresNetworkForModels'];
   readonly sameRemoteConnection?: UpstreamRegistration['sameRemoteConnection'];
   readonly runScheduledTask?: UpstreamRegistration['runScheduledTask'];
-  readonly codexModelMetadata?: UpstreamRegistration['codexModelMetadata'];
 }
 
 export const createMockUpstreamRegistration = (
@@ -524,7 +520,6 @@ export const createMockUpstreamRegistration = (
     getModels: options.getModels ?? defaultGetModels,
     ...(projectManual ? { projectManualModels: projectManual } : {}),
     ...(options.runScheduledTask ? { runScheduledTask: options.runScheduledTask } : {}),
-    ...(options.codexModelMetadata ? { codexModelMetadata: options.codexModelMetadata } : {}),
   };
 };
 

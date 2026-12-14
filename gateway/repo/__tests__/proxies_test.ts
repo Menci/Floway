@@ -6,7 +6,7 @@ import { saveUpstreamForTest } from './upstreams.ts';
 import { SqlRepo } from '../src/sql.ts';
 import type { Repo } from '../src/types.ts';
 import { assertEquals } from '@floway-dev/test-utils';
-import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream-shared';
 
 // Both backends must agree on the proxies repo contract.
 // Memory drives the unit tests by default, but the production deployments

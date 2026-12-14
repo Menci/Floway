@@ -1,9 +1,7 @@
-import { sha256 } from '@noble/hashes/sha2.js';
-
 import { HttpBodySourceError, type ReplayableBody } from '@floway-dev/http';
+import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
 import {
   encodeBase64,
-  encodeHex,
   isLazyText,
   isRawNumber,
   writeJsonStringContent,
@@ -258,8 +256,6 @@ interface PrefetchSlot {
 interface ActiveBlobState {
   readonly blob: ExternalBlobRef;
   readonly reader: ReadableStreamDefaultReader<Uint8Array>;
-  readonly hasher: ReturnType<typeof sha256.create>;
-  rawBytesRead: number;
   emittedBytes: number;
   readonly utf8Decoder: TextDecoder | null;
   readonly base64Remainder: Uint8Array | null;
@@ -486,11 +482,6 @@ const openLazyJsonStream = (
 
   const finalizeActiveBlob = (blobState: ActiveBlobState): void => {
     const { blob } = blobState;
-    if (blobState.rawBytesRead !== blob.rawByteLength) {
-      throw new HttpBodySourceError(
-        `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${blobState.rawBytesRead}`,
-      );
-    }
 
     let utf8Tail = '';
     if (blob.encoding === 'utf8') {
@@ -502,11 +493,6 @@ const openLazyJsonStream = (
           { cause },
         );
       }
-    }
-
-    const actualSha256 = encodeHex(blobState.hasher.digest());
-    if (actualSha256 !== blob.sha256) {
-      throw new HttpBodySourceError(`External lazy-text blob hash mismatch for ${blob.fileKey}`);
     }
 
     if (blob.encoding === 'base64-binary') {
@@ -576,6 +562,9 @@ const openLazyJsonStream = (
               step = await blobState.reader.read();
             } catch (cause) {
               if (closed) return;
+              if (cause instanceof VerifiedBlobError) {
+                throw new HttpBodySourceError(cause.message, { cause: cause.cause ?? cause });
+              }
               throw new HttpBodySourceError(
                 `Failed reading external lazy-text blob stream ${blobState.blob.fileKey}`,
                 { cause },
@@ -593,21 +582,6 @@ const openLazyJsonStream = (
             }
 
             const chunk = step.value;
-            if (!(chunk instanceof Uint8Array)) {
-              throw new HttpBodySourceError(
-                `External lazy-text blob stream yielded a non-Uint8Array chunk: ${blobState.blob.fileKey}`,
-              );
-            }
-            if (chunk.byteLength === 0) continue;
-
-            blobState.rawBytesRead += chunk.byteLength;
-            if (blobState.rawBytesRead > blobState.blob.rawByteLength) {
-              throw new HttpBodySourceError(
-                `External lazy-text blob size mismatch for ${blobState.blob.fileKey}: exceeded expected ${blobState.blob.rawByteLength} bytes`,
-              );
-            }
-            blobState.hasher.update(chunk);
-
             if (blobState.blob.encoding === 'base64-binary') {
               emitBase64Chunk(blobState, chunk, bytes => {
                 emitVerifiedBlobBytes(blobState, bytes);
@@ -667,8 +641,11 @@ const openLazyJsonStream = (
 
           let reader: ReadableStreamDefaultReader<Uint8Array>;
           try {
-            reader = outcome.stream.getReader();
+            reader = verifyBlobStream(outcome.stream, segment.blob).getReader();
           } catch (cause) {
+            if (cause instanceof VerifiedBlobError) {
+              throw new HttpBodySourceError(cause.message, { cause: cause.cause ?? cause });
+            }
             throw new HttpBodySourceError(
               `Failed to acquire reader for external lazy-text blob stream ${segment.blob.fileKey}`,
               { cause },
@@ -678,8 +655,6 @@ const openLazyJsonStream = (
           activeBlob = {
             blob: segment.blob,
             reader,
-            hasher: sha256.create(),
-            rawBytesRead: 0,
             emittedBytes: 0,
             // Preserve leading U+FEFF verbatim to invert `TextEncoder.encode()` and match `jsonEscapedByteLength`.
             utf8Decoder: segment.blob.encoding === 'utf8'

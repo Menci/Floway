@@ -30,6 +30,7 @@ import type {
   PerformanceSliceQuery,
   PerformanceRepo,
   ProxyBackoffRepo,
+  ProxyDialBackoffPolicy,
   ProxyRecord,
   ProxyRepo,
   Repo,
@@ -1549,29 +1550,49 @@ const toProxyRecord = (row: ProxyRow): ProxyRecord => ({
 class SqlProxyBackoffRepo implements ProxyBackoffRepo {
   constructor(private db: SqlDatabase) {}
 
-  async recordDialFailure(proxyId: string, upstreamId: string, errorMessage: string): Promise<void> {
+  async recordDialFailure(
+    proxyId: string,
+    upstreamId: string,
+    errorMessage: string,
+    policy: ProxyDialBackoffPolicy,
+  ): Promise<void> {
+    if (!Number.isSafeInteger(policy.initialDelaySeconds) || policy.initialDelaySeconds < 1) {
+      throw new RangeError(`initialDelaySeconds must be a positive safe integer, got ${policy.initialDelaySeconds}`);
+    }
+    if (!Number.isSafeInteger(policy.maxDelaySeconds) || policy.maxDelaySeconds < policy.initialDelaySeconds) {
+      throw new RangeError(`maxDelaySeconds must be a safe integer >= initialDelaySeconds, got ${policy.maxDelaySeconds}`);
+    }
+    const maxShift = Math.min(30, Math.ceil(Math.log2(policy.maxDelaySeconds / policy.initialDelaySeconds)));
     const now = Math.floor(Date.now() / 1000);
     // SQLite reads RHS column references at the start of the UPDATE, before
     // the increment is applied. So `1 << fail_count` resolves against the
-    // pre-increment value, yielding the 60 * 2^(n-1) schedule when this
-    // call records the n-th consecutive failure. The exponent is clamped
-    // at 6 because anything larger already exceeds the 3600s cap and would
-    // risk integer overflow if a runaway proxy stays broken for thousands
-    // of consecutive calls (the JS mirror in memory.ts wraps at 2^31; SQL
-    // is wider but still finite — capping the exponent keeps both impls
-    // bounded by construction).
+    // pre-increment value, yielding `initialDelaySeconds * 2^(n-1)` capped at
+    // `maxDelaySeconds` when this call records the n-th consecutive failure.
+    // Clamping the shift keeps both SQLite and the JS mirror bounded even if
+    // a broken proxy accumulates thousands of consecutive failures.
     await this.db
       .prepare(
         `INSERT INTO proxy_upstream_backoffs
            (proxy_id, upstream_id, fail_count, expires_at, last_error, last_error_at)
-         VALUES (?, ?, 1, ? + 60, ?, ?)
+         VALUES (?, ?, 1, ? + ?, ?, ?)
          ON CONFLICT (proxy_id, upstream_id) DO UPDATE SET
            fail_count = fail_count + 1,
-           expires_at = ? + min(60 * (1 << min(fail_count, 6)), 3600),
+           expires_at = ? + min(? * (1 << min(fail_count, ?)), ?),
            last_error = excluded.last_error,
            last_error_at = excluded.last_error_at`,
       )
-      .bind(proxyId, upstreamId, now, errorMessage, now, now)
+      .bind(
+        proxyId,
+        upstreamId,
+        now,
+        policy.initialDelaySeconds,
+        errorMessage,
+        now,
+        now,
+        policy.initialDelaySeconds,
+        maxShift,
+        policy.maxDelaySeconds,
+      )
       .run();
   }
 

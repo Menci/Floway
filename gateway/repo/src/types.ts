@@ -22,7 +22,7 @@ import type {
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import type { AliasSelection, AliasTarget, AnnouncedMetadata, ModelKind, ModelPrefixConfig, UserPreferences } from '@floway-dev/protocols/common';
-import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream-shared';
 
 export interface UpstreamModelsCacheError {
   message: string;
@@ -339,9 +339,12 @@ export interface UpstreamModelsWritePayload {
   readonly cacheAction: UpstreamModelsCacheAction;
 }
 
-export interface DueModelsRefreshCandidate {
+export interface EnabledUpstreamModelsCacheRow {
   readonly id: string;
   readonly version: number;
+  readonly kind: UpstreamKind;
+  readonly config: unknown;
+  readonly modelsCache: UpstreamModelsCacheState;
 }
 
 export interface UpstreamInsertInput {
@@ -356,7 +359,7 @@ export interface UpstreamRepo {
   listMeta(): Promise<StoredUpstreamMeta[]>;
   getMetaByIds(ids: readonly string[]): Promise<StoredUpstreamMeta[]>;
   getById(id: string): Promise<StoredUpstreamRecord | null>;
-  listDueModelsRefresh(revision: number, nowMs: number): Promise<DueModelsRefreshCandidate[]>;
+  listEnabledModelsRefreshStates(): Promise<EnabledUpstreamModelsCacheRow[]>;
   reorder(
     expectedIds: readonly string[],
     assignments: readonly { id: string; sortOrder: number }[],
@@ -376,7 +379,7 @@ export interface UpstreamRepo {
   // gateway's own token-rotation work and by the operator-triggered OAuth
   // refresh / probe routes. The repo reads, applies `mutate`, and writes under
   // a CAS, retrying against the winner when it loses; exhausting the retries
-  // throws. See UpstreamsRepoSlim in @floway-dev/upstream for why the change
+  // throws. See UpstreamStateRepo in @floway-dev/upstream for why the change
   // is a function.
   saveState(id: string, mutate: (current: unknown, version: number) => unknown): Promise<void>;
   publishModelsRefresh(input: ModelsRefreshSuccessInput): Promise<number | null>;
@@ -477,8 +480,18 @@ export interface BackoffRow {
   lastErrorAt: number | null;
 }
 
+export interface ProxyDialBackoffPolicy {
+  readonly initialDelaySeconds: number;
+  readonly maxDelaySeconds: number;
+}
+
 export interface ProxyBackoffRepo {
-  recordDialFailure(proxyId: string, upstreamId: string, errorMessage: string): Promise<void>;
+  recordDialFailure(
+    proxyId: string,
+    upstreamId: string,
+    errorMessage: string,
+    policy: ProxyDialBackoffPolicy,
+  ): Promise<void>;
   recordDialSuccess(proxyId: string, upstreamId: string): Promise<void>;
   listForUpstream(upstreamId: string): Promise<BackoffRow[]>;
   listForProxy(proxyId: string): Promise<BackoffRow[]>;

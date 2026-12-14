@@ -21,12 +21,23 @@ import type {
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, User } from '@floway-dev/gateway-repo';
-import { parseServerSecret, parseDisabledPublicModelIdsWire, isDirectFallbackId, normalizeProxyFallbackList, SEED_ADMIN_USER_ID, normalizeUpstreamHue } from '@floway-dev/gateway-repo';
+import { parseServerSecret, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
 import { BILLING_METRICS, canonicalizePricingSelector, normalizeModelPrefix, type BillingMetric, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { parseProxyUri } from '@floway-dev/proxy-shared';
-import { ALL_UPSTREAM_KINDS, normalizeUpstreamMetricIdentity, parseOptionOverridesWire, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import {
+  ALL_UPSTREAM_KINDS,
+  isDirectFallbackId,
+  normalizeProxyFallbackList,
+  normalizeUpstreamHue,
+  normalizeUpstreamMetricIdentity,
+  parseDisabledPublicModelIdsWire,
+  parseOptionOverridesWire,
+  type ProxyFallbackEntry,
+  type UpstreamModelConfig,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 import type { UpstreamControlPlaneRegistry } from '@floway-dev/upstream-control-plane';
 
 export interface SerializedProxy {

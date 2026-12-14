@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 
 import { decodeUpstreamManualModel, decodeUpstreamModel, decodeUpstreamOptionOverrides } from '../../src/upstreams/codecs.ts';
 import { migrationSqlByFilename } from '../test-sqlite.ts';
-import { parseOptionOverridesWire } from '@floway-dev/upstream';
+import { parseOptionOverridesWire } from '@floway-dev/upstream-shared';
 
 const MIGRATION = '0109_upstream_options.sql';
 

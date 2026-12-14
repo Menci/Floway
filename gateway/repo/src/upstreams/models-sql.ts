@@ -11,14 +11,10 @@ import {
 } from './codecs.ts';
 import { serializeStoredConfig, serializeStoredState } from './json.ts';
 import { parseUpstreamHue, parseUpstreamKind } from './parse.ts';
-import { normalizeDisabledPublicModelIds } from '../disabled-public-models.ts';
-import { AUTOMATIC_REFRESH_INTERVAL_MS, storedModelErrorMessage } from '../models-cache-contract.ts';
-import { MODELS_REFRESH_BACKOFF_DELAYS_MS } from '../models-refresh-backoff.ts';
-import { normalizeProxyFallbackList } from '../proxy-fallback-list.ts';
 import { runStatements } from '../sql-batch.ts';
 import type {
   CatalogUpstreamRow,
-  DueModelsRefreshCandidate,
+  EnabledUpstreamModelsCacheRow,
   ModelsRefreshFailureInput,
   ModelsRefreshSuccessInput,
   ResolvedUpstreamModelMatch,
@@ -42,7 +38,16 @@ import {
   type ModelKind,
   type ModelPrefixConfig,
 } from '@floway-dev/protocols/common';
-import { normalizeOptionOverrides, publicModelId, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import {
+  normalizeDisabledPublicModelIds,
+  normalizeOptionOverrides,
+  normalizeProxyFallbackList,
+  publicModelId,
+  UpstreamGoneError,
+  type UpstreamModel,
+  type UpstreamModelConfig,
+  type UpstreamRecord,
+} from '@floway-dev/upstream-shared';
 
 // Losing once is ordinary on a row this contended, losing four times in a row
 // is not — and the attempts run back-to-back with no delay, so they observe
@@ -253,11 +258,6 @@ const dedupeModelsForStorage = (entries: readonly UpstreamModelEntry[]): Upstrea
   }
   return out;
 };
-
-const BACKOFF_DELAY_SQL = `CASE ${MODELS_REFRESH_BACKOFF_DELAYS_MS
-  .slice(0, -1)
-  .map((delay, index) => `WHEN models_cache_failure_count = ${index + 1} THEN ${delay}`)
-  .join(' ')} ELSE ${MODELS_REFRESH_BACKOFF_DELAYS_MS[MODELS_REFRESH_BACKOFF_DELAYS_MS.length - 1]} END`;
 
 const buildModelsReplacementStatements = (
   db: SqlDatabase,
@@ -504,20 +504,17 @@ export class SqlUpstreamRepo implements UpstreamRepo {
     return row ? toUpstreamRecord(row) : null;
   }
 
-  async listDueModelsRefresh(revision: number, nowMs: number): Promise<DueModelsRefreshCandidate[]> {
-    const staleBefore = nowMs - AUTOMATIC_REFRESH_INTERVAL_MS;
+  async listEnabledModelsRefreshStates(): Promise<EnabledUpstreamModelsCacheRow[]> {
     const { results } = await this.db
       .prepare(
-        `SELECT id, version, kind, config_json, models_cache_revision, models_cache_fetched_at
+        `SELECT
+           id, version, kind, config_json,
+           models_cache_revision, models_cache_fetched_at,
+           models_cache_error_message, models_cache_error_at, models_cache_failure_count
          FROM upstreams
          WHERE enabled = 1
-           AND (
-             models_cache_failure_count = 0
-             OR models_cache_error_at + ${BACKOFF_DELAY_SQL} <= ?
-           )
          ORDER BY sort_order, created_at, id`,
       )
-      .bind(nowMs)
       .all<{
       id: string;
       version: number;
@@ -525,25 +522,17 @@ export class SqlUpstreamRepo implements UpstreamRepo {
       config_json: string;
       models_cache_revision: number | null;
       models_cache_fetched_at: number | null;
+      models_cache_error_message: string | null;
+      models_cache_error_at: number | null;
+      models_cache_failure_count: number;
     }>();
-    const due: DueModelsRefreshCandidate[] = [];
-    for (const row of results) {
-      const isDue = row.models_cache_revision !== revision
-        || row.models_cache_fetched_at === null
-        || (
-          row.models_cache_fetched_at <= staleBefore
-          && upstreamRequiresNetworkForModels({
-            kind: parseUpstreamKind(row.id, row.kind),
-            config: decodeUpstreamConfig(row.config_json, row.id),
-          })
-        );
-      if (!isDue) continue;
-      due.push({
-        id: row.id,
-        version: row.version,
-      });
-    }
-    return due;
+    return results.map(row => ({
+      id: row.id,
+      version: row.version,
+      kind: parseUpstreamKind(row.id, row.kind),
+      config: decodeUpstreamConfig(row.config_json, row.id),
+      modelsCache: parseModelsCacheState(row),
+    }));
   }
 
   async reorder(
@@ -762,7 +751,7 @@ export class SqlUpstreamRepo implements UpstreamRepo {
              models_cache_failure_count = models_cache_failure_count + 1
          WHERE id = ? AND version = ?`,
       )
-      .bind(storedModelErrorMessage(error.message), error.at, id, version)
+      .bind(error.message, error.at, id, version)
       .run();
     return requireChanges(result, `upstreams.recordModelsRefreshFailure(${id})`) > 0;
   }

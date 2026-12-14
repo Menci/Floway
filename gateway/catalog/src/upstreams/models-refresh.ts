@@ -1,16 +1,16 @@
+import { isModelsCacheDue, MODEL_CATALOG_REVISION, storedModelErrorMessage } from './models-cache-contract.ts';
+import { modelsRefreshRetryAt } from './models-refresh-backoff.ts';
 import { createPerRequestFetcher, createValidatedPerRequestFetcher, InvalidProxyConfigurationError } from '@floway-dev/gateway-dial';
 import {
-  createUpstreamRuntimeRepo,
   getRepo,
-  isModelsCacheDue,
-  MODEL_CATALOG_REVISION,
-  modelsRefreshRetryAt,
+  type Repo,
   type StoredUpstreamRecord,
   type UpstreamModelEntry,
 } from '@floway-dev/gateway-repo';
 import type { Fetcher } from '@floway-dev/http';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import {
+  createUpstreamRuntimeRepo,
   upstreamRegistry,
   upstreamRequiresNetworkForModels,
   UpstreamModelsUnavailableError,
@@ -20,6 +20,26 @@ import {
 } from '@floway-dev/upstream';
 
 export { upstreamRequiresNetworkForModels };
+
+export interface DueModelsRefreshCandidate {
+  readonly id: string;
+  readonly version: number;
+}
+
+export const listDueModelsRefresh = async (
+  repo: Pick<Repo, 'upstreams'>,
+  nowMs = Date.now(),
+  revision = MODEL_CATALOG_REVISION,
+): Promise<DueModelsRefreshCandidate[]> => {
+  const rows = await repo.upstreams.listEnabledModelsRefreshStates();
+  const due: DueModelsRefreshCandidate[] = [];
+  for (const row of rows) {
+    if (row.modelsCache.lastError !== null && modelsRefreshRetryAt(row.modelsCache.lastError) > nowMs) continue;
+    if (!isModelsCacheDue(row.modelsCache, nowMs, upstreamRequiresNetworkForModels(row), revision)) continue;
+    due.push({ id: row.id, version: row.version });
+  }
+  return due;
+};
 
 const getUpstreamRegistration = (kind: UpstreamRecord['kind']) => upstreamRegistry.get(kind);
 
@@ -97,7 +117,7 @@ const withRedactedCredentialEcho = async <T>(fetcher: Fetcher, discover: (fetche
     return new Response(body, {
       status: response.status,
       statusText: response.statusText,
-      headers: new Headers([...response.headers].map(([name, value]) => [name, redact(value)])),
+      headers: new Headers([...response.headers].map(([name, value]): [string, string] => [name, redact(value)])),
     });
   };
   try {
@@ -193,7 +213,7 @@ const runSavedRefresh = async (input: {
       await repo.upstreams.recordModelsRefreshFailure({
         id: record.id,
         version: input.version,
-        error: { message: modelsRefreshErrorMessage(error), at: Date.now() },
+        error: { message: storedModelErrorMessage(modelsRefreshErrorMessage(error)), at: Date.now() },
       });
     } catch (recordError) {
       throw new AggregateError([error, recordError], modelsRefreshErrorMessage(error));

@@ -11,26 +11,29 @@
 // `ReadableStream` keeps the pipeline identical and allocates no Blob.
 // https://github.com/nodejs/node/issues/63574
 // https://github.com/nodejs/node/issues/64105
-// The chunk type is `BufferSource` rather than `Uint8Array` to match what
-// CompressionStream's writable half declares, so `pipeThrough` lines up without
-// a cast. The enqueue itself is cast because `BufferSource` narrows to views
-// over a plain `ArrayBuffer`, while callers hand us the default
-// `Uint8Array<ArrayBufferLike>`; both runtimes accept any view here, and the
-// alternative — copying through `new Uint8Array(bytes)` to satisfy the lib
-// type — would allocate a second full copy of every payload we compress.
-const bytesStream = (bytes: Uint8Array): ReadableStream<BufferSource> =>
-  new ReadableStream<BufferSource>({
+//
+// CompressionStream / DecompressionStream declare `BufferSource` on their
+// writable side (narrower than `Uint8Array<ArrayBufferLike>` in lib.dom),
+// while both Node and Workers accept any Uint8Array view directly without copy.
+export const createGzipTransform = (): ReadableWritablePair<Uint8Array, Uint8Array> =>
+  new CompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>;
+
+export const createGunzipTransform = (): ReadableWritablePair<Uint8Array, Uint8Array> =>
+  new DecompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>;
+
+const bytesStream = (bytes: Uint8Array): ReadableStream<Uint8Array> =>
+  new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(bytes as BufferSource);
+      controller.enqueue(bytes);
       controller.close();
     },
   });
 
-const collect = async (stream: ReadableStream): Promise<Uint8Array> =>
+const collect = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> =>
   new Uint8Array(await new Response(stream).arrayBuffer());
 
 export const gzipBytes = async (bytes: Uint8Array): Promise<Uint8Array> =>
-  await collect(bytesStream(bytes).pipeThrough(new CompressionStream('gzip')));
+  await collect(bytesStream(bytes).pipeThrough(createGzipTransform()));
 
 export const gunzipBytes = async (bytes: Uint8Array): Promise<Uint8Array> =>
-  await collect(bytesStream(bytes).pipeThrough(new DecompressionStream('gzip')));
+  await collect(bytesStream(bytes).pipeThrough(createGunzipTransform()));

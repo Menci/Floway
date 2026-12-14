@@ -35,12 +35,28 @@ export {
   type UpstreamModel,
 } from './model.ts';
 export {
+  normalizeDisabledPublicModelIds,
+  parseDisabledPublicModelIdsWire,
+} from './disabled-public-models.ts';
+export {
+  normalizeUpstreamHue,
+  UPSTREAM_HUE_DEGREES,
+} from './hue.ts';
+export {
+  DIRECT_CONNECT_ID,
+  DIRECT_FALLBACK_IDS,
+  DIRECT_FETCH_ID,
+  isDirectFallbackId,
+  normalizeProxyFallbackList,
+} from './proxy-fallback-list.ts';
+export {
   ALL_UPSTREAM_KINDS,
   assertUpstreamKind,
   createSnapshotConfigReader,
   hasLocalManualCatalog,
   supportsManualModels,
   toUpstreamSnapshot,
+  UpstreamGoneError,
   type ProxyFallbackEntry,
   type UpstreamKind,
   type UpstreamRecord,

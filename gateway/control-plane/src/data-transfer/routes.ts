@@ -20,12 +20,12 @@ import type {
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
-import { groupNameKey, getRepo, DIRECT_FALLBACK_IDS } from '@floway-dev/gateway-repo';
+import { groupNameKey, getRepo } from '@floway-dev/gateway-repo';
 import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
 import { backgroundSchedulerFromContext, type CtxWithJson, type CtxWithQuery, getRuntimeLocation } from '@floway-dev/gateway-runtime';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigDefault, parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import { DIRECT_FALLBACK_IDS, type UpstreamRecord } from '@floway-dev/upstream';
 import type {
   AnyUpstreamControlPlaneRegistration,
   FullSerializedForUpstreams,

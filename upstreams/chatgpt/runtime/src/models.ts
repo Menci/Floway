@@ -20,8 +20,6 @@ import type { Fetcher } from '@floway-dev/http';
 import {
   resolveEffectiveOptions,
   UpstreamModelsUnavailableError,
-  type CodexModelMetadata,
-  type CodexModelSettings,
   type UpstreamChatModelConfig,
   type UpstreamGetModelsOptions,
   type UpstreamModel,
@@ -30,22 +28,13 @@ import {
 } from '@floway-dev/upstream';
 
 interface ChatGPTUpstreamData {
-  contextWindow: number;
   useResponsesLite: boolean;
-  codex?: CodexModelSettings;
 }
 
-// https://github.com/openai/codex/blob/6c0cee502d215e5df2dd9a303cf2e252229c9e12/codex-rs/models-manager/models.json
-const CODEX_STRING_SETTINGS = ['tool_mode', 'apply_patch_tool_type', 'multi_agent_version', 'multi_agent_reasoning_effort', 'default_verbosity'] as const;
-const CODEX_BOOLEAN_SETTINGS = ['support_verbosity', 'supports_search_tool', 'supports_reasoning_effort_updates', 'supports_reasoning_summary_parameter', 'supports_reasoning_summaries'] as const;
-
-type ChatGPTCodexModelMetadata = CodexModelMetadata;
-
 export interface ChatGPTRawModel {
-  codex?: CodexModelSettings;
   id: string;
   display_name: string;
-  // The default and config-override ceiling are separate client settings.
+  // The default and config-override ceiling are separate upstream fields.
   // https://github.com/openai/codex/blob/15fd656ddb55bd82a208fb9f00681880523f5260/codex-rs/models-manager/src/model_info.rs#L19-L31
   context_window: number;
   max_context_window?: number;
@@ -88,50 +77,6 @@ export const fetchChatGPTCatalog = async (opts: { accessToken: string; accountId
 const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const readCodexModelSettings = (value: unknown, id: string): CodexModelSettings | undefined => {
-  if (value === undefined) return undefined;
-  if (!isPlainRecord(value)) throw new TypeError(`ChatGPT model ${id} Codex metadata must be an object`);
-  const settings: CodexModelSettings = {};
-  for (const key of CODEX_STRING_SETTINGS) {
-    const setting = value[key];
-    if (setting === undefined) continue;
-    if (setting !== null && (typeof setting !== 'string' || !setting)) throw new TypeError(`ChatGPT model ${id} ${key} malformed`);
-    settings[key] = setting;
-  }
-  for (const key of CODEX_BOOLEAN_SETTINGS) {
-    const setting = value[key];
-    if (setting === undefined) continue;
-    if (typeof setting !== 'boolean') throw new TypeError(`ChatGPT model ${id} ${key} malformed`);
-    settings[key] = setting;
-  }
-  const tools = value.experimental_supported_tools;
-  if (tools !== undefined) {
-    if (!Array.isArray(tools) || !tools.every((tool): tool is string => typeof tool === 'string' && tool.length > 0)) {
-      throw new TypeError(`ChatGPT model ${id} experimental_supported_tools malformed`);
-    }
-    settings.experimental_supported_tools = tools;
-  }
-  const legacy = value.additional_speed_tiers;
-  if (legacy !== undefined && (!Array.isArray(legacy) || !legacy.every(tier => typeof tier === 'string' && tier.length > 0))) {
-    throw new TypeError(`ChatGPT model ${id} additional_speed_tiers malformed`);
-  }
-  const tiers = value.service_tiers;
-  if (tiers !== undefined) {
-    if (!Array.isArray(tiers)) throw new TypeError(`ChatGPT model ${id} service_tiers malformed`);
-    settings.service_tiers = tiers.map((tier: unknown) => {
-      if (!isPlainRecord(tier) || typeof tier.id !== 'string' || !tier.id || typeof tier.name !== 'string' || typeof tier.description !== 'string') {
-        throw new TypeError(`ChatGPT model ${id} service_tiers entry malformed`);
-      }
-      return { id: tier.id, name: tier.name, description: tier.description };
-    });
-  } else if (Array.isArray(legacy)) {
-    // Codex only recognizes "fast" in the legacy field; its request value is "priority".
-    // https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/protocol/src/openai_models.rs#L1122-L1143
-    settings.service_tiers = legacy.includes('fast') ? [{ id: 'priority', name: 'Fast', description: '' }] : [];
-  }
-  return Object.keys(settings).length ? settings : undefined;
-};
-
 const assertContextWindow = (value: unknown, id: string, field: string): number => {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
     throw new TypeError(`ChatGPT model entry ${id} ${field} must be a positive safe integer`);
@@ -150,8 +95,6 @@ const assertRawModel = (value: unknown): ChatGPTRawModel => {
   const context_window = assertContextWindow(value.context_window, slug, 'context_window');
 
   const raw: ChatGPTRawModel = { id: slug, display_name, context_window };
-  const codex = readCodexModelSettings(value, slug);
-  if (codex !== undefined) raw.codex = codex;
   if (value.max_context_window !== undefined && value.max_context_window !== null) {
     raw.max_context_window = assertContextWindow(value.max_context_window, slug, 'max_context_window');
   }
@@ -200,17 +143,6 @@ const assertRawModel = (value: unknown): ChatGPTRawModel => {
   }
 
   return raw;
-};
-
-export const chatgptCodexModelMetadata = (model: UpstreamModel): ChatGPTCodexModelMetadata => {
-  if (!isPlainRecord(model.upstreamData)) {
-    throw new TypeError(`ChatGPT model ${model.id} upstreamData is not an object`);
-  }
-  return {
-    ...readCodexModelSettings(model.upstreamData.codex, model.id),
-    context_window: assertContextWindow(model.upstreamData.contextWindow, model.id, 'upstreamData.contextWindow'),
-    ...(model.limits.max_context_window_tokens === undefined ? {} : { max_context_window: model.limits.max_context_window_tokens }),
-  };
 };
 
 export const chatgptModelUsesResponsesLite = (model: UpstreamModel): boolean => {
@@ -279,12 +211,10 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     owned_by: 'openai',
     kind: 'chat',
     limits: {
-      ...(maxContextWindow === undefined ? {} : { max_context_window_tokens: maxContextWindow }),
+      max_context_window_tokens: maxContextWindow ?? contextWindow,
     },
     endpoints: { openaiResponses: {} },
     upstreamData: {
-      contextWindow,
-      ...(raw.codex === undefined ? {} : { codex: raw.codex }),
       useResponsesLite: raw.use_responses_lite ?? false,
     } satisfies ChatGPTUpstreamData,
     options,

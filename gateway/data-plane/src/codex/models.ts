@@ -10,17 +10,20 @@
 // for each chat-kind model the registry lists as addressable, we call
 // `synthesizeCatalogEntry(model, base?)` with the segment-matched client
 // catalog entry as `base` (or `undefined` when no catalog entry matches). The
-// synthesizer builds the codex-shaped entry from that base, the registry-owned
-// overlays it announces, and capabilities proven by the exact client catalog
-// (see synthesize.ts for the exact field precedence rules).
+// synthesizer builds the codex-shaped entry strictly from that client catalog
+// base, standard public/catalog model metadata, and capabilities proven by the
+// exact client catalog (see synthesize.ts for the exact field precedence rules).
 
 import { resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizeCatalogEntry } from './synthesize.ts';
-import { type AddressableIdEntry, loadModelListingCatalog, type ModelListingRepo } from '@floway-dev/gateway-catalog';
-import { mergeAliasesIntoModels } from '@floway-dev/gateway-catalog';
+import {
+  loadModelListingCatalog,
+  mergeAliasesIntoModels,
+  type AddressableIdEntry,
+  type ModelListingRepo,
+} from '@floway-dev/gateway-catalog';
 import { selectCodexAutoApprovalModel } from '@floway-dev/gateway-contracts';
 import type { User } from '@floway-dev/gateway-repo';
-import { upstreamRegistry, type CodexModelMetadata } from '@floway-dev/upstream';
 
 // Pure transformation: client catalog + addressable entries →
 // codex-shaped catalog (drops unlisted alternates and non-chat kinds).
@@ -65,43 +68,19 @@ export const assembleCodexCatalog = (
     // request time but never surface as their own picker row.
     if (entry.unlisted !== undefined) continue;
     if (entry.model.kind !== 'chat') continue;
-    if (entry.model.aliasedFrom !== undefined) {
-      const model = synthesizeCatalogEntry(entry.model, matchCatalog(entry.model.id), capabilities, catalogTierById);
-      if ((model.input_modalities?.length ?? 0) > 0) models.push(model);
-      continue;
-    }
-    const chatContributions: typeof entry.contributions[number][] = [];
-    const candidates: Array<{
-      upstreamModel: typeof entry.contributions[number]['model'];
-      metadata: CodexModelMetadata | undefined;
-    }> = [];
-    let hasCodexMetadataProvider = false;
-    for (const contribution of entry.contributions) {
-      if (contribution.model.kind !== 'chat') continue;
-      chatContributions.push(contribution);
-      const metadataReader = upstreamRegistry.get(contribution.upstream.kind).codexModelMetadata;
-      const candidateMeta = metadataReader?.(contribution.model);
-      if (metadataReader !== undefined) hasCodexMetadataProvider = true;
-      candidates.push({ upstreamModel: contribution.model, metadata: candidateMeta });
-    }
-    const chatUpstreamModels = chatContributions.map(contribution => contribution.model);
-    let metadata: CodexModelMetadata | undefined;
-    let serviceTiers: CodexServiceTier[] | undefined;
-    if (hasCodexMetadataProvider) {
-      // A subscription rate is not an entitlement. Only advertise tiers usable on every fallback.
-      const providerMeta = candidates.find(candidate => candidate.metadata !== undefined)?.metadata;
-      metadata = candidates[0]!.metadata;
-      serviceTiers = providerMeta === undefined ? undefined : (providerMeta.service_tiers ?? []).filter(tier => candidates.every(({ upstreamModel, metadata: candidateMeta }) => {
-        if (candidateMeta !== undefined) return candidateMeta.service_tiers?.some(other => other.id === tier.id);
-        return upstreamModel.endpoints.openaiResponses !== undefined && upstreamModel.pricing?.entries.some(rate => rate.selector?.serviceTier === tier.id);
-      }));
-    }
-    const model = synthesizeCatalogEntry(entry.model, matchCatalog(entry.model.id), capabilities, catalogTierById, {
-      metadata,
-      serviceTiers,
+    const chatUpstreamModels = entry.model.aliasedFrom === undefined
+      ? entry.contributions
+          .filter(contribution => contribution.model.kind === 'chat')
+          .map(contribution => contribution.model)
+      : undefined;
+    const model = synthesizeCatalogEntry(
+      entry.model,
+      matchCatalog(entry.model.id),
+      capabilities,
+      catalogTierById,
       chatUpstreamModels,
-    });
-    if (model.input_modalities?.length === 0) continue;
+    );
+    if ((model.input_modalities?.length ?? 0) === 0) continue;
     models.push(model);
   }
   // Codex reads the parent model's override before applying its own defaults.

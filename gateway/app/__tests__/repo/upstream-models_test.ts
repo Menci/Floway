@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
-import { refreshModelsExplicit, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
+import { listDueModelsRefresh, MODEL_CATALOG_REVISION, refreshModelsExplicit, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
 import { saveUpstream } from '@floway-dev/gateway-control-plane/testing';
-import { initRepo, MODEL_CATALOG_REVISION, SqlRepo } from '@floway-dev/gateway-repo';
+import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import type { Repo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, wrapSqlJsDatabase, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
@@ -305,10 +305,10 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
       });
     }
 
-    const dueAfterHour = await repo.upstreams.listDueModelsRefresh(MODEL_CATALOG_REVISION, t0 + 60 * 60_000);
+    const dueAfterHour = await listDueModelsRefresh(repo, t0 + 60 * 60_000, MODEL_CATALOG_REVISION);
     expect(dueAfterHour.map(c => c.id)).toEqual(['up_net_custom']);
 
-    const dueOnBump = await repo.upstreams.listDueModelsRefresh(MODEL_CATALOG_REVISION + 1, t0 + 1_000);
+    const dueOnBump = await listDueModelsRefresh(repo, t0 + 1_000, MODEL_CATALOG_REVISION + 1);
     expect(dueOnBump.map(c => c.id)).toEqual([
       'up_azure',
       'up_local_custom',

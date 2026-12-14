@@ -15,7 +15,7 @@ import {
 import type { reorderUpstreamsBody, updateUpstreamBody, upstreamOptionsQuery } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { appendUpstream, saveUpstream } from '../shared/save-upstreams.ts';
-import { getRepo, isDirectFallbackId, normalizeProxyFallbackList } from '@floway-dev/gateway-repo';
+import { getRepo } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamMeta, StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import {
   type AuthedContext,
@@ -29,6 +29,8 @@ import {
 } from '@floway-dev/gateway-runtime';
 import { normalizeModelPrefix, type ModelPrefixConfig } from '@floway-dev/protocols/common';
 import {
+  isDirectFallbackId,
+  normalizeProxyFallbackList,
   type ProxyFallbackEntry,
   type UpstreamKind,
   type UpstreamModelConfig,

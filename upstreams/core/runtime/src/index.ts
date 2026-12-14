@@ -138,11 +138,6 @@ export type {
   UpstreamResponsesSessionStore,
 } from './responses-session.ts';
 
-export type {
-  CodexModelMetadata,
-  CodexModelSettings,
-} from './codex.ts';
-
 export { upstreamRegistry, upstreamRequiresNetworkForModels } from './registry.ts';
 export type {
   UpstreamGetModelsOptions,
@@ -153,12 +148,21 @@ export {
   ALL_UPSTREAM_KINDS,
   assertUpstreamKind,
   createSnapshotConfigReader,
+  DIRECT_CONNECT_ID,
+  DIRECT_FALLBACK_IDS,
+  DIRECT_FETCH_ID,
+  isDirectFallbackId,
+  normalizeDisabledPublicModelIds,
+  normalizeProxyFallbackList,
+  normalizeUpstreamHue,
+  parseDisabledPublicModelIdsWire,
   toUpstreamSnapshot,
+  UPSTREAM_HUE_DEGREES,
 } from '@floway-dev/upstream-shared';
 export type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream-shared';
 
-export { UpstreamGoneError } from './repo.ts';
-export type { UpstreamRuntimeRepo, UpstreamStateRepo } from './repo.ts';
+export { createUpstreamRuntimeRepo, UpstreamGoneError } from './repo.ts';
+export type { UpstreamRuntimeRepo, UpstreamRuntimeRepoSource, UpstreamStateRepo } from './repo.ts';
 
 export { runScheduledUsageRefresh } from './scheduled.ts';
 export type { UpstreamScheduledOptions } from './scheduled.ts';

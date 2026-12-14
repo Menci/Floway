@@ -5,7 +5,7 @@ import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { initSocketDial, type SocketDial } from '@floway-dev/platform';
 import { resetSocketDialForTesting } from '@floway-dev/platform/testing';
-import type { ProxyFallbackEntry } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry } from '@floway-dev/upstream-shared';
 
 const stubSocketDial: SocketDial = {
   connect: async () => {

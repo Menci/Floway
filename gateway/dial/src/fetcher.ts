@@ -1,12 +1,13 @@
+import { PROXY_DIAL_BACKOFF_POLICY } from './proxy-backoff.ts';
 import type { ProxyEntry } from './proxy-catalog.ts';
+import { entryMatchesColo } from './proxy-fallback-list.ts';
 import { createReplayableRequest, type ReplayableRequest } from './replayable-request.ts';
 import { runUpstreamTransport } from './transport-error.ts';
-import { DIRECT_CONNECT_ID, DIRECT_FETCH_ID, entryMatchesColo, isDirectFallbackId } from '@floway-dev/gateway-repo';
 import type { Repo } from '@floway-dev/gateway-repo';
 import { findHttpBodySourceError, type Fetcher, type FetchInit, type HttpContentDecoders, type HttpRequest } from '@floway-dev/http';
 import type { SocketDial } from '@floway-dev/platform';
 import { ProxyDialError, type ProxyConfig, type ProxyRequestTarget, type RunDirectConnectRequestOptions, type RunProxiedRequestOptions } from '@floway-dev/proxy';
-import type { ProxyFallbackEntry } from '@floway-dev/upstream';
+import { DIRECT_CONNECT_ID, DIRECT_FETCH_ID, isDirectFallbackId, type ProxyFallbackEntry } from '@floway-dev/upstream-shared';
 
 interface CreateFetcherInput {
   repo: Pick<Repo, 'proxyBackoffs'>;
@@ -274,7 +275,12 @@ const tryOne = async (
       // `errors[]` carries the original cause up to the caller.
       if (upstreamId !== null) {
         try {
-          await input.repo.proxyBackoffs.recordDialFailure(id, upstreamId, `[${err.stage}] ${err.message}`);
+          await input.repo.proxyBackoffs.recordDialFailure(
+            id,
+            upstreamId,
+            `[${err.stage}] ${err.message}`,
+            PROXY_DIAL_BACKOFF_POLICY,
+          );
         } catch (recordErr) {
           console.warn(`failed to persist proxy backoff for ${id}/${upstreamId}:`, recordErr);
         }

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@floway-dev/http": "workspace:*",
+    "@noble/hashes": "^2.2.0",
     "@scure/base": "^2.2.0",
     "image-size": "^2.0.2"
   }

@@ -17,7 +17,7 @@
     "@floway-dev/http": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/proxy": "workspace:*",
-    "@floway-dev/upstream": "workspace:*"
+    "@floway-dev/upstream-shared": "workspace:*"
   },
   "devDependencies": {
     "@floway-dev/gateway-runtime": "workspace:*"

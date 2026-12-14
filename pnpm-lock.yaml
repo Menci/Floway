@@ -288,6 +288,9 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
+      '@floway-dev/gateway-dial':
+        specifier: workspace:*
+        version: link:../dial
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils
@@ -376,9 +379,9 @@ importers:
       '@floway-dev/proxy':
         specifier: workspace:*
         version: link:../../libs/proxy/runtime
-      '@floway-dev/upstream':
+      '@floway-dev/upstream-shared':
         specifier: workspace:*
-        version: link:../../upstreams/core/runtime
+        version: link:../../upstreams/core/shared
     devDependencies:
       '@floway-dev/gateway-runtime':
         specifier: workspace:*
@@ -435,9 +438,9 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../../libs/protocols
-      '@floway-dev/upstream':
+      '@floway-dev/upstream-shared':
         specifier: workspace:*
-        version: link:../../upstreams/core/runtime
+        version: link:../../upstreams/core/shared
       '@noble/hashes':
         specifier: ^2.2.0
         version: 2.2.0
@@ -448,6 +451,9 @@ importers:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../upstreams/core/runtime
       sql.js:
         specifier: ^1.14.1
         version: 1.14.1
@@ -571,6 +577,9 @@ importers:
       '@floway-dev/http':
         specifier: workspace:*
         version: link:../http
+      '@noble/hashes':
+        specifier: ^2.2.0
+        version: 2.2.0
       '@scure/base':
         specifier: ^2.2.0
         version: 2.2.0
@@ -776,6 +785,9 @@ importers:
 
   tools:
     dependencies:
+      '@floway-dev/gateway-catalog':
+        specifier: workspace:*
+        version: link:../gateway/catalog
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../gateway/repo
@@ -1274,6 +1286,9 @@ importers:
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../../../libs/pipeline
+      '@floway-dev/platform':
+        specifier: workspace:*
+        version: link:../../../libs/platform
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../../../libs/protocols
@@ -1441,6 +1456,9 @@ importers:
       '@floway-dev/http':
         specifier: workspace:*
         version: link:../../../libs/http
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../core/runtime
       '@floway-dev/upstream-control-plane':
         specifier: workspace:*
         version: link:../../core/control-plane
@@ -1457,9 +1475,6 @@ importers:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../../libs/test-utils
-      '@floway-dev/upstream':
-        specifier: workspace:*
-        version: link:../../core/runtime
 
   upstreams/kimi-code/runtime:
     dependencies:
