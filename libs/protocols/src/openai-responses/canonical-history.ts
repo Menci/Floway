@@ -3,7 +3,6 @@ import {
   isJsonOmittedValue,
   writeCanonicalArrayStart,
   writeCanonicalContainerEnd,
-  writeCanonicalNull,
   writeCanonicalObject,
   writeCanonicalObjectStart,
   writeCanonicalString,
@@ -222,9 +221,7 @@ const writeShellCallOutputEntries = (
 ): void => {
   writeCanonicalArrayStart(sink);
   for (const entry of entries) {
-    if (isJsonOmittedValue(entry)) {
-      writeCanonicalNull(sink);
-    } else if (isJsonObject(entry)) {
+    if (isJsonObject(entry)) {
       writeCanonicalObject(entry, sink, key => key !== 'created_by');
     } else {
       writeCanonicalValue(entry, sink);
@@ -440,16 +437,6 @@ const writePendingAssistantMessage = (
   writeCanonicalContainerEnd(stream);
 };
 
-const flushPendingAssistantToStream = (
-  stream: IncrementalHashStream,
-  pending: PendingAssistantMessage | null,
-): null => {
-  if (pending !== null) {
-    writePendingAssistantMessage(pending, stream);
-  }
-  return null;
-};
-
 const feedItemToHistoryStream = (
   hasher: IncrementalByteHasher,
   stream: IncrementalHashStream,
@@ -467,11 +454,11 @@ const feedItemToHistoryStream = (
         content: mergeNormalizedContentParts(pending.content, assistant.content),
       };
     }
-    flushPendingAssistantToStream(stream, pending);
+    if (pending !== null) writePendingAssistantMessage(pending, stream);
     return assistant;
   }
 
-  flushPendingAssistantToStream(stream, pending);
+  if (pending !== null) writePendingAssistantMessage(pending, stream);
   writeCanonicalItem(item, stream);
   return null;
 };
@@ -479,8 +466,8 @@ const feedItemToHistoryStream = (
 // Incremental canonical history state that buffers a trailing assistant message
 // so adjacent assistant messages (including across skipped `reasoning` items or
 // across a turn boundary) fold associatively into a single record.
-// Every canonical value emitted by `writeCanonicalValue` is self-delimiting
-// (prefix-free), so concatenated records need no separate record delimiter.
+// Canonical records are self-delimiting (prefix-free) and concatenate directly
+// into `sealedCheckpoint`.
 export interface OpenAIResponsesCanonicalHistoryState {
   readonly sealedCheckpoint: IncrementalHashCheckpoint;
   readonly pendingAssistantMessage: PendingAssistantMessage | null;
@@ -510,7 +497,10 @@ export const createOpenAIResponsesCanonicalHistoryCursor = (
       pending = feedItemToHistoryStream(hasher, stream, pending, item);
     },
     flushAndFinalize() {
-      pending = flushPendingAssistantToStream(stream, pending);
+      if (pending !== null) {
+        writePendingAssistantMessage(pending, stream);
+        pending = null;
+      }
       return stream.finalize();
     },
     state() {
@@ -541,6 +531,6 @@ export const finalizeOpenAIResponsesCanonicalHistory = (
     return hasher.finalize(state.sealedCheckpoint);
   }
   const stream = hasher.create(state.sealedCheckpoint);
-  flushPendingAssistantToStream(stream, state.pendingAssistantMessage);
+  writePendingAssistantMessage(state.pendingAssistantMessage, stream);
   return stream.finalize();
 };

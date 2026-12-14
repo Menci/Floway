@@ -221,8 +221,8 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         expect(sub.dump).toBeNull();
         expect(sub.http.capture).toBe(services.http.capture);
         expect(sub.auth).toBe(services.auth);
-        expect(sidecarCodecFactoryFor(sub)).toBe(sidecarCodecFactoryFor(services));
-        expect(affinityCodecFor(sub)).toBe(affinityCodecFor(services));
+        expect(sidecarCodecFactoryFor(sub.auth)).toBe(sidecarCodecFactoryFor(services.auth));
+        expect(affinityCodecFor(sub.auth)).toBe(affinityCodecFor(services.auth));
         expect(services.responsesSession?.prefixHasher).toBeDefined();
         expect(sub.responsesSession?.prefixHasher).toBe(services.responsesSession?.prefixHasher);
         expect(sub.externalResourceFetcher).toBe(services.externalResourceFetcher);

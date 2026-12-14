@@ -61,7 +61,7 @@ export const geminiGenerateContentCountTokensPipeline = compose({
       unsupportedModelError: geminiGenerateContentUnsupportedModelError('countTokens'),
     }),
     createUnwrapAffinityStage('geminiGenerateContentCountTokens', {
-      unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services)),
+      unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services.auth)),
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
     }),
     applyChatTranslationDumpStage,

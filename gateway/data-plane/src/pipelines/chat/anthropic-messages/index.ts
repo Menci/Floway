@@ -66,7 +66,7 @@ export const anthropicMessagesRoute = defineHttpRoute(
         unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages'),
       }),
       createUnwrapAffinityStage('anthropicMessages', {
-        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services)),
+        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services.auth)),
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
       applyChatTranslationDumpStage,

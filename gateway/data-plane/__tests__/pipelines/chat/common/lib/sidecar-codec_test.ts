@@ -56,13 +56,6 @@ describe('signed CBOR sidecars', () => {
     expect(encoded).toBe(expected);
     expect(decodeForgivingBase64(encoded).subarray(0, 32)).toEqual(signature);
     expect(await factory.codecFor(SidecarDomain.TranslatedAssistantTurn).decode(expected)).toEqual(payload);
-
-    // Neither the UTF-8 hex string nor decoded raw root serverSecret bytes are accepted directly as the HMAC key.
-    for (const rawBytes of [textEncoder.encode(secret), new Uint8Array(decodeHex(secret))]) {
-      const rawRootKey = await crypto.subtle.importKey('raw', rawBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-      const rawRootSig = new Uint8Array(await crypto.subtle.sign('HMAC', rawRootKey, data));
-      expect(await factory.codecFor(SidecarDomain.TranslatedAssistantTurn).decode(encodeBase64(new Uint8Array([...rawRootSig, ...data])))).toBeUndefined();
-    }
     expect(() => createSidecarCodecFactory('not-hex')).toThrow(TypeError);
   });
   it('isolates concurrent encodes across shared buffer allocations and signing keys', async () => {

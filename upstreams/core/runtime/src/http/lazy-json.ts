@@ -75,7 +75,7 @@ const sliceEndOutsideSurrogatePair = (text: string, offset: number, maxChars: nu
 
 // Streams JSON-escaped string content (excluding surrounding quotes) in fixed
 // slices while keeping UTF-16 surrogate pairs intact across slice boundaries.
-export const writeJsonStringContent = (
+const writeJsonStringContent = (
   value: string,
   write: (chunk: string) => void,
 ): void => {

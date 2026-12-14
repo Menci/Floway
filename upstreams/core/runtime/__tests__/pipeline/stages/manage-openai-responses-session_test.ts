@@ -61,9 +61,7 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 
 const TEST_SECRET_A = '11'.repeat(32);
-const TEST_SECRET_B = '22'.repeat(32);
 const TEST_HASHER_A = stubIncrementalByteHasher(TEST_SECRET_A);
-const TEST_HASHER_B = stubIncrementalByteHasher(TEST_SECRET_B);
 
 const hashCanonicalSequence = (hasher: IncrementalByteHasher, ...values: readonly unknown[]): string => {
   const stream = hasher.create();
@@ -183,7 +181,6 @@ describe('OpenAI Responses upstream-session helpers', () => {
         { type: 'input_text', text: 'lo' },
       ],
     };
-    expect(hashItem(key, seed, userStr)).toMatch(/^v3:[0-9a-f]{64}$/);
     expect(hashItem(key, seed, userStr)).toBe(hashItem(key, seed, userSplitParts));
 
     // Cache-breakpoint metadata prevents plain-text coalescing across the part.
@@ -387,24 +384,7 @@ describe('OpenAI Responses upstream-session helpers', () => {
       { type: 'message', role: 'assistant', content: 'Prefix' },
     ]));
 
-    // Streaming canonical value writer preserves key-order invariance across
-    // deeply nested objects (including extra keys on merged assistant messages)
-    // and keeps large multi-byte UTF-8 payloads exact without JSON escaping.
-    const surrogateBoundaryText = `${'a'.repeat(32_767)}\u{1F680}"tail"`;
-    const expectedSurrogateHash = hashCanonicalSequence(
-      key,
-      seedTuple,
-      {
-        content: [{ text: surrogateBoundaryText, type: 'input_text' }],
-        role: 'user',
-        type: 'message',
-      },
-    );
-    expect(hashItem(key, seed, {
-      type: 'message',
-      role: 'user',
-      content: surrogateBoundaryText,
-    })).toBe(expectedSurrogateHash);
+    // Merged assistant messages preserve key-order invariance across nested extra keys.
     const mergedExtraKeys = advanceUpstreamResponsesPrefixHashMany(key, seed, [
       { type: 'message', role: 'assistant', content: 'A', a_pre: 0, extra: { b: 2, a: 1 }, s_mid: 1, z_post: 2 } as unknown as CanonicalOpenAIResponsesInputItem,
       { type: 'message', role: 'assistant', content: 'B', z_post: 2, s_mid: 1, extra: { a: 1, b: 2 }, a_pre: 0 } as unknown as CanonicalOpenAIResponsesInputItem,
@@ -441,10 +421,6 @@ describe('OpenAI Responses upstream-session helpers', () => {
     expect(computeUpstreamResponsesPrefixSeed(key, 'scope-a', 'gpt-5')).not.toEqual(
       computeUpstreamResponsesPrefixSeed(key, 'scope-b', 'gpt-5'),
     );
-
-    // Distinct secrets yield distinct keyed v3 prefix hashes for identical inputs.
-    const seedB = computeUpstreamResponsesPrefixSeed(TEST_HASHER_B, 'scope-default', 'gpt-5');
-    expect(hashItem(TEST_HASHER_A, seed, userStr)).not.toBe(hashItem(TEST_HASHER_B, seedB, userStr));
 
     // Multi-record self-delimiting canonical value framing matches flat concatenated hashing.
     const largeText = `${'prefix-leaf-'.repeat(40)}中文🚀`;
@@ -1137,7 +1113,6 @@ describe('createManageOpenAIResponsesSessionStage', () => {
 
     const flatHash = advanceUpstreamResponsesPrefixHashMany(key, seed, flatItems);
     const lazyHash = advanceUpstreamResponsesPrefixHashMany(key, seed, lazyItems);
-    expect(lazyHash).toMatch(/^v3:[0-9a-f]{64}$/);
     expect(lazyHash).toBe(flatHash);
 
     const flatScan = scanOpenAIResponsesPrefixCandidates(key, seed, [

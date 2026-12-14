@@ -393,11 +393,11 @@ test('SQL ignores legacy pre-v3 (v1/v2) rows on lookup, overwrites them cleanly 
   await seedLegacyFileRow('msg-v2-overwrite', 2, now, overwrittenLegacyKey, overwrittenLegacyBlobKey);
   await seedLegacyFileRow('msg-v1-expired', 1, now - 2.5 * DAY_MS, expiredLegacyKey);
 
-  // Pre-v3 rows are invisible to lookupMany / lookupManyByItemHash even while unexpired.
+  // Non-v3 rows are invisible to lookupMany / lookupManyByItemHash even while unexpired.
   expect(await repo.openaiResponsesItems.lookupMany('key-a', ['msg-v2-overwrite', 'msg-v1-expired'], 0)).toEqual([]);
   expect(await repo.openaiResponsesItems.lookupManyByItemHash('key-a', ['legacy-item-hash'], 0)).toEqual([]);
 
-  // Overwriting an active pre-v3 row with a v3 item succeeds cleanly, retires legacy files/blobs, and adopts v3 blobs.
+  // Overwriting an active non-v3 row with a v3 item succeeds cleanly, retires its files/blobs, and adopts v3 blobs.
   const img = makeBase64DataUrl('image/png', 30 * 1024, 7);
   const v3Replacement = storedItem('msg-v2-overwrite', now, [{ type: 'input_image', image_url: img }]);
   await repo.openaiResponsesItems.insertMany([v3Replacement], 0);
@@ -415,7 +415,7 @@ test('SQL ignores legacy pre-v3 (v1/v2) rows on lookup, overwrites them cleanly 
   expect(restored).toHaveLength(1);
   expect(await unspillAllLazyText(restored[0]!.payload, files)).toEqual(v3Replacement.payload);
 
-  // Expired pre-v3 rows are still swept by deleteExpiredBatch and their files retired.
+  // Expired non-v3 rows are still swept by deleteExpiredBatch and their files retired.
   await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
   expect(await repo.openaiResponsesItems.deleteExpiredBatch('key-a', now, 100)).toBe(1);
   expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(expiredLegacyKey).first<{ state: string }>())?.state)

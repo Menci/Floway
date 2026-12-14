@@ -49,8 +49,6 @@ export interface IncrementalByteHasher {
   finalize(checkpoint: IncrementalHashCheckpoint): string;
 }
 
-// Computes exact WTF-8 / UTF-8 byte length (identical on well-formed Unicode;
-// lone UTF-16 surrogates take 3 bytes in WTF-8 `ED A0 80..ED BF BF`).
 const wtf8ByteLength = (text: string): number => {
   let total = 0;
   const len = text.length;
@@ -77,9 +75,8 @@ const wtf8ByteLength = (text: string): number => {
   return total;
 };
 
-// Losslessly encodes an ill-formed JS string (containing lone surrogates) as
-// WTF-8 so distinct lone surrogates stay injective and disjoint from U+FFFD,
-// while well-formed strings take the zero-copy `sink.writeUtf8` path.
+// WTF-8 preserves lone UTF-16 surrogates losslessly so ill-formed JS strings
+// stay injective and disjoint from U+FFFD.
 const encodeWtf8 = (text: string, byteLength: number): Uint8Array => {
   const out = new Uint8Array(byteLength);
   let offset = 0;
@@ -123,10 +120,7 @@ const writeInlineStringBytes = (text: string, byteLength: number, sink: Canonica
   sink.writeBytes(encodeWtf8(text, byteLength));
 };
 
-const writeTaggedLength = (sink: CanonicalByteSink, tag: number, byteLength: number): void => {
-  if (!Number.isSafeInteger(byteLength) || byteLength < 0) {
-    throw new RangeError(`Canonical value length must be a non-negative safe integer: ${byteLength}`);
-  }
+const writeTaggedLength = (tag: number, byteLength: number, sink: CanonicalByteSink): void => {
   const header = new Uint8Array(9);
   header[0] = tag;
   const hi = Math.floor(byteLength / TWO32);
@@ -145,10 +139,6 @@ const writeTaggedLength = (sink: CanonicalByteSink, tag: number, byteLength: num
 export const isJsonOmittedValue = (value: unknown): boolean =>
   value === undefined || typeof value === 'function' || typeof value === 'symbol';
 
-export const writeCanonicalNull = (sink: CanonicalByteSink): void => {
-  sink.writeBytes(TAG_NULL_BYTES);
-};
-
 export const writeCanonicalArrayStart = (sink: CanonicalByteSink): void => {
   sink.writeBytes(TAG_ARRAY_START_BYTES);
 };
@@ -161,13 +151,13 @@ export const writeCanonicalContainerEnd = (sink: CanonicalByteSink): void => {
   sink.writeBytes(TAG_END_BYTES);
 };
 
-// Frames strings as `[TAG_STRING][u64be byteLength][raw UTF-8 / WTF-8 bytes]`
-// so external well-formed UTF-8 `LazyText` blobs splice their raw digests in
-// O(1) without JSON escaping while all JS strings remain prefix-free and injective.
+// Length-prefixed raw UTF-8/WTF-8 framing keeps all JS strings prefix-free and
+// injective while letting external well-formed UTF-8 `LazyText` blobs splice
+// their precomputed raw digests in O(1).
 export const writeCanonicalString = (value: TextValue, sink: CanonicalByteSink): void => {
   if (typeof value === 'string') {
     const byteLength = wtf8ByteLength(value);
-    writeTaggedLength(sink, TAG_STRING, byteLength);
+    writeTaggedLength(TAG_STRING, byteLength, sink);
     writeInlineStringBytes(value, byteLength, sink);
     return;
   }
@@ -188,7 +178,7 @@ export const writeCanonicalString = (value: TextValue, sink: CanonicalByteSink):
     totalBytes += chunkBytes;
   }
 
-  writeTaggedLength(sink, TAG_STRING, totalBytes);
+  writeTaggedLength(TAG_STRING, totalBytes, sink);
   for (let index = 0; index < value.chunks.length; index++) {
     const chunk = value.chunks[index]!;
     if (chunk.kind === 'inline') {
@@ -222,9 +212,9 @@ export const writeCanonicalObject = (
   sink.writeBytes(TAG_END_BYTES);
 };
 
-// Streams a strictly injective, prefix-free tagged raw-UTF-8 canonical
-// encoding directly from immutable JS values (including O(1) `LazyText` blob
-// refs) without cloning objects, mutating keys, or JSON-escaping strings.
+// Emits a deterministic, prefix-free (self-delimiting) tagged encoding
+// (injective over canonical JSON-model values) so consecutive values can be
+// concatenated in one sink without delimiters.
 export const writeCanonicalValue = (value: unknown, sink: CanonicalByteSink): void => {
   if (typeof value === 'string' || isLazyText(value)) {
     writeCanonicalString(value, sink);
@@ -236,14 +226,14 @@ export const writeCanonicalValue = (value: unknown, sink: CanonicalByteSink): vo
       return;
     }
     const text = String(value);
-    writeTaggedLength(sink, TAG_NUMBER, text.length);
+    writeTaggedLength(TAG_NUMBER, text.length, sink);
     sink.writeUtf8(text);
     return;
   }
   if (isRawNumber(value)) {
     const text = (value as { readonly rawJSON: string }).rawJSON;
     const byteLength = wtf8ByteLength(text);
-    writeTaggedLength(sink, TAG_NUMBER, byteLength);
+    writeTaggedLength(TAG_NUMBER, byteLength, sink);
     writeInlineStringBytes(text, byteLength, sink);
     return;
   }

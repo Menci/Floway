@@ -46,7 +46,7 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
   }),
   createUnwrapAffinityStage('openaiResponses', {
     ...(namePrefix !== undefined ? { name: `${namePrefix}:unwrap-affinity` } : {}),
-    unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
+    unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services.auth)),
     routingUnavailableError: openaiResponsesRoutingUnavailableError,
   }),
   applyChatTranslationDumpStage,

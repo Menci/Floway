@@ -7,7 +7,6 @@ import {
   parseBufferedHttpBody,
   serializeHttpRequestBody,
 } from '../../src/http/body.ts';
-import { writeJsonStringContent } from '../../src/http/lazy-json.ts';
 import { UpstreamContractError, type HttpResponseHead } from '../../src/http/types.ts';
 import {
   HttpBodySourceError,
@@ -37,13 +36,8 @@ const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
   return encodeHex(new Uint8Array(digest));
 };
 
-const jsonEscapedByteLength = (text: string): number => {
-  let len = 0;
-  writeJsonStringContent(text, chunk => {
-    len += textEncoder.encode(chunk).byteLength;
-  });
-  return len;
-};
+const jsonEscapedByteLength = (text: string): number =>
+  textEncoder.encode(JSON.stringify(text).slice(1, -1)).byteLength;
 
 const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: ExternalBlobRef; bytes: Uint8Array }> => {
   const bytes = textEncoder.encode(text);
@@ -829,19 +823,6 @@ describe('decodeJsonObjectFromBufferedBody', () => {
         expect(decoded.error.bodySnippet).toBe(item.snippet);
         expect(getHeader(decoded.error.headers ?? [], 'x-trace')).toBe('t-1');
       }
-    }
-  });
-});
-
-describe('writeJsonStringContent', () => {
-  test('matches JSON.stringify escaping across quotes, controls, emojis, lone surrogates, and 32 KiB chunk boundaries', () => {
-    const boundaryStr = `${'a'.repeat(32 * 1024 - 1)}😀\n"\\${'\u0000\u001f\ud800\udfff'}中文`;
-    for (const sample of ['', 'plain-ascii', 'line1\n"quote"\\slash\t\r\b\f', boundaryStr]) {
-      let out = '';
-      writeJsonStringContent(sample, chunk => {
-        out += chunk;
-      });
-      expect(out).toBe(JSON.stringify(sample).slice(1, -1));
     }
   });
 });

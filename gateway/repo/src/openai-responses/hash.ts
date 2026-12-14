@@ -19,10 +19,9 @@ import {
   type IncrementalHashStream,
 } from '@floway-dev/protocols/common';
 
-// Single PolyHash key derived from the `'responses-content'` serverSecret
-// subkey and shared across stored item/payload hashes, spilled blob raw-UTF-8
-// digests, and upstream Responses prefix chains so external blobs combine in
-// O(1) without re-reading stored files.
+// Shared PolyHash KDF domain across stored item/payload hashes, spilled blob
+// text digests, and upstream Responses prefix chains so external blobs combine
+// in O(1) without re-reading stored files.
 const RESPONSES_POLY_HASH_DOMAIN = 'floway:responses-content:v3';
 // Leading `'f'` (0x66) stays disjoint from canonical value tags (0x00..0x07),
 // separating single-value content hashes from upstream prefix chains.

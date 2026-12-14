@@ -271,14 +271,6 @@ const encodeLazyText = async (
     if (existing.textHash === undefined) {
       throw new Error(`External lazy-text blob missing textHash while re-staging: ${existing.fileKey}`);
     }
-    assertValidBlobLengthsAndHash(
-      existing.fileKey,
-      existing.encoding,
-      existing.rawByteLength,
-      existing.textByteLength,
-      existing.jsonEscapedByteLength,
-      existing.textHash,
-    );
     const newFileKey = makeBlobFileKey(ctx, existing.sha256, existing.encoding);
     ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey: newFileKey, body: bytes });
     appendSerializedChunk(encodedChunks, {
@@ -441,34 +433,6 @@ export const parseStoredOpenAIResponsesPayload = async (
   return parseSkeletonPayloadJson(id, await ungzipToString(body));
 };
 
-const assertValidBlobLengthsAndHash = (
-  label: string,
-  encoding: ExternalBlobEncoding,
-  rawByteLength: number,
-  textByteLength: number,
-  jsonEscapedByteLength: number,
-  textHash: string,
-): void => {
-  if (
-    !Number.isSafeInteger(rawByteLength) || rawByteLength < 0
-    || !Number.isSafeInteger(textByteLength) || textByteLength < 0
-    || !Number.isSafeInteger(jsonEscapedByteLength) || jsonEscapedByteLength < 0
-  ) {
-    throw new Error(`Invalid lazy-text blob lengths for ${label}`);
-  }
-  if (encoding === 'base64-binary' && (textByteLength !== Math.ceil(rawByteLength / 3) * 4 || jsonEscapedByteLength !== textByteLength)) {
-    throw new Error(`Inconsistent base64-binary blob lengths for ${label}`);
-  }
-  if (encoding === 'utf8' && (rawByteLength !== textByteLength || jsonEscapedByteLength < textByteLength)) {
-    throw new Error(`Inconsistent utf8 blob lengths for ${label}`);
-  }
-  try {
-    validateStoredOpenAIResponsesBlobHash(textHash, textByteLength);
-  } catch (cause) {
-    throw new Error(`Invalid lazy-text blob hash for ${label}`, { cause });
-  }
-};
-
 const parseBlobRef = (id: string, value: unknown): ExternalBlobRef => {
   if (!isRecord(value)) {
     throw new Error(`Invalid lazy-text blob entry in OpenAI Responses payload for id=${id}`);
@@ -479,15 +443,31 @@ const parseBlobRef = (id: string, value: unknown): ExternalBlobRef => {
     || k.length === 0
     || (e !== 'utf8' && e !== 'base64-binary')
     || typeof rb !== 'number'
+    || !Number.isSafeInteger(rb)
+    || rb < 0
     || typeof tb !== 'number'
+    || !Number.isSafeInteger(tb)
+    || tb < 0
     || typeof jb !== 'number'
+    || !Number.isSafeInteger(jb)
+    || jb < 0
     || typeof s !== 'string'
     || !SHA256_HEX_PATTERN.test(s)
     || typeof ph !== 'string'
   ) {
     throw new Error(`Invalid lazy-text blob metadata in OpenAI Responses payload for id=${id}`);
   }
-  assertValidBlobLengthsAndHash(`OpenAI Responses payload id=${id}`, e, rb, tb, jb, ph);
+  if (e === 'base64-binary' && (tb !== Math.ceil(rb / 3) * 4 || jb !== tb)) {
+    throw new Error(`Inconsistent base64-binary blob lengths in OpenAI Responses payload for id=${id}`);
+  }
+  if (e === 'utf8' && (rb !== tb || jb < tb)) {
+    throw new Error(`Inconsistent utf8 blob lengths in OpenAI Responses payload for id=${id}`);
+  }
+  try {
+    validateStoredOpenAIResponsesBlobHash(ph, tb);
+  } catch (cause) {
+    throw new Error(`Invalid lazy-text blob hash in OpenAI Responses payload for id=${id}`, { cause });
+  }
   return {
     fileKey: k,
     encoding: e,
@@ -570,8 +550,8 @@ const parseDescriptor = (id: string, raw: string): StoredOpenAIResponsesPayloadJ
   }
 
   if (!isRecord(parsed)) throw new Error(`Invalid responses_items.payload_json for id=${id}`);
-  // Pre-v3 rows (or any non-v3 format) are treated as absent/expired so v3
-  // overwrites them cleanly without carrying legacy compatibility readers.
+  // Unsupported descriptor versions resolve to `null` (absent) so writes
+  // overwrite incompatible rows cleanly while readers only support v3.
   if (parsed.version !== 3) return null;
 
   if (parsed.storage === 'inline') {

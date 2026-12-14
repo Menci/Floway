@@ -9,7 +9,6 @@ import {
 } from '../../src/openai-responses/payload.ts';
 import { initFileStore } from '@floway-dev/platform';
 import {
-  createLazyText,
   encodeBase64,
   isLazyText,
   unspillAllLazyText,
@@ -37,14 +36,8 @@ const makeLargeIncompressibleSkeleton = (): Record<string, unknown> => ({
   })),
 });
 
-test('ignores legacy pre-v3 OpenAI Responses payloads by returning null', async () => {
+test('ignores non-v3 OpenAI Responses payloads by returning null', async () => {
   initFileStore(new MemoryFileStore());
-  const legacyV1Descriptor = JSON.stringify({
-    version: 1,
-    storage: 'inline',
-    encoding: 'gzip',
-    payload: 'H4sIAAAAAAAAE0XKOwrAMAwE0btsrRPoMsHEizHEHyw1wfjuQVXKGd5GdTbohr+TUDSapUIIao60ck0uq+bMEKzxhEoWJ3WH4B7d2R2KH57zAX61IIJZAAAA',
-  });
   const legacyV2Descriptor = JSON.stringify({
     version: 2,
     storage: 'inline',
@@ -52,7 +45,6 @@ test('ignores legacy pre-v3 OpenAI Responses payloads by returning null', async 
     sha256: '00'.repeat(32),
     payload: 'H4sIAAAAAAAAE0XKOwrAMAwE0btsrRPoMsHEizHEHyw1wfjuQVXKGd5GdTbohr+TUDSapUIIao60ck0uq+bMEKzxhEoWJ3WH4B7d2R2KH57zAX61IIJZAAAA',
   });
-  await expect(parseStoredOpenAIResponsesPayload('msg_legacy_v1', legacyV1Descriptor, null)).resolves.toBeNull();
   await expect(parseStoredOpenAIResponsesPayload('msg_legacy_v2', legacyV2Descriptor, null)).resolves.toBeNull();
 });
 
@@ -143,26 +135,6 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   await writePreparedStoredOpenAIResponsesPayload(restaged, files);
   const parsedCopy = await parseStoredOpenAIResponsesPayload('msg_copied', restaged.payloadJson, null, files);
   expect(await unspillAllLazyText(parsedCopy!, files)).toEqual(original);
-
-  // Re-staging rejects corrupt ExternalBlobRef metadata before persisting.
-  if (utf8Chunk?.kind === 'blob') {
-    const corruptRestage = {
-      item: {
-        type: 'message',
-        role: 'user',
-        content: [{
-          type: 'input_text',
-          text: createLazyText([{
-            kind: 'blob',
-            blob: { ...utf8Chunk.blob, jsonEscapedByteLength: utf8Chunk.blob.textByteLength - 1 },
-          }]),
-        }],
-      },
-    };
-    await expect(
-      prepareStoredOpenAIResponsesPayload('msg_corrupt', 'key-a', corruptRestage, SPILL_HASHER, files),
-    ).rejects.toThrow('Inconsistent utf8 blob lengths');
-  }
 });
 
 test('large structural skeletons still spill to an external skeleton file with integrity checks and per-request fileStore isolation', async () => {

@@ -70,7 +70,7 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
         unsupportedModelError: openaiChatCompletionsUnsupportedModelError,
       }),
       createUnwrapAffinityStage('openaiChatCompletions', {
-        unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, affinityCodecFor(scope.services)),
+        unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, affinityCodecFor(scope.services.auth)),
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
       }),
       applyChatTranslationDumpStage,

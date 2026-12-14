@@ -1,34 +1,27 @@
 import { AffinityCodec } from './affinity.ts';
 import { createSidecarCodecFactory, type SidecarCodecFactory } from './sidecar-codec.ts';
-import type { GatewayAuth, GatewayServices } from '../../../common/index.ts';
+import type { GatewayAuth } from '../../../common/index.ts';
 
-interface ChatRequestCodecs {
-  readonly sidecarCodecFactory: SidecarCodecFactory;
-  readonly affinityCodec: AffinityCodec;
-}
+// Per-auth chat codec caches so a parent request and its `subRequestServices()`
+// share one `SidecarCodecFactory` decode cache or `AffinityCodec` without
+// pulling chat imports into `pipelines/common`.
+const sidecarCodecFactoryCache = new WeakMap<GatewayAuth, SidecarCodecFactory>();
+const affinityCodecCache = new WeakMap<GatewayAuth, AffinityCodec>();
 
-// Per-request chat codecs cached by `GatewayAuth` so a parent request and its
-// `subRequestServices()` share one `SidecarCodecFactory` decode cache and
-// `AffinityCodec` while keeping `pipelines/common` free of chat imports.
-const requestCodecsCache = new WeakMap<GatewayAuth, ChatRequestCodecs>();
-
-const chatCodecsFor = (services: Pick<GatewayServices, 'auth'>): ChatRequestCodecs => {
-  let codecs = requestCodecsCache.get(services.auth);
-  if (codecs === undefined) {
-    const secret = services.auth.apiKey.serverSecret;
-    codecs = {
-      sidecarCodecFactory: createSidecarCodecFactory(secret),
-      affinityCodec: new AffinityCodec(secret),
-    };
-    requestCodecsCache.set(services.auth, codecs);
+export const sidecarCodecFactoryFor = (auth: GatewayAuth): SidecarCodecFactory => {
+  let factory = sidecarCodecFactoryCache.get(auth);
+  if (factory === undefined) {
+    factory = createSidecarCodecFactory(auth.apiKey.serverSecret);
+    sidecarCodecFactoryCache.set(auth, factory);
   }
-  return codecs;
+  return factory;
 };
 
-export const sidecarCodecFactoryFor = (
-  services: Pick<GatewayServices, 'auth'>,
-): SidecarCodecFactory => chatCodecsFor(services).sidecarCodecFactory;
-
-export const affinityCodecFor = (
-  services: Pick<GatewayServices, 'auth'>,
-): AffinityCodec => chatCodecsFor(services).affinityCodec;
+export const affinityCodecFor = (auth: GatewayAuth): AffinityCodec => {
+  let codec = affinityCodecCache.get(auth);
+  if (codec === undefined) {
+    codec = new AffinityCodec(auth.apiKey.serverSecret);
+    affinityCodecCache.set(auth, codec);
+  }
+  return codec;
+};

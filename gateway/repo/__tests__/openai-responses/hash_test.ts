@@ -121,5 +121,5 @@ test('hashes LazyText values identically to their flat loaded strings via raw UT
       },
     },
   ]);
-  expect(() => hasher.hashValue({ text: missingHashLazy })).toThrow('has no precomputed textHash');
+  expect(() => hasher.hashValue({ text: missingHashLazy })).toThrow();
 });

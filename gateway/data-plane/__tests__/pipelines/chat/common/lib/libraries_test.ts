@@ -76,8 +76,6 @@ describe('chat/common domain libraries', () => {
       expect(unwrapped.affinity.rules).toEqual({ verbosity: 'low' });
     }
 
-    // Independent WebCrypto HKDF-SHA256 verification of the unified `'affinity'` subkey,
-    // rejection of pre-rotation HKDF blobs, and synchronous validation of `serverSecret`.
     const encoder = new TextEncoder();
     const rootKey = await crypto.subtle.importKey('raw', new Uint8Array(decodeHex(TEST_SERVER_SECRET)), 'HKDF', false, ['deriveKey']);
     const expectedAesKey = await crypto.subtle.deriveKey(

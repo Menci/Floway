@@ -164,15 +164,6 @@ const parseAffinityData = (value: unknown): AffinityData | null => {
 
 const ownedBuffer = (bytes: Uint8Array): ArrayBuffer => new Uint8Array(bytes).buffer;
 
-const deriveAffinityKey = (serverSecret: string): Promise<CryptoKey> =>
-  crypto.subtle.importKey(
-    'raw',
-    deriveServerSecretSubkey(serverSecret, 'affinity'),
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  );
-
 const authenticatedCarrierData = (domain: string, original: Uint8Array): Uint8Array => {
   const domainBytes = textEncoder.encode(domain);
   if (domainBytes.length > MAX_OPAQUE_TRAILER_BYTES) {
@@ -185,7 +176,13 @@ export class AffinityCodec {
   readonly #key: Promise<CryptoKey>;
 
   constructor(serverSecret: string) {
-    this.#key = deriveAffinityKey(serverSecret);
+    this.#key = crypto.subtle.importKey(
+      'raw',
+      deriveServerSecretSubkey(serverSecret, 'affinity'),
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
   }
 
   async wrap(

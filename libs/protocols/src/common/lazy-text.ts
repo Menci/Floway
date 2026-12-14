@@ -10,8 +10,7 @@ export interface ExternalBlobRef {
   readonly rawByteLength: number;
   readonly textByteLength: number;
   // Precomputed JSON-escaped UTF-8 byte length used by streaming HTTP JSON
-  // egress (`lazy-json.ts`) to emit exact `Content-Length` without reading
-  // external blobs; content and prefix hashing use raw UTF-8 `textByteLength`.
+  // egress to emit exact `Content-Length` without reading external blobs.
   readonly jsonEscapedByteLength: number;
   readonly sha256: string;
   readonly textHash?: string;

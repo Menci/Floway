@@ -28,18 +28,13 @@ export const parseServerSecret = (value: unknown, field = 'serverSecret'): strin
   return value;
 };
 
-// Derives a 256-bit domain-separated subkey from a validated root
-// `serverSecret` via RFC 5869 HKDF-SHA256 so raw root bytes are never used
-// directly or shared across cryptographic primitives.
+// All cryptographic consumers derive domain-separated subkeys here so raw
+// root `serverSecret` bytes are never used directly or shared across primitives.
 export const deriveServerSecretSubkey = (
-  value: unknown,
+  serverSecret: string,
   domain: ServerSecretDomain,
-  field = 'serverSecret',
 ): Uint8Array<ArrayBuffer> => {
-  if (!Object.hasOwn(SERVER_SECRET_DOMAIN_INFO, domain)) {
-    throw new RangeError(`Unknown serverSecret domain: ${String(domain)}`);
-  }
-  const ikm = decodeHex(parseServerSecret(value, field));
+  const ikm = decodeHex(parseServerSecret(serverSecret));
   const subkey = hkdf(sha256, ikm, SERVER_SECRET_HKDF_SALT, SERVER_SECRET_DOMAIN_INFO[domain], SERVER_SECRET_SUBKEY_BYTES);
   return new Uint8Array(subkey);
 };
