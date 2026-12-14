@@ -112,7 +112,7 @@ test('reassembleOpenAIChatCompletionsEvents maintains independent state for ever
   assertEquals(result.usage, { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 });
 });
 
-test('reassembleOpenAIChatCompletionsEvents treats a null tool_calls as carrying no call', async () => {
+test('reassembleOpenAIChatCompletionsEvents treats null call fields as carrying no call', async () => {
   const body = makeEvents([
     {
       data: {
@@ -120,7 +120,7 @@ test('reassembleOpenAIChatCompletionsEvents treats a null tool_calls as carrying
         object: 'chat.completion.chunk',
         created: 1000,
         model: 'sglang-test',
-        choices: [{  index: 0, delta: { role: 'assistant', content: null, tool_calls: null }, finish_reason: null }],
+        choices: [{ index: 0, delta: { role: 'assistant', content: null, function_call: null, tool_calls: null }, finish_reason: null }],
       },
     },
     {
@@ -129,7 +129,7 @@ test('reassembleOpenAIChatCompletionsEvents treats a null tool_calls as carrying
         object: 'chat.completion.chunk',
         created: 1000,
         model: 'sglang-test',
-        choices: [{  index: 0, delta: { content: 'hi', tool_calls: null }, finish_reason: 'stop' }],
+        choices: [{ index: 0, delta: { content: 'hi', function_call: null, tool_calls: null }, finish_reason: 'stop' }],
       },
     },
   ]);
@@ -137,6 +137,7 @@ test('reassembleOpenAIChatCompletionsEvents treats a null tool_calls as carrying
   const result = await reassembleOpenAIChatCompletionsEvents(body);
 
   assertEquals(result.choices[0].message.content, 'hi');
+  assertEquals('function_call' in result.choices[0].message, false);
   assertEquals('tool_calls' in result.choices[0].message, false);
 });
 
@@ -164,6 +165,13 @@ test('accumulates legacy function arguments and logprob entries across chunks', 
         logprobs: { content: [token], refusal: null }, finish_reason: null,
       }],
     };
+    yield* makeEvents([{
+      data: {
+        id: 'legacy', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{
+          index: 0, delta: { function_call: null }, finish_reason: null,
+        }],
+      },
+    }]);
     yield {
       id: 'legacy', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{
         index: 0, delta: { function_call: { arguments: '}' } },
