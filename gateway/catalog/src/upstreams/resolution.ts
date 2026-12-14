@@ -1,10 +1,11 @@
 import { isEqual, uniqWith } from 'es-toolkit';
 
 import { createAccessResolver } from '@floway-dev/gateway-access-control';
+import type { AliasRules } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { ModelAliasRecord, Repo, ResolvedUpstreamModelMatch, StoredUpstreamRecord, User } from '@floway-dev/gateway-repo';
-import type { AliasRules, ModelKind } from '@floway-dev/protocols/common';
 import { toUpstreamSnapshot, type UpstreamModel, type UpstreamSnapshot } from '@floway-dev/upstream';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 
 export interface GatewayModelCandidate {
   readonly upstream: UpstreamSnapshot;

@@ -7,11 +7,11 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
-import {
-  rerankRequestIncompatibility,
-  type CanonicalRerankRequest,
+import type {
+  CanonicalRerankRequest,
+  RerankSourceProtocol,
 } from '@floway-dev/protocols/rerank';
+import { rerankRequestIncompatibility } from '@floway-dev/translate/rerank';
 import {
   requireRerankTarget,
   type OperationOk,

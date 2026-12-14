@@ -7,13 +7,14 @@ import {
 } from '../endpoint.ts';
 import { anthropicHeaders, openAIHeaders } from './lib/headers.ts';
 import { compose } from '@floway-dev/pipeline';
-import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
+import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
   fillEmptyNamespaceDescriptions,
   toCompactPayloadShape,
 } from '@floway-dev/protocols/openai-responses';
+import { serializeDecisionRequest } from '@floway-dev/translate/decision';
 import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,

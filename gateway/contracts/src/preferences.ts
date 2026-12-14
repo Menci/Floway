@@ -1,10 +1,6 @@
-export const QUOTA_DISPLAYS = ['remaining', 'used'] as const;
+import { QUOTA_DISPLAYS, type QuotaDisplay } from '@floway-dev/upstream-shared';
 
-/**
- * How a quota percentage is read: how much of an allowance is left, or how much
- * of it has been spent.
- */
-export type QuotaDisplay = (typeof QUOTA_DISPLAYS)[number];
+export { QUOTA_DISPLAYS, type QuotaDisplay };
 
 export const SUPPORTED_LANGUAGES = ['en', 'zh-Hans'] as const;
 

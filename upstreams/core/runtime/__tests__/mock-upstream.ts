@@ -29,16 +29,21 @@ import {
   type UpstreamRegistration,
 } from '../src/registry.ts';
 import { compose, required, type HttpHeaders } from '@floway-dev/pipeline';
-import type { ModelEndpoints, ModelPricing, PublicModelLimits, TextValue } from '@floway-dev/protocols/common';
-import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
+import type { ModelPricing } from '@floway-dev/pricing';
+import type { TextValue } from '@floway-dev/protocols/common';
+import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
-import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
+import { DEFAULT_RERANK_PATHS } from '@floway-dev/protocols/rerank';
+import { serializeDecisionRequest } from '@floway-dev/translate/decision';
+import { serializeRerankRequest } from '@floway-dev/translate/rerank';
 import {
   joinBaseAndPath,
+  type ModelEndpoints,
   publicModelId,
+  type PublicModelLimits,
   requireDecisionTarget,
   requireRerankTarget,
   resolveEffectiveOptions,

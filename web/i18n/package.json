@@ -18,7 +18,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/protocols": "workspace:*",
     "@floway-dev/web-lib": "workspace:*",
     "i18next": "^26.3.6",
     "react": "^19.2.8",

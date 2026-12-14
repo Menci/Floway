@@ -11,7 +11,7 @@ import { dashboardChartBuckets } from '../telemetry/dashboard-time';
 import type { TelemetryDimension } from '../telemetry/dimension-controls';
 import { TelemetryDisplayOptionsMenu } from '../telemetry/display-options-menu';
 import { groupModelNames } from '../telemetry/model-grouping';
-import { usageUpstreamDimensionValue } from '@floway-dev/protocols/common';
+import { usageUpstreamDimensionValue } from '@floway-dev/gateway-contracts';
 import { OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, stableSeriesHues } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { EmptyStateLine } from '@floway-dev/web-ui';

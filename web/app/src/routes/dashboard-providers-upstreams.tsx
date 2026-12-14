@@ -25,7 +25,7 @@ import { UpstreamBadge } from '../components/upstreams/upstream-kind-badge';
 import { createUsageOverviewLoader } from '../components/usage/data';
 import { type TFunction, useTranslation } from '../i18n/translation';
 import { upstreamWebRegistry } from '../upstreams';
-import { usageUpstreamDimensionValue } from '@floway-dev/protocols/common';
+import { usageUpstreamDimensionValue } from '@floway-dev/gateway-contracts';
 import { UpstreamKindIcon, type UpstreamTranslator } from '@floway-dev/upstream-web';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, useEntryRewrite } from '@floway-dev/web-lib';

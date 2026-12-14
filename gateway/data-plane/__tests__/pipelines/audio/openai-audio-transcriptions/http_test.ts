@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import { buildMockUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import type { ModelPricing } from '@floway-dev/protocols/common';
+import type { ModelPricing } from '@floway-dev/pricing';
 import { withMockedFetch, assertEquals, assertExists } from '@floway-dev/test-utils';
 
 const registerAudioModel = async (

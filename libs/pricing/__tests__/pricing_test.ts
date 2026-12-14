@@ -8,7 +8,7 @@ import {
   validateModelPricing,
   type ModelPricing,
   type PricingSelector,
-} from '../../src/common/pricing.ts';
+} from '../src/pricing.ts';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 test('canonical selector JSON sorts axis keys and threshold object keys deterministically', () => {

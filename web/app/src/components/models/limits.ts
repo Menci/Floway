@@ -1,4 +1,4 @@
-import type { ModelKind, PublicModelLimits } from '@floway-dev/protocols/common';
+import type { ModelKind, PublicModelLimits } from '@floway-dev/upstream-shared';
 
 export type ModelLimitKey = keyof PublicModelLimits;
 

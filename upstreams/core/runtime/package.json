@@ -14,7 +14,11 @@
     "@floway-dev/http": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/translate": "workspace:*",
     "@floway-dev/upstream-shared": "workspace:*",
     "@noble/hashes": "^2.2.0"
+  },
+  "devDependencies": {
+    "@floway-dev/pricing": "workspace:*"
   }
 }

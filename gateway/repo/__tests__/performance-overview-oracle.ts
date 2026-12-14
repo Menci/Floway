@@ -1,11 +1,12 @@
-import type {
-  PerformanceDisplayRecord,
-  PerformanceGroupBy,
-  PerformanceMetric,
-  PerformanceSliceRecord,
-  PerformanceTelemetryRecord,
+import {
+  type HistogramBucket,
+  percentileFromBuckets,
+  type PerformanceDisplayRecord,
+  type PerformanceGroupBy,
+  type PerformanceMetric,
+  type PerformanceSliceRecord,
+  type PerformanceTelemetryRecord,
 } from '@floway-dev/gateway-contracts';
-import { type HistogramBucket, percentileFromBuckets } from '@floway-dev/protocols/common';
 
 export interface AggregateOptions {
   groupBy: PerformanceGroupBy;

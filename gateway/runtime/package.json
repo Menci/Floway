@@ -31,7 +31,6 @@
   },
   "devDependencies": {
     "@floway-dev/http": "workspace:*",
-    "@floway-dev/protocols": "workspace:*",
     "@floway-dev/test-utils": "workspace:*",
     "@floway-dev/upstream": "workspace:*"
   }

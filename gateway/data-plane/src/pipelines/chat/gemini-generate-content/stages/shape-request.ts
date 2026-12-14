@@ -6,7 +6,7 @@ import {
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { TextValue } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
+import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Target-side request shaping: stateless, infallible, and `services`-free
@@ -23,10 +23,10 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
     needs: {
       candidate: required<GatewayModelCandidate>(),
       model: required<UpstreamModel>(),
-      payload: required<GeminiGenerateContentPayloadEx<TextValue>>(),
+      payload: required<GeminiGenerateContentPayload<TextValue>>(),
     },
     provides: {
-      payload: required<GeminiGenerateContentPayloadEx<TextValue>>(),
+      payload: required<GeminiGenerateContentPayload<TextValue>>(),
     },
   },
   execute: async (req, scope) => {

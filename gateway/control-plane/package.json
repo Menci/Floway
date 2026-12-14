@@ -26,11 +26,13 @@
     "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/gateway-web-search": "workspace:*",
     "@floway-dev/platform": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/proxy": "workspace:*",
     "@floway-dev/proxy-shared": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-control-plane": "workspace:*",
+    "@floway-dev/upstream-shared": "workspace:*",
     "hono": "^4.13.20",
     "nanoid": "^5.1.16",
     "zod": "^4.4.3"

@@ -1,4 +1,4 @@
-import type { DecisionProtocol } from '../common/models.ts';
+import type { DecisionProtocol } from './index.ts';
 
 export const DEFAULT_DECISION_PATHS: Readonly<Record<DecisionProtocol, string>> = {
   // TypeSafe Jev HTTP contract, which every System One implementation copies.

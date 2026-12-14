@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import type { AccessRecord } from '../../../src/api/types';
 import { resolveAccess } from '../../../src/components/access-control/resolution';
 import type { AccessPrincipal, AccessScope } from '@floway-dev/gateway-access-control';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 
 const scope: AccessScope = { kind: 'upstream', upstreamId: 'up_a' };
 const row = (id: number, principal: AccessPrincipal, recordScope: AccessScope, values: AccessRecord['values'], sortOrder = id): AccessRecord => ({

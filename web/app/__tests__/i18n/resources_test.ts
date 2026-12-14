@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import en from '../../src/i18n/locales/en';
 import { loadLocale } from '../../src/i18n/resources';
-import { numberFormats, supportedLanguages } from '@floway-dev/web-i18n';
+import { DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES } from '@floway-dev/gateway-contracts';
+import { defaultLanguage, numberFormats, supportedLanguages } from '@floway-dev/web-i18n';
 import { isPlural, leafEntries, leafKeys, pluralBase } from '@floway-dev/web-i18n/testing';
 
 // The app fetches one locale per session, so the whole set is assembled here
@@ -31,6 +32,11 @@ const formatNames = (value: string): string[] =>
   [...value.matchAll(/\{\{[^},]+,\s*([^}]+?)\s*\}\}/g)].map(([, name]) => name!);
 
 describe('translation resources', () => {
+  it('matches gateway-contracts supported languages and default language', () => {
+    expect(supportedLanguages).toEqual(SUPPORTED_LANGUAGES);
+    expect(defaultLanguage).toBe(DEFAULT_LANGUAGE);
+  });
+
   it('organizes strings by stable domain ownership', () => {
     expect(Object.keys(en.translation)).toEqual([
       'app',

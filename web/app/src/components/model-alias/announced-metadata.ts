@@ -1,6 +1,7 @@
 import type { ControlPlaneModel } from '../../api/types';
 import type { CatalogIndex } from '../models/catalog-index';
-import type { AliasTarget, AnnouncedMetadata, ChatAliasRules, ChatModelInfo, ModelKind, PublicModelLimits } from '@floway-dev/protocols/common';
+import type { AliasTarget, AnnouncedMetadata, ChatAliasRules } from '@floway-dev/gateway-contracts';
+import type { ChatModelInfo, ModelKind, PublicModelLimits } from '@floway-dev/upstream-shared';
 
 const intersectArrays = <T>(arrays: readonly (readonly T[])[]) => {
   if (!arrays.length) return [];

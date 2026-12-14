@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import { openAICacheTokensFromUsage, recordUsage } from '../../../src/shared/telemetry/usage.ts';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
-import { basePricing } from '@floway-dev/protocols/common';
+import { basePricing } from '@floway-dev/pricing';
 import { assertEquals } from '@floway-dev/test-utils';
 
 test('Flat shape — top-level cached_tokens (Moonshot / Cohere v2 / Qwen Singapore legacy)', () => {

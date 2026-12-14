@@ -1,7 +1,7 @@
 import type { ModelLimitKey } from './limits';
 import { limitKeysForKind } from './limits';
 import type { TFunction } from '../../i18n/translation';
-import type { PublicModelLimits, ModelKind } from '@floway-dev/protocols/common';
+import type { ModelKind, PublicModelLimits } from '@floway-dev/upstream-shared';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Field, Input } = fluentComponents;

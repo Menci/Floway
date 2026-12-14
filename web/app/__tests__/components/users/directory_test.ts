@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 
 import type { ControlPlaneUserDirectory } from '../../../src/api/types';
 import { indexUserDirectory } from '../../../src/components/users/directory';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 
 const directory: ControlPlaneUserDirectory = {
   users: [

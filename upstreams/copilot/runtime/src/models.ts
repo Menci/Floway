@@ -9,13 +9,7 @@ import { copilotVariantIndex } from './model-variants.ts';
 import { pricingForCopilotPublicModelId } from './pricing.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
 import type { CopilotRawModel } from './types.ts';
-import {
-  kindForEndpoints,
-  type DecisionProtocol,
-  type DecisionTarget,
-  type ModelEndpointKey,
-  type ModelEndpoints,
-} from '@floway-dev/protocols/common';
+import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 import {
   resolveEffectiveOptions,
   type UpstreamGetModelsOptions,
@@ -23,6 +17,12 @@ import {
   type UpstreamOptionOverrides,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import {
+  type DecisionTarget,
+  kindForEndpoints,
+  type ModelEndpointKey,
+  type ModelEndpoints,
+} from '@floway-dev/upstream-shared';
 
 export interface CopilotUpstreamData {
   rawModels: CopilotRawModel[];

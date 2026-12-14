@@ -1,3 +1,4 @@
+import { parseJsonNumber, type JsonNumber } from '@floway-dev/protocols/common';
 import type {
   CanonicalDecisionRequest,
   CanonicalDecisionResponse,
@@ -9,15 +10,14 @@ import type {
   DecisionImagePart,
   DecisionInstructions,
   DecisionNoulQuestion,
+  DecisionProtocol,
   DecisionQuestion,
   DecisionScoreLevel,
   DecisionScoreQuestion,
   DecisionState,
   DecisionUsage,
   ParsedDecisionRequest,
-} from './index.ts';
-import { parseJsonNumber, type JsonNumber } from '../common/json.ts';
-import type { DecisionProtocol } from '../common/models.ts';
+} from '@floway-dev/protocols/decision';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 
 import { setLanguage } from '../i18n';
 import { useAuthStore } from '../stores/auth-store';
-import type { SupportedLanguage } from '@floway-dev/protocols/common';
+import type { SupportedLanguage } from '@floway-dev/gateway-contracts';
 import { browserLanguage } from '@floway-dev/web-i18n';
 import { syncUiTextEditorPreference } from '@floway-dev/web-ui-text-editor';
 

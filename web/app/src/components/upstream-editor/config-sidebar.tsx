@@ -9,8 +9,7 @@ import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { upstreamWebRegistry } from '../../upstreams';
 import { HuePicker } from '../upstreams/hue-picker';
-import { MODEL_PREFIX_MAX_LENGTH } from '@floway-dev/protocols/common';
-import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import { MODEL_PREFIX_MAX_LENGTH, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { EditorSection } from '@floway-dev/upstream-web';
 import {
   Dropdown,

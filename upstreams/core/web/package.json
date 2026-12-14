@@ -26,7 +26,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream-shared": "workspace:*",
     "@floway-dev/web-i18n": "workspace:*",
     "@floway-dev/web-lib": "workspace:*",

@@ -4,7 +4,7 @@ import {
   defaultUserPreferences,
   parseStoredUserPreferences,
   parseUserPreferences,
-} from '../../src/common/preferences.ts';
+} from '../src/preferences.ts';
 
 describe('user preferences parsing', () => {
   test('defaults absent telemetry grouping preferences to false for older stored records', () => {

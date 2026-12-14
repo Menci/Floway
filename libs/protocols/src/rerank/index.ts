@@ -1,4 +1,14 @@
-import type { RerankSourceProtocol } from '../common/models.ts';
+export const RERANK_PROTOCOLS = [
+  'cohere-v1',
+  'cohere-v2',
+  'jina-v1',
+  'voyage-v1',
+  'dashscope-compatible',
+  'dashscope-native',
+] as const;
+
+export type RerankProtocol = typeof RERANK_PROTOCOLS[number];
+export type RerankSourceProtocol = Exclude<RerankProtocol, 'dashscope-compatible' | 'dashscope-native'>;
 
 export type RerankInput = string | Record<string, unknown>;
 
@@ -50,11 +60,3 @@ export type {
   VoyageErrorBody,
   VoyageErrorBodyEx,
 } from './error.ts';
-export {
-  parseRerankRequest,
-  parseRerankResponse,
-  parseRerankUsage,
-  rerankRequestIncompatibility,
-  renderRerankResponse,
-  serializeRerankRequest,
-} from './translate.ts';

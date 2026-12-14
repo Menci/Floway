@@ -9,11 +9,10 @@ import {
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
 import { readJsonNumber } from '../../common/lib/json-number.ts';
+import { billableServiceTier, type BillableUsage } from '@floway-dev/pricing';
 import {
-  billableServiceTier,
   isJsonObject,
   splitInclusiveInputTokens,
-  type BillableUsage,
 } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesErrorEvent,

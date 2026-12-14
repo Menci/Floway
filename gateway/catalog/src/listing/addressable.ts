@@ -25,8 +25,8 @@ import type {
   UpstreamCatalogFilter,
   User,
 } from '@floway-dev/gateway-repo';
-import type { AddressableForm } from '@floway-dev/protocols/common';
 import type { UpstreamModel } from '@floway-dev/upstream';
+import type { AddressableForm } from '@floway-dev/upstream-shared';
 
 export interface AddressableIdEntry {
   // The inbound model id the data plane will accept verbatim.

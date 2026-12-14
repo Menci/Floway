@@ -1,6 +1,6 @@
 import type { CopilotRawModel } from './types.ts';
-import type { InputModality } from '@floway-dev/protocols/common';
 import type { UpstreamChatModelConfig } from '@floway-dev/upstream';
+import type { InputModality } from '@floway-dev/upstream-shared';
 
 // Copilot's `/models` catalog omits audio input capabilities across all models
 // (probed across the full 40-model enterprise catalog: only

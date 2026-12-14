@@ -4,8 +4,8 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import type { DecisionProtocol } from '@floway-dev/protocols/common';
-import { renderDecisionResponse } from '@floway-dev/protocols/decision';
+import type { DecisionProtocol } from '@floway-dev/protocols/decision';
+import { renderDecisionResponse } from '@floway-dev/translate/decision';
 import {
   operationOk,
   requireDecisionTarget,

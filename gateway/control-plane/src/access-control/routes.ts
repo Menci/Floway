@@ -9,9 +9,9 @@ import {
 import { userToAdminWire } from '../users/wire.ts';
 import { resolveEffectiveAssignments, AccessRecordConflictError } from '@floway-dev/gateway-access-control';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { type AuthedContext, type CtxWithJson, userFromContext } from '@floway-dev/gateway-runtime';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
 
 const parseRecordId = (raw: string): number | null => {
   const id = Number(raw);

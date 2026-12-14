@@ -8,10 +8,9 @@ import {
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import { readJsonNumber } from '../../common/lib/json-number.ts';
+import { billableServiceTier, type BillableUsage } from '@floway-dev/pricing';
 import {
-  billableServiceTier,
   splitInclusiveInputTokens,
-  type BillableUsage,
 } from '@floway-dev/protocols/common';
 import {
   isOpenAIChatCompletionsErrorEvent,

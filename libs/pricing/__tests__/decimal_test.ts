@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { addDecimalStrings, divideDecimalString, multiplyDecimalStrings, parseDecimalString, parseNonNegativeDecimalString } from '../../src/common/decimal.ts';
+import { addDecimalStrings, divideDecimalString, multiplyDecimalStrings, parseDecimalString, parseNonNegativeDecimalString } from '../src/decimal.ts';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 test('decimal strings canonicalize without floating-point conversion', () => {

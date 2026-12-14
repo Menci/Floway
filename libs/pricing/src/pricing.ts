@@ -1,5 +1,5 @@
+import { billableServiceTier } from './billable-usage.ts';
 import { divideDecimalString, parseNonNegativeDecimalString, type DecimalString } from './decimal.ts';
-import { billableServiceTier } from './usage.ts';
 
 // Disjoint billing metrics a single request can be charged on. Every count
 // keyed by these is non-overlapping: a prompt token is counted under exactly

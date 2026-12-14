@@ -1,5 +1,5 @@
 import type { AnthropicMessagesCacheTtl } from '@floway-dev/gateway-contracts';
-import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 
 // https://github.com/anthropics/anthropic-sdk-typescript/blob/3f13f60335f8bcf91a782785f4f16e4267c999ad/src/resources/beta/beta.ts#L1109
@@ -63,11 +63,11 @@ const rewriteMessageBlockCacheControl = <T>(
 };
 
 export const overrideAnthropicMessagesCacheTtl = <TText extends TextValue = string>(
-  payload: AnthropicMessagesPayloadEx<TText>,
+  payload: AnthropicMessagesPayload<TText>,
   anthropicBeta: readonly string[],
   ttl: AnthropicMessagesCacheTtl,
 ): {
-  readonly payload: AnthropicMessagesPayloadEx<TText>;
+  readonly payload: AnthropicMessagesPayload<TText>;
   readonly anthropicBeta: readonly string[];
 } => {
   if (ttl === 'off') return { payload, anthropicBeta };
@@ -109,7 +109,7 @@ export const overrideAnthropicMessagesCacheTtl = <TText extends TextValue = stri
         ...(nextTools !== payload.tools ? { tools: nextTools } : {}),
         ...(nextSystem !== payload.system ? { system: nextSystem } : {}),
         ...(nextMessages !== payload.messages ? { messages: nextMessages } : {}),
-      } as AnthropicMessagesPayloadEx<TText>);
+      } as AnthropicMessagesPayload<TText>);
 
   const nextBeta = ttl === '1h'
     && state.sawBreakpoint

@@ -36,9 +36,15 @@
 
 import type { AddressableIdEntry } from './addressable.ts';
 import type { InternalAliasedFrom, InternalModel } from '../upstreams/catalog.ts';
+import { type AliasTarget, type AnnouncedMetadata, composeAliasDisplayName } from '@floway-dev/gateway-contracts';
 import type { ModelAliasRecord } from '@floway-dev/gateway-repo';
-import { composeAliasDisplayName } from '@floway-dev/protocols/common';
-import type { AliasTarget, AnnouncedMetadata, ChatModelInfo, ModelEndpointKey, ModelEndpoints, OpaqueBlobCompatibilityScope, PublicModelLimits } from '@floway-dev/protocols/common';
+import type {
+  ChatModelInfo,
+  ModelEndpointKey,
+  ModelEndpoints,
+  OpaqueBlobCompatibilityScope,
+  PublicModelLimits,
+} from '@floway-dev/upstream-shared';
 
 // Merge N endpoint maps. Repeated keys shallow-spread prior and incoming
 // sub-capabilities (last-wins); these objects are empty today, so this is a

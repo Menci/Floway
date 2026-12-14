@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { pricingForChatGPTPublicModelId } from '../src/pricing.ts';
-import { perMillionTokenRates, priceRequest, type PriceVector } from '@floway-dev/protocols/common';
+import { perMillionTokenRates, priceRequest, type PriceVector } from '@floway-dev/pricing';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const published = (rates: PriceVector): PriceVector => perMillionTokenRates(rates);

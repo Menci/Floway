@@ -13,6 +13,7 @@
     "@floway-dev/gateway-access-control": "workspace:*",
     "@floway-dev/gateway-agent-setup-shared": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/proxy-shared": "workspace:*",
     "@floway-dev/upstream-azure-web": "workspace:*",

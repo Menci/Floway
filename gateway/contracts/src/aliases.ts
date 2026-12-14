@@ -1,6 +1,6 @@
-// Wire-level types for model aliases. Lives in @floway-dev/protocols because
-// both the gateway control plane and the dashboard SPA need the same DTO
-// shape — keeping it here means a single source of truth for snake_case
+// Wire-level types for model aliases. Lives in @floway-dev/gateway-contracts
+// because both the gateway control plane and the dashboard SPA need the same
+// DTO shape — keeping it here means a single source of truth for snake_case
 // field names and the JSON-serializable rule shapes.
 //
 // An alias is a named virtual model id that resolves at request time to one
@@ -9,8 +9,7 @@
 // Resolution runs above prefix routing and never re-enters itself, which
 // makes recursive aliasing impossible by construction.
 
-import type { ModelKind } from './endpoints.ts';
-import type { ChatModelInfo, PublicModelLimits } from './models.ts';
+import type { ChatModelInfo, ModelKind, PublicModelLimits } from '@floway-dev/upstream-shared';
 
 // Walk order over the alias's configured targets. Nothing is filtered out
 // up front: the resolver takes the raw target list in this order, resolves
@@ -45,20 +44,6 @@ export type Verbosity = 'low' | 'medium' | 'high' | (string & {});
 // Per-request service tier the upstream advertises. Same open-literal shape
 // as `ReasoningEffort`.
 export type ServiceTier = 'default' | 'flex' | 'priority' | 'scale' | 'fast' | (string & {});
-
-// The accelerated lane, in the two spellings OpenAI treats as one: priority
-// processing was renamed Fast mode on 2026-07-30 and `service_tier` accepts
-// `priority` and `fast` interchangeably, while responses report `priority`.
-// Anthropic reaches the same lane through its own `speed: 'fast'` field
-// rather than through `service_tier`.
-// https://platform.openai.com/docs/guides/fast-mode
-// https://docs.claude.com/en/build-with-claude/fast-mode
-export const isFastServiceTier = (tier: string | null | undefined): boolean => tier === 'priority' || tier === 'fast';
-
-// The spelling we put on an OpenAI-shaped wire when we ask for that lane.
-// Requests may say either word; `priority` is the one responses come back
-// with, so using it keeps the request and the reported tier in one vocabulary.
-export const FAST_SERVICE_TIER = 'priority';
 
 // Rule overlay applied to a chat-kind alias target. Every field is optional;
 // an absent field leaves the inbound request value untouched. Rule values

@@ -12,8 +12,16 @@ import { api, callApi, type ApiResult } from '../../api/client';
 import { dashboardFixedRangeQuery, type ChartBucket } from '../telemetry/dashboard-time';
 import { groupModelNames } from '../telemetry/model-grouping';
 import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot, sameTelemetryBucketGrid, sameTelemetryScope } from '../telemetry/snapshot';
-import { compareApiKeysByName, sortApiKeyIdsByName, sortApiKeysByName, type PerformanceSlice, type PerformanceSliceRow, type PerformanceSlicesResponse } from '@floway-dev/gateway-contracts';
-import { percentileFromBuckets, type HistogramBucket } from '@floway-dev/protocols/common';
+import {
+  compareApiKeysByName,
+  type HistogramBucket,
+  percentileFromBuckets,
+  type PerformanceSlice,
+  type PerformanceSliceRow,
+  type PerformanceSlicesResponse,
+  sortApiKeyIdsByName,
+  sortApiKeysByName,
+} from '@floway-dev/gateway-contracts';
 import { type ChartSectionOther, OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, type SeriesLegendEntry, stableSeriesHues } from '@floway-dev/web-charts';
 
 export type PerformanceQuery = { range: PerformanceRange; groupBy: PerformanceGroupBy; filters: PerformanceFilters };

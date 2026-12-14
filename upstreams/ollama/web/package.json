@@ -22,7 +22,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/upstream-ollama-shared": "workspace:*",
     "@floway-dev/upstream-web": "workspace:*",
     "@floway-dev/web-i18n": "workspace:*",

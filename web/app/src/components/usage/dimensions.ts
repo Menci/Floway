@@ -1,8 +1,12 @@
 import type { UsageGroupBy, UsageOverviewResponse, UsageUpstream } from './types';
 import type { TFunction } from '../../i18n/translation';
 import type { TelemetryDimension } from '../telemetry/dimension-controls';
-import { sortApiKeyIdsByName } from '@floway-dev/gateway-contracts';
-import { tokenUsageUnattributedUserId, usageUpstreamDimensionValue, usageUpstreamFromDimensionValue } from '@floway-dev/protocols/common';
+import {
+  sortApiKeyIdsByName,
+  tokenUsageUnattributedUserId,
+  usageUpstreamDimensionValue,
+  usageUpstreamFromDimensionValue,
+} from '@floway-dev/gateway-contracts';
 
 const requiredLabel = (labels: ReadonlyMap<string, string>, value: string, dimension: string) => {
   const label = labels.get(value);

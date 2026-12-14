@@ -26,8 +26,10 @@
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/poly-hash": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
+    "@floway-dev/upstream-shared": "workspace:*",
     "@noble/hashes": "^2.2.0",
     "es-toolkit": "^1.49.0"
   },

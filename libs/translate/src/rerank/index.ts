@@ -1,6 +1,13 @@
-import type { ParsedRerankRequest, CanonicalRerankRequest, CanonicalRerankResponse, CanonicalRerankResult, RerankInput } from './index.ts';
-import { readFiniteJsonNumber } from '../common/json.ts';
-import type { RerankProtocol, RerankSourceProtocol } from '../common/models.ts';
+import { readFiniteJsonNumber } from '@floway-dev/protocols/common';
+import type {
+  CanonicalRerankRequest,
+  CanonicalRerankResponse,
+  CanonicalRerankResult,
+  ParsedRerankRequest,
+  RerankInput,
+  RerankProtocol,
+  RerankSourceProtocol,
+} from '@floway-dev/protocols/rerank';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

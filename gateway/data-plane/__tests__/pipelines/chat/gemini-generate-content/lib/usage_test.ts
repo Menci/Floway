@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
-import type { GeminiGenerateContentStreamEvent, GeminiGenerateContentUsageMetadata } from '../../src/gemini-generate-content/index.ts';
-import { billableUsageFromGeminiGenerateContentEvent, billableUsageFromGeminiGenerateContentUsage } from '../../src/gemini-generate-content/usage.ts';
+import { billableUsageFromGeminiGenerateContentEvent, billableUsageFromGeminiGenerateContentUsage } from '../../../../../src/pipelines/chat/gemini-generate-content/lib/usage.ts';
+import type { GeminiGenerateContentStreamEvent, GeminiGenerateContentUsageMetadata } from '@floway-dev/protocols/gemini-generate-content';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const usage = (overrides: Partial<GeminiGenerateContentUsageMetadata>): GeminiGenerateContentUsageMetadata => overrides;

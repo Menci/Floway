@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest';
 
-import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
 import {
   decisionRequestIncompatibility,
   parseDecisionRequest,
@@ -9,6 +8,7 @@ import {
   renderDecisionResponse,
   serializeDecisionRequest,
 } from '../../src/decision/index.ts';
+import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
 const choiceRequest = {
   model: 'microsoft-decision-1',

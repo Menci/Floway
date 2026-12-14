@@ -9,6 +9,7 @@ import {
   defineAffinityAnalysis,
 } from '../../../../../src/pipelines/chat/common/lib/affinity.ts';
 import { affinityCodecFor } from '../../../../../src/pipelines/chat/common/lib/codecs.ts';
+import { OPAQUE_BLOB_AFFINITY } from '../../../../../src/pipelines/chat/common/lib/opaque-blob-affinity.ts';
 import { createProjectAffinityIngressStage } from '../../../../../src/pipelines/chat/common/stages/project-affinity-ingress.ts';
 import { createUnwrapAffinityStage } from '../../../../../src/pipelines/chat/common/stages/unwrap-affinity.ts';
 import {
@@ -34,9 +35,8 @@ import {
   err,
   required,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
-  OPAQUE_BLOB_AFFINITY,
   openaiErrorBody,
   type TextValue,
 } from '@floway-dev/protocols/common';
@@ -180,7 +180,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
       'anthropic-messages.thinking.signature',
     );
 
-    const seenByAttempt: Array<{ readonly upstreamId: string; readonly payload: AnthropicMessagesPayloadEx<TextValue> }> = [];
+    const seenByAttempt: Array<{ readonly upstreamId: string; readonly payload: AnthropicMessagesPayload<TextValue> }> = [];
 
     const pipeline = compile(compose({
       name: 'test:unwrap-failover-project-affinity',
@@ -203,7 +203,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
           name: 'test:capture-attempt',
           request: {
             upstream: required<GatewayModelCandidate['upstream']>(),
-            payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
+            payload: required<AnthropicMessagesPayload<TextValue>>(),
           },
           response: {
             response: required<OperationResponse<'anthropicMessages'>['response']>(),

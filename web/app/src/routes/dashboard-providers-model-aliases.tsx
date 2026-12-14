@@ -10,7 +10,7 @@ import type { ControlPlaneModel } from '../api/types';
 import { AliasDialog } from '../components/model-alias/dialog';
 import { computeAliasWarnings, modelAliasWarningText } from '../components/model-alias/warnings';
 import { indexCatalog } from '../components/models/catalog-index';
-import type { ModelAlias } from '@floway-dev/protocols/common';
+import type { ModelAlias } from '@floway-dev/gateway-contracts';
 import {
   ConfirmDialog,
   PageHeader,

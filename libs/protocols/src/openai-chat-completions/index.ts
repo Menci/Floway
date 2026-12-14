@@ -1,6 +1,5 @@
 import type * as Official from './sdk.ts';
 import type { TextValue } from '../common/lazy-text.ts';
-import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 
 // Request, response and chunk shapes follow the official Chat Completions wire contracts.
@@ -110,9 +109,6 @@ export interface OpenAIChatCompletionsEncryptedReasoningDetail extends Record<st
   data: string;
 }
 
-export interface OpenAIChatCompletionsEncryptedReasoningDetailEx
-  extends OpenAIChatCompletionsEncryptedReasoningDetail, WithOpaqueBlobAffinity<'data'> {}
-
 // Provider extension types belong only at the assistant boundary.
 export interface OpenAIChatCompletionsAssistantExtensions<TText extends TextValue = string> {
   // Copilot: https://github.com/microsoft/vscode/blob/3d5764c14dea123b0fd50fb61788328c33c076b8/extensions/copilot/src/platform/thinking/common/thinking.ts#L6-L33
@@ -130,7 +126,7 @@ export interface OpenAIChatCompletionsAssistantExtensions<TText extends TextValu
   [field: string]: unknown;
 }
 export interface OpenAIChatCompletionsAssistantOutputMessageEx extends OpenAIChatCompletionsAssistantOutputMessage, OpenAIChatCompletionsAssistantExtensions { tool_calls?: OpenAIChatCompletionsToolCallEx[] }
-export interface OpenAIChatCompletionsAssistantMessageEx<TText extends TextValue = string> extends Omit<OpenAIChatCompletionsAssistantMessage<TText>, 'tool_calls'>, OpenAIChatCompletionsAssistantExtensions<TText>, WithOpaqueBlobAffinity<'reasoning_opaque'> { tool_calls?: OpenAIChatCompletionsToolCallEx<TText>[] }
+export interface OpenAIChatCompletionsAssistantMessageEx<TText extends TextValue = string> extends Omit<OpenAIChatCompletionsAssistantMessage<TText>, 'tool_calls'>, OpenAIChatCompletionsAssistantExtensions<TText> { tool_calls?: OpenAIChatCompletionsToolCallEx<TText>[] }
 export type OpenAIChatCompletionsToolCallEx<TText extends TextValue = string> = OpenAIChatCompletionsToolCall<TText> & {
   // Gemini-compatible upstreams and signature proxies: https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures#openai
   extra_content?: unknown;

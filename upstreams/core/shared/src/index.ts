@@ -1,4 +1,19 @@
 export {
+  kindForEndpoints,
+  MODEL_KINDS,
+  parseModelKind,
+  type ModelEndpointKey,
+  type ModelEndpoints,
+  type ModelKind,
+} from './endpoints.ts';
+export {
+  MODEL_PREFIX_MAX_LENGTH,
+  MODEL_PREFIX_REGEX,
+  normalizeModelPrefix,
+  type AddressableForm,
+  type ModelPrefixConfig,
+} from './model-prefix.ts';
+export {
   describeOptionValueError,
   normalizeOptionOverrides,
   parseOptionOverridesWire,
@@ -29,9 +44,18 @@ export {
   type UpstreamModelConfig,
 } from './model-config.ts';
 export {
+  materializeOpaqueBlobCompatibilityIdentity,
   requireDecisionTarget,
   requireRerankTarget,
+  type ChatModelInfo,
+  type DecisionTarget,
+  type InputModality,
+  type Modality,
   type ModelMetadata,
+  type OpaqueBlobCompatibilityIdentity,
+  type OpaqueBlobCompatibilityScope,
+  type PublicModelLimits,
+  type RerankTarget,
   type UpstreamModel,
 } from './model.ts';
 export {
@@ -49,9 +73,11 @@ export {
 export { joinBaseAndPath, validateUpstreamPath } from './url.ts';
 export {
   groupUpstreamMetricSamples,
+  QUOTA_DISPLAYS,
   quotaPercentDisplay,
   resolveUpstreamMetricDisplaySeries,
   upstreamMetricAxisPriority,
+  type QuotaDisplay,
   type UpstreamMetricDisplay,
   type UpstreamMetricDisplayOptions,
   type UpstreamMetricDisplaySeries,

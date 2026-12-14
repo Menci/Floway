@@ -1,10 +1,29 @@
+import { kindForEndpoints, MODEL_KINDS, type ModelEndpointKey, type ModelEndpoints, type ModelKind } from './endpoints.ts';
+import type {
+  ChatModelInfo,
+  DecisionTarget,
+  Modality,
+  OpaqueBlobCompatibilityScope,
+  PublicModelLimits,
+  RerankTarget,
+} from './model.ts';
 import { type UpstreamOptionOverrides, validateOptionOverridesRecord } from './options.ts';
 import { validateUpstreamPath } from './url.ts';
-import { BILLING_METRICS, canonicalizePricingSelector, DECISION_PROTOCOLS, kindForEndpoints, MODEL_KINDS, parseNonNegativeDecimalString, RERANK_PROTOCOLS, type BillingMetric, type ChatModelInfo, type DecisionProtocol, type DecisionTarget, type ModelEndpointKey, type ModelEndpoints, type ModelKind, type Modality, type ModelPricing, type OpaqueBlobCompatibilityScope, type PriceVector, type PricingSelector, type PublicModelLimits, type RerankProtocol, type RerankTarget, validateModelPricing } from '@floway-dev/protocols/common';
+import {
+  BILLING_METRICS,
+  canonicalizePricingSelector,
+  parseNonNegativeDecimalString,
+  validateModelPricing,
+  type BillingMetric,
+  type ModelPricing,
+  type PriceVector,
+  type PricingSelector,
+} from '@floway-dev/pricing';
+import { DECISION_PROTOCOLS, type DecisionProtocol } from '@floway-dev/protocols/decision';
+import { RERANK_PROTOCOLS, type RerankProtocol } from '@floway-dev/protocols/rerank';
 
-// The catalog-side name for the wire chat metadata. Shape lives in
-// @floway-dev/protocols/common so PublicModel.chat and the upstream catalog
-// share a single declaration.
+// The catalog-side name for chat capability metadata. Shares `ChatModelInfo`
+// directly so PublicModel.chat and the upstream catalog use one declaration.
 export type UpstreamChatModelConfig = ChatModelInfo;
 
 // One model row on an upstream. A row's kind names the source of its config,
