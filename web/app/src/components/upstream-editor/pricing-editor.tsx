@@ -20,7 +20,8 @@ import {
   type PricingEntryDraft,
   type PricingField,
 } from './pricing-model';
-import { PRICING_AXES, type BillingMetric, type ModelKind, type ModelPricing, type ModelPricingIssue } from '@floway-dev/protocols/common';
+import { type BillingMetric, type ModelPricing, type ModelPricingIssue, PRICING_AXES } from '@floway-dev/pricing';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 import { EmptyState, Dropdown, Input, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS, OutcomeMessageBar, SectionHeader, TooltipIconButton, TruncationTooltip } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

@@ -28,7 +28,6 @@
     "ws": "^8.23.2"
   },
   "devDependencies": {
-    "@floway-dev/protocols": "workspace:*",
     "@floway-dev/test-utils": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@peculiar/x509": "^3.1.0",

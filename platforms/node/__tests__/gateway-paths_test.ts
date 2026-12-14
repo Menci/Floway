@@ -5,8 +5,7 @@ import { parse as parseJsonc } from 'jsonc-parser';
 import { describe, expect, it } from 'vitest';
 
 import { isGatewayPath as nodeIsGatewayPath } from '../src/static-web.ts';
-import { isGatewayPath, VITE_PROXIED_GATEWAY_PATHS } from '@floway-dev/gateway-contracts';
-import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/protocols/common';
+import { isGatewayPath, PUBLIC_DATA_PLANE_ROUTES, VITE_PROXIED_GATEWAY_PATHS } from '@floway-dev/gateway-contracts';
 
 // Three hosting topologies each route gateway paths: Vite dev proxy and the
 // Node static handler share `@floway-dev/gateway-contracts`, while Cloudflare

@@ -13,9 +13,12 @@
   "dependencies": {
     "@floway-dev/http": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/translate": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
-    "@floway-dev/upstream-custom-shared": "workspace:*"
+    "@floway-dev/upstream-custom-shared": "workspace:*",
+    "@floway-dev/upstream-shared": "workspace:*"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*"

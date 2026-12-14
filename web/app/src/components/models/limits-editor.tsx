@@ -1,7 +1,6 @@
 import type { TFunction } from '../../i18n/translation';
-import type { ModelLimitKey } from './limits';
-import { limitKeysForKind } from './limits';
-import type { PublicModelLimits, ModelKind } from '@floway-dev/protocols/common';
+import { limitKeysForKind, type ModelLimitKey } from './limits';
+import type { ModelKind, ModelLimits } from '@floway-dev/upstream-shared';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Field, Input } = fluentComponents;
@@ -34,7 +33,7 @@ export function ModelLimitsFields({
   errorFor,
 }: {
   columnGapClass: string;
-  limits: PublicModelLimits | undefined;
+  limits: ModelLimits | undefined;
   onChange: (key: ModelLimitKey, raw: string) => void;
   readOnly: boolean;
   t: TFunction;

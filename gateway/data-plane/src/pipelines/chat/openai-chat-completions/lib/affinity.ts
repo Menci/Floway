@@ -1,10 +1,14 @@
 import {
   ACCEPT_ALL_AFFINITY_ANALYSIS,
   defineAffinityAnalysis,
+  hasOpaqueBlobAffinity,
   isIncompatibleAffinityProjection,
   projectOpaqueBlobForTarget,
   projectOptionalAffinityBlob,
+  readOpaqueBlobAffinitySlots,
+  stripOpaqueBlobAffinity,
   toOpaqueBlobAffinity,
+  withOpaqueBlobAffinity,
   type AffinityCodec,
   type AffinityUnwrapResult,
   type DecodedAffinityBlob,
@@ -13,18 +17,17 @@ import {
 import {
   isTextValue,
   isTextValueNonEmpty,
-  OPAQUE_BLOB_AFFINITY,
-  type OpaqueBlobCompatibilityIdentity,
   type TextValue,
 } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantMessageEx,
-  OpenAIChatCompletionsEncryptedReasoningDetailEx,
+  OpenAIChatCompletionsEncryptedReasoningDetail,
   OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
 } from '@floway-dev/protocols/openai-chat-completions';
+import type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/upstream-shared';
 
-export const isEncryptedReasoningDetail = (value: unknown): value is OpenAIChatCompletionsEncryptedReasoningDetailEx => {
+export const isEncryptedReasoningDetail = (value: unknown): value is OpenAIChatCompletionsEncryptedReasoningDetail => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   return 'type' in value && value.type === 'reasoning.encrypted' && 'data' in value && typeof value.data === 'string';
 };
@@ -40,10 +43,10 @@ const REASONING_FIELDS = [
 
 const hasAssistantAffinityAnnotation = (message: OpenAIChatCompletionsMessageEx<TextValue>): boolean => {
   if (message.role !== 'assistant') return false;
-  if (OPAQUE_BLOB_AFFINITY in message) return true;
+  if (hasOpaqueBlobAffinity(message)) return true;
   if (!Array.isArray(message.reasoning_details)) return false;
   return message.reasoning_details.some(detail =>
-    isEncryptedReasoningDetail(detail) && OPAQUE_BLOB_AFFINITY in detail);
+    isEncryptedReasoningDetail(detail) && hasOpaqueBlobAffinity(detail));
 };
 
 export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValue = string>(
@@ -93,22 +96,16 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
     const hasOwnedDetails = [...location.details.values()].some(blob => blob.kind === 'owned');
     if (ownedOpaque === undefined && !hasOwnedDetails) return message;
 
-    const next: OpenAIChatCompletionsAssistantMessageEx<TText> = {
-      ...message,
-      ...(ownedOpaque !== undefined
-        ? { [OPAQUE_BLOB_AFFINITY]: { reasoning_opaque: toOpaqueBlobAffinity(ownedOpaque) } }
-        : {}),
-    };
+    const next: OpenAIChatCompletionsAssistantMessageEx<TText> = ownedOpaque !== undefined
+      ? withOpaqueBlobAffinity(message, { reasoning_opaque: toOpaqueBlobAffinity(ownedOpaque) })
+      : { ...message };
     if (hasOwnedDetails && Array.isArray(message.reasoning_details)) {
       next.reasoning_details = message.reasoning_details.map((detail, detailIndex) => {
         const decoded = location.details.get(detailIndex);
         if (decoded?.kind !== 'owned' || !isEncryptedReasoningDetail(detail)) {
           return detail;
         }
-        return {
-          ...detail,
-          [OPAQUE_BLOB_AFFINITY]: { data: toOpaqueBlobAffinity(decoded) },
-        };
+        return withOpaqueBlobAffinity(detail, { data: toOpaqueBlobAffinity(decoded) });
       });
     }
     return next;
@@ -158,7 +155,7 @@ export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextVa
 
   const nextMessages = payload.messages.map((message): OpenAIChatCompletionsMessageEx<TText> => {
     if (message.role !== 'assistant' || !hasAssistantAffinityAnnotation(message)) return message;
-    const opaqueAffinity = message[OPAQUE_BLOB_AFFINITY]?.reasoning_opaque;
+    const opaqueAffinity = readOpaqueBlobAffinitySlots(message)?.reasoning_opaque;
     const opaqueAction = opaqueAffinity === undefined
       ? undefined
       : projectOpaqueBlobForTarget(opaqueAffinity, target);
@@ -167,7 +164,7 @@ export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextVa
     if (Array.isArray(message.reasoning_details)) {
       for (const [detailIndex, detail] of message.reasoning_details.entries()) {
         if (!isEncryptedReasoningDetail(detail)) continue;
-        const detailAffinity = detail[OPAQUE_BLOB_AFFINITY]?.data;
+        const detailAffinity = readOpaqueBlobAffinitySlots(detail)?.data;
         if (detailAffinity !== undefined) {
           detailActions.set(detailIndex, projectOpaqueBlobForTarget(detailAffinity, target));
         }
@@ -176,7 +173,7 @@ export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextVa
 
     const actions: OpaqueBlobIngressAction[] = [...detailActions.values()];
     if (opaqueAction !== undefined) actions.push(opaqueAction);
-    const { [OPAQUE_BLOB_AFFINITY]: _affinity, ...cleanAssistant } = message;
+    const cleanAssistant = stripOpaqueBlobAffinity(message);
 
     if (actions.some(isIncompatibleAffinityProjection)) {
       const cleaned: OpenAIChatCompletionsAssistantMessageEx<TText> = { ...cleanAssistant };
@@ -199,7 +196,7 @@ export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextVa
         if (!isEncryptedReasoningDetail(detail)) {
           throw new Error(`Recorded encrypted reasoning detail is missing at index ${detailIndex}`);
         }
-        const { [OPAQUE_BLOB_AFFINITY]: _detailAffinity, ...cleanDetail } = detail;
+        const cleanDetail = stripOpaqueBlobAffinity(detail);
         if (action.kind === 'remove') return [];
         return [{ ...cleanDetail, data: action.value }];
       });

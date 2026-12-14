@@ -10,7 +10,21 @@ import {
   type DecimalString,
   type PriceVector,
   type PricingSelector,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/pricing';
+
+export const usageUpstreamDimensionPrefix = 'upstream:';
+export const usageWithoutUpstreamDimensionValue = 'none';
+
+export const tokenUsageUnattributedUserId = 0;
+
+export const usageUpstreamDimensionValue = (upstream: string | null): string =>
+  upstream === null ? usageWithoutUpstreamDimensionValue : `${usageUpstreamDimensionPrefix}${upstream}`;
+
+export const usageUpstreamFromDimensionValue = (value: string): string | null => {
+  if (value === usageWithoutUpstreamDimensionValue) return null;
+  if (!value.startsWith(usageUpstreamDimensionPrefix)) throw new TypeError(`Invalid Usage upstream dimension value: ${value}`);
+  return value.slice(usageUpstreamDimensionPrefix.length);
+};
 
 export interface UsageMetricRecord {
   metric: BillingMetric;

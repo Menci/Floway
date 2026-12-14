@@ -1,5 +1,4 @@
 import type { TextValue } from '../common/lazy-text.ts';
-import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 import type * as OfficialBeta from './sdk-beta.ts';
 import type * as Official from './sdk.ts';
@@ -110,7 +109,7 @@ export type CanonicalOpenAIResponsesInputItem<TText extends TextValue = string> 
   | OpenAIResponsesFunctionCallOutputItem<TText>
   | OpenAIResponsesCustomToolCallItem<TText>
   | OpenAIResponsesCustomToolCallOutputItem<TText>
-  | OpenAIResponsesInputReasoningEx<TText>
+  | OpenAIResponsesInputReasoning<TText>
   | OpenAIResponsesConfigurationUpdate
   | OpenAIResponsesItemReference
   | OpenAIResponsesInputWebSearchCall
@@ -120,12 +119,12 @@ export type CanonicalOpenAIResponsesInputItem<TText extends TextValue = string> 
   | OpenAIResponsesToolSearchCallItem
   | OpenAIResponsesToolSearchOutputItem<TText>
   | OpenAIResponsesInputAdditionalToolsItem<TText>
-  | OpenAIResponsesProgramItemEx<TText>
-  | OpenAIResponsesProgramOutputItemEx<TText>
-  | OpenAIResponsesInputAgentMessageItemEx<TText>
+  | OpenAIResponsesProgramItem<TText>
+  | OpenAIResponsesProgramOutputItem<TText>
+  | OpenAIResponsesInputAgentMessageItem<TText>
   | OpenAIResponsesInputMultiAgentCallItem
   | OpenAIResponsesInputMultiAgentCallOutputItem<TText>
-  | OpenAIResponsesInputCompactionItemEx
+  | OpenAIResponsesCompactionItemEx
   | OpenAIResponsesCompactionTriggerItem
   | OpenAIResponsesInputImageGenerationCall<TText>
   | OpenAIResponsesCodeInterpreterCallItem<TText>
@@ -252,8 +251,6 @@ export type OpenAIResponsesInputReasoning<TText extends TextValue = string> = Om
   summary: OpenAIResponsesReasoningSummary<TText>[];
   content?: OpenAIResponsesReasoningText<TText>[];
 };
-
-export type OpenAIResponsesInputReasoningEx<TText extends TextValue = string> = OpenAIResponsesInputReasoning<TText> & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 export type OpenAIResponsesToolCaller = OpenWire<Official.ResponseFunctionToolCall.Direct | Official.ResponseFunctionToolCall.Program>;
 
@@ -383,11 +380,9 @@ export type OpenAIResponsesInputAdditionalToolsItem<TText extends TextValue = st
 export type OpenAIResponsesProgramItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.Program>, 'code'> & {
   code: TText;
 };
-export type OpenAIResponsesProgramItemEx<TText extends TextValue = string> = OpenAIResponsesProgramItem<TText> & WithOpaqueBlobAffinity<'encrypted_content' | 'fingerprint'>;
 export type OpenAIResponsesProgramOutputItem<TText extends TextValue = string> = Omit<OpenWire<Official.ResponseInputItem.ProgramOutput>, 'result'> & {
   result: TText;
 };
-export type OpenAIResponsesProgramOutputItemEx<TText extends TextValue = string> = OpenAIResponsesProgramOutputItem<TText> & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 // Multi-agent items are official beta contracts. History replays an output agent
 // message as input, so input content admits both directions' parts. Codex also
@@ -396,10 +391,6 @@ type OpenAIResponsesOfficialAgentMessageContent = OpenWire<
   | OfficialBeta.BetaResponseInputItem.AgentMessage['content'][number]
   | OfficialBeta.BetaResponseOutputItem.AgentMessage['content'][number]
 >;
-type AnnotateOpenAIResponsesAgentMessageContent<TContent> =
-  TContent extends { type: 'encrypted_content' }
-    ? TContent & WithOpaqueBlobAffinity<'encrypted_content'>
-    : TContent;
 type ParameterizeAgentMessageContent<TPart, TText extends TextValue> =
   TPart extends object
     ? {
@@ -417,14 +408,8 @@ export type OpenAIResponsesAgentMessageContent<TText extends TextValue = string>
   >
   | OpenAIResponsesInputAudio<TText>;
 
-export type OpenAIResponsesAgentMessageContentEx<TText extends TextValue = string> = AnnotateOpenAIResponsesAgentMessageContent<OpenAIResponsesAgentMessageContent<TText>>;
-
 export type OpenAIResponsesInputAgentMessageItem<TText extends TextValue = string> = Omit<OpenWire<OfficialBeta.BetaResponseInputItem.AgentMessage>, 'content'> & CodexInternalChatMessageMetadata & {
   content: OpenAIResponsesAgentMessageContent<TText>[];
-};
-
-export type OpenAIResponsesInputAgentMessageItemEx<TText extends TextValue = string> = Omit<OpenAIResponsesInputAgentMessageItem<TText>, 'content'> & {
-  content: OpenAIResponsesAgentMessageContentEx<TText>[];
 };
 export type OpenAIResponsesInputMultiAgentCallItem = OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCall>;
 export type OpenAIResponsesInputMultiAgentCallOutputItem<TText extends TextValue = string> = Omit<OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCallOutput>, 'output'> & {
@@ -444,8 +429,6 @@ export type OpenAIResponsesCompactionItem = Omit<OpenWire<Official.ResponseCompa
 export interface OpenAIResponsesCompactionItemEx extends OpenAIResponsesCompactionItem {
   metadata?: Record<string, unknown>;
 }
-
-export type OpenAIResponsesInputCompactionItemEx = OpenAIResponsesCompactionItemEx & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 export type OpenAIResponsesCompactionTriggerItem = OpenWire<Official.ResponseInputItem.CompactionTrigger>;
 

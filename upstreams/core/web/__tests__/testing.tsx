@@ -17,8 +17,8 @@ import type {
   UpstreamTranslator,
   UpstreamWebRecordBase,
 } from '../src/types';
-import type { QuotaDisplay } from '@floway-dev/protocols/common';
 import {
+  type QuotaDisplay,
   UPSTREAM_OPTION_IDS,
   UPSTREAM_OPTION_SPECS,
   type UpstreamKind,

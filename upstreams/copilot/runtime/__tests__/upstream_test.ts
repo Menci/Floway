@@ -9,7 +9,6 @@ import { stubCopilotServices } from './helpers.ts';
 import { directFetcher } from '@floway-dev/http';
 import { getHeader, isStream, type Pipeline, type Result, type Stream } from '@floway-dev/pipeline';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
-import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import {
   assertEquals,
   assertRejects,
@@ -18,6 +17,7 @@ import {
   sseResponse,
   withMockedFetch,
 } from '@floway-dev/test-utils';
+import { parseDecisionRequest } from '@floway-dev/translate/decision';
 import {
   toUpstreamSnapshot,
   type HttpCaptureRequest,

@@ -36,12 +36,12 @@ import {
 import {
   openaiErrorBody,
   splitInclusiveInputTokens,
-  type DecisionProtocol,
 } from '@floway-dev/protocols/common';
+import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 import type {
   CanonicalDecisionRequest,
   DecisionUsage,
-} from '@floway-dev/protocols/decision';
+} from '@floway-dev/translate/decision';
 import {
   protocolOpSpaces,
   type OperationOk,

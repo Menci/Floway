@@ -7,7 +7,7 @@ import { geminiGenerateContentRpcErrorPayload } from '../lib/errors.ts';
 import { parseGeminiJsonObjectBody } from '../lib/parse-http.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
+import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 
 export const parseGeminiGenerateContentHttpStage = defineStep({
   name: 'gateway:gemini-generate-content:parse-http',
@@ -18,7 +18,7 @@ export const parseGeminiGenerateContentHttpStage = defineStep({
     },
     consumes: ['inbound.http.body'],
     provides: {
-      payload: required<GeminiGenerateContentPayloadEx>(),
+      payload: required<GeminiGenerateContentPayload>(),
     },
   },
   shortCircuit: {
@@ -37,7 +37,7 @@ export const parseGeminiGenerateContentHttpStage = defineStep({
     const { model: _ignoredModel, ...payloadBody } = bodyParsed.value;
     return await scope.next({
       ...rest,
-      payload: payloadBody as unknown as GeminiGenerateContentPayloadEx,
+      payload: payloadBody as unknown as GeminiGenerateContentPayload,
     });
   },
 });

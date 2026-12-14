@@ -1,11 +1,11 @@
 import {
   parseTelemetryHour,
   TELEMETRY_HOUR_MS,
+  type TelemetryBucketGranularity,
   telemetryBucketHours,
   telemetryHourBucketSizes,
   telemetryHourKey,
-  type TelemetryBucketGranularity,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/gateway-contracts';
 import { calendarDate, nextCalendarDate, parseCalendarDate, validateCalendarRange, type CalendarDateRange, numericDateTime, numericTime } from '@floway-dev/web-lib';
 
 export type DashboardPreset = 'today' | '7d' | '30d';

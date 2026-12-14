@@ -27,7 +27,7 @@ const collectModalityCounts = (
   }
 };
 
-// Matches `@floway-dev/protocols`'s `billableUsageFromGeminiGenerateContentUsage`:
+// Matches gateway metering (`billableUsageFromGeminiGenerateContentUsage`):
 // `promptTokenCount` + `toolUsePromptTokenCount` form inclusive input tokens,
 // and `candidatesTokenCount` + `thoughtsTokenCount` form inclusive output tokens.
 // https://ai.google.dev/api/generate-content#UsageMetadata

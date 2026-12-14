@@ -10,7 +10,7 @@ import { indexCatalog } from '../components/models/catalog-index';
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-providers-model-aliases';
 import { requireDashboardAdmin } from './guards';
-import type { ModelAlias } from '@floway-dev/protocols/common';
+import type { ModelAlias } from '@floway-dev/gateway-contracts';
 import {
   ConfirmDialog,
   PageHeader,

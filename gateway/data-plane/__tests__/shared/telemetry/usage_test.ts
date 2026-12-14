@@ -3,7 +3,6 @@ import { test } from 'vitest';
 import { openAICacheTokensFromUsage, recordUsage } from '../../../src/shared/telemetry/usage.ts';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
-import { basePricing } from '@floway-dev/protocols/common';
 import { assertEquals } from '@floway-dev/test-utils';
 
 test('Flat shape — top-level cached_tokens (Moonshot / Cohere v2 / Qwen Singapore legacy)', () => {
@@ -48,7 +47,7 @@ test('recordUsage prices audio duration and token metrics together', async () =>
     {
       model: 'composite-audio-model',
       upstream: 'upstream-a',
-      pricing: basePricing({ input_audio_seconds: '0.0001', input_audio_tokens: '0.000005' }),
+      pricing: { entries: [{ rates: { input_audio_seconds: '0.0001', input_audio_tokens: '0.000005' } }] },
     },
     { quantities: { input_audio_seconds: '90.5', input_audio_tokens: '2400' } },
   );

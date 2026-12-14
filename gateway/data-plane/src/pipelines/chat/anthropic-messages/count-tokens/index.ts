@@ -40,7 +40,7 @@ import {
   routeAnthropicMessagesCountTokensTargetStage,
 } from './stages/route-target.ts';
 import { compose, defineStep, required } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { TextValue } from '@floway-dev/protocols/common';
 import {
   protocolOpSpaces,
@@ -58,10 +58,10 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
     },
     provides: {
-      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
     },
   },
   shortCircuit: {

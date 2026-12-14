@@ -1,12 +1,8 @@
-import {
-  DEFAULT_LANGUAGE,
-  SUPPORTED_LANGUAGES,
-  type SupportedLanguage,
-} from '@floway-dev/protocols/common';
+export const supportedLanguages = ['en', 'zh-Hans'] as const;
 
-export const defaultLanguage = DEFAULT_LANGUAGE;
-export const supportedLanguages = SUPPORTED_LANGUAGES;
-export type { SupportedLanguage };
+export type SupportedLanguage = (typeof supportedLanguages)[number];
+
+export const defaultLanguage: SupportedLanguage = 'en';
 
 export const languageNames: Record<SupportedLanguage, string> = {
   'en': 'English',

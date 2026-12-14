@@ -1,6 +1,5 @@
 import { assertAzureUpstreamRecord } from './config.ts';
 import { AZURE_DEFAULT_OPTIONS } from './defaults.ts';
-import { kindForEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
   resolveEffectiveOptions,
@@ -8,6 +7,7 @@ import {
   type UpstreamModelConfig,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { kindForEndpoints } from '@floway-dev/upstream-shared';
 
 export const projectAzureModels = (
   record: UpstreamRecord,

@@ -11,7 +11,7 @@ import { formatMetricValue } from './format';
 import { buildTokenChart, summarizeUsage, usageRecordMetricWeight } from './plot';
 import { SummaryMetrics } from './summary-metrics';
 import type { DisplayUsageRecord, UsageGroupBy, UsageMetric, UsageOverviewResponse, UsageRange, UsageUpstream } from './types';
-import { usageUpstreamDimensionValue } from '@floway-dev/protocols/common';
+import { usageUpstreamDimensionValue } from '@floway-dev/gateway-contracts';
 import { OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, stableSeriesHues } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { EmptyStateLine } from '@floway-dev/web-ui';

@@ -104,29 +104,43 @@ import {
 } from '@floway-dev/gateway-agent-setup';
 import {
   assertWebSearchBackendName,
+  type ClientSettingsOverrides,
+  type ClientSettingsOverrideScope,
   compareApiKeysByName,
+  defaultUserPreferences,
   normalizeClientSettingsOverrides,
   parseClientSettingsOverrides,
-  resolveClientSettings,
-  usageMetricRows,
-  type ClientSettingsOverrideScope,
-  type ClientSettingsOverrides,
+  parseUserPreferences,
   type PerformanceBucketRow,
   type PerformanceDimensions,
   type PerformanceMetric,
   type PerformanceOverviewResult,
   type PerformanceSample,
   type PerformanceTelemetryRecord,
+  resolveClientSettings,
+  tokenUsageUnattributedUserId,
+  usageMetricRows,
   type UsageOverviewAxis,
   type UsageOverviewRecord,
   type UsageOverviewResult,
   type UsageRecord,
+  usageUpstreamDimensionValue,
+  type UserPreferences,
   type WebSearchConfig,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
+import {
+  addDecimalStrings,
+  type BillingMetric,
+  canonicalizePricingSelector,
+  canonicalPricingSelectorKey,
+  type DecimalString,
+  multiplyDecimalStrings,
+  type PricingSelector,
+} from '@floway-dev/pricing';
 import { normalizeOptionOverrides, normalizeUpstreamMetricIdentity, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import { upstreamMetricIdentityKey } from '@floway-dev/upstream/testing';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 
 const SEED_ADMIN_USER: User = {
   id: SEED_ADMIN_USER_ID,

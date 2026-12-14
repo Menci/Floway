@@ -30,6 +30,13 @@ export {
   isOpenAIChatCompletionsFirstOutputToken,
   isOpenAIResponsesFirstOutputToken,
 } from './lib/first-output-token.ts';
+export {
+  hasOpaqueBlobAffinity,
+  readOpaqueBlobAffinitySlots,
+  stripOpaqueBlobAffinity,
+  withOpaqueBlobAffinity,
+  type OpaqueBlobAffinity,
+} from './lib/opaque-blob-affinity.ts';
 export { restoreLoweredStream } from './lib/lowering-stream.ts';
 export { SidecarDomain } from './lib/sidecar-codec.ts';
 export { shouldSerializeStreamItems } from './lib/stream-compatibility.ts';

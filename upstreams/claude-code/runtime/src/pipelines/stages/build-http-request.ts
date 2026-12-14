@@ -11,7 +11,7 @@ import {
   setHeader,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { HttpRequestBody, TextValue } from '@floway-dev/protocols/common';
 import {
   PROTOCOL_OPS,
@@ -32,7 +32,7 @@ export const claudeCodeAnthropicMessagesBuildHttpRequestStage = defineStep({
     needs: {
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
       'outbound.http.headers': optional<HttpHeaders>(),
     },
     provides: {

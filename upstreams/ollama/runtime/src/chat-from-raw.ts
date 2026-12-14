@@ -1,5 +1,5 @@
 import type { OllamaRawModel } from './fetch-models.ts';
-import type { UpstreamChatModelConfig } from '@floway-dev/upstream';
+import type { ChatModelInfo } from '@floway-dev/upstream';
 
 // Across Ollama's thinking-capable families, only gpt-oss (harmony) renders
 // `.ThinkLevel` literally in its chat template — every other family (qwen3,
@@ -10,8 +10,8 @@ import type { UpstreamChatModelConfig } from '@floway-dev/upstream';
 // operators of effort-respecting families to opt out of the standard preset.
 // Operators who need stricter behavior can override `chat.reasoning` in the
 // manual row.
-export const chatFromOllamaRaw = (raw: OllamaRawModel): UpstreamChatModelConfig | undefined => {
-  const chat: UpstreamChatModelConfig = {};
+export const chatFromOllamaRaw = (raw: OllamaRawModel): ChatModelInfo | undefined => {
+  const chat: ChatModelInfo = {};
 
   if (raw.capabilities.has('vision')) {
     chat.modalities = { input: ['text', 'image'], output: ['text'] };

@@ -2,8 +2,11 @@ import type { OverviewBucket, OverviewBucketId } from './telemetry/telemetry-buc
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
 import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup';
 import type {
-  ClientSettingsOverrideScope,
+  AliasSelection,
+  AliasTarget,
+  AnnouncedMetadata,
   ClientSettingsOverrides,
+  ClientSettingsOverrideScope,
   PerformanceDimensions,
   PerformanceGroupBy,
   PerformanceOverviewFilters,
@@ -16,13 +19,14 @@ import type {
   UsageOverviewFilters,
   UsageOverviewResult,
   UsageRecord,
+  UserPreferences,
   WebSearchBackendName,
   WebSearchConfig,
   WebSearchUsageAction,
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import type { AliasSelection, AliasTarget, AnnouncedMetadata, ModelKind, ModelPrefixConfig, UserPreferences } from '@floway-dev/protocols/common';
 import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
+import type { ModelKind, ModelPrefixConfig } from '@floway-dev/upstream-shared';
 
 export interface UpstreamModelsCacheError {
   message: string;
@@ -487,9 +491,9 @@ export interface ProxyBackoffRepo {
   reset(proxyId: string, upstreamId: string): Promise<void>;
 }
 
-// One alias row. The wire DTO (`ModelAlias` in @floway-dev/protocols/common)
+// One alias row. The wire DTO (`ModelAlias` in @floway-dev/gateway-contracts)
 // is the snake_case projection of this record; conversion lives in
-// control-plane/model-aliases/serialize.ts.
+// gateway/control-plane/src/model-aliases/serialize.ts.
 export interface ModelAliasRecord {
   // Server-issued row handle. Stable across renames, so it is what the
   // control-plane routes address; `name` is operator-owned public data.

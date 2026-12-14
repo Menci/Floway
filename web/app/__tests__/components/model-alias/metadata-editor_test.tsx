@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { MetadataEditor } from '../../../src/components/model-alias/metadata-editor';
 import { i18n } from '../../../src/i18n';
-import type { AnnouncedMetadata } from '@floway-dev/protocols/common';
+import type { AnnouncedMetadata } from '@floway-dev/gateway-contracts';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const imageInputLabel = i18n.t('models.editor.imageInput');

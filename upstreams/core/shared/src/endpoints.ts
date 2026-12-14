@@ -1,5 +1,6 @@
-// Protocol-level model endpoint types and their intrinsic kind projection.
-// Provider projection and endpoint dispatch live in gateway/catalog/ and gateway/data-plane/.
+// Shared model endpoint types and their intrinsic kind projection.
+// Upstream projection lives in upstreams/*/runtime/, catalog merging in
+// gateway/catalog/, and endpoint dispatch in gateway/data-plane/.
 
 // High-level endpoint-family discriminator. A model belongs to exactly one
 // kind; cross-cutting features (vision, function calling, structured

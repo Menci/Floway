@@ -14,8 +14,8 @@ import {
   type HttpRequest,
 } from '@floway-dev/http';
 import { isStream, type HostScope, type HttpHeaders } from '@floway-dev/pipeline';
-import { parseRerankRequest } from '@floway-dev/protocols/rerank';
 import { assertEquals, assertExists, jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
+import { parseRerankRequest } from '@floway-dev/translate/rerank';
 import type { OperationResponse, ProtocolOp, UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
 import {
   stubUpstreamModel,

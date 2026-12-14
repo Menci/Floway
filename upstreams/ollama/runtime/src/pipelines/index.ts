@@ -2,10 +2,11 @@ import { parseOllamaConfigFromSnapshot, type OllamaUpstreamConfig } from '../con
 import { ollamaArmProbesStage } from './stages/arm-probes.ts';
 import { compose, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody, TextValue } from '@floway-dev/protocols/common';
-import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
+import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
+import { serializeDecisionRequest } from '@floway-dev/translate/decision';
 import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,

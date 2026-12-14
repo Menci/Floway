@@ -4,7 +4,7 @@
 // -highspeed sibling is K2.7 Code, so raw channel ids cannot identify a card.
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 // Refresh procedure: .agents/skills/fetching-models-pricing/.
-import { modelPricing, tokenPricingEntry, type ModelPricing, type PriceVector } from '@floway-dev/protocols/common';
+import { modelPricing, type ModelPricing, type PriceVector, tokenPricingEntry } from '@floway-dev/pricing';
 
 const fastPricing = (rates: PriceVector, fastRates: PriceVector): ModelPricing => modelPricing(
   tokenPricingEntry(rates),

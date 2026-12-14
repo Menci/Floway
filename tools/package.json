@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@floway-dev/gateway-repo": "workspace:*",
-    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-claude-code": "workspace:*",
     "@floway-dev/upstream-chatgpt": "workspace:*",

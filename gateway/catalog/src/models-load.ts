@@ -6,8 +6,8 @@ import {
 } from './listing/addressable.ts';
 import { mergeAliasesIntoModels } from './listing/alias.ts';
 import type { InternalModel } from './upstreams/catalog.ts';
+import type { PublicModel, PublicModelsResponse } from '@floway-dev/gateway-contracts';
 import type { ModelAliasesRepo, Repo, User } from '@floway-dev/gateway-repo';
-import type { PublicModel, PublicModelsResponse } from '@floway-dev/protocols/common';
 
 // Project an `InternalModel` onto the public-facing `/v1/models` wire DTO.
 // `endpoints` rides through as the merged upstream wire surface — the

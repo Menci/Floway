@@ -1,14 +1,13 @@
 import { describe, expect, test } from 'vitest';
 
-import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
 import {
   decisionRequestIncompatibility,
   parseDecisionRequest,
   parseDecisionResponse,
-  parseDecisionUsage,
   renderDecisionResponse,
   serializeDecisionRequest,
 } from '../../src/decision/index.ts';
+import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
 const choiceRequest = {
   model: 'microsoft-decision-1',
@@ -92,7 +91,6 @@ describe('decision response parsing', () => {
       },
     ]);
     expect(response.usage).toEqual({ inputTokens: 56, outputTokens: 1 });
-    expect(parseDecisionUsage(body)).toEqual({ inputTokens: 56, outputTokens: 1 });
   });
 
   test('parses the OpenAI answers array and folds value lists into maps', () => {
@@ -128,7 +126,6 @@ describe('decision response parsing', () => {
       cacheWriteTokens: 100,
       outputTokens: 0,
     };
-    expect(parseDecisionUsage(body)).toEqual(expectedUsage);
     const response = parseDecisionResponse('openai-decisions', body);
     expect(response.usage).toEqual(expectedUsage);
     expect(renderDecisionResponse('openai-decisions', response)).toEqual({

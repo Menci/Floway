@@ -49,7 +49,8 @@ const isWebPackageDir = (relDir: string): boolean =>
   || /^upstreams\/[^/]+\/web$/.test(relDir);
 
 const isBrowserSafeSharedDir = (relDir: string): boolean =>
-  relDir === 'libs/protocols'
+  relDir === 'libs/pricing'
+  || relDir === 'libs/protocols'
   || /^libs\/[^/]+\/shared$/.test(relDir)
   || /^upstreams\/[^/]+\/shared$/.test(relDir)
   || relDir === 'gateway/access-control'

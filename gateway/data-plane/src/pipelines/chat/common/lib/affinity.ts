@@ -1,6 +1,8 @@
 import { isEqual } from 'es-toolkit';
 
+import type { OpaqueBlobAffinity } from './opaque-blob-affinity.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import type { AliasRules } from '@floway-dev/gateway-contracts';
 import { serverSecretBytes, getRepo } from '@floway-dev/gateway-repo';
 import type { Repo } from '@floway-dev/gateway-repo';
 import {
@@ -8,18 +10,16 @@ import {
   concatBytes,
   decodeOpaqueValue,
   encodeOpaqueValue,
-  materializeOpaqueBlobCompatibilityIdentity,
   MAX_OPAQUE_TRAILER_BYTES,
   splitOpaqueTrailer,
   uint16be,
-  type AliasRules,
-  type OpaqueBlobAffinity,
-  type OpaqueBlobCompatibilityIdentity,
   type OpaqueValueOrigin,
 } from '@floway-dev/protocols/common';
 import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
-
-export type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/protocols/common';
+import {
+  materializeOpaqueBlobCompatibilityIdentity,
+  type OpaqueBlobCompatibilityIdentity,
+} from '@floway-dev/upstream-shared';
 
 interface AffinityTarget {
   readonly upstreamId: string;

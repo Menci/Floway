@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { toOmpCatalog, toOmpModel } from '../../src/models/omp-catalog.ts';
-import { type PublicModel, tokenBasePricing } from '@floway-dev/protocols/common';
+import type { PublicModel } from '@floway-dev/gateway-contracts';
+import { tokenBasePricing } from '@floway-dev/pricing';
 
 const model: PublicModel = {
   id: 'operator-alias', object: 'model', type: 'model', display_name: 'Operator Alias',

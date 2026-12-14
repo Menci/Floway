@@ -7,7 +7,7 @@
 // https://developers.openai.com/api/docs/pricing
 // .agents/skills/fetching-models-pricing/
 
-import { modelPricing, tokenPricingEntry, type ModelPricing } from '@floway-dev/protocols/common';
+import { modelPricing, type ModelPricing, tokenPricingEntry } from '@floway-dev/pricing';
 
 const GPT_5_4_PRICING = modelPricing(
   tokenPricingEntry({ input_tokens: '2.5', input_cache_read_tokens: '0.25', output_tokens: '15' }),

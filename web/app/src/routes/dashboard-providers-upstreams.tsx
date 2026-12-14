@@ -25,7 +25,7 @@ import type { Route } from './+types/dashboard-providers-upstreams';
 import { useDashboardOutletContext } from './dashboard';
 import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
-import { usageUpstreamDimensionValue } from '@floway-dev/protocols/common';
+import { usageUpstreamDimensionValue } from '@floway-dev/gateway-contracts';
 import { UpstreamKindIcon, type UpstreamTranslator } from '@floway-dev/upstream-web';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, useEntryRewrite } from '@floway-dev/web-lib';

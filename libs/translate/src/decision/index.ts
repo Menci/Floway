@@ -1,23 +1,184 @@
-import { parseJsonNumber, type JsonNumber } from '../common/json.ts';
-import type { DecisionProtocol } from '../common/models.ts';
-import type {
-  CanonicalDecisionRequest,
-  CanonicalDecisionResponse,
-  DecisionAnswer,
-  DecisionChoiceOption,
-  DecisionChoiceQuestion,
-  DecisionContentPart,
-  DecisionEntry,
-  DecisionImagePart,
-  DecisionInstructions,
-  DecisionNoulQuestion,
-  DecisionQuestion,
-  DecisionScoreLevel,
-  DecisionScoreQuestion,
-  DecisionState,
-  DecisionUsage,
-  ParsedDecisionRequest,
-} from './index.ts';
+import { parseJsonNumber, type JsonNumber } from '@floway-dev/protocols/common';
+import type { DecisionProtocol } from '@floway-dev/protocols/decision';
+
+// A decision request carries evidence and typed questions. Both dialects can
+// hold text, JSON, and images, so the canonical form keeps all three. A System
+// One target additionally gates images behind a vendor header this gateway
+// sends only through a custom upstream's ingress rules.
+// https://developers.openai.com/api/reference/resources/decisions/methods/create
+// https://docs.typesafe.ai/images
+interface DecisionTextPart {
+  type: 'text';
+  text: string;
+}
+
+interface DecisionImagePart {
+  type: 'image';
+  // A base64 data URL or a publicly accessible HTTP(S) URL. File IDs are not
+  // supported by either dialect.
+  imageUrl: string;
+  detail?: 'low' | 'high' | 'auto' | 'original';
+}
+
+interface DecisionJsonPart {
+  type: 'json';
+  data: Record<string, unknown> | readonly unknown[];
+}
+
+type DecisionContentPart = DecisionTextPart | DecisionImagePart | DecisionJsonPart;
+
+// The evidence the questions are asked about. `text` and `json` are the two
+// single-value forms System One accepts directly; `parts` keeps an ordered mix
+// including images.
+type DecisionState =
+  | { kind: 'text'; value: string }
+  | { kind: 'json'; value: Record<string, unknown> | readonly unknown[]; images?: readonly DecisionImagePart[] }
+  | { kind: 'parts'; parts: readonly DecisionContentPart[] };
+
+// Anywhere a description goes — a question's instructions, a Choice option's
+// description, a Score level, or a Noul's criteria — System One accepts text,
+// a JSON object, a JSON array, or null, and reads structure as given. Both
+// official SDKs type it identically:
+// https://github.com/typesafe-ai/typesafe-typescript/blob/main/src/types.ts
+// `type EntryType = string | Asset | TextWithAssets | { [key: string]:
+//  ContentValue } | ContentValue[] | null`
+type DecisionEntry = string | Record<string, unknown> | readonly unknown[] | null;
+
+// Instructions are text, an ordered content mix (the OpenAI shape), or any
+// structured value. The array arm is ambiguous by itself: only the source
+// dialect says whether it is a content-part list or a plain array, so
+// serialization discriminates on `sourceProtocol`, never on the contents.
+// https://docs.typesafe.ai/primitives#advanced-structure
+type DecisionInstructions = DecisionEntry;
+
+// Choice values are typed: the OpenAI contract defines value as string or
+// boolean and treats `true` and `"true"` as distinct options. System One keys
+// options by string, so a target on that dialect cannot represent a collision
+// between the two.
+interface DecisionChoiceOption {
+  value: string | boolean;
+  description?: DecisionEntry;
+}
+
+interface DecisionScoreLevel {
+  // A level is the whole description System One scores against, so it carries
+  // the same string-or-structure shape as any other description.
+  label: DecisionEntry;
+  description?: DecisionEntry;
+}
+
+interface DecisionNoulQuestion {
+  type: 'noul';
+  name: string;
+  // Omitted or null is legal: a question may carry its whole meaning in
+  // `criteria`.
+  instructions?: DecisionInstructions;
+  criteria?: { true?: DecisionEntry; false?: DecisionEntry } | null;
+}
+
+interface DecisionChoiceQuestion {
+  type: 'choice';
+  name: string;
+  // Omitted or null is legal: a question may carry its whole meaning in
+  // `criteria`.
+  instructions?: DecisionInstructions;
+  options: readonly DecisionChoiceOption[];
+}
+
+interface DecisionScoreQuestion {
+  type: 'score';
+  name: string;
+  // Omitted or null is legal: a question may carry its whole meaning in
+  // `criteria`.
+  instructions?: DecisionInstructions;
+  // Ordered from lowest to highest; the index is the level number. The model
+  // returns a probability-weighted average, so the score can fall between two
+  // levels.
+  levels: readonly DecisionScoreLevel[];
+}
+
+type DecisionQuestion = DecisionNoulQuestion | DecisionChoiceQuestion | DecisionScoreQuestion;
+
+export interface CanonicalDecisionRequest {
+  // The ingress dialect the client spoke. A request forwards to a target on the
+  // same dialect opaquely; across dialects it is serialized from the canonical
+  // fields below.
+  sourceProtocol: DecisionProtocol;
+  // The wire body as received, so a same-protocol forward can preserve vendor
+  // extensions the canonical form does not model.
+  raw: Record<string, unknown>;
+  state: DecisionState;
+  questions: readonly DecisionQuestion[];
+}
+
+// Probabilities keep the upstream's own number token: a parsed JavaScript
+// number would re-serialize `1.0` as `1` and a value beyond the double range as
+// `null`, and a decision answer is exactly the place those digits matter.
+interface DecisionNoulAnswer {
+  type: 'noul';
+  name: string;
+  // Probability that the answer is yes. Noul has no separate confidence.
+  noul: JsonNumber;
+}
+
+interface DecisionChoiceAnswer {
+  type: 'choice';
+  name: string;
+  choice: string | boolean;
+  // Both dialects mark these required on a Choice answer.
+  confidence: JsonNumber;
+  // One entry per supplied option, summing to 1.
+  probabilities: readonly { value: string | boolean; probability: JsonNumber }[];
+}
+
+interface DecisionScoreAnswer {
+  type: 'score';
+  name: string;
+  score: JsonNumber;
+  // Both dialects mark these required on a Score answer.
+  confidence: JsonNumber;
+  // Level label keyed by level number. Every System One answer carries it; the
+  // OpenAI shape has no separate legend and inlines each label instead.
+  // System One echoes each level's criteria value verbatim, so a structured
+  // criteria comes back structured.
+  legend?: Record<string, DecisionEntry>;
+  probabilities: readonly { value: number; label?: string; probability: JsonNumber }[];
+}
+
+// The model declined one question. The OpenAI dialect defines this answer; the
+// System One dialect has no refusal case at all. It carries no probability; the
+// standard defines no reason string.
+interface DecisionRefusalAnswer {
+  type: 'refusal';
+  name: string;
+}
+
+type DecisionAnswer = DecisionNoulAnswer | DecisionChoiceAnswer | DecisionScoreAnswer | DecisionRefusalAnswer;
+
+export interface CanonicalDecisionResponse {
+  raw: Record<string, unknown>;
+  // The model id the upstream reports answering with, rendered back to the
+  // client. It can differ from the Floway model id, since a provider may update
+  // weights behind a stable alias.
+  model?: string;
+  answers: readonly DecisionAnswer[];
+  readonly usage: DecisionUsage;
+}
+
+// On OpenAI Decisions, `cachedTokens` and `cacheWriteTokens` are subsets of
+// `inputTokens`.
+// https://developers.openai.com/api/reference/resources/decisions/methods/create
+export interface DecisionUsage {
+  inputTokens?: number;
+  cachedTokens?: number;
+  cacheWriteTokens?: number;
+  outputTokens?: number;
+}
+
+export interface ParsedDecisionRequest {
+  model: string;
+  request: CanonicalDecisionRequest;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -716,7 +877,7 @@ const parseOpenAIDecisionsResponse = (body: Record<string, unknown>, usage: Deci
 // also reports `input_tokens_details.{cached_tokens, cache_write_tokens}` as
 // subsets of `input_tokens`.
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
-export const parseDecisionUsage = (body: Record<string, unknown>): DecisionUsage => {
+const parseDecisionUsage = (body: Record<string, unknown>): DecisionUsage => {
   if (!isRecord(body.usage)) return {};
   const inputTokens = optionalNumber(body.usage.input_tokens);
   const outputTokens = optionalNumber(body.usage.output_tokens);

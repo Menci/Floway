@@ -10,7 +10,8 @@ import {
   modelAliasWarningText,
   type RuleWarningField,
 } from './warnings';
-import type { AliasTarget, ModelKind } from '@floway-dev/protocols/common';
+import type { AliasTarget } from '@floway-dev/gateway-contracts';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import { useDangerTextClass, Combobox, Dropdown, Input, TWO_COLUMN_FORM_CLASS, TooltipIconButton, ReorderHandle, type ReorderHandleProps } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';

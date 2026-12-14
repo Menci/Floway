@@ -7,7 +7,7 @@ import { type CompletedStatement, recordCompletedStatements } from './recording-
 import { assertD1CompoundSelectLimit, createSqliteTestDb } from './test-sqlite.ts';
 import { tokenRatesFromUsage, tokenUsageMetrics } from './usage-metrics.ts';
 import type { UsageRecord } from '@floway-dev/gateway-contracts';
-import type { PriceVector } from '@floway-dev/protocols/common';
+import type { PriceVector } from '@floway-dev/pricing';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 // The usage repo threads the (service tier × input length) grid coordinate

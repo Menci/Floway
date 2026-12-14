@@ -27,11 +27,9 @@ import {
   defineSpace,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  parseDecimalString,
-  type RerankSourceProtocol,
-} from '@floway-dev/protocols/common';
-import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
+import { parseDecimalString } from '@floway-dev/pricing';
+import type { RerankSourceProtocol } from '@floway-dev/protocols/rerank';
+import type { CanonicalRerankRequest } from '@floway-dev/translate/rerank';
 import {
   protocolOpSpaces,
   type OperationOk,

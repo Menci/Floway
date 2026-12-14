@@ -1,5 +1,5 @@
 // Admin-only CRUD for model aliases. Wire shape (snake_case) is in
-// `@floway-dev/protocols/common`; this layer maps to the camelCase
+// `@floway-dev/gateway-contracts`; this layer maps to the camelCase
 // `ModelAliasRecord` the repo stores.
 
 import type { Context } from 'hono';

@@ -1,18 +1,10 @@
-export * from './aliases.ts';
 export * from './base-encoding.ts';
-export * from './endpoints.ts';
-export * from './decimal.ts';
-export * from './data-plane-routes.ts';
-export * from './models.ts';
 export * from './media-type.ts';
-export * from './pricing.ts';
+export * from './service-tier.ts';
 export * from './usage.ts';
-export * from './telemetry-time.ts';
-export * from './histogram-percentile.ts';
 export * from './lazy-text.ts';
 export * from './canonical-json.ts';
 export * from './openai-stream.ts';
-export * from './opaque-blob-affinity.ts';
 export * from './opaque-value.ts';
 export * from './sse.ts';
 export * from './parse-sse.ts';
@@ -20,7 +12,6 @@ export {
   decodeSSEFrames,
   type ProtocolStreamError,
 } from './decode-stream.ts';
-export * from './preferences.ts';
 
 export {
   isJsonObject,
@@ -40,13 +31,6 @@ export {
   encodeJsonBody,
   jsonByteChunks,
 } from './json-encode.ts';
-export {
-  MODEL_PREFIX_MAX_LENGTH,
-  MODEL_PREFIX_REGEX,
-  normalizeModelPrefix,
-  type AddressableForm,
-  type ModelPrefixConfig,
-} from './model-prefix.ts';
 export {
   isLazyUploadedFile,
   type BufferedHttpBody,

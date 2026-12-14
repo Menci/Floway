@@ -1,4 +1,4 @@
-import type { ModelPricing } from '@floway-dev/protocols/common';
+import type { ModelPricing } from '@floway-dev/pricing';
 
 // Model identity computed by gateway metering for each dispatched attempt so
 // usage, dump, and pricing share one attribution record.

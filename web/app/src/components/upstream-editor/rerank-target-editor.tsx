@@ -1,6 +1,6 @@
 import { useTranslation } from '../../i18n/translation';
-import { type RerankProtocol, type RerankTarget } from '@floway-dev/protocols/common';
-import { DEFAULT_RERANK_PATHS } from '@floway-dev/protocols/rerank';
+import { DEFAULT_RERANK_PATHS, type RerankProtocol } from '@floway-dev/protocols/rerank';
+import type { RerankTarget } from '@floway-dev/upstream-shared';
 import { Dropdown, Input, TWO_COLUMN_FORM_CLASS } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

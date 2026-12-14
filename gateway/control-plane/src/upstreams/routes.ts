@@ -27,7 +27,6 @@ import {
   shortId,
   userFromContext,
 } from '@floway-dev/gateway-runtime';
-import { normalizeModelPrefix, type ModelPrefixConfig } from '@floway-dev/protocols/common';
 import {
   type ProxyFallbackEntry,
   type UpstreamKind,
@@ -46,6 +45,7 @@ import {
   type SerializedUpstreamRecordBase,
   type UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
+import { type ModelPrefixConfig, normalizeModelPrefix } from '@floway-dev/upstream-shared';
 
 interface UpstreamModelUseProjection {
   readonly allowed: boolean;

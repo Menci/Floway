@@ -1,6 +1,6 @@
 import { useTranslation } from '../../i18n/translation';
-import { type DecisionProtocol, type DecisionTarget } from '@floway-dev/protocols/common';
-import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
+import { type DecisionProtocol, DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
+import type { DecisionTarget } from '@floway-dev/upstream-shared';
 import { Dropdown, Input, TWO_COLUMN_FORM_CLASS } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

@@ -379,6 +379,7 @@ const SERVER_RUNTIME_DIRS = [
 
 const BROWSER_SHARED_SRC_DIRS = [
   './libs/poly-hash/src',
+  './libs/pricing/src',
   './libs/protocols/src',
   './libs/*/shared/src/**',
   './upstreams/*/shared/src/**',
@@ -690,6 +691,7 @@ export default defineConfig({
     {
       files: [
         'libs/poly-hash/src/**/*.ts',
+        'libs/pricing/src/**/*.ts',
         'libs/protocols/src/**/*.ts',
         'libs/*/shared/src/**/*.ts',
       ],

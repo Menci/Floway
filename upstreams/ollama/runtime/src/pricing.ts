@@ -1,4 +1,4 @@
-import { tokenBasePricing, type ModelPricing, type PriceVector } from '@floway-dev/protocols/common';
+import { type ModelPricing, type PriceVector, tokenBasePricing } from '@floway-dev/pricing';
 
 type PricingRule = readonly [keys: readonly string[], rates: PriceVector];
 

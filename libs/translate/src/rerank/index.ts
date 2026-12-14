@@ -1,6 +1,44 @@
-import { readFiniteJsonNumber } from '../common/json.ts';
-import type { RerankProtocol, RerankSourceProtocol } from '../common/models.ts';
-import type { ParsedRerankRequest, CanonicalRerankRequest, CanonicalRerankResponse, CanonicalRerankResult, RerankInput } from './index.ts';
+import { readFiniteJsonNumber } from '@floway-dev/protocols/common';
+import type { RerankProtocol, RerankSourceProtocol } from '@floway-dev/protocols/rerank';
+
+type RerankInput = string | Record<string, unknown>;
+
+export interface CanonicalRerankRequest {
+  sourceProtocol: RerankSourceProtocol;
+  raw: Record<string, unknown>;
+  query: RerankInput;
+  documents: RerankInput[];
+  topN?: number;
+  returnDocuments?: boolean;
+  rankFields?: string[];
+  maxChunksPerDocument?: number;
+  maxTokensPerDocument?: number;
+  priority?: number;
+  truncation?: boolean;
+  maxDocumentLength?: number;
+  returnEmbeddings?: boolean;
+}
+
+interface CanonicalRerankResult {
+  index: number;
+  relevanceScore: number;
+  document?: RerankInput;
+  embedding?: number[];
+}
+
+export interface CanonicalRerankResponse {
+  raw: Record<string, unknown>;
+  id?: string;
+  model?: string;
+  results: CanonicalRerankResult[];
+  totalTokens?: number;
+  searchUnits?: number;
+}
+
+export interface ParsedRerankRequest {
+  model: string;
+  request: CanonicalRerankRequest;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -354,7 +392,7 @@ const cohereUsage = (meta: unknown): Pick<CanonicalRerankResponse, 'totalTokens'
   };
 };
 
-export const parseRerankUsage = (
+const parseRerankUsage = (
   protocol: RerankProtocol,
   value: unknown,
 ): Pick<CanonicalRerankResponse, 'totalTokens' | 'searchUnits'> => {

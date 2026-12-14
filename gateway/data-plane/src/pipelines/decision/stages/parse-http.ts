@@ -5,15 +5,15 @@ import {
 } from '../../common/index.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
-  openaiErrorBody,
-  type DecisionProtocol,
   type HttpRequestBody,
+  openaiErrorBody,
 } from '@floway-dev/protocols/common';
+import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 import {
   parseDecisionRequest,
   type CanonicalDecisionRequest,
   type ParsedDecisionRequest,
-} from '@floway-dev/protocols/decision';
+} from '@floway-dev/translate/decision';
 
 export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =>
   defineStep({

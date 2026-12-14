@@ -13,9 +13,9 @@ import {
 } from '@floway-dev/pipeline';
 import type { TextValue } from '@floway-dev/protocols/common';
 import {
-  isGeminiGenerateContentErrorEvent,
-  type GeminiGenerateContentPayloadEx,
+  type GeminiGenerateContentPayload,
   type GeminiGenerateContentStreamEvent,
+  isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import {
   operationOk,
@@ -74,10 +74,10 @@ export const adaptGeminiGenerateContentTranslatedStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<GeminiGenerateContentPayloadEx<TextValue>>(),
+      payload: required<GeminiGenerateContentPayload<TextValue>>(),
     },
     provides: {
-      payload: required<GeminiGenerateContentPayloadEx<TextValue>>(),
+      payload: required<GeminiGenerateContentPayload<TextValue>>(),
     },
   },
   response: {

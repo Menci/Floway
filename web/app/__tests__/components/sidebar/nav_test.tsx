@@ -3,7 +3,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { expect, test } from 'vitest';
 
 import { Sidebar } from '../../../src/components/sidebar/nav';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const renderSidebar = (canViewUpstreams: boolean, canViewPermissions: boolean) => renderInApp(<RouterProvider router={createMemoryRouter([{

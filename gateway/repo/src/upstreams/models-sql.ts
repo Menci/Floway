@@ -35,14 +35,14 @@ import {
 import { serializeStoredConfig, serializeStoredState } from './json.ts';
 import { parseUpstreamHue, parseUpstreamKind } from './parse.ts';
 import type { SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
+import { normalizeOptionOverrides, publicModelId, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import {
-  MODEL_PREFIX_MAX_LENGTH,
-  normalizeModelPrefix,
   type AddressableForm,
+  MODEL_PREFIX_MAX_LENGTH,
   type ModelKind,
   type ModelPrefixConfig,
-} from '@floway-dev/protocols/common';
-import { normalizeOptionOverrides, publicModelId, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+  normalizeModelPrefix,
+} from '@floway-dev/upstream-shared';
 
 // Losing once is ordinary on a row this contended, losing four times in a row
 // is not — and the attempts run back-to-back with no delay, so they observe

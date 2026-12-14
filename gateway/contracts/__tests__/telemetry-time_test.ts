@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createTelemetryBucket, isTelemetryBucketGranularity, parseTelemetryHour, telemetryHourKey } from '../../src/common/telemetry-time.ts';
+import { createTelemetryBucket, isTelemetryBucketGranularity, parseTelemetryHour, telemetryHourKey } from '../src/telemetry-time.ts';
 
 describe('telemetry hour boundaries', () => {
   it('accepts only real UTC source hours', () => {
