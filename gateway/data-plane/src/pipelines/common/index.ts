@@ -44,7 +44,7 @@ export {
 export { type SseStreamHandlers } from './lib/sse-stream.ts';
 export {
   createGatewayServices,
-  responsesPrefixHashKeyFor,
+  responsesContentHasherFor,
   type ReauthenticateResult,
 } from './services.ts';
 export {

@@ -27,8 +27,11 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { PolyHashDigest, PolyHashKey } from '@floway-dev/poly-hash';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type {
+  IncrementalJsonHashCheckpoint,
+  IncrementalJsonHasher,
+  TextValue,
+} from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
   isOpenAIResponsesCompactionItem,
@@ -48,7 +51,7 @@ export interface ManageOpenAIResponsesSessionOptions {
 
 interface UpstreamSessionWriteContext {
   readonly upstreamId: string;
-  readonly seedDigest: PolyHashDigest;
+  readonly seed: IncrementalJsonHashCheckpoint;
   readonly afterInputState: UpstreamResponsesPrefixState;
   readonly parentPrefixHash: string | null;
   readonly inputHasCompactionTrigger: boolean;
@@ -64,7 +67,7 @@ const isRetainedCompactionPrefixItem = (item: CanonicalOpenAIResponsesInputItem<
   || isOpenAIResponsesCompactionItem(item);
 
 const buildStoredRecord = (
-  prefixHashKey: PolyHashKey,
+  prefixHasher: IncrementalJsonHasher,
   write: UpstreamSessionWriteContext,
   response: OpenAIResponsesResultEx,
   nowMs: number,
@@ -99,10 +102,10 @@ const buildStoredRecord = (
       return null;
     }
     prefixHash = finalizeUpstreamResponsesPrefixHash(
-      prefixHashKey,
+      prefixHasher,
       advanceUpstreamResponsesPrefixStateMany(
-        prefixHashKey,
-        createUpstreamResponsesPrefixState(write.seedDigest),
+        prefixHasher,
+        createUpstreamResponsesPrefixState(write.seed),
         outputItems,
       ),
     );
@@ -112,8 +115,8 @@ const buildStoredRecord = (
     // persisting a turn that did not compact would create an unmatchable row.
     if (write.inputHasCompactionTrigger) return null;
     prefixHash = finalizeUpstreamResponsesPrefixHash(
-      prefixHashKey,
-      advanceUpstreamResponsesPrefixStateMany(prefixHashKey, write.afterInputState, outputItems),
+      prefixHasher,
+      advanceUpstreamResponsesPrefixStateMany(prefixHasher, write.afterInputState, outputItems),
     );
     parentPrefixHash = write.parentPrefixHash;
   }
@@ -150,7 +153,7 @@ const wrapUpstreamSessionStream = (
           persisted = true;
           const outcome = accumulator.outcome();
           if (outcome.kind === 'response' && outcome.event.type === 'response.completed') {
-            const record = buildStoredRecord(session.prefixHashKey, writeContext, outcome.response, Date.now());
+            const record = buildStoredRecord(session.prefixHasher, writeContext, outcome.response, Date.now());
             if (record !== null) {
               await session.upsert(record);
             }
@@ -219,20 +222,20 @@ export const createManageOpenAIResponsesSessionStage = (
       const externalState = hasExternalStateReference(req.payload);
       const canRead = !externalState && req.payload.input.length > 0;
 
-      let seedDigest: PolyHashDigest | null = null;
+      let seed: IncrementalJsonHashCheckpoint | null = null;
       let scan: UpstreamResponsesPrefixScan | null = null;
       let matchedHit: UpstreamResponsesPrefixCandidate | null = null;
       let finalRes: Awaited<ReturnType<typeof scope.next>> | null = null;
       let suppressWrite = false;
 
       if (canRead) {
-        const prefixHashKey = session.prefixHashKey;
-        seedDigest = computeUpstreamResponsesPrefixSeed(
-          prefixHashKey,
+        const prefixHasher = session.prefixHasher;
+        seed = computeUpstreamResponsesPrefixSeed(
+          prefixHasher,
           options.resolveScopeKey(req.upstream),
           req.model.upstreamModelId,
         );
-        scan = scanOpenAIResponsesPrefixCandidates(prefixHashKey, seedDigest, req.payload.input);
+        scan = scanOpenAIResponsesPrefixCandidates(prefixHasher, seed, req.payload.input);
         if (scan.candidatesDesc.length > 0) {
           const match = await session.lookupLongestPrefix(
             req.upstream.id,
@@ -286,26 +289,26 @@ export const createManageOpenAIResponsesSessionStage = (
         return finalRes;
       }
 
-      const prefixHashKey = session.prefixHashKey;
-      seedDigest ??= computeUpstreamResponsesPrefixSeed(
-        prefixHashKey,
+      const prefixHasher = session.prefixHasher;
+      seed ??= computeUpstreamResponsesPrefixSeed(
+        prefixHasher,
         options.resolveScopeKey(req.upstream),
         req.model.upstreamModelId,
       );
       const afterInputState = scan !== null
         ? advanceUpstreamResponsesPrefixStateMany(
-            prefixHashKey,
+            prefixHasher,
             scan.stateAtHashedThrough,
             req.payload.input.slice(scan.hashedThroughIndex),
           )
         : advanceUpstreamResponsesPrefixStateMany(
-            prefixHashKey,
-            createUpstreamResponsesPrefixState(seedDigest),
+            prefixHasher,
+            createUpstreamResponsesPrefixState(seed),
             req.payload.input,
           );
       const writeContext: UpstreamSessionWriteContext = {
         upstreamId: req.upstream.id,
-        seedDigest,
+        seed,
         afterInputState,
         parentPrefixHash: matchedHit?.prefixHash ?? null,
         inputHasCompactionTrigger: req.payload.input.some(item => item.type === 'compaction_trigger'),

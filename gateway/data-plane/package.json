@@ -28,7 +28,6 @@
     "@floway-dev/http": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/platform": "workspace:*",
-    "@floway-dev/poly-hash": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/translate": "workspace:*",
     "@floway-dev/upstream": "workspace:*",

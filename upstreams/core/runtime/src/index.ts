@@ -97,7 +97,6 @@ export {
 } from './pipeline/stages/decode-protocol-response.ts';
 export type { DecodeOpenAIResponsesCompactFn } from './pipeline/stages/decode-protocol-response.ts';
 
-export { deriveUpstreamResponsesPrefixHashKey } from './pipeline/lib/openai-responses-session.ts';
 export { createUnspillPayloadStage } from './pipeline/stages/unspill-lazy-payload.ts';
 export { createManageOpenAIResponsesSessionStage } from './pipeline/stages/manage-openai-responses-session.ts';
 

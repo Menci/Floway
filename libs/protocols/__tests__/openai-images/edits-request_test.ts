@@ -106,7 +106,6 @@ test('serializeOpenAIImagesEditsRequest and JsonPayload preserve lazy base64 blo
     textByteLength: b64.length,
     jsonEscapedByteLength: b64.length,
     sha256,
-    jsonEscapedPolyHash: { hash: 11n, byteLength: b64.length },
   };
   const lazyB64 = createLazyText([{ kind: 'blob', blob: binaryBlob }]) as LazyText;
   const lazyFile: UploadedFile = {
@@ -173,7 +172,6 @@ test('serializeOpenAIImagesEditsRequest and JsonPayload preserve lazy base64 blo
     textByteLength: utf8Bytes.byteLength,
     jsonEscapedByteLength: utf8Bytes.byteLength,
     sha256: encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8Bytes))),
-    jsonEscapedPolyHash: { hash: 13n, byteLength: utf8Bytes.byteLength },
   };
   const fallbackCases: LazyText[] = [
     createLazyText([

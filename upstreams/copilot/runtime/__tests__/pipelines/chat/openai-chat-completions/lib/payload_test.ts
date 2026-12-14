@@ -191,7 +191,6 @@ test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyT
       textByteLength: base64.length,
       jsonEscapedByteLength: base64.length,
       sha256: digest,
-      jsonEscapedPolyHash: { hash: 5n, byteLength: base64.length },
     },
   }])}`;
 
@@ -215,7 +214,6 @@ test('Copilot Chat Completions helpers compress LazyText image URLs, split LazyT
       textByteLength: 20,
       jsonEscapedByteLength: 20,
       sha256: 'e'.repeat(64),
-      jsonEscapedPolyHash: { hash: 6n, byteLength: 20 },
     },
   }]);
 

@@ -59,7 +59,6 @@ const makeLazyText = async (put: (key: string, bytes: Uint8Array) => void, key: 
       textByteLength: bytes.byteLength,
       jsonEscapedByteLength: bytes.byteLength,
       sha256,
-      jsonEscapedPolyHash: { hash: 1n, byteLength: bytes.byteLength },
     },
   }])}`;
 };

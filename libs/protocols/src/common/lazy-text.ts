@@ -1,5 +1,4 @@
 import { encodeBase64, encodeHex } from './base-encoding.ts';
-import type { PolyHashDigest } from '@floway-dev/poly-hash';
 
 const LAZY_TEXT_BRAND: unique symbol = Symbol('floway.lazyText');
 
@@ -12,7 +11,7 @@ export interface ExternalBlobRef {
   readonly textByteLength: number;
   readonly jsonEscapedByteLength: number;
   readonly sha256: string;
-  readonly jsonEscapedPolyHash: PolyHashDigest;
+  readonly jsonEscapedHash?: string;
 }
 
 export type LazyTextChunk =
@@ -97,18 +96,10 @@ export const createLazyText = (chunks: readonly LazyTextChunk[]): TextValue => {
       continue;
     }
 
-    if (chunk.blob.jsonEscapedPolyHash.byteLength !== chunk.blob.jsonEscapedByteLength) {
-      throw new RangeError(
-        `ExternalBlobRef jsonEscapedPolyHash.byteLength (${chunk.blob.jsonEscapedPolyHash.byteLength}) must equal jsonEscapedByteLength (${chunk.blob.jsonEscapedByteLength})`,
-      );
-    }
     hasBlob = true;
     normalized.push(Object.freeze({
       kind: 'blob',
-      blob: Object.freeze({
-        ...chunk.blob,
-        jsonEscapedPolyHash: Object.freeze({ ...chunk.blob.jsonEscapedPolyHash }),
-      }),
+      blob: Object.freeze({ ...chunk.blob }),
     }));
   }
 

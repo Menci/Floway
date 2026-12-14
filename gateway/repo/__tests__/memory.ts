@@ -3,12 +3,15 @@ import { groupNameKey } from '../src/group-names.ts';
 import { AUTOMATIC_REFRESH_INTERVAL_MS, storedModelErrorMessage } from '../src/models-cache-contract.ts';
 import { modelsRefreshRetryAt } from '../src/models-refresh-backoff.ts';
 import {
-  assertSameStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesSnapshot,
   compareOpenAIResponsesItemsByFreshness,
   scopedOpenAIResponsesKey,
 } from '../src/openai-responses/clone.ts';
+import {
+  createOpenAIResponsesContentHasher,
+  type OpenAIResponsesContentHasher,
+} from '../src/openai-responses/hash.ts';
 import { quantizeOpenAIResponsesRefreshedAt, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS, openaiResponsesStateCutoff } from '../src/openai-responses/retention.ts';
 import { normalizeProxyFallbackList } from '../src/proxy-fallback-list.ts';
 import { SEED_ADMIN_USER_ID } from '../src/seed-admin.ts';
@@ -121,7 +124,6 @@ import {
   type WebSearchConfig,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import type { PolyHashKey } from '@floway-dev/poly-hash';
 import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { normalizeOptionOverrides, normalizeUpstreamMetricIdentity, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import { upstreamMetricIdentityKey } from '@floway-dev/upstream/testing';
@@ -1742,22 +1744,42 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     return Promise.resolve(rows.toSorted(compareOpenAIResponsesItemsByFreshness));
   }
 
+  private async hasherForApiKeyId(
+    cache: Map<string, OpenAIResponsesContentHasher>,
+    apiKeyId: string,
+    missingMessage: string,
+  ): Promise<OpenAIResponsesContentHasher> {
+    let hasher = cache.get(apiKeyId);
+    if (hasher === undefined) {
+      const apiKey = await this.apiKeys.getById(apiKeyId);
+      if (apiKey === null) throw new Error(missingMessage);
+      hasher = createOpenAIResponsesContentHasher(apiKey.serverSecret);
+      cache.set(apiKeyId, hasher);
+    }
+    return hasher;
+  }
+
   async insertMany(
     items: readonly StoredOpenAIResponsesItem[],
     earliestVisibleCutoff: number,
-    polyHashKey: PolyHashKey,
   ): Promise<void> {
     const quantizedItems = items.map(item => ({
       ...item,
       refreshedAt: quantizeOpenAIResponsesRefreshedAt(item.refreshedAt),
     }));
+    const hashers = new Map<string, OpenAIResponsesContentHasher>();
     const pending = new Map<string, StoredOpenAIResponsesItem>();
     const dueByApiKey = new Map<string, number>();
     for (const item of quantizedItems) {
+      const hasher = await this.hasherForApiKeyId(
+        hashers,
+        item.apiKeyId,
+        `OpenAI Responses item disappeared after insert: ${item.id}`,
+      );
       const key = scopedOpenAIResponsesKey(item.apiKeyId, item.id);
       const existing = pending.get(key) ?? this.store.get(key);
       if (existing !== undefined && existing.refreshedAt >= earliestVisibleCutoff) {
-        assertSameStoredOpenAIResponsesItem(item, existing, polyHashKey);
+        hasher.assertSameItem(item, existing);
       } else {
         pending.set(key, item);
       }
@@ -1791,7 +1813,6 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     items: readonly StoredOpenAIResponsesItem[],
     refreshedAt: number,
     earliestVisibleCutoff: number,
-    polyHashKey: PolyHashKey,
   ): Promise<void> {
     const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
     const existing = items.map(item => this.store.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id)));
@@ -1800,9 +1821,15 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     if (missingIndex !== -1) {
       throw new Error(`OpenAI Responses item disappeared before retention refresh: ${items[missingIndex].id}`);
     }
+    const hashers = new Map<string, OpenAIResponsesContentHasher>();
     const dueByApiKey = new Map<string, number>();
     for (let index = 0; index < existing.length; index += 1) {
-      assertSameStoredOpenAIResponsesItem(items[index], existing[index]!, polyHashKey);
+      const hasher = await this.hasherForApiKeyId(
+        hashers,
+        items[index].apiKeyId,
+        `OpenAI Responses item disappeared before retention refresh: ${items[index].id}`,
+      );
+      hasher.assertSameItem(items[index], existing[index]!);
       const nextRefreshedAt = Math.max(existing[index]!.refreshedAt, quantizedRefreshedAt);
       const dueAt = await openaiResponsesCleanupDueAt(this.apiKeys, this.clientSettings, items[index].apiKeyId, nextRefreshedAt);
       dueByApiKey.set(items[index].apiKeyId, Math.min(dueByApiKey.get(items[index].apiKeyId) ?? dueAt, dueAt));

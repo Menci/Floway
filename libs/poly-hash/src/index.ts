@@ -626,3 +626,22 @@ export const finalizePolyHashHex = (
   key: PolyHashKey,
   digest: PolyHashDigest,
 ): string => bytesToHex(finalizePolyHashBytes(key, digest));
+
+const POLY_HASH_HEX_PATTERN = /^[0-9a-f]{1,33}$/;
+
+export const formatPolyHashDigestHex = (digest: PolyHashDigest): string => {
+  assertValidDigest(digest);
+  return digest.hash.toString(16);
+};
+
+export const parsePolyHashDigestHex = (hex: string, byteLength: number): PolyHashDigest => {
+  if (typeof hex !== 'string' || !POLY_HASH_HEX_PATTERN.test(hex)) {
+    throw new RangeError('PolyHash digest hex must be 1 to 33 lowercase hex characters');
+  }
+  const digest: PolyHashDigest = {
+    hash: BigInt(`0x${hex}`),
+    byteLength,
+  };
+  assertValidDigest(digest);
+  return digest;
+};

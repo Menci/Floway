@@ -25,9 +25,6 @@ import {
 import { zValidator } from '@floway-dev/gateway-runtime';
 import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search/testing';
 import { assertEquals } from '@floway-dev/test-utils';
-import { deriveUpstreamResponsesPrefixHashKey } from '@floway-dev/upstream';
-
-const TEST_POLY_HASH_KEY = deriveUpstreamResponsesPrefixHashKey('data-transfer-test-secret');
 
 const { exportData, importData } = createDataTransferRoutes(testUpstreamRegistry);
 
@@ -361,7 +358,7 @@ test('import replace writes upstreams and clears replaced collections', async ()
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
   await repo.usage.set(USAGE_1);
   await repo.webSearchUsage.set(WEB_SEARCH_USAGE_1);
-  await repo.openaiResponsesItems.insertMany([STORED_OPENAI_RESPONSES_ITEM], 0, TEST_POLY_HASH_KEY);
+  await repo.openaiResponsesItems.insertMany([STORED_OPENAI_RESPONSES_ITEM], 0);
   await repo.webSearchConfig.save({
     backend: 'tavily',
     tavily: { apiKey: 'old' },

@@ -1,22 +1,21 @@
 import { expect, test } from 'vitest';
 
-import { hashOpenAIResponsesJson } from '../../src/openai-responses/hash.ts';
 import {
-  createPolyHasher,
-  derivePolyHashKey,
-  hashUtf8String,
-} from '@floway-dev/poly-hash';
+  createInternalOpenAIResponsesHasher,
+  createOpenAIResponsesContentHasher,
+} from '../../src/openai-responses/hash.ts';
 import {
   createLazyText,
   encodeBase64,
   parseJSONWithRawNumbers,
-  writeJsonStringContent,
 } from '@floway-dev/protocols/common';
 
-const KEY_A = derivePolyHashKey('hash-test-secret-a', 'floway:egress-prefix:v2');
-const KEY_B = derivePolyHashKey('hash-test-secret-b', 'floway:egress-prefix:v2');
+const SECRET_A = 'aa'.repeat(32);
+const SECRET_B = 'bb'.repeat(32);
 
-test('produces keyed v2 Poly130 digests invariant to object key order and omitted keys', () => {
+test('produces keyed v2 content hashes invariant to object key order and omitted keys', () => {
+  const hasherA = createOpenAIResponsesContentHasher(SECRET_A);
+  const hasherB = createOpenAIResponsesContentHasher(SECRET_B);
   const left = {
     z: 1,
     a: 2,
@@ -35,24 +34,21 @@ test('produces keyed v2 Poly130 digests invariant to object key order and omitte
     z: 1,
   };
 
-  const hashA = hashOpenAIResponsesJson(left, KEY_A);
+  const hashA = hasherA.hashJson(left);
   expect(hashA).toMatch(/^v2:[0-9a-f]{64}$/);
-  expect(hashOpenAIResponsesJson(right, KEY_A)).toBe(hashA);
-  expect(hashOpenAIResponsesJson(left, KEY_B)).not.toBe(hashA);
+  expect(hasherA.hashJson(right)).toBe(hashA);
+  expect(hasherB.hashJson(left)).not.toBe(hashA);
 });
 
-test('hashes LazyText values identically to their flat loaded strings in O(1)', () => {
+test('hashes LazyText values identically to their flat loaded strings in O(1) and rejects blobs without jsonEscapedHash', () => {
+  const hasher = createInternalOpenAIResponsesHasher(SECRET_A);
   const rawBytes = new Uint8Array(64 * 1024);
   for (let i = 0; i < rawBytes.length; i++) rawBytes[i] = (i * 31) & 0xff;
   const b64 = encodeBase64(rawBytes);
-  const b64Digest = hashUtf8String(KEY_A, b64);
+  const b64Hash = hasher.digestBase64(b64);
 
   const utf8Body = `line 1 "quoted" \\ slash\n中文😀${'x'.repeat(40_000)}`;
-  const utf8Hasher = createPolyHasher(KEY_A);
-  writeJsonStringContent(utf8Body, chunk => {
-    utf8Hasher.updateUtf8String(chunk);
-  });
-  const utf8Digest = utf8Hasher.digest();
+  const utf8Digest = hasher.digestUtf8JsonEscaped(utf8Body);
 
   const lazyImageUrl = createLazyText([
     { kind: 'inline', text: 'data:image/png;base64,' },
@@ -65,7 +61,7 @@ test('hashes LazyText values identically to their flat loaded strings in O(1)', 
         textByteLength: b64.length,
         jsonEscapedByteLength: b64.length,
         sha256: '00'.repeat(32),
-        jsonEscapedPolyHash: b64Digest,
+        jsonEscapedHash: b64Hash,
       },
     },
   ]);
@@ -78,9 +74,9 @@ test('hashes LazyText values identically to their flat loaded strings in O(1)', 
         encoding: 'utf8',
         rawByteLength: new TextEncoder().encode(utf8Body).byteLength,
         textByteLength: new TextEncoder().encode(utf8Body).byteLength,
-        jsonEscapedByteLength: utf8Digest.byteLength,
+        jsonEscapedByteLength: utf8Digest.jsonEscapedByteLength,
         sha256: '11'.repeat(32),
-        jsonEscapedPolyHash: utf8Digest,
+        jsonEscapedHash: utf8Digest.jsonEscapedHash,
       },
     },
     { kind: 'inline', text: '</external_tool>' },
@@ -103,5 +99,20 @@ test('hashes LazyText values identically to their flat loaded strings in O(1)', 
     ],
   };
 
-  expect(hashOpenAIResponsesJson(lazyItem, KEY_A)).toBe(hashOpenAIResponsesJson(flatItem, KEY_A));
+  expect(hasher.hashJson(lazyItem)).toBe(hasher.hashJson(flatItem));
+
+  const missingHashLazy = createLazyText([
+    {
+      kind: 'blob',
+      blob: {
+        fileKey: 'blob-unhashed',
+        encoding: 'utf8',
+        rawByteLength: 4,
+        textByteLength: 4,
+        jsonEscapedByteLength: 4,
+        sha256: '22'.repeat(32),
+      },
+    },
+  ]);
+  expect(() => hasher.hashJson({ text: missingHashLazy })).toThrow('has no precomputed jsonEscapedHash');
 });

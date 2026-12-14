@@ -10,7 +10,7 @@ export * from './usage.ts';
 export * from './telemetry-time.ts';
 export * from './histogram-percentile.ts';
 export * from './lazy-text.ts';
-export * from './poly-hash-json.ts';
+export * from './canonical-json.ts';
 export * from './openai-stream.ts';
 export * from './opaque-blob-affinity.ts';
 export * from './opaque-value.ts';

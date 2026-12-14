@@ -2139,7 +2139,6 @@ describe('createDecodeProtocolResponseStage', () => {
         textByteLength: 4,
         jsonEscapedByteLength: 4,
         sha256: '00'.repeat(32),
-        jsonEscapedPolyHash: { hash: 1n, byteLength: 4 },
       },
     }]);
     const getSpy = vi.fn(async (_key: string) => null);
