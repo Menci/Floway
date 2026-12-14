@@ -1,14 +1,18 @@
 import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
 import {
   isJsonOmittedValue,
-  writeCanonicalJson,
-  writeCanonicalJsonObject,
-  writeCanonicalJsonString,
-  type CanonicalJsonSink,
-  type IncrementalJsonHashCheckpoint,
-  type IncrementalJsonHasher,
-  type IncrementalJsonHashStream,
-} from '../common/canonical-json.ts';
+  writeCanonicalArrayStart,
+  writeCanonicalContainerEnd,
+  writeCanonicalNull,
+  writeCanonicalObject,
+  writeCanonicalObjectStart,
+  writeCanonicalString,
+  writeCanonicalValue,
+  type CanonicalByteSink,
+  type IncrementalByteHasher,
+  type IncrementalHashCheckpoint,
+  type IncrementalHashStream,
+} from '../common/canonical-value.ts';
 import { isJsonObject } from '../common/json.ts';
 import {
   concatTextValues,
@@ -17,15 +21,10 @@ import {
   type TextValue,
 } from '../common/lazy-text.ts';
 
-// Canonical JSON escapes every ASCII control character (including `\n`), so
-// newline-delimiting records inside one associative byte stream is prefix-free
-// while allowing precomputed leaf digests to combine in O(1).
-export const OPENAI_RESPONSES_HISTORY_RECORD_DELIMITER = '\n';
-
 const checkpointWith = (
-  hasher: IncrementalJsonHasher,
-  emit: (stream: IncrementalJsonHashStream) => void,
-): IncrementalJsonHashCheckpoint => {
+  hasher: IncrementalByteHasher,
+  emit: (stream: IncrementalHashStream) => void,
+): IncrementalHashCheckpoint => {
   const stream = hasher.create();
   emit(stream);
   return stream.checkpoint();
@@ -34,19 +33,21 @@ const checkpointWith = (
 // Wrap parsed vs unparseable upstream-emitted JSON strings in disjoint objects
 // so semantically identical JSON re-serialized with different whitespace or key
 // order converges without colliding with raw invalid JSON strings.
-const writeStringifiedJsonCanonical = (raw: string, sink: CanonicalJsonSink): void => {
+const writeStringifiedJsonCanonical = (raw: string, sink: CanonicalByteSink): void => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    sink.writeText('{"raw":');
-    writeCanonicalJsonString(raw, sink);
-    sink.writeText('}');
+    writeCanonicalObjectStart(sink);
+    writeCanonicalString('raw', sink);
+    writeCanonicalString(raw, sink);
+    writeCanonicalContainerEnd(sink);
     return;
   }
-  sink.writeText('{"parsed":');
-  writeCanonicalJson(parsed, sink);
-  sink.writeText('}');
+  writeCanonicalObjectStart(sink);
+  writeCanonicalString('parsed', sink);
+  writeCanonicalValue(parsed, sink);
+  writeCanonicalContainerEnd(sink);
 };
 
 type PureTextPart =
@@ -108,36 +109,33 @@ const extractNormalizedPureTextPart = (
     : { type: effectiveType, field: 'text', value: textValue };
 };
 
-const writePureTextPart = (part: PureTextPart, sink: CanonicalJsonSink): void => {
-  if (part.field === 'text') {
-    sink.writeText('{"text":');
-    writeCanonicalJsonString(part.value, sink);
-    sink.writeText(',"type":');
-    writeCanonicalJsonString(part.type, sink);
-    sink.writeText('}');
-  } else {
-    sink.writeText('{"refusal":');
-    writeCanonicalJsonString(part.value, sink);
-    sink.writeText(',"type":"refusal"}');
-  }
+// Keys stay in sorted order (`'refusal' < 'type'` and `'text' < 'type'`),
+// emitting the exact bytes of `writeCanonicalObject({ [field]: value, type })`.
+const writePureTextPart = (part: PureTextPart, sink: CanonicalByteSink): void => {
+  writeCanonicalObjectStart(sink);
+  writeCanonicalString(part.field, sink);
+  writeCanonicalString(part.value, sink);
+  writeCanonicalString('type', sink);
+  writeCanonicalString(part.type, sink);
+  writeCanonicalContainerEnd(sink);
 };
 
 const writeNormalizedContentPart = (
   part: unknown,
   isAssistant: boolean,
-  sink: CanonicalJsonSink,
+  sink: CanonicalByteSink,
 ): void => {
   if (!isJsonObject(part)) {
-    writeCanonicalJson(part, sink);
+    writeCanonicalValue(part, sink);
     return;
   }
   const effectiveType = effectiveContentPartType(part, isAssistant);
-  writeCanonicalJsonObject(
+  writeCanonicalObject(
     part,
     sink,
     (key, value) => keepContentPartKey(effectiveType, key, value),
     (key, value, out) => {
-      writeCanonicalJson(key === 'type' ? effectiveType : value, out);
+      writeCanonicalValue(key === 'type' ? effectiveType : value, out);
     },
   );
 };
@@ -154,23 +152,18 @@ const mergePureTextParts = (left: PureTextPart, right: PureTextPart): PureTextPa
 const writeCoalescedContentParts = (
   parts: readonly unknown[],
   isAssistant: boolean,
-  sink: CanonicalJsonSink,
+  sink: CanonicalByteSink,
 ): void => {
-  sink.writeText('[');
-  let first = true;
+  writeCanonicalArrayStart(sink);
   let pendingPure: PureTextPart | null = null;
 
   for (const rawPart of parts) {
     const pure = extractNormalizedPureTextPart(rawPart, isAssistant);
     if (pure === null) {
       if (pendingPure !== null) {
-        if (!first) sink.writeText(',');
-        first = false;
         writePureTextPart(pendingPure, sink);
         pendingPure = null;
       }
-      if (!first) sink.writeText(',');
-      first = false;
       writeNormalizedContentPart(rawPart, isAssistant, sink);
       continue;
     }
@@ -179,18 +172,15 @@ const writeCoalescedContentParts = (
       pendingPure = mergePureTextParts(pendingPure, pure);
     } else {
       if (pendingPure !== null) {
-        if (!first) sink.writeText(',');
-        first = false;
         writePureTextPart(pendingPure, sink);
       }
       pendingPure = pure;
     }
   }
   if (pendingPure !== null) {
-    if (!first) sink.writeText(',');
     writePureTextPart(pendingPure, sink);
   }
-  sink.writeText(']');
+  writeCanonicalContainerEnd(sink);
 };
 
 const keepItemKey = (
@@ -228,21 +218,19 @@ const keepItemKey = (
 
 const writeShellCallOutputEntries = (
   entries: readonly unknown[],
-  sink: CanonicalJsonSink,
+  sink: CanonicalByteSink,
 ): void => {
-  sink.writeText('[');
-  for (let index = 0; index < entries.length; index++) {
-    if (index > 0) sink.writeText(',');
-    const entry = entries[index];
+  writeCanonicalArrayStart(sink);
+  for (const entry of entries) {
     if (isJsonOmittedValue(entry)) {
-      sink.writeText('null');
+      writeCanonicalNull(sink);
     } else if (isJsonObject(entry)) {
-      writeCanonicalJsonObject(entry, sink, key => key !== 'created_by');
+      writeCanonicalObject(entry, sink, key => key !== 'created_by');
     } else {
-      writeCanonicalJson(entry, sink);
+      writeCanonicalValue(entry, sink);
     }
   }
-  sink.writeText(']');
+  writeCanonicalContainerEnd(sink);
 };
 
 // Fingerprint-only streaming item canonicalization (never sent upstream and
@@ -251,11 +239,11 @@ const writeShellCallOutputEntries = (
 // JSON, and streams coalesced content parts directly into the sink.
 const writeCanonicalItem = (
   item: CanonicalOpenAIResponsesInputItem<TextValue>,
-  sink: CanonicalJsonSink,
+  sink: CanonicalByteSink,
 ): void => {
   const type = item.type;
   const record = item as unknown as Readonly<Record<string, unknown>>;
-  writeCanonicalJsonObject(
+  writeCanonicalObject(
     record,
     sink,
     (key, value) => keepItemKey(type, key, value),
@@ -263,13 +251,11 @@ const writeCanonicalItem = (
       if (type === 'message' && key === 'content') {
         const isAssistant = record.role === 'assistant';
         if (isTextValue(value)) {
-          if (!isTextValueNonEmpty(value)) {
-            out.writeText('[]');
-          } else {
-            out.writeText('[');
+          writeCanonicalArrayStart(out);
+          if (isTextValueNonEmpty(value)) {
             writePureTextPart({ type: isAssistant ? 'output_text' : 'input_text', field: 'text', value }, out);
-            out.writeText(']');
           }
+          writeCanonicalContainerEnd(out);
           return;
         }
         if (Array.isArray(value)) {
@@ -286,16 +272,16 @@ const writeCanonicalItem = (
         writeShellCallOutputEntries(value, out);
         return;
       }
-      writeCanonicalJson(value, out);
+      writeCanonicalValue(value, out);
     },
   );
 };
 
 type NormalizedContentPart =
   | { readonly kind: 'pure'; readonly part: PureTextPart }
-  | { readonly kind: 'canonical-checkpoint'; readonly checkpoint: IncrementalJsonHashCheckpoint };
+  | { readonly kind: 'canonical-checkpoint'; readonly checkpoint: IncrementalHashCheckpoint };
 
-type CanonicalFieldEntry = readonly [key: string, canonicalCheckpoint: IncrementalJsonHashCheckpoint];
+type CanonicalFieldEntry = readonly [key: string, canonicalCheckpoint: IncrementalHashCheckpoint];
 
 const EMPTY_CONTENT_PARTS: readonly NormalizedContentPart[] = [];
 const EMPTY_EXTRA_ENTRIES: readonly CanonicalFieldEntry[] = [];
@@ -312,7 +298,7 @@ interface PendingAssistantMessage {
 }
 
 const coalesceNormalizedContentParts = (
-  hasher: IncrementalJsonHasher,
+  hasher: IncrementalByteHasher,
   rawParts: readonly unknown[],
   isAssistant: boolean,
 ): readonly NormalizedContentPart[] => {
@@ -359,7 +345,7 @@ const mergeNormalizedContentParts = (
 };
 
 const extractAssistantExtraEntries = (
-  hasher: IncrementalJsonHasher,
+  hasher: IncrementalByteHasher,
   record: Readonly<Record<string, unknown>>,
 ): { readonly extraEntries: readonly CanonicalFieldEntry[]; readonly extraKey: string } => {
   let extraKeys: string[] | null = null;
@@ -376,15 +362,13 @@ const extractAssistantExtraEntries = (
   if (extraKeys.length > 1) extraKeys.sort();
   const extraEntries: CanonicalFieldEntry[] = extraKeys.map(key => [
     key,
-    checkpointWith(hasher, stream => writeCanonicalJson(record[key], stream)),
+    checkpointWith(hasher, stream => writeCanonicalValue(record[key], stream)),
   ]);
   const extraKey = hasher.finalize(
     checkpointWith(hasher, stream => {
-      for (let index = 0; index < extraEntries.length; index++) {
-        if (index > 0) stream.writeText(',');
-        writeCanonicalJsonString(extraEntries[index]![0], stream);
-        stream.writeText(':');
-        stream.writeCheckpoint(extraEntries[index]![1]);
+      for (const [key, checkpoint] of extraEntries) {
+        writeCanonicalString(key, stream);
+        stream.writeCheckpoint(checkpoint);
       }
     }),
   );
@@ -392,7 +376,7 @@ const extractAssistantExtraEntries = (
 };
 
 const toPendingAssistantMessage = (
-  hasher: IncrementalJsonHasher,
+  hasher: IncrementalByteHasher,
   item: CanonicalOpenAIResponsesInputItem<TextValue>,
 ): PendingAssistantMessage | null => {
   if (item.type !== 'message') return null;
@@ -414,75 +398,61 @@ const toPendingAssistantMessage = (
 
 const writeNormalizedContentParts = (
   parts: readonly NormalizedContentPart[],
-  stream: IncrementalJsonHashStream,
+  stream: IncrementalHashStream,
 ): void => {
-  stream.writeText('[');
-  for (let index = 0; index < parts.length; index++) {
-    if (index > 0) stream.writeText(',');
-    const entry = parts[index]!;
+  writeCanonicalArrayStart(stream);
+  for (const entry of parts) {
     if (entry.kind === 'pure') {
       writePureTextPart(entry.part, stream);
     } else {
       stream.writeCheckpoint(entry.checkpoint);
     }
   }
-  stream.writeText(']');
+  writeCanonicalContainerEnd(stream);
 };
 
 const writePendingAssistantMessage = (
   pending: PendingAssistantMessage,
-  stream: IncrementalJsonHashStream,
+  stream: IncrementalHashStream,
 ): void => {
-  if (pending.extraEntries.length === 0) {
-    stream.writeText('{"content":');
-    writeNormalizedContentParts(pending.content, stream);
-    stream.writeText(',"role":"assistant","type":"message"}');
-    return;
-  }
-  stream.writeText('{');
+  writeCanonicalObjectStart(stream);
   let extraIndex = 0;
   let fixedIndex = 0;
-  let first = true;
   while (extraIndex < pending.extraEntries.length || fixedIndex < FIXED_ASSISTANT_KEYS.length) {
-    if (!first) stream.writeText(',');
-    first = false;
     const extra = pending.extraEntries[extraIndex];
     const fixedKey = FIXED_ASSISTANT_KEYS[fixedIndex];
     if (extra !== undefined && (fixedKey === undefined || extra[0] < fixedKey)) {
-      writeCanonicalJsonString(extra[0], stream);
-      stream.writeText(':');
+      writeCanonicalString(extra[0], stream);
       stream.writeCheckpoint(extra[1]);
       extraIndex += 1;
     } else {
-      writeCanonicalJsonString(fixedKey!, stream);
-      stream.writeText(':');
+      writeCanonicalString(fixedKey!, stream);
       if (fixedKey === 'content') {
         writeNormalizedContentParts(pending.content, stream);
       } else if (fixedKey === 'role') {
-        stream.writeText('"assistant"');
+        writeCanonicalString('assistant', stream);
       } else {
-        stream.writeText('"message"');
+        writeCanonicalString('message', stream);
       }
       fixedIndex += 1;
     }
   }
-  stream.writeText('}');
+  writeCanonicalContainerEnd(stream);
 };
 
 const flushPendingAssistantToStream = (
-  stream: IncrementalJsonHashStream,
+  stream: IncrementalHashStream,
   pending: PendingAssistantMessage | null,
 ): null => {
   if (pending !== null) {
     writePendingAssistantMessage(pending, stream);
-    stream.writeText(OPENAI_RESPONSES_HISTORY_RECORD_DELIMITER);
   }
   return null;
 };
 
 const feedItemToHistoryStream = (
-  hasher: IncrementalJsonHasher,
-  stream: IncrementalJsonHashStream,
+  hasher: IncrementalByteHasher,
+  stream: IncrementalHashStream,
   pending: PendingAssistantMessage | null,
   item: CanonicalOpenAIResponsesInputItem<TextValue>,
 ): PendingAssistantMessage | null => {
@@ -503,20 +473,21 @@ const feedItemToHistoryStream = (
 
   flushPendingAssistantToStream(stream, pending);
   writeCanonicalItem(item, stream);
-  stream.writeText(OPENAI_RESPONSES_HISTORY_RECORD_DELIMITER);
   return null;
 };
 
 // Incremental canonical history state that buffers a trailing assistant message
 // so adjacent assistant messages (including across skipped `reasoning` items or
 // across a turn boundary) fold associatively into a single record.
+// Every canonical value emitted by `writeCanonicalValue` is self-delimiting
+// (prefix-free), so concatenated records need no separate record delimiter.
 export interface OpenAIResponsesCanonicalHistoryState {
-  readonly sealedCheckpoint: IncrementalJsonHashCheckpoint;
+  readonly sealedCheckpoint: IncrementalHashCheckpoint;
   readonly pendingAssistantMessage: PendingAssistantMessage | null;
 }
 
 export const createOpenAIResponsesCanonicalHistoryState = (
-  seedCheckpoint: IncrementalJsonHashCheckpoint,
+  seedCheckpoint: IncrementalHashCheckpoint,
 ): OpenAIResponsesCanonicalHistoryState => ({
   sealedCheckpoint: seedCheckpoint,
   pendingAssistantMessage: null,
@@ -529,7 +500,7 @@ export interface OpenAIResponsesCanonicalHistoryCursor {
 }
 
 export const createOpenAIResponsesCanonicalHistoryCursor = (
-  hasher: IncrementalJsonHasher,
+  hasher: IncrementalByteHasher,
   initialState: OpenAIResponsesCanonicalHistoryState,
 ): OpenAIResponsesCanonicalHistoryCursor => {
   const stream = hasher.create(initialState.sealedCheckpoint);
@@ -552,7 +523,7 @@ export const createOpenAIResponsesCanonicalHistoryCursor = (
 };
 
 export const advanceOpenAIResponsesCanonicalHistory = (
-  hasher: IncrementalJsonHasher,
+  hasher: IncrementalByteHasher,
   initialState: OpenAIResponsesCanonicalHistoryState,
   items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): OpenAIResponsesCanonicalHistoryState => {
@@ -563,7 +534,7 @@ export const advanceOpenAIResponsesCanonicalHistory = (
 };
 
 export const finalizeOpenAIResponsesCanonicalHistory = (
-  hasher: IncrementalJsonHasher,
+  hasher: IncrementalByteHasher,
   state: OpenAIResponsesCanonicalHistoryState,
 ): string => {
   if (state.pendingAssistantMessage === null) {

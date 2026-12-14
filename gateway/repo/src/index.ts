@@ -51,9 +51,10 @@ export {
 } from './proxy-fallback-list.ts';
 export { SEED_ADMIN_USER_ID } from './seed-admin.ts';
 export {
+  deriveServerSecretSubkey,
   generateServerSecret,
   parseServerSecret,
-  serverSecretBytes,
+  type ServerSecretDomain,
 } from './server-secret.ts';
 export { SPILLED_FILE_STAGE_GRACE_MS } from './spilled-files-policy.ts';
 export { SqlRepo } from './sql.ts';

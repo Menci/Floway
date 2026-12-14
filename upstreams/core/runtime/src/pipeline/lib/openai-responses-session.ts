@@ -1,13 +1,12 @@
 import type { ProtocolOperationError } from '../ops.ts';
 import {
   isOpenAIErrorBody,
-  writeCanonicalJson,
-  type IncrementalJsonHashCheckpoint,
-  type IncrementalJsonHasher,
+  writeCanonicalValue,
+  type IncrementalByteHasher,
+  type IncrementalHashCheckpoint,
   type TextValue,
 } from '@floway-dev/protocols/common';
 import {
-  OPENAI_RESPONSES_HISTORY_RECORD_DELIMITER,
   advanceOpenAIResponsesCanonicalHistory,
   createOpenAIResponsesCanonicalHistoryCursor,
   createOpenAIResponsesCanonicalHistoryState,
@@ -22,24 +21,24 @@ import {
 
 const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 
-export const UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN = 'floway:egress-prefix:v2';
+export const UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN = 'floway:egress-prefix:v3';
 
 export type UpstreamResponsesPrefixState = OpenAIResponsesCanonicalHistoryState;
 
 export const createUpstreamResponsesPrefixState = (
-  seed: IncrementalJsonHashCheckpoint,
+  seed: IncrementalHashCheckpoint,
 ): UpstreamResponsesPrefixState =>
   createOpenAIResponsesCanonicalHistoryState(seed);
 
 export const advanceUpstreamResponsesPrefixStateMany = (
-  hasher: IncrementalJsonHasher,
+  hasher: IncrementalByteHasher,
   initialState: UpstreamResponsesPrefixState,
   items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): UpstreamResponsesPrefixState =>
   advanceOpenAIResponsesCanonicalHistory(hasher, initialState, items);
 
 export const finalizeUpstreamResponsesPrefixHash = (
-  hasher: IncrementalJsonHasher,
+  hasher: IncrementalByteHasher,
   state: UpstreamResponsesPrefixState,
 ): string =>
   finalizeOpenAIResponsesCanonicalHistory(hasher, state);
@@ -48,19 +47,18 @@ export const finalizeUpstreamResponsesPrefixHash = (
 // and upstream model id so responses never cross upstream endpoint/account or
 // model boundaries under the same caller scope.
 export const computeUpstreamResponsesPrefixSeed = (
-  hasher: IncrementalJsonHasher,
+  hasher: IncrementalByteHasher,
   scopeKey: string,
   upstreamModelId: string,
-): IncrementalJsonHashCheckpoint => {
+): IncrementalHashCheckpoint => {
   const stream = hasher.create();
-  writeCanonicalJson([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, scopeKey, upstreamModelId], stream);
-  stream.writeText(OPENAI_RESPONSES_HISTORY_RECORD_DELIMITER);
+  writeCanonicalValue([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, scopeKey, upstreamModelId], stream);
   return stream.checkpoint();
 };
 
 export const advanceUpstreamResponsesPrefixHashMany = (
-  hasher: IncrementalJsonHasher,
-  seed: IncrementalJsonHashCheckpoint,
+  hasher: IncrementalByteHasher,
+  seed: IncrementalHashCheckpoint,
   items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): string =>
   finalizeUpstreamResponsesPrefixHash(
@@ -105,8 +103,8 @@ const findOpenAIResponsesBoundaryIndices = (
 // Hash only up to the last candidate boundary so the trailing delta is
 // deferred past lookup and skipped on upstream failure or non-persisted turns.
 export const scanOpenAIResponsesPrefixCandidates = (
-  hasher: IncrementalJsonHasher,
-  seed: IncrementalJsonHashCheckpoint,
+  hasher: IncrementalByteHasher,
+  seed: IncrementalHashCheckpoint,
   input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
 ): UpstreamResponsesPrefixScan => {
   const initialState = createUpstreamResponsesPrefixState(seed);

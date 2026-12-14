@@ -141,7 +141,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
       id,
       apiKeyId: this.apiKeyId,
       payload: { item },
-      itemHash: this.options.contentHasher.hashJson(item),
+      itemHash: this.options.contentHasher.hashValue(item),
       refreshedAt: quantizeOpenAIResponsesRefreshedAt(Date.now()),
     });
     await this.commitItems([cloned]);
@@ -236,7 +236,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
   private hashInputItem(item: CanonicalOpenAIResponsesInputItem<TextValue>): string {
     const cached = this.inputItemHashes.get(item);
     if (cached !== undefined) return cached;
-    const hash = this.options.contentHasher.hashJson(item);
+    const hash = this.options.contentHasher.hashValue(item);
     this.inputItemHashes.set(item, hash);
     return hash;
   }

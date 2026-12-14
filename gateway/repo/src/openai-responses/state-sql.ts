@@ -140,7 +140,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
           `SELECT ${OPENAI_RESPONSES_ITEM_COLUMNS} FROM responses_items
            WHERE api_key_id = ?
              AND refreshed_at >= ?
-             AND json_extract(payload_json, '$.version') = 2
+             AND json_extract(payload_json, '$.version') = 3
              AND ${column} IN (${placeholders})${orderSql}`,
         )
         .bind(apiKeyId, earliestVisibleCutoff, ...chunk)
@@ -165,7 +165,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
           .prepare(
             `SELECT ${OPENAI_RESPONSES_ITEM_COLUMNS} FROM responses_items
              WHERE id = ? AND api_key_id = ? AND refreshed_at >= ?
-               AND json_extract(payload_json, '$.version') = 2`,
+               AND json_extract(payload_json, '$.version') = 3`,
           )
           .bind(row.id, row.api_key_id, earliestVisibleCutoff)
           .first<OpenAIResponsesItemRow>();
@@ -225,7 +225,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
           hasher,
           this.fileStore,
         ),
-        payloadHash: hasher.hashJson(item.payload),
+        payloadHash: hasher.hashValue(item.payload),
       };
     });
     await this.stageFiles(prepared);
@@ -249,7 +249,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
              payload_file_key = excluded.payload_file_key,
              refreshed_at = excluded.refreshed_at
            WHERE responses_items.refreshed_at < ?
-              OR json_extract(responses_items.payload_json, '$.version') IS NOT 2`,
+              OR json_extract(responses_items.payload_json, '$.version') IS NOT 3`,
         )
         .bind(
           ...chunk.flatMap(({ item, payload, payloadHash }) => [
@@ -286,7 +286,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
            JOIN responses_items
              ON responses_items.api_key_id = incoming.api_key_id
             AND responses_items.id = incoming.item_id
-            AND json_extract(responses_items.payload_json, '$.version') = 2
+            AND json_extract(responses_items.payload_json, '$.version') = 3
             AND json_extract(responses_items.payload_json, '$.sha256') = incoming.skeleton_sha256
             AND responses_items.payload_file_key IS incoming.payload_file_key`,
         )
@@ -401,7 +401,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
         const hasher = requireApiKeyHasher(hashers, item, `OpenAI Responses item disappeared before retention refresh: ${item.id}`);
         return {
           item,
-          payloadHash: hasher.hashJson(item.payload),
+          payloadHash: hasher.hashValue(item.payload),
         };
       });
       for (let index = 0; index < expected.length; index += OPENAI_RESPONSES_REFRESH_CHUNK_SIZE) {
@@ -414,7 +414,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
              WHERE api_key_id = ?
                AND refreshed_at >= ?
                AND refreshed_at < ?
-               AND json_extract(payload_json, '$.version') = 2
+               AND json_extract(payload_json, '$.version') = 3
                AND EXISTS (
                  SELECT 1 FROM expected
                  WHERE expected.id = responses_items.id

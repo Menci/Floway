@@ -1,5 +1,6 @@
 import { decode as decodeCBOR, Encoder, Tag } from 'cbor-x';
 
+import { deriveServerSecretSubkey } from '@floway-dev/gateway-repo';
 import {
   decodeCanonicalBase64,
   decodeCanonicalBase64url,
@@ -80,8 +81,14 @@ type AuthenticatedSidecar = Record<string, unknown> & { domain: number };
 const hasValidDomain = (envelope: Record<string, unknown>): envelope is AuthenticatedSidecar =>
   typeof envelope.domain === 'number' && Number.isInteger(envelope.domain);
 
-export const createSidecarCodecFactory = (secret: string): SidecarCodecFactory => {
-  const cryptoKey = crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+export const createSidecarCodecFactory = (serverSecret: string): SidecarCodecFactory => {
+  const cryptoKey = crypto.subtle.importKey(
+    'raw',
+    deriveServerSecretSubkey(serverSecret, 'sidecar'),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify'],
+  );
   const decodeCache = new Map<string, Promise<AuthenticatedSidecar | undefined>>();
   const decodeEnvelope = async (encoded: string): Promise<AuthenticatedSidecar | undefined> => {
     let buffer: Uint8Array;

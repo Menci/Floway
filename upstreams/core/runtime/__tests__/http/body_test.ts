@@ -7,6 +7,7 @@ import {
   parseBufferedHttpBody,
   serializeHttpRequestBody,
 } from '../../src/http/body.ts';
+import { writeJsonStringContent } from '../../src/http/lazy-json.ts';
 import { UpstreamContractError, type HttpResponseHead } from '../../src/http/types.ts';
 import {
   HttpBodySourceError,
@@ -22,7 +23,6 @@ import {
   isRawNumber,
   parseJSONWithRawNumbers,
   unspillAllLazyText,
-  writeJsonStringContent,
   type ExternalBlobRef,
   type LazyTextBlobStore,
   type UploadedFile,
@@ -829,6 +829,19 @@ describe('decodeJsonObjectFromBufferedBody', () => {
         expect(decoded.error.bodySnippet).toBe(item.snippet);
         expect(getHeader(decoded.error.headers ?? [], 'x-trace')).toBe('t-1');
       }
+    }
+  });
+});
+
+describe('writeJsonStringContent', () => {
+  test('matches JSON.stringify escaping across quotes, controls, emojis, lone surrogates, and 32 KiB chunk boundaries', () => {
+    const boundaryStr = `${'a'.repeat(32 * 1024 - 1)}😀\n"\\${'\u0000\u001f\ud800\udfff'}中文`;
+    for (const sample of ['', 'plain-ascii', 'line1\n"quote"\\slash\t\r\b\f', boundaryStr]) {
+      let out = '';
+      writeJsonStringContent(sample, chunk => {
+        out += chunk;
+      });
+      expect(out).toBe(JSON.stringify(sample).slice(1, -1));
     }
   });
 });

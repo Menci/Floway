@@ -28,8 +28,8 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type {
-  IncrementalJsonHashCheckpoint,
-  IncrementalJsonHasher,
+  IncrementalByteHasher,
+  IncrementalHashCheckpoint,
   TextValue,
 } from '@floway-dev/protocols/common';
 import {
@@ -51,7 +51,7 @@ export interface ManageOpenAIResponsesSessionOptions {
 
 interface UpstreamSessionWriteContext {
   readonly upstreamId: string;
-  readonly seed: IncrementalJsonHashCheckpoint;
+  readonly seed: IncrementalHashCheckpoint;
   readonly afterInputState: UpstreamResponsesPrefixState;
   readonly parentPrefixHash: string | null;
   readonly inputHasCompactionTrigger: boolean;
@@ -67,7 +67,7 @@ const isRetainedCompactionPrefixItem = (item: CanonicalOpenAIResponsesInputItem<
   || isOpenAIResponsesCompactionItem(item);
 
 const buildStoredRecord = (
-  prefixHasher: IncrementalJsonHasher,
+  prefixHasher: IncrementalByteHasher,
   write: UpstreamSessionWriteContext,
   response: OpenAIResponsesResultEx,
   nowMs: number,
@@ -222,7 +222,7 @@ export const createManageOpenAIResponsesSessionStage = (
       const externalState = hasExternalStateReference(req.payload);
       const canRead = !externalState && req.payload.input.length > 0;
 
-      let seed: IncrementalJsonHashCheckpoint | null = null;
+      let seed: IncrementalHashCheckpoint | null = null;
       let scan: UpstreamResponsesPrefixScan | null = null;
       let matchedHit: UpstreamResponsesPrefixCandidate | null = null;
       let finalRes: Awaited<ReturnType<typeof scope.next>> | null = null;

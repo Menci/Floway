@@ -1,7 +1,7 @@
 import { isEqual } from 'es-toolkit';
 
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
-import { serverSecretBytes, getRepo } from '@floway-dev/gateway-repo';
+import { deriveServerSecretSubkey, getRepo } from '@floway-dev/gateway-repo';
 import type { Repo } from '@floway-dev/gateway-repo';
 import {
   appendOpaqueTrailer,
@@ -188,27 +188,14 @@ const parseAffinityData = (value: unknown): AffinityData | null => {
 
 const ownedBuffer = (bytes: Uint8Array): ArrayBuffer => new Uint8Array(bytes).buffer;
 
-const deriveAffinityKey = async (serverSecret: Uint8Array): Promise<CryptoKey> => {
-  const root = await crypto.subtle.importKey(
+const deriveAffinityKey = (serverSecret: string): Promise<CryptoKey> =>
+  crypto.subtle.importKey(
     'raw',
-    ownedBuffer(serverSecret),
-    'HKDF',
-    false,
-    ['deriveKey'],
-  );
-  return await crypto.subtle.deriveKey(
-    {
-      name: 'HKDF',
-      hash: 'SHA-256',
-      salt: ownedBuffer(textEncoder.encode('Floway server secret v1')),
-      info: ownedBuffer(textEncoder.encode('client-carried affinity v1')),
-    },
-    root,
+    deriveServerSecretSubkey(serverSecret, 'affinity'),
     { name: 'AES-GCM', length: 256 },
     false,
     ['encrypt', 'decrypt'],
   );
-};
 
 const authenticatedCarrierData = (domain: string, original: Uint8Array): Uint8Array => {
   const domainBytes = textEncoder.encode(domain);
@@ -239,7 +226,7 @@ export class AffinityCodec {
     serverSecret: string,
     resolveLegacyIdentity: LegacyAffinityIdentityResolver = async () => undefined,
   ) {
-    this.#key = deriveAffinityKey(serverSecretBytes(serverSecret));
+    this.#key = deriveAffinityKey(serverSecret);
     this.#resolveLegacyIdentity = resolveLegacyIdentity;
   }
 

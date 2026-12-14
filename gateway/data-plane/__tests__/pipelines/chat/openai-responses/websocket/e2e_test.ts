@@ -734,7 +734,7 @@ test('OpenAI Responses WebSocket store:false keeps session snapshots without dur
       assertEquals(await repo.openaiResponsesItems.lookupMany(apiKey.id, [firstOutput.item.id], 0), []);
       const contentHasher = createOpenAIResponsesContentHasher(apiKey.serverSecret);
       assertEquals(
-        await repo.openaiResponsesItems.lookupManyByItemHash(apiKey.id, [contentHasher.hashJson({ type: 'message', role: 'user', content: 'first question' })], 0),
+        await repo.openaiResponsesItems.lookupManyByItemHash(apiKey.id, [contentHasher.hashValue({ type: 'message', role: 'user', content: 'first question' })], 0),
         [],
       );
 
