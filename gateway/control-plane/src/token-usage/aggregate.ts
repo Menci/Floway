@@ -1,10 +1,11 @@
-import type {
-  DisplayUsageByUserRecord,
-  DisplayUsageMetric,
-  DisplayUsageRecord,
-  UsageRecord,
+import {
+  type DisplayUsageByUserRecord,
+  type DisplayUsageMetric,
+  type DisplayUsageRecord,
+  tokenUsageUnattributedUserId,
+  type UsageRecord,
 } from '@floway-dev/gateway-contracts';
-import { addDecimalStrings, multiplyDecimalStrings, tokenUsageUnattributedUserId, type DecimalString } from '@floway-dev/protocols/common';
+import { addDecimalStrings, type DecimalString, multiplyDecimalStrings } from '@floway-dev/pricing';
 
 const recordCostUsd = (record: UsageRecord): DecimalString | null => {
   let total: DecimalString = '0';

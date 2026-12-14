@@ -11,7 +11,7 @@ import {
   defineTerminal,
   required,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
   createLazyText,
   encodeHex,
@@ -116,8 +116,8 @@ describe('createUnspillPayloadStage', () => {
     const { store: fileStore, put } = makeStore();
     const lazyContent = await makeLazyText(put, 'lazy-stage-anthropic', 'hello-anthropic');
 
-    let capturedPayload: AnthropicMessagesPayloadEx<TextValue> | undefined;
-    let capturedUnspilled: AnthropicMessagesPayloadEx | undefined;
+    let capturedPayload: AnthropicMessagesPayload<TextValue> | undefined;
+    let capturedUnspilled: AnthropicMessagesPayload | undefined;
 
     const pipeline = compose({
       name: 'test:unspill-anthropic',
@@ -129,12 +129,12 @@ describe('createUnspillPayloadStage', () => {
         defineTerminal({
           name: 'test:capture-anthropic-unspilled',
           request: {
-            payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
-            'payload.unspilled': required<AnthropicMessagesPayloadEx>(),
+            payload: required<AnthropicMessagesPayload<TextValue>>(),
+            'payload.unspilled': required<AnthropicMessagesPayload>(),
           },
           response: {},
           execute: async req => {
-            expectTypeOf(req['payload.unspilled']).toEqualTypeOf<AnthropicMessagesPayloadEx>();
+            expectTypeOf(req['payload.unspilled']).toEqualTypeOf<AnthropicMessagesPayload>();
             capturedPayload = req.payload;
             capturedUnspilled = req['payload.unspilled'];
             return {};

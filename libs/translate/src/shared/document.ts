@@ -1,5 +1,5 @@
-import { TranslateInputException } from './input-error.ts';
 import type { IRInputDocument, IRInputDocumentContentPart, IRInputMedia } from '../ir/input/types.ts';
+import { TranslateInputException } from './input-error.ts';
 
 export const DOCUMENT_CLOSE_TAG = '</document>';
 

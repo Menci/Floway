@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
 
-import { installDumpStubs } from './test-fixtures.ts';
 import { DumpAccumulator, type DumpUpstreamLookup } from '../src/accumulator.ts';
 import { initDumpBroker, initDumpStore } from '../src/registry.ts';
+import { installDumpStubs } from './test-fixtures.ts';
 import type { DumpUpstreamRef } from '@floway-dev/gateway-contracts';
 
 const textEncoder = new TextEncoder();

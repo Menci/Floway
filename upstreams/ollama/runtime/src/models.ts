@@ -3,7 +3,6 @@ import { assertOllamaUpstreamRecord } from './config.ts';
 import { OLLAMA_DEFAULT_OPTIONS } from './defaults.ts';
 import { fetchOllamaCatalog, type OllamaCatalog } from './fetch-models.ts';
 import { pricingForOllamaModelId } from './pricing.ts';
-import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
   resolveEffectiveOptions,
@@ -13,6 +12,7 @@ import {
   type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/upstream-shared';
 
 // Vision / tool / thinking capabilities live alongside `embedding` in the
 // /api/show response. Embedding is the only one that drives a different

@@ -1,15 +1,4 @@
 import {
-  errorPayloadFromOperationError,
-  normalizeErrorBody,
-  parseWebSocketCreateFrame,
-  serverErrorEnvelope,
-} from './protocol.ts';
-import {
-  deliverWebSocketTurnStream,
-  emitWsError,
-  type ActiveOpenAIResponsesTurnState,
-} from './stream.ts';
-import {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -35,6 +24,17 @@ import {
   resolveSessionInput,
 } from '../../lib/session/turn.ts';
 import { answerOpenAIResponsesWebSocketWarmupStage } from '../stages/answer-websocket-warmup.ts';
+import {
+  errorPayloadFromOperationError,
+  normalizeErrorBody,
+  parseWebSocketCreateFrame,
+  serverErrorEnvelope,
+} from './protocol.ts';
+import {
+  deliverWebSocketTurnStream,
+  emitWsError,
+  type ActiveOpenAIResponsesTurnState,
+} from './stream.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
   compose,

@@ -78,30 +78,41 @@ import {
   AgentSetupTokenCollisionError,
 } from '@floway-dev/gateway-agent-setup';
 import {
+  type AliasSelection,
+  type AnnouncedMetadata,
   assertWebSearchBackendName,
   compareApiKeysByName,
+  defaultUserPreferences,
   parsePerformanceOperation,
   parseStoredClientSettingsOverrides,
+  parseStoredUserPreferences,
   serializeClientSettingsOverrides,
+  serializeUserPreferences,
   usageMetricRows,
-} from '@floway-dev/gateway-contracts';
-import type {
-  ClientSettingsOverrideScope,
-  ClientSettingsOverrides,
-  PerformanceBucketRow,
-  PerformanceDimensions,
-  PerformanceMetric,
-  PerformanceOverviewResult,
-  PerformanceSample,
-  PerformanceTelemetryRecord,
-  UsageMetricRecord,
-  UsageOverviewResult,
-  UsageRecord,
-  WebSearchConfig,
-  WebSearchUsageRecord,
+  type ClientSettingsOverrideScope,
+  type ClientSettingsOverrides,
+  type PerformanceBucketRow,
+  type PerformanceDimensions,
+  type PerformanceMetric,
+  type PerformanceOverviewResult,
+  type PerformanceSample,
+  type PerformanceTelemetryRecord,
+  type UsageMetricRecord,
+  type UsageOverviewResult,
+  type UsageRecord,
+  type UserPreferences,
+  type WebSearchConfig,
+  type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import type { FileStore, SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
-import { addDecimalStrings, canonicalPricingSelectorKey, defaultUserPreferences, parseBillingMetric, parseModelKind, parseNonNegativeDecimalString, parsePricingSelectorKey, parseStoredUserPreferences, serializeUserPreferences, type AliasSelection, type AnnouncedMetadata, type UserPreferences } from '@floway-dev/protocols/common';
+import {
+  addDecimalStrings,
+  canonicalPricingSelectorKey,
+  parseBillingMetric,
+  parseNonNegativeDecimalString,
+  parsePricingSelectorKey,
+} from '@floway-dev/pricing';
+import { parseModelKind } from '@floway-dev/upstream-shared';
 
 interface ApiKeyRow {
   id: string;

@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { config, profile, recentState, record, usage } from './fixtures.ts';
 import { refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
+import { config, profile, recentState, record, usage } from './fixtures.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';

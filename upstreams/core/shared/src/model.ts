@@ -1,14 +1,90 @@
-import type { UpstreamChatModelConfig } from './model-config.ts';
+import type { ModelEndpoints, ModelKind } from './endpoints.ts';
 import type { UpstreamOptionOverrides, UpstreamOptionValues } from './options.ts';
-import type {
-  DecisionTarget,
-  ModelEndpoints,
-  ModelKind,
-  ModelPricing,
-  OpaqueBlobCompatibilityScope,
-  PublicModelLimits,
-  RerankTarget,
-} from '@floway-dev/protocols/common';
+import type { ModelPricing } from '@floway-dev/pricing';
+import type { DecisionProtocol } from '@floway-dev/protocols/decision';
+import type { RerankProtocol } from '@floway-dev/protocols/rerank';
+
+// Rerank has no vendor-neutral upstream URL. The operator chooses the wire
+// protocol on each model and may replace that protocol's canonical path for a
+// compatible server. Keeping this off the upstream prevents one model's
+// protocol choice from leaking onto every other model at the same base URL.
+export interface RerankTarget {
+  protocol: RerankProtocol;
+  path?: string;
+}
+
+// Decision has no vendor-neutral upstream URL: Foundry serves it under a
+// resource path the OpenAI v1 base cannot express, and a compatible System One
+// server may expose any path. The operator chooses the wire protocol on each
+// model and may replace its canonical path. Keeping this off the upstream
+// prevents one model's protocol choice from leaking onto every other model at
+// the same base URL.
+export interface DecisionTarget {
+  protocol: DecisionProtocol;
+  path?: string;
+}
+
+export type Modality = 'text' | 'image';
+export type InputModality = Modality | 'audio';
+
+// Chat capability metadata for one model; flows verbatim onto PublicModel.chat.
+// Providers that can read it off the raw upstream catalog fill it themselves;
+// elsewhere it comes from the operator's model config.
+export interface ChatModelInfo {
+  modalities?: {
+    input: readonly InputModality[];
+    output: readonly Modality[];
+  };
+  // Whether the upstream accepts image detail 'original' — Codex's
+  // `supports_image_detail_original`. A provider whose own catalog carries the
+  // fact fills it there; elsewhere the operator's model config states it. A
+  // client that reads `true` here will send `original`.
+  image_detail_original?: boolean;
+  reasoning?: {
+    // Discrete effort levels — a closed set of named presets (e.g. low/medium/high).
+    effort?: { supported: readonly string[]; default: string };
+    // Operator-supplied token budget. Bounds are optional; absent bounds mean
+    // "operator can supply a budget, but legal range is unknown".
+    budget_tokens?: { min?: number; max?: number };
+    // Model-controlled adaptive depth — the model decides how much reasoning to do.
+    adaptive?: boolean;
+    // Always-on reasoning — the model cannot be instructed to skip it.
+    mandatory?: boolean;
+  };
+}
+
+// Context-window / prompt / output token limits (from upstream catalogs or
+// operator model config) that the gateway surfaces on /v1/models. Pure data —
+// every field is optional so a partially-known upstream still produces a
+// sensible row.
+export interface ModelLimits {
+  max_output_tokens?: number;
+  max_context_window_tokens?: number;
+  max_prompt_tokens?: number;
+}
+
+// Declares which models may replay an opaque blob emitted by this model. The
+// optional key deliberately remains unmaterialized on the catalog surface: an
+// omitted key means the upstream model id, while bindToUpstream controls
+// whether the concrete upstream instance participates in compatibility.
+export interface OpaqueBlobCompatibilityScope {
+  bindToUpstream: boolean;
+  key?: string;
+}
+
+export interface OpaqueBlobCompatibilityIdentity {
+  upstreamId?: string;
+  key: string;
+}
+
+export const materializeOpaqueBlobCompatibilityIdentity = (
+  scope: OpaqueBlobCompatibilityScope,
+  upstreamId: string,
+  upstreamModelId: string,
+): OpaqueBlobCompatibilityIdentity => ({
+  ...(scope.bindToUpstream ? { upstreamId } : {}),
+  key: scope.key ?? upstreamModelId,
+});
 
 // Public identity + capability surface shared by gateway catalog models and
 // per-upstream `UpstreamModel` emissions.
@@ -27,10 +103,10 @@ export interface ModelMetadata {
   display_name?: string;
   owned_by?: string;
   created?: number;
-  limits: PublicModelLimits;
+  limits: ModelLimits;
   kind: ModelKind;
   pricing?: ModelPricing;
-  chat?: UpstreamChatModelConfig;
+  chat?: ChatModelInfo;
   endpoints: ModelEndpoints;
   opaqueBlobCompatibilityScope?: OpaqueBlobCompatibilityScope;
 }

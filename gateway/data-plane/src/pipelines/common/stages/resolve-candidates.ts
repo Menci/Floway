@@ -10,8 +10,8 @@ import {
   type Err,
   type Result,
 } from '@floway-dev/pipeline';
-import type { ModelKind } from '@floway-dev/protocols/common';
 import type { OperationError } from '@floway-dev/upstream';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 
 export const createResolveCandidatesStage = <TError>(
   options: {

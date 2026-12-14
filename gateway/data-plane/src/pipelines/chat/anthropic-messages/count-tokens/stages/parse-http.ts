@@ -10,7 +10,7 @@ import {
   service,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
 export const parseAnthropicMessagesCountTokensHttpStage = defineStep({
@@ -27,7 +27,7 @@ export const parseAnthropicMessagesCountTokensHttpStage = defineStep({
     provides: {
       'inbound.http.headers': required<HttpHeaders>(),
       modelId: required<string>(),
-      payload: required<AnthropicMessagesPayloadEx>(),
+      payload: required<AnthropicMessagesPayload>(),
       anthropicBeta: required<readonly string[]>(),
     },
   },

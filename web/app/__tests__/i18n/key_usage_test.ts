@@ -6,9 +6,10 @@ import { describe, expect, it } from 'vitest';
 
 import en from '../../src/i18n/locales/en';
 import { CLIENT_SETTINGS_OVERRIDE_SCOPES } from '@floway-dev/gateway-contracts';
-import { BILLING_METRICS, MODEL_KINDS } from '@floway-dev/protocols/common';
+import { BILLING_METRICS } from '@floway-dev/pricing';
 import {
   ALL_UPSTREAM_KINDS,
+  MODEL_KINDS,
   UPSTREAM_OPTION_GROUPS,
   UPSTREAM_OPTION_IDS,
   UPSTREAM_OPTION_SPECS,

@@ -1,7 +1,3 @@
-import { executeLocalAlphaSearchStage } from './stages/execute-local-search.ts';
-import { parseAlphaSearchHttpStage } from './stages/parse-http.ts';
-import { prepareAlphaSearchPassthroughStage } from './stages/prepare-passthrough.ts';
-import { routeAlphaSearchStage } from './stages/route-search.ts';
 import {
   createDispatchUpstreamStage,
   createEncodeProtocolResponseStage,
@@ -18,6 +14,10 @@ import {
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../../common/lib/openai-errors.ts';
+import { executeLocalAlphaSearchStage } from './stages/execute-local-search.ts';
+import { parseAlphaSearchHttpStage } from './stages/parse-http.ts';
+import { prepareAlphaSearchPassthroughStage } from './stages/prepare-passthrough.ts';
+import { routeAlphaSearchStage } from './stages/route-search.ts';
 import { compose, optional, required } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import { protocolOpSpaces } from '@floway-dev/upstream';

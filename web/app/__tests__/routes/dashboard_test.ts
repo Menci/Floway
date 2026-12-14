@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 import { clientLoader, resolveDashboardTransition, shouldRevalidate } from '../../src/routes/dashboard';
 import { useAuthStore } from '../../src/stores/auth-store';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 
 stubLocalStorage();

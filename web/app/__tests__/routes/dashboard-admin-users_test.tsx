@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { ControlPlaneGroup, ControlPlaneUser } from '../../src/api/types';
 import { i18n } from '../../src/i18n';
 import DashboardAdminUsers, { shouldRevalidate } from '../../src/routes/dashboard-admin-users';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
@@ -29,8 +29,14 @@ const renderPage = (entry = '/dashboard/admin/users') => {
   const readStyle = window.getComputedStyle.bind(window);
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
     const style = readStyle(element, pseudo);
-    if (element.hasAttribute('data-group-memberships')) Object.defineProperty(style, 'columnGap', { value: '8px' });
-    return style;
+    if (!element.hasAttribute('data-group-memberships')) return style;
+    return new Proxy(style, {
+      get: (target, prop) => {
+        if (prop === 'columnGap') return '8px';
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
   });
   const loader = vi.fn(() => loaderData);
   const router = createMemoryRouter([{

@@ -2,10 +2,6 @@ import { InfoRegular } from '@fluentui/react-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { useTranslation } from '../i18n/translation';
-import type { Route } from './+types/dashboard-monitor-performance';
-import { requireDashboardUser } from './guards';
-import { revalidateOnPathnameChange } from './revalidation';
 import { api, callApi, type GlobalError } from '../api/client';
 import { PerformanceChartSection } from '../components/performance/chart';
 import {
@@ -41,7 +37,11 @@ import { TelemetryDisplayOptionsMenu } from '../components/telemetry/display-opt
 import { changeTelemetryFilter, changeTelemetryGroupBy, scopeTelemetryIdentity } from '../components/telemetry/filter-state';
 import { TelemetryTimeRange } from '../components/telemetry/time-range';
 import { useTelemetryPolling } from '../components/telemetry/use-poll';
+import { useTranslation } from '../i18n/translation';
 import { useUserPreferences } from '../stores/use-preferences';
+import type { Route } from './+types/dashboard-monitor-performance';
+import { requireDashboardUser } from './guards';
+import { revalidateOnPathnameChange } from './revalidation';
 import { sortApiKeyIdsByName } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatCount, formatTokenRateFromTpot, useEntryRewrite } from '@floway-dev/web-lib';

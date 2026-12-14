@@ -14,13 +14,14 @@
   },
   "dependencies": {
     "@floway-dev/gateway-access-control": "workspace:*",
+    "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-dial": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/http": "workspace:*",
     "@floway-dev/platform": "workspace:*",
-    "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
-    "es-toolkit": "^1.49.0"
+    "@floway-dev/upstream-shared": "workspace:*",
+    "es-toolkit": "^1.54.0"
   },
   "devDependencies": {
     "@floway-dev/gateway-runtime": "workspace:*",

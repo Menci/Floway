@@ -1,6 +1,6 @@
+import { isJsonObject } from '../common/json.ts';
 import type { OpenAICompletionsChoice, OpenAICompletionsResult, OpenAICompletionsStreamEventEx, OpenAICompletionsUsage } from './index.ts';
 import { isOpenAICompletionsErrorEvent, openaiCompletionsErrorPayloadMessage } from './stream.ts';
-import { isJsonObject } from '../common/json.ts';
 
 // Fold a /v1/completions streaming chunk sequence back into the
 // single-shot envelope used by the dashboard's dump renderer. The

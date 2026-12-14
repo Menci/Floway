@@ -1,4 +1,3 @@
-import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
 import {
   isJsonOmittedValue,
   writeCanonicalJson,
@@ -16,6 +15,7 @@ import {
   isTextValueNonEmpty,
   type TextValue,
 } from '../common/lazy-text.ts';
+import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
 
 // Canonical JSON escapes every ASCII control character (including `\n`), so
 // newline-delimiting records inside one associative byte stream is prefix-free

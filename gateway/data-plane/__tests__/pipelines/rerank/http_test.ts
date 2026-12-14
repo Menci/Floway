@@ -3,8 +3,9 @@ import { expect, test } from 'vitest';
 import { buildMockUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import type { ModelPricing, RerankTarget } from '@floway-dev/protocols/common';
+import type { ModelPricing } from '@floway-dev/pricing';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
+import type { RerankTarget } from '@floway-dev/upstream-shared';
 
 const saveRerankUpstream = async (
   repo: Repo,

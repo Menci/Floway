@@ -5,6 +5,10 @@ import { FormProvider, useForm } from 'react-hook-form';
 import { useBlocker, useNavigate, useSearchParams, type BlockerFunction } from 'react-router';
 import { z } from 'zod';
 
+import { api, callApi } from '../../api/client';
+import type { UpstreamRecord } from '../../api/types';
+import { useTranslation } from '../../i18n/translation';
+import { upstreamWebRegistry } from '../../upstreams';
 import { UpstreamConfigSidebar } from './config-sidebar';
 import {
   canFetchModelCatalog,
@@ -24,10 +28,6 @@ import {
 import { modelsAreValid } from './model-validation';
 import { parseModels } from './models-yaml';
 import { configSectionSearch, isConfigSectionError, UpstreamWorkspace, type ModelsYamlDraft } from './workspace';
-import { api, callApi } from '../../api/client';
-import type { UpstreamRecord } from '../../api/types';
-import { useTranslation } from '../../i18n/translation';
-import { upstreamWebRegistry } from '../../upstreams';
 import { canonicalJson, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import { BackNavigationButton, ConfirmDialog, PANE_GAP_CLASS, PINNED_CARD_FILL_CLASS, OutcomeMessageBar, useOutcomeToasts, Panel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';

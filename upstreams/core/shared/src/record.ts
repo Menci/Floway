@@ -1,6 +1,6 @@
+import type { ModelPrefixConfig } from './model-prefix.ts';
 import type { UpstreamOptionOverrides } from './options.ts';
 import type { ProxyFallbackEntry } from './proxy-fallback-list.ts';
-import type { ModelPrefixConfig } from '@floway-dev/protocols/common';
 
 export const ALL_UPSTREAM_KINDS = ['copilot', 'custom', 'azure', 'vertex', 'chatgpt', 'claude-code', 'kimi-code', 'ollama'] as const;
 export type UpstreamKind = typeof ALL_UPSTREAM_KINDS[number];

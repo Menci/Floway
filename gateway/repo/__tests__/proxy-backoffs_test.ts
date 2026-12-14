@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { SqlRepo } from '../src/sql.ts';
+import type { Repo } from '../src/types.ts';
 import { InMemoryRepo } from './memory.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
 import { TEST_PROXY_DIAL_BACKOFF_POLICY } from './testing.ts';
 import { saveUpstreamForTest } from './upstreams.ts';
-import { SqlRepo } from '../src/sql.ts';
-import type { Repo } from '../src/types.ts';
 import type { UpstreamRecord } from '@floway-dev/upstream-shared';
 
 const customUpstreamRecord = (id: string): UpstreamRecord => ({

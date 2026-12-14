@@ -1,6 +1,8 @@
-import type { ModelEndpoints, ModelPrefixConfig, QuotaDisplay } from '@floway-dev/protocols/common';
 import type {
+  ModelEndpoints,
+  ModelPrefixConfig,
   ProxyFallbackEntry,
+  QuotaDisplay,
   UpstreamKind,
   UpstreamModelConfig,
   UpstreamOptionDefaults,

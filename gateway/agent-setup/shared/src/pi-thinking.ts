@@ -1,4 +1,4 @@
-import type { ChatModelInfo } from '@floway-dev/protocols/common';
+import type { ChatModelInfo } from '@floway-dev/upstream-shared';
 
 // Pi's fixed UI slots are mapped to upstream-owned effort strings; null hides
 // a slot, while an omitted slot would inherit Pi's native default.

@@ -1,5 +1,5 @@
-import type { OpenAIResponsesLoweredContentResult } from './agent-message.ts';
 import type { LowerRequestResult } from '../types.ts';
+import type { OpenAIResponsesLoweredContentResult } from './agent-message.ts';
 import {
   concatTextValues,
   isTextValue,

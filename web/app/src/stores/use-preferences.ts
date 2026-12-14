@@ -1,6 +1,6 @@
-import { useAuthStore } from './auth-store';
 import { updateOwnPreferences } from '../api/auth';
-import type { UserPreferences } from '@floway-dev/protocols/common';
+import { useAuthStore } from './auth-store';
+import type { UserPreferences } from '@floway-dev/gateway-contracts';
 
 // Preferences are part of the session the server returned, so every surface
 // reads the value that was last accepted rather than a copy that could drift.

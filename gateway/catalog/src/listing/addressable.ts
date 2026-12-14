@@ -25,8 +25,8 @@ import type {
   UpstreamCatalogFilter,
   User,
 } from '@floway-dev/gateway-repo';
-import type { AddressableForm } from '@floway-dev/protocols/common';
 import type { UpstreamModel } from '@floway-dev/upstream';
+import type { AddressableForm } from '@floway-dev/upstream-shared';
 
 export interface AddressableIdEntry {
   // The inbound model id the data plane will accept verbatim.
@@ -228,7 +228,7 @@ export const loadAddressableSurfaces = async (
     return { callerAddressable: entries, gatewayAddressable: entries, aliases };
   }
 
-  if (upstreamFilter !== null && upstreamFilter.length === 0) {
+  if (upstreamFilter?.length === 0) {
     const aliases = await aliasesPromise;
     return { callerAddressable: [], gatewayAddressable: [], aliases };
   }

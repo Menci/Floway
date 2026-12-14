@@ -11,20 +11,26 @@ import {
   isWebSearchBackendName,
   parseClientSettingsOverrides,
   parsePerformanceOperation,
+  parseUserPreferences,
   RETENTION_MAX_SECONDS,
-} from '@floway-dev/gateway-contracts';
-import type {
-  UpstreamMetricRecord,
-  PerformanceMetric,
-  PerformanceTelemetryRecord,
-  UsageRecord,
-  WebSearchUsageRecord,
+  type PerformanceMetric,
+  type PerformanceTelemetryRecord,
+  type UpstreamMetricRecord,
+  type UsageRecord,
+  type UserPreferences,
+  type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, User } from '@floway-dev/gateway-repo';
 import { parseServerSecret, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
-import { BILLING_METRICS, canonicalizePricingSelector, normalizeModelPrefix, type BillingMetric, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
+import {
+  BILLING_METRICS,
+  type BillingMetric,
+  canonicalizePricingSelector,
+  parseNonNegativeDecimalString,
+  type PricingSelector,
+} from '@floway-dev/pricing';
 import { parseProxyUri } from '@floway-dev/proxy-shared';
 import {
   ALL_UPSTREAM_KINDS,
@@ -39,6 +45,7 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 import type { UpstreamControlPlaneRegistry } from '@floway-dev/upstream-control-plane';
+import { normalizeModelPrefix } from '@floway-dev/upstream-shared';
 
 export interface SerializedProxy {
   id: string;

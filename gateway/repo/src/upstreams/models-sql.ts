@@ -1,16 +1,3 @@
-import {
-  decodeDisabledPublicModelIds,
-  decodeProxyFallbackList,
-  decodeUpstreamConfig,
-  decodeUpstreamManualModel,
-  decodeUpstreamModel,
-  decodeUpstreamOptionOverrides,
-  decodeUpstreamState,
-  encodeUpstreamManualModel,
-  encodeUpstreamModel,
-} from './codecs.ts';
-import { serializeStoredConfig, serializeStoredState } from './json.ts';
-import { parseUpstreamHue, parseUpstreamKind } from './parse.ts';
 import { runStatements } from '../sql-batch.ts';
 import type {
   CatalogUpstreamRow,
@@ -30,16 +17,27 @@ import type {
   UpstreamModelsWritePayload,
   UpstreamRepo,
 } from '../types.ts';
+import {
+  decodeDisabledPublicModelIds,
+  decodeProxyFallbackList,
+  decodeUpstreamConfig,
+  decodeUpstreamManualModel,
+  decodeUpstreamModel,
+  decodeUpstreamOptionOverrides,
+  decodeUpstreamState,
+  encodeUpstreamManualModel,
+  encodeUpstreamModel,
+} from './codecs.ts';
+import { serializeStoredConfig, serializeStoredState } from './json.ts';
+import { parseUpstreamHue, parseUpstreamKind } from './parse.ts';
 import type { SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 import {
-  MODEL_PREFIX_MAX_LENGTH,
-  normalizeModelPrefix,
   type AddressableForm,
+  MODEL_PREFIX_MAX_LENGTH,
   type ModelKind,
   type ModelPrefixConfig,
-} from '@floway-dev/protocols/common';
-import {
   normalizeDisabledPublicModelIds,
+  normalizeModelPrefix,
   normalizeOptionOverrides,
   normalizeProxyFallbackList,
   publicModelId,
@@ -815,7 +813,7 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
   }): Promise<ResolvedUpstreamModelMatch[]> {
     const modelIds = [...new Set(input.modelIds.filter(id => id.length > 0))];
     if (modelIds.length === 0) return [];
-    if (input.upstreamIds !== null && input.upstreamIds.length === 0) return [];
+    if (input.upstreamIds?.length === 0) return [];
 
     const prefixPairs = extractPrefixPairs(modelIds);
     const hasUpstreamFilter = input.upstreamIds !== null;

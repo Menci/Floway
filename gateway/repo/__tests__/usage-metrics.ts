@@ -1,6 +1,6 @@
 import type { TokenUsage, UsageMetricRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { tokenUsageQuantities, usageMetrics } from '@floway-dev/gateway-contracts';
-import { decimalStringToNumber, type BillingMetric, type PriceVector } from '@floway-dev/protocols/common';
+import { type BillingMetric, decimalStringToNumber, type PriceVector } from '@floway-dev/pricing';
 
 const TOKEN_METRIC_BY_USAGE_KEY = {
   input: 'input_tokens',

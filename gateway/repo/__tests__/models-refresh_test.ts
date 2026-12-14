@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
+import { SqlRepo } from '../src/sql.ts';
+import type { Repo } from '../src/types.ts';
 import { InMemoryRepo } from './memory.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
 import { saveUpstreamForTest } from './upstreams.ts';
-import { SqlRepo } from '../src/sql.ts';
-import type { Repo } from '../src/types.ts';
 import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 import type { UpstreamRecord } from '@floway-dev/upstream-shared';
 

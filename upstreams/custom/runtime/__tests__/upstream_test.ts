@@ -3,9 +3,9 @@ import { describe, expect, test } from 'vitest';
 import { customUpstreamRegistration } from '../src/registration.ts';
 import { directFetcher, isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
 import { isStream, type HostScope } from '@floway-dev/pipeline';
-import type { ModelPricing } from '@floway-dev/protocols/common';
-import { parseRerankRequest } from '@floway-dev/protocols/rerank';
+import type { ModelPricing } from '@floway-dev/pricing';
 import { jsonResponse, runPipeline, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { parseRerankRequest } from '@floway-dev/translate/rerank';
 import {
   toUpstreamSnapshot,
   type UpstreamModelConfig,

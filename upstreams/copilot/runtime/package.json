@@ -16,11 +16,14 @@
     "@floway-dev/http": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/platform": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/translate": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-copilot-shared": "workspace:*",
-    "oauth4webapi": "^3.8.6",
-    "uuid": "^14.0.1"
+    "@floway-dev/upstream-shared": "workspace:*",
+    "oauth4webapi": "^3.8.9",
+    "uuid": "^14.0.3"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*"

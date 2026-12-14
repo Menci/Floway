@@ -1,6 +1,6 @@
+import type { IRJSONObject, IRJSONValue } from '../ir/common/json.ts';
 import { hashRoundTripContent } from './hash.ts';
 import { isSupportedSidecarVersion, ROUND_TRIP_SIDECAR_VERSION, type RoundTripSidecarVersion } from './sidecar.ts';
-import type { IRJSONObject, IRJSONValue } from '../ir/common/json.ts';
 import { containsLazyText } from '@floway-dev/protocols/common';
 
 export type RoundTripTurnDigest = Uint8Array;

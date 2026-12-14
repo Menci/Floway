@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { bucketForTtftMs } from '../../src/telemetry/performance-histogram.ts';
-import { percentileFromBuckets, type HistogramBucket } from '@floway-dev/protocols/common';
+import { type HistogramBucket, percentileFromBuckets } from '@floway-dev/gateway-contracts';
 
 describe('bucketForTtftMs', () => {
 

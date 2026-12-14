@@ -1,5 +1,5 @@
-import { isPlainJSONObject, sameJSONValue } from './json/object.ts';
 import type { IRErrorPayload } from '../ir/output/error.ts';
+import { isPlainJSONObject, sameJSONValue } from './json/object.ts';
 
 const stringOf = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined;
 

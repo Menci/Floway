@@ -1,4 +1,9 @@
-import { parseTelemetryHour, TELEMETRY_HOUR_MS, telemetryBucketStart, telemetryHourKey } from '@floway-dev/protocols/common';
+import {
+  parseTelemetryHour,
+  TELEMETRY_HOUR_MS,
+  telemetryBucketStart,
+  telemetryHourKey,
+} from '@floway-dev/gateway-contracts';
 
 export type OverviewBucket = 'all'
   | { origin: string; hours: number }

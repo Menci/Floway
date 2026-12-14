@@ -1,6 +1,6 @@
-import { isPersisted, previewRecord } from './data';
 import type { UpstreamRecord } from '../../api/types';
 import { upstreamWebRegistry } from '../../upstreams';
+import { isPersisted, previewRecord } from './data';
 
 export function UpstreamKindConfigSection({
   readOnly = false,

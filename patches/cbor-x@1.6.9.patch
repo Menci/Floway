@@ -1,0 +1,1074 @@
+diff --git a/decode.js b/decode.js
+index 20ade13..bd887a9 100644
+--- a/decode.js
++++ b/decode.js
+@@ -102,7 +102,7 @@ export class Decoder {
+ 		}
+ 		let res = {}
+ 		//map.forEach((v,k) => res[Object.keys(this._keyMap)[Object.values(this._keyMap).indexOf(k)] || k] = v)
+-		map.forEach((v,k) => res[safeKey(this._mapKey.has(k) ? this._mapKey.get(k) : k)] =  v)
++		map.forEach((v,k) => setObjectProperty(res, safeKey(this._mapKey.has(k) ? this._mapKey.get(k) : k), v))
+ 		return res
+ 	}
+ 	
+@@ -358,14 +358,14 @@ export function read() {
+ 								while (!readBreak()) {
+ 									key = read()
+ 									if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+-									object[safeKey(currentDecoder.decodeKey(key))] = read()
++									setObjectProperty(object, safeKey(currentDecoder.decodeKey(key)), read())
+ 								}
+ 							}
+ 							else {
+ 								while (!readBreak()) {
+ 									key = read()
+ 									if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+-									object[safeKey(key)] = read()
++									setObjectProperty(object, safeKey(key), read())
+ 								}
+ 							}
+ 							return object
+@@ -444,8 +444,8 @@ export function read() {
+ 				if (token > objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+ 				if (token > (srcEnd - position) / 2) throw endOfCBORError(position + 2 * token) // each entry needs at least two bytes
+ 				let object = {}
+-				if (currentDecoder.keyMap) for (let i = 0; i < token; i++) object[safeKey(currentDecoder.decodeKey(read()))] = read()
+-				else for (let i = 0; i < token; i++) object[safeKey(read())] = read()
++				if (currentDecoder.keyMap) for (let i = 0; i < token; i++) setObjectProperty(object, safeKey(currentDecoder.decodeKey(read())), read())
++				else for (let i = 0; i < token; i++) setObjectProperty(object, safeKey(read()), read())
+ 				return object
+ 			} else {
+ 				if (restoreMapsAsObject) {
+@@ -477,11 +477,11 @@ export function read() {
+ 						let object = {}
+ 						if (currentDecoder.keyMap) for (let i = 2; i < length; i++) {
+ 							let key = currentDecoder.decodeKey(structure[i - 2])
+-							object[safeKey(key)] = read()
++							setObjectProperty(object, safeKey(key), read())
+ 						}
+ 						else for (let i = 2; i < length; i++) {
+ 							let key = structure[i - 2]
+-							object[safeKey(key)] = read()
++							setObjectProperty(object, safeKey(key), read())
+ 						}
+ 						return object
+ 					}
+@@ -575,8 +575,8 @@ function createStructureReader(structure) {
+ 		if (this.slowReads++ >= inlineObjectReadThreshold) { // create a fast compiled reader
+ 			let array = this.length == length ? this : this.slice(0, length)
+ 			compiledReader = currentDecoder.keyMap 
+-			? new Function('r', 'return {' + array.map(k => currentDecoder.decodeKey(k)).map(k => validName.test(k) ? safeKey(k) + ':r()' : ('[' + JSON.stringify(k) + ']:r()')).join(',') + '}')
+-			: new Function('r', 'return {' + array.map(key => validName.test(key) ? safeKey(key) + ':r()' : ('[' + JSON.stringify(key) + ']:r()')).join(',') + '}')
++			? new Function('r', 'return {' + array.map(k => currentDecoder.decodeKey(k)).map(k => validName.test(k) && k !== '__proto__' ? safeKey(k) + ':r()' : ('[' + JSON.stringify(k) + ']:r()')).join(',') + '}')
++			: new Function('r', 'return {' + array.map(key => validName.test(key) && key !== '__proto__' ? safeKey(key) + ':r()' : ('[' + JSON.stringify(key) + ']:r()')).join(',') + '}')
+ 			if (this.compiledReader)
+ 				compiledReader.next = this.compiledReader // if there is an existing one, we store multiple readers as a linked list because it is usually pretty rare to have multiple readers (of different length) for the same structure
+ 			compiledReader.propertyCount = length
+@@ -584,9 +584,9 @@ function createStructureReader(structure) {
+ 			return compiledReader(read)
+ 		}
+ 		let object = {}
+-		if (currentDecoder.keyMap) for (let i = 0; i < length; i++) object[safeKey(currentDecoder.decodeKey(this[i]))] = read()
++		if (currentDecoder.keyMap) for (let i = 0; i < length; i++) setObjectProperty(object, safeKey(currentDecoder.decodeKey(this[i])), read())
+ 		else for (let i = 0; i < length; i++) {
+-			object[safeKey(this[i])] = read();
++			setObjectProperty(object, safeKey(this[i]), read());
+ 		}
+ 		return object
+ 	}
+@@ -594,9 +594,24 @@ function createStructureReader(structure) {
+ 	return readObject
+ }
+ 
++function setObjectProperty(object, key, value) {
++	if (key === '__proto__') {
++		Object.defineProperty(object, key, {value, enumerable: true, writable: true, configurable: true})
++	} else {
++		object[key] = value
++	}
++}
++function assignObjectProperties(target, ...sources) {
++	for (const source of sources) {
++		if (source == null) continue
++		for (const key of Reflect.ownKeys(Object(source))) {
++			if (Object.prototype.propertyIsEnumerable.call(source, key)) setObjectProperty(target, key, source[key])
++		}
++	}
++	return target
++}
+ function safeKey(key) {
+-	// protect against prototype pollution
+-	if (typeof key === 'string') return key === '__proto__' ? '__proto_' : key
++	if (typeof key === 'string') return key
+ 	if (typeof key === 'number' || typeof key === 'boolean' || typeof key === 'bigint') return key.toString();
+ 	if (key == null) return key + '';
+ 	// protect against expensive (DoS) string conversions
+@@ -1042,7 +1057,7 @@ currentExtensions[LEGACY_RECORD_INLINE_ID] = (data) => {
+ 	let object = {}
+ 	for (let i = 2; i < length; i++) {
+ 		let key = structure[i - 2]
+-		object[safeKey(key)] = data[i]
++		setObjectProperty(object, safeKey(key), data[i])
+ 	}
+ 	return object
+ }
+@@ -1058,6 +1073,31 @@ currentExtensions[15] = (value) => {
+ 	return new Tag(value, 15)
+ }
+ let glbl = { Error, RegExp }
++// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
++currentExtensions[273] = function decodeWtf8(bytes) {
++	const units = [];
++	let result = '';
++	for (let index = 0; index < bytes.length;) {
++		const first = bytes[index++];
++		let codePoint;
++		if (first < 0x80) codePoint = first;
++		else if (first < 0xe0) codePoint = ((first & 0x1f) << 6) | (bytes[index++] & 0x3f);
++		else if (first < 0xf0) {
++			codePoint = ((first & 0x0f) << 12) | ((bytes[index] & 0x3f) << 6) | (bytes[index + 1] & 0x3f);
++			index += 2;
++		} else {
++			codePoint = ((first & 0x07) << 18) | ((bytes[index] & 0x3f) << 12) | ((bytes[index + 1] & 0x3f) << 6) | (bytes[index + 2] & 0x3f);
++			index += 3;
++		}
++		if (codePoint < 0x10000) units.push(codePoint);
++		else {
++			codePoint -= 0x10000;
++			units.push(0xd800 + (codePoint >> 10), 0xdc00 + (codePoint & 0x3ff));
++		}
++		if (units.length >= 0x1000) { result += String.fromCharCode(...units); units.length = 0; }
++	}
++	return result + String.fromCharCode(...units);
++}
+ currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
+ 	return (glbl[data[0]] || Error)(data[1], data[2])
+ }
+@@ -1137,7 +1177,7 @@ currentExtensions[28] = (read) => {
+ 			referenceMap.set(id, { target })
+ 			targetProperties = read()
+ 		}
+-		return Object.assign(target, targetProperties)
++		return assignObjectProperties(target, targetProperties)
+ 	}
+ 	refEntry.target = targetProperties // the placeholder wasn't used, replace with the deserialized one
+ 	return targetProperties // no cycle, can just use the returned read object
+@@ -1176,7 +1216,7 @@ function combine(a, b) {
+ 		return a + b
+ 	if (a instanceof Array)
+ 		return a.concat(b)
+-	return Object.assign({}, a, b)
++	return assignObjectProperties({}, a, b)
+ }
+ function getPackedValues() {
+ 	if (!packedValues) {
+diff --git a/dist/decode-no-eval.cjs b/dist/decode-no-eval.cjs
+index 500a8bd..3dbaf70 100644
+--- a/dist/decode-no-eval.cjs
++++ b/dist/decode-no-eval.cjs
+@@ -106,7 +106,7 @@
+ 			}
+ 			let res = {};
+ 			//map.forEach((v,k) => res[Object.keys(this._keyMap)[Object.values(this._keyMap).indexOf(k)] || k] = v)
+-			map.forEach((v,k) => res[safeKey(this._mapKey.has(k) ? this._mapKey.get(k) : k)] =  v);
++			map.forEach((v,k) => setObjectProperty(res, safeKey(this._mapKey.has(k) ? this._mapKey.get(k) : k), v));
+ 			return res
+ 		}
+ 		
+@@ -362,14 +362,14 @@
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+-										object[safeKey(currentDecoder.decodeKey(key))] = read();
++										setObjectProperty(object, safeKey(currentDecoder.decodeKey(key)), read());
+ 									}
+ 								}
+ 								else {
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+-										object[safeKey(key)] = read();
++										setObjectProperty(object, safeKey(key), read());
+ 									}
+ 								}
+ 								return object
+@@ -448,8 +448,8 @@
+ 					if (token > objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+ 					if (token > (srcEnd - position) / 2) throw endOfCBORError(position + 2 * token) // each entry needs at least two bytes
+ 					let object = {};
+-					if (currentDecoder.keyMap) for (let i = 0; i < token; i++) object[safeKey(currentDecoder.decodeKey(read()))] = read();
+-					else for (let i = 0; i < token; i++) object[safeKey(read())] = read();
++					if (currentDecoder.keyMap) for (let i = 0; i < token; i++) setObjectProperty(object, safeKey(currentDecoder.decodeKey(read())), read());
++					else for (let i = 0; i < token; i++) setObjectProperty(object, safeKey(read()), read());
+ 					return object
+ 				} else {
+ 					if (restoreMapsAsObject) {
+@@ -481,11 +481,11 @@
+ 							let object = {};
+ 							if (currentDecoder.keyMap) for (let i = 2; i < length; i++) {
+ 								let key = currentDecoder.decodeKey(structure[i - 2]);
+-								object[safeKey(key)] = read();
++								setObjectProperty(object, safeKey(key), read());
+ 							}
+ 							else for (let i = 2; i < length; i++) {
+ 								let key = structure[i - 2];
+-								object[safeKey(key)] = read();
++								setObjectProperty(object, safeKey(key), read());
+ 							}
+ 							return object
+ 						}
+@@ -579,8 +579,8 @@
+ 			if (this.slowReads++ >= inlineObjectReadThreshold) { // create a fast compiled reader
+ 				let array = this.length == length ? this : this.slice(0, length);
+ 				compiledReader = currentDecoder.keyMap 
+-				? new BlockedFunction ('r', 'return {' + array.map(k => currentDecoder.decodeKey(k)).map(k => validName.test(k) ? safeKey(k) + ':r()' : ('[' + JSON.stringify(k) + ']:r()')).join(',') + '}')
+-				: new BlockedFunction ('r', 'return {' + array.map(key => validName.test(key) ? safeKey(key) + ':r()' : ('[' + JSON.stringify(key) + ']:r()')).join(',') + '}');
++				? new BlockedFunction ('r', 'return {' + array.map(k => currentDecoder.decodeKey(k)).map(k => validName.test(k) && k !== '__proto__' ? safeKey(k) + ':r()' : ('[' + JSON.stringify(k) + ']:r()')).join(',') + '}')
++				: new BlockedFunction ('r', 'return {' + array.map(key => validName.test(key) && key !== '__proto__' ? safeKey(key) + ':r()' : ('[' + JSON.stringify(key) + ']:r()')).join(',') + '}');
+ 				if (this.compiledReader)
+ 					compiledReader.next = this.compiledReader; // if there is an existing one, we store multiple readers as a linked list because it is usually pretty rare to have multiple readers (of different length) for the same structure
+ 				compiledReader.propertyCount = length;
+@@ -588,9 +588,9 @@
+ 				return compiledReader(read)
+ 			}
+ 			let object = {};
+-			if (currentDecoder.keyMap) for (let i = 0; i < length; i++) object[safeKey(currentDecoder.decodeKey(this[i]))] = read();
++			if (currentDecoder.keyMap) for (let i = 0; i < length; i++) setObjectProperty(object, safeKey(currentDecoder.decodeKey(this[i])), read());
+ 			else for (let i = 0; i < length; i++) {
+-				object[safeKey(this[i])] = read();
++				setObjectProperty(object, safeKey(this[i]), read());
+ 			}
+ 			return object
+ 		}
+@@ -598,9 +598,24 @@
+ 		return readObject
+ 	}
+ 
++	function setObjectProperty(object, key, value) {
++		if (key === '__proto__') {
++			Object.defineProperty(object, key, {value, enumerable: true, writable: true, configurable: true});
++		} else {
++			object[key] = value;
++		}
++	}
++	function assignObjectProperties(target, ...sources) {
++		for (const source of sources) {
++			if (source == null) continue
++			for (const key of Reflect.ownKeys(Object(source))) {
++				if (Object.prototype.propertyIsEnumerable.call(source, key)) setObjectProperty(target, key, source[key]);
++			}
++		}
++		return target
++	}
+ 	function safeKey(key) {
+-		// protect against prototype pollution
+-		if (typeof key === 'string') return key === '__proto__' ? '__proto_' : key
++		if (typeof key === 'string') return key
+ 		if (typeof key === 'number' || typeof key === 'boolean' || typeof key === 'bigint') return key.toString();
+ 		if (key == null) return key + '';
+ 		// protect against expensive (DoS) string conversions
+@@ -969,7 +984,7 @@
+ 		let object = {};
+ 		for (let i = 2; i < length; i++) {
+ 			let key = structure[i - 2];
+-			object[safeKey(key)] = data[i];
++			setObjectProperty(object, safeKey(key), data[i]);
+ 		}
+ 		return object
+ 	};
+@@ -985,6 +1000,31 @@
+ 		return new Tag(value, 15)
+ 	};
+ 	let glbl = { Error, RegExp };
++	// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
++	currentExtensions[273] = function decodeWtf8(bytes) {
++		const units = [];
++		let result = '';
++		for (let index = 0; index < bytes.length;) {
++			const first = bytes[index++];
++			let codePoint;
++			if (first < 0x80) codePoint = first;
++			else if (first < 0xe0) codePoint = ((first & 0x1f) << 6) | (bytes[index++] & 0x3f);
++			else if (first < 0xf0) {
++				codePoint = ((first & 0x0f) << 12) | ((bytes[index] & 0x3f) << 6) | (bytes[index + 1] & 0x3f);
++				index += 2;
++			} else {
++				codePoint = ((first & 0x07) << 18) | ((bytes[index] & 0x3f) << 12) | ((bytes[index + 1] & 0x3f) << 6) | (bytes[index + 2] & 0x3f);
++				index += 3;
++			}
++			if (codePoint < 0x10000) units.push(codePoint);
++			else {
++				codePoint -= 0x10000;
++				units.push(0xd800 + (codePoint >> 10), 0xdc00 + (codePoint & 0x3ff));
++			}
++			if (units.length >= 0x1000) { result += String.fromCharCode(...units); units.length = 0; }
++		}
++		return result + String.fromCharCode(...units);
++	}
+ 	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
+ 		return (glbl[data[0]] || Error)(data[1], data[2])
+ 	};
+@@ -1064,7 +1104,7 @@
+ 				referenceMap.set(id, { target });
+ 				targetProperties = read();
+ 			}
+-			return Object.assign(target, targetProperties)
++			return assignObjectProperties(target, targetProperties)
+ 		}
+ 		refEntry.target = targetProperties; // the placeholder wasn't used, replace with the deserialized one
+ 		return targetProperties // no cycle, can just use the returned read object
+@@ -1103,7 +1143,7 @@
+ 			return a + b
+ 		if (a instanceof Array)
+ 			return a.concat(b)
+-		return Object.assign({}, a, b)
++		return assignObjectProperties({}, a, b)
+ 	}
+ 	function getPackedValues() {
+ 		if (!packedValues) {
+diff --git a/dist/index-no-eval.cjs b/dist/index-no-eval.cjs
+index 17be09a..f03ad2d 100644
+--- a/dist/index-no-eval.cjs
++++ b/dist/index-no-eval.cjs
+@@ -103,7 +103,7 @@
+ 			}
+ 			let res = {};
+ 			//map.forEach((v,k) => res[Object.keys(this._keyMap)[Object.values(this._keyMap).indexOf(k)] || k] = v)
+-			map.forEach((v,k) => res[safeKey(this._mapKey.has(k) ? this._mapKey.get(k) : k)] =  v);
++			map.forEach((v,k) => setObjectProperty(res, safeKey(this._mapKey.has(k) ? this._mapKey.get(k) : k), v));
+ 			return res
+ 		}
+ 		
+@@ -354,14 +354,14 @@
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+-										object[safeKey(currentDecoder.decodeKey(key))] = read();
++										setObjectProperty(object, safeKey(currentDecoder.decodeKey(key)), read());
+ 									}
+ 								}
+ 								else {
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+-										object[safeKey(key)] = read();
++										setObjectProperty(object, safeKey(key), read());
+ 									}
+ 								}
+ 								return object
+@@ -440,8 +440,8 @@
+ 					if (token > objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+ 					if (token > (srcEnd - position$1) / 2) throw endOfCBORError(position$1 + 2 * token) // each entry needs at least two bytes
+ 					let object = {};
+-					if (currentDecoder.keyMap) for (let i = 0; i < token; i++) object[safeKey(currentDecoder.decodeKey(read()))] = read();
+-					else for (let i = 0; i < token; i++) object[safeKey(read())] = read();
++					if (currentDecoder.keyMap) for (let i = 0; i < token; i++) setObjectProperty(object, safeKey(currentDecoder.decodeKey(read())), read());
++					else for (let i = 0; i < token; i++) setObjectProperty(object, safeKey(read()), read());
+ 					return object
+ 				} else {
+ 					if (restoreMapsAsObject) {
+@@ -473,11 +473,11 @@
+ 							let object = {};
+ 							if (currentDecoder.keyMap) for (let i = 2; i < length; i++) {
+ 								let key = currentDecoder.decodeKey(structure[i - 2]);
+-								object[safeKey(key)] = read();
++								setObjectProperty(object, safeKey(key), read());
+ 							}
+ 							else for (let i = 2; i < length; i++) {
+ 								let key = structure[i - 2];
+-								object[safeKey(key)] = read();
++								setObjectProperty(object, safeKey(key), read());
+ 							}
+ 							return object
+ 						}
+@@ -571,8 +571,8 @@
+ 			if (this.slowReads++ >= inlineObjectReadThreshold) { // create a fast compiled reader
+ 				let array = this.length == length ? this : this.slice(0, length);
+ 				compiledReader = currentDecoder.keyMap 
+-				? new BlockedFunction ('r', 'return {' + array.map(k => currentDecoder.decodeKey(k)).map(k => validName.test(k) ? safeKey(k) + ':r()' : ('[' + JSON.stringify(k) + ']:r()')).join(',') + '}')
+-				: new BlockedFunction ('r', 'return {' + array.map(key => validName.test(key) ? safeKey(key) + ':r()' : ('[' + JSON.stringify(key) + ']:r()')).join(',') + '}');
++				? new BlockedFunction ('r', 'return {' + array.map(k => currentDecoder.decodeKey(k)).map(k => validName.test(k) && k !== '__proto__' ? safeKey(k) + ':r()' : ('[' + JSON.stringify(k) + ']:r()')).join(',') + '}')
++				: new BlockedFunction ('r', 'return {' + array.map(key => validName.test(key) && key !== '__proto__' ? safeKey(key) + ':r()' : ('[' + JSON.stringify(key) + ']:r()')).join(',') + '}');
+ 				if (this.compiledReader)
+ 					compiledReader.next = this.compiledReader; // if there is an existing one, we store multiple readers as a linked list because it is usually pretty rare to have multiple readers (of different length) for the same structure
+ 				compiledReader.propertyCount = length;
+@@ -580,9 +580,9 @@
+ 				return compiledReader(read)
+ 			}
+ 			let object = {};
+-			if (currentDecoder.keyMap) for (let i = 0; i < length; i++) object[safeKey(currentDecoder.decodeKey(this[i]))] = read();
++			if (currentDecoder.keyMap) for (let i = 0; i < length; i++) setObjectProperty(object, safeKey(currentDecoder.decodeKey(this[i])), read());
+ 			else for (let i = 0; i < length; i++) {
+-				object[safeKey(this[i])] = read();
++				setObjectProperty(object, safeKey(this[i]), read());
+ 			}
+ 			return object
+ 		}
+@@ -590,9 +590,24 @@
+ 		return readObject
+ 	}
+ 
++	function setObjectProperty(object, key, value) {
++		if (key === '__proto__') {
++			Object.defineProperty(object, key, {value, enumerable: true, writable: true, configurable: true});
++		} else {
++			object[key] = value;
++		}
++	}
++	function assignObjectProperties(target, ...sources) {
++		for (const source of sources) {
++			if (source == null) continue
++			for (const key of Reflect.ownKeys(Object(source))) {
++				if (Object.prototype.propertyIsEnumerable.call(source, key)) setObjectProperty(target, key, source[key]);
++			}
++		}
++		return target
++	}
+ 	function safeKey(key) {
+-		// protect against prototype pollution
+-		if (typeof key === 'string') return key === '__proto__' ? '__proto_' : key
++		if (typeof key === 'string') return key
+ 		if (typeof key === 'number' || typeof key === 'boolean' || typeof key === 'bigint') return key.toString();
+ 		if (key == null) return key + '';
+ 		// protect against expensive (DoS) string conversions
+@@ -926,7 +941,7 @@
+ 		let object = {};
+ 		for (let i = 2; i < length; i++) {
+ 			let key = structure[i - 2];
+-			object[safeKey(key)] = data[i];
++			setObjectProperty(object, safeKey(key), data[i]);
+ 		}
+ 		return object
+ 	};
+@@ -942,6 +957,31 @@
+ 		return new Tag(value, 15)
+ 	};
+ 	let glbl = { Error, RegExp };
++	// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
++	currentExtensions[273] = function decodeWtf8(bytes) {
++		const units = [];
++		let result = '';
++		for (let index = 0; index < bytes.length;) {
++			const first = bytes[index++];
++			let codePoint;
++			if (first < 0x80) codePoint = first;
++			else if (first < 0xe0) codePoint = ((first & 0x1f) << 6) | (bytes[index++] & 0x3f);
++			else if (first < 0xf0) {
++				codePoint = ((first & 0x0f) << 12) | ((bytes[index] & 0x3f) << 6) | (bytes[index + 1] & 0x3f);
++				index += 2;
++			} else {
++				codePoint = ((first & 0x07) << 18) | ((bytes[index] & 0x3f) << 12) | ((bytes[index + 1] & 0x3f) << 6) | (bytes[index + 2] & 0x3f);
++				index += 3;
++			}
++			if (codePoint < 0x10000) units.push(codePoint);
++			else {
++				codePoint -= 0x10000;
++				units.push(0xd800 + (codePoint >> 10), 0xdc00 + (codePoint & 0x3ff));
++			}
++			if (units.length >= 0x1000) { result += String.fromCharCode(...units); units.length = 0; }
++		}
++		return result + String.fromCharCode(...units);
++	}
+ 	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
+ 		return (glbl[data[0]] || Error)(data[1], data[2])
+ 	};
+@@ -1021,7 +1061,7 @@
+ 				referenceMap.set(id, { target });
+ 				targetProperties = read();
+ 			}
+-			return Object.assign(target, targetProperties)
++			return assignObjectProperties(target, targetProperties)
+ 		}
+ 		refEntry.target = targetProperties; // the placeholder wasn't used, replace with the deserialized one
+ 		return targetProperties // no cycle, can just use the returned read object
+@@ -1060,7 +1100,7 @@
+ 			return a + b
+ 		if (a instanceof Array)
+ 			return a.concat(b)
+-		return Object.assign({}, a, b)
++		return assignObjectProperties({}, a, b)
+ 	}
+ 	function getPackedValues() {
+ 		if (!packedValues) {
+@@ -1365,7 +1405,54 @@
+ 		return ((multiplier * float32Number + (float32Number > 0 ? 0.5 : -0.5)) >> 0) / multiplier
+ 	}
+ 
+-	let textEncoder;
++	// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
++	function writeWtf8(value, makeRoom) {
++		let length = 0;
++		for (let index = 0; index < value.length; index++) {
++			let codePoint = value.charCodeAt(index);
++			if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
++				const low = value.charCodeAt(index + 1);
++				if (low >= 0xdc00 && low <= 0xdfff) {
++					codePoint = 0x10000 + ((codePoint & 0x03ff) << 10) + (low & 0x03ff);
++					index++;
++				}
++			}
++			length += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
++		}
++		if (position + length + 8 > safeEnd) target = makeRoom(position + length + 8);
++		target[position++] = 0xd9;
++		target[position++] = 0x01;
++		target[position++] = 0x11;
++		if (length < 0x18) target[position++] = 0x40 | length;
++		else if (length < 0x100) { target[position++] = 0x58; target[position++] = length; }
++		else if (length < 0x10000) { target[position++] = 0x59; targetView.setUint16(position, length); position += 2; }
++		else { target[position++] = 0x5a; targetView.setUint32(position, length); position += 4; }
++		for (let index = 0; index < value.length; index++) {
++			let codePoint = value.charCodeAt(index);
++			if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
++				const low = value.charCodeAt(index + 1);
++				if (low >= 0xdc00 && low <= 0xdfff) {
++					codePoint = 0x10000 + ((codePoint & 0x03ff) << 10) + (low & 0x03ff);
++					index++;
++				}
++			}
++			if (codePoint < 0x80) target[position++] = codePoint;
++			else if (codePoint < 0x800) {
++				target[position++] = 0xc0 | codePoint >> 6;
++				target[position++] = 0x80 | codePoint & 0x3f;
++			} else if (codePoint < 0x10000) {
++				target[position++] = 0xe0 | codePoint >> 12;
++				target[position++] = 0x80 | codePoint >> 6 & 0x3f;
++				target[position++] = 0x80 | codePoint & 0x3f;
++			} else {
++				target[position++] = 0xf0 | codePoint >> 18;
++				target[position++] = 0x80 | codePoint >> 12 & 0x3f;
++				target[position++] = 0x80 | codePoint >> 6 & 0x3f;
++				target[position++] = 0x80 | codePoint & 0x3f;
++			}
++		}
++	}
++let textEncoder;
+ 	try {
+ 		textEncoder = new TextEncoder();
+ 	} catch (error) {}
+@@ -1626,6 +1713,7 @@
+ 				var type = typeof value;
+ 				var length;
+ 				if (type === 'string') {
++					if (!value.isWellFormed()) { writeWtf8(value, makeRoom); return; }
+ 					if (packedObjectMap) {
+ 						let packedPosition = packedObjectMap[value];
+ 						if (packedPosition >= 0) {
+diff --git a/dist/index.js b/dist/index.js
+index 2b30609..41b7131 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -102,7 +102,7 @@
+ 			}
+ 			let res = {};
+ 			//map.forEach((v,k) => res[Object.keys(this._keyMap)[Object.values(this._keyMap).indexOf(k)] || k] = v)
+-			map.forEach((v,k) => res[safeKey(this._mapKey.has(k) ? this._mapKey.get(k) : k)] =  v);
++			map.forEach((v,k) => setObjectProperty(res, safeKey(this._mapKey.has(k) ? this._mapKey.get(k) : k), v));
+ 			return res
+ 		}
+ 		
+@@ -353,14 +353,14 @@
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+-										object[safeKey(currentDecoder.decodeKey(key))] = read();
++										setObjectProperty(object, safeKey(currentDecoder.decodeKey(key)), read());
+ 									}
+ 								}
+ 								else {
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+-										object[safeKey(key)] = read();
++										setObjectProperty(object, safeKey(key), read());
+ 									}
+ 								}
+ 								return object
+@@ -439,8 +439,8 @@
+ 					if (token > objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+ 					if (token > (srcEnd - position$1) / 2) throw endOfCBORError(position$1 + 2 * token) // each entry needs at least two bytes
+ 					let object = {};
+-					if (currentDecoder.keyMap) for (let i = 0; i < token; i++) object[safeKey(currentDecoder.decodeKey(read()))] = read();
+-					else for (let i = 0; i < token; i++) object[safeKey(read())] = read();
++					if (currentDecoder.keyMap) for (let i = 0; i < token; i++) setObjectProperty(object, safeKey(currentDecoder.decodeKey(read())), read());
++					else for (let i = 0; i < token; i++) setObjectProperty(object, safeKey(read()), read());
+ 					return object
+ 				} else {
+ 					if (restoreMapsAsObject) {
+@@ -472,11 +472,11 @@
+ 							let object = {};
+ 							if (currentDecoder.keyMap) for (let i = 2; i < length; i++) {
+ 								let key = currentDecoder.decodeKey(structure[i - 2]);
+-								object[safeKey(key)] = read();
++								setObjectProperty(object, safeKey(key), read());
+ 							}
+ 							else for (let i = 2; i < length; i++) {
+ 								let key = structure[i - 2];
+-								object[safeKey(key)] = read();
++								setObjectProperty(object, safeKey(key), read());
+ 							}
+ 							return object
+ 						}
+@@ -570,8 +570,8 @@
+ 			if (this.slowReads++ >= inlineObjectReadThreshold) { // create a fast compiled reader
+ 				let array = this.length == length ? this : this.slice(0, length);
+ 				compiledReader = currentDecoder.keyMap 
+-				? new Function('r', 'return {' + array.map(k => currentDecoder.decodeKey(k)).map(k => validName.test(k) ? safeKey(k) + ':r()' : ('[' + JSON.stringify(k) + ']:r()')).join(',') + '}')
+-				: new Function('r', 'return {' + array.map(key => validName.test(key) ? safeKey(key) + ':r()' : ('[' + JSON.stringify(key) + ']:r()')).join(',') + '}');
++				? new Function('r', 'return {' + array.map(k => currentDecoder.decodeKey(k)).map(k => validName.test(k) && k !== '__proto__' ? safeKey(k) + ':r()' : ('[' + JSON.stringify(k) + ']:r()')).join(',') + '}')
++				: new Function('r', 'return {' + array.map(key => validName.test(key) && key !== '__proto__' ? safeKey(key) + ':r()' : ('[' + JSON.stringify(key) + ']:r()')).join(',') + '}');
+ 				if (this.compiledReader)
+ 					compiledReader.next = this.compiledReader; // if there is an existing one, we store multiple readers as a linked list because it is usually pretty rare to have multiple readers (of different length) for the same structure
+ 				compiledReader.propertyCount = length;
+@@ -579,9 +579,9 @@
+ 				return compiledReader(read)
+ 			}
+ 			let object = {};
+-			if (currentDecoder.keyMap) for (let i = 0; i < length; i++) object[safeKey(currentDecoder.decodeKey(this[i]))] = read();
++			if (currentDecoder.keyMap) for (let i = 0; i < length; i++) setObjectProperty(object, safeKey(currentDecoder.decodeKey(this[i])), read());
+ 			else for (let i = 0; i < length; i++) {
+-				object[safeKey(this[i])] = read();
++				setObjectProperty(object, safeKey(this[i]), read());
+ 			}
+ 			return object
+ 		}
+@@ -589,9 +589,24 @@
+ 		return readObject
+ 	}
+ 
++	function setObjectProperty(object, key, value) {
++		if (key === '__proto__') {
++			Object.defineProperty(object, key, {value, enumerable: true, writable: true, configurable: true});
++		} else {
++			object[key] = value;
++		}
++	}
++	function assignObjectProperties(target, ...sources) {
++		for (const source of sources) {
++			if (source == null) continue
++			for (const key of Reflect.ownKeys(Object(source))) {
++				if (Object.prototype.propertyIsEnumerable.call(source, key)) setObjectProperty(target, key, source[key]);
++			}
++		}
++		return target
++	}
+ 	function safeKey(key) {
+-		// protect against prototype pollution
+-		if (typeof key === 'string') return key === '__proto__' ? '__proto_' : key
++		if (typeof key === 'string') return key
+ 		if (typeof key === 'number' || typeof key === 'boolean' || typeof key === 'bigint') return key.toString();
+ 		if (key == null) return key + '';
+ 		// protect against expensive (DoS) string conversions
+@@ -925,7 +940,7 @@
+ 		let object = {};
+ 		for (let i = 2; i < length; i++) {
+ 			let key = structure[i - 2];
+-			object[safeKey(key)] = data[i];
++			setObjectProperty(object, safeKey(key), data[i]);
+ 		}
+ 		return object
+ 	};
+@@ -941,6 +956,31 @@
+ 		return new Tag(value, 15)
+ 	};
+ 	let glbl = { Error, RegExp };
++	// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
++	currentExtensions[273] = function decodeWtf8(bytes) {
++		const units = [];
++		let result = '';
++		for (let index = 0; index < bytes.length;) {
++			const first = bytes[index++];
++			let codePoint;
++			if (first < 0x80) codePoint = first;
++			else if (first < 0xe0) codePoint = ((first & 0x1f) << 6) | (bytes[index++] & 0x3f);
++			else if (first < 0xf0) {
++				codePoint = ((first & 0x0f) << 12) | ((bytes[index] & 0x3f) << 6) | (bytes[index + 1] & 0x3f);
++				index += 2;
++			} else {
++				codePoint = ((first & 0x07) << 18) | ((bytes[index] & 0x3f) << 12) | ((bytes[index + 1] & 0x3f) << 6) | (bytes[index + 2] & 0x3f);
++				index += 3;
++			}
++			if (codePoint < 0x10000) units.push(codePoint);
++			else {
++				codePoint -= 0x10000;
++				units.push(0xd800 + (codePoint >> 10), 0xdc00 + (codePoint & 0x3ff));
++			}
++			if (units.length >= 0x1000) { result += String.fromCharCode(...units); units.length = 0; }
++		}
++		return result + String.fromCharCode(...units);
++	}
+ 	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
+ 		return (glbl[data[0]] || Error)(data[1], data[2])
+ 	};
+@@ -1020,7 +1060,7 @@
+ 				referenceMap.set(id, { target });
+ 				targetProperties = read();
+ 			}
+-			return Object.assign(target, targetProperties)
++			return assignObjectProperties(target, targetProperties)
+ 		}
+ 		refEntry.target = targetProperties; // the placeholder wasn't used, replace with the deserialized one
+ 		return targetProperties // no cycle, can just use the returned read object
+@@ -1059,7 +1099,7 @@
+ 			return a + b
+ 		if (a instanceof Array)
+ 			return a.concat(b)
+-		return Object.assign({}, a, b)
++		return assignObjectProperties({}, a, b)
+ 	}
+ 	function getPackedValues() {
+ 		if (!packedValues) {
+@@ -1364,7 +1404,54 @@
+ 		return ((multiplier * float32Number + (float32Number > 0 ? 0.5 : -0.5)) >> 0) / multiplier
+ 	}
+ 
+-	let textEncoder;
++	// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
++	function writeWtf8(value, makeRoom) {
++		let length = 0;
++		for (let index = 0; index < value.length; index++) {
++			let codePoint = value.charCodeAt(index);
++			if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
++				const low = value.charCodeAt(index + 1);
++				if (low >= 0xdc00 && low <= 0xdfff) {
++					codePoint = 0x10000 + ((codePoint & 0x03ff) << 10) + (low & 0x03ff);
++					index++;
++				}
++			}
++			length += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
++		}
++		if (position + length + 8 > safeEnd) target = makeRoom(position + length + 8);
++		target[position++] = 0xd9;
++		target[position++] = 0x01;
++		target[position++] = 0x11;
++		if (length < 0x18) target[position++] = 0x40 | length;
++		else if (length < 0x100) { target[position++] = 0x58; target[position++] = length; }
++		else if (length < 0x10000) { target[position++] = 0x59; targetView.setUint16(position, length); position += 2; }
++		else { target[position++] = 0x5a; targetView.setUint32(position, length); position += 4; }
++		for (let index = 0; index < value.length; index++) {
++			let codePoint = value.charCodeAt(index);
++			if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
++				const low = value.charCodeAt(index + 1);
++				if (low >= 0xdc00 && low <= 0xdfff) {
++					codePoint = 0x10000 + ((codePoint & 0x03ff) << 10) + (low & 0x03ff);
++					index++;
++				}
++			}
++			if (codePoint < 0x80) target[position++] = codePoint;
++			else if (codePoint < 0x800) {
++				target[position++] = 0xc0 | codePoint >> 6;
++				target[position++] = 0x80 | codePoint & 0x3f;
++			} else if (codePoint < 0x10000) {
++				target[position++] = 0xe0 | codePoint >> 12;
++				target[position++] = 0x80 | codePoint >> 6 & 0x3f;
++				target[position++] = 0x80 | codePoint & 0x3f;
++			} else {
++				target[position++] = 0xf0 | codePoint >> 18;
++				target[position++] = 0x80 | codePoint >> 12 & 0x3f;
++				target[position++] = 0x80 | codePoint >> 6 & 0x3f;
++				target[position++] = 0x80 | codePoint & 0x3f;
++			}
++		}
++	}
++let textEncoder;
+ 	try {
+ 		textEncoder = new TextEncoder();
+ 	} catch (error) {}
+@@ -1625,6 +1712,7 @@
+ 				var type = typeof value;
+ 				var length;
+ 				if (type === 'string') {
++					if (!value.isWellFormed()) { writeWtf8(value, makeRoom); return; }
+ 					if (packedObjectMap) {
+ 						let packedPosition = packedObjectMap[value];
+ 						if (packedPosition >= 0) {
+diff --git a/dist/node.cjs b/dist/node.cjs
+index a73c71d..c3c815d 100644
+--- a/dist/node.cjs
++++ b/dist/node.cjs
+@@ -105,7 +105,7 @@ class Decoder {
+ 		}
+ 		let res = {};
+ 		//map.forEach((v,k) => res[Object.keys(this._keyMap)[Object.values(this._keyMap).indexOf(k)] || k] = v)
+-		map.forEach((v,k) => res[safeKey(this._mapKey.has(k) ? this._mapKey.get(k) : k)] =  v);
++		map.forEach((v,k) => setObjectProperty(res, safeKey(this._mapKey.has(k) ? this._mapKey.get(k) : k), v));
+ 		return res
+ 	}
+ 	
+@@ -358,14 +358,14 @@ function read() {
+ 								while (!readBreak()) {
+ 									key = read();
+ 									if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+-									object[safeKey(currentDecoder.decodeKey(key))] = read();
++									setObjectProperty(object, safeKey(currentDecoder.decodeKey(key)), read());
+ 								}
+ 							}
+ 							else {
+ 								while (!readBreak()) {
+ 									key = read();
+ 									if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+-									object[safeKey(key)] = read();
++									setObjectProperty(object, safeKey(key), read());
+ 								}
+ 							}
+ 							return object
+@@ -444,8 +444,8 @@ function read() {
+ 				if (token > objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+ 				if (token > (srcEnd - position$1) / 2) throw endOfCBORError(position$1 + 2 * token) // each entry needs at least two bytes
+ 				let object = {};
+-				if (currentDecoder.keyMap) for (let i = 0; i < token; i++) object[safeKey(currentDecoder.decodeKey(read()))] = read();
+-				else for (let i = 0; i < token; i++) object[safeKey(read())] = read();
++				if (currentDecoder.keyMap) for (let i = 0; i < token; i++) setObjectProperty(object, safeKey(currentDecoder.decodeKey(read())), read());
++				else for (let i = 0; i < token; i++) setObjectProperty(object, safeKey(read()), read());
+ 				return object
+ 			} else {
+ 				if (restoreMapsAsObject) {
+@@ -477,11 +477,11 @@ function read() {
+ 						let object = {};
+ 						if (currentDecoder.keyMap) for (let i = 2; i < length; i++) {
+ 							let key = currentDecoder.decodeKey(structure[i - 2]);
+-							object[safeKey(key)] = read();
++							setObjectProperty(object, safeKey(key), read());
+ 						}
+ 						else for (let i = 2; i < length; i++) {
+ 							let key = structure[i - 2];
+-							object[safeKey(key)] = read();
++							setObjectProperty(object, safeKey(key), read());
+ 						}
+ 						return object
+ 					}
+@@ -575,8 +575,8 @@ function createStructureReader(structure) {
+ 		if (this.slowReads++ >= inlineObjectReadThreshold) { // create a fast compiled reader
+ 			let array = this.length == length ? this : this.slice(0, length);
+ 			compiledReader = currentDecoder.keyMap 
+-			? new Function('r', 'return {' + array.map(k => currentDecoder.decodeKey(k)).map(k => validName.test(k) ? safeKey(k) + ':r()' : ('[' + JSON.stringify(k) + ']:r()')).join(',') + '}')
+-			: new Function('r', 'return {' + array.map(key => validName.test(key) ? safeKey(key) + ':r()' : ('[' + JSON.stringify(key) + ']:r()')).join(',') + '}');
++			? new Function('r', 'return {' + array.map(k => currentDecoder.decodeKey(k)).map(k => validName.test(k) && k !== '__proto__' ? safeKey(k) + ':r()' : ('[' + JSON.stringify(k) + ']:r()')).join(',') + '}')
++			: new Function('r', 'return {' + array.map(key => validName.test(key) && key !== '__proto__' ? safeKey(key) + ':r()' : ('[' + JSON.stringify(key) + ']:r()')).join(',') + '}');
+ 			if (this.compiledReader)
+ 				compiledReader.next = this.compiledReader; // if there is an existing one, we store multiple readers as a linked list because it is usually pretty rare to have multiple readers (of different length) for the same structure
+ 			compiledReader.propertyCount = length;
+@@ -584,9 +584,9 @@ function createStructureReader(structure) {
+ 			return compiledReader(read)
+ 		}
+ 		let object = {};
+-		if (currentDecoder.keyMap) for (let i = 0; i < length; i++) object[safeKey(currentDecoder.decodeKey(this[i]))] = read();
++		if (currentDecoder.keyMap) for (let i = 0; i < length; i++) setObjectProperty(object, safeKey(currentDecoder.decodeKey(this[i])), read());
+ 		else for (let i = 0; i < length; i++) {
+-			object[safeKey(this[i])] = read();
++			setObjectProperty(object, safeKey(this[i]), read());
+ 		}
+ 		return object
+ 	}
+@@ -594,9 +594,24 @@ function createStructureReader(structure) {
+ 	return readObject
+ }
+ 
++function setObjectProperty(object, key, value) {
++	if (key === '__proto__') {
++		Object.defineProperty(object, key, {value, enumerable: true, writable: true, configurable: true});
++	} else {
++		object[key] = value;
++	}
++}
++function assignObjectProperties(target, ...sources) {
++	for (const source of sources) {
++		if (source == null) continue
++		for (const key of Reflect.ownKeys(Object(source))) {
++			if (Object.prototype.propertyIsEnumerable.call(source, key)) setObjectProperty(target, key, source[key]);
++		}
++	}
++	return target
++}
+ function safeKey(key) {
+-	// protect against prototype pollution
+-	if (typeof key === 'string') return key === '__proto__' ? '__proto_' : key
++	if (typeof key === 'string') return key
+ 	if (typeof key === 'number' || typeof key === 'boolean' || typeof key === 'bigint') return key.toString();
+ 	if (key == null) return key + '';
+ 	// protect against expensive (DoS) string conversions
+@@ -965,7 +980,7 @@ currentExtensions[LEGACY_RECORD_INLINE_ID] = (data) => {
+ 	let object = {};
+ 	for (let i = 2; i < length; i++) {
+ 		let key = structure[i - 2];
+-		object[safeKey(key)] = data[i];
++		setObjectProperty(object, safeKey(key), data[i]);
+ 	}
+ 	return object
+ };
+@@ -981,6 +996,31 @@ currentExtensions[15] = (value) => {
+ 	return new Tag(value, 15)
+ };
+ let glbl = { Error, RegExp };
++// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
++currentExtensions[273] = function decodeWtf8(bytes) {
++	const units = [];
++	let result = '';
++	for (let index = 0; index < bytes.length;) {
++		const first = bytes[index++];
++		let codePoint;
++		if (first < 0x80) codePoint = first;
++		else if (first < 0xe0) codePoint = ((first & 0x1f) << 6) | (bytes[index++] & 0x3f);
++		else if (first < 0xf0) {
++			codePoint = ((first & 0x0f) << 12) | ((bytes[index] & 0x3f) << 6) | (bytes[index + 1] & 0x3f);
++			index += 2;
++		} else {
++			codePoint = ((first & 0x07) << 18) | ((bytes[index] & 0x3f) << 12) | ((bytes[index + 1] & 0x3f) << 6) | (bytes[index + 2] & 0x3f);
++			index += 3;
++		}
++		if (codePoint < 0x10000) units.push(codePoint);
++		else {
++			codePoint -= 0x10000;
++			units.push(0xd800 + (codePoint >> 10), 0xdc00 + (codePoint & 0x3ff));
++		}
++		if (units.length >= 0x1000) { result += String.fromCharCode(...units); units.length = 0; }
++	}
++	return result + String.fromCharCode(...units);
++}
+ currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
+ 	return (glbl[data[0]] || Error)(data[1], data[2])
+ };
+@@ -1060,7 +1100,7 @@ currentExtensions[28] = (read) => {
+ 			referenceMap.set(id, { target });
+ 			targetProperties = read();
+ 		}
+-		return Object.assign(target, targetProperties)
++		return assignObjectProperties(target, targetProperties)
+ 	}
+ 	refEntry.target = targetProperties; // the placeholder wasn't used, replace with the deserialized one
+ 	return targetProperties // no cycle, can just use the returned read object
+@@ -1099,7 +1139,7 @@ function combine(a, b) {
+ 		return a + b
+ 	if (a instanceof Array)
+ 		return a.concat(b)
+-	return Object.assign({}, a, b)
++	return assignObjectProperties({}, a, b)
+ }
+ function getPackedValues() {
+ 	if (!packedValues) {
+@@ -1413,6 +1453,53 @@ function roundFloat32(float32Number) {
+ 	return ((multiplier * float32Number + (float32Number > 0 ? 0.5 : -0.5)) >> 0) / multiplier
+ }
+ 
++// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
++function writeWtf8(value, makeRoom) {
++	let length = 0;
++	for (let index = 0; index < value.length; index++) {
++		let codePoint = value.charCodeAt(index);
++		if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
++			const low = value.charCodeAt(index + 1);
++			if (low >= 0xdc00 && low <= 0xdfff) {
++				codePoint = 0x10000 + ((codePoint & 0x03ff) << 10) + (low & 0x03ff);
++				index++;
++			}
++		}
++		length += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
++	}
++	if (position + length + 8 > safeEnd) target = makeRoom(position + length + 8);
++	target[position++] = 0xd9;
++	target[position++] = 0x01;
++	target[position++] = 0x11;
++	if (length < 0x18) target[position++] = 0x40 | length;
++	else if (length < 0x100) { target[position++] = 0x58; target[position++] = length; }
++	else if (length < 0x10000) { target[position++] = 0x59; targetView.setUint16(position, length); position += 2; }
++	else { target[position++] = 0x5a; targetView.setUint32(position, length); position += 4; }
++	for (let index = 0; index < value.length; index++) {
++		let codePoint = value.charCodeAt(index);
++		if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
++			const low = value.charCodeAt(index + 1);
++			if (low >= 0xdc00 && low <= 0xdfff) {
++				codePoint = 0x10000 + ((codePoint & 0x03ff) << 10) + (low & 0x03ff);
++				index++;
++			}
++		}
++		if (codePoint < 0x80) target[position++] = codePoint;
++		else if (codePoint < 0x800) {
++			target[position++] = 0xc0 | codePoint >> 6;
++			target[position++] = 0x80 | codePoint & 0x3f;
++		} else if (codePoint < 0x10000) {
++			target[position++] = 0xe0 | codePoint >> 12;
++			target[position++] = 0x80 | codePoint >> 6 & 0x3f;
++			target[position++] = 0x80 | codePoint & 0x3f;
++		} else {
++			target[position++] = 0xf0 | codePoint >> 18;
++			target[position++] = 0x80 | codePoint >> 12 & 0x3f;
++			target[position++] = 0x80 | codePoint >> 6 & 0x3f;
++			target[position++] = 0x80 | codePoint & 0x3f;
++		}
++	}
++}
+ let textEncoder;
+ try {
+ 	textEncoder = new TextEncoder();
+@@ -1674,6 +1761,7 @@ class Encoder extends Decoder {
+ 			var type = typeof value;
+ 			var length;
+ 			if (type === 'string') {
++				if (!value.isWellFormed()) { writeWtf8(value, makeRoom); return; }
+ 				if (packedObjectMap) {
+ 					let packedPosition = packedObjectMap[value];
+ 					if (packedPosition >= 0) {
+diff --git a/encode.js b/encode.js
+index 9270a4b..df77adc 100644
+--- a/encode.js
++++ b/encode.js
+@@ -1,4 +1,51 @@
+ import { Decoder, mult10, Tag, typedArrays, addExtension as decodeAddExtension } from './decode.js'
++// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
++function writeWtf8(value, makeRoom) {
++	let length = 0;
++	for (let index = 0; index < value.length; index++) {
++		let codePoint = value.charCodeAt(index);
++		if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
++			const low = value.charCodeAt(index + 1);
++			if (low >= 0xdc00 && low <= 0xdfff) {
++				codePoint = 0x10000 + ((codePoint & 0x03ff) << 10) + (low & 0x03ff);
++				index++;
++			}
++		}
++		length += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
++	}
++	if (position + length + 8 > safeEnd) target = makeRoom(position + length + 8);
++	target[position++] = 0xd9;
++	target[position++] = 0x01;
++	target[position++] = 0x11;
++	if (length < 0x18) target[position++] = 0x40 | length;
++	else if (length < 0x100) { target[position++] = 0x58; target[position++] = length; }
++	else if (length < 0x10000) { target[position++] = 0x59; targetView.setUint16(position, length); position += 2; }
++	else { target[position++] = 0x5a; targetView.setUint32(position, length); position += 4; }
++	for (let index = 0; index < value.length; index++) {
++		let codePoint = value.charCodeAt(index);
++		if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
++			const low = value.charCodeAt(index + 1);
++			if (low >= 0xdc00 && low <= 0xdfff) {
++				codePoint = 0x10000 + ((codePoint & 0x03ff) << 10) + (low & 0x03ff);
++				index++;
++			}
++		}
++		if (codePoint < 0x80) target[position++] = codePoint;
++		else if (codePoint < 0x800) {
++			target[position++] = 0xc0 | codePoint >> 6;
++			target[position++] = 0x80 | codePoint & 0x3f;
++		} else if (codePoint < 0x10000) {
++			target[position++] = 0xe0 | codePoint >> 12;
++			target[position++] = 0x80 | codePoint >> 6 & 0x3f;
++			target[position++] = 0x80 | codePoint & 0x3f;
++		} else {
++			target[position++] = 0xf0 | codePoint >> 18;
++			target[position++] = 0x80 | codePoint >> 12 & 0x3f;
++			target[position++] = 0x80 | codePoint >> 6 & 0x3f;
++			target[position++] = 0x80 | codePoint & 0x3f;
++		}
++	}
++}
+ let textEncoder
+ try {
+ 	textEncoder = new TextEncoder()
+@@ -262,6 +309,7 @@ export class Encoder extends Decoder {
+ 			var type = typeof value
+ 			var length
+ 			if (type === 'string') {
++				if (!value.isWellFormed()) { writeWtf8(value, makeRoom); return; }
+ 				if (packedObjectMap) {
+ 					let packedPosition = packedObjectMap[value]
+ 					if (packedPosition >= 0) {

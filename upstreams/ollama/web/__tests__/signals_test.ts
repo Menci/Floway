@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { creditBalance, legacyBalance, usageTotals } from './usage-fixture';
 import { ollamaWebRegistration } from '../src/index';
 import { ollamaWebEn } from '../src/locales/en';
 import type { OllamaRecord } from '../src/usage';
+import { creditBalance, legacyBalance, usageTotals } from './usage-fixture';
 import type { OllamaUsageData } from '@floway-dev/upstream-ollama-shared';
 import { upstreamWebEn } from '@floway-dev/upstream-web/locales/en';
 import { createUpstreamWebTestRecord, createUpstreamWebTestTranslator } from '@floway-dev/upstream-web/testing';

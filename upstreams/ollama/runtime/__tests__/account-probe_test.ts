@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
 import {
   OLLAMA_ACCOUNT_FAILURE_COOLDOWN_MS,
   OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS,
@@ -10,6 +9,7 @@ import {
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
 import { ollamaPipelines } from '../src/pipelines/index.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
+import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';

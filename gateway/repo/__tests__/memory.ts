@@ -1,5 +1,3 @@
-import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
-import { partitionTelemetryOverviewRecords } from './telemetry-overview-oracle.ts';
 import { groupNameKey } from '../src/group-names.ts';
 import {
   cloneStoredOpenAIResponsesItem,
@@ -82,6 +80,8 @@ import type {
   UsersRepo,
 } from '../src/types.ts';
 import { serializeStoredState } from '../src/upstreams/json.ts';
+import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
+import { partitionTelemetryOverviewRecords } from './telemetry-overview-oracle.ts';
 import {
   accessScopeDepth,
   accessScopeKey,
@@ -102,28 +102,42 @@ import {
 } from '@floway-dev/gateway-agent-setup';
 import {
   assertWebSearchBackendName,
+  type ClientSettingsOverrides,
+  type ClientSettingsOverrideScope,
   compareApiKeysByName,
+  defaultUserPreferences,
   normalizeClientSettingsOverrides,
   parseClientSettingsOverrides,
-  resolveClientSettings,
-  usageMetricRows,
-  type ClientSettingsOverrideScope,
-  type ClientSettingsOverrides,
+  parseUserPreferences,
   type PerformanceBucketRow,
   type PerformanceDimensions,
   type PerformanceMetric,
   type PerformanceOverviewResult,
   type PerformanceSample,
   type PerformanceTelemetryRecord,
+  resolveClientSettings,
+  tokenUsageUnattributedUserId,
+  usageMetricRows,
   type UsageOverviewAxis,
   type UsageOverviewRecord,
   type UsageOverviewResult,
   type UsageRecord,
+  usageUpstreamDimensionValue,
+  type UserPreferences,
   type WebSearchConfig,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import {
+  addDecimalStrings,
+  type BillingMetric,
+  canonicalizePricingSelector,
+  canonicalPricingSelectorKey,
+  type DecimalString,
+  multiplyDecimalStrings,
+  type PricingSelector,
+} from '@floway-dev/pricing';
+import {
+  type ModelKind,
   normalizeDisabledPublicModelIds,
   normalizeOptionOverrides,
   normalizeProxyFallbackList,
@@ -1522,7 +1536,7 @@ class MemoryUpstreamModelsRepo implements UpstreamModelsRepo {
   }): Promise<ResolvedUpstreamModelMatch[]> {
     const modelIds = [...new Set(input.modelIds.filter(id => id.length > 0))];
     if (modelIds.length === 0) return Promise.resolve([]);
-    if (input.upstreamIds !== null && input.upstreamIds.length === 0) return Promise.resolve([]);
+    if (input.upstreamIds?.length === 0) return Promise.resolve([]);
 
     const modelIdSet = new Set(modelIds);
     const orderedUpstreams = this.sortedUpstreams(input.upstreamIds);

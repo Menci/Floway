@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
+import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import {
   invokeHttpEntry,
   makeSimpleResponseEvents,
   seedUpstreamModel,
   withStubResponses,
 } from './fixtures.ts';
-import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
-import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { ok } from '@floway-dev/pipeline';
 import type { TextValue } from '@floway-dev/protocols/common';

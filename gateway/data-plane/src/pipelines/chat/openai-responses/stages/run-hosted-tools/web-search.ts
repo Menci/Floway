@@ -1,5 +1,7 @@
 import { isEqual } from 'es-toolkit';
 
+import { getCompiledDataPlane } from '../../../../compiled.ts';
+import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import type {
   HostedToolHistoryExpansion,
   HostedToolLoopState,
@@ -7,11 +9,9 @@ import type {
   HostedToolProducerContext,
   HostedToolRegistration,
 } from './index.ts';
-import { getCompiledDataPlane } from '../../../../compiled.ts';
-import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import { shortId } from '@floway-dev/gateway-runtime';
-import { normalizeDomainEntry, truncatePreservingCodePoints } from '@floway-dev/gateway-web-search';
 import {
+  normalizeDomainEntry, truncatePreservingCodePoints,
   actionSearchQueries,
   assertLocalWebSearchSupport,
   CONTEXT_SIZE_TO_MAX_RESULTS,

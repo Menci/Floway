@@ -1,4 +1,3 @@
-import type { AnthropicMessagesStreamEventEx } from './index.ts';
 import {
   decodeTargetStreamFrames,
   type ProtocolStreamError,
@@ -6,6 +5,7 @@ import {
   type StreamResult,
 } from '../common/decode-stream.ts';
 import type { SseFrame, SseReadableFrame } from '../common/sse.ts';
+import type { AnthropicMessagesStreamEventEx } from './index.ts';
 
 export interface DecodeAnthropicMessagesStreamOptions {
   signal?: AbortSignal | undefined;

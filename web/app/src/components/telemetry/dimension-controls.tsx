@@ -1,8 +1,7 @@
 import { useId, type ReactNode } from 'react';
 
 import { telemetryDimensionExcludedByGroup } from './filter-state';
-import { Dropdown } from '@floway-dev/web-ui';
-import { MultiselectCombobox, type MultiselectOption } from '@floway-dev/web-ui';
+import { Dropdown, MultiselectCombobox, type MultiselectOption } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Field, Option } = fluentComponents;

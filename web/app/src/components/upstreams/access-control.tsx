@@ -1,11 +1,10 @@
 import { ShieldKeyhole24Regular } from '@fluentui/react-icons';
 import { useCallback, useId, useMemo } from 'react';
 
-import { UpstreamBadge } from './upstream-kind-badge';
 import type { UpstreamOption } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { moveItem, ReorderHandle, type ReorderList, useReorderList } from '@floway-dev/web-ui';
-import { SettingsExpander, SettingsSwitch, TableColumns } from '@floway-dev/web-ui';
+import { UpstreamBadge } from './upstream-kind-badge';
+import { moveItem, ReorderHandle, type ReorderList, useReorderList, SettingsExpander, SettingsSwitch, TableColumns } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import { fluentComponents } from '@floway-dev/web-winui';
 

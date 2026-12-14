@@ -1,5 +1,3 @@
-import { type ReferenceableInputAssistantTurnFor } from './assistant-turn-types.ts';
-import { ContentReference, type ContentReferenceSegment, type LazyRestoreSchema, type ReplayContent } from './types.ts';
 import { anthropicMessagesLazyRestoreSchema } from '../../protocols/anthropic-messages/as-target/assistant-turn.ts';
 import { geminiGenerateContentLazyRestoreSchema } from '../../protocols/gemini-generate-content/as-target/assistant-turn.ts';
 import { openaiChatCompletionsLazyRestoreSchema } from '../../protocols/openai-chat-completions/as-target/assistant-turn.ts';
@@ -8,6 +6,8 @@ import { parseJSONObject } from '../../shared/json/object.ts';
 import { rawJSON } from '../../shared/json/raw-json.ts';
 import { hashRoundTripContent } from '../hash.ts';
 import type { AssistantTurnProtocol, InputAssistantTurnByProtocol, InputAssistantTurnFor } from '../input-assistant-turn.ts';
+import { type ReferenceableInputAssistantTurnFor } from './assistant-turn-types.ts';
+import { ContentReference, type ContentReferenceSegment, type LazyRestoreSchema, type ReplayContent } from './types.ts';
 import {
   concatTextValues,
   encodeHex,

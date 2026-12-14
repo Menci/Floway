@@ -1,11 +1,5 @@
 import type { Context } from 'hono';
 
-import { loadCachedModelsForDashboard, modelsCacheStatus } from './models-cache-projection.ts';
-import {
-  serializeUpstreamBlueprint,
-  serializeUpstreamFull,
-  serializeUpstreamRedacted,
-} from './serialize.ts';
 import { checkMany, loadSubjectAccessResolver } from '../access-control/check.ts';
 import {
   resolveUpstreamAccesses,
@@ -15,6 +9,12 @@ import {
 import type { reorderUpstreamsBody, updateUpstreamBody, upstreamOptionsQuery } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { appendUpstream, saveUpstream } from '../shared/save-upstreams.ts';
+import { loadCachedModelsForDashboard, modelsCacheStatus } from './models-cache-projection.ts';
+import {
+  serializeUpstreamBlueprint,
+  serializeUpstreamFull,
+  serializeUpstreamRedacted,
+} from './serialize.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamMeta, StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import {
@@ -27,7 +27,6 @@ import {
   shortId,
   userFromContext,
 } from '@floway-dev/gateway-runtime';
-import { normalizeModelPrefix, type ModelPrefixConfig } from '@floway-dev/protocols/common';
 import {
   isDirectFallbackId,
   normalizeProxyFallbackList,
@@ -48,6 +47,7 @@ import {
   type SerializedUpstreamRecordBase,
   type UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
+import { type ModelPrefixConfig, normalizeModelPrefix } from '@floway-dev/upstream-shared';
 
 interface UpstreamModelUseProjection {
   readonly allowed: boolean;

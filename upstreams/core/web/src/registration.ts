@@ -12,8 +12,8 @@ import type {
   UpstreamTranslator,
   UpstreamWebRecordBase,
 } from './types';
-import type { ModelKind } from '@floway-dev/protocols/common';
 import type {
+  ModelKind,
   UpstreamKind,
   UpstreamMetricDisplayOptions,
   UpstreamMetricDisplaySeries,

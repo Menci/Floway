@@ -8,10 +8,10 @@
 // credential-bearing proxy URIs. The endpoint is admin-only; handle the file
 // with the same care as a DB backup.
 
-import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
 import { EXPORT_VERSION, type exportQuery, type importBody } from '../schemas.ts';
 import { saveUpstreams } from '../shared/save-upstreams.ts';
 import { serializeUpstreamFull } from '../upstreams/serialize.ts';
+import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
 import type {
   UpstreamMetricRecord,

@@ -1,19 +1,4 @@
 import {
-  projectOpenAIResponsesAffinityIngress,
-  unwrapOpenAIResponsesAffinity,
-} from './lib/affinity.ts';
-import {
-  openaiResponsesMissingModelError,
-  openaiResponsesRoutingUnavailableError,
-  openaiResponsesUnsupportedModelError,
-} from './lib/errors.ts';
-import { openaiResponsesTargetPicker } from './lib/shape.ts';
-import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
-import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
-import { shimOpenAIResponsesCompactStage } from './stages/shim-compact.ts';
-import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
-import { openaiResponsesTarget } from './target.ts';
-import {
   createResolveCandidatesStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -31,6 +16,21 @@ import {
 } from '../common/index.ts';
 import { geminiGenerateContentTarget } from '../gemini-generate-content/target.ts';
 import { openaiChatCompletionsTarget } from '../openai-chat-completions/target.ts';
+import {
+  projectOpenAIResponsesAffinityIngress,
+  unwrapOpenAIResponsesAffinity,
+} from './lib/affinity.ts';
+import {
+  openaiResponsesMissingModelError,
+  openaiResponsesRoutingUnavailableError,
+  openaiResponsesUnsupportedModelError,
+} from './lib/errors.ts';
+import { openaiResponsesTargetPicker } from './lib/shape.ts';
+import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
+import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
+import { shimOpenAIResponsesCompactStage } from './stages/shim-compact.ts';
+import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
+import { openaiResponsesTarget } from './target.ts';
 import { compose, optional } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 

@@ -1,10 +1,10 @@
 import { test } from 'vitest';
 
+import { SqlRepo } from '../src/sql.ts';
+import type { Repo } from '../src/types.ts';
 import { InMemoryRepo } from './memory.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
 import { saveUpstreamForTest } from './upstreams.ts';
-import { SqlRepo } from '../src/sql.ts';
-import type { Repo } from '../src/types.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream-shared';
 

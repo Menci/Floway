@@ -3,7 +3,6 @@ import {
   defineStep,
   required,
 } from '@floway-dev/pipeline';
-import type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/protocols/common';
 import {
   PROTOCOL_OPS,
   type UpstreamModel,
@@ -11,6 +10,7 @@ import {
   type ProtocolOpMap,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
+import type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/upstream-shared';
 
 // Runs inside each failover attempt right after `run-failover` selects a
 // candidate. Reads `[OPAQUE_BLOB_AFFINITY]` annotations stamped by

@@ -21,7 +21,7 @@
 // Anything not matching returns null so the caller falls back to the upstream's
 // configured endpoints (the chat case).
 
-import type { ModelEndpoints } from '@floway-dev/protocols/common';
+import type { ModelEndpoints } from '@floway-dev/upstream-shared';
 
 const EMBEDDING_TOKENS = new Set([
   'embed',

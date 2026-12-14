@@ -2,11 +2,11 @@ import { Checkmark24Regular, Dismiss12Regular } from '@fluentui/react-icons';
 import { Children } from 'react';
 import type { ReactNode } from 'react';
 
+import type { AccessRecord } from '../../api/types';
+import { Trans, useTranslation } from '../../i18n/translation';
 import { PrincipalIdentity } from './principal';
 import { ScopeExpression, type ScopeExpressionData } from './scope-expression';
 import { permissionState, permissionTone, permissionValueLabel } from './values';
-import type { AccessRecord } from '../../api/types';
-import { Trans, useTranslation } from '../../i18n/translation';
 import { ACCESS_PERMISSIONS, accessScopeKey, type AccessPermission, type AccessValues, type PermissionDecisions } from '@floway-dev/gateway-access-control';
 import { useStatusHue } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';

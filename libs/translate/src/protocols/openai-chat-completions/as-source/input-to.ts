@@ -1,5 +1,3 @@
-import { partitionOpenAIChatCompletionsTurns, type OpenAIChatCompletionsConversationMessage, type OpenAIChatCompletionsConversationTurn } from './conversation-turns.ts';
-import type { OpenAIChatCompletionsSourceAssistantTurn } from './round-trip.ts';
 import type { SourceReading } from '../../../composition/reading.ts';
 import type {
   IRInputAssistantContentPart,
@@ -20,6 +18,8 @@ import type {
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
+import { partitionOpenAIChatCompletionsTurns, type OpenAIChatCompletionsConversationMessage, type OpenAIChatCompletionsConversationTurn } from './conversation-turns.ts';
+import type { OpenAIChatCompletionsSourceAssistantTurn } from './round-trip.ts';
 import {
   isTextValue,
   isTextValueNonEmpty,

@@ -1,10 +1,9 @@
+import type { TextValue } from '../common/lazy-text.ts';
+import type { OpenWire } from '../common/open-wire.ts';
 import type { ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
 import type * as Beta from './sdk-beta.ts';
 import type * as Native from './sdk-stable.ts';
 import type { AnthropicMessagesUsage, AnthropicMessagesUsageDelta, AnthropicMessagesUsageDeltaEx } from './usage.ts';
-import type { TextValue } from '../common/lazy-text.ts';
-import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
-import type { OpenWire } from '../common/open-wire.ts';
 
 export { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS, ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
 
@@ -34,10 +33,6 @@ export interface AnthropicMessagesPayload<TText extends TextValue = string> exte
   // protocol layer because the gateway treats `speed: 'fast'` as the canonical
   // client signal regardless of which upstream serves it.
   speed?: OpenWire<Beta.MessageCreateParamsBase['speed']>;
-}
-
-export interface AnthropicMessagesPayloadEx<TText extends TextValue = string> extends Omit<AnthropicMessagesPayload<TText>, 'messages'> {
-  messages: AnthropicMessagesMessageEx<TText>[];
 }
 
 // Request citation parameters and output citations differ in nullable file metadata.
@@ -127,17 +122,8 @@ export type AnthropicMessagesWebSearchToolResultError = Omit<OpenWire<Native.Web
 export type AnthropicMessagesWebSearchToolResultBlock = OpenWire<Native.WebSearchToolResultBlock | Beta.BetaWebSearchToolResultBlock>;
 export type AnthropicMessagesWebSearchToolResultBlockParam = OpenWire<Native.WebSearchToolResultBlockParam | Beta.BetaWebSearchToolResultBlockParam>;
 
-type AnnotateAnthropicOpaqueBlocks<TBlock> =
-  TBlock extends { type: 'thinking' }
-    ? TBlock & WithOpaqueBlobAffinity<'signature'>
-    : TBlock extends { type: 'redacted_thinking' }
-      ? TBlock & WithOpaqueBlobAffinity<'data'>
-      : TBlock;
-
 export type AnthropicMessagesThinkingBlock = OpenWire<Native.ThinkingBlock>;
-export type AnthropicMessagesThinkingBlockEx = AnthropicMessagesThinkingBlock & WithOpaqueBlobAffinity<'signature'>;
 export type AnthropicMessagesRedactedThinkingBlock = OpenWire<Native.RedactedThinkingBlock>;
-export type AnthropicMessagesRedactedThinkingBlockEx = AnthropicMessagesRedactedThinkingBlock & WithOpaqueBlobAffinity<'data'>;
 
 // The beta stop details add fallback guidance the stable details omit.
 export type AnthropicMessagesRefusalStopDetails = OpenWire<Native.RefusalStopDetails> & Partial<OpenWire<Omit<Beta.BetaRefusalStopDetails, keyof Native.RefusalStopDetails>>>;
@@ -148,7 +134,6 @@ export type AnthropicMessagesUserContentBlock<TText extends TextValue = string> 
 
 export type AnthropicMessagesAssistantContentBlock<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.ContentBlock | Beta.BetaContentBlock>, TText>;
 export type AnthropicMessagesAssistantInputContentBlock<TText extends TextValue = string> = WithAnthropicBlockText<OpenWire<Native.ContentBlockParam | Beta.BetaContentBlockParam>, TText>;
-export type AnthropicMessagesAssistantInputContentBlockEx<TText extends TextValue = string> = AnnotateAnthropicOpaqueBlocks<AnthropicMessagesAssistantInputContentBlock<TText>>;
 export type AnthropicMessagesInputContentBlock<TText extends TextValue = string> =
   | AnthropicMessagesAssistantInputContentBlock<TText>
   | AnthropicMessagesDocumentBlockEx<TText>
@@ -164,10 +149,6 @@ export interface AnthropicMessagesAssistantMessage<TText extends TextValue = str
   content: TText | AnthropicMessagesAssistantInputContentBlock<TText>[];
 }
 
-export interface AnthropicMessagesAssistantMessageEx<TText extends TextValue = string> extends Omit<AnthropicMessagesAssistantMessage<TText>, 'content'> {
-  content: TText | AnthropicMessagesAssistantInputContentBlockEx<TText>[];
-}
-
 // The Anthropic Messages API role enum is "user" | "assistant" | "system"
 // (https://platform.claude.com/docs/en/api/messages). The docs prose has a
 // stale line saying "there is no system role for input messages", but the
@@ -181,10 +162,6 @@ export interface AnthropicMessagesSystemMessage<TText extends TextValue = string
 export type AnthropicMessagesMessage<TText extends TextValue = string> =
   | AnthropicMessagesUserMessage<TText>
   | AnthropicMessagesAssistantMessage<TText>
-  | AnthropicMessagesSystemMessage<TText>;
-export type AnthropicMessagesMessageEx<TText extends TextValue = string> =
-  | AnthropicMessagesUserMessage<TText>
-  | AnthropicMessagesAssistantMessageEx<TText>
   | AnthropicMessagesSystemMessage<TText>;
 
 export interface AnthropicMessagesClientTool {

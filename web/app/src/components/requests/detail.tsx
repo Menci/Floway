@@ -1,13 +1,13 @@
 import { ArrowDownloadRegular, EyeOffRegular, EyeRegular, FlashRegular, InfoRegular, TimerRegular, WarningRegular } from '@fluentui/react-icons';
 import { lazy, Suspense, useMemo, useState } from 'react';
 
+import { useTranslation } from '../../i18n/translation';
 import { contentTypeOf, renderBody } from './body-render';
 import { EventList } from './events';
 import { downloadRecords } from './export';
 import { errorLabel, requestSeverity } from './format';
 import { isSensitiveHeader, REDACTED_HEADER_VALUE, redactHeaderPairs, redactHeaderValue } from './header-redact';
 import { collectKindFromTargetApi, detectCollectKind, type CollectedStream } from './stream-render';
-import { useTranslation } from '../../i18n/translation';
 import type { DumpRecord, DumpResponseBody } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration } from '@floway-dev/web-lib';

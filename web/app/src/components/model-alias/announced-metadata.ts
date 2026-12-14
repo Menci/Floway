@@ -1,6 +1,7 @@
 import type { ControlPlaneModel } from '../../api/types';
 import type { CatalogIndex } from '../models/catalog-index';
-import type { AliasTarget, AnnouncedMetadata, ChatAliasRules, ChatModelInfo, ModelKind, PublicModelLimits } from '@floway-dev/protocols/common';
+import type { AliasTarget, AnnouncedMetadata, ChatAliasRules } from '@floway-dev/gateway-contracts';
+import type { ChatModelInfo, ModelKind, ModelLimits } from '@floway-dev/upstream-shared';
 
 const intersectArrays = <T>(arrays: readonly (readonly T[])[]) => {
   if (!arrays.length) return [];
@@ -63,7 +64,7 @@ export const computeAnnouncedMetadata = (
     .map(target => ({ target, model: catalog.get(target.target_model_id) }))
     .filter((entry): entry is { target: AliasTarget; model: ControlPlaneModel } => entry.model?.kind === kind);
   if (!available.length) return {};
-  const limits: PublicModelLimits = {};
+  const limits: ModelLimits = {};
   for (const key of ['max_context_window_tokens', 'max_prompt_tokens', 'max_output_tokens'] as const) {
     const values = available.map(({ model }) => model.limits[key]);
     if (values.every((value): value is number => value !== undefined)) limits[key] = Math.min(...values);

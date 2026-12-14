@@ -1,4 +1,4 @@
-import { parseNonNegativeDecimalString } from '@floway-dev/protocols/common';
+import { parseNonNegativeDecimalString } from '@floway-dev/pricing';
 import type { OllamaDashboardUpstreamRecord } from '@floway-dev/upstream-ollama-control-plane';
 import type { OllamaAccountUsage } from '@floway-dev/upstream-ollama-shared';
 import { FIVE_HOUR_WINDOW_MINUTES, SEVEN_DAY_WINDOW_MINUTES, type UpstreamTranslator } from '@floway-dev/upstream-web';

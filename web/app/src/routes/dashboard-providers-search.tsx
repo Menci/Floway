@@ -2,9 +2,6 @@ import { ArrowRouting24Regular, DismissRegular, EyeOffRegular, EyeRegular, Globe
 import type { InferResponseType } from 'hono/client';
 import { useCallback, useMemo, useState } from 'react';
 
-import { useTranslation } from '../i18n/translation';
-import type { Route } from './+types/dashboard-providers-search';
-import { requireDashboardAdmin } from './guards';
 import { api, callApi } from '../api/client';
 import type { ControlPlaneModel, SearchConfig, UpstreamRecord } from '../api/types';
 import jinaIconUrl from '../assets/jina-color.svg';
@@ -12,6 +9,9 @@ import microsoftIconUrl from '../assets/microsoft-color.svg';
 import tavilyIconUrl from '../assets/tavily-color.svg';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
 import { eligibleSearchUpstreams, servesChatFor } from '../components/search/eligibility';
+import { useTranslation } from '../i18n/translation';
+import type { Route } from './+types/dashboard-providers-search';
+import { requireDashboardAdmin } from './guards';
 import { useDangerTextClass, PageHeader, EmptyStateLine, Dropdown, LISTBOX_POSITIONING, PANEL_STACK_CLASS, TWO_COLUMN_FORM_CLASS, OpenLinkLabel, OutcomeMessageBar, useOutcomeToasts, Panel, SecretInput, SectionHeader, SettingsExpander, SettingsSwitch, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

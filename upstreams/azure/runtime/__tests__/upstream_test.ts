@@ -14,8 +14,8 @@ import {
   type HttpHeaders,
   type Pipeline,
 } from '@floway-dev/pipeline';
-import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
+import { parseDecisionRequest } from '@floway-dev/translate/decision';
 import {
   protocolOpSpaces,
   toUpstreamSnapshot,

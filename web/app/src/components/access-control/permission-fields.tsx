@@ -2,8 +2,8 @@ import { BranchForkFilled, BranchForkRegular } from '@fluentui/react-icons';
 import { useId } from 'react';
 import type { ComponentProps, Ref } from 'react';
 
-import { permissionState, permissionValueLabel } from './values';
 import { useTranslation } from '../../i18n/translation';
+import { permissionState, permissionValueLabel } from './values';
 import type { AccessPermission, AccessValues, UpstreamEditLevel } from '@floway-dev/gateway-access-control';
 import { fluentComponents } from '@floway-dev/web-winui';
 

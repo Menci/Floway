@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
+import { projectVertexModels } from '../src/models.ts';
+import { vertexPipelines } from '../src/pipelines/index.ts';
+import { vertexAuthenticateRequestStage } from '../src/pipelines/stages/authenticate-request.ts';
+import { vertexUpstreamRegistration } from '../src/registration.ts';
+import type { VertexUpstreamState } from '../src/state.ts';
 import {
   recordingFetcher,
   serviceAccountKeyPair,
@@ -7,11 +12,6 @@ import {
   vertexRecord,
   vertexRuntimeRepo,
 } from './fixtures.ts';
-import { projectVertexModels } from '../src/models.ts';
-import { vertexPipelines } from '../src/pipelines/index.ts';
-import { vertexAuthenticateRequestStage } from '../src/pipelines/stages/authenticate-request.ts';
-import { vertexUpstreamRegistration } from '../src/registration.ts';
-import type { VertexUpstreamState } from '../src/state.ts';
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError, type Fetcher } from '@floway-dev/http';
 import {
   compose,

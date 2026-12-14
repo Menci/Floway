@@ -21,6 +21,7 @@ import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema
 import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
   CUSTOM_API_KEY_MAX_LENGTH,
+  isTelemetryBucketGranularity,
   isValidCodexAutoApprovalPattern,
   KEY_SOURCES,
   normalizeClientSettingsOverrides,
@@ -28,8 +29,10 @@ import {
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
   RETENTION_MAX_SECONDS,
+  SUPPORTED_LANGUAGES,
+  type TelemetryBucketGranularity,
+  tokenUsageUnattributedUserId,
 } from '@floway-dev/gateway-contracts';
-import { isTelemetryBucketGranularity, MODEL_KINDS, QUOTA_DISPLAYS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
 import { ALL_UPSTREAM_KINDS } from '@floway-dev/upstream';
 import {
   chatSchema,
@@ -41,6 +44,7 @@ import {
   upstreamHueSchema,
   upstreamModelSchema,
 } from '@floway-dev/upstream-control-plane';
+import { MODEL_KINDS, QUOTA_DISPLAYS } from '@floway-dev/upstream-shared';
 
 // --- auth ---
 

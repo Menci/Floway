@@ -1,6 +1,6 @@
-import { apiDocsEndpoints, apiDocsGroups, authCurlExample } from './data';
 import { Trans, useTranslation } from '../../i18n/translation';
 import { useAuthStore } from '../../stores/auth-store';
+import { apiDocsEndpoints, apiDocsGroups, authCurlExample } from './data';
 import {
   HttpMethodBadge,
   SECTION_STACK_CLASS,

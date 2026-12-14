@@ -1,7 +1,7 @@
+import { type ProtocolFrame } from '../common/index.ts';
 import type { ClientResponseResource, ClientOpenAIResponsesStreamEvent } from './client-resource.ts';
 import type { OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from './index.ts';
 import { reassembleOpenAIResponsesEvents } from './reassemble.ts';
-import { type ProtocolFrame } from '../common/index.ts';
 
 export { OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE } from './reassemble.ts';
 

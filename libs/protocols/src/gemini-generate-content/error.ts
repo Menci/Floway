@@ -1,7 +1,7 @@
-import type { GeminiGenerateContentErrorResponse, GeminiGenerateContentStreamEvent } from './index.ts';
 import type { DecodedProtocolError } from '../common/error.ts';
 import { isJsonObject } from '../common/json.ts';
 import type { BufferedHttpBody } from '../common/request-body.ts';
+import type { GeminiGenerateContentErrorResponse, GeminiGenerateContentStreamEvent } from './index.ts';
 
 // Google RPC status names for the HTTP error codes used by this protocol.
 // https://ai.google.dev/api/rest/v1beta/Status

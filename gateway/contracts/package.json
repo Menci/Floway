@@ -13,8 +13,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream-shared": "workspace:*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   }
 }

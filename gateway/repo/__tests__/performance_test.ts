@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import { SqlRepo } from '../src/sql.ts';
+import type { ApiKey, PerformanceOverviewQueryOptions, PerformanceRepo } from '../src/types.ts';
 import { InMemoryRepo } from './memory.ts';
 import { type CompletedStatement, recordCompletedStatements } from './recording-sql.ts';
 import { assertD1CompoundSelectLimit, createSqliteTestDb } from './test-sqlite.ts';
-import { SqlRepo } from '../src/sql.ts';
-import type { ApiKey, PerformanceOverviewQueryOptions, PerformanceRepo } from '../src/types.ts';
 import type { PerformanceDimensions, PerformanceSample } from '@floway-dev/gateway-contracts';
 
 const apiKey = (id: string, userId: number): ApiKey => ({

@@ -6,7 +6,6 @@ import { upstreamBaseFields } from './schemas.ts';
 import type { StoredUpstreamRecord, User } from '@floway-dev/gateway-repo';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import type { ModelEndpoints, ModelPrefixConfig } from '@floway-dev/protocols/common';
 import type {
   ProxyFallbackEntry,
   UpstreamKind,
@@ -16,6 +15,7 @@ import type {
   UpstreamRecord,
   UpstreamRegistration,
 } from '@floway-dev/upstream';
+import type { ModelEndpoints, ModelPrefixConfig } from '@floway-dev/upstream-shared';
 
 export interface SaveRefreshContext {
   readonly runtimeLocation: string | null;

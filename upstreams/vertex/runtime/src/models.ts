@@ -1,6 +1,5 @@
 import { assertVertexUpstreamRecord } from './config.ts';
 import { VERTEX_DEFAULT_OPTIONS } from './defaults.ts';
-import { kindForEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
   resolveEffectiveOptions,
@@ -8,6 +7,7 @@ import {
   type UpstreamModelConfig,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { kindForEndpoints } from '@floway-dev/upstream-shared';
 
 export const projectVertexModels = (
   record: UpstreamRecord,

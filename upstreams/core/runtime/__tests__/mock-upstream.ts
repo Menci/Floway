@@ -1,4 +1,3 @@
-import { STUB_UPSTREAM_OPTIONS } from './testing.ts';
 import { fetchUpstreamModels } from '../src/models-fetch.ts';
 import { PROTOCOL_OPS, type ProtocolOp } from '../src/pipeline/ops.ts';
 import {
@@ -27,16 +26,22 @@ import {
   type UpstreamCatalogMode,
   type UpstreamRegistration,
 } from '../src/registry.ts';
+import { STUB_UPSTREAM_OPTIONS } from './testing.ts';
 import { compose, required, type HttpHeaders } from '@floway-dev/pipeline';
-import type { ModelEndpoints, ModelPricing, PublicModelLimits, TextValue } from '@floway-dev/protocols/common';
-import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
+import type { ModelPricing } from '@floway-dev/pricing';
+import type { TextValue } from '@floway-dev/protocols/common';
+import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
-import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
+import { DEFAULT_RERANK_PATHS } from '@floway-dev/protocols/rerank';
+import { serializeDecisionRequest } from '@floway-dev/translate/decision';
+import { serializeRerankRequest } from '@floway-dev/translate/rerank';
 import {
   joinBaseAndPath,
+  type ModelEndpoints,
+  type ModelLimits,
   publicModelId,
   requireDecisionTarget,
   requireRerankTarget,
@@ -64,7 +69,7 @@ export interface MockModelListItem {
   readonly display_name?: string;
   readonly kind?: UpstreamModel['kind'];
   readonly endpoints?: ModelEndpoints;
-  readonly limits?: PublicModelLimits;
+  readonly limits?: ModelLimits;
   readonly chat?: UpstreamModel['chat'];
   readonly pricing?: ModelPricing;
   readonly rerankTarget?: UpstreamModel['rerankTarget'];

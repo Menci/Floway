@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import { aggregateUsageForDisplay } from '../../src/token-usage/aggregate.ts';
 import type { TokenUsage, UsageRecord } from '@floway-dev/gateway-contracts';
 import { tokenUsageMetrics } from '@floway-dev/gateway-repo/testing';
-import type { PriceVector } from '@floway-dev/protocols/common';
+import type { PriceVector } from '@floway-dev/pricing';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const opus47Pricing: PriceVector = { input_tokens: '0.000005', output_tokens: '0.000025', input_cache_read_tokens: '0.0000005', input_cache_write_tokens: '0.00000625' };

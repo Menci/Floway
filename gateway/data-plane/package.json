@@ -28,15 +28,17 @@
     "@floway-dev/http": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/platform": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/translate": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
-    "cbor-x": "^1.6.6",
-    "es-toolkit": "^1.49.0",
-    "hono": "^4.13.20",
+    "@floway-dev/upstream-shared": "workspace:*",
+    "cbor-x": "^1.6.9",
+    "es-toolkit": "^1.54.0",
+    "hono": "^5.0.3",
     "http-dates": "1.2.0",
-    "jsonrepair": "^3.14.0",
-    "zod": "^4.4.3"
+    "jsonrepair": "^3.15.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@floway-dev/proxy": "workspace:*",

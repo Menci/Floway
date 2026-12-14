@@ -1,7 +1,7 @@
 .claude/
 .worktrees/
 .wrangler
-.eslintcache
+.vitest/
 node_modules/
 docs/superpowers
 .superpowers

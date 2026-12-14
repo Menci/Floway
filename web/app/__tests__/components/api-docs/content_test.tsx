@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ApiDocsContent } from '../../../src/components/api-docs/content';
 import { i18n } from '../../../src/i18n';
 import { useAuthStore } from '../../../src/stores/auth-store';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 

@@ -1,10 +1,10 @@
 import type { ChartProps } from '@fluentui/react-charts';
 
+import type { ChartBucket } from '../telemetry/dashboard-time';
 import { metricConfig, summaryFieldForMetric } from './metrics';
 import type { DisplayUsageRecord, SearchChartModel, SearchUsageResponse, TokenChartModel, TokenCounters, TokenSummary, UsageMetric, UsageRange } from './types';
-import type { ChartBucket } from '../telemetry/dashboard-time';
-import { compareApiKeysByName } from '@floway-dev/gateway-contracts';
-import { parseTelemetryHour, type BillingMetric, type DecimalString } from '@floway-dev/protocols/common';
+import { compareApiKeysByName, parseTelemetryHour } from '@floway-dev/gateway-contracts';
+import type { BillingMetric, DecimalString } from '@floway-dev/pricing';
 import { areaSeries, hueForSeriesSlot, lineSeries, OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, stableSeriesHues, withUniqueSeriesLegends, type ChartSeries } from '@floway-dev/web-charts';
 import { decimalStringToPlottableNumber, sumDecimalStrings } from '@floway-dev/web-lib';
 import type { MultiselectOption } from '@floway-dev/web-ui';

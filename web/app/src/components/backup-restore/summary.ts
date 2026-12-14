@@ -1,5 +1,5 @@
-import type { BackupFileData } from './file';
 import type { TFunction } from '../../i18n/translation';
+import type { BackupFileData } from './file';
 
 export const PREVIEW_LABEL_KEYS = [
   'users',

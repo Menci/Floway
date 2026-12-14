@@ -2,8 +2,8 @@ import { useEffect } from 'react';
 import { useLocation } from 'react-router';
 
 import { useTranslation } from '../i18n/translation';
-import { pageLabelKeys } from './sidebar/pages';
 import { useSiteSettingsStore } from '../stores/site-settings-store';
+import { pageLabelKeys } from './sidebar/pages';
 import { withoutUiTextEditorMarkers } from '@floway-dev/web-ui-text-editor';
 
 const titleKeyForPathname = (pathname: string) => {

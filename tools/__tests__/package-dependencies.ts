@@ -3,7 +3,7 @@ import { isBuiltin } from 'node:module';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import ts from 'typescript';
+import { parseSync, Visitor, type ExportNamedDeclaration, type ImportDeclaration } from 'oxc-parser';
 
 import { discoverWorkspacePackageDirs } from '../src/workspace.ts';
 
@@ -123,121 +123,122 @@ type FileRole = 'skip' | 'runtime' | 'dev-tool' | 'test';
 const readManifest = (pkgJsonPath: string): PackageManifest =>
   JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as PackageManifest;
 
-const SCRIPT_KINDS: Readonly<Record<string, ts.ScriptKind>> = {
-  '.tsx': ts.ScriptKind.TSX,
-  '.jsx': ts.ScriptKind.JSX,
-  '.js': ts.ScriptKind.JS,
-  '.mjs': ts.ScriptKind.JS,
-  '.cjs': ts.ScriptKind.JS,
+const TYPE_REFERENCE_DIRECTIVE_PATTERN = /^\/\s*<reference\s+types\s*=\s*["']([^"']+)["']\s*\/>/;
+
+const readStringLiteralValue = (node: { type: string; value?: unknown; expressions?: unknown[]; quasis?: Array<{ value: { cooked: string | null } }> }): string | null => {
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
+  if (node.type === 'TemplateLiteral' && node.expressions?.length === 0 && node.quasis?.length === 1) {
+    return node.quasis[0]?.value.cooked ?? null;
+  }
+  return null;
 };
 
-const toScriptKind = (filePath: string): ts.ScriptKind =>
-  SCRIPT_KINDS[extname(filePath)] ?? ts.ScriptKind.TS;
-
-const isImportDeclarationTypeOnly = (node: ts.ImportDeclaration, isDeclarationFile: boolean): boolean => {
-  if (isDeclarationFile) return true;
-  const { importClause } = node;
-  if (!importClause) return false;
-  if (importClause.isTypeOnly) return true;
-  if (importClause.name) return false;
-  const { namedBindings } = importClause;
-  if (!namedBindings || !ts.isNamedImports(namedBindings) || namedBindings.elements.length === 0) {
-    return false;
-  }
-  return namedBindings.elements.every(element => element.isTypeOnly);
+const isImportDeclarationTypeOnly = (node: ImportDeclaration, isDeclarationFile: boolean): boolean => {
+  if (isDeclarationFile || node.importKind === 'type') return true;
+  if (node.specifiers.length === 0) return false;
+  return node.specifiers.every(specifier => specifier.type === 'ImportSpecifier' && specifier.importKind === 'type');
 };
 
-const isExportDeclarationTypeOnly = (node: ts.ExportDeclaration, isDeclarationFile: boolean): boolean => {
-  if (isDeclarationFile || node.isTypeOnly) return true;
-  const { exportClause } = node;
-  if (!exportClause || !ts.isNamedExports(exportClause) || exportClause.elements.length === 0) {
-    return false;
-  }
-  return exportClause.elements.every(element => element.isTypeOnly);
+const isExportNamedDeclarationTypeOnly = (node: ExportNamedDeclaration, isDeclarationFile: boolean): boolean => {
+  if (isDeclarationFile || node.exportKind === 'type') return true;
+  if (node.specifiers.length === 0) return false;
+  return node.specifiers.every(specifier => specifier.exportKind === 'type');
 };
 
 const extractModuleReferences = (filePath: string, content: string): ModuleReference[] => {
-  const sourceFile = ts.createSourceFile(
-    filePath,
-    content,
-    ts.ScriptTarget.Latest,
-    false,
-    toScriptKind(filePath),
-  );
+  const { program, comments } = parseSync(filePath, content);
   const isDeclarationFile = DECLARATION_FILE_PATTERN.test(filePath);
   const references: ModuleReference[] = [];
   let hasJsx = false;
 
-  for (const directive of sourceFile.typeReferenceDirectives) {
-    references.push({
-      specifier: directive.fileName,
-      usage: 'type',
-      isTypeReferenceDirective: true,
-    });
+  for (const comment of comments) {
+    if (comment.type !== 'Line') continue;
+    const match = TYPE_REFERENCE_DIRECTIVE_PATTERN.exec(comment.value);
+    if (match?.[1]) {
+      references.push({
+        specifier: match[1],
+        usage: 'type',
+        isTypeReferenceDirective: true,
+      });
+    }
   }
 
-  const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+  new Visitor({
+    ImportDeclaration(node) {
       references.push({
-        specifier: node.moduleSpecifier.text,
+        specifier: node.source.value,
         usage: isImportDeclarationTypeOnly(node, isDeclarationFile) ? 'type' : 'runtime',
         isTypeReferenceDirective: false,
       });
-    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+    },
+    ExportNamedDeclaration(node) {
+      if (!node.source) return;
       references.push({
-        specifier: node.moduleSpecifier.text,
-        usage: isExportDeclarationTypeOnly(node, isDeclarationFile) ? 'type' : 'runtime',
+        specifier: node.source.value,
+        usage: isExportNamedDeclarationTypeOnly(node, isDeclarationFile) ? 'type' : 'runtime',
         isTypeReferenceDirective: false,
       });
-    } else if (
-      ts.isImportEqualsDeclaration(node)
-      && ts.isExternalModuleReference(node.moduleReference)
-      && ts.isStringLiteral(node.moduleReference.expression)
-    ) {
+    },
+    ExportAllDeclaration(node) {
       references.push({
-        specifier: node.moduleReference.expression.text,
-        usage: isDeclarationFile || node.isTypeOnly ? 'type' : 'runtime',
+        specifier: node.source.value,
+        usage: isDeclarationFile || node.exportKind === 'type' ? 'type' : 'runtime',
         isTypeReferenceDirective: false,
       });
-    } else if (ts.isCallExpression(node) && node.arguments.length >= 1) {
+    },
+    TSImportEqualsDeclaration(node) {
+      if (node.moduleReference.type !== 'TSExternalModuleReference') return;
+      references.push({
+        specifier: node.moduleReference.expression.value,
+        usage: isDeclarationFile || node.importKind === 'type' ? 'type' : 'runtime',
+        isTypeReferenceDirective: false,
+      });
+    },
+    ImportExpression(node) {
+      const specifier = readStringLiteralValue(node.source);
+      if (specifier === null) return;
+      references.push({
+        specifier,
+        usage: isDeclarationFile ? 'type' : 'runtime',
+        isTypeReferenceDirective: false,
+      });
+    },
+    CallExpression(node) {
+      if (node.arguments.length === 0) return;
       const firstArg = node.arguments[0]!;
-      if (ts.isStringLiteralLike(firstArg)) {
-        const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
-        const isRequireCall = ts.isIdentifier(node.expression) && node.expression.text === 'require';
-        const isRequireResolveCall = ts.isPropertyAccessExpression(node.expression)
-          && ts.isIdentifier(node.expression.expression)
-          && node.expression.expression.text === 'require'
-          && node.expression.name.text === 'resolve';
-        if (isDynamicImport || isRequireCall || isRequireResolveCall) {
-          references.push({
-            specifier: firstArg.text,
-            usage: isDeclarationFile ? 'type' : 'runtime',
-            isTypeReferenceDirective: false,
-          });
-        }
+      const specifier = readStringLiteralValue(firstArg);
+      if (specifier === null) return;
+      const isRequireCall = node.callee.type === 'Identifier' && node.callee.name === 'require';
+      const isRequireResolveCall = node.callee.type === 'MemberExpression'
+        && !node.callee.computed
+        && node.callee.object.type === 'Identifier'
+        && node.callee.object.name === 'require'
+        && node.callee.property.type === 'Identifier'
+        && node.callee.property.name === 'resolve';
+      if (isRequireCall || isRequireResolveCall) {
+        references.push({
+          specifier,
+          usage: isDeclarationFile ? 'type' : 'runtime',
+          isTypeReferenceDirective: false,
+        });
       }
-    } else if (
-      ts.isImportTypeNode(node)
-      && ts.isLiteralTypeNode(node.argument)
-      && ts.isStringLiteral(node.argument.literal)
-    ) {
-      references.push({
-        specifier: node.argument.literal.text,
-        usage: 'type',
-        isTypeReferenceDirective: false,
-      });
-    } else if (
-      !isDeclarationFile
-      && !hasJsx
-      && (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node))
-    ) {
-      hasJsx = true;
-    }
-
-    ts.forEachChild(node, visit);
-  };
-
-  visit(sourceFile);
+    },
+    TSImportType(node) {
+      if (node.source?.type === 'Literal' && typeof node.source.value === 'string') {
+        references.push({
+          specifier: node.source.value,
+          usage: 'type',
+          isTypeReferenceDirective: false,
+        });
+      }
+    },
+    JSXElement() {
+      if (!isDeclarationFile) hasJsx = true;
+    },
+    JSXFragment() {
+      if (!isDeclarationFile) hasJsx = true;
+    },
+  }).visit(program);
 
   if (hasJsx) {
     references.push({

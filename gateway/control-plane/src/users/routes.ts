@@ -1,12 +1,11 @@
-import { userToAdminWire, userToDirectoryWire } from './wire.ts';
 import type { changeOwnPasswordBody, createUserBody, updateOwnPreferencesBody, updateUserBody } from '../schemas.ts';
 import { generateApiKeyToken } from '../shared/api-key-tokens.ts';
 import { hashPassword, verifyPassword } from '../shared/passwords.ts';
+import { userToAdminWire, userToDirectoryWire } from './wire.ts';
+import { defaultUserPreferences, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
-import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
-import type { ApiKey, User } from '@floway-dev/gateway-repo';
+import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID, type ApiKey, type User } from '@floway-dev/gateway-repo';
 import { type AuthedContext, type CtxWithJson, sessionIdFromContext, userFromContext } from '@floway-dev/gateway-runtime';
-import { defaultUserPreferences, type UserPreferences } from '@floway-dev/protocols/common';
 
 const parseUserId = (raw: string): number | null => {
   const n = Number(raw);

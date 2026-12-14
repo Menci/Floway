@@ -1,3 +1,9 @@
+import type {
+  HttpCapture,
+  HttpTransportFailure,
+} from '../http/types.ts';
+import type { UpstreamRuntimeRepo } from '../repo.ts';
+import type { UpstreamResponsesSessionStore } from '../responses-session.ts';
 import type { OperationOk } from './error.ts';
 import type { OutboundHttpFramedResponse, OutboundHttpRawResponse } from './http.ts';
 import type {
@@ -6,12 +12,6 @@ import type {
   ProtocolOpMap,
   ProtocolResponse,
 } from './ops.ts';
-import type {
-  HttpCapture,
-  HttpTransportFailure,
-} from '../http/types.ts';
-import type { UpstreamRuntimeRepo } from '../repo.ts';
-import type { UpstreamResponsesSessionStore } from '../responses-session.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
   defineSpace,

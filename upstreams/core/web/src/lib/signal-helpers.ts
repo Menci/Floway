@@ -1,5 +1,5 @@
 import type { UpstreamSignal, UpstreamTranslator } from '../types';
-import type { QuotaDisplay } from '@floway-dev/protocols/common';
+import type { QuotaDisplay } from '@floway-dev/upstream-shared';
 import { dateTime, formatRemaining } from '@floway-dev/web-lib';
 
 // The tooltip carries what the row has no width for -- the window's own name,

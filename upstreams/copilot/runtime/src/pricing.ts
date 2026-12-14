@@ -7,7 +7,7 @@
 // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
 // After changing this table, run the unit-price backfill for existing rows.
 // Refresh procedure: .agents/skills/fetching-models-pricing/.
-import { modelPricing, tokenBasePricing, tokenPricingEntry, type ModelPricing } from '@floway-dev/protocols/common';
+import { modelPricing, type ModelPricing, tokenBasePricing, tokenPricingEntry } from '@floway-dev/pricing';
 
 type PricingRule = readonly [key: string | RegExp, pricing: ModelPricing];
 

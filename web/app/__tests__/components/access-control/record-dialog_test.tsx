@@ -5,7 +5,7 @@ import type { AccessRecord } from '../../../src/api/types';
 import { AccessRecordDialog } from '../../../src/components/access-control/record-dialog';
 import type { ScopeExpressionData } from '../../../src/components/access-control/scope-expression';
 import { i18n } from '../../../src/i18n';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 

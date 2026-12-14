@@ -407,8 +407,8 @@ function runCli() {
       return;
     }
     if (process.argv[2] !== 'settings') throw new Error(`Unknown JSON editor mode: ${process.argv[2]}`);
-    const defaultModel = envOrEmpty('FLOWAY_DEFAULT_MODEL') || null;
-    const thinkingLevel = envOrEmpty('FLOWAY_PI_THINKING_LEVEL') || null;
+    const defaultModel = envOrNull('FLOWAY_DEFAULT_MODEL');
+    const thinkingLevel = envOrNull('FLOWAY_PI_THINKING_LEVEL');
     const retryEnabled = envOrEmpty('FLOWAY_PI_RETRY_ENABLED');
     const maxRetries = envOrEmpty('FLOWAY_PI_MAX_RETRIES');
     const output = updatePiSettings(input, {
@@ -427,6 +427,11 @@ function runCli() {
 
 function envOrEmpty(name) {
   return process.env[name] ?? '';
+}
+
+function envOrNull(name) {
+  const value = envOrEmpty(name);
+  return value === '' ? null : value;
 }
 
 // Resolve both paths so URL encoding and executable symlinks do not skip the CLI entrypoint.
