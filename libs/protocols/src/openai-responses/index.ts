@@ -1108,6 +1108,15 @@ export {
 export { openaiResponsesProtocolFrameToSSEFrame } from './to-sse.ts';
 
 export { canonicalizeOpenAIResponsesPayload, isCodexAudioReference } from './canonicalize-payload.ts';
+export {
+  OPENAI_RESPONSES_HISTORY_RECORD_DELIMITER,
+  advanceOpenAIResponsesCanonicalHistory,
+  createOpenAIResponsesCanonicalHistoryCursor,
+  createOpenAIResponsesCanonicalHistoryState,
+  finalizeOpenAIResponsesCanonicalHistory,
+  type OpenAIResponsesCanonicalHistoryCursor,
+  type OpenAIResponsesCanonicalHistoryState,
+} from './canonical-history.ts';
 export { toOpenAIResponsesInputItem } from './history.ts';
 export {
   decodeOpenAIResponsesError,

@@ -1,6 +1,5 @@
-import { createOpenAIResponsesStorageKey, hashOpenAIResponsesItem, openaiResponsesItemId } from '../items.ts';
+import { createOpenAIResponsesStorageKey, openaiResponsesItemId } from '../items.ts';
 import {
-  assertSameStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesSnapshot,
   compareOpenAIResponsesItemsByFreshness,
@@ -10,15 +9,16 @@ import {
   quantizeOpenAIResponsesRefreshedAt,
 } from '@floway-dev/gateway-repo';
 import type {
+  OpenAIResponsesContentHasher,
   Repo,
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
 } from '@floway-dev/gateway-repo';
-import type { PolyHashKey } from '@floway-dev/poly-hash';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesOutputItemEx,
 } from '@floway-dev/protocols/openai-responses';
 
 interface OpenAIResponsesStatefulItemLookup {
@@ -30,15 +30,15 @@ interface OpenAIResponsesStatefulItemLookup {
 interface OpenAIResponsesStatefulBacking {
   readonly durable: boolean;
   lookupItems(query: OpenAIResponsesStatefulItemLookup): Promise<StoredOpenAIResponsesItem[]>;
-  insertItems(items: readonly StoredOpenAIResponsesItem[], polyHashKey: PolyHashKey): Promise<void>;
-  refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number, polyHashKey: PolyHashKey): Promise<void>;
+  insertItems(items: readonly StoredOpenAIResponsesItem[]): Promise<void>;
+  refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number): Promise<void>;
   lookupSnapshot(apiKeyId: string, id: string): Promise<StoredOpenAIResponsesSnapshot | null>;
   insertSnapshot(snapshot: StoredOpenAIResponsesSnapshot): Promise<void>;
 }
 
 interface LayeredOpenAIResponsesStatefulStoreOptions {
   readonly apiKeyId: string;
-  readonly polyHashKey: PolyHashKey;
+  readonly contentHasher: OpenAIResponsesContentHasher;
   readonly reads: readonly OpenAIResponsesStatefulBacking[];
   readonly writes: readonly OpenAIResponsesStatefulBacking[];
 }
@@ -47,7 +47,6 @@ type OpenAIResponsesSnapshotMode = 'append' | 'replace';
 
 export interface OpenAIResponsesStatefulStore {
   readonly apiKeyId: string;
-  readonly polyHashKey: PolyHashKey;
   readonly writesState: boolean;
   readonly writesDurableState: boolean;
   loadSnapshot(id: string): Promise<StoredOpenAIResponsesSnapshot | null>;
@@ -57,7 +56,7 @@ export interface OpenAIResponsesStatefulStore {
   ): Promise<void>;
   getItemById(id: string): StoredOpenAIResponsesItem | undefined;
   stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[]): void;
-  persistOutputItem(row: StoredOpenAIResponsesItem): Promise<void>;
+  persistOutputItem(item: OpenAIResponsesOutputItemEx): Promise<string>;
   commitSnapshot(
     responseId: string,
     mode: OpenAIResponsesSnapshotMode,
@@ -77,10 +76,6 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
 
   get apiKeyId(): string {
     return this.options.apiKeyId;
-  }
-
-  get polyHashKey(): PolyHashKey {
-    return this.options.polyHashKey;
   }
 
   get writesState(): boolean {
@@ -138,14 +133,20 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     for (const item of items) this.stageInputItem(item);
   }
 
-  async persistOutputItem(row: StoredOpenAIResponsesItem): Promise<void> {
-    if (!this.writesState) return;
+  async persistOutputItem(item: OpenAIResponsesOutputItemEx): Promise<string> {
+    const id = openaiResponsesItemId(item);
+    if (id === null) throw new TypeError(`OpenAI Responses ${item.type} output has no id`);
+    if (!this.writesState) return id;
     const cloned = cloneStoredOpenAIResponsesItem({
-      ...row,
-      refreshedAt: quantizeOpenAIResponsesRefreshedAt(row.refreshedAt),
+      id,
+      apiKeyId: this.apiKeyId,
+      payload: { item },
+      itemHash: this.options.contentHasher.hashJson(item),
+      refreshedAt: quantizeOpenAIResponsesRefreshedAt(Date.now()),
     });
     await this.commitItems([cloned]);
     this.rememberItem(cloned);
+    return id;
   }
 
   async commitSnapshot(
@@ -235,7 +236,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
   private hashInputItem(item: CanonicalOpenAIResponsesInputItem<TextValue>): string {
     const cached = this.inputItemHashes.get(item);
     if (cached !== undefined) return cached;
-    const hash = hashOpenAIResponsesItem(item, this.polyHashKey);
+    const hash = this.options.contentHasher.hashJson(item);
     this.inputItemHashes.set(item, hash);
     return hash;
   }
@@ -259,7 +260,7 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
     await this.commitItems(refreshedRows);
     if (staleAlreadyCommitted.length > 0) {
       await Promise.all(this.options.writes.map(write =>
-        write.refreshItems(staleAlreadyCommitted, refreshedAt, this.polyHashKey)));
+        write.refreshItems(staleAlreadyCommitted, refreshedAt)));
     }
     for (const row of rows) {
       if (row.refreshedAt < refreshedAt) row.refreshedAt = refreshedAt;
@@ -271,11 +272,11 @@ class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStor
       if (!this.committedItemIds.has(row.id)) return [row];
       const committed = this.loadedItems.get(row.id);
       if (committed === undefined) throw new Error(`Committed OpenAI Responses item disappeared from request state: ${row.id}`);
-      assertSameStoredOpenAIResponsesItem(row, committed, this.polyHashKey);
+      this.options.contentHasher.assertSameItem(row, committed);
       return [];
     });
     if (pending.length === 0) return;
-    for (const write of this.options.writes) await write.insertItems(pending, this.polyHashKey);
+    for (const write of this.options.writes) await write.insertItems(pending);
     for (const row of pending) this.committedItemIds.add(row.id);
   }
 }
@@ -302,12 +303,12 @@ class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacki
     return [...rows.values()];
   }
 
-  async insertItems(items: readonly StoredOpenAIResponsesItem[], polyHashKey: PolyHashKey): Promise<void> {
-    await this.repo.openaiResponsesItems.insertMany(items, this.earliestVisibleCutoff, polyHashKey);
+  async insertItems(items: readonly StoredOpenAIResponsesItem[]): Promise<void> {
+    await this.repo.openaiResponsesItems.insertMany(items, this.earliestVisibleCutoff);
   }
 
-  async refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number, polyHashKey: PolyHashKey): Promise<void> {
-    await this.repo.openaiResponsesItems.refreshMany(items, refreshedAt, this.earliestVisibleCutoff, polyHashKey);
+  async refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number): Promise<void> {
+    await this.repo.openaiResponsesItems.refreshMany(items, refreshedAt, this.earliestVisibleCutoff);
   }
 
   async lookupSnapshot(apiKeyId: string, id: string): Promise<StoredOpenAIResponsesSnapshot | null> {
@@ -319,10 +320,20 @@ class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacki
   }
 }
 
-class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacking {
-  readonly durable = false;
+class MemoryOpenAIResponsesStatefulBacking {
   private readonly items = new Map<string, StoredOpenAIResponsesItem>();
   private readonly snapshots = new Map<string, StoredOpenAIResponsesSnapshot>();
+
+  scoped(contentHasher: OpenAIResponsesContentHasher): OpenAIResponsesStatefulBacking {
+    return {
+      durable: false,
+      lookupItems: query => this.lookupItems(query),
+      insertItems: items => this.insertItems(items, contentHasher),
+      refreshItems: (items, refreshedAt) => this.refreshItems(items, refreshedAt, contentHasher),
+      lookupSnapshot: (apiKeyId, id) => this.lookupSnapshot(apiKeyId, id),
+      insertSnapshot: snapshot => this.insertSnapshot(snapshot),
+    };
+  }
 
   lookupItems(query: OpenAIResponsesStatefulItemLookup): Promise<StoredOpenAIResponsesItem[]> {
     const ids = new Set(query.ids);
@@ -333,7 +344,10 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
       .toSorted(compareOpenAIResponsesItemsByFreshness));
   }
 
-  async insertItems(items: readonly StoredOpenAIResponsesItem[], polyHashKey: PolyHashKey): Promise<void> {
+  async insertItems(
+    items: readonly StoredOpenAIResponsesItem[],
+    contentHasher: OpenAIResponsesContentHasher,
+  ): Promise<void> {
     const quantizedItems = items.map(item => ({
       ...item,
       refreshedAt: quantizeOpenAIResponsesRefreshedAt(item.refreshedAt),
@@ -342,7 +356,7 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
     for (const item of quantizedItems) {
       const key = scopedOpenAIResponsesKey(item.apiKeyId, item.id);
       const existing = pending.get(key) ?? this.items.get(key);
-      if (existing !== undefined) assertSameStoredOpenAIResponsesItem(item, existing, polyHashKey);
+      if (existing !== undefined) contentHasher.assertSameItem(item, existing);
       else pending.set(key, item);
     }
     for (const [key, item] of pending) this.items.set(key, cloneStoredOpenAIResponsesItem(item));
@@ -352,7 +366,11 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
     }
   }
 
-  async refreshItems(items: readonly StoredOpenAIResponsesItem[], refreshedAt: number, polyHashKey: PolyHashKey): Promise<void> {
+  async refreshItems(
+    items: readonly StoredOpenAIResponsesItem[],
+    refreshedAt: number,
+    contentHasher: OpenAIResponsesContentHasher,
+  ): Promise<void> {
     const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
     const existing = items.map(item => this.items.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id)));
     const missingIndex = existing.findIndex(item => item === undefined);
@@ -360,7 +378,7 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
       throw new Error(`OpenAI Responses item disappeared before retention refresh: ${items[missingIndex]!.id}`);
     }
     for (let index = 0; index < existing.length; index += 1) {
-      assertSameStoredOpenAIResponsesItem(items[index]!, existing[index]!, polyHashKey);
+      contentHasher.assertSameItem(items[index]!, existing[index]!);
       if (existing[index]!.refreshedAt < quantizedRefreshedAt) existing[index]!.refreshedAt = quantizedRefreshedAt;
     }
   }
@@ -392,7 +410,7 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
 interface OpenAIResponsesStatePolicy {
   readonly apiKeyId: string;
   readonly retentionSeconds: number;
-  readonly polyHashKey: PolyHashKey;
+  readonly contentHasher: OpenAIResponsesContentHasher;
 }
 
 const createDurableBacking = (
@@ -418,7 +436,7 @@ export const createOpenAIResponsesHttpStore = (
   const durable = createDurableBacking(repo, policy, requestStartedAt);
   return new LayeredOpenAIResponsesStatefulStore({
     apiKeyId: policy.apiKeyId,
-    polyHashKey: policy.polyHashKey,
+    contentHasher: policy.contentHasher,
     reads: durable === null ? [] : [durable],
     writes: durable !== null && httpSessionWritesState(policy.retentionSeconds, store) ? [durable] : [],
   });
@@ -439,12 +457,13 @@ export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocke
   const local = new MemoryOpenAIResponsesStatefulBacking();
   return {
     createStore(repo, policy, requestStartedAt, store) {
+      const scopedLocal = local.scoped(policy.contentHasher);
       const durable = createDurableBacking(repo, policy, requestStartedAt);
-      const writes = store === false || durable === null ? [local] : [local, durable];
+      const writes = store === false || durable === null ? [scopedLocal] : [scopedLocal, durable];
       return new LayeredOpenAIResponsesStatefulStore({
         apiKeyId: policy.apiKeyId,
-        polyHashKey: policy.polyHashKey,
-        reads: durable === null ? [local] : [local, durable],
+        contentHasher: policy.contentHasher,
+        reads: durable === null ? [scopedLocal] : [scopedLocal, durable],
         writes,
       });
     },

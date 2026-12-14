@@ -267,7 +267,6 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
         textByteLength: userBytes.byteLength,
         jsonEscapedByteLength: userBytes.byteLength,
         sha256: userSha,
-        jsonEscapedPolyHash: { hash: 11n, byteLength: userBytes.byteLength },
       },
     }]);
     const lazySystem = createLazyText([{
@@ -279,7 +278,6 @@ describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
         textByteLength: systemBytes.byteLength,
         jsonEscapedByteLength: systemBytes.byteLength,
         sha256: systemSha,
-        jsonEscapedPolyHash: { hash: 12n, byteLength: systemBytes.byteLength },
       },
     }]);
 

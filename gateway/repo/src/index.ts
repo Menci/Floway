@@ -27,13 +27,15 @@ export { gunzipBytes, gzipBytes } from './gzip.ts';
 export { isModelsCacheDue, MODEL_CATALOG_REVISION } from './models-cache-contract.ts';
 export { modelsRefreshRetryAt } from './models-refresh-backoff.ts';
 export {
-  assertSameStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesSnapshot,
   compareOpenAIResponsesItemsByFreshness,
   scopedOpenAIResponsesKey,
 } from './openai-responses/clone.ts';
-export { hashOpenAIResponsesJson } from './openai-responses/hash.ts';
+export {
+  createOpenAIResponsesContentHasher,
+  type OpenAIResponsesContentHasher,
+} from './openai-responses/hash.ts';
 export {
   OPENAI_RESPONSES_REFRESH_GRANULARITY_MS,
   openaiResponsesStateCutoff,

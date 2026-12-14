@@ -35,7 +35,6 @@ const makeBinaryBlob = async (fileKey: string, raw: Uint8Array): Promise<Externa
     textByteLength: b64Len,
     jsonEscapedByteLength: b64Len,
     sha256: await sha256Hex(raw),
-    jsonEscapedPolyHash: { hash: 1n, byteLength: b64Len },
   };
 };
 
@@ -46,7 +45,6 @@ const makeUtf8Blob = async (fileKey: string, rawBytes: Uint8Array): Promise<Exte
   textByteLength: rawBytes.byteLength,
   jsonEscapedByteLength: rawBytes.byteLength,
   sha256: await sha256Hex(rawBytes),
-  jsonEscapedPolyHash: { hash: 2n, byteLength: rawBytes.byteLength },
 });
 
 const streamFromSizedChunks = (

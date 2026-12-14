@@ -178,7 +178,6 @@ describe('chatgptOpenAIResponsesDeriveContextStage', () => {
           textByteLength: bytes.byteLength,
           jsonEscapedByteLength: bytes.byteLength,
           sha256,
-          jsonEscapedPolyHash: { hash: 12345678901234567890n, byteLength: bytes.byteLength },
         },
       },
     ]);

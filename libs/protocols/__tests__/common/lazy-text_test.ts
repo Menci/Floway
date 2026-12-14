@@ -26,13 +26,7 @@ import {
   type TextValue,
 } from '../../src/common/index.ts';
 import type { CanonicalOpenAIResponsesPayload } from '../../src/openai-responses/index.ts';
-import {
-  createPolyHasher,
-  derivePolyHashKey,
-  hashUtf8String,
-} from '@floway-dev/poly-hash';
 
-const TEST_KEY = derivePolyHashKey('lazy-text-test-secret', 'floway:test:v2');
 const textEncoder = new TextEncoder();
 
 const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
@@ -41,13 +35,16 @@ const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
   return encodeHex(new Uint8Array(digest));
 };
 
+const jsonEscapedByteLength = (text: string): number => {
+  let len = 0;
+  writeJsonStringContent(text, chunk => {
+    len += textEncoder.encode(chunk).byteLength;
+  });
+  return len;
+};
+
 const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: ExternalBlobRef; bytes: Uint8Array }> => {
   const bytes = textEncoder.encode(text);
-  const hasher = createPolyHasher(TEST_KEY);
-  writeJsonStringContent(text, chunk => {
-    hasher.updateUtf8String(chunk);
-  });
-  const digest = hasher.digest();
   return {
     bytes,
     blob: {
@@ -55,16 +52,14 @@ const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: Exte
       encoding: 'utf8',
       rawByteLength: bytes.byteLength,
       textByteLength: bytes.byteLength,
-      jsonEscapedByteLength: digest.byteLength,
+      jsonEscapedByteLength: jsonEscapedByteLength(text),
       sha256: await sha256Hex(bytes),
-      jsonEscapedPolyHash: digest,
     },
   };
 };
 
 const makeBase64Blob = async (fileKey: string, raw: Uint8Array): Promise<{ blob: ExternalBlobRef; base64: string }> => {
   const base64 = encodeBase64(raw);
-  const digest = hashUtf8String(TEST_KEY, base64);
   return {
     base64,
     blob: {
@@ -74,7 +69,6 @@ const makeBase64Blob = async (fileKey: string, raw: Uint8Array): Promise<{ blob:
       textByteLength: base64.length,
       jsonEscapedByteLength: base64.length,
       sha256: await sha256Hex(raw),
-      jsonEscapedPolyHash: digest,
     },
   };
 };
@@ -107,7 +101,7 @@ const makeStore = (entries: ReadonlyArray<readonly [string, Uint8Array]>): {
 };
 
 describe('LazyText pure-data rope', () => {
-  it('normalizes inline chunks, collapses blob-free values to plain strings, and rejects inconsistent digest lengths', async () => {
+  it('normalizes inline chunks and collapses blob-free values to plain strings', async () => {
     expect(createLazyText([])).toBe('');
     expect(createLazyText([{ kind: 'inline', text: '' }])).toBe('');
     expect(createLazyText([
@@ -136,11 +130,6 @@ describe('LazyText pure-data rope', () => {
       { kind: 'blob', blob },
       { kind: 'inline', text: 'cd' },
     ]);
-
-    expect(() => createLazyText([{
-      kind: 'blob',
-      blob: { ...blob, jsonEscapedByteLength: blob.jsonEscapedByteLength + 1 },
-    }])).toThrow(RangeError);
   });
 
   it('assembles strings and LazyText ropes via concatTextValues and lazy tagged templates without loading blobs', async () => {
@@ -286,7 +275,6 @@ describe('LazyText pure-data rope', () => {
         textByteLength: invalidUtf8Bytes.byteLength,
         jsonEscapedByteLength: invalidUtf8Bytes.byteLength,
         sha256: await sha256Hex(invalidUtf8Bytes),
-        jsonEscapedPolyHash: { hash: 1n, byteLength: invalidUtf8Bytes.byteLength },
       },
     }]) as LazyText;
     const invalidUtf8Store = makeStore([['k-invalid-utf8', invalidUtf8Bytes]]).store;
@@ -394,7 +382,6 @@ describe('LazyText pure-data rope', () => {
       rawByteLength: 5,
       textByteLength: 0,
       jsonEscapedByteLength: 0,
-      jsonEscapedPolyHash: { hash: 0n, byteLength: 0 },
     };
     expect(canonicalBase64DecodedByteLength(createLazyText([{ kind: 'blob', blob: corruptZeroTextBlob }]))).toBeNull();
 

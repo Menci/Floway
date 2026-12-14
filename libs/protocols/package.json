@@ -22,7 +22,6 @@
   },
   "dependencies": {
     "@discoveryjs/json-ext": "1.1.0",
-    "@floway-dev/poly-hash": "workspace:*",
     "big.js": "^7.0.1",
     "content-type": "^2.0.0",
     "eventsource-parser": "^3.1.0"

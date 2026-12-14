@@ -50,7 +50,6 @@ const makeLazyFixture = () => {
         textByteLength: bytes.byteLength,
         jsonEscapedByteLength,
         sha256: encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))),
-        jsonEscapedPolyHash: { hash: BigInt(nextId), byteLength: jsonEscapedByteLength },
       },
     }]);
   };

@@ -624,7 +624,6 @@ describe('sendHttp', () => {
         textByteLength: bytes.byteLength,
         jsonEscapedByteLength: bytes.byteLength,
         sha256,
-        jsonEscapedPolyHash: { hash: 7n, byteLength: bytes.byteLength },
       },
     }]);
 
@@ -695,7 +694,6 @@ describe('sendHttp', () => {
         textByteLength: bytes.byteLength,
         jsonEscapedByteLength: bytes.byteLength,
         sha256,
-        jsonEscapedPolyHash: { hash: 9n, byteLength: bytes.byteLength },
       },
     }]);
 

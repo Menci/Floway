@@ -9,8 +9,10 @@ import {
   derivePolyHashKey,
   EMPTY_POLY_HASH_DIGEST,
   finalizePolyHashHex,
+  formatPolyHashDigestHex,
   hashBytes,
   hashUtf8String,
+  parsePolyHashDigestHex,
   type PolyHashDigest,
 } from '../src/index.ts';
 
@@ -426,5 +428,20 @@ describe('@floway-dev/poly-hash', () => {
     expect(surrogateBoundaryHasher.digest()).toEqual(threeLeftBase);
     surrogateBoundaryHasher.updateUtf8String('\ud83d');
     expect(surrogateBoundaryHasher.digest()).toEqual(combinePolyHash(key, threeLeftBase, hashUtf8String(key, '\ud83d')));
+  });
+
+  it('round-trips valid digest hex values and rejects out-of-range or malformed encodings', () => {
+    expect(formatPolyHashDigestHex(EMPTY_POLY_HASH_DIGEST)).toBe('0');
+    expect(parsePolyHashDigestHex('0', 0)).toEqual(EMPTY_POLY_HASH_DIGEST);
+
+    const maxValid: PolyHashDigest = { hash: REFERENCE_PRIME - 1n, byteLength: 42 };
+    const maxHex = formatPolyHashDigestHex(maxValid);
+    expect(parsePolyHashDigestHex(maxHex, 42)).toEqual(maxValid);
+
+    expect(() => parsePolyHashDigestHex('', 1)).toThrow(RangeError);
+    expect(() => parsePolyHashDigestHex('ABCDEF', 1)).toThrow(RangeError);
+    expect(() => parsePolyHashDigestHex(REFERENCE_PRIME.toString(16), 1)).toThrow(RangeError);
+    expect(() => parsePolyHashDigestHex('1', 0)).toThrow(RangeError);
+    expect(() => parsePolyHashDigestHex('1', -1)).toThrow(RangeError);
   });
 });

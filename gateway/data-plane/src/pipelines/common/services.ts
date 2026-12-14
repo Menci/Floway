@@ -5,9 +5,10 @@ import {
 } from '@floway-dev/gateway-dial';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
+  createOpenAIResponsesContentHasher,
   createUpstreamRuntimeRepo,
-  serverSecretBytes,
   type ApiKey,
+  type OpenAIResponsesContentHasher,
   type Repo,
   type UpstreamResponsesStateBackend,
   type User,
@@ -16,37 +17,36 @@ import type { AuthFailure, GatewayRuntimeBindings } from '@floway-dev/gateway-ru
 import { createLocalWebSearchService, type LocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { Fetcher } from '@floway-dev/http';
 import type { ExternalResourceFetcher, FileStore, ImageProcessor } from '@floway-dev/platform';
-import type { PolyHashKey } from '@floway-dev/poly-hash';
-import {
-  deriveUpstreamResponsesPrefixHashKey,
-  type HttpCapture,
-  type UpstreamHttpService,
-  type UpstreamResponsesSessionStore,
-  type UpstreamServices,
-  type UpstreamSnapshot,
+import type { IncrementalJsonHasher } from '@floway-dev/protocols/common';
+import type {
+  HttpCapture,
+  UpstreamHttpService,
+  UpstreamResponsesSessionStore,
+  UpstreamServices,
+  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-// Per-auth Poly130 prefix-hash key cache so a parent request and its
-// `subRequestServices()` share one precomputed key table while releasing
-// secret-derived state when the request finishes.
-const responsesPrefixHashKeyCache = new WeakMap<GatewayAuth, PolyHashKey>();
+// Per-auth content hasher cache so a parent request and its `subRequestServices()`
+// share one precomputed key table while releasing secret-derived state when the
+// request finishes.
+const responsesContentHasherCache = new WeakMap<GatewayAuth, OpenAIResponsesContentHasher>();
 
-export const responsesPrefixHashKeyFor = (auth: GatewayAuth): PolyHashKey => {
-  let key = responsesPrefixHashKeyCache.get(auth);
-  if (key === undefined) {
-    key = deriveUpstreamResponsesPrefixHashKey(serverSecretBytes(auth.apiKey.serverSecret));
-    responsesPrefixHashKeyCache.set(auth, key);
+export const responsesContentHasherFor = (auth: GatewayAuth): OpenAIResponsesContentHasher => {
+  let hasher = responsesContentHasherCache.get(auth);
+  if (hasher === undefined) {
+    hasher = createOpenAIResponsesContentHasher(auth.apiKey.serverSecret);
+    responsesContentHasherCache.set(auth, hasher);
   }
-  return key;
+  return hasher;
 };
 
 const createScopedResponsesSessionStore = (
   backend: UpstreamResponsesStateBackend,
   apiKeyId: string,
-  getPrefixHashKey: () => PolyHashKey,
+  getPrefixHasher: () => IncrementalJsonHasher,
 ): UpstreamResponsesSessionStore => ({
-  get prefixHashKey() {
-    return getPrefixHashKey();
+  get prefixHasher() {
+    return getPrefixHasher();
   },
   lookupLongestPrefix: (upstreamId, candidateHashesDesc, nowMs) =>
     backend.lookupLongestPrefix(upstreamId, apiKeyId, candidateHashesDesc, nowMs),
@@ -148,7 +148,7 @@ export const createGatewayServices = (options: {
     responsesSession: createScopedResponsesSessionStore(
       bindings.repo.upstreamResponsesState,
       auth.apiKey.id,
-      () => responsesPrefixHashKeyFor(auth),
+      () => responsesContentHasherFor(auth).incrementalJsonHasher,
     ),
     gatewayRepo: bindings.repo,
     fileStore: bindings.fileStore,

@@ -4,11 +4,9 @@ import { customPipelines } from '../../src/pipelines/index.ts';
 import { isReplayableBody, readReplayableBody, type FetchInit } from '@floway-dev/http';
 import { getHeader, getHeaders, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
+import type { HttpCaptureRequest } from '@floway-dev/upstream';
 import {
-  deriveUpstreamResponsesPrefixHashKey,
-  type HttpCaptureRequest,
-} from '@floway-dev/upstream';
-import {
+  stubIncrementalJsonHasher,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
@@ -157,7 +155,7 @@ describe('customPipelines', () => {
   test('openaiResponses chains stored turns scoped by ingressHeadersRules and disables session when retention is 0 or store-false flag is enabled', async () => {
     const rows = new Map<string, { prefixHash: string; responseId: string; expiresAt: number }>();
     const responsesSession = {
-      prefixHashKey: deriveUpstreamResponsesPrefixHashKey('custom-test-secret'),
+      prefixHasher: stubIncrementalJsonHasher('custom-test-secret'),
       lookupLongestPrefix: async (_upstreamId: string, hashes: readonly string[], nowMs: number) => {
         for (const h of hashes) {
           const row = rows.get(h);

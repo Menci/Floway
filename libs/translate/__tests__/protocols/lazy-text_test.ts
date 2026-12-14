@@ -81,7 +81,6 @@ const createLazyFixtureStore = () => {
         textByteLength: raw.byteLength,
         jsonEscapedByteLength,
         sha256,
-        jsonEscapedPolyHash: { hash: BigInt(nextId), byteLength: jsonEscapedByteLength },
       },
     }]) as LazyText;
   };
@@ -100,7 +99,6 @@ const createLazyFixtureStore = () => {
         textByteLength: base64.length,
         jsonEscapedByteLength: base64.length,
         sha256,
-        jsonEscapedPolyHash: { hash: BigInt(nextId + 1000), byteLength: base64.length },
       },
     }]) as LazyText;
     return { base64, lazy };

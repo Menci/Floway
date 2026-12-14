@@ -5,12 +5,8 @@ import {
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWebSocketSession,
 } from './store.ts';
-import { protocolError, responsesPrefixHashKeyFor, type GatewayServices } from '../../../../common/index.ts';
-import {
-  hashOpenAIResponsesItem,
-  openaiResponsesItemId,
-} from '../items.ts';
-import type { StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
+import { protocolError, responsesContentHasherFor, type GatewayServices } from '../../../../common/index.ts';
+import { openaiResponsesItemId } from '../items.ts';
 import {
   createStream,
   ok,
@@ -19,7 +15,6 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { PolyHashKey } from '@floway-dev/poly-hash';
 import type { OpenAIErrorBodyEx, TextValue } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
@@ -78,22 +73,6 @@ const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   }
 };
 
-const finalizedRowForItem = (
-  apiKeyId: string,
-  item: OpenAIResponsesOutputItemEx,
-  polyHashKey: PolyHashKey,
-): StoredOpenAIResponsesItem => {
-  const id = openaiResponsesItemId(item);
-  if (id === null) throw new TypeError(`OpenAI Responses ${item.type} output has no id`);
-  return {
-    id,
-    apiKeyId,
-    payload: { item },
-    itemHash: hashOpenAIResponsesItem(item, polyHashKey),
-    refreshedAt: Date.now(),
-  };
-};
-
 export const resolveSessionInput = async <
   TPayload extends Pick<CanonicalOpenAIResponsesPayload<TextValue>, 'input' | 'previous_response_id' | 'store'>,
 >(
@@ -113,7 +92,7 @@ export const resolveSessionInput = async <
   const statePolicy = {
     apiKeyId: services.auth.apiKey.id,
     retentionSeconds: services.auth.clientSettings.openaiResponsesRetentionSeconds.value,
-    polyHashKey: responsesPrefixHashKeyFor(services.auth),
+    contentHasher: responsesContentHasherFor(services.auth),
   };
   const store = wsSession !== undefined
     ? wsSession.createStore(
@@ -189,9 +168,8 @@ export const createOpenAIResponsesTurnCommitter = (
       if (!store.writesState) return;
       if (isOpenAIResponsesCompactionItem(item)) sawCompactionItem = true;
       if (finalizedOutputIds.has(outputIndex)) return;
-      const row = finalizedRowForItem(store.apiKeyId, item, store.polyHashKey);
-      await store.persistOutputItem(row);
-      finalizedOutputIds.set(outputIndex, row.id);
+      const itemId = await store.persistOutputItem(item);
+      finalizedOutputIds.set(outputIndex, itemId);
     },
     commitNormalTerminal: async (response: OpenAIResponsesResultEx): Promise<void> => {
       response.output.forEach(requireMessageId);
