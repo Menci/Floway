@@ -1,6 +1,6 @@
+import type { GatewayAuth } from '../../../common/index.ts';
 import { AffinityCodec } from './affinity.ts';
 import { createSidecarCodecFactory, type SidecarCodecFactory } from './sidecar-codec.ts';
-import type { GatewayAuth } from '../../../common/index.ts';
 
 // Per-auth chat codec caches so a parent request and its `subRequestServices()`
 // share one `SidecarCodecFactory` decode cache or `AffinityCodec` without

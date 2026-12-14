@@ -2,15 +2,6 @@ import { jsonByteChunks } from '@floway-dev/protocols/common';
 
 const STREAM_CHUNK_SIZE = 64 * 1024;
 
-// CompressionStream / DecompressionStream declare `BufferSource` on their
-// writable side (narrower than `Uint8Array<ArrayBufferLike>` in lib.dom),
-// while both Node and Workers accept any Uint8Array view directly without copy.
-export const createGzipTransform = (): ReadableWritablePair<Uint8Array, Uint8Array> =>
-  new CompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>;
-
-export const createGunzipTransform = (): ReadableWritablePair<Uint8Array, Uint8Array> =>
-  new DecompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>;
-
 // Plain ReadableStream sources avoid `Blob.prototype.stream()`, which retains
 // native backing buffers in Node's BaseObjectList.
 // https://github.com/nodejs/node/issues/63574

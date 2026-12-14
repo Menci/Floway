@@ -16,6 +16,6 @@
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-control-plane": "workspace:*",
     "@floway-dev/upstream-custom": "workspace:*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   }
 }

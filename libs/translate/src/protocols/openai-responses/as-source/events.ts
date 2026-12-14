@@ -1,7 +1,3 @@
-import { openaiResponsesErrorEventOf } from './error.ts';
-import { createRandomOpenAIResponsesResponseId } from './response-id.ts';
-import { collectOpenAIResponsesTextPlacements, computeOpenAIResponsesTurnDigest, createOpenAIResponsesSidecarItem } from './round-trip.ts';
-import { usageFromIR } from './usage.ts';
 import { IRAbsent } from '../../../ir/output/absent.ts';
 import type { IRCollector } from '../../../ir/output/collector.ts';
 import { irPathKey, isIRItemPath, isIRPartPath } from '../../../ir/output/operation-paths.ts';
@@ -18,8 +14,11 @@ import { parseJSONObjectUnlessTruncated } from '../../../shared/json/completion.
 import { isCompleteJSONObject } from '../../../shared/json/object.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import { toOpenAIResponsesInputAssistantTurn, type OpenAIResponsesItemState, type OpenAIResponsesOutputAssistantTurnState } from '../as-target/assistant-turn.ts';
-import { isJsonObject } from '@floway-dev/protocols/common';
-import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { openaiResponsesErrorEventOf } from './error.ts';
+import { createRandomOpenAIResponsesResponseId } from './response-id.ts';
+import { collectOpenAIResponsesTextPlacements, computeOpenAIResponsesTurnDigest, createOpenAIResponsesSidecarItem } from './round-trip.ts';
+import { usageFromIR } from './usage.ts';
+import { isJsonObject, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesPayload,

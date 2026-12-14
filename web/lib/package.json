@@ -18,18 +18,19 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@jridgewell/trace-mapping": "^0.3.31",
-    "@noble/hashes": "^2.2.0",
+    "@noble/hashes": "^2.5.0",
     "culori": "^4.0.2",
-    "react": "^19.2.8",
-    "react-router": "8.3.0"
+    "react": "^19.3.1",
+    "react-router": "8.5.4"
   },
   "devDependencies": {
-    "@testing-library/react": "^16.3.0",
+    "@testing-library/react": "^16.3.3",
     "@types/culori": "^4.0.1",
-    "@types/react": "^19.2.17",
-    "happy-dom": "~20.11.15",
-    "vite": "^8.3.8"
+    "@types/react": "^19.3.3",
+    "happy-dom": "~21.0.4",
+    "vite": "^8.4.3"
   }
 }

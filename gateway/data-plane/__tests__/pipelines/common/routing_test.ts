@@ -1,14 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  createTestPipelineEnv,
-  makeTestApiKey,
-  makeTestCandidate,
-  makeTestUpstreamModel,
-  makeTestUpstreamRegistration,
-  withUpstreamHandlers,
-  withUpstreamRegistrations,
-} from './test-fixtures.ts';
 import { protocolError } from '../../../src/pipelines/common/lib/errors.ts';
 import { inboundHttpResponseValue } from '../../../src/pipelines/common/lib/http-response.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../src/pipelines/common/lib/keepalive.ts';
@@ -34,9 +25,17 @@ import {
   getCompiledDataPlane,
   resetCompiledDataPlaneForTesting,
 } from '../../../src/pipelines/compiled.ts';
-import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import {
+  createTestPipelineEnv,
+  makeTestApiKey,
+  makeTestCandidate,
+  makeTestUpstreamModel,
+  makeTestUpstreamRegistration,
+  withUpstreamHandlers,
+  withUpstreamRegistrations,
+} from './test-fixtures.ts';
+import { MODEL_CATALOG_REVISION, type GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import {
   compile,

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TelemetryDisplayOptionsMenu } from '../../../src/components/telemetry/display-options-menu';
 import { useAuthStore } from '../../../src/stores/auth-store';
 import { primeDefaultSession } from '../../test-session';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';

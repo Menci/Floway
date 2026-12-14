@@ -1,9 +1,4 @@
-import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
-import { partitionTelemetryOverviewRecords } from './telemetry-overview-oracle.ts';
-import { normalizeDisabledPublicModelIds } from '../src/disabled-public-models.ts';
 import { groupNameKey } from '../src/group-names.ts';
-import { AUTOMATIC_REFRESH_INTERVAL_MS, storedModelErrorMessage } from '../src/models-cache-contract.ts';
-import { modelsRefreshRetryAt } from '../src/models-refresh-backoff.ts';
 import {
   cloneStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesSnapshot,
@@ -15,9 +10,9 @@ import {
   type OpenAIResponsesContentHasher,
 } from '../src/openai-responses/hash.ts';
 import { quantizeOpenAIResponsesRefreshedAt, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS, openaiResponsesStateCutoff } from '../src/openai-responses/retention.ts';
-import { normalizeProxyFallbackList } from '../src/proxy-fallback-list.ts';
 import { SEED_ADMIN_USER_ID } from '../src/seed-admin.ts';
 import { generateSessionToken } from '../src/session-tokens.ts';
+import { proxyDialBackoffMaxShift } from '../src/sql.ts';
 import { bucketForTtftMs, bucketForTpotUs } from '../src/telemetry/performance-histogram.ts';
 import { overviewBucketId } from '../src/telemetry/telemetry-bucket-sql.ts';
 import type {
@@ -33,7 +28,7 @@ import type {
   CatalogUpstreamRow,
   ClientSettingsRecord,
   ClientSettingsRepo,
-  DueModelsRefreshCandidate,
+  EnabledUpstreamModelsCacheRow,
   Group,
   GroupWithMembers,
   GroupsRepo,
@@ -45,6 +40,7 @@ import type {
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
   ProxyBackoffRepo,
+  ProxyDialBackoffPolicy,
   ProxyRecord,
   ProxyRepo,
   Repo,
@@ -84,6 +80,8 @@ import type {
   UsersRepo,
 } from '../src/types.ts';
 import { serializeStoredState } from '../src/upstreams/json.ts';
+import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
+import { partitionTelemetryOverviewRecords } from './telemetry-overview-oracle.ts';
 import {
   accessScopeDepth,
   accessScopeKey,
@@ -104,29 +102,52 @@ import {
 } from '@floway-dev/gateway-agent-setup';
 import {
   assertWebSearchBackendName,
+  type ClientSettingsOverrides,
+  type ClientSettingsOverrideScope,
   compareApiKeysByName,
+  defaultUserPreferences,
   normalizeClientSettingsOverrides,
   parseClientSettingsOverrides,
-  resolveClientSettings,
-  usageMetricRows,
-  type ClientSettingsOverrideScope,
-  type ClientSettingsOverrides,
+  parseUserPreferences,
   type PerformanceBucketRow,
   type PerformanceDimensions,
   type PerformanceMetric,
   type PerformanceOverviewResult,
   type PerformanceSample,
   type PerformanceTelemetryRecord,
+  resolveClientSettings,
+  tokenUsageUnattributedUserId,
+  usageMetricRows,
   type UsageOverviewAxis,
   type UsageOverviewRecord,
   type UsageOverviewResult,
   type UsageRecord,
+  usageUpstreamDimensionValue,
+  type UserPreferences,
   type WebSearchConfig,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
-import { normalizeOptionOverrides, normalizeUpstreamMetricIdentity, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
-import { upstreamMetricIdentityKey } from '@floway-dev/upstream/testing';
+import {
+  addDecimalStrings,
+  type BillingMetric,
+  canonicalizePricingSelector,
+  canonicalPricingSelectorKey,
+  type DecimalString,
+  multiplyDecimalStrings,
+  type PricingSelector,
+} from '@floway-dev/pricing';
+import {
+  type ModelKind,
+  normalizeDisabledPublicModelIds,
+  normalizeOptionOverrides,
+  normalizeProxyFallbackList,
+  normalizeUpstreamMetricIdentity,
+  UpstreamGoneError,
+  upstreamMetricIdentityKey,
+  type UpstreamModel,
+  type UpstreamModelConfig,
+  type UpstreamRecord,
+} from '@floway-dev/upstream-shared';
 
 const SEED_ADMIN_USER: User = {
   id: SEED_ADMIN_USER_ID,
@@ -1353,22 +1374,21 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     return Promise.resolve(found ? cloneUpstreamRecord(found) : null);
   }
 
-  listDueModelsRefresh(revision: number, nowMs: number): Promise<DueModelsRefreshCandidate[]> {
-    const staleBefore = nowMs - AUTOMATIC_REFRESH_INTERVAL_MS;
-    const due: DueModelsRefreshCandidate[] = [];
-    for (const record of this.sorted()) {
-      if (!record.enabled) continue;
-      if (record.modelsCache.lastError !== null && modelsRefreshRetryAt(record.modelsCache.lastError) > nowMs) continue;
-      const isDue = record.modelsCache.revision !== revision
-        || record.modelsCache.fetchedAt === null
-        || (record.modelsCache.fetchedAt <= staleBefore && upstreamRequiresNetworkForModels(record));
-      if (!isDue) continue;
-      due.push({
-        id: record.id,
-        version: record.version,
-      });
-    }
-    return Promise.resolve(due);
+  listEnabledModelsCacheRows(): Promise<EnabledUpstreamModelsCacheRow[]> {
+    return Promise.resolve(
+      this.sorted()
+        .filter(record => record.enabled)
+        .map(record => {
+          const cloned = cloneUpstreamRecord(record);
+          return {
+            id: cloned.id,
+            version: cloned.version,
+            kind: cloned.kind,
+            config: cloned.config,
+            modelsCache: cloned.modelsCache,
+          };
+        }),
+    );
   }
 
   async reorder(
@@ -1489,7 +1509,7 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     existing.modelsCache = {
       ...existing.modelsCache,
       lastError: {
-        message: storedModelErrorMessage(error.message),
+        message: error.message,
         at: error.at,
         failureCount: previousCount + 1,
       },
@@ -1516,7 +1536,7 @@ class MemoryUpstreamModelsRepo implements UpstreamModelsRepo {
   }): Promise<ResolvedUpstreamModelMatch[]> {
     const modelIds = [...new Set(input.modelIds.filter(id => id.length > 0))];
     if (modelIds.length === 0) return Promise.resolve([]);
-    if (input.upstreamIds !== null && input.upstreamIds.length === 0) return Promise.resolve([]);
+    if (input.upstreamIds?.length === 0) return Promise.resolve([]);
 
     const modelIdSet = new Set(modelIds);
     const orderedUpstreams = this.sortedUpstreams(input.upstreamIds);
@@ -2182,9 +2202,15 @@ class MemoryProxyBackoffRepo implements ProxyBackoffRepo {
     return `${proxyId}\0${upstreamId}`;
   }
 
-  recordDialFailure(proxyId: string, upstreamId: string, errorMessage: string): Promise<void> {
+  async recordDialFailure(
+    proxyId: string,
+    upstreamId: string,
+    errorMessage: string,
+    policy: ProxyDialBackoffPolicy,
+  ): Promise<void> {
+    const maxShift = proxyDialBackoffMaxShift(policy);
     if (!this.proxies.has(proxyId) || !this.upstreams.has(upstreamId)) {
-      return Promise.reject(new Error('FOREIGN KEY constraint failed'));
+      throw new Error('FOREIGN KEY constraint failed');
     }
     const k = this.key(proxyId, upstreamId);
     const now = Math.floor(Date.now() / 1000);
@@ -2194,26 +2220,22 @@ class MemoryProxyBackoffRepo implements ProxyBackoffRepo {
         proxyId,
         upstreamId,
         failCount: 1,
-        expiresAt: now + 60,
+        expiresAt: now + policy.initialDelaySeconds,
         lastError: errorMessage,
         lastErrorAt: now,
       });
-      return Promise.resolve();
+      return;
     }
     // Mirror the SQL UPSERT schedule (see SqlProxyBackoffRepo.recordDialFailure).
-    // The exponent is clamped at 6 to stay within JS's 32-bit signed shift
-    // semantics — `1 << 31` wraps to negative and would resolve `Math.min`
-    // to a far-past expiresAt, effectively voiding the backoff.
     const previousFailCount = existing.failCount;
     this.rows.set(k, {
       proxyId,
       upstreamId,
       failCount: previousFailCount + 1,
-      expiresAt: now + Math.min(60 * (1 << Math.min(previousFailCount, 6)), 3600),
+      expiresAt: now + Math.min(policy.maxDelaySeconds, policy.initialDelaySeconds * (2 ** Math.min(previousFailCount, maxShift))),
       lastError: errorMessage,
       lastErrorAt: now,
     });
-    return Promise.resolve();
   }
 
   recordDialSuccess(proxyId: string, upstreamId: string): Promise<void> {

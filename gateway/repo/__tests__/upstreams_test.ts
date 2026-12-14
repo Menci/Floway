@@ -1,12 +1,12 @@
 import { test } from 'vitest';
 
-import { createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, wrapSqlJsDatabase, type SqlJsDatabase } from './test-sqlite.ts';
-import { saveUpstreamForTest } from './upstreams.ts';
 import { SqlRepo } from '../src/sql.ts';
 import type { UpstreamRepo } from '../src/types.ts';
-import { divideDecimalString, priceRequest, type ModelPricing, validateModelPricing } from '@floway-dev/protocols/common';
+import { createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, wrapSqlJsDatabase, type SqlJsDatabase } from './test-sqlite.ts';
+import { saveUpstreamForTest } from './upstreams.ts';
+import { divideDecimalString, type ModelPricing, priceRequest, validateModelPricing } from '@floway-dev/pricing';
 import { assert, assertEquals } from '@floway-dev/test-utils';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamRecord } from '@floway-dev/upstream-shared';
 
 const upstream = (overrides: Partial<UpstreamRecord> & Pick<UpstreamRecord, 'id' | 'kind' | 'createdAt' | 'sortOrder'>): UpstreamRecord => ({
   name: overrides.id,

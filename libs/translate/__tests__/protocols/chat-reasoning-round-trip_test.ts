@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
 
-import { toOpenAIResponsesInputItems } from './helpers.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { expectTrip } from '../trip.ts';
+import { toOpenAIResponsesInputItems } from './helpers.ts';
 import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { reassembleOpenAIResponsesEvents } from '@floway-dev/protocols/openai-responses';

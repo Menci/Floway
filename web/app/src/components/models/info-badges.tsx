@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 
-import { effectiveUpstreams, modelBadges, type ModelChipBadge, type ModelFact } from './badges';
-import type { CatalogIndex } from './catalog-index';
 import type { ControlPlaneModel } from '../../api/types';
 import { Trans, type TFunction, useTranslation } from '../../i18n/translation';
 import { UpstreamBadge } from '../upstreams/upstream-kind-badge';
-import type { AliasRuleBadgeField } from '@floway-dev/protocols/common';
+import { effectiveUpstreams, modelBadges, type ModelChipBadge, type ModelFact } from './badges';
+import type { CatalogIndex } from './catalog-index';
+import type { AliasRuleBadgeField } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { Chip } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';

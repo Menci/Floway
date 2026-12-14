@@ -1,8 +1,8 @@
+import type { SourceProtocol } from '../../composition/index.ts';
 import { anthropicMessagesErrorEnvelope } from './as-source/error.ts';
 import { writeAnthropicMessagesEvents } from './as-source/events.ts';
 import { readAnthropicMessagesRequest } from './as-source/input-to.ts';
 import { collectAnthropicMessagesReplayContents, findAnthropicMessagesSidecarOccurrences, verifyAnthropicMessagesTurnDigest } from './as-source/round-trip.ts';
-import type { SourceProtocol } from '../../composition/index.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { TextValue } from '@floway-dev/protocols/common';
 

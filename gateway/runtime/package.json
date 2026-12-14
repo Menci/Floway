@@ -25,13 +25,12 @@
     "@floway-dev/gateway-dump": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/platform": "workspace:*",
-    "@hono/zod-validator": "^0.8.0",
-    "hono": "^4.13.20",
-    "zod": "^4.4.3"
+    "@hono/zod-validator": "^0.9.1",
+    "hono": "^5.0.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@floway-dev/http": "workspace:*",
-    "@floway-dev/protocols": "workspace:*",
     "@floway-dev/test-utils": "workspace:*",
     "@floway-dev/upstream": "workspace:*"
   }

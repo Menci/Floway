@@ -1,8 +1,8 @@
 import { HTTPException } from 'hono/http-exception';
 
-import { scheduleUpstreamModelsRefresh, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
+import { isModelsCacheDue, MODEL_CATALOG_REVISION, scheduleUpstreamModelsRefresh, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
 import type { StoredUpstreamRecord, UpstreamModelEntry, UpstreamModelsWritePayload } from '@floway-dev/gateway-repo';
-import { getRepo, isModelsCacheDue, MODEL_CATALOG_REVISION, serializeStoredConfig, serializeStoredState } from '@floway-dev/gateway-repo';
+import { getRepo, serializeStoredConfig, serializeStoredState } from '@floway-dev/gateway-repo';
 import { resolveEffectiveOptions, upstreamRegistry, type UpstreamKind, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import type { SaveRefreshContext, UpstreamChange } from '@floway-dev/upstream-control-plane';
 

@@ -4,6 +4,7 @@ export { getEnvOptional, initEnv } from './env.ts';
 export { getExternalResourceFetcher, initExternalResourceFetcher, type ExternalResourceFetcher } from './external-resource-fetcher.ts';
 export { getFetch, getHttpContentDecoders, initFetch, type HttpContentDecoders } from './fetch.ts';
 export { getFileStore, initFileStore, type FileStore } from './file-store.ts';
+export { createGunzipTransform, createGzipTransform, gunzipBytes, gzipBytes } from './gzip.ts';
 export { getImageCacheStore, IMAGE_CACHE_POLICY, initImageCacheStore, type ImageCachePolicy, type ImageCacheStore } from './image-cache-store.ts';
 export {
   dimensionsFromBytes,
@@ -28,3 +29,4 @@ export {
 } from './socket-dial.ts';
 export type { SqlBindValue, SqlDatabase, SqlPreparedStatement, SqlResult } from './sql-database.ts';
 export { initTimingSafeEqual, timingSafeEqual, type TimingSafeEqual } from './timing-safe-equal.ts';
+export { VerifiedBlobError, verifyBlobStream } from './verified-blob.ts';

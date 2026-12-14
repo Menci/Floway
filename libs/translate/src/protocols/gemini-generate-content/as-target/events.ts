@@ -1,6 +1,3 @@
-import type { GeminiGenerateContentInputAssistantTurnState } from './assistant-turn.ts';
-import { geminiGenerateContentErrorFromEvent } from './error.ts';
-import { usageToIR } from './usage.ts';
 import type { ToolNameContext } from '../../../composition/request/tool-names.ts';
 import { IRAbsent } from '../../../ir/output/absent.ts';
 import { createIRBuilder, type IRItemHandle, type IRPartHandle, type IRRelativePath, type IRWriteHandle } from '../../../ir/output/builder.ts';
@@ -14,6 +11,9 @@ import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import type { TextRange } from '../../../shared/text-range.ts';
 import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import { generateContentServiceTierToIR } from '../service-tier.ts';
+import type { GeminiGenerateContentInputAssistantTurnState } from './assistant-turn.ts';
+import { geminiGenerateContentErrorFromEvent } from './error.ts';
+import { usageToIR } from './usage.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,

@@ -1,6 +1,6 @@
-import type { ModelKind, PublicModelLimits } from '@floway-dev/protocols/common';
+import type { ModelKind, ModelLimits } from '@floway-dev/upstream-shared';
 
-export type ModelLimitKey = keyof PublicModelLimits;
+export type ModelLimitKey = keyof ModelLimits;
 
 // A prompt budget exists only to split a window with an output budget: Copilot
 // derives a window as `max_prompt_tokens + max_output_tokens`
@@ -29,11 +29,11 @@ export const limitKeysForKind = (kind: ModelKind): readonly ModelLimitKey[] => L
 // Drop the limits a kind cannot state, so switching a row's kind never keeps a
 // value the form no longer shows.
 export const pruneLimitsForKind = (
-  limits: PublicModelLimits | undefined,
+  limits: ModelLimits | undefined,
   kind: ModelKind,
-): PublicModelLimits | undefined => {
+): ModelLimits | undefined => {
   if (limits === undefined) return undefined;
-  const kept: PublicModelLimits = {};
+  const kept: ModelLimits = {};
   for (const key of limitKeysForKind(kind)) {
     const value = limits[key];
     if (value !== undefined) kept[key] = value;

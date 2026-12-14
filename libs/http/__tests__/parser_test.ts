@@ -9,8 +9,8 @@ import { brotliCompressSync, createBrotliDecompress, gzipSync } from 'node:zlib'
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { collectBodyBytes, makeFakeDuplex, respondAndEnd } from './test-utils.ts';
 import { parseHttpResponse, toWebResponse } from '../src/parser.ts';
+import { collectBodyBytes, makeFakeDuplex, respondAndEnd } from './test-utils.ts';
 
 describe('parseHttpResponse — status-line grammar', () => {
   it('rejects a status line with two SPs between code and reason (the second SP cannot be absorbed into the reason)', async () => {

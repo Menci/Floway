@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 
-import { GroupIdentity, GroupIdentityLink } from './identity';
-import { visibleGroupCount } from './overflow';
 import type { ControlPlaneGroup } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
+import { GroupIdentity, GroupIdentityLink } from './identity';
+import { visibleGroupCount } from './overflow';
 import { IdentityAvatar } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

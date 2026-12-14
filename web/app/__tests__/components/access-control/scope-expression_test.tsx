@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { ScopeEditor, type ScopeExpressionData } from '../../../src/components/access-control/scope-expression';
 import { setLanguage } from '../../../src/i18n';
 import type { AccessScope } from '@floway-dev/gateway-access-control';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const data: ScopeExpressionData = {

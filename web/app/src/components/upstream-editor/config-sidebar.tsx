@@ -2,15 +2,13 @@ import { DeleteRegular } from '@fluentui/react-icons';
 import { useId, useMemo } from 'react';
 import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 
-import type { EditorAuxData, RuntimeInfo, UpstreamEditLevel, UpstreamEditorValues } from './data';
-import { isOAuthUpstream, modelPrefixIsValid, modelsEditable, publicModelId } from './data';
-import { ApiPathsSection, UpstreamKindConfigSection } from './upstream-kind-config';
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { upstreamWebRegistry } from '../../upstreams';
 import { HuePicker } from '../upstreams/hue-picker';
-import { MODEL_PREFIX_MAX_LENGTH } from '@floway-dev/protocols/common';
-import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import { isOAuthUpstream, modelPrefixIsValid, modelsEditable, publicModelId, type EditorAuxData, type RuntimeInfo, type UpstreamEditLevel, type UpstreamEditorValues } from './data';
+import { ApiPathsSection, UpstreamKindConfigSection } from './upstream-kind-config';
+import { MODEL_PREFIX_MAX_LENGTH, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { EditorSection } from '@floway-dev/upstream-web';
 import {
   Dropdown,

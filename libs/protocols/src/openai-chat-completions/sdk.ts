@@ -1,9 +1,9 @@
 // Official SDK wire declarations.
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/chat/completions/completions.ts
 
+import type * as Shared from '../openai-responses/sdk-shared.ts';
 import type * as CompletionsAPI from './sdk-usage.ts';
 import type * as ChatCompletionsAPI from './sdk.ts';
-import type * as Shared from '../openai-responses/sdk-shared.ts';
 
 export interface ChatCompletion {
   id: string;

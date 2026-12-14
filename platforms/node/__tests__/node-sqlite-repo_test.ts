@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 
 import { applyMigrations } from '../src/migrate.ts';
 import { createNodeSqliteDatabase } from '../src/node-sqlite-database.ts';
-import { MODEL_CATALOG_REVISION, SqlRepo } from '@floway-dev/gateway-repo';
+import { SqlRepo } from '@floway-dev/gateway-repo';
 import { assertEquals } from '@floway-dev/test-utils';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
@@ -109,7 +109,7 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
   await repo.upstreams.publishModelsRefresh({
     id: 'up_node',
     version: storedUpstream.version,
-    revision: MODEL_CATALOG_REVISION,
+    revision: 1,
     fetchedAt: 1_786_000_000_000,
     models: [{
       source: 'auto',

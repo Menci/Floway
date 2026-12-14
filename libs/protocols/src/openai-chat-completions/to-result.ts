@@ -1,6 +1,6 @@
+import { type ProtocolFrame } from '../common/index.ts';
 import type { OpenAIChatCompletionsStreamEventEx, OpenAIChatCompletionsResultEx } from './index.ts';
 import { reassembleOpenAIChatCompletionsEvents } from './reassemble.ts';
-import { type ProtocolFrame } from '../common/index.ts';
 
 const openaiChatCompletionsEventsUntilDone = async function* (frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEventEx>>): AsyncGenerator<OpenAIChatCompletionsStreamEventEx> {
   for await (const frame of frames) {

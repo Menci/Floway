@@ -1,10 +1,9 @@
 import { LineChart, type CustomizedCalloutData } from '@fluentui/react-charts';
 import { useCallback, useMemo, type ReactElement, type ReactNode } from 'react';
 
-import type { PerformancePlot, PerformanceChartPointDetails } from './plot';
 import { useTranslation } from '../../i18n/translation';
-import { ChartSection, type ChartSectionOther, type ChartSeries } from '@floway-dev/web-charts';
-import { ChartCalloutTable, chartTickValues, formatAxisDate, formatCalloutTitle, useChartFrame, ChartHost, FluentChartPointMarkers, visibleSeriesData } from '@floway-dev/web-charts';
+import type { PerformancePlot, PerformanceChartPointDetails } from './plot';
+import { ChartSection, type ChartSectionOther, type ChartSeries, ChartCalloutTable, chartTickValues, formatAxisDate, formatCalloutTitle, useChartFrame, ChartHost, FluentChartPointMarkers, visibleSeriesData } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatTokenRate } from '@floway-dev/web-lib';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';

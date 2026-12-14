@@ -1,5 +1,5 @@
 import type { ClaudeCodeQuotaSnapshot } from './quota.ts';
-import { decimalStringToNumber, multiplyDecimalStrings } from '@floway-dev/protocols/common';
+import { decimalStringToNumber, multiplyDecimalStrings } from '@floway-dev/pricing';
 import { quotaPercentDisplay, resolveUpstreamMetricDisplaySeries as resolveDisplaySeries, upstreamMetricAxisPriority, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricDisplaySeries, type UpstreamMetricIdentity, type UpstreamMetrics, type UpstreamMetricSample } from '@floway-dev/upstream-shared';
 
 // Headers report fractions while OAuth usage reports percentages; both are stored as percentages.

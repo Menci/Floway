@@ -43,21 +43,22 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import {
-  appendOpaqueTrailer,
-  concatBytes,
-  decodeHex,
-  decodeOpaqueValue,
-  splitOpaqueTrailer,
-  uint16be,
-} from '@floway-dev/protocols/common';
+import { decodeHex } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentCountTokensResult,
   GeminiGenerateContentPayload,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesPayloadEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { operationOk, type OperationStreamError } from '@floway-dev/upstream';
+import {
+  appendOpaqueTrailer,
+  concatBytes,
+  decodeOpaqueValue,
+  operationOk,
+  splitOpaqueTrailer,
+  uint16be,
+  type OperationStreamError,
+} from '@floway-dev/upstream';
 
 describe('chat/common domain libraries', () => {
   it('affinity codec wraps/unwraps blobs and selectAffinityCandidates orders preferred -> compatible -> degrading', async () => {

@@ -2,7 +2,6 @@ import { assertCustomUpstreamRecord } from './config.ts';
 import { CUSTOM_DEFAULT_OPTIONS } from './defaults.ts';
 import type { CustomModelsResponse, CustomRawModel } from './fetch-models.ts';
 import { inferEndpointsFromModelId } from './infer-endpoints.ts';
-import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
   resolveEffectiveOptions,
@@ -11,6 +10,7 @@ import {
   type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/upstream-shared';
 
 const customRawToUpstreamModel = (
   model: CustomRawModel,

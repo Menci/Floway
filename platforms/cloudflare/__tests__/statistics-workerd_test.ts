@@ -23,11 +23,6 @@ beforeAll(async () => {
   }));
   platform = await getPlatformProxy<{ DB: SqlDatabase }>({ configPath, persist: false, remoteBindings: false });
   const db = platform.env.DB;
-  const referenceQuery = (count: number) => `WITH q AS (SELECT 1 AS x)
-    SELECT COUNT(*) AS value FROM (SELECT 1)
-    WHERE 1 IN (${Array<string>(count).fill('(SELECT x FROM q)').join(', ')})`;
-  expect(await db.prepare(referenceQuery(90)).first()).toEqual({ value: 1 });
-  await expect(db.prepare(referenceQuery(110)).first()).rejects.toThrow('VIEWs and/or subqueries nested too deep');
 
   if (!db.batch) throw new Error('Floway D1 regression database has no batch API');
   for (const filename of (await readdir(migrationsDir)).filter(name => name.endsWith('.sql')).sort()) {

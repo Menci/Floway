@@ -1,6 +1,7 @@
 import { ArrowShuffle24Regular, Database24Regular, Flash24Regular, Pulse24Regular, Timer24Regular } from '@fluentui/react-icons';
 import { useCallback, useId } from 'react';
 
+import { useTranslation } from '../../i18n/translation';
 import { CodexAutoApprovalCard, type CodexModelsPreview } from './codex-auto-approval-card';
 import type { ClientSettingsDraft, DraftOpenAIResponsesRetention } from './draft';
 import {
@@ -9,7 +10,6 @@ import {
   OverridableSelectCard,
   ProtocolOverridableBooleanCard,
 } from './overridable-controls';
-import { useTranslation } from '../../i18n/translation';
 import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
   isOpenAIResponsesRetentionSeconds,

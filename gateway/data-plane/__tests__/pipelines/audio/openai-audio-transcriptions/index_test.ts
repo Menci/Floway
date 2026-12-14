@@ -12,7 +12,7 @@ import {
   makeTestUser,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';

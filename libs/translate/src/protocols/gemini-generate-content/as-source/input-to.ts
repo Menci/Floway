@@ -1,6 +1,3 @@
-import { partitionGeminiGenerateContentTurns, type GeminiGenerateContentConversationTurn as GeminiGenerateContentTurn } from './conversation-turns.ts';
-import type { GeminiGenerateContentSourceAssistantTurn } from './round-trip.ts';
-import { geminiFunctionParameters, geminiResponseSchema } from './schema.ts';
 import type { SourceReading, SourceTurnSlot } from '../../../composition/reading.ts';
 import type {
   IRInputAssistantContentPart,
@@ -18,6 +15,9 @@ import type {
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { generateContentServiceTierToIR } from '../service-tier.ts';
+import { partitionGeminiGenerateContentTurns, type GeminiGenerateContentConversationTurn as GeminiGenerateContentTurn } from './conversation-turns.ts';
+import type { GeminiGenerateContentSourceAssistantTurn } from './round-trip.ts';
+import { geminiFunctionParameters, geminiResponseSchema } from './schema.ts';
 import {
   concatTextValues,
   isTextValue,

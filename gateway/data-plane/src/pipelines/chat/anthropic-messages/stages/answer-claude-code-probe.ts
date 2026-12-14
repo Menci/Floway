@@ -8,11 +8,11 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
+  type AnthropicMessagesPayload,
+  type AnthropicMessagesStreamEventEx,
   createAnthropicMessagesUsage,
   generateAnthropicId,
   toAnthropicMessagesUsageDelta,
-  type AnthropicMessagesPayloadEx,
-  type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import type { TextValue } from '@floway-dev/protocols/common';
 import {
@@ -29,7 +29,7 @@ import {
 const CLAUDE_CODE_USER_AGENT = /^claude-cli\/\d+\.\d+\.\d+/i;
 const PROBE_PROMPTS: ReadonlySet<string> = new Set(['Hi', 'test']);
 
-const soleUserPromptOf = (payload: AnthropicMessagesPayloadEx<TextValue>): string | null => {
+const soleUserPromptOf = (payload: AnthropicMessagesPayload<TextValue>): string | null => {
   if (payload.messages.length !== 1) return null;
   const message = payload.messages[0]!;
   if (message.role !== 'user') return null;
@@ -40,7 +40,7 @@ const soleUserPromptOf = (payload: AnthropicMessagesPayloadEx<TextValue>): strin
   return block.type === 'text' && typeof block.text === 'string' ? block.text : null;
 };
 
-const isClaudeCodeProbe = (payload: AnthropicMessagesPayloadEx<TextValue>, headers: HttpHeaders): boolean => {
+const isClaudeCodeProbe = (payload: AnthropicMessagesPayload<TextValue>, headers: HttpHeaders): boolean => {
   if (payload.max_tokens !== 1) return false;
   if (payload.tools !== undefined) return false;
   const userAgent = getHeader(headers, 'user-agent');
@@ -56,7 +56,7 @@ export const answerClaudeCodeProbeStage = defineStep({
     needs: {
       'inbound.http.headers': required<HttpHeaders>(),
       model: required<UpstreamModel>(),
-      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
     },
   },
   shortCircuit: {

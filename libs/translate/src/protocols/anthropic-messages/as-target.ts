@@ -1,6 +1,3 @@
-import { readAnthropicMessagesErrorBody } from './as-target/error.ts';
-import { readAnthropicMessagesEvents } from './as-target/events.ts';
-import { anthropicMessagesPayloadFromSegments } from './as-target/segmented-request.ts';
 import type { TargetProtocol } from '../../composition/index.ts';
 import type { RestoredAssistantTurn } from '../../composition/reading.ts';
 import { assignCallIds, type PendingCall } from '../../composition/request/call-ids.ts';
@@ -9,6 +6,9 @@ import type { IRInputRequestHeader, IRInputTurn } from '../../ir/input/types.ts'
 import type { InputAssistantTurnFor } from '../../round-trip/input-assistant-turn.ts';
 import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
 import type { TranslateOptions } from '../../types.ts';
+import { readAnthropicMessagesErrorBody } from './as-target/error.ts';
+import { readAnthropicMessagesEvents } from './as-target/events.ts';
+import { anthropicMessagesPayloadFromSegments } from './as-target/segmented-request.ts';
 import type { AnthropicMessagesMessage, AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { TextValue } from '@floway-dev/protocols/common';
 

@@ -3,10 +3,10 @@ import { useCallback, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
-import { GroupIdentity } from './identity';
 import { api, callApi } from '../../api/client';
 import type { ControlPlaneGroup } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
+import { GroupIdentity } from './identity';
 import { HUE_RAIL_GRADIENT, pickDistinctHue } from '@floway-dev/web-lib';
 import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';

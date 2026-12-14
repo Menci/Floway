@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest';
 
-import { CREDIT_BALANCE as BALANCE_BODY, USAGE_TOTALS as USAGE_BODY } from './usage-fixture.ts';
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
 import { ollamaPipelines } from '../src/pipelines/index.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
@@ -9,6 +8,7 @@ import {
   isOllamaUsageEnabled,
   refreshOllamaUsageProbe,
 } from '../src/usage-probe.ts';
+import { CREDIT_BALANCE as BALANCE_BODY, USAGE_TOTALS as USAGE_BODY } from './usage-fixture.ts';
 import { directFetcher, HttpTransportError, type Fetcher } from '@floway-dev/http';
 import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import {

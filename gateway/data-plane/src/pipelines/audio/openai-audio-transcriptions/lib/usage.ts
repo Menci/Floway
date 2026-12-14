@@ -8,10 +8,10 @@ import {
 } from '../../../common/index.ts';
 import type { UsageQuantities } from '@floway-dev/gateway-contracts';
 import { getHeader } from '@floway-dev/pipeline';
+import { parseDecimalString } from '@floway-dev/pricing';
 import {
   isJsonMediaType,
   isRawNumber,
-  parseDecimalString,
   readFiniteJsonNumber,
 } from '@floway-dev/protocols/common';
 import { isOpenAIAudioTranscriptionDoneEvent } from '@floway-dev/protocols/openai-audio';

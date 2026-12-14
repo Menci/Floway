@@ -1,6 +1,6 @@
+import type { AccessRecord } from '../../api/types';
 import { filterPrincipalRecords, principalGroupIds } from './principals';
 import type { ScopeExpressionData } from './scope-expression';
-import type { AccessRecord } from '../../api/types';
 import {
   resolveEffectiveAssignments,
   type AccessPrincipal,

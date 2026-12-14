@@ -1,5 +1,6 @@
+import type { ModelPrefixConfig } from './model-prefix.ts';
 import type { UpstreamOptionOverrides } from './options.ts';
-import type { ModelPrefixConfig } from '@floway-dev/protocols/common';
+import type { ProxyFallbackEntry } from './proxy-fallback-list.ts';
 
 export const ALL_UPSTREAM_KINDS = ['copilot', 'custom', 'azure', 'vertex', 'chatgpt', 'claude-code', 'kimi-code', 'ollama'] as const;
 export type UpstreamKind = typeof ALL_UPSTREAM_KINDS[number];
@@ -19,18 +20,6 @@ export const hasLocalManualCatalog = (kind: UpstreamKind): kind is 'azure' | 've
 
 export const supportsManualModels = (kind: UpstreamKind): kind is 'custom' | 'azure' | 'vertex' | 'ollama' =>
   kind === 'custom' || kind === 'ollama' || hasLocalManualCatalog(kind);
-
-// One entry in `UpstreamRecord.proxyFallbackList`. `id` is the proxy id from
-// the proxies catalog or a built-in transport (`direct_fetch`,
-// `direct_connect`). `colos` is an optional whitelist of location tags
-// (Cloudflare colos / the Node `RUNTIME_LOCATION` env var); when set, the dial
-// layer only attempts this entry from a request that landed in one of the
-// listed locations. Missing means "all locations". An empty array is never
-// persisted — the wire schema rejects it and the repo normalizer strips it.
-export interface ProxyFallbackEntry {
-  id: string;
-  colos?: string[];
-}
 
 // One upstream's persisted record. `config` is a per-upstream opaque payload;
 // `state` is gateway-managed runtime data.
@@ -105,3 +94,17 @@ export const createSnapshotConfigReader = <T>(
     return parsed;
   };
 };
+
+// Thrown when the row a write targets no longer exists. Distinct from a
+// storage failure so a best-effort writer can tolerate the operator having
+// deleted the upstream mid-request, while a write that must not be lost — a
+// rotated refresh token — still propagates.
+export class UpstreamGoneError extends Error {
+  readonly upstreamId: string;
+
+  constructor(upstreamId: string) {
+    super(`Upstream ${upstreamId} disappeared before its state could be written`);
+    this.name = 'UpstreamGoneError';
+    this.upstreamId = upstreamId;
+  }
+}

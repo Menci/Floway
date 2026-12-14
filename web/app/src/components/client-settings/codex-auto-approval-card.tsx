@@ -1,10 +1,10 @@
 import { DeleteRegular, Info16Regular, ShieldCheckmark24Regular } from '@fluentui/react-icons';
 import { useRef, useState } from 'react';
 
-import { formatInheritedLabel } from './overridable-controls';
 import type { ApiResult } from '../../api/client';
 import type { ControlPlaneModel } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
+import { formatInheritedLabel } from './overridable-controls';
 import {
   DEFAULT_CODEX_AUTO_APPROVAL_PATTERN,
   isValidCodexAutoApprovalPattern,

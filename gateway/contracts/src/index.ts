@@ -1,4 +1,22 @@
 export {
+  ALIAS_RULE_BADGE_FIELDS,
+  composeAliasDisplayName,
+  formatAliasRuleBadges,
+  formatAliasRulesInline,
+  type AliasRuleBadge,
+  type AliasRuleBadgeField,
+  type AliasRules,
+  type AliasSelection,
+  type AliasTarget,
+  type AnnouncedMetadata,
+  type ChatAliasRules,
+  type ModelAlias,
+  type ReasoningEffort,
+  type ReasoningSummary,
+  type ServiceTier,
+  type Verbosity,
+} from './aliases.ts';
+export {
   compareApiKeyNames,
   compareApiKeysByName,
   CUSTOM_API_KEY_MAX_LENGTH,
@@ -39,6 +57,11 @@ export {
   type StreamingHttpProtocol,
 } from './client-settings.ts';
 export {
+  PUBLIC_DATA_PLANE_ROUTES,
+  type PublicDataPlaneRoute,
+  type PublicDataPlaneRouteId,
+} from './data-plane-routes.ts';
+export {
   dumpBodyDescriptorSchema,
   dumpBrokerFrameSchema,
   dumpCaptureEnvelopeSchema,
@@ -70,6 +93,10 @@ export {
   isGatewayPath,
   VITE_PROXIED_GATEWAY_PATHS,
 } from './gateway-paths.ts';
+export {
+  percentileFromBuckets,
+  type HistogramBucket,
+} from './histogram-percentile.ts';
 export type {
   PerformanceBucketRow,
   PerformanceDimensions,
@@ -88,10 +115,24 @@ export type {
   PerformanceSlicesResponse,
   PerformanceTelemetryRecord,
 } from './performance-types.ts';
+export {
+  defaultUserPreferences,
+  parseStoredUserPreferences,
+  parseUserPreferences,
+  serializeUserPreferences,
+  SUPPORTED_LANGUAGES,
+  type SupportedLanguage,
+  type UserPreferences,
+} from './preferences.ts';
 export type {
   SerializedBackoffRow,
   SerializedProxyRecord,
 } from './proxy-types.ts';
+export type {
+  PublicModel,
+  PublicModelAliasedFrom,
+  PublicModelsResponse,
+} from './public-models.ts';
 export {
   MILLISECONDS_PER_DAY,
   RETENTION_MAX_SECONDS,
@@ -106,6 +147,22 @@ export type {
   TelemetryOverviewScope,
   TelemetryOverviewSnapshot,
 } from './telemetry-overview-types.ts';
+export {
+  createTelemetryBucket,
+  isTelemetryBucketGranularity,
+  isTelemetryHourlyBucket,
+  parseTelemetryHour,
+  TELEMETRY_HOUR_MS,
+  telemetryBucketGranularities,
+  telemetryBucketHours,
+  telemetryBucketStart,
+  telemetryDayOrdinal,
+  telemetryHourBucketSizes,
+  telemetryHourKey,
+  type TelemetryBucketGranularity,
+  type TelemetryBucketOptions,
+  type TelemetryHourlyBucket,
+} from './telemetry-time.ts';
 export {
   currentHour,
   parsePerformanceOperation,
@@ -131,6 +188,7 @@ export {
   type TokenUsageOverviewBucket,
   type TokenUsageOverviewResponse,
   tokenUsageQuantities,
+  tokenUsageUnattributedUserId,
   type UsageMetricRecord,
   usageMetricRows,
   usageMetrics,
@@ -141,6 +199,10 @@ export {
   type UsageOverviewResult,
   type UsageQuantities,
   type UsageRecord,
+  usageUpstreamDimensionPrefix,
+  usageUpstreamDimensionValue,
+  usageUpstreamFromDimensionValue,
+  usageWithoutUpstreamDimensionValue,
   type WebSearchUsageAction,
   type WebSearchUsageRecord,
 } from './usage-metrics.ts';

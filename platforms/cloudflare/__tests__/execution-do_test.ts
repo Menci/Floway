@@ -5,7 +5,7 @@ import { assertEquals } from '@floway-dev/test-utils';
 
 // Vitest has no workerd; stub the WebSocket and loopback export APIs used here.
 class FakeWebSocket implements WebSocket {
-  readyState = 1;
+  readonly readyState = 1 as const;
   binaryType: BinaryType = 'arraybuffer';
   bufferedAmount = 0;
   extensions = '';

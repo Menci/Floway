@@ -5,10 +5,10 @@ import type { MouseEventHandler, ReactNode } from 'react';
 import { useLinkClickHandler, useLocation, useNavigation } from 'react-router';
 
 import type { AuthUser } from '../../api/auth';
-import { FlowayLogo } from '../logo';
-import { accountPage, dashboardPages, navGroups } from './pages';
 import { useTranslation } from '../../i18n/translation';
 import { useAuthStore } from '../../stores/auth-store';
+import { FlowayLogo } from '../logo';
+import { accountPage, dashboardPages, navGroups } from './pages';
 import { pageNavigation } from '@floway-dev/web-lib';
 import { ConfirmDialog, useDialogInvocation } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';

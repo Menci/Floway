@@ -1,3 +1,10 @@
+import { isJsonObject } from '../common/json.ts';
+import {
+  concatTextValues,
+  isTextValue,
+  isTextValueNonEmpty,
+  type TextValue,
+} from '../common/lazy-text.ts';
 import {
   isJsonOmittedValue,
   writeArrayStartToHashStream,
@@ -12,13 +19,6 @@ import {
   type IncrementalHashStream,
 } from './hash-framing.ts';
 import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
-import { isJsonObject } from '../common/json.ts';
-import {
-  concatTextValues,
-  isTextValue,
-  isTextValueNonEmpty,
-  type TextValue,
-} from '../common/lazy-text.ts';
 
 const checkpointWith = (
   hasher: IncrementalByteHasher,

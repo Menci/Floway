@@ -1,9 +1,9 @@
-import { readOpenAIResponsesErrorBody } from './as-target/error.ts';
-import { readOpenAIResponsesEvents } from './as-target/events.ts';
-import { openaiResponsesPayloadFromSegments } from './as-target/segmented-request.ts';
 import type { TargetProtocol } from '../../composition/index.ts';
 import type { RestoredAssistantTurn } from '../../composition/reading.ts';
 import { assignCallIds, type PendingCall } from '../../composition/request/call-ids.ts';
+import { readOpenAIResponsesErrorBody } from './as-target/error.ts';
+import { readOpenAIResponsesEvents } from './as-target/events.ts';
+import { openaiResponsesPayloadFromSegments } from './as-target/segmented-request.ts';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload, CanonicalOpenAIResponsesInputItem, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 

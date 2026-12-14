@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { apiDocsEndpoints } from '../../../src/components/api-docs/data';
-import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/protocols/common';
+import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/gateway-contracts';
 
 describe('API Docs catalog', () => {
   it('covers every reference route and groups compatibility aliases', () => {

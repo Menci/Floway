@@ -4,7 +4,7 @@ import type { StoreApi } from 'zustand';
 import { getCurrentSession, type AuthUser, type LoginResponse } from '../api/auth';
 import { api, callApiNoContent, type GlobalError } from '../api/client';
 import { clearSessionToken, getSessionToken, onSessionInvalidated, setSessionToken } from '../auth/session';
-import type { UserPreferences } from '@floway-dev/protocols/common';
+import type { UserPreferences } from '@floway-dev/gateway-contracts';
 
 // ../auth/session.ts owns the token. The store holds only what the gateway
 // answered for one, and holds the two together, so a cached user can never be

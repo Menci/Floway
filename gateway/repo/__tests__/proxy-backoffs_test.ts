@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
-import { createSqliteTestDb } from './test-sqlite.ts';
-import { saveUpstreamForTest } from './upstreams.ts';
 import { SqlRepo } from '../src/sql.ts';
 import type { Repo } from '../src/types.ts';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import { InMemoryRepo } from './memory.ts';
+import { createSqliteTestDb } from './test-sqlite.ts';
+import { TEST_PROXY_DIAL_BACKOFF_POLICY } from './testing.ts';
+import { saveUpstreamForTest } from './upstreams.ts';
+import type { UpstreamRecord } from '@floway-dev/upstream-shared';
 
 const customUpstreamRecord = (id: string): UpstreamRecord => ({
   id,
@@ -65,7 +66,7 @@ for (const [backend, makeRepo] of REPO_BACKENDS) {
       await seedPair(repo, 'p', 'u');
       const expected = [60, 120, 240, 480, 960, 1920, 3600, 3600];
       for (let n = 0; n < expected.length; n++) {
-        await repo.proxyBackoffs.recordDialFailure('p', 'u', `failure ${n + 1}`);
+        await repo.proxyBackoffs.recordDialFailure('p', 'u', `failure ${n + 1}`, TEST_PROXY_DIAL_BACKOFF_POLICY);
         const [row] = await repo.proxyBackoffs.listForUpstream('u');
         expect(row!.failCount).toBe(n + 1);
         expect(row!.expiresAt - baseUnix).toBe(expected[n]);
@@ -75,7 +76,7 @@ for (const [backend, makeRepo] of REPO_BACKENDS) {
     it('clears the row on dial success', async () => {
       const repo = await makeRepo();
       await seedPair(repo, 'p', 'u');
-      await repo.proxyBackoffs.recordDialFailure('p', 'u', 'x');
+      await repo.proxyBackoffs.recordDialFailure('p', 'u', 'x', TEST_PROXY_DIAL_BACKOFF_POLICY);
       await repo.proxyBackoffs.recordDialSuccess('p', 'u');
       expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
     });
@@ -83,8 +84,8 @@ for (const [backend, makeRepo] of REPO_BACKENDS) {
     it('rejects a row whose proxy or upstream does not exist', async () => {
       const repo = await makeRepo();
       await seedPair(repo, 'p', 'u');
-      await expect(repo.proxyBackoffs.recordDialFailure('p', 'u_missing', 'x')).rejects.toThrow(/FOREIGN KEY constraint failed/);
-      await expect(repo.proxyBackoffs.recordDialFailure('p_missing', 'u', 'x')).rejects.toThrow(/FOREIGN KEY constraint failed/);
+      await expect(repo.proxyBackoffs.recordDialFailure('p', 'u_missing', 'x', TEST_PROXY_DIAL_BACKOFF_POLICY)).rejects.toThrow(/FOREIGN KEY constraint failed/);
+      await expect(repo.proxyBackoffs.recordDialFailure('p_missing', 'u', 'x', TEST_PROXY_DIAL_BACKOFF_POLICY)).rejects.toThrow(/FOREIGN KEY constraint failed/);
       expect(await repo.proxyBackoffs.listAll()).toEqual([]);
     });
 
@@ -92,7 +93,7 @@ for (const [backend, makeRepo] of REPO_BACKENDS) {
       const repo = await makeRepo();
       for (const [proxyId, upstreamId] of [['p1', 'u1'], ['p1', 'u2'], ['p2', 'u1'], ['p2', 'u2']] as const) {
         await seedPair(repo, proxyId, upstreamId);
-        await repo.proxyBackoffs.recordDialFailure(proxyId, upstreamId, 'x');
+        await repo.proxyBackoffs.recordDialFailure(proxyId, upstreamId, 'x', TEST_PROXY_DIAL_BACKOFF_POLICY);
       }
 
       await repo.upstreams.delete('u1');

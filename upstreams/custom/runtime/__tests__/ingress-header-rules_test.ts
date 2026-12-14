@@ -8,9 +8,9 @@ import {
   type HostScope,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { parseDecisionRequest } from '@floway-dev/protocols/decision';
-import { parseRerankRequest } from '@floway-dev/protocols/rerank';
 import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
+import { parseDecisionRequest } from '@floway-dev/translate/decision';
+import { parseRerankRequest } from '@floway-dev/translate/rerank';
 import {
   toUpstreamSnapshot,
   type UpstreamModelConfig,

@@ -30,6 +30,7 @@ import type {
   PerformanceSliceQuery,
   PerformanceRepo,
   ProxyBackoffRepo,
+  ProxyDialBackoffPolicy,
   ProxyRecord,
   ProxyRepo,
   Repo,
@@ -77,30 +78,41 @@ import {
   AgentSetupTokenCollisionError,
 } from '@floway-dev/gateway-agent-setup';
 import {
+  type AliasSelection,
+  type AnnouncedMetadata,
   assertWebSearchBackendName,
   compareApiKeysByName,
+  defaultUserPreferences,
   parsePerformanceOperation,
   parseStoredClientSettingsOverrides,
+  parseStoredUserPreferences,
   serializeClientSettingsOverrides,
+  serializeUserPreferences,
   usageMetricRows,
-} from '@floway-dev/gateway-contracts';
-import type {
-  ClientSettingsOverrideScope,
-  ClientSettingsOverrides,
-  PerformanceBucketRow,
-  PerformanceDimensions,
-  PerformanceMetric,
-  PerformanceOverviewResult,
-  PerformanceSample,
-  PerformanceTelemetryRecord,
-  UsageMetricRecord,
-  UsageOverviewResult,
-  UsageRecord,
-  WebSearchConfig,
-  WebSearchUsageRecord,
+  type ClientSettingsOverrideScope,
+  type ClientSettingsOverrides,
+  type PerformanceBucketRow,
+  type PerformanceDimensions,
+  type PerformanceMetric,
+  type PerformanceOverviewResult,
+  type PerformanceSample,
+  type PerformanceTelemetryRecord,
+  type UsageMetricRecord,
+  type UsageOverviewResult,
+  type UsageRecord,
+  type UserPreferences,
+  type WebSearchConfig,
+  type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import type { FileStore, SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
-import { addDecimalStrings, canonicalPricingSelectorKey, defaultUserPreferences, parseBillingMetric, parseModelKind, parseNonNegativeDecimalString, parsePricingSelectorKey, parseStoredUserPreferences, serializeUserPreferences, type AliasSelection, type AnnouncedMetadata, type UserPreferences } from '@floway-dev/protocols/common';
+import {
+  addDecimalStrings,
+  canonicalPricingSelectorKey,
+  parseBillingMetric,
+  parseNonNegativeDecimalString,
+  parsePricingSelectorKey,
+} from '@floway-dev/pricing';
+import { parseModelKind } from '@floway-dev/upstream-shared';
 
 interface ApiKeyRow {
   id: string;
@@ -1546,32 +1558,50 @@ const toProxyRecord = (row: ProxyRow): ProxyRecord => ({
   dialTimeoutSeconds: row.dial_timeout_seconds,
 });
 
+export const proxyDialBackoffMaxShift = (policy: ProxyDialBackoffPolicy): number =>
+  Math.ceil(Math.log2(policy.maxDelaySeconds / policy.initialDelaySeconds));
+
 class SqlProxyBackoffRepo implements ProxyBackoffRepo {
   constructor(private db: SqlDatabase) {}
 
-  async recordDialFailure(proxyId: string, upstreamId: string, errorMessage: string): Promise<void> {
+  async recordDialFailure(
+    proxyId: string,
+    upstreamId: string,
+    errorMessage: string,
+    policy: ProxyDialBackoffPolicy,
+  ): Promise<void> {
+    const maxShift = proxyDialBackoffMaxShift(policy);
     const now = Math.floor(Date.now() / 1000);
     // SQLite reads RHS column references at the start of the UPDATE, before
-    // the increment is applied. So `1 << fail_count` resolves against the
-    // pre-increment value, yielding the 60 * 2^(n-1) schedule when this
-    // call records the n-th consecutive failure. The exponent is clamped
-    // at 6 because anything larger already exceeds the 3600s cap and would
-    // risk integer overflow if a runaway proxy stays broken for thousands
-    // of consecutive calls (the JS mirror in memory.ts wraps at 2^31; SQL
-    // is wider but still finite — capping the exponent keeps both impls
-    // bounded by construction).
+    // the increment is applied. So `1 << min(fail_count, maxShift)` resolves
+    // against the pre-increment value, yielding `initialDelaySeconds * 2^(n-1)`
+    // capped at `maxDelaySeconds` when this call records the n-th consecutive
+    // failure. Clamping the shift prevents SQLite 64-bit signed shift overflow
+    // (`1 << 63` wraps negative and `1 << 64` becomes `0`, defeating `min`)
+    // when a broken proxy accumulates many consecutive failures.
     await this.db
       .prepare(
         `INSERT INTO proxy_upstream_backoffs
            (proxy_id, upstream_id, fail_count, expires_at, last_error, last_error_at)
-         VALUES (?, ?, 1, ? + 60, ?, ?)
+         VALUES (?, ?, 1, ? + ?, ?, ?)
          ON CONFLICT (proxy_id, upstream_id) DO UPDATE SET
            fail_count = fail_count + 1,
-           expires_at = ? + min(60 * (1 << min(fail_count, 6)), 3600),
+           expires_at = ? + min(? * (1 << min(fail_count, ?)), ?),
            last_error = excluded.last_error,
            last_error_at = excluded.last_error_at`,
       )
-      .bind(proxyId, upstreamId, now, errorMessage, now, now)
+      .bind(
+        proxyId,
+        upstreamId,
+        now,
+        policy.initialDelaySeconds,
+        errorMessage,
+        now,
+        now,
+        policy.initialDelaySeconds,
+        maxShift,
+        policy.maxDelaySeconds,
+      )
       .run();
   }
 

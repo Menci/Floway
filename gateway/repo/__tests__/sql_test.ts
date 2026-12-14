@@ -1,15 +1,14 @@
 import { test } from 'vitest';
 
+import { SqlRepo } from '../src/sql.ts';
+import { UPSTREAM_STATE_WRITE_ATTEMPTS } from '../src/upstreams/models-sql.ts';
 import { seedModelsCache } from './models-cache-fixture.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
 import { saveUpstreamForTest } from './upstreams.ts';
-import { MODEL_CATALOG_REVISION } from '../src/models-cache-contract.ts';
-import { SqlRepo } from '../src/sql.ts';
-import { UPSTREAM_STATE_WRITE_ATTEMPTS } from '../src/upstreams/models-sql.ts';
 import type { SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
-import type { UpstreamRecord } from '@floway-dev/upstream';
 import { stubUpstreamModel } from '@floway-dev/upstream/testing';
+import type { UpstreamRecord } from '@floway-dev/upstream-shared';
 
 const goodAccount = { chatgptAccountId: 'aid', refresh_token: 'rt_v1', state: 'active' as const, state_updated_at: '2026-01-01T00:00:00Z' };
 const GENERATION = '2026-06-05T00:00:00.000Z';
@@ -45,7 +44,7 @@ test('SQL upstream repo preserves opaque provider data while restoring typed mod
   const inserted = (await fullRepo.upstreams.getById('up_test'))!;
   await seedModelsCache(fullRepo.upstreams, 'up_test', {
     version: inserted.version,
-    revision: MODEL_CATALOG_REVISION,
+    revision: 1,
     fetchedAt: 1_700_000_000_000,
     models: [stubUpstreamModel({
       id: 'cached-model',

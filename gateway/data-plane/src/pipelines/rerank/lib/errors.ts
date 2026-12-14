@@ -9,11 +9,11 @@ import {
   type HostErrorRenderer,
 } from '../../common/index.ts';
 import type { Err } from '@floway-dev/pipeline';
-import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
 import type {
   CohereErrorBodyEx,
   JinaErrorBodyEx,
   RerankErrorBody,
+  RerankSourceProtocol,
   VoyageErrorBodyEx,
 } from '@floway-dev/protocols/rerank';
 import type { OperationError } from '@floway-dev/upstream';

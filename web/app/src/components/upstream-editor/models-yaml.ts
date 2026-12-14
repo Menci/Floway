@@ -1,9 +1,9 @@
 import { parse, stringify } from 'yaml';
 
-import { modelKindsFor } from './endpoints';
 import { i18n } from '../../i18n';
 import type { TFunction } from '../../i18n/translation';
 import { upstreamWebRegistry } from '../../upstreams';
+import { modelKindsFor } from './endpoints';
 import { modelsField, type UpstreamKind, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import type { UpstreamTranslator } from '@floway-dev/upstream-web';
 import { errorMessage } from '@floway-dev/web-lib';

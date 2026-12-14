@@ -1,4 +1,3 @@
-import type { CodexModelMetadata } from './codex.ts';
 import type { UpstreamPipelineMap } from './pipeline/space.ts';
 import type { UpstreamRuntimeRepo } from './repo.ts';
 import type { UpstreamScheduledOptions } from './scheduled.ts';
@@ -19,7 +18,7 @@ export type UpstreamCatalogMode = 'remote' | 'local-manual' | 'hybrid';
 
 // Complete upstream registration for one `UpstreamKind`: static pipeline map
 // for data-plane dispatch plus management hooks (`defaultOptions`, `catalogMode`,
-// `getModels`, optional `runScheduledTask` / `codexModelMetadata`).
+// `getModels`, optional `runScheduledTask`).
 export interface UpstreamRegistration {
   readonly kind: UpstreamKind;
   readonly defaultOptions: UpstreamOptionDefaults;
@@ -30,7 +29,6 @@ export interface UpstreamRegistration {
   readonly getModels: (record: UpstreamRecord, options: UpstreamGetModelsOptions) => Promise<readonly UpstreamModel[]>;
   readonly projectManualModels?: (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]) => readonly UpstreamModel[];
   readonly runScheduledTask?: (record: UpstreamRecord, options: UpstreamScheduledOptions) => Promise<void>;
-  readonly codexModelMetadata?: (model: UpstreamModel) => CodexModelMetadata | undefined;
 }
 
 export interface UpstreamRegistry {

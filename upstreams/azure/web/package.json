@@ -26,12 +26,12 @@
     "@floway-dev/web-i18n": "workspace:*",
     "@floway-dev/web-ui": "workspace:*",
     "@floway-dev/web-winui": "workspace:*",
-    "react": "^19.2.8",
-    "react-hook-form": "^7.83.0"
+    "react": "^19.3.1",
+    "react-hook-form": "^7.93.0"
   },
   "devDependencies": {
     "@floway-dev/upstream-azure-control-plane": "workspace:*",
-    "@types/react": "^19.2.17",
-    "vite": "^8.3.8"
+    "@types/react": "^19.3.3",
+    "vite": "^8.4.3"
   }
 }

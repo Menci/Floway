@@ -6,7 +6,6 @@ import {
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
   createOpenAIResponsesContentHasher,
-  createUpstreamRuntimeRepo,
   type ApiKey,
   type OpenAIResponsesContentHasher,
   type Repo,
@@ -18,12 +17,13 @@ import { createLocalWebSearchService, type LocalWebSearchService } from '@floway
 import type { Fetcher } from '@floway-dev/http';
 import type { ExternalResourceFetcher, FileStore, ImageProcessor } from '@floway-dev/platform';
 import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-responses';
-import type {
-  HttpCapture,
-  UpstreamHttpService,
-  UpstreamResponsesSessionStore,
-  UpstreamServices,
-  UpstreamSnapshot,
+import {
+  createUpstreamRuntimeRepo,
+  type HttpCapture,
+  type UpstreamHttpService,
+  type UpstreamResponsesSessionStore,
+  type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Per-auth content hasher cache so a parent request and its `subRequestServices()`

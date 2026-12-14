@@ -40,7 +40,7 @@ export {
   pricingField,
   publicModelId,
 } from '@floway-dev/upstream-shared';
-export type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream-shared';
+export type { ChatModelInfo, UpstreamModelConfig } from '@floway-dev/upstream-shared';
 
 export { requireDecisionTarget, requireRerankTarget } from '@floway-dev/upstream-shared';
 export type { ModelMetadata, UpstreamModel } from '@floway-dev/upstream-shared';
@@ -59,6 +59,17 @@ export type {
   OAuthDetach,
   OAuthTokenResolution,
 } from './oauth.ts';
+
+export {
+  appendOpaqueTrailer,
+  concatBytes,
+  decodeOpaqueValue,
+  encodeOpaqueValue,
+  MAX_OPAQUE_TRAILER_BYTES,
+  splitOpaqueTrailer,
+  uint16be,
+  type OpaqueValueOrigin,
+} from './opaque-trailer.ts';
 
 export {
   abortedError,
@@ -138,11 +149,6 @@ export type {
   UpstreamResponsesSessionStore,
 } from './responses-session.ts';
 
-export type {
-  CodexModelMetadata,
-  CodexModelSettings,
-} from './codex.ts';
-
 export { upstreamRegistry, upstreamRequiresNetworkForModels } from './registry.ts';
 export type {
   UpstreamGetModelsOptions,
@@ -153,11 +159,19 @@ export {
   ALL_UPSTREAM_KINDS,
   assertUpstreamKind,
   createSnapshotConfigReader,
+  DIRECT_FALLBACK_IDS,
+  isDirectFallbackId,
+  normalizeDisabledPublicModelIds,
+  normalizeProxyFallbackList,
+  normalizeUpstreamHue,
+  parseDisabledPublicModelIdsWire,
   toUpstreamSnapshot,
+  UPSTREAM_HUE_DEGREES,
+  UpstreamGoneError,
 } from '@floway-dev/upstream-shared';
 export type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream-shared';
 
-export { UpstreamGoneError } from './repo.ts';
+export { createUpstreamRuntimeRepo } from './repo.ts';
 export type { UpstreamRuntimeRepo, UpstreamStateRepo } from './repo.ts';
 
 export { runScheduledUsageRefresh } from './scheduled.ts';

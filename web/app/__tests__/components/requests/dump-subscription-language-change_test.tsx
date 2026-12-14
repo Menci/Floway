@@ -2,10 +2,10 @@ import { act } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { record, stubEventSource } from './dump-stream-stub';
 import { flowayTokenStorageKey } from '../../../src/auth/session';
 import { useDumpSubscription } from '../../../src/components/requests/use-dump-subscription';
 import { setLanguage } from '../../../src/i18n';
+import { record, stubEventSource } from './dump-stream-stub';
 import { browserLanguage } from '@floway-dev/web-i18n';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { renderInApp } from '@floway-dev/web-winui/testing';

@@ -1,9 +1,9 @@
+import type { SourceProtocol } from '../../composition/index.ts';
 import { openaiResponsesErrorEventOf } from './as-source/error.ts';
 import { writeOpenAIResponsesEvents } from './as-source/events.ts';
 import { readOpenAIResponsesRequest } from './as-source/input-to.ts';
 import { createRandomOpenAIResponsesResponseId } from './as-source/response-id.ts';
 import { collectOpenAIResponsesReplayContents, findOpenAIResponsesSidecarOccurrences, verifyOpenAIResponsesTurnDigest } from './as-source/round-trip.ts';
-import type { SourceProtocol } from '../../composition/index.ts';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 

@@ -1,10 +1,10 @@
+import type { GatewayServices } from '../space.ts';
 import {
   abortedOperationStreamReason,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
 } from './errors.ts';
 import { createStreamKeepAliveWaiter } from './keepalive.ts';
-import type { GatewayServices } from '../space.ts';
 import {
   createStream,
   err,

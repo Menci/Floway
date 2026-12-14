@@ -1,15 +1,19 @@
 import { z } from 'zod';
 
-import { normalizeDisabledPublicModelIds, UPSTREAM_HUE_DEGREES } from '@floway-dev/gateway-repo';
+import { parseNonNegativeDecimalString } from '@floway-dev/pricing';
+import { RERANK_PROTOCOLS } from '@floway-dev/protocols/rerank';
+import {
+  normalizeDisabledPublicModelIds,
+  parseOptionOverridesWire,
+  UPSTREAM_HUE_DEGREES,
+  type UpstreamOptionOverrides,
+} from '@floway-dev/upstream';
 import {
   kindForEndpoints,
   MODEL_KINDS,
   MODEL_PREFIX_MAX_LENGTH,
   MODEL_PREFIX_REGEX,
-  parseNonNegativeDecimalString,
-  RERANK_PROTOCOLS,
-} from '@floway-dev/protocols/common';
-import { parseOptionOverridesWire, type UpstreamOptionOverrides } from '@floway-dev/upstream';
+} from '@floway-dev/upstream-shared';
 
 // Reuse the runtime parseOptionOverridesWire so unknown-id and type errors
 // carry the canonical messages. The transform keeps the schema-validated

@@ -1,4 +1,3 @@
-import { transportError, type OperationError } from './error.ts';
 import {
   decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
@@ -8,6 +7,7 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
 } from '../http/types.ts';
+import { transportError, type OperationError } from './error.ts';
 import {
   getHeader,
   ok,
@@ -15,12 +15,12 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import {
-  decodeAnthropicError,
-  decodeAnthropicMessagesStream,
   type AnthropicErrorBodyEx,
   type AnthropicMessagesCountTokensResultEx,
-  type AnthropicMessagesPayloadEx,
+  type AnthropicMessagesPayload,
   type AnthropicMessagesStreamEventEx,
+  decodeAnthropicError,
+  decodeAnthropicMessagesStream,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
   decodeOpenAIError,
@@ -34,16 +34,11 @@ import {
   type TextValue,
 } from '@floway-dev/protocols/common';
 import {
-  parseDecisionResponse,
-  type CanonicalDecisionRequest,
-  type CanonicalDecisionResponse,
-} from '@floway-dev/protocols/decision';
-import {
   decodeGeminiGenerateContentError,
   decodeGeminiGenerateContentStream,
   type GeminiGenerateContentCountTokensResult,
   type GeminiGenerateContentErrorResponse,
-  type GeminiGenerateContentPayloadEx,
+  type GeminiGenerateContentPayload,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
@@ -81,12 +76,17 @@ import {
   type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
+import type { RerankErrorBody } from '@floway-dev/protocols/rerank';
+import {
+  parseDecisionResponse,
+  type CanonicalDecisionRequest,
+  type CanonicalDecisionResponse,
+} from '@floway-dev/translate/decision';
 import {
   parseRerankResponse,
   type CanonicalRerankRequest,
   type CanonicalRerankResponse,
-  type RerankErrorBody,
-} from '@floway-dev/protocols/rerank';
+} from '@floway-dev/translate/rerank';
 import {
   requireDecisionTarget,
   requireRerankTarget,
@@ -123,7 +123,7 @@ export interface ProtocolOpMap {
   };
   readonly anthropicMessages: {
     readonly request: {
-      payload: AnthropicMessagesPayloadEx<TextValue>;
+      payload: AnthropicMessagesPayload<TextValue>;
       anthropicBeta: readonly string[];
     };
     readonly response: Stream<AnthropicMessagesStreamEventEx, OperationStreamError>;
@@ -131,19 +131,19 @@ export interface ProtocolOpMap {
   };
   readonly anthropicMessagesCountTokens: {
     readonly request: {
-      payload: AnthropicMessagesPayloadEx<TextValue>;
+      payload: AnthropicMessagesPayload<TextValue>;
       anthropicBeta: readonly string[];
     };
     readonly response: AnthropicMessagesCountTokensResultEx;
     readonly error: AnthropicErrorBodyEx;
   };
   readonly geminiGenerateContent: {
-    readonly request: { payload: GeminiGenerateContentPayloadEx<TextValue> };
+    readonly request: { payload: GeminiGenerateContentPayload<TextValue> };
     readonly response: Stream<GeminiGenerateContentStreamEvent, OperationStreamError>;
     readonly error: GeminiGenerateContentErrorResponse;
   };
   readonly geminiGenerateContentCountTokens: {
-    readonly request: { payload: GeminiGenerateContentPayloadEx<TextValue> };
+    readonly request: { payload: GeminiGenerateContentPayload<TextValue> };
     readonly response: GeminiGenerateContentCountTokensResult;
     readonly error: GeminiGenerateContentErrorResponse;
   };

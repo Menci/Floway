@@ -8,9 +8,17 @@
       "import": "./src/index.ts",
       "types": "./src/index.ts"
     },
+    "./decision": {
+      "import": "./src/decision/index.ts",
+      "types": "./src/decision/index.ts"
+    },
     "./lowering": {
       "import": "./src/lowering/index.ts",
       "types": "./src/lowering/index.ts"
+    },
+    "./rerank": {
+      "import": "./src/rerank/index.ts",
+      "types": "./src/rerank/index.ts"
     }
   },
   "scripts": {

@@ -1,6 +1,11 @@
 import { upstreamWebRegistry } from '../../upstreams';
-import type { DecisionTarget, ModelEndpoints, ModelKind, RerankTarget } from '@floway-dev/protocols/common';
-import type { UpstreamKind } from '@floway-dev/upstream-shared';
+import type {
+  DecisionTarget,
+  ModelEndpoints,
+  ModelKind,
+  RerankTarget,
+  UpstreamKind,
+} from '@floway-dev/upstream-shared';
 import {
   CHAT_ENDPOINT_KEYS,
   endpointOptionsFor,

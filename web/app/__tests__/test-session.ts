@@ -1,5 +1,5 @@
 import { useAuthStore } from '../src/stores/auth-store';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 
 // Components that read the signed-in account's preferences need a session to
 // read. A suite that exercises the session itself leaves this alone.

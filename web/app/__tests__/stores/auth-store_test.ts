@@ -19,7 +19,7 @@ vi.mock('../../src/api/client', async importOriginal => ({
 import { authFetch } from '../../src/api/client';
 import { getSessionToken, setSessionToken } from '../../src/auth/session';
 import { useAuthStore } from '../../src/stores/auth-store';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 
 const oldUser = { id: 1, username: 'old', isAdmin: true, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } };

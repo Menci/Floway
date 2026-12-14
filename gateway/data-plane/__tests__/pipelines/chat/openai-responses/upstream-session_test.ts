@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { invokeHttpEntry, seedUpstreamModel } from './fixtures.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
@@ -9,18 +8,22 @@ import {
   makeTestUpstreamModel,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
+import { invokeHttpEntry, seedUpstreamModel } from './fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
 import { createStream, ok, type Result } from '@floway-dev/pipeline';
 import {
+  type AnthropicMessagesPayload,
+  type AnthropicMessagesStreamEventEx,
   createAnthropicMessagesUsage,
   toAnthropicMessagesUsageDeltaEx,
-  type AnthropicMessagesPayloadEx,
-  type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import { encodeBase64, isLazyText, type TextValue } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentPayloadEx, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
+import type {
+  GeminiGenerateContentPayload,
+  GeminiGenerateContentStreamEvent,
+} from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesOutputItemEx } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, MemoryFileStore, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
@@ -549,8 +552,8 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
     for (let i = 0; i < imageBytes.length; i++) imageBytes[i] = (i * 17 + 9) & 0xff;
     const largeImageUrl = `data:image/png;base64,${encodeBase64(imageBytes)}`;
 
-    const seenAnthropic: AnthropicMessagesPayloadEx<TextValue>[] = [];
-    const seenGemini: GeminiGenerateContentPayloadEx<TextValue>[] = [];
+    const seenAnthropic: AnthropicMessagesPayload<TextValue>[] = [];
+    const seenGemini: GeminiGenerateContentPayload<TextValue>[] = [];
     const seenChat: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
     const getSpy = vi.spyOn(files, 'get');
 

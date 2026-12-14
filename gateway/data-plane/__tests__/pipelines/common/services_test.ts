@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  createTestPipelineEnv,
-  makeTestApiKey,
-  makeTestUpstreamSnapshot,
-} from './test-fixtures.ts';
-import {
   affinityCodecFor,
   sidecarCodecFactoryFor,
 } from '../../../src/pipelines/chat/common/index.ts';
 import { createGatewayServices } from '../../../src/pipelines/common/services.ts';
+import {
+  createTestPipelineEnv,
+  makeTestApiKey,
+  makeTestUpstreamSnapshot,
+} from './test-fixtures.ts';
 import { createOnDemandFetcherFactory } from '@floway-dev/gateway-dial';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';

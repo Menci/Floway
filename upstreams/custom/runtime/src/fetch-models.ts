@@ -17,8 +17,18 @@
 import type { CustomUpstreamConfig } from './config.ts';
 import { customFetchModels } from './fetch.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { BILLING_METRICS, canonicalizePricingSelector, type BillingMetric, type ModelKind, type ModelPricing, type OpaqueBlobCompatibilityScope, parseNonNegativeDecimalString, type PriceVector, type PricingSelector, validateModelPricing } from '@floway-dev/protocols/common';
-import { chatField, fetchUpstreamModels, type UpstreamChatModelConfig, opaqueBlobCompatibilityScopeField } from '@floway-dev/upstream';
+import {
+  BILLING_METRICS,
+  type BillingMetric,
+  canonicalizePricingSelector,
+  type ModelPricing,
+  parseNonNegativeDecimalString,
+  type PriceVector,
+  type PricingSelector,
+  validateModelPricing,
+} from '@floway-dev/pricing';
+import { chatField, fetchUpstreamModels, type ChatModelInfo, opaqueBlobCompatibilityScopeField } from '@floway-dev/upstream';
+import type { ModelKind, OpaqueBlobCompatibilityScope } from '@floway-dev/upstream-shared';
 
 export interface CustomRawModel {
   id: string;
@@ -42,7 +52,7 @@ export interface CustomRawModel {
   kind?: ModelKind;
   // Optional chat metadata from Floway-shaped upstreams; absent on plain
   // OpenAI-compat upstreams.
-  chat?: UpstreamChatModelConfig;
+  chat?: ChatModelInfo;
   opaqueBlobCompatibilityScope?: OpaqueBlobCompatibilityScope;
 }
 

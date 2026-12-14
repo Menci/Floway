@@ -3,6 +3,9 @@ import { useCallback, useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
+import { api, callApi } from '../../api/client';
+import type { ProxyRecord, BackoffRow } from '../../api/types';
+import { useTranslation } from '../../i18n/translation';
 import { ProxyBackoffPanel } from './backoff-panel';
 import {
   defaultsFor,
@@ -14,9 +17,6 @@ import {
   type ProxyFormValues,
 } from './config';
 import { ProxyForm, type ProxyTestResult } from './form';
-import { api, callApi } from '../../api/client';
-import type { ProxyRecord, BackoffRow } from '../../api/types';
-import { useTranslation } from '../../i18n/translation';
 import type { ProxyConfig } from '@floway-dev/proxy-shared';
 import { DialogShell, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';

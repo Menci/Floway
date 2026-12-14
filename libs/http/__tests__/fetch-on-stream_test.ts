@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { makeFakeDuplex } from './test-utils.ts';
 import { fetchOnStream } from '../src/fetch-on-stream.ts';
+import { makeFakeDuplex } from './test-utils.ts';
 
 const decodeAscii = (b: Uint8Array): string => new TextDecoder().decode(b);
 

@@ -1,7 +1,7 @@
 import type { InferResponseType } from 'hono/client';
 
 import { api, callApi, type ApiResult } from './client';
-import type { UserPreferences } from '@floway-dev/protocols/common';
+import type { UserPreferences } from '@floway-dev/gateway-contracts';
 
 type MeResponse = InferResponseType<typeof api.auth.me.$get, 200>;
 export type LoginResponse = InferResponseType<typeof api.auth.login.$post, 200>;

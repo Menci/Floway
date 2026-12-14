@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { createTestSidecarCodec } from './sidecar-codec.ts';
 import { ROUND_TRIP_SIDECAR_VERSION, decodeRoundTripSidecar, encodeRoundTripSidecar, type RoundTripSidecar } from '../../src/round-trip/sidecar.ts';
+import { createTestSidecarCodec } from './sidecar-codec.ts';
 
 const envelope: RoundTripSidecar<'openaiChatCompletions'> = {
   v: ROUND_TRIP_SIDECAR_VERSION,

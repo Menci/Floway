@@ -1,6 +1,6 @@
-import { TranslateInputException } from './input-error.ts';
 import type { IRInputCustomToolFormat } from '../ir/input/types.ts';
 import { buildCustomToolInputSchema as buildWrappedCustomToolInputSchema } from '../lowering/custom-tool.ts';
+import { TranslateInputException } from './input-error.ts';
 
 export const requireKnownCustomToolFormat = (format: IRInputCustomToolFormat | undefined): Exclude<IRInputCustomToolFormat, { type: 'unrecognized' }> | undefined => {
   if (format?.type === 'unrecognized') throw new TranslateInputException('Cannot translate an unrecognized custom tool format.');

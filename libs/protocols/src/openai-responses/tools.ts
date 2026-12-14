@@ -1,5 +1,5 @@
-import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesTool } from './index.ts';
 import type { TextValue } from '../common/lazy-text.ts';
+import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesTool } from './index.ts';
 
 // `web_search` ships under four equivalent type values (current + dated
 // + preview + dated-preview). All four name the same hosted tool. The

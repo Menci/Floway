@@ -1,5 +1,3 @@
-import { sidecarCodecFactoryFor } from './codecs.ts';
-import { SidecarDomain } from './sidecar-codec.ts';
 import {
   protocolError,
   serializeBufferedHttpResponseBody,
@@ -10,6 +8,8 @@ import type {
   ChatTargetApi,
   UpstreamTranslationMeta,
 } from '../target.ts';
+import { sidecarCodecFactoryFor } from './codecs.ts';
+import { SidecarDomain } from './sidecar-codec.ts';
 import type { DumpTargetApi } from '@floway-dev/gateway-contracts';
 import {
   createStream,

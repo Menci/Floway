@@ -7,9 +7,9 @@ import {
   requestApp,
   setupAppTest,
 } from '../test-utils/app.ts';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import type { StoredUpstreamRecord } from '@floway-dev/gateway-repo';
-import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
+import { seedModelsCache, saveUpstreamForTest, TEST_PROXY_DIAL_BACKOFF_POLICY } from '@floway-dev/gateway-repo/testing';
 import { flushBackground } from '@floway-dev/gateway-runtime/testing';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
@@ -343,8 +343,8 @@ test('DELETE /api/upstreams cascades to that upstream\'s proxy backoff rows', as
   const sibling = await requestApp('/api/upstreams', authed(adminSession, createBody({ name: 'Sibling', proxy_fallback_list: [{ id: 'p_a' }] })));
   const kept = (await sibling.json()) as { id: string };
 
-  await repo.proxyBackoffs.recordDialFailure('p_a', created.id, 'tcp refused');
-  await repo.proxyBackoffs.recordDialFailure('p_a', kept.id, 'tcp refused');
+  await repo.proxyBackoffs.recordDialFailure('p_a', created.id, 'tcp refused', TEST_PROXY_DIAL_BACKOFF_POLICY);
+  await repo.proxyBackoffs.recordDialFailure('p_a', kept.id, 'tcp refused', TEST_PROXY_DIAL_BACKOFF_POLICY);
   assertEquals((await repo.proxyBackoffs.listAll()).length, 2);
 
   const del = await requestApp(`/api/upstreams/${created.id}`, {

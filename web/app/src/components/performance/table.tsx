@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 
+import { useTranslation } from '../../i18n/translation';
 import {
   performancePercentileTailOf,
   performanceSortDirectionForKey,
@@ -12,7 +13,6 @@ import {
   type PerformanceTableSort,
   type PerformanceTableSortKey,
 } from './overview';
-import { useTranslation } from '../../i18n/translation';
 import { compareApiKeysByName } from '@floway-dev/gateway-contracts';
 import { SeriesIncludesText } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';

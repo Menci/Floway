@@ -1,8 +1,8 @@
 // Snake_case wire ↔ camelCase record conversion for model aliases. The wire
-// shape (`ModelAlias`) lives in `@floway-dev/protocols/common`.
+// shape (`ModelAlias`) lives in `@floway-dev/gateway-contracts`.
 
+import type { ModelAlias } from '@floway-dev/gateway-contracts';
 import type { ModelAliasRecord } from '@floway-dev/gateway-repo';
-import type { ModelAlias } from '@floway-dev/protocols/common';
 
 export const recordToWire = (record: ModelAliasRecord): ModelAlias => ({
   id: record.id,

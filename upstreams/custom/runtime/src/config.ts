@@ -19,13 +19,13 @@
 // path is part of the fetch toggle (`modelsFetch.endpoint`), not a generic
 // path override, because it only matters when fetching is enabled.
 
-import type { ModelEndpoints } from '@floway-dev/protocols/common';
 import { createSnapshotConfigReader, endpointsField, modelsField, validateUpstreamPath, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import {
   CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   customIngressHeaderNameIssue,
   isCustomIngressHeaderValue,
 } from '@floway-dev/upstream-custom-shared';
+import type { ModelEndpoints } from '@floway-dev/upstream-shared';
 
 // Logical endpoints the admin may override. Sub-paths (the messages
 // count-tokens endpoint, the responses compact endpoint) and the catalog

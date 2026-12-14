@@ -381,7 +381,12 @@ export const monospaceSizingRule = {
 };
 
 export const monospaceEslintPlugin = {
+  meta: {
+    name: 'floway',
+  },
   rules: {
     'monospace-sizing': monospaceSizingRule,
   },
 };
+
+export default monospaceEslintPlugin;

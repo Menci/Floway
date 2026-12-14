@@ -12,7 +12,9 @@
   "dependencies": {
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
-    "@floway-dev/upstream": "workspace:*"
+    "@floway-dev/translate": "workspace:*",
+    "@floway-dev/upstream": "workspace:*",
+    "@floway-dev/upstream-shared": "workspace:*"
   },
   "devDependencies": {
     "@floway-dev/http": "workspace:*",

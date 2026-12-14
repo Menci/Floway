@@ -9,12 +9,14 @@ import { customFilterInboundHeadersStage } from './stages/filter-inbound-headers
 import { customNormalizeGeminiModelStage } from './stages/normalize-gemini-model.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import type { TextValue } from '@floway-dev/protocols/common';
-import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
+import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
-import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
+import { DEFAULT_RERANK_PATHS } from '@floway-dev/protocols/rerank';
+import { serializeDecisionRequest } from '@floway-dev/translate/decision';
+import { serializeRerankRequest } from '@floway-dev/translate/rerank';
 import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,

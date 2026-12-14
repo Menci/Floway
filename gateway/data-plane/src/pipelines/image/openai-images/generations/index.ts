@@ -1,4 +1,3 @@
-import { parseOpenAIImagesGenerationsHttpStage } from './stages/parse-http.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -19,6 +18,7 @@ import {
 } from '../../../common/lib/openai-errors.ts';
 import { openaiImagesUsageOptions } from '../lib/usage.ts';
 import { createEncodeOpenAIImagesResponseStage } from '../stages/encode-protocol-response.ts';
+import { parseOpenAIImagesGenerationsHttpStage } from './stages/parse-http.ts';
 import { compose } from '@floway-dev/pipeline';
 import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';

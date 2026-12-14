@@ -4,14 +4,15 @@
 // the client's own telemetry headers, while every other caller receives
 // Floway's public OpenAI/Anthropic superset.
 
-import { serveGeminiModels } from './gemini.ts';
-import { isOmpUserAgent, toOmpCatalog } from './omp-catalog.ts';
-import { isPiUserAgent, toPiCatalog } from './pi-catalog.ts';
 import { isCodexUserAgent } from '../codex/catalog.ts';
 import { loadCodexCatalog } from '../codex/models.ts';
 import { toInternalDebugError } from '../shared/internal-error.ts';
+import { serveGeminiModels } from './gemini.ts';
+import { isOmpUserAgent, toOmpCatalog } from './omp-catalog.ts';
+import { isPiUserAgent, toPiCatalog } from './pi-catalog.ts';
 import { agentSetupProviderSchema, InvalidAgentSetupEndpointError, normalizeAgentSetupEndpoint } from '@floway-dev/gateway-agent-setup-shared';
 import { loadModels } from '@floway-dev/gateway-catalog';
+import type { PublicModelsResponse } from '@floway-dev/gateway-contracts';
 import {
   clientSettingsFromContext,
   effectiveUpstreamIdsFromContext,
@@ -19,7 +20,6 @@ import {
   userFromContext,
   type AuthedContext,
 } from '@floway-dev/gateway-runtime';
-import type { PublicModelsResponse } from '@floway-dev/protocols/common';
 
 // Anthropic's official /v1/models shape — `{data, first_id, has_more,
 // last_id}` with `ModelInfo` rows — served to Claude Code CLI's `/model`

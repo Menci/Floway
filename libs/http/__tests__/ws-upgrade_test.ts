@@ -8,8 +8,8 @@
 import { sha1 } from '@noble/hashes/legacy.js';
 import { describe, expect, it } from 'vitest';
 
-import { makeFakeDuplex } from './test-utils.ts';
 import { wsUpgradeAndFrame } from '../src/ws-upgrade.ts';
+import { makeFakeDuplex } from './test-utils.ts';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 

@@ -1,6 +1,6 @@
-import { GroupIdentity } from './identity';
 import { useTranslation } from '../../i18n/translation';
 import type { DirectoryGroupOption } from '../users/directory';
+import { GroupIdentity } from './identity';
 import { FieldClearIcon, TagCombobox } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

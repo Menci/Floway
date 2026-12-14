@@ -1,6 +1,6 @@
-import type { IRAbsent } from './absent.ts';
 import type { TextRange } from '../../shared/text-range.ts';
 import type { JSONValueOf } from '../common/json.ts';
+import type { IRAbsent } from './absent.ts';
 
 // All
 export type IROutputValue = JSONValueOf<IRAbsent>;

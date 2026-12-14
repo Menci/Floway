@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
+import { SqlRepo } from '../src/sql.ts';
 import { InMemoryRepo } from './memory.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
-import { SqlRepo } from '../src/sql.ts';
 
 describe.each([
   ['memory', () => Promise.resolve(new InMemoryRepo())],
