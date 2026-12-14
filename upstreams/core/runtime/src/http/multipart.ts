@@ -40,14 +40,14 @@ const validateMediaType = (mediaType: string): string => {
   return mediaType;
 };
 
-// 128-bit cryptographic random boundary matches WHATWG FormData / Undici
-// without scanning multi-megabyte binary uploads for collisions (< 1e-31).
+// 128-bit cryptographic random hex boundary (matching httpx / RFC 7578) avoids
+// gateway-identifying prefixes and eliminates scanning multi-megabyte binary
+// uploads for collisions (< 1e-31).
+// https://github.com/encode/httpx/blob/e347fb5e93b91f7cf63a575f595f33db8d90fe20/httpx/_multipart.py#L235-L236
 const randomBoundary = (): string => {
   const random = new Uint8Array(16);
   crypto.getRandomValues(random);
-  let hex = '';
-  for (const byte of random) hex += byte.toString(16).padStart(2, '0');
-  return `----FlowayFormBoundary${hex}`;
+  return encodeHex(random);
 };
 
 const openLazyMultipartStream = (
