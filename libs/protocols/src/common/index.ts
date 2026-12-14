@@ -5,7 +5,6 @@ export * from './usage.ts';
 export * from './lazy-text.ts';
 export * from './canonical-json.ts';
 export * from './openai-stream.ts';
-export * from './opaque-value.ts';
 export * from './sse.ts';
 export * from './parse-sse.ts';
 export {

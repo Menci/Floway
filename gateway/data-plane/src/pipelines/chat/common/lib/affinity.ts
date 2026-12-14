@@ -14,8 +14,9 @@ import {
   splitOpaqueTrailer,
   uint16be,
   type OpaqueValueOrigin,
-} from '@floway-dev/protocols/common';
-import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
+  type UpstreamModel,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
 import {
   materializeOpaqueBlobCompatibilityIdentity,
   type OpaqueBlobCompatibilityIdentity,

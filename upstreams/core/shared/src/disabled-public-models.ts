@@ -1,7 +1,7 @@
-// Defensive copy of `disabledPublicModelIds`: trimmed, with empty entries
-// dropped and duplicates removed while preserving first-seen order. The
-// re-validation of element types is the only line of defense on the
-// in-memory clone path (the SQL read and import paths validate first).
+// Returns a trimmed, deduplicated copy of `disabledPublicModelIds` in
+// first-seen order. Element types are checked at runtime despite the
+// `readonly string[]` signature because callers may pass unchecked decoded JSON
+// or cloned arrays.
 export const normalizeDisabledPublicModelIds = (ids: readonly string[]): string[] => {
   const seen = new Set<string>();
   const result: string[] = [];

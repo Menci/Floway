@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { resolveUsagePricing, type StoredUpstream } from '../../src/backfill-usage-pricing/pricing.ts';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import { assertEquals } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
 

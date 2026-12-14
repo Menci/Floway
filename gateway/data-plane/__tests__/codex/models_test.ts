@@ -1,20 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
 import { assembleCodexCatalog } from '../../src/codex/models.ts';
-import type { AddressableIdEntry, CatalogUpstreamMeta, InternalModel } from '@floway-dev/gateway-catalog';
-import type { CodexModelMetadata, UpstreamRegistration } from '@floway-dev/upstream';
-import {
-  createMockUpstreamRegistration,
-  installMockUpstreamRegistrations,
-  stubUpstreamModel,
-} from '@floway-dev/upstream/testing';
-
-const meta = (id: string, kind: CatalogUpstreamMeta['kind']): CatalogUpstreamMeta => ({
-  id,
-  kind,
-  name: id,
-  hue: 210,
-});
+import type { AddressableIdEntry, InternalModel } from '@floway-dev/gateway-catalog';
 
 const bundled = {
   models: [
@@ -33,41 +20,17 @@ const chat = (id: string, displayName?: string, ctx = 100000): InternalModel => 
   endpoints: { openaiChatCompletions: {} },
 });
 
-const entry = (
-  model: InternalModel,
-  unlisted?: true,
-  contributions: AddressableIdEntry['contributions'] = [],
-): AddressableIdEntry => ({
+const entry = (model: InternalModel, unlisted?: true): AddressableIdEntry => ({
   id: model.id,
   unlisted,
   model,
-  upstreams: contributions.map(c => c.upstream),
-  contributions,
+  upstreams: [],
+  contributions: [],
 });
 
 const entries = (...models: InternalModel[]): AddressableIdEntry[] => models.map(m => entry(m));
 
 describe('assembleCodexCatalog', () => {
-  let previousRegistrations: readonly UpstreamRegistration[] | undefined;
-
-  beforeEach(() => {
-    previousRegistrations = installMockUpstreamRegistrations([
-      createMockUpstreamRegistration({ kind: 'custom' }),
-      createMockUpstreamRegistration({ kind: 'copilot', catalogMode: 'remote' }),
-      createMockUpstreamRegistration({
-        kind: 'chatgpt',
-        catalogMode: 'remote',
-        codexModelMetadata: model => model.upstreamData as CodexModelMetadata,
-      }),
-    ]);
-  });
-
-  afterEach(() => {
-    if (previousRegistrations !== undefined) {
-      installMockUpstreamRegistrations(previousRegistrations);
-    }
-  });
-
   test('leaves auto_review_model_override null by default and matches custom rules against exact public slugs', () => {
     const approvalModel = chat('codex-auto-review');
     const catalog = {
@@ -83,69 +46,6 @@ describe('assembleCodexCatalog', () => {
     expect(overrides(entry(approvalModel))).toEqual([null, null, null, null]);
     expect(overrides(entry(approvalModel), [approvalModel.id])).toEqual([approvalModel.id, approvalModel.id, approvalModel.id, approvalModel.id]);
     expect(overrides(entry(approvalModel, true), [approvalModel.id])).toEqual([null, null, null]);
-  });
-
-  test('uses the primary metadata provider default for a prefixed model without a matching client entry', () => {
-    const provider = meta('primary', 'chatgpt');
-    const model = chat('codex/future-model', 'Future', 600000);
-    const out = assembleCodexCatalog(bundled, [entry(model, undefined, [{
-      upstream: provider,
-      model: stubUpstreamModel({
-        limits: { max_context_window_tokens: 600000 },
-        upstreamData: { context_window: 80000, max_context_window: 600000 } satisfies CodexModelMetadata,
-      }),
-    }])]);
-    expect(out.models[0]).toMatchObject({ slug: 'codex/future-model', context_window: 80000, max_context_window: 600000 });
-  });
-
-  test('a secondary metadata provider cannot replace the primary provider budget', () => {
-    const primary = meta('primary', 'copilot');
-    const secondary = meta('secondary', 'chatgpt');
-    const model = chat('gpt-5.5', 'Primary', 200000);
-    const out = assembleCodexCatalog(bundled, [entry(model, undefined, [
-      { upstream: primary, model: stubUpstreamModel({ limits: { max_context_window_tokens: 200000 } }) },
-      {
-        upstream: secondary,
-        model: stubUpstreamModel({
-          limits: { max_context_window_tokens: 872000 },
-          upstreamData: { context_window: 272000, max_context_window: 872000 } satisfies CodexModelMetadata,
-        }),
-      },
-    ])]);
-    expect(out.models[0]).toMatchObject({ context_window: 200000, max_context_window: 200000 });
-  });
-
-  test.each([
-    { metadata: { context_window: 100000 } satisfies CodexModelMetadata, expected: [] },
-    { metadata: { context_window: 100000, service_tiers: [] } satisfies CodexModelMetadata, expected: [] },
-    {
-      metadata: {
-        context_window: 100000,
-        service_tiers: [{ id: 'priority', name: 'Fast', description: '' }],
-      } satisfies CodexModelMetadata,
-      expected: ['priority'],
-    },
-    {
-      metadata: {
-        context_window: 100000,
-        service_tiers: [{ id: 'ultrafast', name: 'Ultrafast', description: '' }],
-      } satisfies CodexModelMetadata,
-      expected: ['ultrafast'],
-    },
-  ])('only lists tiers shared with the metadata provider $metadata, in either routing order', ({ metadata, expected }) => {
-    const native = meta('native', 'custom');
-    const subscription = meta('subscription', 'chatgpt');
-    const pricing = { entries: ['priority', 'ultrafast'].map(serviceTier => ({ selector: { serviceTier }, rates: { input_tokens: '1' } })) };
-    const model: InternalModel = { ...chat('shared'), pricing };
-    const nativeContrib = { upstream: native, model: stubUpstreamModel({ pricing, endpoints: { openaiResponses: {} } }) };
-    const subContrib = { upstream: subscription, model: stubUpstreamModel({ upstreamData: metadata }) };
-    for (const contributions of [[nativeContrib, subContrib], [subContrib, nativeContrib]]) {
-      const [row] = assembleCodexCatalog(bundled, [entry(model, undefined, contributions)]).models;
-      expect(row.service_tiers?.map(tier => tier.id)).toEqual(expected);
-      expect(row.additional_speed_tiers).toEqual(expected.some(id => id === 'priority') ? ['fast'] : []);
-    }
-    const unpricedNative = { upstream: native, model: stubUpstreamModel({ endpoints: { openaiResponses: {} } }) };
-    expect(assembleCodexCatalog(bundled, [entry(model, undefined, [subContrib, unpricedNative])]).models[0].service_tiers).toEqual([]);
   });
 
   test('leaf-first segment match: trailing leaf beats colliding earlier segments', () => {
@@ -184,5 +84,13 @@ describe('assembleCodexCatalog', () => {
     };
     const out = assembleCodexCatalog(bundled, entries(im));
     expect(out.models[0].service_tiers).toEqual([{ id: 'priority', name: 'Fast', description: '1.5x speed' }]);
+  });
+
+  test('clears bundled additional_speed_tiers when no priority service tier is priced', () => {
+    const out = assembleCodexCatalog({
+      models: [{ ...bundled.models[0]!, additional_speed_tiers: ['fast'] }],
+    }, entries(chat('gpt-5.5')));
+    expect(out.models[0].service_tiers).toEqual([]);
+    expect(out.models[0].additional_speed_tiers).toEqual([]);
   });
 });

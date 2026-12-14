@@ -105,8 +105,9 @@ describe('chatgptUpstreamRegistration', () => {
     const models = await chatgptUpstreamRegistration.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
     expect(models.map(m => m.id)).toEqual(['gpt-5.4', 'codex-auto-review', 'gpt-image-2']);
     expect(models[0].endpoints).toEqual({ openaiResponses: {} });
-    expect(models[0].upstreamData).toEqual({ contextWindow: 272000, useResponsesLite: false });
-    expect(models[1].upstreamData).toEqual({ contextWindow: 272000, useResponsesLite: true });
+    expect(models[0].limits).toEqual({ max_context_window_tokens: 1000000 });
+    expect(models[0].upstreamData).toEqual({ useResponsesLite: false });
+    expect(models[1].upstreamData).toEqual({ useResponsesLite: true });
     expect(models[2]).toMatchObject({ kind: 'image', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } });
     expect(models[0].options.openaiResponsesStore).toBe('force-false');
   });

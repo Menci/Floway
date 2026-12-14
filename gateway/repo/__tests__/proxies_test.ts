@@ -6,7 +6,7 @@ import { InMemoryRepo } from './memory.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
 import { saveUpstreamForTest } from './upstreams.ts';
 import { assertEquals } from '@floway-dev/test-utils';
-import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream-shared';
 
 // Both backends must agree on the proxies repo contract.
 // Memory drives the unit tests by default, but the production deployments

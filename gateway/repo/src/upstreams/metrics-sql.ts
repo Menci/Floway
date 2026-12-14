@@ -1,7 +1,7 @@
 import type { UpstreamMetricsRepo } from '../types.ts';
 import type { UpstreamMetricRecord } from '@floway-dev/gateway-contracts';
 import type { SqlDatabase } from '@floway-dev/platform';
-import { normalizeUpstreamMetricIdentity, type UpstreamMetricLabels } from '@floway-dev/upstream';
+import { normalizeUpstreamMetricIdentity, type UpstreamMetricLabels } from '@floway-dev/upstream-shared';
 
 export const UPSTREAM_METRICS_INTERVAL_MS = 60_000;
 const columns = 'upstream_id AS upstreamId, metric_name AS name, metric_labels AS labelsJson, timestamp, value';

@@ -1,9 +1,13 @@
 import { z } from 'zod';
 
-import { normalizeDisabledPublicModelIds, UPSTREAM_HUE_DEGREES } from '@floway-dev/gateway-repo';
 import { parseNonNegativeDecimalString } from '@floway-dev/pricing';
 import { RERANK_PROTOCOLS } from '@floway-dev/protocols/rerank';
-import { parseOptionOverridesWire, type UpstreamOptionOverrides } from '@floway-dev/upstream';
+import {
+  normalizeDisabledPublicModelIds,
+  parseOptionOverridesWire,
+  UPSTREAM_HUE_DEGREES,
+  type UpstreamOptionOverrides,
+} from '@floway-dev/upstream';
 import {
   kindForEndpoints,
   MODEL_KINDS,

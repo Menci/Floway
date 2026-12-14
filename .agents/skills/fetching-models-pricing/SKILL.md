@@ -106,7 +106,7 @@ subset for a model.
    - Return `null` when no defensible price exists. Never extrapolate from an
      adjacent version or similarly named model.
 5. Increment `MODEL_CATALOG_REVISION` in
-   `gateway/repo/src/repo/models-cache-contract.ts`. Static pricing
+   `gateway/catalog/src/upstreams/models-cache-contract.ts`. Static pricing
    is serialized inside cached `UpstreamModel` rows; a mismatch makes every
    older row cold before TTL evaluation.
 6. Add boundary tests for exact ids, aliases, dated releases, RegExp coverage,

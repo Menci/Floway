@@ -4,13 +4,13 @@ import { expect, test } from 'vitest';
 
 import { decodeUpstreamManualModel, decodeUpstreamOptionOverrides } from '../../src/upstreams/codecs.ts';
 import { migrationSqlByFilename } from '../test-sqlite.ts';
+import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 import {
   parseOptionOverridesWire,
   resolveEffectiveOptions,
   type UpstreamModelConfig,
   type UpstreamOptionOverrides,
-} from '@floway-dev/upstream';
-import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
+} from '@floway-dev/upstream-shared';
 
 const MIGRATION = '0083_canonical_protocol_names.sql';
 

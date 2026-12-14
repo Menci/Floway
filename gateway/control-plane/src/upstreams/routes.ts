@@ -15,7 +15,7 @@ import {
   serializeUpstreamFull,
   serializeUpstreamRedacted,
 } from './serialize.ts';
-import { getRepo, isDirectFallbackId, normalizeProxyFallbackList } from '@floway-dev/gateway-repo';
+import { getRepo } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamMeta, StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import {
   type AuthedContext,
@@ -28,6 +28,8 @@ import {
   userFromContext,
 } from '@floway-dev/gateway-runtime';
 import {
+  isDirectFallbackId,
+  normalizeProxyFallbackList,
   type ProxyFallbackEntry,
   type UpstreamKind,
   type UpstreamModelConfig,

@@ -4,7 +4,7 @@ import { SqlRepo } from '../../src/sql.ts';
 import { InMemoryRepo } from '../memory.ts';
 import { createSqliteTestDb } from '../test-sqlite.ts';
 import type { UpstreamMetricRecord } from '@floway-dev/gateway-contracts';
-import type { UpstreamMetricIdentity } from '@floway-dev/upstream/testing';
+import type { UpstreamMetricIdentity } from '@floway-dev/upstream-shared';
 
 const point = (timestamp: number, value: number, identity: UpstreamMetricIdentity = { name: 'quota.remaining', labels: { quota: 'premium_interactions' } }): UpstreamMetricRecord => ({ upstreamId: 'up-1', ...identity, timestamp, value });
 

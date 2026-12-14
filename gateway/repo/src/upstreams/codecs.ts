@@ -1,6 +1,6 @@
 import { parseStoredJson } from '../stored-json.ts';
 import { canonicalizeStoredJson } from './json.ts';
-import type { ProxyFallbackEntry, UpstreamModel, UpstreamModelConfig, UpstreamOptionOverrides } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry, UpstreamModel, UpstreamModelConfig, UpstreamOptionOverrides } from '@floway-dev/upstream-shared';
 
 export const decodeUpstreamConfig = (raw: string, id: string): unknown =>
   parseStoredJson<unknown>(raw, `Malformed upstream config JSON for ${id}`);

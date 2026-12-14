@@ -141,6 +141,17 @@ const GATEWAY_NO_CONTROL_PLANE_OR_VENDOR_UPSTREAMS_PATTERN = {
   message: 'Gateway data-plane, catalog, and scheduled packages must have no static dependency on concrete upstream packages; read registered upstreams through upstreamRegistry in @floway-dev/upstream.',
 };
 
+const GATEWAY_ONLY_UPSTREAM_SHARED_PATTERN = {
+  group: [
+    '@floway-dev/upstream',
+    '@floway-dev/upstream/*',
+    '@floway-dev/upstream-*',
+    '!@floway-dev/upstream-shared',
+    '!@floway-dev/upstream-shared/*',
+  ],
+  message: 'gateway/repo and gateway/dial may only import @floway-dev/upstream-shared from upstream packages.',
+};
+
 const UPSTREAM_CONTROL_PLANE_PACKAGES = [
   '@floway-dev/upstream-azure-control-plane',
   '@floway-dev/upstream-chatgpt-control-plane',
@@ -487,6 +498,7 @@ export default defineConfig({
         { target: './upstreams/*/control-plane/**', from: './gateway', except: ['./contracts', './dial', './repo', './runtime'], message: 'upstreams/*/control-plane packages may only import gateway/{contracts,dial,repo,runtime} from gateway/*.' },
         { target: './gateway', from: ['./web', './platforms'], message: 'gateway/* packages cannot import web/* or platforms/*.' },
         { target: './gateway/!(app)/**', from: './upstreams', except: ['./core'], message: 'Only gateway/app may import concrete vendor upstream packages; other gateway/* packages must reach upstreams through upstreams/core.' },
+        { target: ['./gateway/repo/src/**', './gateway/dial/src/**'], from: './upstreams/core', except: ['./shared'], message: 'gateway/repo and gateway/dial may only import upstreams/core/shared from upstreams/core.' },
         { target: './gateway', from: './upstreams/*/web/**', message: 'gateway/* packages cannot import upstreams/*/web.' },
         { target: ['./web', './upstreams/*/web/**'], from: ['./platforms', './libs/test-utils', ...SERVER_RUNTIME_DIRS], message: 'Web packages cannot import server runtime packages.' },
         { target: './upstreams/*/web/**', from: './web/app', message: 'upstreams/*/web packages cannot import web/app.' },
@@ -594,7 +606,7 @@ export default defineConfig({
       rules: {
         'eslint-js/no-restricted-syntax': ['error', {
           selector: 'NewExpression[callee.name="Blob"]',
-          message: 'Blob is a Node BaseObject rooted in the realm, and Blob.prototype.stream() never releases the source buffer, so the bytes are retained for the process lifetime and stay invisible to heapUsed. Build a ReadableStream directly — gateway/repo/src/gzip.ts shows the shape. https://github.com/nodejs/node/issues/63574',
+          message: 'Blob is a Node BaseObject rooted in the realm, and Blob.prototype.stream() never releases the source buffer, so the bytes are retained for the process lifetime and stay invisible to heapUsed. Build a ReadableStream directly — libs/platform/src/gzip.ts shows the shape. https://github.com/nodejs/node/issues/63574',
         }],
       },
     },
@@ -795,6 +807,21 @@ export default defineConfig({
             ...RESTRICTED_IMPORT_PATTERNS,
             ...GATEWAY_LAYER_PATTERNS,
             GATEWAY_NO_CONTROL_PLANE_OR_VENDOR_UPSTREAMS_PATTERN,
+          ],
+        }],
+      },
+    },
+    {
+      files: [
+        'gateway/repo/src/**/*.ts',
+        'gateway/dial/src/**/*.ts',
+      ],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...GATEWAY_LAYER_PATTERNS,
+            GATEWAY_ONLY_UPSTREAM_SHARED_PATTERN,
           ],
         }],
       },

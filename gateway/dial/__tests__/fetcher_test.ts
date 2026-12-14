@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFetcher } from '../src/fetcher.ts';
 import type { ProxyEntry } from '../src/proxy-catalog.ts';
-import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
+import { InMemoryRepo, saveUpstreamForTest, TEST_PROXY_DIAL_BACKOFF_POLICY } from '@floway-dev/gateway-repo/testing';
 import {
   HttpBodySourceError,
   HttpTransportError,
@@ -12,7 +12,7 @@ import {
   type ReplayableBody,
 } from '@floway-dev/http';
 import { ProxyDialError, type ProxyConfig, type SocketDial } from '@floway-dev/proxy';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamRecord } from '@floway-dev/upstream-shared';
 
 const customUpstreamRecord = (id: string): UpstreamRecord => ({
   id,
@@ -68,7 +68,7 @@ describe('createFetcher', () => {
 
   it('first-pass tries each non-backoff entry in order and short-circuits on success', async () => {
     const repo = await seededRepo();
-    await repo.proxyBackoffs.recordDialFailure('a', 'u', 'x');
+    await repo.proxyBackoffs.recordDialFailure('a', 'u', 'x', TEST_PROXY_DIAL_BACKOFF_POLICY);
     const calls: string[] = [];
     const fetcher = createFetcher({
       repo,
@@ -362,7 +362,7 @@ describe('createFetcher', () => {
     // failures cannot shadow request outcomes (mirrors the failure
     // path's existing log-and-swallow policy).
     const repo = await seededRepo();
-    await repo.proxyBackoffs.recordDialFailure('a', 'u', 'old');
+    await repo.proxyBackoffs.recordDialFailure('a', 'u', 'old', TEST_PROXY_DIAL_BACKOFF_POLICY);
     const original = repo.proxyBackoffs.recordDialSuccess.bind(repo.proxyBackoffs);
     repo.proxyBackoffs.recordDialSuccess = async () => { throw new Error('transient store outage'); };
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -386,7 +386,7 @@ describe('createFetcher', () => {
 
   it('neither consults nor records backoff state without a saved upstream', async () => {
     const repo = await seededRepo();
-    await repo.proxyBackoffs.recordDialFailure('a', 'u', 'saved upstream cooldown');
+    await repo.proxyBackoffs.recordDialFailure('a', 'u', 'saved upstream cooldown', TEST_PROXY_DIAL_BACKOFF_POLICY);
     const before = await repo.proxyBackoffs.listAll();
     const calls: string[] = [];
     const fetcher = createFetcher({

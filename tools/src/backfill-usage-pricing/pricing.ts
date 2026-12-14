@@ -1,5 +1,5 @@
 import { ToolError } from './errors.ts';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import {
   canonicalPricingSelectorKey,
   type ModelPricing,

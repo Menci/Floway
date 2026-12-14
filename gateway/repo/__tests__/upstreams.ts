@@ -1,5 +1,5 @@
 import type { UpstreamRepo } from '../src/types.ts';
-import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream-shared';
 
 export const saveUpstreamForTest = async (
   repo: UpstreamRepo,

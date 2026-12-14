@@ -1,13 +1,12 @@
-import { MODEL_CATALOG_REVISION } from '../src/models-cache-contract.ts';
 import type { UpstreamRepo } from '../src/types.ts';
-import type { UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream-shared';
 
 export const seedModelsCache = async (
   repo: UpstreamRepo,
   id: string,
   input: {
     readonly version: number;
-    readonly revision?: number;
+    readonly revision: number;
     readonly fetchedAt: number;
     readonly models: readonly UpstreamModel[];
   },
@@ -15,7 +14,7 @@ export const seedModelsCache = async (
   const committedVersion = await repo.publishModelsRefresh({
     id,
     version: input.version,
-    revision: input.revision ?? MODEL_CATALOG_REVISION,
+    revision: input.revision,
     fetchedAt: input.fetchedAt,
     models: input.models.map(model => ({ source: 'auto', model })),
   });

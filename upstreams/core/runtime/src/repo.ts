@@ -1,4 +1,7 @@
-import type { UpstreamMetricLabels, UpstreamRecord } from '@floway-dev/upstream-shared';
+import type {
+  UpstreamMetricLabels,
+  UpstreamRecord,
+} from '@floway-dev/upstream-shared';
 
 // Slim upstream-state surface for upstreams that own runtime state (e.g.
 // ChatGPT OAuth rotated tokens). Reached from the data plane as a request runs and
@@ -19,18 +22,36 @@ export interface UpstreamStateRepo {
   saveState(id: string, mutate: (current: unknown, version: number) => unknown): Promise<void>;
 }
 
-// Thrown when the row a write targets no longer exists. Distinct from a
-// storage failure so a best-effort writer can tolerate the operator having
-// deleted the upstream mid-request, while a write that must not be lost — a
-// rotated refresh token — still propagates.
-export class UpstreamGoneError extends Error {
-  constructor(readonly upstreamId: string) {
-    super(`Upstream ${upstreamId} disappeared before its state could be written`);
-    this.name = 'UpstreamGoneError';
-  }
-}
-
 export interface UpstreamRuntimeRepo {
   recordUpstreamMetric(upstreamId: string, name: string, labels: UpstreamMetricLabels, value: number, timestamp: number): Promise<void>;
   upstreams: UpstreamStateRepo;
 }
+
+export interface UpstreamRuntimeRepoSource {
+  readonly upstreams: UpstreamStateRepo;
+  readonly upstreamMetrics: {
+    record(record: {
+      upstreamId: string;
+      name: string;
+      labels: UpstreamMetricLabels;
+      value: number;
+      timestamp: number;
+    }): Promise<void>;
+  };
+}
+
+export const createUpstreamRuntimeRepo = (source: UpstreamRuntimeRepoSource): UpstreamRuntimeRepo => ({
+  upstreams: source.upstreams,
+  recordUpstreamMetric: async (upstreamId, name, labels, value, timestamp) => {
+    if (!Number.isFinite(value) || !Number.isSafeInteger(timestamp) || timestamp < 0) {
+      throw new TypeError('Invalid upstream metric observation');
+    }
+    await source.upstreamMetrics.record({
+      upstreamId,
+      name,
+      labels,
+      value,
+      timestamp,
+    });
+  },
+});

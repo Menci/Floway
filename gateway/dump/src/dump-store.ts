@@ -12,8 +12,6 @@ import {
 import type { DumpListOptions, DumpStore } from './store-contract.ts';
 import {
   bytesToStream,
-  createGunzipTransform,
-  createGzipTransform,
   jsonToStream,
   readStreamBytes,
   readStreamText,
@@ -33,12 +31,17 @@ import type {
 } from '@floway-dev/gateway-contracts';
 import { dumpCaptureEnvelopeSchema } from '@floway-dev/gateway-contracts';
 import {
-  gzipBytes,
   parseUpstreamHue,
   parseUpstreamKind,
   SPILLED_FILE_STAGE_GRACE_MS,
 } from '@floway-dev/gateway-repo';
-import type { FileStore, SqlDatabase } from '@floway-dev/platform';
+import {
+  createGunzipTransform,
+  createGzipTransform,
+  gzipBytes,
+  type FileStore,
+  type SqlDatabase,
+} from '@floway-dev/platform';
 import { decodeForgivingBase64 } from '@floway-dev/protocols/common';
 
 // Bodies live at `dumps/v1/{keyId}/{YYYYMMDDHH}/{recordId}-{uniqueSuffix}.{req|resp}.gz`.

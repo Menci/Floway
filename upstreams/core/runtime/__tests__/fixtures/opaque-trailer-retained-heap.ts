@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { encodeOpaqueValue } from '../../../src/common/opaque-value.ts';
+import { encodeOpaqueValue } from '../../src/opaque-trailer.ts';
 
 if (globalThis.gc === undefined) throw new Error('The retained-heap fixture requires --expose-gc');
 

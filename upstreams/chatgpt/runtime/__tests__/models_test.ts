@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { CHATGPT_CLI_VERSION, CHATGPT_ORIGINATOR, CHATGPT_USER_AGENT } from '../src/constants.ts';
-import { chatgptCodexModelMetadata, chatgptPlanSupportsImages, chatgptRawToUpstreamModel, fetchChatGPTCatalog } from '../src/models.ts';
+import { chatgptPlanSupportsImages, chatgptRawToUpstreamModel, fetchChatGPTCatalog } from '../src/models.ts';
 import { directFetcher } from '@floway-dev/http';
 import { STUB_UPSTREAM_OPTIONS } from '@floway-dev/upstream/testing';
 
@@ -10,19 +10,6 @@ const okJson = (body: unknown): Response => new Response(JSON.stringify(body), {
 afterEach(() => vi.restoreAllMocks());
 
 describe('fetchChatGPTCatalog', () => {
-  test.each([{ supports_search_tool: 'true' }, { experimental_supported_tools: 'clock' }, { experimental_supported_tools: [''] }, { service_tiers: 'ultrafast' }, { service_tiers: [{ id: 'ultrafast' }] }, { additional_speed_tiers: [false] }])('rejects malformed capabilities %j at refresh and after persistence', async codex => {
-    const model = { slug: 'm', display_name: 'M', context_window: 100 };
-    await expect(fetchChatGPTCatalog({ accessToken: 'at', accountId: null, fetcher: async () => okJson({ models: [{ ...model, ...codex }] }) })).rejects.toThrow();
-    const cached = chatgptRawToUpstreamModel({ ...model, id: model.slug }, STUB_UPSTREAM_OPTIONS);
-    expect(() => chatgptCodexModelMetadata({ ...cached, upstreamData: { contextWindow: 100, codex } })).toThrow();
-  });
-
-  test('keeps explicit false capabilities and an empty tool list', async () => {
-    const codex = { supports_search_tool: false, experimental_supported_tools: [], default_verbosity: null };
-    const [raw] = await fetchChatGPTCatalog({ accessToken: 'at', accountId: null, fetcher: async () => okJson({ models: [{ slug: 'm', display_name: 'M', context_window: 100, ...codex }] }) });
-    expect(chatgptCodexModelMetadata(chatgptRawToUpstreamModel(raw!, STUB_UPSTREAM_OPTIONS))).toEqual({ context_window: 100, ...codex });
-  });
-
   test('calls /codex/models with auth + identity headers, returns parsed catalog from {models: [...]}', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(okJson({
       models: [
@@ -58,14 +45,14 @@ describe('fetchChatGPTCatalog', () => {
     });
   });
 
-  test('preserves an unspecified maximum', async () => {
+  test('falls back to context_window in limits when max_context_window is omitted or null', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(okJson({
       models: [{ slug: 'future-model', display_name: 'Future', context_window: 272000, max_context_window: null }],
     }));
     const [raw] = await fetchChatGPTCatalog({ accessToken: 'at', accountId: null, fetcher: directFetcher });
-    const model = chatgptRawToUpstreamModel(raw, STUB_UPSTREAM_OPTIONS);
-    expect(model.limits).toEqual({});
-    expect(chatgptCodexModelMetadata(model)).toEqual({ context_window: 272000 });
+    const model = chatgptRawToUpstreamModel(raw!, STUB_UPSTREAM_OPTIONS);
+    expect(model.limits).toEqual({ max_context_window_tokens: 272000 });
+    expect(model.upstreamData).toEqual({ useResponsesLite: false });
   });
 
   test('keeps new upstream modalities without rejecting other catalog entries or advertising unsupported input', async () => {
@@ -93,18 +80,17 @@ describe('fetchChatGPTCatalog', () => {
     }));
     await expect(fetchChatGPTCatalog({ accessToken: 'at', accountId: 'acc', fetcher: directFetcher })).rejects.toThrow();
   });
-
 });
 
 describe('chatgptRawToUpstreamModel', () => {
   const noFlags = STUB_UPSTREAM_OPTIONS;
 
-  test('exposes the maximum publicly and retains the default in private provider data', () => {
+  test('exposes max_context_window when present and keeps upstreamData scoped to Responses Lite', () => {
     const m = chatgptRawToUpstreamModel({ id: 'gpt-5.4', display_name: 'GPT-5.4', context_window: 272000, max_context_window: 872000 }, noFlags);
     expect(m.endpoints).toEqual({ openaiResponses: {} });
     expect(m.kind).toBe('chat');
     expect(m.limits.max_context_window_tokens).toBe(872000);
-    expect(chatgptCodexModelMetadata(m)).toEqual({ context_window: 272000, max_context_window: 872000 });
+    expect(m.upstreamData).toEqual({ useResponsesLite: false });
   });
 
   test('rejects a default exceeding the declared maximum', () => {

@@ -1,6 +1,6 @@
 import { createPerRequestFetcher } from '@floway-dev/gateway-dial';
-import { createUpstreamRuntimeRepo, getRepo } from '@floway-dev/gateway-repo';
-import { upstreamRegistry, type UpstreamRecord } from '@floway-dev/upstream';
+import { getRepo } from '@floway-dev/gateway-repo';
+import { createUpstreamRuntimeRepo, upstreamRegistry, type UpstreamRecord } from '@floway-dev/upstream';
 
 const getUpstreamRegistration = (kind: UpstreamRecord['kind']) => upstreamRegistry.get(kind);
 

@@ -34,9 +34,8 @@ import {
   withUpstreamHandlers,
   withUpstreamRegistrations,
 } from './test-fixtures.ts';
-import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import { MODEL_CATALOG_REVISION, type GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import {
   compile,

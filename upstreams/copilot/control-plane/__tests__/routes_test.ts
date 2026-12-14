@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { copilotControlPlaneRegistration } from '../src/index.ts';
-import { createUpstreamRuntimeRepo, getRepo } from '@floway-dev/gateway-repo';
+import { getRepo } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest, seedModelsCache } from '@floway-dev/gateway-repo/testing';
 import { flushBackground, MOCKED_FETCH_EGRESS, setupAppTest } from '@floway-dev/gateway-runtime/testing';
 import { directFetcher } from '@floway-dev/http';
@@ -11,7 +11,7 @@ import {
   jsonResponse,
   withMockedFetch,
 } from '@floway-dev/test-utils';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import { createUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
 import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 import type { SerializedUpstreamRecordBase, UpstreamChange } from '@floway-dev/upstream-control-plane';
 import { createVendorControlPlaneRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
@@ -286,6 +286,7 @@ test('/api/upstreams/copilot/oauth/device-login/poll clears the previous identit
         });
         await seedModelsCache(repo.upstreams, updated.id, {
           version: updated.version,
+          revision: 2,
           fetchedAt: Date.now(),
           models,
         });
