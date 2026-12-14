@@ -9,6 +9,7 @@ import {
 } from '../../src/openai-responses/payload.ts';
 import { initFileStore } from '@floway-dev/platform';
 import {
+  createLazyText,
   encodeBase64,
   isLazyText,
   unspillAllLazyText,
@@ -142,6 +143,26 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   await writePreparedStoredOpenAIResponsesPayload(restaged, files);
   const parsedCopy = await parseStoredOpenAIResponsesPayload('msg_copied', restaged.payloadJson, null, files);
   expect(await unspillAllLazyText(parsedCopy!, files)).toEqual(original);
+
+  // Re-staging rejects corrupt ExternalBlobRef metadata before persisting.
+  if (utf8Chunk?.kind === 'blob') {
+    const corruptRestage = {
+      item: {
+        type: 'message',
+        role: 'user',
+        content: [{
+          type: 'input_text',
+          text: createLazyText([{
+            kind: 'blob',
+            blob: { ...utf8Chunk.blob, jsonEscapedByteLength: utf8Chunk.blob.textByteLength - 1 },
+          }]),
+        }],
+      },
+    };
+    await expect(
+      prepareStoredOpenAIResponsesPayload('msg_corrupt', 'key-a', corruptRestage, SPILL_HASHER, files),
+    ).rejects.toThrow('Inconsistent utf8 blob lengths');
+  }
 });
 
 test('large structural skeletons still spill to an external skeleton file with integrity checks and per-request fileStore isolation', async () => {

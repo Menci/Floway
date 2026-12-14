@@ -43,6 +43,14 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import {
+  appendOpaqueTrailer,
+  concatBytes,
+  decodeHex,
+  decodeOpaqueValue,
+  splitOpaqueTrailer,
+  uint16be,
+} from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentCountTokensResult,
   GeminiGenerateContentPayload,
@@ -67,6 +75,61 @@ describe('chat/common domain libraries', () => {
       expect(unwrapped.affinity.upstreamId).toBe('up_2');
       expect(unwrapped.affinity.rules).toEqual({ verbosity: 'low' });
     }
+
+    // Independent WebCrypto HKDF-SHA256 verification of the unified `'affinity'` subkey,
+    // rejection of pre-rotation HKDF blobs, and synchronous validation of `serverSecret`.
+    const encoder = new TextEncoder();
+    const rootKey = await crypto.subtle.importKey('raw', new Uint8Array(decodeHex(TEST_SERVER_SECRET)), 'HKDF', false, ['deriveKey']);
+    const expectedAesKey = await crypto.subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: encoder.encode('floway:server-secret:v1'),
+        info: encoder.encode('floway:server-secret:subkey:v1:affinity'),
+      },
+      rootKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt'],
+    );
+    const framed = splitOpaqueTrailer(wrapped, 12 + 16);
+    expect(framed).not.toBeNull();
+    const domainBytes = encoder.encode('anthropic:thinking');
+    const aad = concatBytes(uint16be(domainBytes.length), domainBytes, decodeOpaqueValue('sig-opaque').bytes);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: new Uint8Array(framed!.trailer.subarray(0, 12)), additionalData: new Uint8Array(aad) },
+      expectedAesKey,
+      new Uint8Array(framed!.trailer.subarray(12)),
+    );
+    expect(JSON.parse(new TextDecoder().decode(decrypted))).toMatchObject({
+      version: 2,
+      affinity: { upstreamId: 'up_2', modelId: 'm2', rules: { verbosity: 'low' } },
+    });
+
+    const preRotationAesKey = await crypto.subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: encoder.encode('Floway server secret v1'),
+        info: encoder.encode('client-carried affinity v1'),
+      },
+      rootKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt'],
+    );
+    const iv = new Uint8Array(12);
+    const legacyCipher = new Uint8Array(await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: new Uint8Array(aad) },
+      preRotationAesKey,
+      decrypted,
+    ));
+    const legacyWrapped = appendOpaqueTrailer(
+      decodeOpaqueValue('sig-opaque'),
+      concatBytes(iv, legacyCipher),
+    );
+    expect(await codec.unwrap(legacyWrapped, 'anthropic:thinking')).toEqual({ kind: 'foreign', value: legacyWrapped });
+    expect(() => new AffinityCodec('not-a-valid-secret')).toThrow(TypeError);
 
     const analysis = defineAffinityAnalysis([identity], candidate =>
       candidate.upstream.id === 'up_2'

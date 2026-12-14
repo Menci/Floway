@@ -49,9 +49,9 @@ export interface IncrementalByteHasher {
   finalize(checkpoint: IncrementalHashCheckpoint): string;
 }
 
-// Computes exact WHATWG UTF-8 byte length (matching `TextEncoder` and
-// `PolyHasher.updateUtf8String`, where lone surrogates encode to 3-byte U+FFFD).
-const utf8ByteLength = (text: string): number => {
+// Computes exact WTF-8 / UTF-8 byte length (identical on well-formed Unicode;
+// lone UTF-16 surrogates take 3 bytes in WTF-8 `ED A0 80..ED BF BF`).
+const wtf8ByteLength = (text: string): number => {
   let total = 0;
   const len = text.length;
   for (let pos = 0; pos < len;) {
@@ -75,6 +75,52 @@ const utf8ByteLength = (text: string): number => {
     }
   }
   return total;
+};
+
+// Losslessly encodes an ill-formed JS string (containing lone surrogates) as
+// WTF-8 so distinct lone surrogates stay injective and disjoint from U+FFFD,
+// while well-formed strings take the zero-copy `sink.writeUtf8` path.
+const encodeWtf8 = (text: string, byteLength: number): Uint8Array => {
+  const out = new Uint8Array(byteLength);
+  let offset = 0;
+  const len = text.length;
+  for (let pos = 0; pos < len;) {
+    const c = text.charCodeAt(pos++);
+    if (c < 0x80) {
+      out[offset++] = c;
+    } else if (c < 0x800) {
+      out[offset++] = 0xc0 | (c >> 6);
+      out[offset++] = 0x80 | (c & 0x3f);
+    } else if (c >= 0xd800 && c <= 0xdbff && pos < len) {
+      const c2 = text.charCodeAt(pos);
+      if (c2 >= 0xdc00 && c2 <= 0xdfff) {
+        pos += 1;
+        const cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+        out[offset++] = 0xf0 | (cp >> 18);
+        out[offset++] = 0x80 | ((cp >> 12) & 0x3f);
+        out[offset++] = 0x80 | ((cp >> 6) & 0x3f);
+        out[offset++] = 0x80 | (cp & 0x3f);
+        continue;
+      }
+      out[offset++] = 0xe0 | (c >> 12);
+      out[offset++] = 0x80 | ((c >> 6) & 0x3f);
+      out[offset++] = 0x80 | (c & 0x3f);
+    } else {
+      out[offset++] = 0xe0 | (c >> 12);
+      out[offset++] = 0x80 | ((c >> 6) & 0x3f);
+      out[offset++] = 0x80 | (c & 0x3f);
+    }
+  }
+  return out;
+};
+
+const writeInlineStringBytes = (text: string, byteLength: number, sink: CanonicalByteSink): void => {
+  if (text.length === 0) return;
+  if (text.isWellFormed()) {
+    sink.writeUtf8(text);
+    return;
+  }
+  sink.writeBytes(encodeWtf8(text, byteLength));
 };
 
 const writeTaggedLength = (sink: CanonicalByteSink, tag: number, byteLength: number): void => {
@@ -115,20 +161,22 @@ export const writeCanonicalContainerEnd = (sink: CanonicalByteSink): void => {
   sink.writeBytes(TAG_END_BYTES);
 };
 
-// Frames strings as `[TAG_STRING][u64be utf8ByteLength][raw UTF-8 bytes]` so
-// external `LazyText` blobs splice their raw UTF-8 digests directly in O(1)
-// without JSON escaping, while remaining strictly prefix-free and injective.
+// Frames strings as `[TAG_STRING][u64be byteLength][raw UTF-8 / WTF-8 bytes]`
+// so external well-formed UTF-8 `LazyText` blobs splice their raw digests in
+// O(1) without JSON escaping while all JS strings remain prefix-free and injective.
 export const writeCanonicalString = (value: TextValue, sink: CanonicalByteSink): void => {
   if (typeof value === 'string') {
-    writeTaggedLength(sink, TAG_STRING, utf8ByteLength(value));
-    if (value.length > 0) sink.writeUtf8(value);
+    const byteLength = wtf8ByteLength(value);
+    writeTaggedLength(sink, TAG_STRING, byteLength);
+    writeInlineStringBytes(value, byteLength, sink);
     return;
   }
 
   let totalBytes = 0;
+  const chunkLengths: number[] = [];
   for (const chunk of value.chunks) {
     const chunkBytes = chunk.kind === 'inline'
-      ? utf8ByteLength(chunk.text)
+      ? wtf8ByteLength(chunk.text)
       : chunk.blob.textByteLength;
     if (!Number.isSafeInteger(chunkBytes) || chunkBytes < 0) {
       throw new RangeError(`Invalid textByteLength in LazyText chunk: ${chunkBytes}`);
@@ -136,13 +184,15 @@ export const writeCanonicalString = (value: TextValue, sink: CanonicalByteSink):
     if (chunkBytes > Number.MAX_SAFE_INTEGER - totalBytes) {
       throw new RangeError('Canonical string byte length exceeds Number.MAX_SAFE_INTEGER');
     }
+    chunkLengths.push(chunkBytes);
     totalBytes += chunkBytes;
   }
 
   writeTaggedLength(sink, TAG_STRING, totalBytes);
-  for (const chunk of value.chunks) {
+  for (let index = 0; index < value.chunks.length; index++) {
+    const chunk = value.chunks[index]!;
     if (chunk.kind === 'inline') {
-      if (chunk.text.length > 0) sink.writeUtf8(chunk.text);
+      writeInlineStringBytes(chunk.text, chunkLengths[index]!, sink);
     } else {
       sink.writeBlob(chunk.blob);
     }
@@ -192,8 +242,9 @@ export const writeCanonicalValue = (value: unknown, sink: CanonicalByteSink): vo
   }
   if (isRawNumber(value)) {
     const text = (value as { readonly rawJSON: string }).rawJSON;
-    writeTaggedLength(sink, TAG_NUMBER, utf8ByteLength(text));
-    if (text.length > 0) sink.writeUtf8(text);
+    const byteLength = wtf8ByteLength(text);
+    writeTaggedLength(sink, TAG_NUMBER, byteLength);
+    writeInlineStringBytes(text, byteLength, sink);
     return;
   }
   if (typeof value === 'boolean') {

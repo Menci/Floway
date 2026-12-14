@@ -82,6 +82,10 @@ describe('writeCanonicalValue', () => {
       '\x00',
       '\x04',
       '\x07',
+      '\ud800',
+      '\ud801',
+      '\udc00',
+      '\ufffd',
       [],
       {},
       [null],
@@ -116,11 +120,11 @@ describe('writeCanonicalValue', () => {
       sha256: 'aa'.repeat(32),
     };
     const lazyValue = createLazyText([
-      { kind: 'inline', text: 'prefix-\x07-' },
+      { kind: 'inline', text: 'prefix-\x07-\ud800-' },
       { kind: 'blob', blob },
-      { kind: 'inline', text: '-suffix\n' },
+      { kind: 'inline', text: '-\udc00-suffix\n' },
     ]);
-    const flatValue = `prefix-\x07-${body}-suffix\n`;
+    const flatValue = `prefix-\x07-\ud800-${body}-\udc00-suffix\n`;
 
     const lazyEncoded = encodeCanonicalBytes({ text: lazyValue }, new Map([['blob-1', body]]));
     const flatEncoded = encodeCanonicalBytes({ text: flatValue });
