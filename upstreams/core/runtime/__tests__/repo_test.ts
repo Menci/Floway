@@ -50,5 +50,4 @@ it('rejects invalid observations at the recording boundary', async () => {
 
   await expect(runtimeRepo.recordUpstreamMetric('up-1', 'metric', {}, NaN, 1_000)).rejects.toThrow(TypeError);
   await expect(runtimeRepo.recordUpstreamMetric('up-1', 'metric', {}, 20, 0.5)).rejects.toThrow(TypeError);
-  await expect(runtimeRepo.recordUpstreamMetric('up-1', '', {}, 20, 1_000)).rejects.toThrow(TypeError);
 });

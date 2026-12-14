@@ -4,20 +4,23 @@ import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { serverSecretBytes, getRepo } from '@floway-dev/gateway-repo';
 import type { Repo } from '@floway-dev/gateway-repo';
 import {
+  materializeOpaqueBlobCompatibilityIdentity,
+  type AliasRules,
+  type OpaqueBlobAffinity,
+  type OpaqueBlobCompatibilityIdentity,
+} from '@floway-dev/protocols/common';
+import {
   appendOpaqueTrailer,
   concatBytes,
   decodeOpaqueValue,
   encodeOpaqueValue,
-  materializeOpaqueBlobCompatibilityIdentity,
   MAX_OPAQUE_TRAILER_BYTES,
   splitOpaqueTrailer,
   uint16be,
-  type AliasRules,
-  type OpaqueBlobAffinity,
-  type OpaqueBlobCompatibilityIdentity,
   type OpaqueValueOrigin,
-} from '@floway-dev/protocols/common';
-import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
+  type UpstreamModel,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
 export type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/protocols/common';
 

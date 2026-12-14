@@ -557,7 +557,17 @@ const openLazyJsonStream = (
 
           if (activeBlob !== null) {
             const blobState = activeBlob;
-            const step = await blobState.reader.read();
+            let step: ReadableStreamReadResult<Uint8Array>;
+            try {
+              step = await blobState.reader.read();
+            } catch (cause) {
+              if (closed) return;
+              if (cause instanceof VerifiedBlobError) throw cause;
+              throw new HttpBodySourceError(
+                `Failed reading external lazy-text blob stream ${blobState.blob.fileKey}`,
+                { cause },
+              );
+            }
             if (closed) return;
 
             if (step.done) {
@@ -627,11 +637,19 @@ const openLazyJsonStream = (
             throw new HttpBodySourceError(`External lazy-text blob missing: ${segment.blob.fileKey}`);
           }
 
-          const reader = verifyBlobStream(outcome.stream, {
-            fileKey: segment.blob.fileKey,
-            byteLength: segment.blob.rawByteLength,
-            sha256: segment.blob.sha256,
-          }).getReader();
+          let reader: ReadableStreamDefaultReader<Uint8Array>;
+          try {
+            reader = verifyBlobStream(outcome.stream, {
+              fileKey: segment.blob.fileKey,
+              byteLength: segment.blob.rawByteLength,
+              sha256: segment.blob.sha256,
+            }).getReader();
+          } catch (cause) {
+            throw new HttpBodySourceError(
+              `Failed to acquire reader for external lazy-text blob stream ${segment.blob.fileKey}`,
+              { cause },
+            );
+          }
 
           activeBlob = {
             blob: segment.blob,
@@ -651,12 +669,10 @@ const openLazyJsonStream = (
         if (closed) return;
         const bodySourceError = error instanceof HttpBodySourceError
           ? error
-          : error instanceof VerifiedBlobError
-            ? new HttpBodySourceError(error.message, { cause: error.cause ?? error })
-            : new HttpBodySourceError(
-                error instanceof Error ? error.message : String(error),
-                { cause: error },
-              );
+          : new HttpBodySourceError(
+              error instanceof Error ? error.message : String(error),
+              { cause: error },
+            );
         await cleanup(bodySourceError);
         throw bodySourceError;
       }

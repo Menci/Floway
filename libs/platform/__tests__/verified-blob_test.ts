@@ -66,7 +66,7 @@ describe('verifyBlobStream', () => {
     expect([...result]).toEqual([...payload]);
   });
 
-  test('rejects locked streams, read errors, non-Uint8Array chunks, size mismatches, and hash mismatches', async () => {
+  test('propagates stream lock and read errors directly and rejects integrity mismatches with VerifiedBlobError', async () => {
     const payload = new TextEncoder().encode('hello verified blob');
     const descriptor: VerifiedBlobDescriptor = {
       fileKey: 'blobs/item.bin',
@@ -77,17 +77,15 @@ describe('verifyBlobStream', () => {
     const lockedStream = chunkedStream(payload, 8);
     const lock = lockedStream.getReader();
     try {
-      expect(() => verifyBlobStream(lockedStream, descriptor)).toThrow(VerifiedBlobError);
+      expect(() => verifyBlobStream(lockedStream, descriptor)).toThrow(TypeError);
     } finally {
       lock.releaseLock();
     }
 
     const readCause = new Error('disk EIO');
-    const readErr = await readAll(verifyBlobStream(new ReadableStream<Uint8Array>({
+    await expect(readAll(verifyBlobStream(new ReadableStream<Uint8Array>({
       pull() { throw readCause; },
-    }), descriptor)).catch((error: unknown) => error);
-    expect(readErr).toBeInstanceOf(VerifiedBlobError);
-    expect((readErr as VerifiedBlobError).cause).toBe(readCause);
+    }), descriptor))).rejects.toBe(readCause);
 
     const nonBytesStream = new ReadableStream<unknown>({
       start(controller) {

@@ -3,16 +3,16 @@ import {
   decodeCanonicalBase64url,
   encodeBase64,
   encodeBase64url,
-} from './base-encoding.ts';
+} from '@floway-dev/protocols/common';
 
 export type OpaqueValueOrigin = 'raw' | 'base64' | 'base64url';
 
-export interface DecodedOpaqueValue {
+interface DecodedOpaqueValue {
   readonly bytes: Uint8Array;
   readonly origin: OpaqueValueOrigin;
 }
 
-export interface SplitOpaqueTrailer {
+interface SplitOpaqueTrailer {
   readonly original: Uint8Array;
   readonly trailer: Uint8Array;
 }

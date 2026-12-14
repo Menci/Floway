@@ -5,7 +5,7 @@ import {
   MAX_OPAQUE_TRAILER_BYTES,
   splitOpaqueTrailer,
   type OpaqueValueOrigin,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/upstream';
 
 interface CopilotItemIdData {
   version: 1;

@@ -10,8 +10,8 @@ export interface VerifiedBlobDescriptor {
 export class VerifiedBlobError extends Error {
   override readonly name = 'VerifiedBlobError';
 
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
+  constructor(message: string) {
+    super(message);
   }
 }
 
@@ -23,15 +23,7 @@ export const verifyBlobStream = (
   stream: ReadableStream<Uint8Array>,
   descriptor: VerifiedBlobDescriptor,
 ): ReadableStream<Uint8Array> => {
-  let reader: ReadableStreamDefaultReader<Uint8Array>;
-  try {
-    reader = stream.getReader();
-  } catch (cause) {
-    throw new VerifiedBlobError(
-      `Failed to acquire reader for blob stream ${descriptor.fileKey}`,
-      { cause },
-    );
-  }
+  const reader = stream.getReader();
 
   const hasher = sha256.create();
   let bytesRead = 0;
@@ -54,16 +46,7 @@ export const verifyBlobStream = (
     async pull(controller) {
       try {
         for (;;) {
-          let step: ReadableStreamReadResult<Uint8Array>;
-          try {
-            step = await reader.read();
-          } catch (cause) {
-            if (cancelled) return;
-            throw new VerifiedBlobError(
-              `Failed reading blob stream ${descriptor.fileKey}`,
-              { cause },
-            );
-          }
+          const step = await reader.read();
           if (cancelled) return;
 
           if (step.done) {
@@ -101,6 +84,7 @@ export const verifyBlobStream = (
           return;
         }
       } catch (error) {
+        if (cancelled) return;
         await cancelAndRelease(error);
         throw error;
       }

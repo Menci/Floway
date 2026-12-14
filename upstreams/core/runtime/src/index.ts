@@ -61,6 +61,17 @@ export type {
 } from './oauth.ts';
 
 export {
+  appendOpaqueTrailer,
+  concatBytes,
+  decodeOpaqueValue,
+  encodeOpaqueValue,
+  MAX_OPAQUE_TRAILER_BYTES,
+  splitOpaqueTrailer,
+  uint16be,
+  type OpaqueValueOrigin,
+} from './opaque-trailer.ts';
+
+export {
   abortedError,
   isUnauthorizedOperationResponse,
   operationOk,

@@ -1547,15 +1547,8 @@ const toProxyRecord = (row: ProxyRow): ProxyRecord => ({
   dialTimeoutSeconds: row.dial_timeout_seconds,
 });
 
-export const proxyDialBackoffMaxShift = (policy: ProxyDialBackoffPolicy): number => {
-  if (!Number.isSafeInteger(policy.initialDelaySeconds) || policy.initialDelaySeconds < 1) {
-    throw new RangeError(`initialDelaySeconds must be a positive safe integer, got ${policy.initialDelaySeconds}`);
-  }
-  if (!Number.isSafeInteger(policy.maxDelaySeconds) || policy.maxDelaySeconds < policy.initialDelaySeconds) {
-    throw new RangeError(`maxDelaySeconds must be a safe integer >= initialDelaySeconds, got ${policy.maxDelaySeconds}`);
-  }
-  return Math.min(30, Math.ceil(Math.log2(policy.maxDelaySeconds / policy.initialDelaySeconds)));
-};
+export const proxyDialBackoffMaxShift = (policy: ProxyDialBackoffPolicy): number =>
+  Math.ceil(Math.log2(policy.maxDelaySeconds / policy.initialDelaySeconds));
 
 class SqlProxyBackoffRepo implements ProxyBackoffRepo {
   constructor(private db: SqlDatabase) {}

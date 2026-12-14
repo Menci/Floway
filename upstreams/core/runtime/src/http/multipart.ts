@@ -96,16 +96,34 @@ const openLazyMultipartStream = (
     if (stream === null) {
       throw new HttpBodySourceError(`External lazy-text blob missing: ${blob.fileKey}`);
     }
-    const reader = verifyBlobStream(stream, {
-      fileKey: blob.fileKey,
-      byteLength: blob.rawByteLength,
-      sha256: blob.sha256,
-    }).getReader();
+    let reader: ReadableStreamDefaultReader<Uint8Array>;
+    try {
+      reader = verifyBlobStream(stream, {
+        fileKey: blob.fileKey,
+        byteLength: blob.rawByteLength,
+        sha256: blob.sha256,
+      }).getReader();
+    } catch (cause) {
+      throw new HttpBodySourceError(
+        `Failed to acquire reader for external lazy-text blob stream ${blob.fileKey}`,
+        { cause },
+      );
+    }
     activeReader = reader;
     let finished = false;
     try {
       for (;;) {
-        const step = await reader.read();
+        let step: ReadableStreamReadResult<Uint8Array>;
+        try {
+          step = await reader.read();
+        } catch (cause) {
+          if (cancelled) return;
+          if (cause instanceof VerifiedBlobError) throw cause;
+          throw new HttpBodySourceError(
+            `Failed reading external lazy-text blob stream ${blob.fileKey}`,
+            { cause },
+          );
+        }
         if (step.done) {
           finished = true;
           break;
@@ -298,12 +316,10 @@ const openLazyMultipartStream = (
         if (cancelled) return;
         const bodySourceError = error instanceof HttpBodySourceError
           ? error
-          : error instanceof VerifiedBlobError
-            ? new HttpBodySourceError(error.message, { cause: error.cause ?? error })
-            : new HttpBodySourceError(
-                error instanceof Error ? error.message : String(error),
-                { cause: error },
-              );
+          : new HttpBodySourceError(
+              error instanceof Error ? error.message : String(error),
+              { cause: error },
+            );
         cancelled = true;
         cancelReason = bodySourceError;
         await cancelActiveReader(bodySourceError);

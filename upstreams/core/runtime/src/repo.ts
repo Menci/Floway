@@ -1,7 +1,6 @@
-import {
-  normalizeUpstreamMetricIdentity,
-  type UpstreamMetricLabels,
-  type UpstreamRecord,
+import type {
+  UpstreamMetricLabels,
+  UpstreamRecord,
 } from '@floway-dev/upstream-shared';
 
 // Slim upstream-state surface for upstreams that own runtime state (e.g.
@@ -47,11 +46,10 @@ export const createUpstreamRuntimeRepo = (source: UpstreamRuntimeRepoSource): Up
     if (!Number.isFinite(value) || !Number.isSafeInteger(timestamp) || timestamp < 0) {
       throw new TypeError('Invalid upstream metric observation');
     }
-    const normalized = normalizeUpstreamMetricIdentity(name, labels);
     await source.upstreamMetrics.record({
       upstreamId,
-      name: normalized.name,
-      labels: normalized.labels,
+      name,
+      labels,
       value,
       timestamp,
     });
