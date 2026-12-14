@@ -1,5 +1,6 @@
 import * as oauth from 'oauth4webapi';
 
+import { githubHeaders, USER_AGENT } from './auth.ts';
 import type { CopilotUpstreamUser } from './config.ts';
 import { githubApiOrigin, githubWebOrigin } from './github-host.ts';
 import type { Fetcher } from '@floway-dev/http';
@@ -39,7 +40,10 @@ interface GitHubDeviceFlowPoll {
 }
 
 const oauthRequestOptions = (fetcher: Fetcher) => ({
-  headers: { accept: 'application/json' },
+  headers: {
+    accept: 'application/json',
+    'user-agent': USER_AGENT,
+  },
   [oauth.customFetch]: (url: string, init: RequestInit) => fetcher(url, init),
 });
 
@@ -112,11 +116,7 @@ export const pollGitHubDeviceFlow = async (githubHost: string, deviceCode: strin
 
 export const fetchGitHubUser = async (githubHost: string, githubToken: string, fetcher: Fetcher) => {
   const userResp = await fetcher(`${githubApiOrigin(githubHost)}/user`, {
-    headers: {
-      authorization: `token ${githubToken}`,
-      accept: 'application/json',
-      'user-agent': 'floway',
-    },
+    headers: githubHeaders(githubToken),
   });
 
   if (!userResp.ok) throw new Error(`GitHub user lookup failed: ${userResp.status} ${await userResp.text()}`);

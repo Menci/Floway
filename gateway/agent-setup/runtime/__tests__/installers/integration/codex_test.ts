@@ -4,11 +4,12 @@ import { join, resolve } from 'node:path';
 
 import { expect, test } from 'vitest';
 
-import { SENTINEL_KEY, codexAuthPath, codexBackupFiles, codexConfig, codexConfigPath, codexEditMap, codexHomeFor, codexTokenPath, hostPwsh, installerMarker, makeWorkspace, modelServer, placeFakeCodex, readCodexToken, resolveTool, runPowerShellInstaller, runShellInstaller, stagedFiles } from './harness';
+import { SENTINEL_KEY, codexAuthPath, codexBackupFiles, codexConfig, codexConfigPath, codexEditMap, codexHomeFor, codexInitializeClientName, codexTokenPath, hostPwsh, installerMarker, makeWorkspace, modelServer, placeFakeCodex, readCodexToken, resolveTool, runPowerShellInstaller, runShellInstaller, stagedFiles } from './harness';
 import type { Workspace } from './harness';
 
 // Every fixed leaf the installer must batch-write, independent of model/effort.
 const assertCodexBaseEdits = (ws: Workspace, baseUrl: string): void => {
+  expect(codexInitializeClientName(ws), 'app-server initialize uses neutral Codex clientInfo name').toBe('codex_cli_rs');
   const edits = codexEditMap(ws);
   const codexBase = `${baseUrl.replace(/\/$/, '')}/azure-api.codex`;
   expect(edits.get('model_provider'), 'model_provider set to floway').toBe('floway');

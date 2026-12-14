@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, test } from 'vitest';
+import { afterEach, beforeEach, expect, test } from 'vitest';
 
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
 import type { SerializedBackoffRow } from '@floway-dev/gateway-contracts';
@@ -137,4 +137,49 @@ test('POST /api/proxies/:id/backoffs/reset with no body clears every row for the
 
   assertEquals((await repo.proxyBackoffs.listForProxy('p_a')).length, 0);
   assertEquals((await repo.proxyBackoffs.listForProxy('p_b')).length, 1);
+});
+
+test('POST /api/proxies/test probes the anchor without a Floway User-Agent header', async () => {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const innerWrites: string[] = [];
+
+  const { adminSession } = await setupAppTest();
+  resetSocketDialForTesting();
+  initSocketDial({
+    connect: async () => ({
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('HTTP/1.1 200 Connection Established\r\n\r\n'));
+          controller.close();
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write() {},
+      }),
+      close: async () => {},
+    }),
+    startTls: async () => ({
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\n203.0.113.42'));
+          controller.close();
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write(chunk) {
+          innerWrites.push(decoder.decode(chunk));
+        },
+      }),
+      close: async () => {},
+    }),
+  });
+
+  const resp = await requestApp('/api/proxies/test', authed(adminSession, { url: HTTP_URL, anchor: 'ipify' }));
+  assertEquals(resp.status, 200);
+  assertEquals(await resp.json(), { ok: true, egress_ip: '203.0.113.42' });
+
+  const requestHead = innerWrites.join('');
+  expect(requestHead.toLowerCase()).not.toContain('user-agent');
+  expect(requestHead.toLowerCase()).not.toContain('floway');
 });

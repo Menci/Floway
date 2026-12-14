@@ -194,7 +194,7 @@ codex_app_server_batch_write() {
   CODEX_APPSERVER_RESPONSE=""
   _cas_status=0
 
-  _cas_init=$("$JQ" -cn '{jsonrpc:"2.0",id:1,method:"initialize",params:{clientInfo:{name:"floway-setup",title:null,version:"1"},capabilities:null}}')
+  _cas_init=$("$JQ" -cn '{jsonrpc:"2.0",id:1,method:"initialize",params:{clientInfo:{name:"codex_cli_rs",title:null,version:"1"},capabilities:null}}')
   printf '%s\n' "$_cas_init" >&3 2>/dev/null || _cas_status=1
   if [ "$_cas_status" -eq 0 ]; then
     _codex_read_response 1

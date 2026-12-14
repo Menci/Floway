@@ -40,7 +40,7 @@ const COPILOT_VERSION = '0.52.0';
 const VSCODE_VERSION = '1.124.2';
 const EDITOR_VERSION = `vscode/${VSCODE_VERSION}`;
 const EDITOR_PLUGIN_VERSION = `copilot-chat/${COPILOT_VERSION}`;
-const USER_AGENT = `GitHubCopilotChat/${COPILOT_VERSION}`;
+export const USER_AGENT = `GitHubCopilotChat/${COPILOT_VERSION}`;
 const COPILOT_API_VERSION = '2026-06-01';
 const GITHUB_API_VERSION = '2025-04-01';
 

@@ -1011,6 +1011,11 @@ const codexBatchEdits = (workspace: Workspace): CodexEdit[] => {
 };
 export const codexEditMap = (workspace: Workspace): Map<string, unknown> =>
   new Map(codexBatchEdits(workspace).map(e => [e.keyPath, e.value]));
+export const codexInitializeClientName = (workspace: Workspace): string | undefined => {
+  const entry = readCodexRecord(workspace).find(r => r.received?.method === 'initialize');
+  const params = entry?.received?.params as { clientInfo?: { name?: unknown } } | undefined;
+  return typeof params?.clientInfo?.name === 'string' ? params.clientInfo.name : undefined;
+};
 export const codexBackupFiles = (dir: string, base: 'config.toml' | 'floway-token'): string[] =>
   existsSync(dir) ? readdirSync(dir).filter(name => name.startsWith(`${base}.floway-backup.`)) : [];
 export const readCodexToken = (workspace: Workspace, codexHome?: string): string =>
