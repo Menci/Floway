@@ -1,3 +1,7 @@
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+
 import type {
   UpstreamModel,
   UpstreamOptionOverrides,
@@ -7,6 +11,12 @@ import type {
   UpstreamSnapshot,
 } from '../src/index.ts';
 import { directFetcher } from '@floway-dev/http';
+import type {
+  ExternalBlobRef,
+  IncrementalJsonHashCheckpoint,
+  IncrementalJsonHasher,
+  IncrementalJsonHashStream,
+} from '@floway-dev/protocols/common';
 
 export { OAuthRefreshTimeoutError } from '../src/oauth.ts';
 export type { UpstreamPipelineRequest } from '../src/pipeline/space.ts';
@@ -86,3 +96,42 @@ export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): Upstr
   options: STUB_UPSTREAM_OPTIONS,
   ...overrides,
 });
+
+const stubTextEncoder = new TextEncoder();
+
+export const stubIncrementalJsonHasher = (
+  secret = 'test-secret',
+): IncrementalJsonHasher => {
+  const secretBytes = stubTextEncoder.encode(secret);
+  const finalizeText = (text: string): string =>
+    `v2:${bytesToHex(hmac(sha256, secretBytes, stubTextEncoder.encode(text)))}`;
+
+  return {
+    create(initial?: IncrementalJsonHashCheckpoint): IncrementalJsonHashStream {
+      let acc = initial === undefined ? '' : (initial as unknown as string);
+      return {
+        writeText(text: string) {
+          acc += text;
+        },
+        writeBlob(blob: ExternalBlobRef) {
+          if (blob.jsonEscapedHash === undefined) {
+            throw new Error(`ExternalBlobRef ${blob.fileKey} has no precomputed jsonEscapedHash`);
+          }
+          acc += blob.jsonEscapedHash;
+        },
+        writeCheckpoint(checkpoint: IncrementalJsonHashCheckpoint) {
+          acc += checkpoint as unknown as string;
+        },
+        checkpoint() {
+          return acc as unknown as IncrementalJsonHashCheckpoint;
+        },
+        finalize() {
+          return finalizeText(acc);
+        },
+      };
+    },
+    finalize(checkpoint: IncrementalJsonHashCheckpoint) {
+      return finalizeText(checkpoint as unknown as string);
+    },
+  };
+};

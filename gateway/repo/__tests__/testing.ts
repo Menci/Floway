@@ -1,3 +1,11 @@
+import { createInternalOpenAIResponsesHasher } from '../src/openai-responses/hash.ts';
+import {
+  prepareStoredOpenAIResponsesPayload as prepareStoredOpenAIResponsesPayloadWithHasher,
+  type PreparedStoredOpenAIResponsesPayload,
+} from '../src/openai-responses/payload.ts';
+import type { StoredOpenAIResponsesItemPayload } from '../src/types.ts';
+import type { FileStore } from '@floway-dev/platform';
+
 export { InMemoryRepo } from './memory.ts';
 export * from './models-cache-fixture.ts';
 export * from './performance-overview-oracle.ts';
@@ -6,9 +14,21 @@ export * from './telemetry-overview-oracle.ts';
 export * from './test-sqlite.ts';
 export { saveUpstreamForTest } from './upstreams.ts';
 export * from './usage-metrics.ts';
-export {
-  BLOB_SPILL_THRESHOLD_BYTES,
-  prepareStoredOpenAIResponsesPayload,
-} from '../src/openai-responses/payload.ts';
+export { BLOB_SPILL_THRESHOLD_BYTES } from '../src/openai-responses/payload.ts';
 export type { GroupWithMembers } from '../src/types.ts';
 export { decodeUpstreamConfig, decodeUpstreamManualModel } from '../src/upstreams/codecs.ts';
+
+export const prepareStoredOpenAIResponsesPayload = async (
+  id: string,
+  apiKeyId: string,
+  payload: StoredOpenAIResponsesItemPayload,
+  serverSecret: string,
+  fileStore?: FileStore,
+): Promise<PreparedStoredOpenAIResponsesPayload> =>
+  await prepareStoredOpenAIResponsesPayloadWithHasher(
+    id,
+    apiKeyId,
+    payload,
+    createInternalOpenAIResponsesHasher(serverSecret),
+    fileStore,
+  );

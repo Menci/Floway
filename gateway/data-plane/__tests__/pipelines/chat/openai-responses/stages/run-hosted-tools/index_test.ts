@@ -11,7 +11,7 @@ import {
   withStubResponses,
 } from '../../fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
-import { hashOpenAIResponsesJson, quantizeOpenAIResponsesRefreshedAt, SqlRepo } from '@floway-dev/gateway-repo';
+import { createOpenAIResponsesContentHasher, quantizeOpenAIResponsesRefreshedAt, SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
@@ -39,7 +39,6 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, MemoryFileStore, runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import {
-  deriveUpstreamResponsesPrefixHashKey,
   operationOk,
   transportError,
   type OperationStreamError,
@@ -1111,9 +1110,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const largeImageUrl = `data:image/png;base64,${encodeBase64(pngBytes)}`;
     const revisedPromptText = `A detailed sunset over alpine peaks\n${'prompt-detail-line '.repeat(2_000)}`;
 
-    const polyKey = deriveUpstreamResponsesPrefixHashKey(
-      Uint8Array.from({ length: 32 }, (_, i) => Number.parseInt(apiKey.serverSecret.slice(i * 2, i * 2 + 2), 16)),
-    );
+    const contentHasher = createOpenAIResponsesContentHasher(apiKey.serverSecret);
     const refreshedAt = quantizeOpenAIResponsesRefreshedAt(Date.now());
     const imgItem = {
       type: 'message',
@@ -1133,17 +1130,17 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         id: 'msg_lazy_img',
         apiKeyId: apiKey.id,
         payload: { item: imgItem },
-        itemHash: hashOpenAIResponsesJson(imgItem, polyKey),
+        itemHash: contentHasher.hashJson(imgItem),
         refreshedAt,
       },
       {
         id: 'ig_prior_lazy',
         apiKeyId: apiKey.id,
         payload: { item: priorCallItem },
-        itemHash: hashOpenAIResponsesJson(priorCallItem, polyKey),
+        itemHash: contentHasher.hashJson(priorCallItem),
         refreshedAt,
       },
-    ], 0, polyKey);
+    ], 0);
     await repo.openaiResponsesSnapshots.insert({
       id: 'resp_prior_lazy',
       apiKeyId: apiKey.id,
@@ -1267,9 +1264,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const gifBytes = makeImageBytes([0x47, 0x49, 0x46, 0x38, 0x39, 0x61], 40 * 1024, 4);
     const revisedPromptText = `Alpine studio photo\n${'detail-segment '.repeat(2_400)}`;
 
-    const polyKey = deriveUpstreamResponsesPrefixHashKey(
-      Uint8Array.from({ length: 32 }, (_, i) => Number.parseInt(apiKey.serverSecret.slice(i * 2, i * 2 + 2), 16)),
-    );
+    const contentHasher = createOpenAIResponsesContentHasher(apiKey.serverSecret);
     const refreshedAt = quantizeOpenAIResponsesRefreshedAt(Date.now());
 
     const pngMsg = {
@@ -1302,11 +1297,11 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     };
 
     await repo.openaiResponsesItems.insertMany([
-      { id: 'msg_png', apiKeyId: apiKey.id, payload: { item: pngMsg }, itemHash: hashOpenAIResponsesJson(pngMsg, polyKey), refreshedAt },
-      { id: 'ig_hist_jpeg', apiKeyId: apiKey.id, payload: { item: jpegHistoryCall }, itemHash: hashOpenAIResponsesJson(jpegHistoryCall, polyKey), refreshedAt },
-      { id: 'ig_hist_webp', apiKeyId: apiKey.id, payload: { item: webpHistoryCall }, itemHash: hashOpenAIResponsesJson(webpHistoryCall, polyKey), refreshedAt },
-      { id: 'msg_gif', apiKeyId: apiKey.id, payload: { item: gifMsg }, itemHash: hashOpenAIResponsesJson(gifMsg, polyKey), refreshedAt },
-    ], 0, polyKey);
+      { id: 'msg_png', apiKeyId: apiKey.id, payload: { item: pngMsg }, itemHash: contentHasher.hashJson(pngMsg), refreshedAt },
+      { id: 'ig_hist_jpeg', apiKeyId: apiKey.id, payload: { item: jpegHistoryCall }, itemHash: contentHasher.hashJson(jpegHistoryCall), refreshedAt },
+      { id: 'ig_hist_webp', apiKeyId: apiKey.id, payload: { item: webpHistoryCall }, itemHash: contentHasher.hashJson(webpHistoryCall), refreshedAt },
+      { id: 'msg_gif', apiKeyId: apiKey.id, payload: { item: gifMsg }, itemHash: contentHasher.hashJson(gifMsg), refreshedAt },
+    ], 0);
     await repo.openaiResponsesSnapshots.insert({
       id: 'resp_lazy_supported',
       apiKeyId: apiKey.id,
@@ -1639,11 +1634,11 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       }],
     };
     await repo.openaiResponsesItems.insertMany([
-      { id: 'msg_mislabeled_gif', apiKeyId: apiKey.id, payload: { item: mislabeledGifMsg }, itemHash: hashOpenAIResponsesJson(mislabeledGifMsg, polyKey), refreshedAt },
-      { id: 'msg_utf8_wrapped_png', apiKeyId: apiKey.id, payload: { item: utf8WrappedPngMsg }, itemHash: hashOpenAIResponsesJson(utf8WrappedPngMsg, polyKey), refreshedAt },
-      { id: 'add_lazy_mask', apiKeyId: apiKey.id, payload: { item: lazyMaskToolsItem }, itemHash: hashOpenAIResponsesJson(lazyMaskToolsItem, polyKey), refreshedAt },
-      { id: 'add_invalid_lazy_mask', apiKeyId: apiKey.id, payload: { item: invalidLazyMaskToolsItem }, itemHash: hashOpenAIResponsesJson(invalidLazyMaskToolsItem, polyKey), refreshedAt },
-    ], 0, polyKey);
+      { id: 'msg_mislabeled_gif', apiKeyId: apiKey.id, payload: { item: mislabeledGifMsg }, itemHash: contentHasher.hashJson(mislabeledGifMsg), refreshedAt },
+      { id: 'msg_utf8_wrapped_png', apiKeyId: apiKey.id, payload: { item: utf8WrappedPngMsg }, itemHash: contentHasher.hashJson(utf8WrappedPngMsg), refreshedAt },
+      { id: 'add_lazy_mask', apiKeyId: apiKey.id, payload: { item: lazyMaskToolsItem }, itemHash: contentHasher.hashJson(lazyMaskToolsItem), refreshedAt },
+      { id: 'add_invalid_lazy_mask', apiKeyId: apiKey.id, payload: { item: invalidLazyMaskToolsItem }, itemHash: contentHasher.hashJson(invalidLazyMaskToolsItem), refreshedAt },
+    ], 0);
     await repo.openaiResponsesSnapshots.insert({
       id: 'resp_lazy_mask_only',
       apiKeyId: apiKey.id,

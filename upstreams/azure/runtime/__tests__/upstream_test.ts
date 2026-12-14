@@ -17,7 +17,6 @@ import {
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
 import {
-  deriveUpstreamResponsesPrefixHashKey,
   protocolOpSpaces,
   toUpstreamSnapshot,
   OPERATION_RESPONSE,
@@ -31,7 +30,7 @@ import {
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
-import { stubUpstreamRuntimeRepo, stubUpstreamServices, type UpstreamPipelineRequest } from '@floway-dev/upstream/testing';
+import { stubIncrementalJsonHasher, stubUpstreamRuntimeRepo, stubUpstreamServices, type UpstreamPipelineRequest } from '@floway-dev/upstream/testing';
 
 type AzureOp = keyof typeof azurePipelines;
 type AzureDirectRequest<Op extends AzureOp> =
@@ -784,7 +783,7 @@ describe('azureUpstreamRegistration', () => {
 
     const rows = new Map<string, { prefixHash: string; responseId: string; expiresAt: number }>();
     const sessionStore: NonNullable<UpstreamServices['responsesSession']> = {
-      prefixHashKey: deriveUpstreamResponsesPrefixHashKey('azure-test-secret'),
+      prefixHasher: stubIncrementalJsonHasher('azure-test-secret'),
       lookupLongestPrefix: async (_upstreamId, hashes, nowMs) => {
         for (const h of hashes) {
           const row = rows.get(h);
