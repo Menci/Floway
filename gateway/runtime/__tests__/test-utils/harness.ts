@@ -1,6 +1,6 @@
-import { flushBackground, trackBackground } from './background-tracker.ts';
 import { initBackgroundSchedulerResolver } from '../../src/background.ts';
 import { initGatewayRuntimeBindingsResolver } from '../../src/bindings.ts';
+import { flushBackground, trackBackground } from './background-tracker.ts';
 import type { ClientSettingsOverrides, UserPreferences, WebSearchConfig } from '@floway-dev/gateway-contracts';
 import { getDumpBroker, getDumpStore, initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';

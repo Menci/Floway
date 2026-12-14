@@ -1,6 +1,6 @@
-import type * as Official from './sdk.ts';
 import type { TextValue } from '../common/lazy-text.ts';
 import type { OpenWire } from '../common/open-wire.ts';
+import type * as Official from './sdk.ts';
 
 // Request, response and chunk shapes follow the official Chat Completions wire contracts.
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/chat/completions/completions.ts

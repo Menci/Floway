@@ -5,9 +5,9 @@ import * as zlib from 'node:zlib';
 
 import { expect, test } from 'vitest';
 
+import { SETUP_NODE_PI_EXTENSION } from '../../../src/script-assets.generated.ts';
 import { SENTINEL_KEY, hostPiBin, hostPwsh, makeWorkspace, modelServer, piBackupFiles, piConfig, piDirFor, piExtensionPath, piFixture, piSettingsPath, piStagedFiles, placeFakePi, runPowerShellInstaller, runShellInstaller, shellLiteral } from './harness';
 import type { RunResult } from './harness';
-import { SETUP_NODE_PI_EXTENSION } from '../../../src/script-assets.generated.ts';
 
 for (const [label, runInstaller] of [['Bash', runShellInstaller], ['PowerShell', runPowerShellInstaller]] as const) {
   test(`${label}: installs a protected fixed extension and preserves unrelated configuration`, { timeout: 180_000 }, async ({ skip }) => {

@@ -214,7 +214,7 @@ const FUNCTION_NODE_TYPES = new Set([
   'FunctionExpression',
   'ArrowFunctionExpression',
 ]);
-const IGNORED_AST_KEYS = new Set(['parent', 'loc', 'range', 'tokens', 'comments']);
+const IGNORED_AST_KEYS = new Set(['parent', 'loc', 'range', 'start', 'end', 'tokens', 'comments']);
 
 const normalizeRepoRelativePath = (context: RuleContext): string => {
   const raw = context.filename ?? context.getFilename?.() ?? '';
@@ -1159,6 +1159,9 @@ const stageDisciplineRule = {
 };
 
 export const pipelineEslintPlugin = {
+  meta: {
+    name: 'pipeline',
+  },
   rules: {
     'define-space-allowlist': defineSpaceAllowlistRule,
     'compile-allowlist': compileAllowlistRule,
@@ -1169,3 +1172,5 @@ export const pipelineEslintPlugin = {
     'stage-discipline': stageDisciplineRule,
   },
 };
+
+export default pipelineEslintPlugin;

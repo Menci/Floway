@@ -1,10 +1,10 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { creditBalance, pairedUsage, usageTotals } from './usage-fixture';
 import { ollamaWebEn } from '../src/locales/en';
 import type { OllamaRecord } from '../src/usage';
 import { OllamaUsageCard } from '../src/usage-card';
+import { creditBalance, pairedUsage, usageTotals } from './usage-fixture';
 import { createUpstreamWebTestRecord } from '@floway-dev/upstream-web/testing';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 

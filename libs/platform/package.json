@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@floway-dev/http": "workspace:*",
-    "@scure/base": "^2.2.0",
-    "image-size": "^2.0.2"
+    "@scure/base": "^2.5.1",
+    "image-size": "^2.3.0"
   }
 }

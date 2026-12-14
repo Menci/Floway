@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
-import { createSqliteTestDb } from './test-sqlite.ts';
-import { saveUpstreamForTest } from './upstreams.ts';
 import { AUTOMATIC_REFRESH_INTERVAL_MS, MODEL_CATALOG_REVISION } from '../src/models-cache-contract.ts';
 import { modelsRefreshRetryAt } from '../src/models-refresh-backoff.ts';
 import { SqlRepo } from '../src/sql.ts';
 import type { Repo } from '../src/types.ts';
+import { InMemoryRepo } from './memory.ts';
+import { createSqliteTestDb } from './test-sqlite.ts';
+import { saveUpstreamForTest } from './upstreams.ts';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import { installMockUpstreamRegistrations, stubUpstreamModel } from '@floway-dev/upstream/testing';
 

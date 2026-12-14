@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
-import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
 import { ollamaPipelines } from '../src/pipelines/index.ts';
 import { ollamaUpstreamRegistration } from '../src/registration.ts';
+import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
 import { isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
 import { isStream, type HostScope } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';

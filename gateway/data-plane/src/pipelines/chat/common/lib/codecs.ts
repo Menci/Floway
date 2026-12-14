@@ -1,6 +1,6 @@
+import type { GatewayAuth, GatewayServices } from '../../../common/index.ts';
 import { AffinityCodec, createLegacyAffinityIdentityResolver } from './affinity.ts';
 import { createSidecarCodecFactory, type SidecarCodecFactory } from './sidecar-codec.ts';
-import type { GatewayAuth, GatewayServices } from '../../../common/index.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
 
 interface ChatRequestCodecs {

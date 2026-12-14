@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import { CHATGPT_DEFAULT_OPTIONS } from '../src/defaults.ts';
 import { chatgptUpstreamRegistration } from '../src/registration.ts';
 import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state.ts';
+import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import { directFetcher } from '@floway-dev/http';
 import { isStream } from '@floway-dev/pipeline';
 import { readJsonRequest, runPipeline } from '@floway-dev/test-utils';

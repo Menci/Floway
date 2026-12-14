@@ -108,13 +108,13 @@ type ObjectValue<F extends IRSchemaFields, O extends keyof F & string> =
 type ValueOf<N> =
   N extends IRStringNode & { readonly absent: true } ? string | IRAbsent
     : N extends IRStringNode ? string
-      : N extends IRNumberNode ? number
-        : N extends IRNullableNode<infer T> ? ValueOf<T> | null
-          : N extends IRArrayNode<infer T> ? readonly ValueOf<T>[]
-            : N extends IROpaqueNode<infer V> ? V
-              : N extends IRObjectNode<infer F, infer O> ? ObjectValue<F, O>
-                : N extends IRUnionNode<infer D, infer C> ? { [K in keyof C]: ValueOf<C[K]> & { readonly [P in D]: K } }[keyof C]
-                  : never;
+    : N extends IRNumberNode ? number
+    : N extends IRNullableNode<infer T> ? ValueOf<T> | null
+    : N extends IRArrayNode<infer T> ? readonly ValueOf<T>[]
+    : N extends IROpaqueNode<infer V> ? V
+    : N extends IRObjectNode<infer F, infer O> ? ObjectValue<F, O>
+    : N extends IRUnionNode<infer D, infer C> ? { [K in keyof C]: ValueOf<C[K]> & { readonly [P in D]: K } }[keyof C]
+    : never;
 
 type Mutual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 

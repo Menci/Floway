@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 
+import { api, callApi, type ApiCallResult } from '../../api/client';
+import { useTranslation } from '../../i18n/translation';
 import {
   applyLocalAgentSetupChanges,
   blankAgentSetupDraft,
@@ -9,8 +11,6 @@ import {
   type AgentSetupConfiguration,
   type AgentSetupLease,
 } from './agent-setup';
-import { api, callApi, type ApiCallResult } from '../../api/client';
-import { useTranslation } from '../../i18n/translation';
 import { isAbortError } from '@floway-dev/web-lib';
 
 interface ActiveRequest {

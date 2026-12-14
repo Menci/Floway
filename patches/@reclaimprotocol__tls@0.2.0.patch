@@ -1,8 +1,8 @@
 diff --git a/lib/crypto/webcrypto.js b/lib/crypto/webcrypto.js
-index 249b580..30e48fb 100644
+index a1e9916..997dab2 100644
 --- a/lib/crypto/webcrypto.js
 +++ b/lib/crypto/webcrypto.js
-@@ -246,7 +246,7 @@ export const webcryptoCrypto = {
+@@ -260,7 +260,7 @@ export const webcryptoCrypto = {
              case 'ECDSA-SECP256R1-SHA384':
              case 'ECDSA-SECP384R1-SHA256':
              case 'ECDSA-SECP384R1-SHA384':
@@ -11,7 +11,7 @@ index 249b580..30e48fb 100644
                  verifyArgs = { name: 'ECDSA', hash: getHashAlgorithm(alg) };
                  break;
              default:
-@@ -274,24 +274,35 @@ export const webcryptoCrypto = {
+@@ -288,24 +288,35 @@ export const webcryptoCrypto = {
  function toUint8Array(buffer) {
      return new Uint8Array(buffer);
  }
@@ -61,7 +61,7 @@ index 249b580..30e48fb 100644
  function getHashAlgorithm(sig) {
      if (sig.endsWith('SHA256')) {
 diff --git a/lib/make-tls-client.js b/lib/make-tls-client.js
-index c168ac3..97dea81 100644
+index 239be1e..7a4107b 100644
 --- a/lib/make-tls-client.js
 +++ b/lib/make-tls-client.js
 @@ -16,7 +16,7 @@ import { parseServerHello } from "./utils/parse-server-hello.js";
@@ -151,7 +151,7 @@ index c168ac3..97dea81 100644
                              logger.debug('verified certificate chain');
                              certificatesVerified = true;
                          }
-@@ -529,7 +563,17 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -538,7 +572,17 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
      }
      async function getKeyPair(keyType) {
          const algorithm = SUPPORTED_NAMED_CURVE_MAP[keyType].algorithm;
@@ -170,7 +170,7 @@ index c168ac3..97dea81 100644
          return { algorithm, keyPair: keyPairs[keyType] };
      }
      return {
-@@ -571,10 +615,10 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -580,10 +624,10 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
              if (handshakeDone) {
                  throw new Error('Handshake already done');
              }
@@ -183,7 +183,7 @@ index c168ac3..97dea81 100644
                  host,
                  keysToShare: await Promise.all(namedCurves
                      .map(async (keyType) => {
-@@ -592,6 +636,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -601,6 +645,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
                  signatureAlgorithms,
                  applicationLayerProtocols,
              });
@@ -631,12 +631,12 @@ index 6948487..cc243e2 100644
      const remainingChain = chain.slice(1);
      let cert = leaf;
 diff --git a/lib/utils/x509.d.ts b/lib/utils/x509.d.ts
-index 92adf6b..e6c4a05 100644
+index 505a53e..382b89e 100644
 --- a/lib/utils/x509.d.ts
 +++ b/lib/utils/x509.d.ts
 @@ -1,5 +1,9 @@
- import * as peculiar from '@peculiar/x509';
  import type { X509Certificate } from '../types/index.ts';
+ import * as peculiar from './peculiar.ts';
 -export declare function loadX509FromPem(pem: string | Uint8Array): X509Certificate<peculiar.X509Certificate>;
 -export declare function loadX509FromDer(der: Uint8Array): X509Certificate<peculiar.X509Certificate>;
 +export declare function loadX509FromPem(pem: string | Uint8Array): X509Certificate<peculiar.X509Certificate> & {
@@ -647,10 +647,10 @@ index 92adf6b..e6c4a05 100644
 +};
  export declare function defaultFetchCertificateBytes(url: string): Promise<Uint8Array<any>>;
 diff --git a/lib/utils/x509.js b/lib/utils/x509.js
-index a9247e6..6617e60 100644
+index 93e3b4e..ff0b7a1 100644
 --- a/lib/utils/x509.js
 +++ b/lib/utils/x509.js
-@@ -25,15 +25,10 @@ export function loadX509FromPem(pem) {
+@@ -26,15 +26,10 @@ export function loadX509FromPem(pem) {
              return cert.subjectName.getField(name);
          },
          getAlternativeDNSNames() {
@@ -670,7 +670,7 @@ index a9247e6..6617e60 100644
          },
          isIssuer({ internal: ofCert }) {
              const issuerName = normalizeDistinguishedName(ofCert.issuerName);
-@@ -94,6 +89,16 @@ function normalizeNameValue(value) {
+@@ -95,6 +90,16 @@ function normalizeNameValue(value) {
          .trim()
          .replace(/\s+/gu, ' ');
  }

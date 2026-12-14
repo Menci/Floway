@@ -1,5 +1,5 @@
-import { upstreamKindLabel } from './upstream-kind-icon';
 import { useTranslation } from '../translation';
+import { upstreamKindLabel } from './upstream-kind-icon';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import { OutcomeMessageBar } from '@floway-dev/web-ui';
 

@@ -1,5 +1,12 @@
 import { useMemo, useState } from 'react';
 
+import type { ApiKey, ControlPlaneModel } from '../../api/types';
+import claudeIconUrl from '../../assets/claude-color.svg';
+import codexIconUrl from '../../assets/codex.svg';
+import ompIconUrl from '../../assets/omp.svg';
+import piIconUrl from '../../assets/pi.svg';
+import { Trans, useTranslation } from '../../i18n/translation';
+import { filterModelOptions } from '../models/model-query';
 import {
   buildAgentClaudeSnippet,
   buildAgentCodexSnippet,
@@ -12,13 +19,6 @@ import {
 } from './agent-setup';
 import { modelOptions, rankAgentSetupModels, type ClaudePicker } from './agent-setup-models';
 import { agentSetupCommand, useAgentSetup } from './use-agent-setup';
-import type { ApiKey, ControlPlaneModel } from '../../api/types';
-import claudeIconUrl from '../../assets/claude-color.svg';
-import codexIconUrl from '../../assets/codex.svg';
-import ompIconUrl from '../../assets/omp.svg';
-import piIconUrl from '../../assets/pi.svg';
-import { Trans, useTranslation } from '../../i18n/translation';
-import { filterModelOptions } from '../models/model-query';
 import { type PiThinkingLevel, piThinkingLevelMap, piThinkingLevels } from '@floway-dev/gateway-agent-setup-shared';
 import { Combobox, Dropdown, Input, infoLabelSlot, PANE_GAP_CLASS, SECTION_STACK_CLASS, TWO_COLUMN_FORM_CLASS, OutcomeMessageBar, SectionHeader, SwitchSetting } from '@floway-dev/web-ui';
 import type { ClipboardCopy } from '@floway-dev/web-ui';

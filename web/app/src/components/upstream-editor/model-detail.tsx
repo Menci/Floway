@@ -1,20 +1,19 @@
 import { DeleteRegular } from '@fluentui/react-icons';
 import { useEffect, useId, useRef } from 'react';
 
-import type { ModelRow } from './data';
-import { publicModelId } from './data';
-import { DecisionTargetEditor } from './decision-target-editor';
-import { chatEndpointKeysFor, endpointOptionsFor, IMAGE_ENDPOINT_KEYS, modelKindsFor, shapeForKind } from './endpoints';
-import { type ModelValidationField, modelValidationIssues } from './model-validation';
-import { UpstreamOptionsEditor } from './options';
-import { PricingEditor } from './pricing-editor';
-import { RerankTargetEditor } from './rerank-target-editor';
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { upstreamWebRegistry } from '../../upstreams';
 import { ModelInputFields } from '../models/input-modalities';
 import { pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
+import { publicModelId, type ModelRow } from './data';
+import { DecisionTargetEditor } from './decision-target-editor';
+import { chatEndpointKeysFor, endpointOptionsFor, IMAGE_ENDPOINT_KEYS, modelKindsFor, shapeForKind } from './endpoints';
+import { type ModelValidationField, modelValidationIssues } from './model-validation';
+import { UpstreamOptionsEditor } from './options';
+import { PricingEditor } from './pricing-editor';
+import { RerankTargetEditor } from './rerank-target-editor';
 import type { ChatModelInfo, UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { EditorSection } from '@floway-dev/upstream-web';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';

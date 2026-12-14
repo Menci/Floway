@@ -1,5 +1,5 @@
-import { trackBackground } from './test-utils/background-tracker.ts';
 import { initBackgroundSchedulerResolver } from '../src/background.ts';
+import { trackBackground } from './test-utils/background-tracker.ts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { createNoopDumpBroker, createNoopDumpStore } from '@floway-dev/gateway-dump/testing';
 import { directFetcher } from '@floway-dev/http';

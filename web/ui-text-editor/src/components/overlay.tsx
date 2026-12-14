@@ -7,10 +7,6 @@ import {
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 
-import { EditorFlyout } from './editor-flyout';
-import { UiTextEditorPortalContext } from './editor-icon-button';
-import { EditsPanel } from './edits-panel';
-import { useEditorTranslation } from './use-editor-t';
 import {
   HIGHLIGHT_BORDER,
   HIGHLIGHT_INNER_RADIUS,
@@ -31,6 +27,10 @@ import {
 import { setUiTextEditorTrackingActive, stripUiTextEditorMarkers } from '../markers';
 import { isUiTextEditorEnabled } from '../mirror';
 import { SHORT_LANGUAGE_LABELS, useUiTextEditorStore } from '../store';
+import { EditorFlyout } from './editor-flyout';
+import { UiTextEditorPortalContext } from './editor-icon-button';
+import { EditsPanel } from './edits-panel';
+import { useEditorTranslation } from './use-editor-t';
 import { refreshTranslations, setLanguage, supportedLanguages, type SupportedLanguage } from '@floway-dev/web-i18n';
 import { copyToClipboard, LocalLanguageZiIcon } from '@floway-dev/web-ui';
 import {

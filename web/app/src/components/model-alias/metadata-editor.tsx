@@ -1,10 +1,10 @@
 import { useState } from 'react';
 
-import type { AnnouncedMetadataField, AnnouncedMetadataIssues } from './validation';
 import { useTranslation } from '../../i18n/translation';
 import { ModelInputFields } from '../models/input-modalities';
 import type { ModelLimitKey } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
+import type { AnnouncedMetadataField, AnnouncedMetadataIssues } from './validation';
 import type { AnnouncedMetadata } from '@floway-dev/gateway-contracts';
 import type { ModelKind } from '@floway-dev/upstream-shared';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';

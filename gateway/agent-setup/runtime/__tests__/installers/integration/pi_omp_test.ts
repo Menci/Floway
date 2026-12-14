@@ -3,8 +3,8 @@ import { join } from 'node:path';
 
 import { expect, test } from 'vitest';
 
-import { SENTINEL_KEY, hostPwsh, installerMarker, makeWorkspace, modelServer, ompConfig, ompConfigPath, ompExtensionPath, ompPluginLockPath, piConfig, piConnectionsPath, piDirFor, piExtensionPath, piSettingsPath, placeFakeOmp, placeFakePi, readOmpConnections, readPiSettings, runPowerShellInstaller, runShellInstaller } from './harness';
 import { SETUP_NODE_OMP_EXTENSION, SETUP_NODE_PI_EXTENSION } from '../../../src/script-assets.generated.ts';
+import { SENTINEL_KEY, hostPwsh, installerMarker, makeWorkspace, modelServer, ompConfig, ompConfigPath, ompExtensionPath, ompPluginLockPath, piConfig, piConnectionsPath, piDirFor, piExtensionPath, piSettingsPath, placeFakeOmp, placeFakePi, readOmpConnections, readPiSettings, runPowerShellInstaller, runShellInstaller } from './harness';
 
 for (const agent of ['pi', 'omp'] as const) {
   const config = agent === 'pi' ? piConfig : ompConfig;

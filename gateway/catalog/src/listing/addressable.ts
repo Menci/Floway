@@ -228,7 +228,7 @@ export const loadAddressableSurfaces = async (
     return { callerAddressable: entries, gatewayAddressable: entries, aliases };
   }
 
-  if (upstreamFilter !== null && upstreamFilter.length === 0) {
+  if (upstreamFilter?.length === 0) {
     const aliases = await aliasesPromise;
     return { callerAddressable: [], gatewayAddressable: [], aliases };
   }

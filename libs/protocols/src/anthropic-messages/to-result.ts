@@ -1,6 +1,6 @@
+import type { ProtocolFrame } from '../common/index.ts';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from './index.ts';
 import { reassembleAnthropicMessagesEvents } from './reassemble.ts';
-import type { ProtocolFrame } from '../common/index.ts';
 
 export const ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE = 'Anthropic Messages stream ended without a message_stop event.';
 

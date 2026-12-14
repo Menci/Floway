@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest';
 
-import { stubCopilotServices } from './helpers.ts';
 import { clearInProcessCopilotTokenCache } from '../src/auth.ts';
 import { emptyKnownModels, mergeKnownModels } from '../src/known-models.ts';
 import { copilotPipelines } from '../src/pipelines/index.ts';
 import { copilotUpstreamRegistration } from '../src/registration.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from '../src/state.ts';
+import { stubCopilotServices } from './helpers.ts';
 import { directFetcher } from '@floway-dev/http';
 import { getHeader, isStream, type Pipeline, type Result, type Stream } from '@floway-dev/pipeline';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';

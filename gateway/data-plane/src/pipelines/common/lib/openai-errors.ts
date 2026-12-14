@@ -1,3 +1,5 @@
+import { internalDebugErrorFields, toInternalDebugError } from '../../../shared/internal-error.ts';
+import type { GatewayServices } from '../space.ts';
 import {
   bufferedBodyText,
   panicHttpStatus,
@@ -7,8 +9,6 @@ import {
   type HttpOperationError,
 } from './errors.ts';
 import { jsonErrorHttpResponse } from './http-response.ts';
-import { internalDebugErrorFields, toInternalDebugError } from '../../../shared/internal-error.ts';
-import type { GatewayServices } from '../space.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
   eventFrame,

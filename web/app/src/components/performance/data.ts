@@ -1,3 +1,7 @@
+import { api, callApi, type ApiResult } from '../../api/client';
+import { dashboardFixedRangeQuery, type ChartBucket } from '../telemetry/dashboard-time';
+import { groupModelNames } from '../telemetry/model-grouping';
+import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot, sameTelemetryBucketGrid, sameTelemetryScope } from '../telemetry/snapshot';
 import {
   resolvePerformanceGroup,
   type PerformanceDisplayRecord,
@@ -8,10 +12,6 @@ import {
   type PerformanceOverviewView,
   type PerformanceRange,
 } from './overview';
-import { api, callApi, type ApiResult } from '../../api/client';
-import { dashboardFixedRangeQuery, type ChartBucket } from '../telemetry/dashboard-time';
-import { groupModelNames } from '../telemetry/model-grouping';
-import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot, sameTelemetryBucketGrid, sameTelemetryScope } from '../telemetry/snapshot';
 import {
   compareApiKeysByName,
   type HistogramBucket,

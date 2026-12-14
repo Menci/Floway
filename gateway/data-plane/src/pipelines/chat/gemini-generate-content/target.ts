@@ -1,9 +1,3 @@
-import { geminiGenerateContentGatewayError } from './lib/errors.ts';
-import {
-  createGeminiGenerateContentStreamCompletenessTracker,
-  geminiGenerateContentUsageOptions,
-} from './lib/usage.ts';
-import { shapeGeminiGenerateContentRequestStage } from './stages/shape-request.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -15,6 +9,12 @@ import {
   createEnforceStreamCompletenessStage,
   isGeminiGenerateContentFirstOutputToken,
 } from '../common/index.ts';
+import { geminiGenerateContentGatewayError } from './lib/errors.ts';
+import {
+  createGeminiGenerateContentStreamCompletenessTracker,
+  geminiGenerateContentUsageOptions,
+} from './lib/usage.ts';
+import { shapeGeminiGenerateContentRequestStage } from './stages/shape-request.ts';
 import { compose } from '@floway-dev/pipeline';
 import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,

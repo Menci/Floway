@@ -1,4 +1,3 @@
-import { stripFlowayAuthHeaders, webHeaderPairs } from './http.ts';
 import {
   createAsyncMessageQueue,
   createGatewayServices,
@@ -11,6 +10,7 @@ import {
   type ReauthenticateResult,
   type WebSocketMessage,
 } from '../pipelines/common/index.ts';
+import { stripFlowayAuthHeaders, webHeaderPairs } from './http.ts';
 import { createOnDemandFetcherFactory } from '@floway-dev/gateway-dial';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {

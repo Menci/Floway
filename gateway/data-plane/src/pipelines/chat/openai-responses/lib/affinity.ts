@@ -1,4 +1,3 @@
-import { isOpenAIResponsesCompactShimItem } from './compact.ts';
 import {
   ACCEPT_ALL_AFFINITY_ANALYSIS,
   defineAffinityAnalysis,
@@ -24,6 +23,7 @@ import {
   type AffinityIdentity,
   type OptionalAffinityBlobProjection,
 } from '../../common/lib/affinity.ts';
+import { isOpenAIResponsesCompactShimItem } from './compact.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
   createStream,

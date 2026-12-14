@@ -1,4 +1,3 @@
-import { STUB_UPSTREAM_OPTIONS } from './testing.ts';
 import type { CodexModelMetadata } from '../src/codex.ts';
 import { fetchUpstreamModels } from '../src/models-fetch.ts';
 import { PROTOCOL_OPS, type ProtocolOp } from '../src/pipeline/ops.ts';
@@ -28,6 +27,7 @@ import {
   type UpstreamCatalogMode,
   type UpstreamRegistration,
 } from '../src/registry.ts';
+import { STUB_UPSTREAM_OPTIONS } from './testing.ts';
 import { compose, required, type HttpHeaders } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/pricing';
 import type { TextValue } from '@floway-dev/protocols/common';

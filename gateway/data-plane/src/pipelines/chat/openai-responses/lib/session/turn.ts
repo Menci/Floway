@@ -1,3 +1,5 @@
+import { protocolError, responsesContentHasherFor, type GatewayServices } from '../../../../common/index.ts';
+import { openaiResponsesItemId } from '../items.ts';
 import {
   createOpenAIResponsesHttpStore,
   expandPreviousResponseId,
@@ -5,8 +7,6 @@ import {
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWebSocketSession,
 } from './store.ts';
-import { protocolError, responsesContentHasherFor, type GatewayServices } from '../../../../common/index.ts';
-import { openaiResponsesItemId } from '../items.ts';
 import {
   createStream,
   ok,

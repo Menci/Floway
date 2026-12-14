@@ -1,3 +1,5 @@
+import { isJsonObject, parsePartialJSONWithRawNumbers } from '../common/json.ts';
+import { captureExtras } from '../common/reassemble-extras.ts';
 import type {
   AnthropicMessagesAssistantContentBlock,
   AnthropicMessagesErrorEventEx,
@@ -9,8 +11,6 @@ import type {
   AnthropicMessagesUsageDelta,
 } from './index.ts';
 import { cloneAnthropicMessagesUsageIterations, splitAnthropicMessagesCacheCreationTokens, usageDeltaKeys } from './usage.ts';
-import { isJsonObject, parsePartialJSONWithRawNumbers } from '../common/json.ts';
-import { captureExtras } from '../common/reassemble-extras.ts';
 
 export const isAnthropicMessagesErrorEvent = (value: unknown): value is AnthropicMessagesErrorEventEx =>
   isJsonObject(value)

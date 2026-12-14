@@ -6,6 +6,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 
+import type { DuplexStream } from '../../src/types.ts';
 import {
   BasicConstraintsExtension,
   ExtendedKeyUsage,
@@ -14,9 +15,7 @@ import {
   KeyUsagesExtension,
   SubjectAlternativeNameExtension,
   X509CertificateGenerator,
-} from '@peculiar/x509';
-
-import type { DuplexStream } from '../../src/types.ts';
+} from './peculiar.ts';
 
 const ALGORITHM = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const;
 const VALIDITY_MS = 24 * 60 * 60 * 1000;

@@ -1,13 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
-  invokeHttpEntry,
-  makeSimpleResponseEvents,
-  parseSseEvents,
-  seedUpstreamModel,
-  withStubResponses,
-} from './fixtures.ts';
-import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../../../../src/pipelines/chat/openai-responses/lib/items.ts';
@@ -15,6 +8,13 @@ import { rewriteOpenAIResponsesInboundUsageEvent } from '../../../../src/pipelin
 import { renderOpenAIHostError } from '../../../../src/pipelines/common/lib/openai-errors.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
+import {
+  invokeHttpEntry,
+  makeSimpleResponseEvents,
+  parseSseEvents,
+  seedUpstreamModel,
+  withStubResponses,
+} from './fixtures.ts';
 import { initBackgroundSchedulerResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';

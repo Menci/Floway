@@ -2,8 +2,7 @@ import { assertKimiCodeUpstreamRecord, type KimiCodeUpstreamConfig } from './con
 import { kimiCodeFetch, readKimiCodeJson } from './fetch.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { recordUpstreamMetrics, runScheduledUsageRefresh, type UpstreamRecord, type UpstreamRuntimeRepo, type UpstreamScheduledOptions } from '@floway-dev/upstream';
-import { readKimiCodeUpstreamState, readKimiCodeAccount, type KimiCodeAccount, type KimiCodeObservation, type KimiCodeUpstreamState } from '@floway-dev/upstream-kimi-code-shared';
-import { kimiCodeMetrics, readKimiCodeUsage } from '@floway-dev/upstream-kimi-code-shared';
+import { readKimiCodeUpstreamState, readKimiCodeAccount, type KimiCodeAccount, type KimiCodeObservation, type KimiCodeUpstreamState, kimiCodeMetrics, readKimiCodeUsage } from '@floway-dev/upstream-kimi-code-shared';
 
 // Request-triggered probes require the last persisted attempt to be at least one
 // minute old for usage or one day old for identity. A 429 or 403 forces a usage

@@ -3,11 +3,11 @@ import { useCallback, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
-import { keySourceFields, keyWriteBody, refineKeySource, type KeySourceValues } from './source';
-import { KeySourceControl } from './source-field';
 import { api, callApi } from '../../api/client';
 import type { ApiKey } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
+import { keySourceFields, keyWriteBody, refineKeySource, type KeySourceValues } from './source';
+import { KeySourceControl } from './source-field';
 import { DialogShell, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

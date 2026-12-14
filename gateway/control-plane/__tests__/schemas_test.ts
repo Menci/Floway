@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
-import { createUpstreamBody } from './test-utils/app.ts';
 import { createAliasBody } from '../src/schemas.ts';
+import { createUpstreamBody } from './test-utils/app.ts';
 
 const baseLocalManual = {
   kind: 'azure' as const,

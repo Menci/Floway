@@ -1,6 +1,5 @@
-import type { ModelLimitKey } from './limits';
-import { limitKeysForKind } from './limits';
 import type { TFunction } from '../../i18n/translation';
+import { limitKeysForKind, type ModelLimitKey } from './limits';
 import type { ModelKind, ModelLimits } from '@floway-dev/upstream-shared';
 import { fluentComponents } from '@floway-dev/web-winui';
 

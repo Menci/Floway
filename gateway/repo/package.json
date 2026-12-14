@@ -30,11 +30,11 @@
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-shared": "workspace:*",
-    "@noble/hashes": "^2.2.0",
-    "es-toolkit": "^1.49.0"
+    "@noble/hashes": "^2.5.0",
+    "es-toolkit": "^1.54.0"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*",
-    "sql.js": "^1.14.1"
+    "sql.js": "^1.17.0"
   }
 }

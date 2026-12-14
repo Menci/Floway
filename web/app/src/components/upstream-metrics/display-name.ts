@@ -1,6 +1,6 @@
-import type { UpstreamMetricsMetadata } from './data';
 import type { TFunction } from '../../i18n/translation';
 import { upstreamWebRegistry } from '../../upstreams';
+import type { UpstreamMetricsMetadata } from './data';
 import {
   resolveUpstreamMetricDisplaySeries,
   type UpstreamMetricDisplay,

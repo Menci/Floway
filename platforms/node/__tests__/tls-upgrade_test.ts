@@ -3,8 +3,8 @@ import tls from 'node:tls';
 
 import { describe, expect, it } from 'vitest';
 
-import { createTestCertificateChain, type TestCertificateChain } from './test-utils/certificates.ts';
 import { startNodeTls } from '../src/tls-upgrade.ts';
+import { createTestCertificateChain, type TestCertificateChain } from './test-utils/certificates.ts';
 
 // A leaf that covers every identity the tests dial.
 const makeChain = async (): Promise<TestCertificateChain> => await createTestCertificateChain({

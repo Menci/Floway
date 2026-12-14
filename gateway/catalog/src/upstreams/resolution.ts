@@ -91,7 +91,7 @@ export const enumerateModelCandidates = async ({
   readonly candidates: readonly GatewayModelCandidate[];
   readonly sawModel: boolean;
 }> => {
-  if (upstreamIds !== null && upstreamIds.length === 0) {
+  if (upstreamIds?.length === 0) {
     return { candidates: [], sawModel: false };
   }
   const [alias, directMatches, subjectGroupIds] = await Promise.all([

@@ -2,14 +2,14 @@ import { DeleteRegular, EditRegular } from '@fluentui/react-icons';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 
+import type { AccessRecord } from '../../api/types';
+import { useTranslation } from '../../i18n/translation';
 import { recordSegments } from './order';
 import type { RecordSegment } from './order';
 import { RulePermissions } from './permission-list';
 import { PrincipalIdentity } from './principal';
 import { principalKey, principalName } from './principals';
 import { ScopeExpression, type ScopeExpressionData } from './scope-expression';
-import type { AccessRecord } from '../../api/types';
-import { useTranslation } from '../../i18n/translation';
 import type { AccessScope, PermissionDecisions } from '@floway-dev/gateway-access-control';
 import {
   ConfirmFlyout,

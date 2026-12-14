@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import type { ApiResult } from '../../api/client';
+import { useTranslation } from '../../i18n/translation';
 import { ClientSettingsCards } from './cards';
 import type { CodexModelsPreview } from './codex-auto-approval-card';
 import {
@@ -8,8 +10,6 @@ import {
   toClientSettingsOverrides,
   type ClientSettingsDraft,
 } from './draft';
-import type { ApiResult } from '../../api/client';
-import { useTranslation } from '../../i18n/translation';
 import type {
   ClientSettingsOverrideScope,
   ClientSettingsOverrides,

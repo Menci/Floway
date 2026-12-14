@@ -4,6 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
+    "noEmit": true,
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": true,

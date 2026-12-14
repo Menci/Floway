@@ -1,14 +1,4 @@
 import {
-  createOpenAIResponsesStreamCompletenessTracker,
-  openaiResponsesUsageOptions,
-} from './lib/usage.ts';
-import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
-import { shapeOpenAIResponsesRequestStage } from './stages/shape-request.ts';
-import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
-import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
-import { shimOpenAIResponsesCustomToolStage } from './stages/shim-custom-tool.ts';
-import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
-import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   GATEWAY_CORE_RESPONSE,
@@ -20,6 +10,16 @@ import {
   createEnforceStreamCompletenessStage,
   isOpenAIResponsesFirstOutputToken,
 } from '../common/index.ts';
+import {
+  createOpenAIResponsesStreamCompletenessTracker,
+  openaiResponsesUsageOptions,
+} from './lib/usage.ts';
+import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
+import { shapeOpenAIResponsesRequestStage } from './stages/shape-request.ts';
+import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
+import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
+import { shimOpenAIResponsesCustomToolStage } from './stages/shim-custom-tool.ts';
+import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import { OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE } from '@floway-dev/protocols/openai-responses';
 import { protocolOpSpaces, type OpenAIResponsesAction } from '@floway-dev/upstream';

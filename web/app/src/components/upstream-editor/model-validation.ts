@@ -1,5 +1,5 @@
-import { pricingEntryDraftsFor, pricingIsValid } from './pricing-model';
 import { upstreamWebRegistry } from '../../upstreams';
+import { pricingEntryDraftsFor, pricingIsValid } from './pricing-model';
 import {
   kindForEndpoints,
   modelsField,

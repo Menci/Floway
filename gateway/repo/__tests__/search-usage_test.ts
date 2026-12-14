@@ -1,9 +1,9 @@
 import { test } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
-import { createSqliteTestDb } from './test-sqlite.ts';
 import { SqlRepo } from '../src/sql.ts';
 import type { WebSearchUsageRepo } from '../src/types.ts';
+import { InMemoryRepo } from './memory.ts';
+import { createSqliteTestDb } from './test-sqlite.ts';
 import type { WebSearchUsageRecord } from '@floway-dev/gateway-contracts';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 

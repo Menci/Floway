@@ -12,8 +12,6 @@ import {
 } from '@fluentui/react-icons';
 import { Fragment, useEffect, useId, useRef, useState, type Ref } from 'react';
 
-import { EditorIconButton, useUiTextEditorPortal } from './editor-icon-button';
-import { useEditorTranslation } from './use-editor-t';
 import { UiTextImportError, type UiTextImportErrorCode } from '../core/engine';
 import { isInsideUiTextEditor } from '../dom-registry';
 import { getAltKeyLabel } from '../mirror';
@@ -22,6 +20,8 @@ import {
   useUiTextEditorStore,
   type UiTextEditEntry,
 } from '../store';
+import { EditorIconButton, useUiTextEditorPortal } from './editor-icon-button';
+import { useEditorTranslation } from './use-editor-t';
 import { supportedLanguages } from '@floway-dev/web-i18n';
 import { dateTime, relativeTime, shortDate, useNow } from '@floway-dev/web-lib';
 import { copyToClipboard, useCopyToClipboard } from '@floway-dev/web-ui';

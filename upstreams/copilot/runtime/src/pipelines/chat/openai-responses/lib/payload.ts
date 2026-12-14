@@ -136,7 +136,7 @@ export const stripServiceTier = <TText extends TextValue = string>(
 const isImageGenerationTool = (tool: OpenAIResponsesTool<TextValue>): boolean => tool.type === 'image_generation';
 
 const isImageGenerationToolChoice = (choice: OpenAIResponsesToolChoice | null | undefined): boolean =>
-  typeof choice === 'object' && choice !== null && choice.type === 'image_generation';
+  typeof choice === 'object' && choice?.type === 'image_generation';
 
 export const stripImageGenerationFromPayload = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
@@ -190,7 +190,7 @@ export const stripImageGenerationFromPayload = <TText extends TextValue = string
     return { ...next, tool_choice: 'none' };
   }
 
-  if (typeof next.tool_choice === 'object' && next.tool_choice !== null && next.tool_choice.type === 'allowed_tools') {
+  if (typeof next.tool_choice === 'object' && next.tool_choice?.type === 'allowed_tools') {
     const allowed = next.tool_choice.tools.filter(tool => tool.type !== 'image_generation');
     if (allowed.length === next.tool_choice.tools.length) return next;
     if (allowed.length === 0 && next.tool_choice.mode === 'auto') {

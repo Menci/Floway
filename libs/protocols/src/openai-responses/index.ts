@@ -1,7 +1,7 @@
-import type * as OfficialBeta from './sdk-beta.ts';
-import type * as Official from './sdk.ts';
 import type { TextValue } from '../common/lazy-text.ts';
 import type { OpenWire } from '../common/open-wire.ts';
+import type * as OfficialBeta from './sdk-beta.ts';
+import type * as Official from './sdk.ts';
 
 // OpenAI Responses API type definitions
 // Used for translating Anthropic Messages ↔ OpenAI Responses APIs

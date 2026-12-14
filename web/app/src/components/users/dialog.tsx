@@ -4,11 +4,11 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
-import type { DirectoryGroupOption } from './directory';
 import { api, callApi } from '../../api/client';
 import type { ControlPlaneUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { UserGroupsField } from '../groups/field';
+import type { DirectoryGroupOption } from './directory';
 import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, SettingsCard, SettingsSwitch, useDiscardGuard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

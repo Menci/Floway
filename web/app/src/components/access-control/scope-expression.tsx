@@ -2,12 +2,12 @@ import { CubeRegular, MoreHorizontal16Regular, PeopleRegular, PersonRegular, Tex
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode, Ref, RefObject } from 'react';
 
-import { scopeKind, scopeResourceId, scopeResourceName, type ScopeKind } from './scope';
 import type { ControlPlaneModel, PermissionsGroup, PermissionsUser, UpstreamOption } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { GroupIdentity } from '../groups/identity';
 import { UpstreamBadge } from '../upstreams/upstream-kind-badge';
 import { UserIdentity } from '../users/identity';
+import { scopeKind, scopeResourceId, scopeResourceName, type ScopeKind } from './scope';
 import type { AccessScope } from '@floway-dev/gateway-access-control';
 import { FieldClearIcon, InlineCombobox, TooltipIconButton } from '@floway-dev/web-ui';
 import { highlight, prismTokenStyles } from '@floway-dev/web-ui/prism';

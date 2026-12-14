@@ -1,4 +1,3 @@
-import { transportError, type OperationError } from './error.ts';
 import {
   decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
@@ -8,6 +7,7 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
 } from '../http/types.ts';
+import { transportError, type OperationError } from './error.ts';
 import {
   getHeader,
   ok,

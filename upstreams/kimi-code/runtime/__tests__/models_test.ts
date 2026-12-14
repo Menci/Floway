@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { config, rawModel, record, speedCatalog } from './fixtures.ts';
 import { kimiCodeUpstreamRegistration } from '../src/registration.ts';
+import { config, rawModel, record, speedCatalog } from './fixtures.ts';
 import { priceRequest } from '@floway-dev/pricing';
 import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import { UpstreamModelsUnavailableError } from '@floway-dev/upstream';

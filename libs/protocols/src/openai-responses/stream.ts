@@ -1,4 +1,3 @@
-import { isOpenAIResponsesTerminalEvent, type OpenAIResponsesResultEx, openaiResponsesResultToEvents, type OpenAIResponsesStreamEventEx } from './index.ts';
 import {
   abortedProtocolStreamError,
   decodeTargetStreamFrames,
@@ -8,6 +7,7 @@ import {
   type StreamResult,
 } from '../common/decode-stream.ts';
 import type { SseReadableFrame } from '../common/sse.ts';
+import { isOpenAIResponsesTerminalEvent, type OpenAIResponsesResultEx, openaiResponsesResultToEvents, type OpenAIResponsesStreamEventEx } from './index.ts';
 
 // Lifecycle wrappers, resource terminals, and error notifications carry no
 // content deltas. Unknown event types count as structured content so a new

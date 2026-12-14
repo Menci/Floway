@@ -13,11 +13,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@noble/hashes": "^2.2.0",
-    "@reclaimprotocol/tls": "0.1.5",
-    "@scure/base": "^2.2.0"
+    "@noble/hashes": "^2.5.0",
+    "@reclaimprotocol/tls": "0.2.0",
+    "@scure/base": "^2.5.1"
   },
   "devDependencies": {
-    "@peculiar/x509": "^1.14.3"
+    "@peculiar/x509": "^3.1.0",
+    "reflect-metadata": "^0.2.2"
   }
 }

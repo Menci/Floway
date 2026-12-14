@@ -1,15 +1,15 @@
 import { redirect } from 'react-router';
 
-import type { Route } from './+types/dashboard-providers-upstreams-copy';
-import { dashboardWorkspaceHandle } from './dashboard-route-handle';
-import { requireDashboardAdmin } from './guards';
-import { revalidateOnPathnameChange } from './revalidation';
 import { api, callApi } from '../api/client';
 import type { UpstreamRecord } from '../api/types';
 import { loadEditorAux } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
 import { i18n } from '../i18n';
 import { upstreamWebRegistry } from '../upstreams';
+import type { Route } from './+types/dashboard-providers-upstreams-copy';
+import { dashboardWorkspaceHandle } from './dashboard-route-handle';
+import { requireDashboardAdmin } from './guards';
+import { revalidateOnPathnameChange } from './revalidation';
 import { pickDistinctHue } from '@floway-dev/web-lib';
 import { withoutUiTextEditorMarkers } from '@floway-dev/web-ui-text-editor';
 

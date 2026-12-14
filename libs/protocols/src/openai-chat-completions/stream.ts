@@ -1,6 +1,3 @@
-import { isOpenAIChatCompletionsErrorEvent } from './errors.ts';
-import type { OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsStreamEventEx } from './index.ts';
-import { isOpenAIChatCompletionsTerminalFinishReason } from './reassemble.ts';
 import {
   abortedProtocolStreamError,
   decodeTargetStreamFrames,
@@ -11,6 +8,9 @@ import {
 } from '../common/decode-stream.ts';
 import { isJsonObject } from '../common/json.ts';
 import type { SseReadableFrame } from '../common/sse.ts';
+import { isOpenAIChatCompletionsErrorEvent } from './errors.ts';
+import type { OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsStreamEventEx } from './index.ts';
+import { isOpenAIChatCompletionsTerminalFinishReason } from './reassemble.ts';
 
 export interface DecodeOpenAIChatCompletionsStreamOptions {
   signal?: AbortSignal | undefined;

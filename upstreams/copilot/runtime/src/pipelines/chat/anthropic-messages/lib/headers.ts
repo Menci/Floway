@@ -1,6 +1,6 @@
-import { deriveSessionInteractionId, parseUserIdMetadata } from './claude-code-metadata.ts';
 import { CLAUDE_AGENT_USER_AGENT } from '../../../../auth.ts';
 import { copilotPublicModelId } from '../../../../model-name.ts';
+import { deriveSessionInteractionId, parseUserIdMetadata } from './claude-code-metadata.ts';
 import { deleteHeader, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesMessage,

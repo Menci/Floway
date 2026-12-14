@@ -4,9 +4,9 @@
 
 import type { Context } from 'hono';
 
-import { recordToWire, wireToRecord } from './serialize.ts';
 import type { createAliasBody, updateAliasBody } from '../schemas.ts';
 import { nextSortOrder } from '../shared/sort-order.ts';
+import { recordToWire, wireToRecord } from './serialize.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { type CtxWithJson, shortId } from '@floway-dev/gateway-runtime';
 

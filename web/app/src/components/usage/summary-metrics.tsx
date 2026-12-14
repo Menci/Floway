@@ -1,7 +1,7 @@
+import { useTranslation } from '../../i18n/translation';
 import { formatSummaryMetric } from './format';
 import { metricConfig, summaryMetrics } from './metrics';
 import type { TokenSummary, UsageMetric } from './types';
-import { useTranslation } from '../../i18n/translation';
 import { useLocale } from '@floway-dev/web-i18n';
 import { fluentComponents } from '@floway-dev/web-winui';
 const { Text, ToggleButton, makeStyles, mergeClasses } = fluentComponents;
