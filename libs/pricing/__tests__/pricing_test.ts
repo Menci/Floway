@@ -1,6 +1,7 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import {
+  billableServiceTier,
   canonicalPricingSelectorKey,
   canonicalizePricingSelector,
   parsePricingSelectorKey,
@@ -114,4 +115,12 @@ test('priceRequest applies gt boundaries and selects the highest matching thresh
   assertEquals(priceRequest(GRID, { inputTokens: 128001 }).rates, { input_tokens: '7', output_tokens: '40' });
   assertEquals(priceRequest(GRID, { inputTokens: 272000 }).rates, { input_tokens: '7', output_tokens: '40' });
   assertEquals(priceRequest(GRID, { inputTokens: 272001 }).rates, { input_tokens: '10', output_tokens: '45' });
+});
+
+test('service-tier normalization preserves authored open strings and maps base markers to null', () => {
+  expect(billableServiceTier(undefined)).toBeNull();
+  expect(billableServiceTier(' Default ')).toBeNull();
+  expect(billableServiceTier('\tstandard\n')).toBeNull();
+  expect(billableServiceTier('  ')).toBeNull();
+  expect(billableServiceTier(' Priority ')).toBe(' Priority ');
 });

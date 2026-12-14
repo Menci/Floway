@@ -155,7 +155,7 @@ export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextVa
 
   const nextMessages = payload.messages.map((message): OpenAIChatCompletionsMessageEx<TText> => {
     if (message.role !== 'assistant' || !hasAssistantAffinityAnnotation(message)) return message;
-    const opaqueAffinity = readOpaqueBlobAffinitySlots<'reasoning_opaque'>(message)?.reasoning_opaque;
+    const opaqueAffinity = readOpaqueBlobAffinitySlots(message)?.reasoning_opaque;
     const opaqueAction = opaqueAffinity === undefined
       ? undefined
       : projectOpaqueBlobForTarget(opaqueAffinity, target);
@@ -164,7 +164,7 @@ export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextVa
     if (Array.isArray(message.reasoning_details)) {
       for (const [detailIndex, detail] of message.reasoning_details.entries()) {
         if (!isEncryptedReasoningDetail(detail)) continue;
-        const detailAffinity = readOpaqueBlobAffinitySlots<'data'>(detail)?.data;
+        const detailAffinity = readOpaqueBlobAffinitySlots(detail)?.data;
         if (detailAffinity !== undefined) {
           detailActions.set(detailIndex, projectOpaqueBlobForTarget(detailAffinity, target));
         }

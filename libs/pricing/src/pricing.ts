@@ -1,5 +1,15 @@
-import { billableServiceTier } from './billable-usage.ts';
 import { divideDecimalString, parseNonNegativeDecimalString, type DecimalString } from './decimal.ts';
+
+// Response-side `default` (OpenAI), `standard` (Anthropic), and blank values
+// identify base service. Other open-string values remain byte-preserving.
+// https://developers.openai.com/api/docs/guides/priority-processing
+// https://docs.claude.com/en/api/service-tiers
+// https://docs.claude.com/en/build-with-claude/fast-mode
+export const billableServiceTier = (tier: string | null | undefined): string | null => {
+  if (tier == null) return null;
+  const normalized = tier.trim().toLowerCase();
+  return normalized === '' || normalized === 'default' || normalized === 'standard' ? null : tier;
+};
 
 // Disjoint billing metrics a single request can be charged on. Every count
 // keyed by these is non-overlapping: a prompt token is counted under exactly
@@ -32,7 +42,7 @@ export type PriceVector = Partial<Record<BillingMetric, DecimalString>>;
 
 export type PricingThresholdOperator = 'gt' | 'gte';
 
-export interface PricingThresholdCoordinate {
+interface PricingThresholdCoordinate {
   operator: PricingThresholdOperator;
   value: number;
 }
@@ -49,7 +59,7 @@ type PricingContextKey<Value> = {
   [Key in keyof PricingContext]-?: Exclude<PricingContext[Key], null | undefined> extends Value ? Key : never;
 }[keyof PricingContext] & string;
 
-export type PricingAxis =
+type PricingAxis =
   | { id: string; kind: 'equality'; label: string; contextKey: PricingContextKey<string> }
   | { id: string; kind: 'threshold'; label: string; contextKey: PricingContextKey<number> };
 
@@ -60,7 +70,7 @@ export const PRICING_AXES = [
   { id: 'inputTokens', kind: 'threshold', label: 'Input Tokens', contextKey: 'inputTokens' },
 ] as const satisfies readonly PricingAxis[];
 
-export interface PricingEntry {
+interface PricingEntry {
   selector?: PricingSelector;
   rates: PriceVector;
 }
@@ -74,7 +84,7 @@ export interface ModelPricing {
   entries: readonly PricingEntry[];
 }
 
-export interface PricedRequest {
+interface PricedRequest {
   selector: PricingSelector;
   rates: PriceVector | null;
 }
@@ -102,7 +112,7 @@ export type ModelPricingIssue =
     error: Error;
   };
 
-export const validatePriceVector = (pricing: PriceVector, path = 'price vector'): void => {
+const validatePriceVector = (pricing: PriceVector, path = 'price vector'): void => {
   const metrics = BILLING_METRICS.filter(metric => pricing[metric] !== undefined);
   if (metrics.length === 0) throw new Error(`${path} must contain at least one rate`);
   for (const metric of metrics) {
@@ -346,7 +356,7 @@ const compileModelPricing = (pricing: ModelPricing): CompiledModelPricing => {
   return compiled;
 };
 
-export const pricingEntry = (rates: PriceVector, selector?: PricingSelector): PricingEntry => {
+const pricingEntry = (rates: PriceVector, selector?: PricingSelector): PricingEntry => {
   validatePriceVector(rates);
   const canonicalSelector = canonicalizePricingSelector(selector);
   return { ...(Object.keys(canonicalSelector).length > 0 ? { selector: canonicalSelector } : {}), rates };
@@ -356,7 +366,6 @@ export const modelPricing = (...entries: PricingEntry[]): ModelPricing => {
   compileModelPricing(pricing);
   return pricing;
 };
-export const basePricing = (rates: PriceVector): ModelPricing => modelPricing(pricingEntry(rates));
 
 export const perMillionTokenRates = (publishedRates: PriceVector): PriceVector => Object.fromEntries(
   Object.entries(publishedRates).map(([metric, price]) => [metric, divideDecimalString(price, '1000000')]),
@@ -365,7 +374,8 @@ export const perMillionTokenRates = (publishedRates: PriceVector): PriceVector =
 export const tokenPricingEntry = (publishedRates: PriceVector, selector?: PricingSelector): PricingEntry =>
   pricingEntry(perMillionTokenRates(publishedRates), selector);
 
-export const tokenBasePricing = (publishedRates: PriceVector): ModelPricing => basePricing(perMillionTokenRates(publishedRates));
+export const tokenBasePricing = (publishedRates: PriceVector): ModelPricing =>
+  modelPricing(pricingEntry(perMillionTokenRates(publishedRates)));
 
 const thresholdMatches = (coordinate: PricingThresholdCoordinate, value: number): boolean =>
   coordinate.operator === 'gt' ? value > coordinate.value : value >= coordinate.value;

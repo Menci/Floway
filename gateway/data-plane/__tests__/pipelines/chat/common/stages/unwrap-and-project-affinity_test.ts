@@ -9,7 +9,7 @@ import {
   defineAffinityAnalysis,
 } from '../../../../../src/pipelines/chat/common/lib/affinity.ts';
 import { affinityCodecFor } from '../../../../../src/pipelines/chat/common/lib/codecs.ts';
-import { OPAQUE_BLOB_AFFINITY } from '../../../../../src/pipelines/chat/common/lib/opaque-blob-affinity.ts';
+import { hasOpaqueBlobAffinity } from '../../../../../src/pipelines/chat/common/lib/opaque-blob-affinity.ts';
 import { createProjectAffinityIngressStage } from '../../../../../src/pipelines/chat/common/stages/project-affinity-ingress.ts';
 import { createUnwrapAffinityStage } from '../../../../../src/pipelines/chat/common/stages/unwrap-affinity.ts';
 import {
@@ -256,7 +256,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
     expect(c2Assistant.role).toBe('assistant');
     if (c2Assistant.role === 'assistant' && Array.isArray(c2Assistant.content)) {
       expect(c2Assistant.content[0]).toEqual({ type: 'thinking', thinking: 'hmm', signature: 'raw-sig-from-c2' });
-      expect(OPAQUE_BLOB_AFFINITY in c2Assistant.content[0]!).toBe(false);
+      expect(hasOpaqueBlobAffinity(c2Assistant.content[0]!)).toBe(false);
     }
 
     // Attempt 2 (incompatible c1): original annotated payload remained intact so incompatible thinking block is dropped cleanly.

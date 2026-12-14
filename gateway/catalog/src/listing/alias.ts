@@ -42,8 +42,8 @@ import type {
   ChatModelInfo,
   ModelEndpointKey,
   ModelEndpoints,
+  ModelLimits,
   OpaqueBlobCompatibilityScope,
-  PublicModelLimits,
 } from '@floway-dev/upstream-shared';
 
 // Merge N endpoint maps. Repeated keys shallow-spread prior and incoming
@@ -209,8 +209,8 @@ const intersectChat = (chats: readonly ChatModelInfo[]): ChatModelInfo | undefin
 // window is one every target can actually serve.
 const LIMIT_KEYS = ['max_context_window_tokens', 'max_prompt_tokens', 'max_output_tokens'] as const;
 
-const intersectLimits = (limitsList: readonly PublicModelLimits[]): PublicModelLimits => {
-  const result: PublicModelLimits = {};
+const intersectLimits = (limitsList: readonly ModelLimits[]): ModelLimits => {
+  const result: ModelLimits = {};
   for (const key of LIMIT_KEYS) {
     const value = intersectField(limitsList, l => l[key], values => Math.min(...values));
     if (value !== undefined) result[key] = value;
@@ -254,7 +254,7 @@ const buildAliasedFrom = (
 // the result directly or overlay it under an operator override.
 const computeAutomaticMetadata = (
   availableTargets: readonly { target: AliasTarget; real: InternalModel }[],
-): { limits: PublicModelLimits; chat: ChatModelInfo | undefined } => {
+): { limits: ModelLimits; chat: ChatModelInfo | undefined } => {
   const limits = intersectLimits(availableTargets.map(({ real }) => real.limits));
 
   const effectiveChats = availableTargets
@@ -276,9 +276,9 @@ const computeAutomaticMetadata = (
 // sub-block falls back to the computed value. (Merge is intentionally
 // NOT per-leaf — that's the contract `AnnouncedMetadata` advertises.)
 const mergeWithOverride = (
-  computed: { limits: PublicModelLimits; chat: ChatModelInfo | undefined },
+  computed: { limits: ModelLimits; chat: ChatModelInfo | undefined },
   override: AnnouncedMetadata,
-): { limits: PublicModelLimits; chat: ChatModelInfo | undefined } => ({
+): { limits: ModelLimits; chat: ChatModelInfo | undefined } => ({
   limits: override.limits ?? computed.limits,
   chat: override.chat ?? computed.chat,
 });

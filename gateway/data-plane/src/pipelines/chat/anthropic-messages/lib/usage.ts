@@ -1,11 +1,11 @@
-import { tokenUsageFromBillableUsage } from '../../../../shared/telemetry/usage.ts';
+import { tokenUsageFromBillableUsage, type BillableUsage } from '../../../../shared/telemetry/usage.ts';
 import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
-import { billableServiceTier, type BillableUsage } from '@floway-dev/pricing';
+import { billableServiceTier } from '@floway-dev/pricing';
 import {
   anthropicMessagesUsageSnapshot,
   mergeAnthropicMessagesUsageSnapshot,

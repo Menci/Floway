@@ -133,7 +133,7 @@ export const projectGeminiGenerateContentAffinityIngress = <TText extends TextVa
 
     const projections = new Map<number, OpaqueBlobIngressAction>();
     for (const [partIndex, part] of content.parts.entries()) {
-      const affinity = readOpaqueBlobAffinitySlots<'thoughtSignature'>(part)?.thoughtSignature;
+      const affinity = readOpaqueBlobAffinitySlots(part)?.thoughtSignature;
       if (affinity !== undefined) {
         projections.set(partIndex, projectOpaqueBlobForTarget(affinity, target));
       } else if (typeof part.thoughtSignature === 'string' && part.thoughtSignature !== '') {
@@ -149,7 +149,7 @@ export const projectGeminiGenerateContentAffinityIngress = <TText extends TextVa
     const nextParts = content.parts.flatMap((part, partIndex): GeminiGenerateContentPart<TText>[] => {
       if (dropped.has(partIndex)) return [];
       const clean = stripOpaqueBlobAffinity(part);
-      if (readOpaqueBlobAffinitySlots<'thoughtSignature'>(part)?.thoughtSignature === undefined) return [clean];
+      if (readOpaqueBlobAffinitySlots(part)?.thoughtSignature === undefined) return [clean];
       const action = projections.get(partIndex)!;
       if (action.kind === 'preserve') return [{ ...clean, thoughtSignature: action.value }];
       const { thoughtSignature: _signature, ...replacement } = clean;

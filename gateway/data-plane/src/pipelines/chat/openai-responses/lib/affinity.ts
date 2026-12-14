@@ -264,7 +264,7 @@ export const unwrapOpenAIResponsesAffinity = async <
 
     let nextItem: CanonicalOpenAIResponsesInputItem<TextValue> = Object.keys(topLevelSlots).length > 0
       ? withOpaqueBlobAffinity(item, topLevelSlots)
-      : { ...item };
+      : item;
     if (contentSlots.size > 0 && nextItem.type === 'agent_message' && Array.isArray(nextItem.content)) {
       nextItem = {
         ...nextItem,
@@ -305,12 +305,12 @@ export const projectOpenAIResponsesAffinityIngress = <
   const input = payload.input.flatMap((item): CanonicalOpenAIResponsesInputItem<TextValue>[] => {
     if (!hasResponsesItemAffinityAnnotation(item)) return [item];
 
-    const itemSlots = readOpaqueBlobAffinitySlots<ResponsesTopLevelSlot>(item);
+    const itemSlots = readOpaqueBlobAffinitySlots(item);
     const contentAffinities = new Map<number, OpaqueBlobAffinity>();
     if (item.type === 'agent_message' && Array.isArray(item.content)) {
       for (const [contentIndex, content] of item.content.entries()) {
         if (content.type !== 'encrypted_content') continue;
-        const affinity = readOpaqueBlobAffinitySlots<'encrypted_content'>(content)?.encrypted_content;
+        const affinity = readOpaqueBlobAffinitySlots(content)?.encrypted_content;
         if (affinity !== undefined) contentAffinities.set(contentIndex, affinity);
       }
     }

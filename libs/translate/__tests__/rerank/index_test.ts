@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { parseRerankRequest, parseRerankResponse, parseRerankUsage, renderRerankResponse, serializeRerankRequest } from '../../src/rerank/index.ts';
+import { parseRerankRequest, parseRerankResponse, renderRerankResponse, serializeRerankRequest } from '../../src/rerank/index.ts';
 
 describe('rerank request ingress', () => {
 
@@ -117,17 +117,22 @@ describe('rerank response translation', () => {
       { results: [], meta: null },
       { results: [], meta: { billed_units: null, tokens: null } },
     ]) {
-      expect(parseRerankUsage('cohere-v2', response)).toEqual({});
-      expect(parseRerankResponse('cohere-v2', response)).toMatchObject({ results: [] });
+      const parsed = parseRerankResponse('cohere-v2', response);
+      expect(parsed).toMatchObject({ results: [] });
+      expect(parsed.totalTokens).toBeUndefined();
+      expect(parsed.searchUnits).toBeUndefined();
     }
 
-    expect(parseRerankUsage('cohere-v2', {
+    const withTokens = parseRerankResponse('cohere-v2', {
+      results: [],
       meta: { billed_units: null, tokens: { input_tokens: 3 } },
-    })).toEqual({ totalTokens: 3 });
+    });
+    expect(withTokens.totalTokens).toBe(3);
+    expect(withTokens.searchUnits).toBeUndefined();
 
-    expect(() => parseRerankUsage('cohere-v2', { meta: 'bad' })).toThrow();
-    expect(() => parseRerankUsage('cohere-v2', { meta: { billed_units: { search_units: '2' } } })).toThrow();
-    expect(() => parseRerankUsage('cohere-v2', { meta: { tokens: { input_tokens: '3' } } })).toThrow();
+    expect(() => parseRerankResponse('cohere-v2', { results: [], meta: 'bad' })).toThrow();
+    expect(() => parseRerankResponse('cohere-v2', { results: [], meta: { billed_units: { search_units: '2' } } })).toThrow();
+    expect(() => parseRerankResponse('cohere-v2', { results: [], meta: { tokens: { input_tokens: '3' } } })).toThrow();
   });
 
   test('normalizes Voyage and both DashScope response envelopes', () => {
@@ -150,9 +155,8 @@ describe('rerank response translation', () => {
       ['dashscope-native', { request_id: 'request', output: { results: [] } }],
     ] as const;
     for (const [protocol, response] of responses) {
-      expect(parseRerankUsage(protocol, response)).toEqual({});
       expect(parseRerankResponse(protocol, response).totalTokens).toBeUndefined();
-      expect(() => parseRerankUsage(protocol, { ...response, usage: {} })).toThrow();
+      expect(() => parseRerankResponse(protocol, { ...response, usage: {} })).toThrow();
     }
   });
 

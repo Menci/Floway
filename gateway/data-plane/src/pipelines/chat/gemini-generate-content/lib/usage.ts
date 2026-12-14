@@ -1,11 +1,11 @@
-import { tokenUsageFromBillableUsage } from '../../../../shared/telemetry/usage.ts';
+import { tokenUsageFromBillableUsage, type BillableUsage } from '../../../../shared/telemetry/usage.ts';
 import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
-import { billableServiceTier, type BillableUsage } from '@floway-dev/pricing';
+import { billableServiceTier } from '@floway-dev/pricing';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 import {
   createGeminiGenerateContentCandidateCompletion,
@@ -21,7 +21,7 @@ import {
 // `candidatesTokenCount` excluding thoughts. Tool-execution results are billed
 // as ordinary input, so the billable input is prompt + tool-use prompt.
 // https://ai.google.dev/api/generate-content#UsageMetadata
-export const billableUsageFromGeminiGenerateContentUsage = (
+const billableUsageFromGeminiGenerateContentUsage = (
   usage: GeminiGenerateContentUsageMetadata,
 ): BillableUsage | null => {
   if (usage.promptTokenCount === undefined && usage.candidatesTokenCount === undefined) return null;
@@ -49,7 +49,7 @@ export const billableUsageFromGeminiGenerateContentUsage = (
 // totals, and the terminal chunk carries the final ones. Reporting each
 // non-null reading lets the gateway's last-writer-wins bookkeeping land on the
 // terminal figure.
-export const billableUsageFromGeminiGenerateContentEvent = (event: GeminiGenerateContentStreamEvent): BillableUsage | null =>
+const billableUsageFromGeminiGenerateContentEvent = (event: GeminiGenerateContentStreamEvent): BillableUsage | null =>
   isGeminiGenerateContentErrorEvent(event) || event.usageMetadata === undefined ? null : billableUsageFromGeminiGenerateContentUsage(event.usageMetadata);
 
 export const geminiGenerateContentUsageOptions: MeteringUsageOptions<'geminiGenerateContent'> = {

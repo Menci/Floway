@@ -7,12 +7,12 @@ import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 // sends only through a custom upstream's ingress rules.
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
 // https://docs.typesafe.ai/images
-export interface DecisionTextPart {
+interface DecisionTextPart {
   type: 'text';
   text: string;
 }
 
-export interface DecisionImagePart {
+interface DecisionImagePart {
   type: 'image';
   // A base64 data URL or a publicly accessible HTTP(S) URL. File IDs are not
   // supported by either dialect.
@@ -20,17 +20,17 @@ export interface DecisionImagePart {
   detail?: 'low' | 'high' | 'auto' | 'original';
 }
 
-export interface DecisionJsonPart {
+interface DecisionJsonPart {
   type: 'json';
   data: Record<string, unknown> | readonly unknown[];
 }
 
-export type DecisionContentPart = DecisionTextPart | DecisionImagePart | DecisionJsonPart;
+type DecisionContentPart = DecisionTextPart | DecisionImagePart | DecisionJsonPart;
 
 // The evidence the questions are asked about. `text` and `json` are the two
 // single-value forms System One accepts directly; `parts` keeps an ordered mix
 // including images.
-export type DecisionState =
+type DecisionState =
   | { kind: 'text'; value: string }
   | { kind: 'json'; value: Record<string, unknown> | readonly unknown[]; images?: readonly DecisionImagePart[] }
   | { kind: 'parts'; parts: readonly DecisionContentPart[] };
@@ -42,32 +42,32 @@ export type DecisionState =
 // https://github.com/typesafe-ai/typesafe-typescript/blob/main/src/types.ts
 // `type EntryType = string | Asset | TextWithAssets | { [key: string]:
 //  ContentValue } | ContentValue[] | null`
-export type DecisionEntry = string | Record<string, unknown> | readonly unknown[] | null;
+type DecisionEntry = string | Record<string, unknown> | readonly unknown[] | null;
 
 // Instructions are text, an ordered content mix (the OpenAI shape), or any
 // structured value. The array arm is ambiguous by itself: only the source
 // dialect says whether it is a content-part list or a plain array, so
 // serialization discriminates on `sourceProtocol`, never on the contents.
 // https://docs.typesafe.ai/primitives#advanced-structure
-export type DecisionInstructions = DecisionEntry;
+type DecisionInstructions = DecisionEntry;
 
 // Choice values are typed: the OpenAI contract defines value as string or
 // boolean and treats `true` and `"true"` as distinct options. System One keys
 // options by string, so a target on that dialect cannot represent a collision
 // between the two.
-export interface DecisionChoiceOption {
+interface DecisionChoiceOption {
   value: string | boolean;
   description?: DecisionEntry;
 }
 
-export interface DecisionScoreLevel {
+interface DecisionScoreLevel {
   // A level is the whole description System One scores against, so it carries
   // the same string-or-structure shape as any other description.
   label: DecisionEntry;
   description?: DecisionEntry;
 }
 
-export interface DecisionNoulQuestion {
+interface DecisionNoulQuestion {
   type: 'noul';
   name: string;
   // Omitted or null is legal: a question may carry its whole meaning in
@@ -76,7 +76,7 @@ export interface DecisionNoulQuestion {
   criteria?: { true?: DecisionEntry; false?: DecisionEntry } | null;
 }
 
-export interface DecisionChoiceQuestion {
+interface DecisionChoiceQuestion {
   type: 'choice';
   name: string;
   // Omitted or null is legal: a question may carry its whole meaning in
@@ -85,7 +85,7 @@ export interface DecisionChoiceQuestion {
   options: readonly DecisionChoiceOption[];
 }
 
-export interface DecisionScoreQuestion {
+interface DecisionScoreQuestion {
   type: 'score';
   name: string;
   // Omitted or null is legal: a question may carry its whole meaning in
@@ -97,7 +97,7 @@ export interface DecisionScoreQuestion {
   levels: readonly DecisionScoreLevel[];
 }
 
-export type DecisionQuestion = DecisionNoulQuestion | DecisionChoiceQuestion | DecisionScoreQuestion;
+type DecisionQuestion = DecisionNoulQuestion | DecisionChoiceQuestion | DecisionScoreQuestion;
 
 export interface CanonicalDecisionRequest {
   // The ingress dialect the client spoke. A request forwards to a target on the
@@ -114,14 +114,14 @@ export interface CanonicalDecisionRequest {
 // Probabilities keep the upstream's own number token: a parsed JavaScript
 // number would re-serialize `1.0` as `1` and a value beyond the double range as
 // `null`, and a decision answer is exactly the place those digits matter.
-export interface DecisionNoulAnswer {
+interface DecisionNoulAnswer {
   type: 'noul';
   name: string;
   // Probability that the answer is yes. Noul has no separate confidence.
   noul: JsonNumber;
 }
 
-export interface DecisionChoiceAnswer {
+interface DecisionChoiceAnswer {
   type: 'choice';
   name: string;
   choice: string | boolean;
@@ -131,7 +131,7 @@ export interface DecisionChoiceAnswer {
   probabilities: readonly { value: string | boolean; probability: JsonNumber }[];
 }
 
-export interface DecisionScoreAnswer {
+interface DecisionScoreAnswer {
   type: 'score';
   name: string;
   score: JsonNumber;
@@ -148,12 +148,12 @@ export interface DecisionScoreAnswer {
 // The model declined one question. The OpenAI dialect defines this answer; the
 // System One dialect has no refusal case at all. It carries no probability; the
 // standard defines no reason string.
-export interface DecisionRefusalAnswer {
+interface DecisionRefusalAnswer {
   type: 'refusal';
   name: string;
 }
 
-export type DecisionAnswer = DecisionNoulAnswer | DecisionChoiceAnswer | DecisionScoreAnswer | DecisionRefusalAnswer;
+type DecisionAnswer = DecisionNoulAnswer | DecisionChoiceAnswer | DecisionScoreAnswer | DecisionRefusalAnswer;
 
 export interface CanonicalDecisionResponse {
   raw: Record<string, unknown>;
@@ -877,7 +877,7 @@ const parseOpenAIDecisionsResponse = (body: Record<string, unknown>, usage: Deci
 // also reports `input_tokens_details.{cached_tokens, cache_write_tokens}` as
 // subsets of `input_tokens`.
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
-export const parseDecisionUsage = (body: Record<string, unknown>): DecisionUsage => {
+const parseDecisionUsage = (body: Record<string, unknown>): DecisionUsage => {
   if (!isRecord(body.usage)) return {};
   const inputTokens = optionalNumber(body.usage.input_tokens);
   const outputTokens = optionalNumber(body.usage.output_tokens);

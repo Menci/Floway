@@ -1,6 +1,7 @@
 import {
   foldsExclusiveCacheTokens,
   tokenUsageFromBillableUsage,
+  type BillableUsage,
 } from '../../../../shared/telemetry/usage.ts';
 import {
   requestOnlyUsageEntry,
@@ -8,7 +9,7 @@ import {
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import { readJsonNumber } from '../../common/lib/json-number.ts';
-import { billableServiceTier, type BillableUsage } from '@floway-dev/pricing';
+import { billableServiceTier } from '@floway-dev/pricing';
 import {
   splitInclusiveInputTokens,
 } from '@floway-dev/protocols/common';

@@ -8,7 +8,7 @@ import {
   type UsageQuantities,
 } from '@floway-dev/gateway-contracts';
 import { getRepo, type Repo } from '@floway-dev/gateway-repo';
-import { type BillableUsage, priceRequest, type PricingContext } from '@floway-dev/pricing';
+import { priceRequest, type PricingContext } from '@floway-dev/pricing';
 
 const TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image', 'output', 'output_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
 
@@ -212,9 +212,25 @@ export const recordUsage = async (
   ]);
 };
 
-// `BillableUsage` is already the canonical exclusive/split shape, so pricing is
-// a rename rather than a computation. It is the sole input: the usage Floway
-// sends the client is a wire projection and is never read here.
+// The complete, canonical view of what an upstream turn cost, read from that
+// upstream's own usage in its own protocol. Pricing reads this and nothing
+// else — in particular it never reads the usage Floway sends the client, which
+// is a wire projection whose protocol may have no field for a bucket we are
+// billed for: an Anthropic 1-hour cache write reaching an OpenAI Responses
+// client, or a cache-write count reaching Gemini, which has none.
+//
+// Counts are exclusive — `input` excludes `cacheRead` and both cache-write
+// buckets — because that is how the buckets are priced, rather than how any
+// one protocol happens to report its totals.
+export interface BillableUsage {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWrite1h: number;
+  output: number;
+  tier?: string;
+}
+
 export const tokenUsageFromBillableUsage = (billable: BillableUsage | undefined): TokenUsage | null =>
   billable === undefined ? null : tokenUsage({
     input: billable.input,

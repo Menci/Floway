@@ -1,8 +1,4 @@
 export {
-  billableServiceTier,
-  type BillableUsage,
-} from './billable-usage.ts';
-export {
   addDecimalStrings,
   decimalStringIsZero,
   decimalStringToNumber,
@@ -13,8 +9,8 @@ export {
   type DecimalString,
 } from './decimal.ts';
 export {
-  basePricing,
   BILLING_METRICS,
+  billableServiceTier,
   canonicalizePricingSelector,
   canonicalPricingSelectorKey,
   collectModelPricingIssues,
@@ -24,21 +20,15 @@ export {
   perMillionTokenRates,
   priceRequest,
   PRICING_AXES,
-  pricingEntry,
   tokenBasePricing,
   tokenPricingEntry,
   validateModelPricing,
-  validatePriceVector,
   type BillingMetric,
   type ModelPricing,
   type ModelPricingIssue,
-  type PricedRequest,
   type PriceVector,
-  type PricingAxis,
   type PricingContext,
   type PricingCoordinateValue,
-  type PricingEntry,
   type PricingSelector,
-  type PricingThresholdCoordinate,
   type PricingThresholdOperator,
 } from './pricing.ts';

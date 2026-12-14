@@ -3,8 +3,8 @@ import type {
   ChatModelInfo,
   DecisionTarget,
   Modality,
+  ModelLimits,
   OpaqueBlobCompatibilityScope,
-  PublicModelLimits,
   RerankTarget,
 } from './model.ts';
 import { type UpstreamOptionOverrides, validateOptionOverridesRecord } from './options.ts';
@@ -35,7 +35,7 @@ export interface UpstreamModelConfig {
   kind: ModelKind;
   endpoints: ModelEndpoints;
   display_name?: string;
-  limits?: PublicModelLimits;
+  limits?: ModelLimits;
   pricing?: ModelPricing;
   chat?: ChatModelInfo;
   rerankTarget?: RerankTarget;
@@ -107,7 +107,7 @@ const optionalMetadataRecord = (value: unknown, label: string): Record<string, u
   return value;
 };
 
-const limitsField = (value: unknown, label: string): PublicModelLimits | undefined => {
+const limitsField = (value: unknown, label: string): ModelLimits | undefined => {
   const record = optionalMetadataRecord(value, label);
   if (!record) return undefined;
   return {

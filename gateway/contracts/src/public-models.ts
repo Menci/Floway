@@ -4,8 +4,8 @@ import type {
   ChatModelInfo,
   ModelEndpoints,
   ModelKind,
+  ModelLimits,
   OpaqueBlobCompatibilityScope,
-  PublicModelLimits,
 } from '@floway-dev/upstream-shared';
 
 // Alias provenance attached to a `/v1/models` entry that the gateway
@@ -35,7 +35,7 @@ export interface PublicModel {
   display_name: string;
   created_at?: string;
   // Non-standard extra fields below.
-  limits: PublicModelLimits;
+  limits: ModelLimits;
   kind: ModelKind;
   // The merged upstream wire surface: the union of the endpoint keys the
   // contributing upstreams expose natively, and on an alias-synthesized row
@@ -43,8 +43,7 @@ export interface PublicModel {
   // advertised here is served natively by at least one of them. It is not a
   // list of client-callable Floway routes. Translation widens the callable
   // chat surface past the listed keys — a chat source protocol reaches any
-  // candidate carrying one of its preferred chat targets, and Gemini
-  // generateContent has no key of its own at all. The non-chat keys
+  // candidate carrying one of its preferred chat targets. The non-chat keys
   // (`openaiCompletions`, `openaiEmbeddings`, `openaiImagesGenerations`,
   // `openaiImagesEdits`, `rerank`, `openaiAudioTranscriptions`, `decision`)
   // are callable exactly where they appear.

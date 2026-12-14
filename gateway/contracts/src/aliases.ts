@@ -1,15 +1,10 @@
-// Wire-level types for model aliases. Lives in @floway-dev/gateway-contracts
-// because both the gateway control plane and the dashboard SPA need the same
-// DTO shape — keeping it here means a single source of truth for snake_case
-// field names and the JSON-serializable rule shapes.
-//
 // An alias is a named virtual model id that resolves at request time to one
 // of N target model ids, optionally overlaying protocol-rule overrides
-// (reasoning effort, verbosity, service tier, ...) onto the request IR.
-// Resolution runs above prefix routing and never re-enters itself, which
-// makes recursive aliasing impossible by construction.
+// (reasoning effort, verbosity, service tier, ...) onto the target-protocol
+// request payload. Resolution runs above prefix routing and never re-enters
+// itself, which makes recursive aliasing impossible by construction.
 
-import type { ChatModelInfo, ModelKind, PublicModelLimits } from '@floway-dev/upstream-shared';
+import type { ChatModelInfo, ModelKind, ModelLimits } from '@floway-dev/upstream-shared';
 
 // Walk order over the alias's configured targets. Nothing is filtered out
 // up front: the resolver takes the raw target list in this order, resolves
@@ -89,7 +84,7 @@ export interface AliasTarget {
 // the alias has exactly one available target, because rates across several
 // targets have no meaningful merge.
 export interface AnnouncedMetadata {
-  limits?: PublicModelLimits;
+  limits?: ModelLimits;
   chat?: ChatModelInfo;
 }
 

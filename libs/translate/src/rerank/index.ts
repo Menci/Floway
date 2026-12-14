@@ -1,7 +1,7 @@
 import { readFiniteJsonNumber } from '@floway-dev/protocols/common';
 import type { RerankProtocol, RerankSourceProtocol } from '@floway-dev/protocols/rerank';
 
-export type RerankInput = string | Record<string, unknown>;
+type RerankInput = string | Record<string, unknown>;
 
 export interface CanonicalRerankRequest {
   sourceProtocol: RerankSourceProtocol;
@@ -19,7 +19,7 @@ export interface CanonicalRerankRequest {
   returnEmbeddings?: boolean;
 }
 
-export interface CanonicalRerankResult {
+interface CanonicalRerankResult {
   index: number;
   relevanceScore: number;
   document?: RerankInput;
@@ -392,7 +392,7 @@ const cohereUsage = (meta: unknown): Pick<CanonicalRerankResponse, 'totalTokens'
   };
 };
 
-export const parseRerankUsage = (
+const parseRerankUsage = (
   protocol: RerankProtocol,
   value: unknown,
 ): Pick<CanonicalRerankResponse, 'totalTokens' | 'searchUnits'> => {

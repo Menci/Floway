@@ -4,7 +4,6 @@ import {
   decisionRequestIncompatibility,
   parseDecisionRequest,
   parseDecisionResponse,
-  parseDecisionUsage,
   renderDecisionResponse,
   serializeDecisionRequest,
 } from '../../src/decision/index.ts';
@@ -92,7 +91,6 @@ describe('decision response parsing', () => {
       },
     ]);
     expect(response.usage).toEqual({ inputTokens: 56, outputTokens: 1 });
-    expect(parseDecisionUsage(body)).toEqual({ inputTokens: 56, outputTokens: 1 });
   });
 
   test('parses the OpenAI answers array and folds value lists into maps', () => {
@@ -128,7 +126,6 @@ describe('decision response parsing', () => {
       cacheWriteTokens: 100,
       outputTokens: 0,
     };
-    expect(parseDecisionUsage(body)).toEqual(expectedUsage);
     const response = parseDecisionResponse('openai-decisions', body);
     expect(response.usage).toEqual(expectedUsage);
     expect(renderDecisionResponse('openai-decisions', response)).toEqual({

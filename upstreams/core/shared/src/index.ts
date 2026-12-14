@@ -49,11 +49,10 @@ export {
   type ChatModelInfo,
   type DecisionTarget,
   type InputModality,
-  type Modality,
+  type ModelLimits,
   type ModelMetadata,
   type OpaqueBlobCompatibilityIdentity,
   type OpaqueBlobCompatibilityScope,
-  type PublicModelLimits,
   type RerankTarget,
   type UpstreamModel,
 } from './model.ts';

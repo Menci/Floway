@@ -141,14 +141,14 @@ export const projectAnthropicMessagesAffinityIngress = <TText extends TextValue 
     const projections = new Map<number, OpaqueBlobIngressAction>();
     for (const [blockIndex, block] of content.entries()) {
       if (block.type === 'thinking') {
-        const affinity = readOpaqueBlobAffinitySlots<'signature'>(block)?.signature;
+        const affinity = readOpaqueBlobAffinitySlots(block)?.signature;
         if (affinity !== undefined) {
           projections.set(blockIndex, projectOpaqueBlobForTarget(affinity, target));
         } else if (typeof block.signature === 'string' && block.signature !== '') {
           projections.set(blockIndex, { kind: 'preserve', value: block.signature });
         }
       } else if (block.type === 'redacted_thinking') {
-        const affinity = readOpaqueBlobAffinitySlots<'data'>(block)?.data;
+        const affinity = readOpaqueBlobAffinitySlots(block)?.data;
         if (affinity !== undefined) {
           projections.set(blockIndex, projectOpaqueBlobForTarget(affinity, target));
         }
@@ -159,13 +159,13 @@ export const projectAnthropicMessagesAffinityIngress = <TText extends TextValue 
     const nextContent = content.flatMap<AnthropicMessagesAssistantInputContentBlock<TText>>((block, blockIndex) => {
       if (dropped.has(blockIndex)) return [];
       const clean = stripOpaqueBlobAffinity(block);
-      if (block.type === 'redacted_thinking' && readOpaqueBlobAffinitySlots<'data'>(block)?.data !== undefined) {
+      if (block.type === 'redacted_thinking' && readOpaqueBlobAffinitySlots(block)?.data !== undefined) {
         const action = projections.get(blockIndex)!;
         return action.kind === 'preserve'
           ? [{ ...clean, data: action.value } as AnthropicMessagesAssistantInputContentBlock<TText>]
           : [];
       }
-      if (block.type === 'thinking' && readOpaqueBlobAffinitySlots<'signature'>(block)?.signature !== undefined) {
+      if (block.type === 'thinking' && readOpaqueBlobAffinitySlots(block)?.signature !== undefined) {
         const action = projections.get(blockIndex)!;
         if (action.kind === 'preserve') {
           return [{ ...clean, signature: action.value } as AnthropicMessagesAssistantInputContentBlock<TText>];

@@ -493,7 +493,7 @@ export interface ProxyBackoffRepo {
 
 // One alias row. The wire DTO (`ModelAlias` in @floway-dev/gateway-contracts)
 // is the snake_case projection of this record; conversion lives in
-// control-plane/model-aliases/serialize.ts.
+// gateway/control-plane/src/model-aliases/serialize.ts.
 export interface ModelAliasRecord {
   // Server-issued row handle. Stable across renames, so it is what the
   // control-plane routes address; `name` is operator-owned public data.

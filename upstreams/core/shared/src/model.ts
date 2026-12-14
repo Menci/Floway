@@ -27,9 +27,9 @@ export interface DecisionTarget {
 export type Modality = 'text' | 'image';
 export type InputModality = Modality | 'audio';
 
-// Chat capability metadata for one model. Providers that can read it off the
-// raw upstream catalog fill it themselves; elsewhere it comes from the
-// operator's model config, and flows verbatim onto PublicModel.chat.
+// Chat capability metadata for one model; flows verbatim onto PublicModel.chat.
+// Providers that can read it off the raw upstream catalog fill it themselves;
+// elsewhere it comes from the operator's model config.
 export interface ChatModelInfo {
   modalities?: {
     input: readonly InputModality[];
@@ -53,10 +53,11 @@ export interface ChatModelInfo {
   };
 }
 
-// Operator-set context-window / prompt / output token limits the gateway
-// surfaces on /v1/models. Pure data — every field is optional so a
-// partially-known upstream still produces a sensible row.
-export interface PublicModelLimits {
+// Context-window / prompt / output token limits (from upstream catalogs or
+// operator model config) that the gateway surfaces on /v1/models. Pure data —
+// every field is optional so a partially-known upstream still produces a
+// sensible row.
+export interface ModelLimits {
   max_output_tokens?: number;
   max_context_window_tokens?: number;
   max_prompt_tokens?: number;
@@ -102,7 +103,7 @@ export interface ModelMetadata {
   display_name?: string;
   owned_by?: string;
   created?: number;
-  limits: PublicModelLimits;
+  limits: ModelLimits;
   kind: ModelKind;
   pricing?: ModelPricing;
   chat?: ChatModelInfo;

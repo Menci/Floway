@@ -42,8 +42,8 @@ import { serializeRerankRequest } from '@floway-dev/translate/rerank';
 import {
   joinBaseAndPath,
   type ModelEndpoints,
+  type ModelLimits,
   publicModelId,
-  type PublicModelLimits,
   requireDecisionTarget,
   requireRerankTarget,
   resolveEffectiveOptions,
@@ -71,7 +71,7 @@ export interface MockModelListItem {
   readonly display_name?: string;
   readonly kind?: UpstreamModel['kind'];
   readonly endpoints?: ModelEndpoints;
-  readonly limits?: PublicModelLimits;
+  readonly limits?: ModelLimits;
   readonly chat?: UpstreamModel['chat'];
   readonly pricing?: ModelPricing;
   readonly rerankTarget?: UpstreamModel['rerankTarget'];
