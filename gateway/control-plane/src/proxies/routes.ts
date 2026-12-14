@@ -30,7 +30,7 @@ export const listProxyOptions = async (c: CtxWithQuery<typeof proxyOptionsQuery>
   const upstreamId = c.req.valid('query').upstream_id;
   if ((await getRepo().upstreams.getMetaByIds([upstreamId])).length === 0) return c.json({ error: 'Upstream not found' }, 404);
   const access = (await resolveUpstreamAccesses(userFromContext(c), [upstreamId])).get(upstreamId)!;
-  if (!access.audit && access.edit === 'off') {
+  if (!access.view && access.edit === 'off') {
     return c.json({ error: 'Upstream not found' }, 404);
   }
   return c.json((await getRepo().proxies.list()).map(proxy => ({ id: proxy.id, name: proxy.name })));
@@ -153,19 +153,19 @@ export const testProxy = async (c: CtxWithJson<typeof testProxyBody>) => {
       },
     );
     if (!response.ok) {
-      return c.json({ ok: false, error: `anchor returned status ${response.status}` });
+      return c.json({ ok: false, error: `IP check endpoint returned HTTP ${response.status}` });
     }
     const truncated = (await response.text()).slice(0, 256).trim();
     if (!isIpV4(truncated) && !isIpV6(truncated)) {
-      return c.json({ ok: false, error: `anchor returned non-IP body: ${truncated.slice(0, 80)}` });
+      return c.json({ ok: false, error: `IP check endpoint returned a non-IP response: ${truncated.slice(0, 80)}` });
     }
-    // 6.ident.me is v6-only (AAAA-only), so a v4-only proxy fails to dial
-    // it at all and never reaches this branch. The v4-shape rejection is
-    // defense-in-depth in case the anchor's records change upstream, or a
-    // NAT64/DNS64 synthesizer hands the runtime a v4 path that round-trips
-    // a v4 address through a "v6" check.
+    // 6.ident.me is IPv6-only (AAAA-only), so an IPv4-only proxy fails to dial
+    // it at all and never reaches this branch. The IPv4-shape rejection is
+    // defense-in-depth in case the endpoint's records change upstream, or a
+    // NAT64/DNS64 synthesizer hands the runtime an IPv4 path that round-trips
+    // an IPv4 address through an IPv6 check.
     if (anchorName === 'ident.me-v6' && !truncated.includes(':')) {
-      return c.json({ ok: false, error: `v6 anchor returned a v4 address (${truncated}); proxy has no v6 path` });
+      return c.json({ ok: false, error: `IPv6 check returned an IPv4 address (${truncated}); proxy has no IPv6 connectivity` });
     }
     return c.json({ ok: true, egress_ip: truncated });
   } catch (err) {

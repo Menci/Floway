@@ -21,7 +21,7 @@ export const checkMany = async (
 ): Promise<boolean[]> => {
   for (const check of checks) assertCompatible(check.target, check.requirement);
   const bypass = checks.map(({ target, requirement }) => subject.isAdmin
-    || (requirement.permission === 'User.Audit' && target.kind === 'user' && target.userId === subject.id));
+    || (requirement.permission === 'User.ViewStats' && target.kind === 'user' && target.userId === subject.id));
   if (bypass.every(Boolean)) return bypass;
 
   const repo = getRepo();

@@ -9,33 +9,33 @@ omp_ensure_installed() {
     "/usr/local/bin/omp"
   OMP_BIN=$DISCOVERED_BIN
   if [ "$DISCOVERED_COUNT" -gt 1 ]; then
-    out_warn "multiple oh-my-pi installations detected; using $OMP_BIN"
+    out_warn "multiple OMP installations detected; using $OMP_BIN"
   fi
   if [ "$DISCOVERED_COUNT" -ge 1 ]; then
-    out_info 'oh-my-pi is already installed.'
+    out_info 'OMP is already installed.'
     return 0
   fi
 
   if [ -n "${AGENT_SETUP_TEST_INSTALL_OMP_SCRIPT:-}" ]; then
-    out_info 'oh-my-pi CLI not found; running the test installer'
+    out_info 'OMP CLI not found; running the test installer'
     _iomp_timeout=${AGENT_SETUP_TEST_TIMEOUT_SECONDS:-120}
     _run_with_timeout "$_iomp_timeout" env -u SETUP_API_KEY bash "$AGENT_SETUP_TEST_INSTALL_OMP_SCRIPT" </dev/null || return 1
   elif [ -n "${AGENT_SETUP_TEST_OMP_URL:-}" ]; then
-    out_info 'oh-my-pi CLI not found; running the test installer download'
+    out_info 'OMP CLI not found; running the test installer download'
     _download_and_run_installer "$AGENT_SETUP_TEST_OMP_URL" || return 1
   else
     case "$(uname -s)" in
       Darwin | Linux) ;;
       *)
-        out_error 'automatic oh-my-pi installation supports macOS and Linux only in the Bash installer.'
+        out_error 'automatic OMP installation supports macOS and Linux only in the Bash installer.'
         return 1
         ;;
     esac
     if command -v npm >/dev/null 2>&1; then
-      out_info 'oh-my-pi CLI not found; installing with npm'
+      out_info 'OMP CLI not found; installing with npm'
       _install_npm_package '@oh-my-pi/pi-coding-agent' || return 1
     else
-      out_info 'oh-my-pi CLI not found; installing from omp.sh'
+      out_info 'OMP CLI not found; installing from omp.sh'
       _download_and_run_installer 'https://omp.sh/install' || return 1
     fi
   fi
@@ -58,18 +58,18 @@ omp_probe_version() {
     _ov_status=$?
     cat "$_ov_version_file" >&2
     if [ "$_ov_status" -eq 124 ]; then
-      out_error '`omp --version` timed out.'
+      out_error 'omp --version timed out.'
     else
-      out_error '`omp --version` failed.'
+      out_error 'omp --version failed.'
     fi
     return 1
   fi
-  out_info "oh-my-pi version: $(cat "$_ov_version_file")"
+  out_info "OMP version: $(cat "$_ov_version_file")"
   if ! awk '
     { sub(/^omp\//, ""); if (NR != 1 || $0 !~ /^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$/) invalid=1; }
     END { exit NR == 1 && !invalid ? 0 : 1 }
   ' "$_ov_version_file"; then
-    out_error 'oh-my-pi returned an invalid version.'
+    out_error 'OMP returned an invalid version.'
     return 1
   fi
 }
@@ -87,26 +87,26 @@ omp_version_is_supported() {
 omp_write_version() {
   omp_probe_version || return 1
   if omp_version_is_supported; then return 0; fi
-  out_info 'Updating oh-my-pi.'
+  out_info 'Updating OMP.'
   # The native updater owns installation method and release-channel selection.
   # https://github.com/can1357/oh-my-pi/blob/1a96f360262a7c26274646ea1e6c304d6a4ab7c8/packages/coding-agent/src/cli/update-cli.ts#L2227-L2331
   _ov_update_timeout=${AGENT_SETUP_TEST_TIMEOUT_SECONDS:-120}
   # The updater locates its launcher through PATH, including package-manager symlinks.
   # https://github.com/can1357/oh-my-pi/blob/9350b7990d26ebf69a604edc82d8558ef04adf30/packages/coding-agent/src/cli/update-cli.ts#L1067-L1072
   if ! _run_with_timeout "$_ov_update_timeout" env -u SETUP_API_KEY PATH="$(dirname "$OMP_BIN"):$PATH" "$OMP_BIN" update </dev/null; then
-    out_error 'could not update oh-my-pi to a supported version.'
+    out_error 'could not update OMP to a supported version.'
     return 1
   fi
   hash -r
   _discover_cli omp "$HOME/.local/bin/omp" "$HOME/.bun/bin/omp" "/opt/homebrew/bin/omp" "/usr/local/bin/omp"
   OMP_BIN=$DISCOVERED_BIN
   if [ "$DISCOVERED_COUNT" -lt 1 ]; then
-    out_error 'oh-my-pi CLI is unavailable after updating.'
+    out_error 'OMP CLI is unavailable after updating.'
     return 1
   fi
   omp_probe_version || return 1
   if ! omp_version_is_supported; then
-    out_error 'Floway Agent Setup requires oh-my-pi 18.8.4 or newer; the selected CLI remains older after updating. Check for a shadowing installation.'
+    out_error 'Floway Agent Setup requires OMP 18.8.4 or newer, but the CLI in PATH is still older after updating. Check for another omp binary earlier in PATH.'
     return 1
   fi
 }
@@ -131,7 +131,7 @@ JS
   fi
   if [ ! -f "$paths" ]; then
     cat "$SETUP_TMPDIR/omp-paths.out" >&2
-    out_error 'the oh-my-pi path probe did not write its result.'
+    out_error 'Could not determine OMP config directories.'
     return 1
   fi
   OMP_AGENT_DIR=$("$JQ" -er '.agentDir | strings | select(length > 0)' "$paths") || return $?
@@ -205,16 +205,16 @@ omp_rollback() {
   fi
   _restore_managed_file \
     "$OMP_MANIFEST_EXISTED" "$OMP_MANIFEST_BACKUP" "$OMP_MANIFEST_PATH" \
-    "plugin manifest" "oh-my-pi plugin manifest" || _obr_rc=1
+    "plugin manifest" "OMP plugin manifest" || _obr_rc=1
   _restore_managed_file \
     "$OMP_EXTENSION_EXISTED" "$OMP_EXTENSION_BACKUP" "$OMP_EXTENSION_PATH" \
-    "extension file" "oh-my-pi extension file" || _obr_rc=1
+    "extension file" "OMP extension file" || _obr_rc=1
   _restore_managed_file \
     "$OMP_PLUGIN_SETTINGS_EXISTED" "$OMP_PLUGIN_SETTINGS_BACKUP" "$OMP_PLUGIN_SETTINGS_PATH" \
-    "plugin settings" "oh-my-pi plugin settings" || _obr_rc=1
+    "plugin settings" "OMP plugin settings" || _obr_rc=1
   _restore_managed_file \
     "$OMP_CONFIG_EXISTED" "$OMP_CONFIG_BACKUP" "$OMP_CONFIG_PATH" \
-    "config file" "oh-my-pi config file" || _obr_rc=1
+    "config file" "OMP config file" || _obr_rc=1
   return "$_obr_rc"
 }
 
@@ -264,12 +264,12 @@ omp_stage_extension() {
     return 1
   fi
   if ! (umask 077 && : > "$OMP_EXTENSION_STAGE") || ! chmod 600 "$OMP_EXTENSION_STAGE"; then
-    out_error 'could not protect the oh-my-pi extension stage file.'
+    out_error 'could not protect the OMP extension temporary file.'
     return 1
   fi
   if ! curl -fsSL --connect-timeout 10 --max-time 30 \
     -o "$OMP_EXTENSION_STAGE" "${SETUP_ENDPOINT%/}${SETUP_EXTENSION_PATH}"; then
-    out_error 'could not download the oh-my-pi extension.'
+    out_error 'could not download the OMP extension.'
     return 1
   fi
   if [ ! -s "$OMP_EXTENSION_STAGE" ] || ! awk 'NR == 1 { exit $0 == "// Managed by Floway Agent Setup." ? 0 : 1 }' "$OMP_EXTENSION_STAGE"; then
@@ -290,7 +290,7 @@ omp_stage_extension() {
       | .connections = ((if has("connections") then .connections | arrays else [] end)
         | map(select(.provider != $provider)) + [{provider: $provider, endpoint: $endpoint, apiKey: env.FLOWAY_CONNECTION_KEY}]))
   ' > "$OMP_PLUGIN_SETTINGS_STAGE" 2> "$SETUP_TMPDIR/omp-plugin-settings.err" || {
-    out_error 'could not update the oh-my-pi plugin settings'
+    out_error 'could not update the OMP plugin settings'
     return 1
   }
   OMP_MANIFEST_STAGE="$OMP_MANIFEST_PATH.floway-stage.$$"
@@ -455,7 +455,7 @@ omp_stage_config() {
 
   OMP_CONFIG_STAGE="$OMP_CONFIG_PATH.floway-stage.$$"
   if ! (umask 077 && : > "$OMP_CONFIG_STAGE") || ! chmod 600 "$OMP_CONFIG_STAGE"; then
-    out_error 'could not create or protect the oh-my-pi config stage file.'
+    out_error 'could not create or protect the OMP config temporary file.'
     return 1
   fi
 
@@ -540,16 +540,16 @@ omp_apply_staged() {
 }
 
 configure_agent() {
-  out_agent_notice 'Installing' 'oh-my-pi'
+  out_agent_notice 'Installing' 'OMP'
   if ! omp_ensure_installed; then
-    out_error 'oh-my-pi CLI is unavailable and could not be installed.'
+    out_error 'OMP CLI is unavailable and could not be installed.'
     return 1
   fi
   if ! omp_write_version; then
     return 1
   fi
 
-  out_agent_notice 'Configuring' 'oh-my-pi'
+  out_agent_notice 'Configuring' 'OMP'
   if ! omp_resolve_native_paths; then
     return 1
   fi
@@ -586,37 +586,37 @@ configure_agent() {
   fi
 
   if ! omp_stage_extension; then
-    out_warn 'oh-my-pi extension staging failed; rolling back configuration.'
+    out_warn 'Failed to prepare OMP extension; rolling back configuration.'
     omp_rollback
     return 1
   fi
 
   if [ -n "${AGENT_SETUP_TEST_FAIL_CONFIG:-}" ]; then
-    out_warn 'oh-my-pi simulated failure; rolling back configuration.'
+    out_warn 'OMP simulated failure; rolling back configuration.'
     omp_rollback
     return 1
   fi
 
   if ! omp_stage_config; then
-    out_warn 'oh-my-pi config staging failed; rolling back configuration.'
+    out_warn 'Failed to prepare OMP config; rolling back configuration.'
     omp_rollback
     return 1
   fi
 
   if ! omp_apply_staged; then
-    out_warn 'oh-my-pi applying changes failed; rolling back configuration.'
+    out_warn 'Failed to apply OMP changes; rolling back configuration.'
     omp_rollback
     return 1
   fi
 
   omp_cleanup_backups || return 1
 
-  out_info "Written to \`$OMP_EXTENSION_PATH\`."
-  out_info "Written to \`$OMP_PLUGIN_SETTINGS_PATH\`."
+  out_info "Written to $OMP_EXTENSION_PATH."
+  out_info "Written to $OMP_PLUGIN_SETTINGS_PATH."
   if [ -e "$OMP_CONFIG_PATH" ]; then
-    out_info "Written to \`$OMP_CONFIG_PATH\`."
+    out_info "Written to $OMP_CONFIG_PATH."
   fi
-  out_agent_notice 'Completed Agent Setup' 'oh-my-pi'
+  out_agent_notice 'Completed Agent Setup' 'OMP'
 }
 
-main 'oh-my-pi' "$@"
+main 'OMP' "$@"

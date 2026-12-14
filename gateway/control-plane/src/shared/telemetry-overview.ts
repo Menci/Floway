@@ -129,11 +129,11 @@ export const loadTelemetryOverviewIdentity = async (c: Context): Promise<Telemet
   const checks = [
     ...users.map(user => ({
       target: { kind: 'user' as const, userId: user.id },
-      requirement: { permission: 'User.Audit' as const },
+      requirement: { permission: 'User.ViewStats' as const },
     })),
     ...upstreams.map(upstream => ({
       target: { kind: 'upstream' as const, upstreamId: upstream.id },
-      requirement: { permission: 'Upstream.Audit' as const },
+      requirement: { permission: 'Upstream.View' as const },
     })),
   ];
   const allowed = await checkMany(actor, checks);

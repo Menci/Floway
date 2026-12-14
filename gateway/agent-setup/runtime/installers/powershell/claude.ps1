@@ -180,8 +180,8 @@ function Write-SetupClaudeSettings {
 function Write-SetupClaudeVersion {
   param([string]$Exe)
   $timeoutSeconds = Get-SetupTimeoutSeconds 30
-  $version = Invoke-SetupProcess -Exe $Exe -Arguments @('--version') -TimeoutSeconds $timeoutSeconds -TimeoutMessage '``claude --version`` timed out.'
-  if ($version.ExitCode -ne 0) { Stop-Setup "``claude --version`` failed." }
+  $version = Invoke-SetupProcess -Exe $Exe -Arguments @('--version') -TimeoutSeconds $timeoutSeconds -TimeoutMessage 'claude --version timed out.'
+  if ($version.ExitCode -ne 0) { Stop-Setup 'claude --version failed.' }
   Write-SetupInfo "Claude Code version: $($version.Output.Trim())"
 }
 
@@ -208,7 +208,7 @@ function Set-SetupAgent {
 
   Write-SetupAgentNotice 'Configuring' 'Claude Code'
   Write-SetupClaudeSettings
-  Write-SetupInfo ('Written to `' + $script:ClaudeSettingsPath + '`.')
+  Write-SetupInfo ('Written to ' + $script:ClaudeSettingsPath + '.')
   Write-SetupAgentNotice 'Completed Agent Setup' 'Claude Code'
 }
 

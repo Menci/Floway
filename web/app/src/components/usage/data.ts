@@ -87,7 +87,7 @@ export const loadUsagePageData = async (
   filters: UsageFilters,
   loadedAt: number,
   signal: AbortSignal,
-  knownAuditableUserIds?: readonly number[],
+  knownVisibleUserIds?: readonly number[],
 ) => {
   const { start, end } = dashboardFixedRangeQuery(range, loadedAt);
   const searchViewFor = (ids: readonly number[] | undefined): SearchUsageView => ids?.some(id => String(id) !== currentUserId)
@@ -98,19 +98,19 @@ export const loadUsagePageData = async (
       ? { start, end, include_user_metadata: '1', view }
       : { start, end, include_key_metadata: '1', view },
   }, { init: { signal } }));
-  let searchView = searchViewFor(knownAuditableUserIds);
+  let searchView = searchViewFor(knownVisibleUserIds);
   let usageResult;
   let searchResult;
-  if (knownAuditableUserIds === undefined) {
+  if (knownVisibleUserIds === undefined) {
     usageResult = await loadUsageOverview(range, groupBy, filters, loadedAt, signal);
-    searchView = searchViewFor(usageResult.data?.auditableUserIds);
+    searchView = searchViewFor(usageResult.data?.visibleUserIds);
     searchResult = await loadSearch(searchView);
   } else {
     [usageResult, searchResult] = await Promise.all([
       loadUsageOverview(range, groupBy, filters, loadedAt, signal),
       loadSearch(searchView),
     ]);
-    const currentSearchView = usageResult.data === undefined ? searchView : searchViewFor(usageResult.data.auditableUserIds);
+    const currentSearchView = usageResult.data === undefined ? searchView : searchViewFor(usageResult.data.visibleUserIds);
     if (!signal.aborted && currentSearchView !== searchView) {
       searchView = currentSearchView;
       searchResult = await loadSearch(searchView);

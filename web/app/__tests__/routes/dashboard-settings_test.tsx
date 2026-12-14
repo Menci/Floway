@@ -84,7 +84,7 @@ describe('preference form', () => {
     expect(headings).toEqual([
       i18n.t('settings.account.appearance'),
       i18n.t('settings.account.security'),
-      i18n.t('settings.client.title'),
+      i18n.t('settings.client.titles.user'),
       i18n.t('settings.account.developer'),
     ]);
   });

@@ -2,7 +2,7 @@
 //
 // Mirrors the token-usage endpoint: the required `view` query parameter selects
 // between `self-by-key` (the actor's own keys) and `all-by-user` (users visible
-// through User.Audit).
+// through User.ViewStats).
 
 import type { webSearchUsageQuery } from '../schemas.ts';
 import { buildKeyToUserMap } from '../shared/key-to-user.ts';
@@ -77,7 +77,7 @@ export const webSearchUsage = async (c: CtxWithQuery<typeof webSearchUsageQuery>
   const keyMap = new Map(keys.map(k => [k.id, k]));
   const recordsWithKeyMetadata = aggregated.map(r => {
     const k = keyMap.get(r.keyId);
-    if (!k) throw new Error(`telemetry row references unknown key ${r.keyId} for user ${resolved.scopeUserId}`);
+    if (!k) throw new Error(`search usage row references unknown key ${r.keyId} for user ${resolved.scopeUserId}`);
     return { ...r, keyName: k.name, keyCreatedAt: k.createdAt };
   });
   const keyMetadata = keys.map(k => ({ id: k.id, name: k.name, createdAt: k.createdAt })).sort(compareApiKeysByName);

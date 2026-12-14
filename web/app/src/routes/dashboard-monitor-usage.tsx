@@ -71,7 +71,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set(initialState.hidden));
   const [hiddenSearch, setHiddenSearch] = useState<Set<string>>(() => new Set(initialState.hiddenSearch));
   const [error, setError] = useState<GlobalError | null>(loaderData.error);
-  const auditableUserIdsRef = useRef(loaderData.usage?.auditableUserIds ?? [Number(loaderData.currentUserId)]);
+  const visibleUserIdsRef = useRef(loaderData.usage?.visibleUserIds ?? [Number(loaderData.currentUserId)]);
   const locale = useLocale();
   const { foldSmallSeries } = useUserPreferences();
   const identityContext = {
@@ -82,14 +82,14 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
 
   const reload = useCallback(async (signal: AbortSignal, { background, requestedAt }: { background: boolean; requestedAt: number }) => {
     if (!background) setError(null);
-    const next = await loadUsagePageData(loaderData.loadOverview, loaderData.currentUserId, query.range, query.groupBy, query.filters, requestedAt, signal, auditableUserIdsRef.current);
+    const next = await loadUsagePageData(loaderData.loadOverview, loaderData.currentUserId, query.range, query.groupBy, query.filters, requestedAt, signal, visibleUserIdsRef.current);
     if (signal.aborted) return false;
     if (next.usage === null) {
       setError(next.error);
       return false;
     }
     setUsage(next.usage);
-    auditableUserIdsRef.current = next.usage.auditableUserIds;
+    visibleUserIdsRef.current = next.usage.visibleUserIds;
     setSearch(next.search);
     setUpstreams(next.upstreams);
     setError(next.error);

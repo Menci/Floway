@@ -75,7 +75,7 @@ const performanceSlices = async (
   useGlobalSummary: boolean,
 ) => {
   const { bucket, start, end } = params;
-  if (bucket === 'month' || bucket === 'year' || bucket === 'all') return c.json({ error: 'Performance slices require fixed-width buckets' }, 400);
+  if (bucket === 'month' || bucket === 'year' || bucket === 'all') return c.json({ error: 'Performance queries require fixed-width buckets' }, 400);
   const request = c.req.valid('query');
   const dimension = request.dimension ?? params.groupBy;
   const includeSummary = dimension === params.groupBy;
@@ -171,7 +171,7 @@ export const performanceOverview = async (c: Ctx) => {
     },
   } as const;
   // An unfiltered non-Key view may show a global summary. Buckets remain within
-  // Audit visibility, and Key data is limited to the actor's keys.
+  // View visibility, and Key data is limited to the actor's keys.
   const useGlobalSummary = !identity.actor.isAdmin && groupBy !== 'keyId'
     && Object.values(filters).every(values => values.size === 0);
   if (c.req.valid('query').format === 'buckets') {

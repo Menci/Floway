@@ -665,18 +665,18 @@ function UpstreamSegment({
   return <TableBody {...reorder.listProps()} data-upstream-segment={segment.key}>
     {segment.records.map((record, index) => {
       const deleting = mutation?.kind === 'delete' && mutation.id === record.id;
-      const canAudit = administrator || record.audit;
+      const canView = administrator || record.view;
       const canEdit = administrator || record.editLevel !== 'off';
       const canFullEdit = administrator || record.editLevel === 'full';
       return <Fragment key={record.id}><TableRow {...reorder.itemProps(index)}
-        aria-controls={canAudit ? `upstream-telemetry-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canAudit ? expandedId === record.id : undefined}
-        aria-label={canAudit ? t('upstreams.actions.metricsNamed', { name: record.name }) : undefined} tabIndex={canAudit && !busy ? 0 : undefined}
+        aria-controls={canView ? `upstream-telemetry-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canView ? expandedId === record.id : undefined}
+        aria-label={canView ? t('upstreams.actions.metricsNamed', { name: record.name }) : undefined} tabIndex={canView && !busy ? 0 : undefined}
         onClickCapture={event => {
           const target = event.target as Element;
-          if (!canAudit || busy || !event.currentTarget.contains(target) || target.closest(`a, button, .${switchClassNames.root}`) || !window.getSelection()!.isCollapsed) return;
+          if (!canView || busy || !event.currentTarget.contains(target) || target.closest(`a, button, .${switchClassNames.root}`) || !window.getSelection()!.isCollapsed) return;
           onTelemetry(record);
         }} onKeyDown={event => {
-          if (!canAudit || busy || event.target !== event.currentTarget) return;
+          if (!canView || busy || event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onTelemetry(record); }
         }}>
         <TableCell>
@@ -686,7 +686,7 @@ function UpstreamSegment({
           </div>
         </TableCell>
         <TableCell className="overflow-hidden">
-          <UpstreamBadge label={record.name} to={canAudit || canEdit ? upstreamEditorPath(record) : undefined} upstream={record} />
+          <UpstreamBadge label={record.name} to={canView || canEdit ? upstreamEditorPath(record) : undefined} upstream={record} />
         </TableCell>
         <TableCell className="overflow-hidden"><UpstreamDetailsCell record={record} /></TableCell>
         <TableCell><ModelStatus count={record.modelsCache.modelCount} record={record} /></TableCell>
@@ -695,8 +695,8 @@ function UpstreamSegment({
             disabled={busy || !canFullEdit} onChange={(_, detail) => onToggle(record, detail.checked)} />
         </TableCentredCell>
         <TableCell>
-          <TableActions leading={<TooltipIconButton aria-controls={canAudit ? `upstream-telemetry-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canAudit ? expandedId === record.id : undefined}
-            disabled={reorderBusy || !canAudit} icon={<DataTrendingRegular />} label={t('upstreams.actions.metricsNamed', { name: record.name })} onClick={() => onTelemetry(record)} />}>
+          <TableActions leading={<TooltipIconButton aria-controls={canView ? `upstream-telemetry-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canView ? expandedId === record.id : undefined}
+            disabled={reorderBusy || !canView} icon={<DataTrendingRegular />} label={t('upstreams.actions.metricsNamed', { name: record.name })} onClick={() => onTelemetry(record)} />}>
             <TooltipIconButton disabled={busy} icon={<EditRegular />} label={t('upstreams.actions.editNamed', { name: record.name })} to={upstreamEditorPath(record)} />
             {administrator && <TooltipIconButton disabled={busy} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
             {administrator && <TooltipIconButton danger disabled={busy && !deleting} disabledFocusable={deleting} icon={deleting ? <Spinner size="tiny" /> : <DeleteRegular />}
@@ -704,7 +704,7 @@ function UpstreamSegment({
           </TableActions>
         </TableCell>
       </TableRow>
-      {canAudit && <UpstreamTelemetryRow immediateCollapse={immediateCollapse} busy={busy} currentUserId={currentUserId} data={expandedId === record.id ? telemetry : null} record={record}
+      {canView && <UpstreamTelemetryRow immediateCollapse={immediateCollapse} busy={busy} currentUserId={currentUserId} data={expandedId === record.id ? telemetry : null} record={record}
         onQueryChange={onTelemetryQueryChange} onRangeEditingChange={onRangeEditingChange} />}
       </Fragment>;
     })}

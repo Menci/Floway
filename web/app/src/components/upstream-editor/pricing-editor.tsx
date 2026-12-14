@@ -167,8 +167,13 @@ export function PricingEditor({ kind, onChange, readOnly, value }: {
         selectionMode="single"
       >
         {drafts.map((draft, index) => {
-          const label = pricingEntryCoordinateLabel(draft);
-          const displayLabel = index === baseIndex ? t('models.editor.pricingBase') : label;
+          const label = pricingEntryCoordinateLabel(draft, (operator, thresholdValue) => t('models.editor.pricingThreshold', {
+            operator: operator === 'gte' ? '≥' : '>',
+            value: thresholdValue,
+          }));
+          const displayLabel = index === baseIndex
+            ? t('models.editor.pricingBase')
+            : label ?? t('models.editor.untitledPricingOverride');
           return <ListItem checkmark={null} key={draft.id} value={draft.id}>
             <span className="flex min-w-0 items-center gap-2">
               <TruncationTooltip content={displayLabel} relationship="label">
@@ -255,7 +260,7 @@ export function PricingEditor({ kind, onChange, readOnly, value }: {
         <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
           {fields.map((field: PricingField) => <RateInput
             key={field.metric}
-            label={pricingFieldLabel(metricName(field.metric), field)}
+            label={pricingFieldLabel(metricName(field.metric), t(`models.editor.pricingUnits.${field.displayUnitKey}`))}
             readOnly={readOnly}
             value={pricingFieldRate(active, field)}
             onChange={raw => patchActive(draft => withRate(draft, field, raw))}

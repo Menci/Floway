@@ -149,10 +149,10 @@ export interface ImportedUpstream {
 const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => parsedBy((value): ImportedUpstream => {
   const wire = parseRecord(value, 'record must be an object');
   if (hasOwn(wire, 'enabled_fixes')) {
-    throw new Error("legacy 'enabled_fixes' field is no longer supported; re-export with current code");
+    throw new Error("legacy 'enabled_fixes' field is no longer supported; re-export from the current deployment");
   }
   if (hasOwn(wire, 'flag_overrides')) {
-    throw new Error("legacy 'flag_overrides' field is no longer supported; re-export with current code");
+    throw new Error("legacy 'flag_overrides' field is no longer supported; re-export from the current deployment");
   }
   const kind = parseValue(upstreamKindSchema, wire.kind);
   const registration = registry.get(kind);
@@ -378,8 +378,8 @@ const searchUsageSchema = parsedBy((value): WebSearchUsageRecord => {
   if (!isWebSearchBackendName(wire.backend)) throw new Error('invalid backend');
   const keyId = parseValue(nonEmptyStringWithError('keyId must be a non-empty string'), wire.keyId);
   const action = parseValue(z.enum(['search', 'fetch_page'], { error: 'action must be "search" or "fetch_page"' }), wire.action);
-  const hour = parseValue(z.string({ error: 'hour must match the SEARCH_USAGE_HOUR_PATTERN' })
-    .regex(SEARCH_USAGE_HOUR_PATTERN, { error: 'hour must match the SEARCH_USAGE_HOUR_PATTERN' }), wire.hour);
+  const hour = parseValue(z.string({ error: 'hour must be a valid UTC hour (YYYY-MM-DDTHH)' })
+    .regex(SEARCH_USAGE_HOUR_PATTERN, { error: 'hour must be a valid UTC hour (YYYY-MM-DDTHH)' }), wire.hour);
   const requests = parseValue(nonNegativeSafeIntegerSchema('requests must be a non-negative safe integer'), wire.requests);
   return { backend: wire.backend, keyId, action, hour, requests };
 });
@@ -535,7 +535,7 @@ export const parseImportData = (
   });
   if (users.type === 'invalid') return users;
   if (!users.records.some(user => user.id === SEED_ADMIN_USER_ID)) {
-    return { type: 'invalid', error: 'invalid users: payload must include user 1 (the seed admin)' };
+    return { type: 'invalid', error: 'invalid users: payload must include user 1 (the primary administrator)' };
   }
   const userIds = new Set(users.records.map(user => user.id));
   const userPreferences = parseCollection('userPreferences', userPreferencesSchema, value.userPreferences, {
@@ -627,7 +627,7 @@ export const parseImportData = (
   for (let index = 0; index < proxies.records.length; index++) {
     const prior = proxyIds.get(proxies.records[index].id);
     if (prior !== undefined) {
-      return { type: 'invalid', error: `invalid proxies: duplicate proxies id ${proxies.records[index].id} at indexes ${prior} and ${index}` };
+      return { type: 'invalid', error: `invalid proxies: duplicate proxy id ${proxies.records[index].id} at indexes ${prior} and ${index}` };
     }
     proxyIds.set(proxies.records[index].id, index);
   }

@@ -1,4 +1,5 @@
 export const customWebEn = {
+  defaultName: 'Custom upstream',
   kind: {
     label: 'Custom',
     description: 'OpenAI- or Anthropic-compatible endpoint',
@@ -16,11 +17,11 @@ export const customWebEn = {
       bearer: 'Bearer Auth',
     },
     pathOverridesHint: 'Leave an entry blank to use its default /v1 path.',
-    openaiResponsesRetentionHint: 'How long this upstream retains stored OpenAI Responses items for `previous_response_id` chaining. Leave disabled if the upstream does not retain responses.',
+    openaiResponsesRetentionHint: 'How long this upstream keeps OpenAI Responses for `previous_response_id` chaining. Leave disabled if the upstream does not retain responses.',
     openaiResponsesRetentionOff: 'Disabled',
     headers: {
       title: 'Upstream request headers',
-      description: 'Each rule decides what one header carries to this upstream. Passthrough forwards the client’s value and is the only behavior that needs the client to send the header; an empty or typed value is written on every request.',
+      description: 'Each rule controls how a header is sent to this upstream. Passthrough forwards the client’s value; an empty or custom value is sent on every request.',
       key: 'Header name',
       value: 'Behavior or value',
       row: 'Header rule {{number, number}}',

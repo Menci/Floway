@@ -178,7 +178,7 @@ export function UpstreamWorkspace({
   // A provider-owned catalog has no manual models to write, so its editor is
   // not addressable either — a typed `?view=yaml` lands on the list rather than
   // on an editable buffer the upstream would never store. The same applies to
-  // an audit-only editor, which may read the list but not edit it.
+  // a view-only editor, which may read the list but not edit it.
   const editableCatalog = manualModelsSupported(record);
   const editableModels = modelsEditable(editLevel);
   const modelView: ModelView = selectedUpstreamModelId !== null

@@ -2,7 +2,7 @@
 //
 // The required `view` query parameter selects between two shapes: `self-by-key`
 // returns the actor's own keys, while `all-by-user` aggregates the user and
-// upstream cells visible through Audit grants.
+// upstream cells visible through View grants.
 
 import type { tokenUsageQuery } from '../schemas.ts';
 import { buildKeyToUserMap } from '../shared/key-to-user.ts';
@@ -59,7 +59,7 @@ export const tokenUsage = async (c: CtxWithQuery<typeof tokenUsageQuery>) => {
   const records = aggregateUsageForDisplay(filtered);
   const withKeyMetadata = records.map(r => {
     const k = keyMap.get(r.keyId);
-    if (!k) throw new Error(`telemetry row references unknown key ${r.keyId} for user ${resolved.scopeUserId}`);
+    if (!k) throw new Error(`usage row references unknown key ${r.keyId} for user ${resolved.scopeUserId}`);
     return { ...r, keyName: k.name, keyCreatedAt: k.createdAt };
   });
   if (query.include_key_metadata !== '1') return c.json(withKeyMetadata);

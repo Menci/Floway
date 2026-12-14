@@ -127,7 +127,7 @@ test('/auth/logout deletes the current session only', async () => {
   expect(await repo.sessions.getByIdAndTouch(sessionB.id)).not.toBeNull();
 });
 
-test('/auth/me exposes upstream navigation only for an existing upstream the user can audit or edit', async () => {
+test('/auth/me exposes upstream navigation only for an existing upstream the user can view or edit', async () => {
   const { repo, apiKey } = await setupAppTest();
   await repo.upstreams.deleteAll();
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id: apiKey.userId });
@@ -135,7 +135,7 @@ test('/auth/me exposes upstream navigation only for an existing upstream the use
     principal: { kind: 'user', id: apiKey.userId },
     scope: { kind: 'upstream', upstreamId: 'deleted-upstream' },
     sortOrder: 0,
-    values: { 'Upstream.Audit': true },
+    values: { 'Upstream.View': true },
   });
 
   const dangling = await requestApp('/auth/me', { headers: { 'x-api-key': apiKey.key } });
@@ -146,13 +146,13 @@ test('/auth/me exposes upstream navigation only for an existing upstream the use
   assertEquals((await visible.json()).user.canViewUpstreams, true);
 });
 
-test('/auth/me exposes permission navigation only for an effective Permission.Audit target', async () => {
+test('/auth/me exposes permission navigation only for an effective Permission.View target', async () => {
   const { repo, apiKey } = await setupAppTest();
   await repo.accessRecords.save({
     principal: { kind: 'user', id: apiKey.userId },
     scope: { kind: 'user', userId: 999 },
     sortOrder: 0,
-    values: { 'Permission.Audit': true },
+    values: { 'Permission.View': true },
   });
   const dangling = await requestApp('/auth/me', { headers: { 'x-api-key': apiKey.key } });
   assertEquals((await dangling.json()).user.canViewPermissions, false);
@@ -161,7 +161,7 @@ test('/auth/me exposes permission navigation only for an effective Permission.Au
     principal: { kind: 'user', id: apiKey.userId },
     scope: { kind: 'self' },
     sortOrder: 0,
-    values: { 'Permission.Audit': true },
+    values: { 'Permission.View': true },
   });
   const visible = await requestApp('/auth/me', { headers: { 'x-api-key': apiKey.key } });
   assertEquals((await visible.json()).user.canViewPermissions, true);

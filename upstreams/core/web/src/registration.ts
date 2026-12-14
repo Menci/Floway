@@ -44,6 +44,7 @@ export interface UpstreamWebRegistration<
 > {
   readonly kind: Kind;
   readonly defaultName: string;
+  readonly defaultNameKey?: string;
   readonly displayName: string;
   readonly icon: UpstreamKindIconSpec;
   readonly isOAuth?: boolean;

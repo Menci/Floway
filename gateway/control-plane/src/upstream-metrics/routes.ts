@@ -7,7 +7,7 @@ export const upstreamMetrics = async (c: CtxWithQuery<typeof upstreamMetricsQuer
   const { upstream_id, start, end, step } = c.req.valid('query');
   const [allowed] = await checkMany(userFromContext(c), [{
     target: { kind: 'upstream', upstreamId: upstream_id },
-    requirement: { permission: 'Upstream.Audit' },
+    requirement: { permission: 'Upstream.View' },
   }]);
   if (!allowed) return c.json({ error: 'Upstream not found' }, 404);
   if (!await getRepo().upstreams.getById(upstream_id)) return c.json({ error: 'Upstream not found' }, 404);

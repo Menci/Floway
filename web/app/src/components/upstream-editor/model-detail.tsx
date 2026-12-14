@@ -157,8 +157,8 @@ export function ModelDetail({
               <Input className="!w-full" placeholder={t('models.editor.displayNamePlaceholder')} readOnly={fieldsReadOnly} value={row.config.display_name ?? ''} onChange={(_, data) => patch({ display_name: data.value || undefined })} />
             </Field>
             <Field className="min-w-0" label={t('models.editor.kind')}>
-              <Dropdown readOnly={fieldsReadOnly} selectedOptions={[row.config.kind]} value={modelKindLabel(row.config.kind)} onOptionSelect={(_, data) => data.optionValue !== undefined && setKind(data.optionValue as UpstreamModelConfig['kind'])}>
-                {modelKindsFor(record.kind).map(kind => <Option key={kind} value={kind}>{modelKindLabel(kind)}</Option>)}
+              <Dropdown readOnly={fieldsReadOnly} selectedOptions={[row.config.kind]} value={t(`models.editor.kindValue.${row.config.kind}`)} onOptionSelect={(_, data) => data.optionValue !== undefined && setKind(data.optionValue as UpstreamModelConfig['kind'])}>
+                {modelKindsFor(record.kind).map(kind => <Option key={kind} value={kind}>{t(`models.editor.kindValue.${kind}`)}</Option>)}
               </Dropdown>
             </Field>
             {(() => {
@@ -247,8 +247,8 @@ export function ModelDetail({
               </div>
               {effort && <EffortEditor readOnly={fieldsReadOnly} effort={effort} onChange={next => updateReasoning({ effort: next })} t={t} />}
               {budget && <div className={`${TWO_COLUMN_FORM_CLASS} gap-4 max-w-[420px]`}>
-                <NumberField label={t('models.editor.minimum')} placeholder="e.g. 1024" readOnly={fieldsReadOnly} value={budget.min} onChange={raw => updateReasoning({ budget_tokens: numberRange(budget, 'min', raw) })} />
-                <NumberField label={t('models.editor.maximum')} placeholder="e.g. 32000" readOnly={fieldsReadOnly} value={budget.max} onChange={raw => updateReasoning({ budget_tokens: numberRange(budget, 'max', raw) })} />
+                <NumberField label={t('models.editor.minimum')} placeholder={t('models.editor.exampleNumber', { value: '1024' })} readOnly={fieldsReadOnly} value={budget.min} onChange={raw => updateReasoning({ budget_tokens: numberRange(budget, 'min', raw) })} />
+                <NumberField label={t('models.editor.maximum')} placeholder={t('models.editor.exampleNumber', { value: '32000' })} readOnly={fieldsReadOnly} value={budget.max} onChange={raw => updateReasoning({ budget_tokens: numberRange(budget, 'max', raw) })} />
               </div>}
             </div>
           </>}
@@ -301,17 +301,6 @@ function EffortEditor({ effort, onChange, readOnly, t }: { readOnly: boolean; ef
     </Field>
   </div>;
 }
-
-const modelKindLabel = (kind: UpstreamModelConfig['kind']): string => {
-  switch (kind) {
-  case 'chat': return 'Chat';
-  case 'embedding': return 'Embedding';
-  case 'image': return 'Image';
-  case 'transcription': return 'Transcription';
-  case 'rerank': return 'Rerank';
-  case 'decision': return 'Decision';
-  }
-};
 
 const optionalNumber = (raw: string): number | undefined => raw === '' ? undefined : Number.isFinite(Number(raw)) && Number(raw) >= 0 ? Number(raw) : undefined;
 const cleanChat = (chat: ChatModelInfo): ChatModelInfo | undefined => chat.modalities || chat.image_detail_original !== undefined || chat.reasoning ? chat : undefined;

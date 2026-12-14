@@ -24,7 +24,7 @@ const ownedKey = async (c: Context): Promise<{ id: string; error: null } | { id:
   const owned = await ownedKeyForUser(c, keyId);
   if (!owned) return { id: null, error: 'Key not found' };
   if (owned.dumpRetentionSeconds === null) {
-    return { id: null, error: 'Dump capture is not enabled for this key.' };
+    return { id: null, error: 'Request logging is not enabled for this API key.' };
   }
   return { id: owned.id, error: null };
 };
