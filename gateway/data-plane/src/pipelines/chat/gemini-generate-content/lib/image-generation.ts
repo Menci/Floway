@@ -71,6 +71,42 @@ const EDIT_MIME_ALIASES: Readonly<Record<string, EditMime>> = {
 
 const OPENAI_IMAGE_SIZES = new Set(['1024x1024', '1536x1024', '1024x1536', 'auto']);
 
+// Symbolic sizes defined by Gemini `ImageConfig.imageSize` / `ImageSize` enum.
+// https://github.com/googleapis/js-genai/blob/a11cf4e586fca60afe848b6dd1d3403877e03e7e/src/types.ts
+const GEMINI_SYMBOLIC_IMAGE_SIZES = new Set([
+  'IMAGE_SIZE_UNSPECIFIED',
+  'IMAGE_SIZE_FIVE_TWELVE',
+  'IMAGE_SIZE_ONE_K',
+  'IMAGE_SIZE_TWO_K',
+  'IMAGE_SIZE_FOUR_K',
+  '512',
+  '512PX',
+  '0.5K',
+  '1K',
+  '2K',
+  '4K',
+  '8K',
+]);
+
+// Named aspect ratios defined by `ImageResponseFormat.aspectRatio` (`AspectRatio` enum).
+// https://github.com/googleapis/js-genai/blob/a11cf4e586fca60afe848b6dd1d3403877e03e7e/src/types.ts
+const GEMINI_NAMED_ASPECT_RATIOS: Readonly<Record<string, string>> = {
+  ASPECT_RATIO_ONE_BY_ONE: '1:1',
+  ASPECT_RATIO_TWO_BY_THREE: '2:3',
+  ASPECT_RATIO_THREE_BY_TWO: '3:2',
+  ASPECT_RATIO_THREE_BY_FOUR: '3:4',
+  ASPECT_RATIO_FOUR_BY_THREE: '4:3',
+  ASPECT_RATIO_FOUR_BY_FIVE: '4:5',
+  ASPECT_RATIO_FIVE_BY_FOUR: '5:4',
+  ASPECT_RATIO_NINE_BY_SIXTEEN: '9:16',
+  ASPECT_RATIO_SIXTEEN_BY_NINE: '16:9',
+  ASPECT_RATIO_TWENTY_ONE_BY_NINE: '21:9',
+  ASPECT_RATIO_ONE_BY_EIGHT: '1:8',
+  ASPECT_RATIO_EIGHT_BY_ONE: '8:1',
+  ASPECT_RATIO_ONE_BY_FOUR: '1:4',
+  ASPECT_RATIO_FOUR_BY_ONE: '4:1',
+};
+
 const IMAGE_HEADER_SNIFF_BYTES = 12;
 
 const editSupportedMime = (mime: string): EditMime | null => {
@@ -247,8 +283,11 @@ export const hasGeminiInlineInputImages = (
 
 const mapAspectRatioToSize = (
   aspectRatio: string,
-): { readonly ok: true; readonly size: string } | { readonly ok: false; readonly message: string } => {
-  const normalized = aspectRatio.trim().replace(/^ASPECT_RATIO_/i, '').replace('_', ':');
+): { readonly ok: true; readonly size?: string } | { readonly ok: false; readonly message: string } => {
+  const trimmed = aspectRatio.trim();
+  const upper = trimmed.toUpperCase();
+  if (upper === 'ASPECT_RATIO_UNSPECIFIED') return { ok: true };
+  const normalized = GEMINI_NAMED_ASPECT_RATIOS[upper] ?? trimmed.replace(/^ASPECT_RATIO_/i, '').replace('_', ':');
   const match = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(normalized);
   if (match === null) {
     return { ok: false, message: `Unsupported generationConfig.imageConfig.aspectRatio '${aspectRatio}'.` };
@@ -268,8 +307,14 @@ const resolveOpenAIImageSize = (
   const imageConfig = payload.generationConfig?.imageConfig;
   const responseFormatImage = payload.generationConfig?.responseFormat?.image;
   const imageSize = imageConfig?.imageSize ?? responseFormatImage?.imageSize;
-  if (imageSize !== undefined && OPENAI_IMAGE_SIZES.has(imageSize)) {
-    return { ok: true, size: imageSize };
+  if (imageSize !== undefined && imageSize.trim() !== '') {
+    const trimmedSize = imageSize.trim();
+    if (OPENAI_IMAGE_SIZES.has(trimmedSize)) {
+      return { ok: true, size: trimmedSize };
+    }
+    if (!GEMINI_SYMBOLIC_IMAGE_SIZES.has(trimmedSize.toUpperCase())) {
+      return { ok: false, message: `Unsupported generationConfig.imageConfig.imageSize '${imageSize}'.` };
+    }
   }
   const aspectRatio = imageConfig?.aspectRatio ?? responseFormatImage?.aspectRatio;
   if (aspectRatio !== undefined && aspectRatio.trim() !== '') {
@@ -297,23 +342,50 @@ const resolveOpenAIImageBackground = (
 
 const resolveOpenAIOutputFormat = (
   payload: GeminiGenerateContentPayloadEx<TextValue>,
-): { readonly ok: true; readonly outputFormat?: 'png' | 'jpeg' | 'webp' } | { readonly ok: false; readonly message: string } => {
-  const raw = payload.generationConfig?.responseFormat?.image?.mimeType;
-  if (raw === undefined) return { ok: true };
-  switch (raw.toLowerCase()) {
-  case 'image/png':
-  case 'image_png':
-    return { ok: true, outputFormat: 'png' };
-  case 'image/jpeg':
-  case 'image/jpg':
-  case 'image_jpeg':
-    return { ok: true, outputFormat: 'jpeg' };
-  case 'image/webp':
-  case 'image_webp':
-    return { ok: true, outputFormat: 'webp' };
-  default:
-    return { ok: false, message: `Unsupported generationConfig.responseFormat.image.mimeType '${raw}'.` };
+): {
+  readonly ok: true;
+  readonly outputFormat?: 'png' | 'jpeg' | 'webp';
+  readonly outputCompression?: number;
+} | { readonly ok: false; readonly message: string } => {
+  const imageOutputOptions = payload.generationConfig?.imageConfig?.imageOutputOptions;
+  const raw = imageOutputOptions?.mimeType ?? payload.generationConfig?.responseFormat?.image?.mimeType;
+  let outputFormat: 'png' | 'jpeg' | 'webp' | undefined;
+  if (raw !== undefined) {
+    switch (raw.trim().toLowerCase()) {
+    case 'image/png':
+    case 'image_png':
+      outputFormat = 'png';
+      break;
+    case 'image/jpeg':
+    case 'image/jpg':
+    case 'image_jpeg':
+      outputFormat = 'jpeg';
+      break;
+    case 'image/webp':
+    case 'image_webp':
+      outputFormat = 'webp';
+      break;
+    default:
+      return { ok: false, message: `Unsupported Gemini image output mimeType '${raw}'.` };
+    }
   }
+
+  const compression = imageOutputOptions?.compressionQuality;
+  let outputCompression: number | undefined;
+  if (compression !== undefined) {
+    if (!Number.isInteger(compression) || compression < 0 || compression > 100) {
+      return { ok: false, message: 'generationConfig.imageConfig.imageOutputOptions.compressionQuality must be an integer between 0 and 100.' };
+    }
+    if (outputFormat === 'jpeg' || outputFormat === 'webp') {
+      outputCompression = compression;
+    }
+  }
+
+  return {
+    ok: true,
+    ...(outputFormat !== undefined ? { outputFormat } : {}),
+    ...(outputCompression !== undefined ? { outputCompression } : {}),
+  };
 };
 
 interface RawGeminiInputImage {
@@ -460,6 +532,7 @@ export const buildGeminiImageGenerationRequest = async (
       ...(sizeResult.size !== undefined ? { size: sizeResult.size } : {}),
       ...(backgroundResult.background !== undefined ? { background: backgroundResult.background } : {}),
       ...(formatResult.outputFormat !== undefined ? { output_format: formatResult.outputFormat } : {}),
+      ...(formatResult.outputCompression !== undefined ? { output_compression: formatResult.outputCompression } : {}),
     };
     return { ok: true, kind: 'generate', payload: generationsPayload };
   }
@@ -483,6 +556,7 @@ export const buildGeminiImageGenerationRequest = async (
     ...(sizeResult.size !== undefined ? { size: sizeResult.size } : {}),
     ...(backgroundResult.background !== undefined ? { background: backgroundResult.background } : {}),
     ...(formatResult.outputFormat !== undefined ? { output_format: formatResult.outputFormat } : {}),
+    ...(formatResult.outputCompression !== undefined ? { output_compression: formatResult.outputCompression } : {}),
   };
   return {
     ok: true,

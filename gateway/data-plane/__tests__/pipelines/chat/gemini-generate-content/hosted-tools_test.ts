@@ -288,8 +288,8 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(candidate?.groundingMetadata).toEqual({
         webSearchQueries: ['Tokyo weather today', 'Tokyo forecast'],
         groundingChunks: [
-          { web: { uri: 'https://example.com/a', title: 'Example A' } },
-          { web: { uri: 'https://example.com/b', title: 'Example B' } },
+          { web: { uri: 'https://example.com/a', title: 'Example A', domain: 'example.com' } },
+          { web: { uri: 'https://example.com/b', title: 'Example B', domain: 'example.com' } },
         ],
       });
       expect(body.usageMetadata).toMatchObject({
@@ -395,7 +395,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       const candidate = body.candidates?.[0];
       expect(candidate?.content?.parts?.[0]?.text).toBe('Guide says: Full page details.');
       expect(candidate?.groundingMetadata?.groundingChunks).toEqual([
-        { web: { uri: 'https://docs.example.com/guide', title: 'Guide' } },
+        { web: { uri: 'https://docs.example.com/guide', title: 'Guide', domain: 'docs.example.com' } },
       ]);
       expect(candidate?.urlContextMetadata).toEqual({
         urlMetadata: [
@@ -579,7 +579,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(observedPayloads[1]?.tools?.[0]?.functionDeclarations?.[0]?.name).toBe('google_search');
       const shimmedBody = JSON.parse(shimmedRes.bodyText) as GeminiGenerateContentResult;
       expect(shimmedBody.candidates?.[0]?.groundingMetadata?.groundingChunks).toEqual([
-        { web: { uri: 'https://example.com/native-shim', title: 'Shimmed' } },
+        { web: { uri: 'https://example.com/native-shim', title: 'Shimmed', domain: 'example.com' } },
       ]);
     });
   });
@@ -610,6 +610,186 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     expect(mixedUnsupported.status).toBe(400);
     expect(JSON.parse(mixedUnsupported.bodyText)).toMatchObject({
       error: { code: 400, status: 'INVALID_ARGUMENT', message: expect.stringContaining('codeExecution') },
+    });
+
+    const imageSearchOnly = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+      body: jsonBody({
+        contents: [{ role: 'user', parts: [{ text: 'find a photo' }] }],
+        tools: [{ googleSearch: { searchTypes: { imageSearch: {} } } }],
+      }),
+    });
+    expect(imageSearchOnly.status).toBe(400);
+    expect(JSON.parse(imageSearchOnly.bodyText)).toMatchObject({
+      error: { code: 400, status: 'INVALID_ARGUMENT', message: expect.stringContaining('imageSearch') },
+    });
+  });
+
+  it('matches official Vertex semantics for mode=NONE, urlContext grounding, parallel SSTI order, tolerant googleSearch config, and :countTokens', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
+      makeTestUpstreamModel({ id: 'claude-count', endpoints: { anthropicMessages: {} } }),
+    ]);
+
+    const searchCalls: WebSearchBackendRequest[] = [];
+    const services: GatewayServices = {
+      ...env.services,
+      localWebSearch: makeLocalWebSearchStub({
+        search: async req => {
+          searchCalls.push(req);
+          return {
+            type: 'ok',
+            results: [{ source: 'https://news.example.com/1', title: 'News 1', content: [{ type: 'text', text: 'item 1' }] }],
+          };
+        },
+        fetchPage: async () => ({
+          type: 'ok',
+          pages: [{ url: 'https://example.com', title: 'Example Domain', content: 'Example body', truncated: false, fullContentBytes: 12 }],
+          failures: [],
+        }),
+      }),
+    };
+
+    const observedChatPayloads: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
+    const observedCountToolNames: string[][] = [];
+    let chatTurn = 0;
+
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (req, scope) => {
+          chatTurn += 1;
+          const idx = chatTurn;
+          observedChatPayloads.push(req.payload);
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            if (idx === 1) {
+              // Emit parallel url_context + google_search in one turn.
+              yield ok({
+                id: 'par_1',
+                object: 'chat.completion.chunk' as const,
+                created: 1,
+                model: 'deepseek-v4.1-flash',
+                choices: [{
+                  index: 0,
+                  delta: {
+                    role: 'assistant',
+                    tool_calls: [
+                      { index: 0, id: 'call_u', type: 'function', function: { name: 'url_context', arguments: '{"urls":["https://example.com"]}' } },
+                      { index: 1, id: 'call_s', type: 'function', function: { name: 'google_search', arguments: '{"queries":["ts"]}' } },
+                    ],
+                  },
+                  finish_reason: 'tool_calls',
+                }],
+              });
+              return;
+            }
+            yield ok({
+              id: `par_${idx}`,
+              object: 'chat.completion.chunk' as const,
+              created: idx,
+              model: 'deepseek-v4.1-flash',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'Combined answer.' }, finish_reason: 'stop' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+        anthropicMessagesCountTokens: async req => {
+          observedCountToolNames.push((req.payload.tools ?? []).map(t => ('name' in t ? t.name : '')));
+          return { response: operationOk({ status: 200, headers: [] }, { input_tokens: 42 }) };
+        },
+      },
+    }, async () => {
+      // 1. mode=NONE with client functionDeclarations + googleSearch + urlContext:
+      //    client functions are suppressed, server tools stay callable, tolerant
+      //    excludeDomains / inverted timeRangeFilter / empty searchTypes succeed,
+      //    and parallel SSTI emits all toolCalls before all toolResponses.
+      const res1 = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Check example.com and search ts' }] }],
+          tools: [
+            { functionDeclarations: [{ name: 'disabled_client_fn', description: 'Should be suppressed by mode=NONE' }] },
+            {
+              googleSearch: {
+                excludeDomains: ['', 'https://spam.example.com/path'],
+                timeRangeFilter: { startTime: '2026-12-31T00:00:00Z', endTime: '2026-01-01T00:00:00Z' },
+                searchTypes: {},
+              },
+            },
+            { urlContext: {} },
+          ],
+          toolConfig: {
+            includeServerSideToolInvocations: true,
+            functionCallingConfig: { mode: 'NONE' },
+          },
+        }),
+      });
+      expect(res1.status).toBe(200);
+      expect(observedChatPayloads[0]?.tool_choice).toBeUndefined();
+      expect((observedChatPayloads[0]?.tools ?? []).map(t => (t.type === 'function' ? t.function.name : ''))).toEqual([
+        'google_search',
+        'url_context',
+      ]);
+      expect(searchCalls[0]?.blockedDomains).toEqual(['spam.example.com']);
+      expect(searchCalls[0]?.recencyDays).toBeUndefined();
+
+      const body1 = JSON.parse(res1.bodyText) as GeminiGenerateContentResult;
+      const parts1 = body1.candidates?.[0]?.content?.parts ?? [];
+      expect(parts1.slice(0, 4).map(p => (p.toolCall ? `call:${p.toolCall.toolType}` : `resp:${p.toolResponse?.toolType}`))).toEqual([
+        'call:URL_CONTEXT',
+        'call:GOOGLE_SEARCH_WEB',
+        'resp:URL_CONTEXT',
+        'resp:GOOGLE_SEARCH_WEB',
+      ]);
+      expect(body1.candidates?.[0]?.groundingMetadata?.groundingChunks).toEqual([
+        { web: { uri: 'https://example.com', title: 'Example Domain' } },
+        { web: { uri: 'https://news.example.com/1', title: 'News 1', domain: 'news.example.com' } },
+      ]);
+      expect(body1.candidates?.[0]?.urlContextMetadata?.urlMetadata).toEqual([
+        { retrievedUrl: 'https://example.com', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+      ]);
+
+      // 2. Turn 2 replay when client echoes Vertex-style toolResponse omitting `response` (relying on signed thoughtSignature).
+      const vertexStyleModelContent = {
+        role: 'model',
+        parts: parts1.map(p => (p.toolResponse
+          ? { toolResponse: { id: p.toolResponse.id, toolType: p.toolResponse.toolType }, thoughtSignature: p.thoughtSignature }
+          : p)),
+      };
+      const res2 = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [
+            { role: 'user', parts: [{ text: 'Check example.com and search ts' }] },
+            vertexStyleModelContent,
+            { role: 'user', parts: [{ text: 'Follow up' }] },
+          ],
+          tools: [{ googleSearch: {} }, { urlContext: {} }],
+          toolConfig: { includeServerSideToolInvocations: true },
+        }),
+      });
+      expect(res2.status).toBe(200);
+
+      // 3. :countTokens on translated Anthropic target rewrites shimmed tools and rejects unshimmed tools.
+      const countOk = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/claude-count:countTokens',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Count me' }] }],
+          tools: [{ googleSearch: {} }, { urlContext: {} }],
+        }),
+      });
+      expect(countOk.status).toBe(200);
+      expect(JSON.parse(countOk.bodyText)).toEqual({ totalTokens: 42 });
+      expect(observedCountToolNames[0]).toEqual(['google_search', 'url_context']);
+
+      const countBad = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/claude-count:countTokens',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Count me' }] }],
+          tools: [{ codeExecution: {} }],
+        }),
+      });
+      expect(countBad.status).toBe(400);
     });
   });
 

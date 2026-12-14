@@ -16,6 +16,7 @@ import { geminiGenerateContentGenerateTargetPicker } from '../../lib/shape.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentFunctionDeclaration,
+  GeminiGenerateContentGroundingChunk,
   GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
 import { formatBufferedBodySnippet } from '@floway-dev/upstream';
@@ -124,6 +125,7 @@ const executeAlphaOpenFallback = async (args: {
 
   const pages: Array<Record<string, unknown>> = [];
   const urlMetadata: Array<{ readonly retrievedUrl: string; readonly urlRetrievalStatus: string }> = [];
+  const groundingChunks: GeminiGenerateContentGroundingChunk[] = [];
 
   for (const url of urls) {
     if (signal.aborted) return abortedReturn(signal);
@@ -161,6 +163,7 @@ const executeAlphaOpenFallback = async (args: {
     }
     pages.push({ url, status: URL_RETRIEVAL_STATUS_SUCCESS, content: body.value.output });
     urlMetadata.push({ retrievedUrl: url, urlRetrievalStatus: URL_RETRIEVAL_STATUS_SUCCESS });
+    groundingChunks.push({ web: { uri: url } });
   }
 
   const responsePayload = { pages };
@@ -169,7 +172,10 @@ const executeAlphaOpenFallback = async (args: {
     toolType: 'URL_CONTEXT',
     toolCallArgs: { urls: [...urls] },
     toolResponse: responsePayload,
-    metadata: { urlMetadata },
+    metadata: {
+      urlMetadata,
+      ...(groundingChunks.length > 0 ? { groundingChunks } : {}),
+    },
   };
 };
 
@@ -335,6 +341,7 @@ export const urlContextHostedTool: GeminiHostedToolRegistration = async ({ paylo
 
                     const pages: Array<Record<string, unknown>> = [];
                     const urlMetadata: Array<{ readonly retrievedUrl: string; readonly urlRetrievalStatus: string }> = [];
+                    const groundingChunks: GeminiGenerateContentGroundingChunk[] = [];
 
                     for (const url of urlsToFetch) {
                       let page = exactPageByUrl.get(url) ?? canonicalPageByUrl.get(canonicalUrlWithoutFragment(url));
@@ -353,6 +360,12 @@ export const urlContextHostedTool: GeminiHostedToolRegistration = async ({ paylo
                         urlMetadata.push({
                           retrievedUrl: url,
                           urlRetrievalStatus: URL_RETRIEVAL_STATUS_SUCCESS,
+                        });
+                        groundingChunks.push({
+                          web: {
+                            uri: page.url,
+                            ...(page.title ? { title: page.title } : {}),
+                          },
                         });
                       } else {
                         const failure = failureByUrl.get(url);
@@ -379,7 +392,10 @@ export const urlContextHostedTool: GeminiHostedToolRegistration = async ({ paylo
                       toolType: 'URL_CONTEXT',
                       toolCallArgs: { urls: urlsToFetch },
                       toolResponse: responsePayload,
-                      metadata: { urlMetadata },
+                      metadata: {
+                        urlMetadata,
+                        ...(groundingChunks.length > 0 ? { groundingChunks } : {}),
+                      },
                     };
                   }
 

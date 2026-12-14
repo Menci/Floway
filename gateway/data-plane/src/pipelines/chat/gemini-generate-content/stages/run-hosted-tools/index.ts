@@ -329,19 +329,25 @@ const rewriteToolsAndConfig = (
     helperNames.push(entry.toolName);
   }
 
+  // `functionCallingConfig.mode: 'NONE'` only suppresses client
+  // `functionDeclarations`; server-side `googleSearch` / `urlContext` still run.
+  // Strip client function declarations here and clear `mode: 'NONE'` below so
+  // client functions remain uncallable while shimmed server tools stay active.
+  const suppressClientFunctions = helperNames.length > 0
+    && payload.toolConfig?.functionCallingConfig?.mode === 'NONE';
   let hasClientFunctionDeclarations = false;
   let firstReplacedGroupIndex = -1;
   const rewrittenGroups: GeminiGenerateContentToolGroup[] = [];
 
   for (const group of payload.tools ?? []) {
-    if ((group.functionDeclarations?.length ?? 0) > 0) {
+    if (!suppressClientFunctions && (group.functionDeclarations?.length ?? 0) > 0) {
       hasClientFunctionDeclarations = true;
     }
     let strippedAny = false;
     const nextGroup: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(group)) {
       if (value === undefined) continue;
-      if (keysToStrip.has(key)) {
+      if (keysToStrip.has(key) || (suppressClientFunctions && key === 'functionDeclarations')) {
         strippedAny = true;
         continue;
       }
@@ -372,10 +378,7 @@ const rewriteToolsAndConfig = (
     let nextFcConfig = rawFcConfig;
 
     if (nextFcConfig !== undefined && helperNames.length > 0) {
-      if (nextFcConfig.mode === 'NONE' && !hasClientFunctionDeclarations) {
-        // `functionCallingConfig.mode: 'NONE'` only disables client function
-        // declarations, not server-side tools. Clear it when only shimmed
-        // server tools exist so the model can call the helper functions.
+      if (suppressClientFunctions || (nextFcConfig.mode === 'ANY' && !hasClientFunctionDeclarations)) {
         nextFcConfig = undefined;
       } else {
         if (nextFcConfig.mode === 'ANY') {
@@ -817,6 +820,20 @@ const prepareHostedToolsRequest = async (
   };
 };
 
+export const rewriteGeminiHostedToolsPayload = async (
+  payload: GeminiGenerateContentPayloadEx<TextValue>,
+  model: UpstreamModel,
+  scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
+): Promise<
+  | { readonly ok: true; readonly payload: GeminiGenerateContentPayloadEx<TextValue> }
+  | { readonly ok: false; readonly error: Err<OperationError<GeminiGenerateContentErrorResponse>> }
+> => {
+  const prepared = await prepareHostedToolsRequest(payload, model, scope);
+  if (prepared.kind === 'inactive') return { ok: true, payload };
+  if (prepared.kind === 'error') return { ok: false, error: prepared.error };
+  return { ok: true, payload: prepared.payload };
+};
+
 const demoteForcedToolConfig = (
   payload: GeminiGenerateContentPayloadEx<TextValue>,
 ): GeminiGenerateContentPayloadEx<TextValue> => {
@@ -1056,7 +1073,8 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
             }
 
             const functionResponseParts: GeminiGenerateContentPartEx<TextValue>[] = [];
-            const serverInvocationParts: GeminiGenerateContentPart[] = [];
+            const serverToolCallParts: GeminiGenerateContentPart[] = [];
+            const serverToolResponseParts: GeminiGenerateContentPart[] = [];
 
             for (const { call, slot } of turn.dispatchedSlots) {
               const outcome = await slot.run();
@@ -1083,31 +1101,38 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
                   functionCall: call,
                   response: outcome.response,
                 });
-                serverInvocationParts.push(
-                  {
-                    toolCall: {
-                      toolType: outcome.toolType,
-                      id: slot.id,
-                      args: outcome.toolCallArgs,
-                    },
+                serverToolCallParts.push({
+                  toolCall: {
+                    toolType: outcome.toolType,
+                    id: slot.id,
+                    args: outcome.toolCallArgs,
                   },
-                  {
-                    toolResponse: {
-                      toolType: outcome.toolType,
-                      id: slot.id,
-                      response: outcome.toolResponse,
-                    },
-                    thoughtSignature: encodedReplay,
+                });
+                serverToolResponseParts.push({
+                  toolResponse: {
+                    toolType: outcome.toolType,
+                    id: slot.id,
+                    response: outcome.toolResponse,
                   },
-                );
+                  thoughtSignature: encodedReplay,
+                });
               }
             }
 
-            if (serverInvocationParts.length > 0) {
+            // Emit all server `toolCall` parts before their `toolResponse`
+            // parts in separate frames, matching Gemini's streaming wire order.
+            if (serverToolCallParts.length > 0) {
               yield ok({
                 ...(lastResponseId !== undefined ? { responseId: lastResponseId } : {}),
                 ...(lastModelVersion !== undefined ? { modelVersion: lastModelVersion } : {}),
-                candidates: [{ index: 0, content: { role: 'model', parts: serverInvocationParts } }],
+                candidates: [{ index: 0, content: { role: 'model', parts: serverToolCallParts } }],
+              });
+            }
+            if (serverToolResponseParts.length > 0) {
+              yield ok({
+                ...(lastResponseId !== undefined ? { responseId: lastResponseId } : {}),
+                ...(lastModelVersion !== undefined ? { modelVersion: lastModelVersion } : {}),
+                candidates: [{ index: 0, content: { role: 'model', parts: serverToolResponseParts } }],
               });
             }
 

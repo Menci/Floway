@@ -453,4 +453,67 @@ describe('chat/gemini-generate-content image generation routing', () => {
       expect(body.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data).toBe(PNG_B64);
     });
   });
+
+  it('supports imageOutputOptions.{mimeType,compressionQuality}, named AspectRatio enums, symbolic imageSize, and rejects invalid imageSize', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({
+        id: 'gpt-image-2.5-flare',
+        kind: 'image',
+        endpoints: { openaiImagesGenerations: {} },
+      }),
+    ]);
+
+    const observed: OpenAIImagesGenerationsPayload[] = [];
+    await withUpstreamHandlers({
+      custom: {
+        openaiImagesGenerations: async req => {
+          observed.push(req.payload);
+          return {
+            response: operationOk({ status: 200, headers: [] }, {
+              created: 1_700_000_000,
+              output_format: 'jpeg',
+              data: [{ b64_json: PNG_B64 }],
+            }),
+          };
+        },
+      },
+    }, async () => {
+      const okRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gpt-image-2.5-flare:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'A sunset' }] }],
+          generationConfig: {
+            responseModalities: ['IMAGE'],
+            imageConfig: {
+              aspectRatio: 'ASPECT_RATIO_SIXTEEN_BY_NINE',
+              imageSize: '512px',
+              imageOutputOptions: { mimeType: 'image/jpeg', compressionQuality: 85 },
+            },
+          },
+        }),
+      });
+      expect(okRes.status).toBe(200);
+      expect(observed).toEqual([{
+        prompt: 'A sunset',
+        n: 1,
+        size: '1536x1024',
+        output_format: 'jpeg',
+        output_compression: 85,
+      }]);
+
+      const badSizeRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gpt-image-2.5-flare:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'A sunset' }] }],
+          generationConfig: {
+            responseModalities: ['IMAGE'],
+            imageConfig: { imageSize: '99K' },
+          },
+        }),
+      });
+      expect(badSizeRes.status).toBe(400);
+      expect(JSON.parse(badSizeRes.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
+    });
+  });
 });

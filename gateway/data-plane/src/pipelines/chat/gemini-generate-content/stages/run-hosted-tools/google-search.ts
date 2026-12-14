@@ -47,14 +47,36 @@ const abortedReturn = (signal: AbortSignal): GeminiHostedToolExecutionReturn => 
   ...(signal.reason === undefined ? {} : { reason: signal.reason }),
 });
 
-const validateExcludeDomain = (raw: unknown, index: number): string | null => {
-  if (typeof raw !== 'string') {
-    return `tools[].googleSearch.excludeDomains[${index}] must be a string.`;
+const extractHostname = (uri: string): string | undefined => {
+  try {
+    const hostname = new URL(uri).hostname;
+    return hostname === '' ? undefined : hostname;
+  } catch {
+    return undefined;
   }
-  if (raw.trim() === '' || /^https?:\/\//i.test(raw) || /[\s/?#@:]/.test(raw) || normalizeDomainEntry(raw) === null) {
-    return `tools[].googleSearch.excludeDomains[${index}] has invalid domain '${raw}'.`;
+};
+
+// Vertex AI tolerates empty strings and scheme-prefixed URLs in `excludeDomains`,
+// normalizing usable hostnames and skipping blank/unparseable entries while still
+// rejecting non-string JSON items.
+const normalizeExcludeDomains = (
+  entries: readonly unknown[],
+  toolIndex: number,
+): { readonly ok: true; readonly domains: string[] } | { readonly ok: false; readonly message: string } => {
+  const domains: string[] = [];
+  const seen = new Set<string>();
+  for (const [entryIndex, entry] of entries.entries()) {
+    if (typeof entry !== 'string') {
+      return { ok: false, message: `tools[${toolIndex}].googleSearch.excludeDomains[${entryIndex}] must be a string.` };
+    }
+    const trimmed = entry.trim();
+    const candidate = /^https?:\/\//i.test(trimmed) ? (extractHostname(trimmed) ?? '') : trimmed;
+    const normalized = normalizeDomainEntry(candidate);
+    if (normalized === null || seen.has(normalized)) continue;
+    seen.add(normalized);
+    domains.push(normalized);
   }
-  return null;
+  return { ok: true, domains };
 };
 
 const parseRfc3339Ms = (raw: unknown, fieldPath: string): { readonly ok: true; readonly ms: number; readonly text: string } | { readonly ok: false; readonly message: string } => {
@@ -98,14 +120,12 @@ const validateAndExtractGoogleSearchConfig = (
           ? parseRfc3339Ms(filter.endTime, `tools[${toolIndex}].googleSearch.timeRangeFilter.endTime`)
           : undefined;
         if (endParsed !== undefined && !endParsed.ok) return endParsed;
-        if (startParsed !== undefined && endParsed !== undefined && endParsed.ms < startParsed.ms) {
-          return { ok: false, message: `tools[${toolIndex}].googleSearch.timeRangeFilter.endTime must not precede startTime.` };
-        }
-        if (startParsed !== undefined) {
+        const invertedRange = startParsed !== undefined && endParsed !== undefined && endParsed.ms < startParsed.ms;
+        if (startParsed !== undefined && !invertedRange) {
           const ageMs = Date.now() - startParsed.ms;
           recencyDays = ageMs > 0 ? Math.max(1, Math.ceil(ageMs / 86_400_000)) : 1;
         }
-        if (startParsed !== undefined || endParsed !== undefined) {
+        if ((startParsed !== undefined || endParsed !== undefined) && !invertedRange) {
           timeRangeHint = [
             startParsed ? `from ${startParsed.text}` : undefined,
             endParsed ? `until ${endParsed.text}` : undefined,
@@ -113,8 +133,16 @@ const validateAndExtractGoogleSearchConfig = (
         }
       }
 
-      if (gs.searchTypes !== undefined && gs.searchTypes !== null && !isJsonObject(gs.searchTypes)) {
-        return { ok: false, message: `tools[${toolIndex}].googleSearch.searchTypes must be an object.` };
+      if (gs.searchTypes !== undefined && gs.searchTypes !== null) {
+        if (!isJsonObject(gs.searchTypes)) {
+          return { ok: false, message: `tools[${toolIndex}].googleSearch.searchTypes must be an object.` };
+        }
+        if (gs.searchTypes.imageSearch !== undefined && gs.searchTypes.webSearch === undefined) {
+          return {
+            ok: false,
+            message: `tools[${toolIndex}].googleSearch.searchTypes.imageSearch is not supported without webSearch.`,
+          };
+        }
       }
 
       if (gs.excludeDomains !== undefined && gs.excludeDomains !== null) {
@@ -124,13 +152,9 @@ const validateAndExtractGoogleSearchConfig = (
         if (gs.excludeDomains.length > MAX_EXCLUDE_DOMAINS) {
           return { ok: false, message: `tools[${toolIndex}].googleSearch.excludeDomains accepts at most ${MAX_EXCLUDE_DOMAINS} entries.` };
         }
-        const domains: string[] = [];
-        for (const [entryIndex, entry] of gs.excludeDomains.entries()) {
-          const invalid = validateExcludeDomain(entry, entryIndex);
-          if (invalid !== null) return { ok: false, message: invalid };
-          domains.push(entry as string);
-        }
-        blockedDomains = domains;
+        const normalized = normalizeExcludeDomains(gs.excludeDomains, toolIndex);
+        if (!normalized.ok) return normalized;
+        blockedDomains = normalized.domains;
       }
     }
 
@@ -235,7 +259,8 @@ const extractMarkdownLinksToChunks = (text: string): GeminiGenerateContentGround
     const uri = match[2]?.trim();
     if (!uri || seen.has(uri)) continue;
     seen.add(uri);
-    chunks.push({ web: { uri, ...(title ? { title } : {}) } });
+    const domain = extractHostname(uri);
+    chunks.push({ web: { uri, ...(title ? { title } : {}), ...(domain !== undefined ? { domain } : {}) } });
   }
   return chunks;
 };
@@ -332,10 +357,12 @@ const renderLocalQueryResult = (
   }
   const chunks: GeminiGenerateContentGroundingChunk[] = [];
   const sources = result.results.map(item => {
+    const domain = extractHostname(item.source);
     chunks.push({
       web: {
         uri: item.source,
         ...(item.title ? { title: item.title } : {}),
+        ...(domain !== undefined ? { domain } : {}),
       },
     });
     const snippet = truncatePreservingCodePoints(
