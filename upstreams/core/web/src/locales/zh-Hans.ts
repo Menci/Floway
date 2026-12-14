@@ -8,7 +8,7 @@ export const upstreamWebZhHans = {
     resets: '{{time}} 重置',
     observed: '更新于 {{time}}',
     rateLimited: '限流',
-    rateLimitedDetail: '该上游在 {{time}} 前暂停接收请求。',
+    rateLimitedDetail: '已限流，{{time}} 后恢复。',
   },
   summary: {
     noAccount: '尚未连接账号',

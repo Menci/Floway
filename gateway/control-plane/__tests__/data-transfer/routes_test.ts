@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { createDataTransferRoutes } from '../../src/data-transfer/routes.ts';
 import { exportQuery, importBody } from '../../src/schemas.ts';
 import { testUpstreamRegistry, installTestUpstreamRegistrations, upstreamRecordToFullJson } from '../test-utils/app.ts';
-import type { PerformanceTelemetryRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
+import type { PerformanceMetricsRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
@@ -208,7 +208,7 @@ const STORED_OPENAI_RESPONSES_ITEM: StoredOpenAIResponsesItem = {
   refreshedAt: 1_000,
 };
 
-const PERFORMANCE_1: PerformanceTelemetryRecord = {
+const PERFORMANCE_1: PerformanceMetricsRecord = {
   hour: '2026-01-01T10',
   keyId: 'key-a',
   model: 'claude-opus-4-7',
@@ -229,7 +229,7 @@ const PERFORMANCE_1: PerformanceTelemetryRecord = {
   ],
 };
 
-const PERFORMANCE_2: PerformanceTelemetryRecord = {
+const PERFORMANCE_2: PerformanceMetricsRecord = {
   hour: '2026-01-01T11',
   keyId: 'key-b',
   model: 'gpt-public',
@@ -440,7 +440,7 @@ test('import merge upserts by repository key without clearing unrelated rows', a
 test('import rejects performance records that break the recorder invariants', async () => {
   const { app } = setup();
 
-  const withPerf = (record: PerformanceTelemetryRecord) => latestImportData({
+  const withPerf = (record: PerformanceMetricsRecord) => latestImportData({
     upstreamMetrics: [],
     performanceIncluded: true,
     performance: [record],
@@ -877,7 +877,7 @@ test('replace-mode import cuts SSE subscribers for every pre-existing dump key',
   assertEquals(stubs.closedChannels.some(c => c.keyId === KEY_B.id), true);
 });
 
-test('backup restores historical upstream gauges and replaces existing telemetry', async () => {
+test('backup restores historical upstream gauges and replaces existing metrics', async () => {
   const { app, repo } = setup();
   await repo.users.save(SEED_ADMIN);
   const labels = JSON.parse('{"window_seconds":18000,"__proto__":"prototype","limit":"codex"}') as Record<string, string | number>;

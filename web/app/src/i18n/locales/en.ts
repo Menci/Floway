@@ -168,16 +168,16 @@ const en = {
           directFetch: 'Direct (Fetch)',
           directConnect: 'Direct (TCP connect)',
           description: 'If you need a proxy, configure proxy routing before starting OAuth.',
-          empty: 'No proxy routes configured. TCP connect will be used.',
-          unmatched: 'When no rules match, traffic will fall back to TCP connect.',
-          order: 'All proxy and direct egress rules will be tried from top to bottom.',
-          orderColo: 'All proxy and direct egress rules matching the current colo will be tried from top to bottom.',
-          add: 'Add egress rule',
-          colo: 'Current Cloudflare colo: {{colo}}',
-          colos: 'Colo whitelist',
-          allColos: 'All colos',
-          colosSelected_one: '{{count, number}} colo allowed',
-          colosSelected_other: '{{count, number}} colos allowed',
+          empty: 'No proxy routes configured. Direct connections will be used.',
+          unmatched: 'If no rule matches, requests connect directly.',
+          order: 'Routes are tried from top to bottom.',
+          orderColo: 'Routes matching the current Cloudflare data center are tried from top to bottom.',
+          add: 'Add route',
+          colo: 'Current Cloudflare data center: {{colo}}',
+          colos: 'Allowed data centers',
+          allColos: 'All data centers',
+          colosSelected_one: '{{count, number}} data center allowed',
+          colosSelected_other: '{{count, number}} data centers allowed',
           currentColo: 'Current',
         },
         prefix: {
@@ -212,7 +212,7 @@ const en = {
             vendorDialect: {
               label: 'Vendor API dialect',
               description: 'Adapt vendor-specific OpenAI-compatible request and response fields',
-              details: 'Select a dialect only when this upstream serves one of these non-standard OpenAI-compatible APIs.\n**DeepSeek** converts `reasoning_effort: "none"` (Chat Completions) and `reasoning.effort: "none"` (Responses) to `thinking: { type: "disabled" }`; on Chat Completions only, it also maps outbound `reasoning_text` / `reasoning_items` to `reasoning_content`, maps streamed `reasoning_content` back to `reasoning_text`, and downgrades `response_format.type: "json_schema"` to `"json_object"`.\n**Alibaba Cloud Model Studio** (Qwen) converts `reasoning_effort: "none"` and `reasoning.effort: "none"` to `enable_thinking: false`.\n**Mistral** (Chat Completions only) strips fields outside Mistral’s schema allowlist (avoiding `422 extra_forbidden`) and copies `max_completion_tokens` to `max_tokens` when unset.',
+              details: 'Only needed for non-standard OpenAI-compatible APIs.\n**DeepSeek**: translates `reasoning_effort: "none"` (Chat Completions) and `reasoning.effort: "none"` (Responses) to `thinking: { type: "disabled" }`; on Chat Completions only, also maps reasoning fields to/from `reasoning_content` and downgrades `json_schema` to `json_object`.\n**Alibaba Cloud Model Studio** (Qwen): translates `reasoning_effort: "none"` and `reasoning.effort: "none"` to `enable_thinking: false`.\n**Mistral** (Chat Completions only): removes unsupported request fields to prevent `422 extra_forbidden` and fills `max_tokens` from `max_completion_tokens` when unset.',
               values: {
                 standard: 'Standard OpenAI',
                 deepseek: 'DeepSeek',
@@ -223,7 +223,7 @@ const en = {
             streamItemSerialization: {
               label: 'Serialize streamed blocks',
               description: 'Deliver interleaved streamed blocks or items one at a time in strict order',
-              details: 'Buffers concurrent or interleaved blocks in Anthropic Messages (`content_block_*`) and OpenAI Responses (`output_index` items, renumbering `sequence_number`) so each block closes before the next starts.\nUnder **Auto**, Floway enables this on Anthropic Messages for clients known to break on interleaved blocks (specific versions of Vercel AI SDK Anthropic and Anthropic JS SDK). Choose **Always** if another client fails on concurrent blocks.',
+              details: 'Buffers interleaved blocks in Anthropic Messages and OpenAI Responses streams so each block finishes before the next starts.\nUnder **Auto**, Floway enables this on Anthropic Messages for clients known to break on concurrent blocks (affected versions of Vercel AI SDK Anthropic and Anthropic JS SDK). Switch to **Always** if another client fails on interleaved blocks.',
               values: {
                 auto: 'Auto',
                 always: 'Always',
@@ -232,7 +232,7 @@ const en = {
             usageCachedTokensAccounting: {
               label: 'Cached token accounting',
               description: 'Whether upstream input token counts include or exclude cached tokens',
-              details: 'Standard OpenAI usage counts cached tokens inside `prompt_tokens` / `input_tokens`, while Anthropic-style upstreams report cached tokens separately. Applies to OpenAI Chat Completions, Responses (including compaction), and Completions.\nWhen `total_tokens` makes the upstream’s convention unambiguous, Floway detects it automatically. Choose **Excluded from input** only when `total_tokens` is missing or ambiguous and the upstream reports cached tokens separately from input tokens (enabling it when `total_tokens` shows cached tokens are already included raises an error).',
+              details: 'OpenAI counts cached tokens inside `prompt_tokens` / `input_tokens`, while Anthropic-style upstreams report them separately. Applies to OpenAI Chat Completions, Responses (including compaction), and Completions.\nWhen `total_tokens` makes the convention clear, Floway detects it automatically. Choose **Excluded from input** only when `total_tokens` is missing or ambiguous and the upstream reports cached tokens separately (selecting it when `total_tokens` already includes cached tokens raises an error).',
               values: {
                 auto: 'Auto',
                 exclusive: 'Excluded from input',
@@ -256,7 +256,7 @@ const en = {
             inlineSystem: {
               label: 'Inline system messages',
               description: 'How mid-conversation `system` messages are handled before forwarding',
-              details: '**Rewrite disallowed to user** applies to Anthropic Messages only and follows Claude’s turn rules: content-bearing `system` messages inside `messages` are kept when they follow a `user` turn (or server-tool result) and precede an `assistant` turn or the end of the array; others become `user` messages, while directive-only `system` messages stay unchanged.\n**Rewrite all to user** converts every `system` entry inside `messages` on Anthropic Messages (keeping top-level `system`), and every `system` message after the leading `system` block on OpenAI Chat Completions and Responses, into `user` messages.',
+              details: '**Rewrite disallowed to user** (Anthropic Messages only) keeps mid-conversation `system` messages where Claude allows them and converts the rest to `user` messages.\n**Rewrite all to user** converts every mid-conversation `system` message to `user` on Anthropic Messages (keeping the top-level `system` prompt) and after the leading `system` messages on OpenAI Chat Completions and Responses.',
               values: {
                 keep: 'Keep as system',
                 'rewrite-disallowed': 'Rewrite disallowed to user',
@@ -266,12 +266,12 @@ const en = {
             disableReasoningOnForcedToolChoice: {
               label: 'Disable reasoning on forced tool choice',
               description: 'Turn off reasoning when `tool_choice` forces a tool call',
-              details: 'Many upstreams reject requests that enable reasoning alongside a forced tool call.\nWhen enabled, Floway turns off reasoning before forwarding: sets `thinking: { type: "disabled" }` and removes `output_config.effort` on Anthropic Messages (`tool` / `any`), sets `reasoning_effort: "none"` on Chat Completions, sets `reasoning: { effort: "none" }` on Responses, and sets `thinkingBudget: 0` on Gemini (`mode: "ANY"`).',
+              details: 'Many upstreams reject requests that combine reasoning with a forced tool call.\nWhen enabled, Floway turns off reasoning before forwarding across Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, and Gemini.',
             },
             emptyToolsToolChoiceNone: {
               label: 'Set tool choice to none when tools are empty',
               description: 'Set `tool_choice` to none whenever `tools` is an empty array',
-              details: 'Some upstreams reject requests that send an empty `tools: []` array with an active or default `tool_choice`.\nWhen enabled and the request’s tool list is empty, Floway sets `tool_choice` to disabled (`{ type: "none" }` on Anthropic Messages, `"none"` on OpenAI Chat Completions and Responses, and `functionCallingConfig.mode: "NONE"` on Gemini).',
+              details: 'Some upstreams reject requests that send an empty `tools: []` array without disabling `tool_choice`.\nWhen enabled, Floway sets `tool_choice` to none whenever the tool list is empty (Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, and Gemini).',
             },
             openaiChatCompletionsCustomTools: {
               label: 'Custom tools',
@@ -285,7 +285,7 @@ const en = {
             openaiResponsesCompaction: {
               label: 'Context compaction',
               description: 'Handle `/responses/compact` and `compaction_trigger` natively or via Floway',
-              details: '**Native** forwards `/responses/compact` and `compaction_trigger` straight to the upstream.\n**Native with decryption** runs native compaction, then sends each encrypted compaction item back to the same model to recover portable plaintext (adds one billed call per item).\n**Floway handled** replaces compaction with a regular generation call that summarizes the conversation for handoff, so upstreams without native compaction still work.\nNon-Responses target endpoints always use **Floway handled**.',
+              details: '**Native** forwards `/responses/compact` and `compaction_trigger` directly to the upstream.\n**Native with decryption** runs native compaction, then asks the same model to turn each encrypted item back into portable plaintext (one extra billed call per item).\n**Floway handled** summarizes the conversation with a normal generation request so upstreams without native compaction still work.\nOther target protocols always use **Floway handled**.',
               values: {
                 native: 'Native',
                 'native-decrypt': 'Native with decryption',
@@ -340,7 +340,7 @@ const en = {
             openaiResponsesStandaloneToolOutput: {
               label: 'Standalone tool outputs',
               description: 'Forward `function_call_output` items without `call_id` natively or convert them into user messages',
-              details: 'Codex injects extra context (such as `/goal` objectives) as `function_call_output` items with no `call_id`, which strict Responses upstreams reject.\n**Floway handled** converts these items into `user` messages wrapped in `<external_{name}>` tags (including during compaction). Non-Responses target endpoints convert them automatically.',
+              details: 'Codex sends extra context (such as `/goal` objectives) as `function_call_output` items without a `call_id`, which strict Responses upstreams reject.\n**Floway handled** rewrites them into labeled `user` messages (including during compaction). Other target protocols convert them automatically.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -349,7 +349,7 @@ const en = {
             openaiResponsesNullUnresolvedFunctionCallNamespace: {
               label: 'Mark unresolved namespaced calls as null',
               description: 'Set `namespace: null` on bare function calls whose tool belongs to a loaded namespace',
-              details: 'A model may emit a bare `function_call` (without `namespace`) for a tool loaded inside a namespace, such as `list_agents` under `collaboration`. Some OpenAI Responses upstreams (notably GitHub Copilot) then reject later requests that replay that call in history.\nWhen enabled, Floway sets `namespace: null` on those replayed calls before forwarding so the upstream accepts the history without guessing a namespace.',
+              details: 'Models sometimes omit `namespace` when calling a namespaced tool (such as `list_agents` in `collaboration`), causing some Responses upstreams like GitHub Copilot to reject later turns that replay that history.\nWhen enabled, Floway marks those replayed calls with `namespace: null` so the upstream accepts the history.',
             },
             openaiResponsesStore: {
               label: 'Upstream response storage',
@@ -481,7 +481,7 @@ const en = {
           kind: 'Kind',
           selection: 'Selection',
           visible: 'Visible in /v1/models',
-          visibleHint: 'A hidden alias stays out of the listing but can still be requested by name',
+          visibleHint: 'When off, the alias is omitted from /v1/models but can still be requested by name.',
         },
         kind: {
           chat: 'Chat',
@@ -540,17 +540,17 @@ const en = {
         },
         warnings: {
           label: 'Alias warning',
-          shadow: 'Alias ID shadows the real model {{id}} {{display}}.',
+          shadow: 'Alias ID matches existing model {{id}} {{display}} and overrides it.',
           noTarget: 'No target currently resolves to a model on this gateway.',
           unknownTarget: '{{id}} does not currently resolve to an enabled model.',
           wrongKind: '{{id}} is a {{actual}} model, but this alias is {{expected}}.',
-          notAdvertisedEffort: 'Target does not advertise reasoning effort.',
-          unsupportedEffort: 'Target advertises effort levels: {{values}}.',
+          notAdvertisedEffort: 'Target does not support reasoning effort.',
+          unsupportedEffort: 'Target supports effort levels: {{values}}.',
           adaptiveBudgetConflict: 'Adaptive reasoning cannot be combined with a fixed budget.',
-          notAdvertisedBudget: 'Target does not advertise a reasoning budget.',
+          notAdvertisedBudget: 'Target does not support a reasoning budget.',
           budgetBelow: 'Below target minimum ({{value, number}}).',
           budgetAbove: 'Above target maximum ({{value, number}}).',
-          notAdvertisedAdaptive: 'Target does not advertise adaptive reasoning.',
+          notAdvertisedAdaptive: 'Target does not support adaptive reasoning.',
         },
         validation: {
           nameRequired: 'Enter an alias ID.',
@@ -675,7 +675,7 @@ const en = {
         setupPricing: 'Set up base pricing',
         addPricingOverride: 'Add conditional price',
         untitledPricingOverride: 'New conditional price',
-        basePricingDescription: 'The fallback price used when no conditional price matches.',
+        basePricingDescription: 'Default price used when no conditional price matches.',
         overridePricingDescription: 'Overrides the base price only when all conditions below match.',
         pricingConditions: 'Applies when',
         pricingConditionsHint: 'Leave both conditions blank for the base price. A conditional price needs at least one condition.',
@@ -872,7 +872,7 @@ const en = {
       },
       test: {
         ok: 'Connection OK',
-        egressIp: 'Egress IP: {{ip}}',
+        egressIp: 'Outbound IP: {{ip}}',
         failed: 'Test failed',
       },
       toast: {
@@ -1075,7 +1075,7 @@ const en = {
         claudeHint: 'Merge the env block into <path>~/.claude/settings.json</path> or <path>.claude/settings.json</path>.',
         codexConfigHint: 'Merge into <path>~/.codex/config.toml</path>.',
         codexConfigHintWindows: 'Merge into <path>%USERPROFILE%\\.codex\\config.toml</path>.',
-        codexAuthHint: 'Store the Floway provider token beside that config, leaving the official account login alone.',
+        codexAuthHint: 'Store the Floway token beside that config without changing your official Codex sign-in.',
       },
       agentSetup: {
         agent: 'Agent',
@@ -1087,13 +1087,13 @@ const en = {
         modelSelection: 'Model selection',
         miscSettings: 'Other settings',
         expired: 'This setup link has expired. Retry to create a fresh link.',
-        timedOut: 'The gateway did not answer in time.',
+        timedOut: 'The gateway timed out.',
         retry: 'Retry',
-        expires: 'The setup link stays alive while this page is visible and expires after you leave.',
+        expires: 'This setup link stays valid while this page is open and expires once you leave.',
         providerName: 'Provider ID',
         defaultThinkingLevel: 'Default thinking level',
         defaultThinkingHint: 'Applies to all Pi providers. Select a default model to limit the choices to its supported thinking levels.',
-        unsupportedThinking: 'This model exposes more thinking options than Pi can represent.',
+        unsupportedThinking: 'This model has thinking options that Pi does not support.',
         keepExisting: 'Keep existing setting',
         maxRetries: 'Maximum retries',
         piMaxRetriesHint: '0 disables retries. Leave blank to keep the current setting. Applies to all Pi providers; Pi defaults to 3 retries.',
@@ -1110,8 +1110,8 @@ const en = {
         modelDiscovery: 'Gateway model discovery',
         cleanupRetention: 'Local session retention',
         cleanupDays: '{{count, number}} days',
-        optOutAiAttribution: 'Opt out of Claude Code AI attribution',
-        optOutAiAttributionHint: 'Remove Claude Code attribution (“Co-Authored-By”) from commits and pull requests, and hide session links.',
+        optOutAiAttribution: 'Remove Claude Code AI attribution',
+        optOutAiAttributionHint: 'Omit “Co-Authored-By” trailers from commits and pull requests, and hide session links.',
         disableAutoMemory: 'Disable auto memory',
         disableAgentView: 'Disable agent view',
         disableAgentViewHint: 'Turn off background agents and agent view, including claude agents, --bg, and /background.',
@@ -1500,8 +1500,8 @@ const en = {
           confirmPassword: 'Confirm new password',
           administrator: 'Administrator',
           administratorDescription: 'Full access to users, permissions, upstreams, backup and restore, and site settings',
-          userOneLocked: 'The default administrator cannot be demoted',
-          selfLocked: 'You cannot demote your own account',
+          userOneLocked: 'The primary administrator must keep administrator access',
+          selfLocked: 'You cannot remove your own administrator access',
         },
         validation: {
           username: 'Use 1-64 letters, numbers, dots, hyphens, or underscores.',
@@ -1720,13 +1720,13 @@ const en = {
       import: {
         heading: 'Import',
         cardTitle: 'Restore from file',
-        description: 'Restore a previously exported Floway backup.',
+        description: 'Import a Floway backup file.',
         dropzone: 'Drag and drop a backup file here, or click to browse',
         dropzoneActive: 'Release to load the file',
         fileSelected: '{{name}} ({{size, bytes}})',
         change: 'Change',
         replace: 'Replace existing data',
-        replaceHint: 'When unchecked, imported records merge with existing data and matching records are overwritten.',
+        replaceHint: 'Leave unchecked to merge imported records into existing data (matching IDs are overwritten).',
         replaceWarning: 'All existing data is permanently deleted before the import runs. This cannot be undone.',
         button: 'Import backup',
         pending: 'Importing backup',
@@ -1756,7 +1756,7 @@ const en = {
         error: 'Import failed',
         errorInvalidJson: 'The selected file is not valid JSON.',
         errorUnsupportedVersion: 'This backup file uses format version {{found}}, but this Floway version expects version {{expected}}.',
-        errorInvalidStructure: 'The selected file does not match the expected Floway backup structure.',
+        errorInvalidStructure: 'The selected file is not a valid Floway backup.',
         errorReadFile: 'The selected backup file could not be read.',
         previewLabel: {
           users: 'Users',
@@ -1825,9 +1825,9 @@ const en = {
       },
       client: {
         titles: {
-          global: 'Global client settings',
-          user: 'User client settings',
-          key: 'API key client settings',
+          global: 'Client settings (Global)',
+          user: 'Client settings (User)',
+          key: 'Client settings (API key)',
         },
         scopesInfo: {
           label: 'About client settings hierarchy',
@@ -1851,7 +1851,7 @@ const en = {
           key: 'API key',
         },
         randomizeUpstreams: {
-          title: 'Randomize upstream order',
+          title: 'Randomize upstream selection',
           description: 'Randomly choose an eligible upstream for each new conversation while keeping follow-up turns on the same upstream',
         },
         openaiResponsesRetention: {
@@ -1901,7 +1901,7 @@ const en = {
           rule: 'Rule {{number, number}}',
           addRulePlaceholder: 'Add regex pattern',
           rulesHintLabel: 'About matching rules',
-          rulesHint: 'Full-slug regex rules checked top to bottom against models available in this scope. The first match is sent to Codex; if none match, Codex chooses automatically.',
+          rulesHint: 'Regex patterns matched from top to bottom against available model IDs. The first match is sent to Codex; if none match, Codex chooses automatically.',
           reorderRule: 'Reorder rule {{number, number}}',
           removeRule: 'Remove rule {{number, number}}',
           required: 'Required',

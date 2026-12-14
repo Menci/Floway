@@ -143,7 +143,7 @@ fallback hides those and ships them. Prefer a crash or a failing assertion to a
 silent default. Remove the instrumentation you added while digging.
 
 A failed fetch is not an empty result. Rendering one as the other produces a
-confident lie: a telemetry page of zeros, or an invitation to add your first
+confident lie: a monitoring page of zeros, or an invitation to add your first
 upstream shown to an operator whose server is down.
 
 This app renders the whole document, so a hydration mismatch makes React discard

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ChartBucket } from '../../../src/components/telemetry/dashboard-time';
+import type { ChartBucket } from '../../../src/components/monitoring/dashboard-time';
 import { buildSearchChart, buildTokenChart, summarizeCounters } from '../../../src/components/usage/plot';
 import type { ChartPlot, DisplayUsageRecord } from '../../../src/components/usage/types';
 

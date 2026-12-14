@@ -7,7 +7,7 @@ import {
 } from '../src/preferences.ts';
 
 describe('user preferences parsing', () => {
-  test('defaults absent telemetry grouping preferences to false for older stored records', () => {
+  test('defaults absent monitoring grouping preferences to false for older stored records', () => {
     const parsed = parseStoredUserPreferences(
       JSON.stringify({ quotaDisplay: 'used', language: 'zh-Hans', uiTextEditor: true }),
       'user 1',
@@ -21,7 +21,7 @@ describe('user preferences parsing', () => {
     });
   });
 
-  test('reads explicit telemetry grouping booleans and defaults empty input', () => {
+  test('reads explicit monitoring grouping booleans and defaults empty input', () => {
     expect(parseUserPreferences(undefined)).toEqual(defaultUserPreferences);
     expect(parseUserPreferences({ mergeModelVariants: true, foldSmallSeries: true })).toEqual({
       ...defaultUserPreferences,
@@ -30,7 +30,7 @@ describe('user preferences parsing', () => {
     });
   });
 
-  test('rejects a non-boolean telemetry preference', () => {
+  test('rejects a non-boolean monitoring preference', () => {
     const invalid = { mergeModelVariants: 'true' };
     expect(() => parseUserPreferences(invalid)).toThrow(TypeError);
     expect(() => parseStoredUserPreferences(JSON.stringify(invalid), 'user 1')).toThrow(TypeError);

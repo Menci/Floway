@@ -1,4 +1,4 @@
-import type { OverviewBucket, OverviewBucketId } from './telemetry/telemetry-bucket-sql.ts';
+import type { OverviewBucket, OverviewBucketId } from './monitoring/bucket-sql.ts';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
 import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup';
 import type {
@@ -14,7 +14,7 @@ import type {
   PerformanceOverviewResult,
   PerformanceQuerySlice,
   PerformanceSample,
-  PerformanceTelemetryRecord,
+  PerformanceMetricsRecord,
   UpstreamMetricRecord,
   UsageOverviewFilters,
   UsageOverviewResult,
@@ -289,9 +289,9 @@ export interface PerformanceRepo {
   recordNeutral(dims: PerformanceDimensions): Promise<void>;
   queryOverview(opts: PerformanceOverviewQueryOptions): Promise<PerformanceOverviewResult>;
   querySlices(opts: PerformanceSliceQuery): Promise<PerformanceQuerySlice[]>;
-  listAll(): Promise<PerformanceTelemetryRecord[]>;
+  listAll(): Promise<PerformanceMetricsRecord[]>;
   // Replacement upsert used by admin restore paths.
-  set(record: PerformanceTelemetryRecord): Promise<void>;
+  set(record: PerformanceMetricsRecord): Promise<void>;
   deleteAll(): Promise<void>;
 }
 

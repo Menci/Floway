@@ -72,7 +72,7 @@ test('/v1/completions streaming forwards usage chunk when the client opted in', 
   );
 });
 
-// Dual-path coverage: usage + performance + dump telemetry must land
+// Dual-path coverage: usage + performance + dump recording must land
 // equivalently on both the non-streaming JSON and the streaming SSE
 // branches. The pipeline preserves client `stream` intent upstream rather than
 // forcing `stream: true` as multi-protocol chat pipelines do, so the two paths

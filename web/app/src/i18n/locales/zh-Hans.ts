@@ -163,17 +163,17 @@ const zhHansCN = {
         },
         proxy: {
           directFetch: '直连（Fetch）',
-          directConnect: '直连（TCP connect）',
-          description: '如果你需要使用代理，请在发起 OAuth 前配置代理路由。',
-          empty: '未配置代理路由，将使用直连（TCP connect）。',
-          unmatched: '没有规则匹配时将回退到直连（TCP connect）。',
-          order: '将从上到下尝试所有代理或直连出口。',
-          orderColo: '将从上到下尝试所有当前 colo 命中的代理或直连出口。',
-          add: '添加出口规则',
-          colo: '当前 Cloudflare colo：{{colo}}',
-          colos: 'Colo 白名单',
-          allColos: '全部 colo',
-          colosSelected_other: '已允许 {{count, number}} 个 colo',
+          directConnect: '直连（TCP）',
+          description: '如需使用代理，请在发起 OAuth 前配置代理路由。',
+          empty: '未配置代理路由，将直接连接上游。',
+          unmatched: '没有规则匹配时将直接连接上游。',
+          order: '规则按从上到下的顺序依次尝试。',
+          orderColo: '命中当前 Cloudflare 机房的规则按从上到下的顺序依次尝试。',
+          add: '添加路由规则',
+          colo: '当前 Cloudflare 机房：{{colo}}',
+          colos: '允许的机房',
+          allColos: '全部机房',
+          colosSelected_other: '已允许 {{count, number}} 个机房',
           currentColo: '当前',
         },
         prefix: {
@@ -208,7 +208,7 @@ const zhHansCN = {
             vendorDialect: {
               label: '厂商兼容模式',
               description: '适配特定厂商的非标准 OpenAI 兼容字段',
-              details: '仅当上游是下列非标准 OpenAI 兼容 API 时切换对应模式。\n**DeepSeek**：将 `reasoning_effort: "none"`（Chat Completions）与 `reasoning.effort: "none"`（Responses）转为 `thinking: { type: "disabled" }`；仅在 Chat Completions 下，还将发出的 `reasoning_text` / `reasoning_items` 转为 `reasoning_content`、将流式返回的 `reasoning_content` 还原为 `reasoning_text`，并将 `json_schema` 降级为 `json_object`。\n**阿里云百炼**（Qwen）：将 `reasoning_effort: "none"` 与 `reasoning.effort: "none"` 转为顶层 `enable_thinking: false`。\n**Mistral**（仅 Chat Completions）：按 Mistral 严格白名单裁剪请求字段（避免 `422 extra_forbidden`），并在未设 `max_tokens` 时复制 `max_completion_tokens`。',
+              details: '仅在接入以下非标准 OpenAI 兼容 API 时切换。\n**DeepSeek**：将 `reasoning_effort: "none"`（Chat Completions）和 `reasoning.effort: "none"`（Responses）转为 `thinking: { type: "disabled" }`；仅在 Chat Completions 下，同步转换思考字段与 `reasoning_content`，并将 `json_schema` 转为 `json_object`。\n**阿里云百炼**（Qwen）：将 `reasoning_effort: "none"` 和 `reasoning.effort: "none"` 转为 `enable_thinking: false`。\n**Mistral**（仅 Chat Completions）：剔除不支持的字段以避免 `422 extra_forbidden`，未设 `max_tokens` 时用 `max_completion_tokens` 补全。',
               values: {
                 standard: '标准 OpenAI',
                 deepseek: 'DeepSeek',
@@ -219,7 +219,7 @@ const zhHansCN = {
             streamItemSerialization: {
               label: '流式内容块串行化',
               description: '将交错到达的流式内容块按顺序逐个输出',
-              details: '在 Anthropic Messages（`content_block_*`）与 OpenAI Responses（按 `output_index` 整理并重排 `sequence_number`）流中缓冲交错事件，确保前一个内容块结束后再开始下一个。\n选择 **自动** 时，Floway 会在 Anthropic Messages 上为已知无法处理交错块的客户端（特定版本的 Vercel AI SDK Anthropic 与 Anthropic JS SDK）自动启用。若其他客户端在并发内容块下异常，可切换为 **始终串行** 。',
+              details: '缓冲 Anthropic Messages 和 OpenAI Responses 中交错到达的流式内容块，等前一个块结束后再发送下一个。\n选择 **自动** 时，Floway 会在 Anthropic Messages 上自动为已知不兼容的客户端（特定版本的 Vercel AI SDK Anthropic 与 Anthropic JS SDK）开启；如果其他客户端也出现并发块异常，可改为 **始终串行** 。',
               values: {
                 auto: '自动',
                 always: '始终串行',
@@ -228,7 +228,7 @@ const zhHansCN = {
             usageCachedTokensAccounting: {
               label: '缓存 Token 计费方式',
               description: '指定上游返回的输入 Token 数是否包含缓存 Token',
-              details: '标准 OpenAI 用量会将缓存 Token 计入 `prompt_tokens` / `input_tokens`；部分沿用 Anthropic 约定的上游则分开上报，输入数仅含未命中缓存的部分。适用于 OpenAI Chat Completions、Responses（含上下文压缩）与 Completions。\n当 `total_tokens` 能明确反映上游约定时，Floway 会自动识别。仅当 `total_tokens` 缺失或无法判断、且上游确实将缓存 Token 排除在输入总数之外时，才选择 **独立于输入** （若与 `total_tokens` 冲突，Floway 会报错提示）。',
+              details: '标准 OpenAI 会把缓存 Token 算在 `prompt_tokens` / `input_tokens` 里面，部分沿用 Anthropic 约定的上游则分开上报。适用于 OpenAI Chat Completions、Responses（含上下文压缩）和 Completions。\n只要 `total_tokens` 能判断出上游约定，Floway 就会自动识别。只有在 `total_tokens` 缺失或无法判断、且上游确实把缓存 Token 单独统计时，才选 **独立于输入** （若与 `total_tokens` 矛盾会报错）。',
               values: {
                 auto: '自动',
                 exclusive: '独立于输入',
@@ -252,7 +252,7 @@ const zhHansCN = {
             inlineSystem: {
               label: '行内 system 消息',
               description: '控制消息列表中的 `system` 消息在转发前的处理方式',
-              details: '**仅改写不合规位置为 user** 仅作用于 Anthropic Messages，遵循 Claude 的轮次位置规则：紧跟 `user` 或服务端工具结果、且位于 `assistant` 或列表末尾前的含正文 `system` 消息会保留，其余改写为 `user`（仅含指令配置的 `system` 保持不变）。\n**全部改写为 user** 会在 Anthropic Messages 中改写 `messages` 内的全部 `system` 消息（保留顶层 `system`），并在 OpenAI Chat Completions 与 Responses 中改写开头连续 `system` 块之后的所有 `system` 消息为 `user`。',
+              details: '**仅改写不合规位置为 user** （仅 Anthropic Messages）按 Claude 的轮次规则，只把不允许出现的位置改写成 `user` 消息。\n**全部改写为 user** 会把 Anthropic Messages 里 `messages` 中的所有 `system` 消息（保留顶层 `system`），以及 OpenAI Chat Completions / Responses 中开头 `system` 块之后的所有 `system` 消息都改写为 `user`。',
               values: {
                 keep: '保留为 system',
                 'rewrite-disallowed': '仅改写不合规位置为 user',
@@ -262,12 +262,12 @@ const zhHansCN = {
             disableReasoningOnForcedToolChoice: {
               label: '强制调用工具时关闭思考',
               description: '当 `tool_choice` 强制调用工具时自动关闭思考',
-              details: '许多上游不支持同时开启思考模式与强制调用工具，会直接拒绝请求。\n开启后，当请求强制调用工具时，Floway 会在转发前关闭思考：Anthropic Messages（`tool` / `any`）设为 `thinking: { type: "disabled" }` 并移除 `output_config.effort`；Chat Completions 设为 `reasoning_effort: "none"`；Responses 设为 `reasoning: { effort: "none" }`；Gemini（`mode: "ANY"`）设为 `thinkingBudget: 0`。',
+              details: '不少上游不支持在强制调用工具时同时开启思考，会直接拒收请求。\n开启后，Floway 会在转发前按对应协议自动关闭思考（支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini）。',
             },
             emptyToolsToolChoiceNone: {
               label: '工具列表为空时禁用工具选择',
               description: '当 `tools` 为空数组时自动将 `tool_choice` 设为不使用工具',
-              details: '部分上游不接受空的 `tools: []` 与未禁用的 `tool_choice` 同时出现。\n开启后，当请求工具列表为空时，Floway 会将 `tool_choice` 设为各协议的禁用值：Anthropic Messages 为 `{ type: "none" }`，OpenAI Chat Completions 与 Responses 为 `"none"`，Gemini 为 `functionCallingConfig.mode: "NONE"`。',
+              details: '部分上游不接受空的 `tools: []` 与默认 `tool_choice` 同时出现。\n开启后，只要请求的 `tools` 为空，Floway 就会在转发前将 `tool_choice` 设为不使用工具（支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini）。',
             },
             openaiChatCompletionsCustomTools: {
               label: '自定义工具',
@@ -281,7 +281,7 @@ const zhHansCN = {
             openaiResponsesCompaction: {
               label: '上下文压缩',
               description: '控制 `/responses/compact` 与 `compaction_trigger` 由上游原生处理还是 Floway 实现',
-              details: '**上游原生** 直接将 `/responses/compact` 与 `compaction_trigger` 转发给上游。\n**上游原生并解密** 在原生压缩后，会将每个加密压缩项发回同一模型以恢复可跨上游迁移的明文（每个压缩项会多产生一次计费调用）。\n**Floway 实现** 将压缩转为普通对话请求并生成交接摘要，使不支持原生压缩的上游也能正常工作。\n路由到非 OpenAI Responses 目标端点时，始终使用 **Floway 实现** 。',
+              details: '**上游原生** 会把 `/responses/compact` 和 `compaction_trigger` 直接发给上游。\n**上游原生并解密** 会先做原生压缩，再把加密后的压缩项发回同一模型转成可跨上游使用的明文（每项多计一次调用）。\n**Floway 实现** 用普通对话请求生成上下文摘要，让不支持原生压缩的上游也能正常压缩。\n路由到非 OpenAI Responses 协议时，始终使用 **Floway 实现** 。',
               values: {
                 native: '上游原生',
                 'native-decrypt': '上游原生并解密',
@@ -308,8 +308,8 @@ const zhHansCN = {
             },
             openaiResponsesCollaboration: {
               label: 'Codex 协作命名空间',
-              description: '原生透传 Codex `collaboration` 命名空间，或改写为普通明文命名空间',
-              details: '**Floway 实现** 会将保留的 `collaboration` 命名空间改写为普通命名空间以明文执行、移除消息加密字段，并在响应中还原原名称；若对话历史已包含加密参数，会返回 HTTP 400 以便故障转移尝试启用 **上游原生** 的上游。\n仅当上游原生支持 OpenAI 加密 `collaboration` 协议时选择 **上游原生** 。',
+              description: '由上游原生处理 Codex `collaboration` 命名空间，或由 Floway 改写为普通命名空间',
+              details: '**Floway 实现** 会将保留的 `collaboration` 命名空间改写为普通命名空间、移除消息加密字段，并在响应中还原原名称；若对话历史已包含加密参数，会返回 HTTP 400 以便故障转移尝试启用 **上游原生** 的上游。\n仅当上游原生支持 OpenAI 加密 `collaboration` 协议时选择 **上游原生** 。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -336,7 +336,7 @@ const zhHansCN = {
             openaiResponsesStandaloneToolOutput: {
               label: '独立工具输出',
               description: '原生转发不带 `call_id` 的 `function_call_output`，或改写为用户消息',
-              details: 'Codex 会使用不带 `call_id` 的 `function_call_output` 注入额外上下文（如 `/goal` 目标），严格的 Responses 上游会拒绝此类输入。\n选择 **Floway 实现** 后，Floway 会将其改写为 `<external_{name}>` 标签包裹的 `user` 消息（同样作用于上下文压缩）。路由到非 OpenAI Responses 目标端点时会自动转换。',
+              details: 'Codex 会用不带 `call_id` 的 `function_call_output` 注入额外上下文（如 `/goal` 目标），严格的 Responses 上游会直接拒收。\n选择 **Floway 实现** 后，Floway 会把它们改写成带标签的普通 `user` 消息（上下文压缩时同样生效）。路由到非 OpenAI Responses 协议时会自动转换。',
               values: {
                 native: '上游原生',
                 shim: 'Floway 实现',
@@ -345,12 +345,12 @@ const zhHansCN = {
             openaiResponsesNullUnresolvedFunctionCallNamespace: {
               label: '为未解析函数调用标记 null 命名空间',
               description: '对属于已加载命名空间的裸函数调用补写 `namespace: null`',
-              details: '模型有时会省略 `namespace`，以裸名称发起调用（例如调用位于 `collaboration` 命名空间下的 `list_agents`）。部分 OpenAI Responses 上游（尤其是 GitHub Copilot）会拒绝后续历史中重放该调用的请求。\n开启后，Floway 会在转发前为这类重放调用写入 `namespace: null`，无需猜测原命名空间即可避免上游拒收。',
+              details: '模型调用带命名空间的工具时（如 `collaboration` 下的 `list_agents`），有时会漏掉 `namespace`，导致 GitHub Copilot 等 Responses 上游在后续轮次拒收这段历史。\n开启后，Floway 会在重放这类调用时补上 `namespace: null`，避免上游拒收。',
             },
             openaiResponsesStore: {
               label: '上游响应留存',
               description: '遵循客户端的 `store` 字段，或始终向上游发送 `store: false`',
-              details: '作用于发往上游的 OpenAI Responses 请求。\n选择 **强制无状态** 后会忽略客户端传参、始终发送 `store: false` 并禁用上游 `previous_response_id` 续链，可兼容无状态上游并限制上游数据留存。',
+              details: '作用于发往上游的 OpenAI Responses 请求。\n选择 **强制无状态** 后，不论客户端传什么值都会发送 `store: false`，同时关闭上游的 `previous_response_id` 续链，适合无状态上游或限制上游留存数据的场景。',
               values: {
                 preserve: '遵循客户端',
                 'force-false': '强制无状态',
@@ -482,7 +482,7 @@ const zhHansCN = {
           chat: '对话',
           embedding: '嵌入',
           image: '图像',
-          rerank: '重排',
+          rerank: '重排序',
           transcription: '语音转文字',
           decision: '决策',
         },
@@ -534,17 +534,17 @@ const zhHansCN = {
         },
         warnings: {
           label: '别名警告',
-          shadow: '别名 ID 会覆盖真实模型 {{id}} {{display}}。',
+          shadow: '别名 ID 与现有模型 {{id}} {{display}} 重名，将覆盖原模型。',
           noTarget: '当前没有目标可解析到此网关上的模型。',
           unknownTarget: '{{id}} 当前无法解析到已启用模型。',
           wrongKind: '{{id}} 是 {{actual}} 模型，但此别名类型为 {{expected}}。',
-          notAdvertisedEffort: '目标未声明思考强度能力。',
-          unsupportedEffort: '目标声明的强度为：{{values}}。',
+          notAdvertisedEffort: '目标模型不支持思考强度。',
+          unsupportedEffort: '目标模型支持的思考强度：{{values}}。',
           adaptiveBudgetConflict: '自适应思考不能与固定预算同时使用。',
-          notAdvertisedBudget: '目标未声明思考预算能力。',
+          notAdvertisedBudget: '目标模型不支持思考预算。',
           budgetBelow: '低于目标最小值（{{value, number}}）。',
           budgetAbove: '高于目标最大值（{{value, number}}）。',
-          notAdvertisedAdaptive: '目标未声明自适应思考能力。',
+          notAdvertisedAdaptive: '目标模型不支持自适应思考。',
         },
         validation: {
           nameRequired: '请输入别名 ID。',
@@ -630,7 +630,7 @@ const zhHansCN = {
           embedding: '嵌入',
           image: '图像',
           transcription: '语音转文字',
-          rerank: '重排',
+          rerank: '重排序',
           decision: '决策',
         },
         copy: '复制模型 ID',
@@ -995,7 +995,7 @@ const zhHansCN = {
         },
         rotate: {
           pending: '正在轮换 API 密钥 {{name}}',
-          success: '已完成轮换 API 密钥 {{name}}',
+          success: '已轮换 API 密钥 {{name}}',
         },
         delete: {
           pending: '正在删除 API 密钥 {{name}}',
@@ -1074,21 +1074,21 @@ const zhHansCN = {
         setupTab: '自动配置脚本',
         snippetsTab: '配置文件片段',
         platform: '操作系统',
-        commandPending: '正在准备安装命令…',
+        commandPending: '正在准备配置命令…',
         modelSelection: '模型选择',
         miscSettings: '其他设置',
-        expired: '此安装链接已过期，请重试生成新链接。',
-        timedOut: '网关未在规定时间内响应。',
+        expired: '此配置链接已过期，请重试生成新链接。',
+        timedOut: '网关响应超时。',
         retry: '重试',
-        expires: '页面保持可见期间此安装链接有效，离开后即过期。',
-        providerName: 'Provider ID',
+        expires: '此配置链接在当前页面打开期间有效，离开页面后自动失效。',
+        providerName: '提供商 ID',
         defaultThinkingLevel: '默认思考强度',
-        defaultThinkingHint: '作用于 Pi 的所有 provider。选择默认模型后，可选强度会按模型支持范围筛选。',
-        unsupportedThinking: '此模型的思考选项数量超出 Pi 的支持范围。',
+        defaultThinkingHint: '对 Pi 的所有提供商生效。选择默认模型后，可选等级会按该模型支持范围筛选。',
+        unsupportedThinking: '此模型包含 Pi 暂不支持的思考选项。',
         keepExisting: '保留已有设置',
         maxRetries: '最大重试次数',
-        piMaxRetriesHint: '0 表示关闭重试。留空会保留已有设置。作用于 Pi 的所有 provider，默认重试 3 次。',
-        ompMaxRetriesHint: '0 表示关闭重试。留空会保留已有设置。作用于 OMP 的所有 provider，默认重试 10 次。',
+        piMaxRetriesHint: '填 0 可关闭重试，留空则保持当前设置；对 Pi 的所有提供商生效（Pi 默认重试 3 次）。',
+        ompMaxRetriesHint: '填 0 可关闭重试，留空则保持当前设置；对 OMP 的所有提供商生效（OMP 默认重试 10 次）。',
         providerHint: '留空时使用 floway。每个 Floway 连接使用不同 ID，例如 floway-home 或 floway-work。可使用小写字母、数字、点、连字符和下划线。',
         defaultModel: '默认模型',
         fableModel: 'Fable 模型',
@@ -1101,15 +1101,15 @@ const zhHansCN = {
         modelDiscovery: '网关模型发现',
         cleanupRetention: '本地会话保留时长',
         cleanupDays: '{{count, number}} 天',
-        optOutAiAttribution: '禁用 Claude Code AI 归属标记',
-        optOutAiAttributionHint: '移除提交和 Pull Request 中的 Claude Code 归属信息（“Co-Authored-By”），并隐藏会话链接。',
+        optOutAiAttribution: '关闭 Claude Code 署名',
+        optOutAiAttributionHint: '移除提交和 Pull Request 中的“Co-Authored-By”署名，并隐藏会话链接。',
         disableAutoMemory: '禁用自动记忆',
         disableAgentView: '禁用 Agent 视图',
         disableAgentViewHint: '关闭后台 Agent 与 Agent 视图，包括 claude agents、--bg 和 /background。',
         disableArtifact: '禁用 Artifact',
         disableArtifactHint: '关闭 Artifact、ArtifactData 和 ArtifactComments 工具。',
-        piModelHint: '设置 Pi 的启动模型，作用于所有 provider。Floway 扩展会在启动和打开模型选择器时刷新模型，安装脚本会按需安装或更新 Pi。',
-        ompModelHint: '设置 OMP 的启动模型，作用于所有 provider。OMP 启动时会加载 Floway 的当前模型列表，可使用 /floway-refresh 刷新。安装脚本会按需安装或更新 OMP。',
+        piModelHint: '设置 Pi 的启动默认模型（对所有提供商生效）。Floway 扩展会在启动和打开模型选择器时自动刷新模型；配置脚本会按需安装或更新 Pi。',
+        ompModelHint: '设置 OMP 的启动默认模型（对所有提供商生效）。OMP 启动时会加载 Floway 的当前模型列表，也可通过 /floway-refresh 刷新；配置脚本会按需安装或更新 OMP。',
       },
       rotate: {
         title: '轮换 API 密钥',
@@ -1489,8 +1489,8 @@ const zhHansCN = {
           confirmPassword: '确认新密码',
           administrator: '管理员',
           administratorDescription: '可以管理用户、权限、上游、备份与恢复以及站点设置',
-          userOneLocked: '初始管理员不能被降级',
-          selfLocked: '不能降级自己的账号',
+          userOneLocked: '无法取消初始管理员的管理员权限',
+          selfLocked: '不能取消自己的管理员权限',
         },
         validation: {
           username: '用户名须为 1-64 位字母、数字、点、连字符或下划线。',
@@ -1707,13 +1707,13 @@ const zhHansCN = {
       import: {
         heading: '导入',
         cardTitle: '从文件恢复',
-        description: '导入此前导出的 Floway 备份文件。',
+        description: '导入 Floway 备份文件。',
         dropzone: '将备份文件拖放到此处，或点击浏览',
         dropzoneActive: '释放文件以加载',
         fileSelected: '{{name}}（{{size, bytes}}）',
         change: '更换',
         replace: '替换现有数据',
-        replaceHint: '不勾选时，导入的记录会与现有数据合并，已有相同记录会被覆盖。',
+        replaceHint: '不勾选时会将导入的记录合并到现有数据中，相同 ID 的记录会被覆盖。',
         replaceWarning: '导入开始前会永久删除所有现有数据，此操作无法撤销。',
         button: '导入备份',
         pending: '正在导入备份文件',
@@ -1732,7 +1732,7 @@ const zhHansCN = {
         error: '导入失败',
         errorInvalidJson: '所选文件不是有效的 JSON 文件。',
         errorUnsupportedVersion: '此备份文件的格式版本为 {{found}}，而当前 Floway 需要版本 {{expected}}。',
-        errorInvalidStructure: '所选文件不符合预期的 Floway 备份结构。',
+        errorInvalidStructure: '所选文件不是有效的 Floway 备份。',
         errorReadFile: '无法读取所选备份文件。',
         previewLabel: {
           users: '用户',
@@ -1801,14 +1801,14 @@ const zhHansCN = {
       },
       client: {
         titles: {
-          global: '全局客户端设置',
-          user: '用户客户端设置',
-          key: 'API 密钥客户端设置',
+          global: '客户端设置（全局）',
+          user: '客户端设置（用户）',
+          key: '客户端设置（API 密钥）',
         },
         scopesInfo: {
           label: '客户端设置层级说明',
           overview: '客户端设置按“全局 → 用户 → API 密钥”逐级覆盖，未设置时继承上级。',
-          currentScope: '{{scope}}（您当前在此）',
+          currentScope: '{{scope}}（当前位置）',
           item: '<label>{{label}}</label>：{{entry}}',
           entries: {
             global: '侧边栏“管理 → 站点设置”（仅管理员）',
@@ -1827,12 +1827,12 @@ const zhHansCN = {
           key: 'API 密钥',
         },
         randomizeUpstreams: {
-          title: '随机排列上游顺序',
+          title: '随机分配上游',
           description: '每次新对话随机选择可用上游，同一对话的后续请求继续使用该上游',
         },
         openaiResponsesRetention: {
           title: 'OpenAI Responses 状态保留',
-          description: '服务端保存 OpenAI Responses 响应与条目以供按 ID 引用的时长',
+          description: '服务端保存 OpenAI Responses 响应与条目的时长，供后续请求按 ID 引用',
           offPersist: '关闭（不存储）',
           warnings: {
             global: {
@@ -1877,7 +1877,7 @@ const zhHansCN = {
           rule: '规则 {{number, number}}',
           addRulePlaceholder: '添加正则规则',
           rulesHintLabel: '匹配规则说明',
-          rulesHint: '按从上到下顺序用完整模型 ID 正则匹配当前可见目录中的模型，首个命中项下发给 Codex；均未命中时由 Codex 自动选择。',
+          rulesHint: '按从上到下顺序用正则匹配当前可用的模型 ID，首个命中项会发给 Codex；都没有命中时由 Codex 自动选择。',
           reorderRule: '调整规则 {{number, number}} 顺序',
           removeRule: '移除规则 {{number, number}}',
           required: '不能为空',

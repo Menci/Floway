@@ -51,7 +51,7 @@ export const chatgptWebZhHans = {
       confirmMessage: '现在使用“{{title}}”？这会重置符合条件的 ChatGPT 限额窗口。',
       refreshWarning: '重置卡已处理，但 Floway 未能刷新所有详情。请刷新重置卡以查看当前状态。',
       loadError: '无法加载重置卡，请再次刷新。',
-      redeemError: '无法确认重置结果。重试将安全地检查同一次兑换。',
+      redeemError: '无法确认重置结果，请重试以查询本次兑换状态。',
       result: {
         reset: 'ChatGPT 限额窗口已重置。',
         alreadyRedeemed: '此请求已兑换过，没有再次消耗重置卡。',

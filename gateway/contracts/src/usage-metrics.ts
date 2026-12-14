@@ -1,4 +1,4 @@
-import type { TelemetryOverviewScope, TelemetryOverviewSnapshot, TelemetryKeyMetadata, TelemetryUserMetadata } from './telemetry-overview-types.ts';
+import type { MonitoringOverviewScope, MonitoringOverviewSnapshot, MonitoringKeyMetadata, MonitoringUserMetadata } from './monitoring-overview-types.ts';
 import type { WebSearchBackendName } from './web-search.ts';
 import {
   addDecimalStrings,
@@ -138,9 +138,9 @@ export interface DisplayWebSearchUsageByUserRecord {
   requests: number;
 }
 
-export type UsageKeyMetadata = TelemetryKeyMetadata;
-export type UsageUserMetadata = TelemetryUserMetadata;
-export type TokenUsageOverviewScope = TelemetryOverviewScope;
+export type UsageKeyMetadata = MonitoringKeyMetadata;
+export type UsageUserMetadata = MonitoringUserMetadata;
+export type TokenUsageOverviewScope = MonitoringOverviewScope;
 
 export interface TokenUsageByKeyResponse {
   view: 'self-by-key';
@@ -163,7 +163,7 @@ export interface TokenUsageOverviewBucket extends Omit<UsageOverviewResult, 'fir
   end: string;
 }
 
-export type TokenUsageOverviewResponse = TelemetryOverviewSnapshot<TokenUsageOverviewBucket>;
+export type TokenUsageOverviewResponse = MonitoringOverviewSnapshot<TokenUsageOverviewBucket>;
 
 export interface SearchUsageByKeyResponse {
   view: 'self-by-key';

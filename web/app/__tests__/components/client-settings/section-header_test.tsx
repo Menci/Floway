@@ -46,7 +46,7 @@ describe('ClientSettingsSectionHeader', () => {
     fireEvent.focus(trigger);
 
     const tooltip = await screen.findByRole('tooltip');
-    expect(tooltip.textContent).toContain('全局（您当前在此）：侧边栏“管理 → 站点设置”（仅管理员）');
+    expect(tooltip.textContent).toContain('全局（当前位置）：侧边栏“管理 → 站点设置”（仅管理员）');
     expect(tooltip.textContent).toContain('用户：侧边栏底部点击用户名进入“设置”');
     expect(tooltip.textContent).toContain('API 密钥：侧边栏“服务 → API 密钥”，打开具体密钥');
   });

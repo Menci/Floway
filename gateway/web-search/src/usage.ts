@@ -6,7 +6,7 @@ import type { Repo } from '@floway-dev/gateway-repo';
 
 // Records a single usage row. Hour is computed at write time; `requests`
 // defaults to 1. Throws if the repo write fails — callers wrap this in
-// try/catch to swallow telemetry failures without masking the underlying
+// try/catch to swallow usage recording failures without masking the underlying
 // backend result.
 export const recordWebSearchUsage = (args: {
   backend: WebSearchBackendName;

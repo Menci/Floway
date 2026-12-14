@@ -7,7 +7,7 @@ import {
 } from '../../../../src/pipelines/common/lib/metering.ts';
 import { gatewaySpace } from '../../../../src/pipelines/common/space.ts';
 import { createRecordMeteringStage } from '../../../../src/pipelines/common/stages/record-metering.ts';
-import { foldsExclusiveCacheTokens } from '../../../../src/shared/telemetry/usage.ts';
+import { foldsExclusiveCacheTokens } from '../../../../src/shared/metering/usage.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,

@@ -1,5 +1,9 @@
 import { SqlExpirationSweepsRepo } from './expiration-sweeps-sql.ts';
 import { decodeAliasTargets, decodeAnnouncedMetadata, encodeAliasTargets, encodeAnnouncedMetadata } from './model-alias-codecs.ts';
+import { bucketForTtftMs, bucketForTpotUs } from './monitoring/performance-histogram.ts';
+import { querySqlPerformanceOverview } from './monitoring/performance-overview-sql.ts';
+import { querySqlPerformanceSlices } from './monitoring/performance-slices-sql.ts';
+import { querySqlUsageOverview } from './monitoring/usage-overview-sql.ts';
 import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses/state-sql.ts';
 import { SqlUpstreamResponsesStateRepo } from './openai-responses/upstream-state-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
@@ -7,10 +11,6 @@ import { parseServerSecret } from './server-secret.ts';
 import { generateSessionToken } from './session-tokens.ts';
 import { SqlSpilledFilesRepo } from './spilled-files-sql.ts';
 import { runStatements } from './sql-batch.ts';
-import { bucketForTtftMs, bucketForTpotUs } from './telemetry/performance-histogram.ts';
-import { querySqlPerformanceOverview } from './telemetry/performance-overview-sql.ts';
-import { querySqlPerformanceSlices } from './telemetry/performance-slices-sql.ts';
-import { querySqlUsageOverview } from './telemetry/usage-overview-sql.ts';
 import type {
   AccessRecordsRepo,
   ApiKey,
@@ -96,7 +96,7 @@ import {
   type PerformanceMetric,
   type PerformanceOverviewResult,
   type PerformanceSample,
-  type PerformanceTelemetryRecord,
+  type PerformanceMetricsRecord,
   type UsageMetricRecord,
   type UsageOverviewResult,
   type UsageRecord,
@@ -1111,11 +1111,11 @@ class SqlPerformanceRepo implements PerformanceRepo {
     return querySqlPerformanceSlices(this.db, opts);
   }
 
-  async listAll(): Promise<PerformanceTelemetryRecord[]> {
+  async listAll(): Promise<PerformanceMetricsRecord[]> {
     return await this.rowsFor();
   }
 
-  async set(record: PerformanceTelemetryRecord): Promise<void> {
+  async set(record: PerformanceMetricsRecord): Promise<void> {
     const summaryStmt = this.upsertSummary(record, {
       requests: record.requests,
       ttft_samples_ok: record.ttftSamplesOk,
@@ -1175,13 +1175,13 @@ class SqlPerformanceRepo implements PerformanceRepo {
     ).bind(...performanceDimensionBinds(dims), metric, edges.lower, edges.upper);
   }
 
-  private async rowsFor(): Promise<PerformanceTelemetryRecord[]> {
+  private async rowsFor(): Promise<PerformanceMetricsRecord[]> {
     const { results: summaryRows } = await this.db.prepare(
       `SELECT hour, key_id, model, upstream, operation, runtime_location, requests, ttft_samples_ok, errors_with_output, errors_no_output, neutral, tpot_samples, ttft_ms_sum, tpot_us_sum
        FROM performance_summary ORDER BY hour`,
     ).all<PerformanceDimensionRow & { requests: number; ttft_samples_ok: number; errors_with_output: number; errors_no_output: number; neutral: number; tpot_samples: number; ttft_ms_sum: number; tpot_us_sum: number }>();
 
-    const records = new Map<string, Omit<PerformanceTelemetryRecord, 'buckets'> & { buckets: PerformanceBucketRow[] }>();
+    const records = new Map<string, Omit<PerformanceMetricsRecord, 'buckets'> & { buckets: PerformanceBucketRow[] }>();
     for (const row of summaryRows) {
       const dims = performanceDimensionsFromRow(row);
       records.set(performanceRecordKey(dims), {

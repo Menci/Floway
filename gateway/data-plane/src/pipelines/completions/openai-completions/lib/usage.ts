@@ -2,7 +2,7 @@ import {
   foldsExclusiveCacheTokens,
   openAICacheTokensFromUsage,
   tokenUsage,
-} from '../../../../shared/telemetry/usage.ts';
+} from '../../../../shared/metering/usage.ts';
 import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,

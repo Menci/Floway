@@ -21,7 +21,7 @@ import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema
 import {
   ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
   CUSTOM_API_KEY_MAX_LENGTH,
-  isTelemetryBucketGranularity,
+  isMetricsBucketGranularity,
   isValidCodexAutoApprovalPattern,
   KEY_SOURCES,
   normalizeClientSettingsOverrides,
@@ -30,7 +30,7 @@ import {
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
   RETENTION_MAX_SECONDS,
   SUPPORTED_LANGUAGES,
-  type TelemetryBucketGranularity,
+  type MetricsBucketGranularity,
   tokenUsageUnattributedUserId,
 } from '@floway-dev/gateway-contracts';
 import { ALL_UPSTREAM_KINDS } from '@floway-dev/upstream';
@@ -542,10 +542,10 @@ const filterTokenUsageOverviewUserId = z.union([
   filterUserId,
 ]);
 
-const telemetryOverviewQuery = {
+const monitoringOverviewQuery = {
   start: z.string().exactOptional(),
   end: z.string().exactOptional(),
-  bucket: z.custom<TelemetryBucketGranularity>(isTelemetryBucketGranularity, 'Invalid bucket granularity').exactOptional(),
+  bucket: z.custom<MetricsBucketGranularity>(isMetricsBucketGranularity, 'Invalid bucket granularity').exactOptional(),
   timezone: z.string().exactOptional(),
   timezone_offset_minutes: z.string().exactOptional(),
   // Cross-cutting filters applied to raw records before aggregation. Values
@@ -557,7 +557,7 @@ const telemetryOverviewQuery = {
 };
 
 export const tokenUsageOverviewQuery = z.object({
-  ...telemetryOverviewQuery,
+  ...monitoringOverviewQuery,
   format: z.literal('fixed-buckets'),
   // Token Usage overview exposes unattributed hard-deleted-key records through
   // the synthetic user bucket.
@@ -569,7 +569,7 @@ export const tokenUsageOverviewQuery = z.object({
 const performanceDimension = z.enum(['keyId', 'userId', 'model', 'upstream', 'operation', 'runtimeLocation']).exactOptional();
 
 export const performanceQuery = z.object({
-  ...telemetryOverviewQuery,
+  ...monitoringOverviewQuery,
   group_by: performanceDimension,
   format: z.literal('buckets').exactOptional(),
   dimension: performanceDimension,

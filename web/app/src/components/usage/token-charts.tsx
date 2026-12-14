@@ -2,10 +2,10 @@ import { useMemo } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import { useUserPreferences } from '../../stores/use-preferences';
-import { dashboardChartBuckets } from '../telemetry/dashboard-time';
-import type { TelemetryDimension } from '../telemetry/dimension-controls';
-import { TelemetryDisplayOptionsMenu } from '../telemetry/display-options-menu';
-import { groupModelNames } from '../telemetry/model-grouping';
+import { dashboardChartBuckets } from '../monitoring/dashboard-time';
+import type { MonitoringDimension } from '../monitoring/dimension-controls';
+import { MonitoringDisplayOptionsMenu } from '../monitoring/display-options-menu';
+import { groupModelNames } from '../monitoring/model-grouping';
 import { UsageChartSection } from './chart-section';
 import { formatMetricValue } from './format';
 import { buildTokenChart, summarizeUsage, usageRecordMetricWeight } from './plot';
@@ -18,7 +18,7 @@ import { EmptyStateLine } from '@floway-dev/web-ui';
 
 export function TokenUsageCharts({ usage, dimensions, upstreams, groupBy, range, loadedAt, metric, onMetricChange, hidden, onHiddenChange, title }: {
   usage: UsageOverviewResponse | null;
-  dimensions: readonly TelemetryDimension<UsageGroupBy>[] | null;
+  dimensions: readonly MonitoringDimension<UsageGroupBy>[] | null;
   upstreams: readonly UsageUpstream[];
   groupBy: UsageGroupBy;
   range: UsageRange;
@@ -135,7 +135,7 @@ export function TokenUsageCharts({ usage, dimensions, upstreams, groupBy, range,
   return <>
     <UsageChartSection
       actions={
-        <TelemetryDisplayOptionsMenu
+        <MonitoringDisplayOptionsMenu
           onMergeModelVariantsChange={() => onHiddenChange(new Set())}
           showMergeModelVariants={groupBy === 'model'}
         />

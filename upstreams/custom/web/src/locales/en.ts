@@ -21,7 +21,7 @@ export const customWebEn = {
     openaiResponsesRetentionOff: 'Disabled',
     headers: {
       title: 'Upstream request headers',
-      description: 'Each rule controls how a header is sent to this upstream. Passthrough forwards the client’s value; an empty or custom value is sent on every request.',
+      description: 'Controls how each header is sent to this upstream. Passthrough keeps the client’s value; an empty or custom value is sent on every request.',
       key: 'Header name',
       value: 'Behavior or value',
       row: 'Header rule {{number, number}}',
@@ -33,8 +33,8 @@ export const customWebEn = {
       validation: {
         invalidName: 'Enter a valid HTTP header name.',
         duplicatePassthrough: 'A header name can pass the client value through only once.',
-        anthropicMessagesOwned: 'The Anthropic Messages protocol manages this header.',
-        transportOwned: 'Floway’s HTTP transport manages this header.',
+        anthropicMessagesOwned: 'Reserved by Anthropic Messages.',
+        transportOwned: 'Reserved by Floway.',
         invalidValue: 'Enter a valid HTTP header value without control characters.',
       },
     },

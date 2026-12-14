@@ -14,7 +14,7 @@ import {
   parseUserPreferences,
   RETENTION_MAX_SECONDS,
   type PerformanceMetric,
-  type PerformanceTelemetryRecord,
+  type PerformanceMetricsRecord,
   type UpstreamMetricRecord,
   type UsageRecord,
   type UserPreferences,
@@ -65,7 +65,7 @@ export interface ParsedImportData {
   usage: UsageRecord[];
   searchUsage: WebSearchUsageRecord[];
   upstreamMetrics: UpstreamMetricRecord[];
-  performance: PerformanceTelemetryRecord[];
+  performance: PerformanceMetricsRecord[];
   performanceIncluded: boolean;
   searchConfig: WebSearchConfig;
   siteSettings: SiteSettings;
@@ -425,7 +425,7 @@ const performanceFieldsSchema = z.object({
   buckets: z.array(z.unknown(), { error: malformedPerformance }),
 }, { error: malformedPerformance });
 
-const performanceSchema = parsedBy((value): PerformanceTelemetryRecord => {
+const performanceSchema = parsedBy((value): PerformanceMetricsRecord => {
   const wire = parseValue(objectIncludingArraySchema('record is not an object'), value);
   let operation: ReturnType<typeof parsePerformanceOperation>;
   try {
@@ -657,7 +657,7 @@ export const parseImportData = (
   if (!value.performanceIncluded && hasOwn(value, 'performance')) {
     return { type: 'invalid', error: 'performance must be omitted unless performanceIncluded is true' };
   }
-  let performance: PerformanceTelemetryRecord[] = [];
+  let performance: PerformanceMetricsRecord[] = [];
   if (value.performanceIncluded) {
     const parsed = parseCollection('performance', performanceSchema, value.performance, { arrayError: 'performance must be an array when included' });
     if (parsed.type === 'invalid') {

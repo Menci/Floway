@@ -94,9 +94,9 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
   const groupError = await unknownGroupsError(body.groupIds);
   if (groupError) return c.json({ error: groupError }, 400);
 
-  if (id === SEED_ADMIN_USER_ID && body.isAdmin === false) return c.json({ error: 'The default administrator cannot be demoted.' }, 400);
+  if (id === SEED_ADMIN_USER_ID && body.isAdmin === false) return c.json({ error: 'Cannot remove administrator access from the primary administrator.' }, 400);
   if (id === actorId && body.isAdmin === false) {
-    return c.json({ error: 'You cannot demote yourself.' }, 400);
+    return c.json({ error: 'You cannot remove your own administrator access.' }, 400);
   }
   if (body.username !== undefined && body.username !== existing.username) {
     const dup = await repo.users.findByUsername(body.username);

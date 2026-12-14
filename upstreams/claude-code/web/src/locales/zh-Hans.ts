@@ -26,7 +26,7 @@ export const claudeCodeWebZhHans = {
     resetsAt: '重置于 {{time}}',
     overageAllowed: '允许超额',
     disabledReason: '超额已禁用：{{reason}}',
-    fallbackUnavailable: '无可用回退',
+    fallbackUnavailable: '无备用模型',
     rawRateLimit: '原始限流字段（{{count, number}}）',
     rawUsage: '原始额度字段（{{count, number}}）',
     stateUpdated: '凭据更新于 {{time}}',

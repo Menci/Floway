@@ -1,6 +1,6 @@
 import type { ChartProps } from '@fluentui/react-charts';
 
-import type { ChartBucket, DashboardRange } from '../telemetry/dashboard-time';
+import type { ChartBucket, DashboardRange } from '../monitoring/dashboard-time';
 import type { BillingMetric, DecimalString } from '@floway-dev/pricing';
 import type { ChartSectionOther, ChartSeries } from '@floway-dev/web-charts';
 

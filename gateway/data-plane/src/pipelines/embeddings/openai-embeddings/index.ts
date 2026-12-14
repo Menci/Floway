@@ -1,4 +1,4 @@
-import { tokenUsage } from '../../../shared/telemetry/usage.ts';
+import { tokenUsage } from '../../../shared/metering/usage.ts';
 import {
   createDispatchUpstreamStage,
   createEncodeProtocolResponseStage,

@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 
-import { dashboardFixedRangeQuery } from '../../../src/components/telemetry/dashboard-time';
-import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot } from '../../../src/components/telemetry/snapshot';
+import { dashboardFixedRangeQuery } from '../../../src/components/monitoring/dashboard-time';
+import { canContinueMonitoringSnapshot, mergeMonitoringSnapshot } from '../../../src/components/monitoring/snapshot';
 import { createUsageOverviewLoader } from '../../../src/components/usage/data';
 import { usageDimensions } from '../../../src/components/usage/dimensions';
 import { usageOverviewForDisplay } from '../../../src/components/usage/overview';
@@ -45,10 +45,10 @@ test('a rolling overview replaces overlapping hours and adds the remaining inter
       bucket('2026-05-02T09', '2026-05-02T10', 'model-b', 1, '0'),
     ],
   };
-  expect(canContinueTelemetrySnapshot(baseline, { start, end: delta.end })).toBe(true);
-  expect(canContinueTelemetrySnapshot(baseline, { start: '2026-04-29T12', end: delta.end })).toBe(false);
-  const snapshot = mergeTelemetrySnapshot(baseline, delta, start);
-  expect(mergeTelemetrySnapshot(snapshot, delta, start)).toEqual(snapshot);
+  expect(canContinueMonitoringSnapshot(baseline, { start, end: delta.end })).toBe(true);
+  expect(canContinueMonitoringSnapshot(baseline, { start: '2026-04-29T12', end: delta.end })).toBe(false);
+  const snapshot = mergeMonitoringSnapshot(baseline, delta, start);
+  expect(mergeMonitoringSnapshot(snapshot, delta, start)).toEqual(snapshot);
   const usage = usageOverviewForDisplay(snapshot, 'model');
   expect(usage.series.map(({ bucket, group, requests }) => [bucket, group, requests])).toEqual([
     ['2026-04-30T00', 'model-a', 1], ['2026-04-30T00', 'model-b', 2],

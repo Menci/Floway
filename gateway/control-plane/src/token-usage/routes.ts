@@ -6,7 +6,7 @@
 
 import type { tokenUsageQuery } from '../schemas.ts';
 import { buildKeyToUserMap } from '../shared/key-to-user.ts';
-import { loadTelemetryOverviewIdentity, telemetryIdentityMetadata, telemetryRecordVisible } from '../shared/telemetry-overview.ts';
+import { loadMonitoringOverviewIdentity, monitoringIdentityMetadata, monitoringRecordVisible } from '../shared/monitoring-overview.ts';
 import { resolveUsageView } from '../shared/usage-view.ts';
 import { aggregateUsageByUserForDisplay, aggregateUsageForDisplay } from './aggregate.ts';
 import { compareApiKeysByName, type TokenUsageByKeyResponse, type TokenUsageByUserResponse } from '@floway-dev/gateway-contracts';
@@ -31,14 +31,14 @@ export const tokenUsage = async (c: CtxWithQuery<typeof tokenUsageQuery>) => {
     const [rawRecords, keys, identity] = await Promise.all([
       repo.usage.query({ start, end }),
       repo.apiKeys.listIncludingDeleted(),
-      loadTelemetryOverviewIdentity(c),
+      loadMonitoringOverviewIdentity(c),
     ]);
     const keyToUser = buildKeyToUserMap(keys);
-    const visibleRecords = rawRecords.filter(record => telemetryRecordVisible(identity, record.keyId, record.upstream, keyToUser));
+    const visibleRecords = rawRecords.filter(record => monitoringRecordVisible(identity, record.keyId, record.upstream, keyToUser));
     const records = aggregateUsageByUserForDisplay(visibleRecords, keyToUser);
 
     if (query.include_user_metadata !== '1') return c.json(records);
-    const userMetadata = telemetryIdentityMetadata(identity, records.map(record => record.userId)).users;
+    const userMetadata = monitoringIdentityMetadata(identity, records.map(record => record.userId)).users;
     return c.json({ view: 'all-by-user', records, users: userMetadata } satisfies TokenUsageByUserResponse);
   }
 

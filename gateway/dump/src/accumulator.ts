@@ -22,7 +22,7 @@ import {
   type PreparedDumpRequestBody,
   type StoredDumpResponseBody,
   type StoredDumpUpstreamResponse,
-  type TelemetryModelIdentity,
+  type MeteredModelIdentity,
   type UsageQuantities,
 } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
@@ -209,7 +209,7 @@ export class DumpAccumulator {
     this._sentPayloadBytes += byteLength;
   }
 
-  success(identity: TelemetryModelIdentity, quantities: UsageQuantities | null): void {
+  success(identity: MeteredModelIdentity, quantities: UsageQuantities | null): void {
     this.model = identity.model;
     this.upstreamId = identity.upstream;
     if (quantities === null) return;

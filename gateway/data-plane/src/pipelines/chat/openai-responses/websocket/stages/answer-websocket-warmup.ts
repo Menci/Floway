@@ -1,7 +1,7 @@
 import {
   emitUsageEntries,
   requestOnlyUsageEntry,
-  telemetryIdentity,
+  meteredIdentity,
   type GatewayServices,
 } from '../../../../common/index.ts';
 import {
@@ -48,7 +48,7 @@ export const answerOpenAIResponsesWebSocketWarmupStage = defineStep({
   execute: async (req, scope) => {
     if (req.payload.generate !== false) return await scope.next(req);
 
-    const identity = telemetryIdentity(req.upstream, req.model);
+    const identity = meteredIdentity(req.upstream, req.model);
     emitUsageEntries(scope, [requestOnlyUsageEntry(identity)]);
 
     const result: OpenAIResponsesResultEx = {

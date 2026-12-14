@@ -8,7 +8,7 @@ export const upstreamWebEn = {
     resets: 'Resets {{time}}',
     observed: 'Updated {{time}}',
     rateLimited: 'Rate limited',
-    rateLimitedDetail: 'This upstream is refusing requests until {{time}}.',
+    rateLimitedDetail: 'Rate-limited until {{time}}.',
   },
   summary: {
     noAccount: 'No account connected',

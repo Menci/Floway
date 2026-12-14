@@ -113,7 +113,7 @@ export type {
   PerformanceSliceRecord,
   PerformanceSliceRow,
   PerformanceSlicesResponse,
-  PerformanceTelemetryRecord,
+  PerformanceMetricsRecord,
 } from './performance-types.ts';
 export {
   defaultUserPreferences,
@@ -144,32 +144,32 @@ export {
   REDACTED_HEADER_VALUE,
 } from './sensitive-headers.ts';
 export type {
-  TelemetryOverviewScope,
-  TelemetryOverviewSnapshot,
-} from './telemetry-overview-types.ts';
+  MonitoringOverviewScope,
+  MonitoringOverviewSnapshot,
+} from './monitoring-overview-types.ts';
 export {
-  createTelemetryBucket,
-  isTelemetryBucketGranularity,
-  isTelemetryHourlyBucket,
-  parseTelemetryHour,
-  TELEMETRY_HOUR_MS,
-  telemetryBucketGranularities,
-  telemetryBucketHours,
-  telemetryBucketStart,
-  telemetryDayOrdinal,
-  telemetryHourBucketSizes,
-  telemetryHourKey,
-  type TelemetryBucketGranularity,
-  type TelemetryBucketOptions,
-  type TelemetryHourlyBucket,
-} from './telemetry-time.ts';
+  createMetricsBucket,
+  isMetricsBucketGranularity,
+  isMetricsHourlyBucket,
+  parseMetricsHour,
+  METRICS_HOUR_MS,
+  metricsBucketGranularities,
+  metricsBucketHours,
+  metricsBucketStart,
+  metricsDayOrdinal,
+  metricsHourBucketSizes,
+  metricsHourKey,
+  type MetricsBucketGranularity,
+  type MetricsBucketOptions,
+  type MetricsHourlyBucket,
+} from './metrics-time.ts';
 export {
   currentHour,
   parsePerformanceOperation,
   type PerformanceOperation,
-  type PerformanceTelemetryContext,
-  type TelemetryModelIdentity,
-} from './telemetry.ts';
+  type PerformanceMetricsContext,
+  type MeteredModelIdentity,
+} from './metrics.ts';
 export type { UpstreamMetricRecord } from './upstream-metric-types.ts';
 export {
   type DisplayUsageByUserRecord,

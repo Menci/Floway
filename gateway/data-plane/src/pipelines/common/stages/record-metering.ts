@@ -1,7 +1,7 @@
 import {
-  performanceTelemetry,
+  performanceMetricsContext,
   recordScalarMetering,
-  telemetryIdentity,
+  meteredIdentity,
   wrapMeteredStream,
   type MeteringStreamUsageContext,
   type MeteringUsageContext,
@@ -101,7 +101,7 @@ export const createRecordMeteringStage = <
       const { 'outbound.http.dialStartedAt': dialStartedAt, ...rest } = res;
       const response = rest.response;
 
-      const telemetry = performanceTelemetry(
+      const metrics = performanceMetricsContext(
         upstream,
         model,
         options.operation,
@@ -113,7 +113,7 @@ export const createRecordMeteringStage = <
         const context: MeteringUsageContext<Op, HttpResponseHead | null> = {
           upstream,
           model,
-          identity: telemetryIdentity(upstream, model),
+          identity: meteredIdentity(upstream, model),
           payload,
           head: errorHead,
         };
@@ -121,7 +121,7 @@ export const createRecordMeteringStage = <
           ? usageOptions.extractFromError(response.error, context)
           : [];
         recordScalarMetering(scope, {
-          telemetry,
+          metrics,
           response,
           entries,
           finishedAt: performance.now(),
@@ -130,7 +130,7 @@ export const createRecordMeteringStage = <
       }
 
       const { head, body } = response.value;
-      const identity = telemetryIdentity(upstream, model);
+      const identity = meteredIdentity(upstream, model);
 
       if (!isStream(body)) {
         const context: MeteringUsageContext<Op> = {
@@ -149,7 +149,7 @@ export const createRecordMeteringStage = <
           ? extractFromResult(body as ProtocolScalarResponse<Op>, context)
           : [];
         recordScalarMetering(scope, {
-          telemetry,
+          metrics,
           response,
           entries,
           finishedAt: performance.now(),
@@ -183,7 +183,7 @@ export const createRecordMeteringStage = <
       const accumulator = createAccumulator !== undefined ? createAccumulator(streamContext) : null;
 
       const wrappedStream = wrapMeteredStream(scope, stream, {
-        telemetry,
+        metrics,
         dialStartedAt: recordTiming ? (dialStartedAt ?? null) : null,
         isFirstOutputToken: recordTiming ? isFirstOutputToken : undefined,
         isInBandError,

@@ -1,10 +1,10 @@
-import { tokenUsage } from '../../../../shared/telemetry/usage.ts';
+import { tokenUsage } from '../../../../shared/metering/usage.ts';
 import {
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
   type StreamUsageAccumulator,
 } from '../../../common/index.ts';
-import type { TelemetryModelIdentity, TokenUsage } from '@floway-dev/gateway-contracts';
+import type { MeteredModelIdentity, TokenUsage } from '@floway-dev/gateway-contracts';
 import {
   isOpenAIImagesCompletedEvent,
   type OpenAIImagesStreamItem,
@@ -69,7 +69,7 @@ const tokenUsageFromOpenAIImagesBody = (body: unknown): TokenUsage | null => {
 };
 
 const createOpenAIImagesStreamUsageAccumulator = (
-  ctx: { readonly identity: TelemetryModelIdentity },
+  ctx: { readonly identity: MeteredModelIdentity },
 ): StreamUsageAccumulator<OpenAIImagesStreamItem> => {
   let sawCompleted = false;
   let completedUsage: TokenUsage | null = null;
@@ -91,7 +91,7 @@ const createOpenAIImagesStreamUsageAccumulator = (
 export const openaiImagesUsageOptions = {
   extractFromResult: (
     result: unknown,
-    ctx: { readonly identity: TelemetryModelIdentity },
+    ctx: { readonly identity: MeteredModelIdentity },
   ) => [
     usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
   ],

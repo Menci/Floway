@@ -32,7 +32,7 @@ export interface CloudflareEnv {
 }
 
 // Every binding declared on `CloudflareEnv` is load-bearing — D1 holds all
-// config and telemetry, R2 stores file-backed response payloads and dump bodies,
+// config and metrics, R2 stores file-backed response payloads and dump bodies,
 // Images re-encodes images, KV memoises the results, and EXECUTION_DO hosts
 // WebSocket fan-out for live dump streams. A missing binding means
 // wrangler.jsonc drifted from the code, so we refuse to initialise rather

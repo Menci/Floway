@@ -26,7 +26,7 @@ export const claudeCodeWebEn = {
     resetsAt: 'Resets at {{time}}',
     overageAllowed: 'Overage allowed',
     disabledReason: 'Overage disabled: {{reason}}',
-    fallbackUnavailable: 'Fallback unavailable',
+    fallbackUnavailable: 'No fallback model',
     rawRateLimit: 'Raw rate-limit fields ({{count, number}})',
     rawUsage: 'Raw usage fields ({{count, number}})',
     stateUpdated: 'Credential updated {{time}}',

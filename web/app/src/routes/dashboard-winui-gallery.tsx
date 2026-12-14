@@ -645,7 +645,7 @@ function NavSection() {
           <NavItem disabled icon={<KeyRegular />} value="proxy">Proxy (disabled)</NavItem>
           <NavSectionHeader>Monitor</NavSectionHeader>
           <NavCategory value="monitor">
-            <NavCategoryItem icon={<DocumentRegular />}>Telemetry</NavCategoryItem>
+            <NavCategoryItem icon={<DocumentRegular />}>Monitoring</NavCategoryItem>
             <NavSubItemGroup>
               <NavSubItem value="requests">Requests</NavSubItem>
               <NavSubItem value="usage">Usage</NavSubItem>

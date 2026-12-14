@@ -1,4 +1,6 @@
 import { groupNameKey } from '../src/group-names.ts';
+import { overviewBucketId } from '../src/monitoring/bucket-sql.ts';
+import { bucketForTtftMs, bucketForTpotUs } from '../src/monitoring/performance-histogram.ts';
 import {
   cloneStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesSnapshot,
@@ -13,8 +15,6 @@ import { quantizeOpenAIResponsesRefreshedAt, OPENAI_RESPONSES_REFRESH_GRANULARIT
 import { SEED_ADMIN_USER_ID } from '../src/seed-admin.ts';
 import { generateSessionToken } from '../src/session-tokens.ts';
 import { proxyDialBackoffMaxShift } from '../src/sql.ts';
-import { bucketForTtftMs, bucketForTpotUs } from '../src/telemetry/performance-histogram.ts';
-import { overviewBucketId } from '../src/telemetry/telemetry-bucket-sql.ts';
 import type {
   ApiKey,
   ApiKeyRepo,
@@ -80,8 +80,8 @@ import type {
   UsersRepo,
 } from '../src/types.ts';
 import { serializeStoredState } from '../src/upstreams/json.ts';
+import { partitionMonitoringOverviewRecords } from './monitoring-overview-oracle.ts';
 import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
-import { partitionTelemetryOverviewRecords } from './telemetry-overview-oracle.ts';
 import {
   accessScopeDepth,
   accessScopeKey,
@@ -114,7 +114,7 @@ import {
   type PerformanceMetric,
   type PerformanceOverviewResult,
   type PerformanceSample,
-  type PerformanceTelemetryRecord,
+  type PerformanceMetricsRecord,
   resolveClientSettings,
   tokenUsageUnattributedUserId,
   usageMetricRows,
@@ -793,7 +793,7 @@ class MemoryUsageRepo implements UsageRepo {
       return hourlyBuckets.has(bucket) ? hour : bucket;
     });
     return [...buckets.values()].map(bucketRecords => {
-      const partitioned = partitionTelemetryOverviewRecords(bucketRecords, {
+      const partitioned = partitionMonitoringOverviewRecords(bucketRecords, {
         keyId: {
           value: record => record.keyId,
           includeFacet: record => visibleKeyIds.has(record.keyId),
@@ -912,7 +912,7 @@ class MemoryWebSearchUsageRepo implements WebSearchUsageRepo {
   }
 }
 
-type StoredPerformanceRow = Omit<PerformanceTelemetryRecord, 'buckets'> & { bucketMap: Map<string, PerformanceBucketRow> };
+type StoredPerformanceRow = Omit<PerformanceMetricsRecord, 'buckets'> & { bucketMap: Map<string, PerformanceBucketRow> };
 
 const comparePerformanceRow = (a: StoredPerformanceRow, b: StoredPerformanceRow): number =>
   a.hour.localeCompare(b.hour)
@@ -925,7 +925,7 @@ const comparePerformanceRow = (a: StoredPerformanceRow, b: StoredPerformanceRow)
 const compareBucketRow = (a: PerformanceBucketRow, b: PerformanceBucketRow): number =>
   a.metric.localeCompare(b.metric) || a.lower - b.lower;
 
-const freezePerformanceRow = ({ bucketMap, ...rest }: StoredPerformanceRow): PerformanceTelemetryRecord => ({
+const freezePerformanceRow = ({ bucketMap, ...rest }: StoredPerformanceRow): PerformanceMetricsRecord => ({
   ...rest,
   buckets: [...bucketMap.values()].map(b => ({ ...b })).sort(compareBucketRow),
 });
@@ -1018,12 +1018,12 @@ class MemoryPerformanceRepo implements PerformanceRepo {
   }
 
   private partitionOverview(
-    authorized: readonly PerformanceTelemetryRecord[],
+    authorized: readonly PerformanceMetricsRecord[],
     filters: PerformanceOverviewQueryOptions['filters'],
     keyToUser: ReadonlyMap<string, number>,
     visibleKeyIds: ReadonlySet<string>,
   ) {
-    const partitioned = partitionTelemetryOverviewRecords(authorized, {
+    const partitioned = partitionMonitoringOverviewRecords(authorized, {
       model: { value: record => record.model },
       upstream: { value: record => record.upstream },
       operation: { value: record => record.operation },
@@ -1057,11 +1057,11 @@ class MemoryPerformanceRepo implements PerformanceRepo {
     };
   }
 
-  async listAll(): Promise<PerformanceTelemetryRecord[]> {
+  async listAll(): Promise<PerformanceMetricsRecord[]> {
     return [...this.summaries.values()].sort(comparePerformanceRow).map(freezePerformanceRow);
   }
 
-  async set(record: PerformanceTelemetryRecord): Promise<void> {
+  async set(record: PerformanceMetricsRecord): Promise<void> {
     const key = this.rowKey(record);
     const { buckets, ...dims } = record;
     const bucketMap = new Map(buckets.map(b => [`${b.metric}\0${b.lower}`, { ...b }] as const));

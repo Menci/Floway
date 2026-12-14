@@ -116,7 +116,7 @@ it('blocks the surface until both readings load, then opens a single row with Us
   expect(screen.queryByRole('option', { name: 'By upstream' })).toBeNull();
 });
 
-it('opens telemetry and the read-only editor for a view-only row while keeping mutations unavailable', async () => {
+it('opens metrics and the read-only editor for a view-only row while keeping mutations unavailable', async () => {
   const pageData = {
     ...withAccess(true, 'off'),
     upstreams: withAccess(true, 'off').upstreams.map((record, index) => index === 0 ? { ...record, modelsCache: { ...record.modelsCache, modelCount: 7 } } : record),
