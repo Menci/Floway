@@ -1,5 +1,3 @@
-import type { GeminiGenerateContentStreamEvent } from './index.ts';
-import { isGeminiGenerateContentTerminalEvent } from './to-result.ts';
 import {
   decodeTargetStreamFrames,
   type ProtocolStreamError,
@@ -7,6 +5,8 @@ import {
   type StreamResult,
 } from '../common/decode-stream.ts';
 import type { SseReadableFrame } from '../common/sse.ts';
+import type { GeminiGenerateContentStreamEvent } from './index.ts';
+import { isGeminiGenerateContentTerminalEvent } from './to-result.ts';
 
 export interface DecodeGeminiGenerateContentStreamOptions {
   signal?: AbortSignal | undefined;
@@ -21,7 +21,7 @@ export interface DecodeGeminiGenerateContentStreamOptions {
 // A stream that has already produced events can still fail with a bare JSON
 // body — no `data:` field, no blank-line framing — which both official clients
 // treat as a protocol error. `eventsource-parser` normally drops such a line as
-// an unknown field; `patches/eventsource-parser@3.1.0.patch` reads a line that
+// an unknown field; `patches/eventsource-parser@4.1.3.patch` reads a line that
 // opens an object literal as event data instead, so the error arrives as an
 // ordinary frame.
 // https://github.com/googleapis/js-genai/blob/2cdb3b219eefced7fba83fa76474eea58d836d70/test/unit/api_client_test.ts#L136-L183

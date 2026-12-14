@@ -1,5 +1,5 @@
-import type { GeminiGenerateContentPart, GeminiGenerateContentPartData } from './index.ts';
 import type { TextValue } from '../common/lazy-text.ts';
+import type { GeminiGenerateContentPart, GeminiGenerateContentPartData } from './index.ts';
 
 export type GeminiGenerateContentPartKind = 'text' | 'inline_data' | 'function_call' | 'function_response' | 'file_data' | 'executable_code' | 'code_execution_result' | 'tool_call' | 'tool_response';
 

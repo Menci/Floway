@@ -1,5 +1,4 @@
-import { type AccessCheck, type AccessRequirement, type AccessResolver, type AccessTarget, createAccessResolver } from '@floway-dev/gateway-access-control';
-import { permissionsForScope } from '@floway-dev/gateway-access-control';
+import { type AccessCheck, type AccessRequirement, type AccessResolver, type AccessTarget, createAccessResolver, permissionsForScope } from '@floway-dev/gateway-access-control';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { User } from '@floway-dev/gateway-repo';
 

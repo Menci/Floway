@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest';
 
-import { serviceAccountKeyPair, userCredentials, vertexRecord } from './fixtures.ts';
 import {
   assertVertexUpstreamRecord,
   parseVertexUpstreamSnapshot,
   validateVertexManualModels,
 } from '../src/config.ts';
+import { serviceAccountKeyPair, userCredentials, vertexRecord } from './fixtures.ts';
 import { toUpstreamSnapshot } from '@floway-dev/upstream';
 
 test('a blank project falls back to the project the credentials name', async () => {

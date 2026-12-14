@@ -16,8 +16,7 @@
 
 import { resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizeCatalogEntry } from './synthesize.ts';
-import { type AddressableIdEntry, loadModelListingCatalog, type ModelListingRepo } from '@floway-dev/gateway-catalog';
-import { mergeAliasesIntoModels } from '@floway-dev/gateway-catalog';
+import { type AddressableIdEntry, loadModelListingCatalog, type ModelListingRepo, mergeAliasesIntoModels } from '@floway-dev/gateway-catalog';
 import { selectCodexAutoApprovalModel } from '@floway-dev/gateway-contracts';
 import type { User } from '@floway-dev/gateway-repo';
 import { upstreamRegistry, type CodexModelMetadata } from '@floway-dev/upstream';

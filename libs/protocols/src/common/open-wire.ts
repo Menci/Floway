@@ -8,5 +8,5 @@ type OpenWireLiteral<T> = string extends T ? T : T | (string & {});
 export type OpenWire<T> =
   T extends string ? OpenWireLiteral<T>
     : T extends readonly (infer Element)[] ? OpenWire<Element>[]
-      : T extends object ? { [Key in keyof T]: Key extends OpenWireDiscriminator ? T[Key] : OpenWire<T[Key]> }
-        : T;
+    : T extends object ? { [Key in keyof T]: Key extends OpenWireDiscriminator ? T[Key] : OpenWire<T[Key]> }
+    : T;

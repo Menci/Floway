@@ -1,6 +1,7 @@
 import { AddRegular, DeleteRegular, WarningRegular } from '@fluentui/react-icons';
 import { useId, useMemo, useState } from 'react';
 
+import { useTranslation } from '../../i18n/translation';
 import {
   baseEntryOf,
   collectDraftIssues,
@@ -19,7 +20,6 @@ import {
   type PricingEntryDraft,
   type PricingField,
 } from './pricing-model';
-import { useTranslation } from '../../i18n/translation';
 import { PRICING_AXES, type BillingMetric, type ModelKind, type ModelPricing, type ModelPricingIssue } from '@floway-dev/protocols/common';
 import { EmptyState, Dropdown, Input, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS, OutcomeMessageBar, SectionHeader, TooltipIconButton, TruncationTooltip } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';

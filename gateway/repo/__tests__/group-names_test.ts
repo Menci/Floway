@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { createSqliteTestDb } from './test-sqlite.ts';
 import { groupNameKey } from '../src/group-names.ts';
+import { createSqliteTestDb } from './test-sqlite.ts';
 
 test('group name keys have the same equality as SQLite NOCASE, including embedded NUL', async () => {
   const db = await createSqliteTestDb();

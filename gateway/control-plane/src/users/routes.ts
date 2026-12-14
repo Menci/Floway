@@ -1,7 +1,7 @@
-import { userToAdminWire, userToDirectoryWire } from './wire.ts';
 import type { changeOwnPasswordBody, createUserBody, updateOwnPreferencesBody, updateUserBody } from '../schemas.ts';
 import { generateApiKeyToken } from '../shared/api-key-tokens.ts';
 import { hashPassword, verifyPassword } from '../shared/passwords.ts';
+import { userToAdminWire, userToDirectoryWire } from './wire.ts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
 import type { ApiKey, User } from '@floway-dev/gateway-repo';

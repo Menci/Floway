@@ -1,14 +1,5 @@
 import { isEqual } from 'es-toolkit';
 
-import type {
-  HostedToolHistoryExpansion,
-  HostedToolLifecycleEvent,
-  HostedToolOutputItem,
-  HostedToolProducerContext,
-  HostedToolRegistration,
-  HostedToolSlotResult,
-  HostedToolSlotReturn,
-} from './index.ts';
 import {
   isAbortedOperationStreamError,
   toOwnedBytes,
@@ -21,14 +12,22 @@ import {
   type ExternalImageFetchResult,
 } from '../../lib/external-image-fetcher.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
+import type {
+  HostedToolHistoryExpansion,
+  HostedToolLifecycleEvent,
+  HostedToolOutputItem,
+  HostedToolProducerContext,
+  HostedToolRegistration,
+  HostedToolSlotResult,
+  HostedToolSlotReturn,
+} from './index.ts';
 import {
   getHeader,
   isStream,
   type HttpHeaders,
   type StreamReader,
 } from '@floway-dev/pipeline';
-import { sleep } from '@floway-dev/platform';
-import { dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
+import { sleep, dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
 import {
   createLazyText,
   decodeForgivingBase64,

@@ -1,6 +1,6 @@
+import type { ControlPlaneModel } from '../../api/types';
 import type { CatalogIndex } from './catalog-index';
 import { indexCatalog } from './catalog-index';
-import type { ControlPlaneModel } from '../../api/types';
 
 const realModelReachable = (
   model: ControlPlaneModel,

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { currentUsage, kimiCodeRecord, legacyUsage } from './fixture';
 import { kimiCodeWebRegistration } from '../src/index';
 import { kimiCodeWebEn } from '../src/locales/en';
+import { currentUsage, kimiCodeRecord, legacyUsage } from './fixture';
 import { upstreamWebEn } from '@floway-dev/upstream-web/locales/en';
 import { createUpstreamWebTestTranslator } from '@floway-dev/upstream-web/testing';
 

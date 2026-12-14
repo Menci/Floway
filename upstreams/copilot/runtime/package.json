@@ -19,8 +19,8 @@
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-copilot-shared": "workspace:*",
-    "oauth4webapi": "^3.8.6",
-    "uuid": "^14.0.1"
+    "oauth4webapi": "^3.8.9",
+    "uuid": "^14.0.3"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*"

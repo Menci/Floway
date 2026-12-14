@@ -1,10 +1,15 @@
-import { execFileSync } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { pipelineEslintPlugin } from '../src/eslint-pipeline.ts';
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const oxlintBin = resolve(repoRoot, 'node_modules/.bin/oxlint');
 
 interface LintCase {
   readonly filePath: string;
@@ -22,61 +27,120 @@ interface LintCaseResult {
   readonly hits: LintHit[];
 }
 
-// Resolve each path's merged ESLint flat config from the repository's
-// `eslint.config.ts` via `ESLint.calculateConfigForFile`, then run only
-// `pipeline/*` rules in pure-AST `Linter` mode. Running without TS project
-// loading keeps in-memory fixtures deterministic while still exercising real
-// file-scoping and ignore rules from `eslint.config.ts`.
+interface OxlintDiagnostic {
+  readonly code?: string;
+  readonly message: string;
+  readonly filename?: string;
+  readonly severity?: string;
+}
+
+const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const matchMessageId = (ruleName: string, message: string): string => {
+  const rule = (pipelineEslintPlugin.rules as Record<string, { meta: { messages: Record<string, string> } }>)[ruleName];
+  if (!rule) return '';
+  for (const [messageId, template] of Object.entries(rule.meta.messages)) {
+    const pattern = `^${escapeRegex(template).replace(/\\\{\\\{[^}]+\\\}\\\}/g, '[\\s\\S]+')}$`;
+    if (new RegExp(pattern).test(message)) return messageId;
+  }
+  return '';
+};
+
+const extractRuleId = (code: string | undefined): string => {
+  if (!code) return '';
+  const match = /^([^(]+)\(([^)]+)\)$/.exec(code);
+  return match ? `${match[1]}/${match[2]}` : code;
+};
+
+// Materialize each fixture case under a temporary root and run the real `oxlint`
+// binary against the `pipeline/*` overrides extracted from the repository's
+// `oxlint.config.ts`. Cases that share an exact `filePath` are split across
+// minimal batches so every case runs against its exact path while keeping the
+// full suite to a handful of native invocations.
 const lintPipelineWithRepoConfig = (cases: readonly LintCase[]): LintCaseResult[] => {
-  const runner = `
-    import { ESLint, Linter } from 'eslint';
-    let raw = '';
-    for await (const chunk of process.stdin) raw += chunk;
-    const cases = JSON.parse(raw);
-    const eslint = new ESLint({ cwd: process.cwd() });
-    const linter = new Linter();
-    const out = [];
-    for (const item of cases) {
-      const resolved = await eslint.calculateConfigForFile(item.filePath);
-      const pipelinePlugin = resolved?.plugins?.pipeline;
-      const pipelineRules = Object.fromEntries(
-        Object.entries(resolved?.rules ?? {}).filter(([name]) => name.startsWith('pipeline/')),
-      );
-      if (!pipelinePlugin || Object.keys(pipelineRules).length === 0) {
-        out.push({ fatalMessages: [], hits: [] });
-        continue;
-      }
-      const messages = linter.verify(item.code, [{
-        files: ['**/*.{ts,tsx}'],
-        languageOptions: {
-          parser: resolved.languageOptions.parser,
-          ecmaVersion: resolved.languageOptions.ecmaVersion,
-          sourceType: resolved.languageOptions.sourceType,
-          parserOptions: {
-            ecmaFeatures: resolved.languageOptions.parserOptions?.ecmaFeatures,
-          },
-        },
-        plugins: { pipeline: pipelinePlugin },
-        rules: pipelineRules,
-      }], item.filePath);
-      out.push({
-        fatalMessages: messages.filter(m => m.fatal).map(m => m.message),
-        hits: messages
-          .filter(m => m.ruleId?.startsWith('pipeline/'))
-          .map(m => ({ ruleId: m.ruleId, messageId: m.messageId, message: m.message })),
-      });
+  const results: LintCaseResult[] = Array.from({ length: cases.length }, () => ({
+    fatalMessages: [],
+    hits: [],
+  }));
+
+  const batches: Array<Map<string, { index: number; code: string }>> = [];
+  for (let index = 0; index < cases.length; index += 1) {
+    const item = cases[index]!;
+    let targetBatch = batches.find(batch => !batch.has(item.filePath));
+    if (!targetBatch) {
+      targetBatch = new Map();
+      batches.push(targetBatch);
     }
-    process.stdout.write(JSON.stringify(out));
-  `;
+    targetBatch.set(item.filePath, { index, code: item.code });
+  }
 
-  const stdout = execFileSync(process.execPath, ['--input-type=module', '-e', runner], {
-    cwd: repoRoot,
-    input: JSON.stringify(cases),
-    encoding: 'utf8',
-    maxBuffer: 4 * 1024 * 1024,
-  });
+  const repoConfigUrl = pathToFileURL(resolve(repoRoot, 'oxlint.config.ts')).href;
+  const pipelinePluginPath = resolve(repoRoot, 'tools/src/eslint-pipeline.ts');
 
-  return JSON.parse(stdout) as LintCaseResult[];
+  for (const batch of batches) {
+    const tempRoot = realpathSync(mkdtempSync(join(tmpdir(), 'floway-oxlint-pipeline-')));
+    try {
+      const configPath = join(tempRoot, 'oxlint.config.mjs');
+      writeFileSync(configPath, `
+import repoConfig from ${JSON.stringify(repoConfigUrl)};
+
+const pipelineOverrides = (repoConfig.overrides ?? [])
+  .filter(override => Object.keys(override.rules ?? {}).some(name => name.startsWith('pipeline/')))
+  .map(override => ({
+    files: override.files,
+    ...(override.excludeFiles ? { excludeFiles: override.excludeFiles } : {}),
+    jsPlugins: [{ name: 'pipeline', specifier: ${JSON.stringify(pipelinePluginPath)} }],
+    rules: Object.fromEntries(
+      Object.entries(override.rules ?? {}).filter(([name]) => name.startsWith('pipeline/')),
+    ),
+  }));
+
+export default {
+  options: { typeAware: false },
+  categories: { correctness: 'off' },
+  plugins: [],
+  overrides: pipelineOverrides,
+};
+`, 'utf8');
+
+      const relFiles: string[] = [];
+      for (const [filePath, { code }] of batch) {
+        const absFile = join(tempRoot, filePath);
+        mkdirSync(dirname(absFile), { recursive: true });
+        writeFileSync(absFile, code, 'utf8');
+        relFiles.push(filePath);
+      }
+
+      const proc = spawnSync(oxlintBin, ['--config', configPath, '--format', 'json', ...relFiles], {
+        cwd: tempRoot,
+        encoding: 'utf8',
+        maxBuffer: 8 * 1024 * 1024,
+      });
+
+      if (proc.error) throw proc.error;
+      const parsed = JSON.parse(proc.stdout) as { diagnostics?: OxlintDiagnostic[] };
+      for (const diag of parsed.diagnostics ?? []) {
+        const normalizedFile = diag.filename?.replaceAll('\\', '/').replace(/^\.\//, '') ?? '';
+        const entry = batch.get(normalizedFile);
+        if (!entry) continue;
+        const ruleId = extractRuleId(diag.code);
+        if (!ruleId.startsWith('pipeline/')) {
+          results[entry.index]!.fatalMessages.push(diag.message);
+          continue;
+        }
+        const ruleName = ruleId.slice('pipeline/'.length);
+        results[entry.index]!.hits.push({
+          ruleId,
+          messageId: matchMessageId(ruleName, diag.message),
+          message: diag.message,
+        });
+      }
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  }
+
+  return results;
 };
 
 const stageFixture = 'gateway/data-plane/src/pipelines/chat/openai-responses/stages/__pipeline-lint-fixture__.ts';

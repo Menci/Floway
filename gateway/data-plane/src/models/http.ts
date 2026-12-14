@@ -4,12 +4,12 @@
 // the client's own telemetry headers, while every other caller receives
 // Floway's public OpenAI/Anthropic superset.
 
-import { serveGeminiModels } from './gemini.ts';
-import { isOmpUserAgent, toOmpCatalog } from './omp-catalog.ts';
-import { isPiUserAgent, toPiCatalog } from './pi-catalog.ts';
 import { isCodexUserAgent } from '../codex/catalog.ts';
 import { loadCodexCatalog } from '../codex/models.ts';
 import { toInternalDebugError } from '../shared/internal-error.ts';
+import { serveGeminiModels } from './gemini.ts';
+import { isOmpUserAgent, toOmpCatalog } from './omp-catalog.ts';
+import { isPiUserAgent, toPiCatalog } from './pi-catalog.ts';
 import { agentSetupProviderSchema, InvalidAgentSetupEndpointError, normalizeAgentSetupEndpoint } from '@floway-dev/gateway-agent-setup-shared';
 import { loadModels } from '@floway-dev/gateway-catalog';
 import {

@@ -1,8 +1,11 @@
 diff --git a/lib/components/AreaChart/AreaChart.js b/lib/components/AreaChart/AreaChart.js
-index 1000ec66f9f2447b572ced78f9b106da400a6edc..6cdc4a36c694f159ea6b109a62ba465b6931b7af 100644
+index 51cff8d..e57e9d0 100644
 --- a/lib/components/AreaChart/AreaChart.js
 +++ b/lib/components/AreaChart/AreaChart.js
-@@ -909,9 +909,9 @@ export const AreaChart = /*#__PURE__*/ React.forwardRef((props, forwardedRef)=>{
+@@ -927,12 +927,12 @@ export const AreaChart = /*#__PURE__*/ React.forwardRef((props, forwardedRef)=>{
+             children: (props)=>{
+                 _xAxisRectScale = props.xScale;
+                 const ticks = _xAxisRectScale.ticks();
 -                const width1 = _xAxisRectScale(ticks[ticks.length - 1]);
 +                const width1 = _xAxisRectScale.range()[1];
                  const rectHeight = props.containerHeight - _margins.top;
@@ -16,7 +19,7 @@ index 1000ec66f9f2447b572ced78f9b106da400a6edc..6cdc4a36c694f159ea6b109a62ba465b
                      onMouseMove: (event)=>_onRectMouseMove(event),
                      onMouseOut: _onRectMouseOut,
 diff --git a/lib/components/CommonComponents/CartesianChart.js b/lib/components/CommonComponents/CartesianChart.js
-index 1ac969766a34f8da2957812edd55b935d9de8985..fe60b9e60cf2214c59d290ada5a4f5bd331bfd9a 100644
+index a52ac18..5483599 100644
 --- a/lib/components/CommonComponents/CartesianChart.js
 +++ b/lib/components/CommonComponents/CartesianChart.js
 @@ -56,7 +56,7 @@ const DEFAULT_MARGIN_NO_TICKS = 20;
@@ -29,13 +32,13 @@ index 1ac969766a34f8da2957812edd55b935d9de8985..fe60b9e60cf2214c59d290ada5a4f5bd
          if (props.showYAxisLables) {
              const maxYAxisLabelLength = calculateMaxYAxisLabelLength(classes.yAxis);
 diff --git a/lib/components/LineChart/LineChart.js b/lib/components/LineChart/LineChart.js
-index 3eb0732414a7275dd80bfb99600e29fe7e5fd591..b06012be98f24092ad3a5d28f5c8015c7b6cb8ad 100644
+index 7aefde9..315dc93 100644
 --- a/lib/components/LineChart/LineChart.js
 +++ b/lib/components/LineChart/LineChart.js
-@@ -441,7 +441,9 @@ const PATH_MULTIPLY_SIZE = 2.5;
+@@ -430,7 +430,9 @@ const PATH_MULTIPLY_SIZE = 2.5;
+                     const supportsTextMode = _points[i].lineOptions?.mode?.includes('text');
                      const text = _points[i].data[0].text;
                      const targetElement = document.getElementById(circleId);
-                     var _points_i_data__text;
 -                    pointsForLine.push(/*#__PURE__*/ React.createElement(React.Fragment, null, /*#__PURE__*/ React.createElement(React.Fragment, {
 +                    pointsForLine.push(/*#__PURE__*/ React.createElement(React.Fragment, {
 +                        key: `${circleId}_single`
@@ -43,18 +46,18 @@ index 3eb0732414a7275dd80bfb99600e29fe7e5fd591..b06012be98f24092ad3a5d28f5c8015c
                          key: `${circleId}_fragment`
                      }, /*#__PURE__*/ React.createElement("circle", {
                          id: circleId,
-@@ -636,7 +638,9 @@ const PATH_MULTIPLY_SIZE = 2.5;
+@@ -614,7 +616,9 @@ const PATH_MULTIPLY_SIZE = 2.5;
+                     if (isPlottable(xPoint1, yPoint1)) {
                          const path = _getPath(xPoint1, yPoint1, circleId, j, false, _points[i].index);
                          const targetElement = document.getElementById(circleId);
-                         var _points_i_data__text1;
--                        pointsForLine.push(((_points_i_lineOptions15 = _points[i].lineOptions) === null || _points_i_lineOptions15 === void 0 ? void 0 : (_points_i_lineOptions_mode3 = _points_i_lineOptions15.mode) === null || _points_i_lineOptions_mode3 === void 0 ? void 0 : _points_i_lineOptions_mode3.includes('markers')) || supportsTextMode ? /*#__PURE__*/ React.createElement(React.Fragment, null, /*#__PURE__*/ React.createElement("circle", {
-+                        pointsForLine.push(((_points_i_lineOptions15 = _points[i].lineOptions) === null || _points_i_lineOptions15 === void 0 ? void 0 : (_points_i_lineOptions_mode3 = _points_i_lineOptions15.mode) === null || _points_i_lineOptions_mode3 === void 0 ? void 0 : _points_i_lineOptions_mode3.includes('markers')) || supportsTextMode ? /*#__PURE__*/ React.createElement(React.Fragment, {
+-                        pointsForLine.push(_points[i].lineOptions?.mode?.includes('markers') || supportsTextMode ? /*#__PURE__*/ React.createElement(React.Fragment, null, /*#__PURE__*/ React.createElement("circle", {
++                        pointsForLine.push(_points[i].lineOptions?.mode?.includes('markers') || supportsTextMode ? /*#__PURE__*/ React.createElement(React.Fragment, {
 +                            key: `${circleId}_marker`
 +                        }, /*#__PURE__*/ React.createElement("circle", {
                              id: circleId,
                              key: circleId,
                              r: calculateMarkerRadius({
-@@ -958,7 +962,7 @@ const PATH_MULTIPLY_SIZE = 2.5;
+@@ -926,7 +930,7 @@ const PATH_MULTIPLY_SIZE = 2.5;
          });
      }
      // Helper function to update highlight circle, vertical line, and callout for large datasets
@@ -63,7 +66,7 @@ index 3eb0732414a7275dd80bfb99600e29fe7e5fd591..b06012be98f24092ad3a5d28f5c8015c
          // Check if this point is plottable. If not, close the popover and return.
          const xPoint = _xAxisScale(pointToHighlight.x);
          const yPoint = yScale(pointToHighlight.y);
-@@ -967,15 +971,24 @@ const PATH_MULTIPLY_SIZE = 2.5;
+@@ -935,15 +939,24 @@ const PATH_MULTIPLY_SIZE = 2.5;
          }
          const found = findCalloutPoints(calloutPointsRef.current, pointToHighlight.x);
          const pointToHighlightUpdated = nearestCircleToHighlight === null || nearestCircleToHighlight !== null && pointToHighlight !== null && (nearestCircleToHighlight.x !== pointToHighlight.x || nearestCircleToHighlight.y !== pointToHighlight.y);
@@ -91,7 +94,7 @@ index 3eb0732414a7275dd80bfb99600e29fe7e5fd591..b06012be98f24092ad3a5d28f5c8015c
              setStackCalloutProps(found);
              setYValueHover(found.values);
              setDataPointCalloutProps(found);
-@@ -1046,7 +1059,7 @@ const PATH_MULTIPLY_SIZE = 2.5;
+@@ -1014,7 +1027,7 @@ const PATH_MULTIPLY_SIZE = 2.5;
          const { xAxisCalloutData } = lineChartData[linenumber].data[index];
          const formattedDate = xPointToHighlight instanceof Date ? formatDateToLocaleString(xPointToHighlight, props.culture, props.useUTC) : xPointToHighlight;
          const pointToHighlight = lineChartData[linenumber].data[index];
@@ -101,10 +104,10 @@ index 3eb0732414a7275dd80bfb99600e29fe7e5fd591..b06012be98f24092ad3a5d28f5c8015c
      function _handleFocus(event, lineId, x, xAxisCalloutData, circleId, targetElement, xAxisCalloutAccessibilityData) {
          _uniqueCallOutID = circleId;
 diff --git a/lib/utilities/utilities.js b/lib/utilities/utilities.js
-index 0b5acb8f82a4655b3d6d59eafe123567738cb08d..a43c04ad7bde922589d25c0fc98d6b4119c66f4f 100644
+index ec7cbb0..08159d9 100644
 --- a/lib/utilities/utilities.js
 +++ b/lib/utilities/utilities.js
-@@ -323,7 +323,10 @@ export function getDateFormatLevel(date, useUTC) {
+@@ -322,7 +322,10 @@ export function getDateFormatLevel(date, useUTC) {
      ]).range([
          domainNRangeValues.rStartValue,
          domainNRangeValues.rEndValue
@@ -113,10 +116,10 @@ index 0b5acb8f82a4655b3d6d59eafe123567738cb08d..a43c04ad7bde922589d25c0fc98d6b41
 +    if (!tickParams.tickValues) {
 +        xAxisScale.nice();
 +    }
-     let tickCount = xAxisCount !== null && xAxisCount !== void 0 ? xAxisCount : 6;
+     let tickCount = xAxisCount ?? 6;
      let lowestFormatLevel = 100;
      let highestFormatLevel = -1;
-@@ -1115,7 +1118,7 @@ export const wrapContent = (content, id, maxWidth)=>{
+@@ -1112,7 +1115,7 @@ export const wrapContent = (content, id, maxWidth)=>{
              ...tickValues,
              lDate
          ]);
@@ -125,11 +128,14 @@ index 0b5acb8f82a4655b3d6d59eafe123567738cb08d..a43c04ad7bde922589d25c0fc98d6b41
              const xPadding = getDomainPaddingForMarkers(sDate.getTime(), lDate.getTime());
              sDate = new Date(sDate.getTime() - xPadding.start);
              lDate = new Date(lDate.getTime() + xPadding.end);
-diff --git a/lib-commonjs/components/AreaChart/AreaChart.js b/lib-commonjs/components/AreaChart/AreaChart.js
-index 5204125c8498f697d3673b3017ec7e6cbbbe960e..d44cf7a974d14d42e79528051f049fedee2e5ea8 100644
---- a/lib-commonjs/components/AreaChart/AreaChart.js
-+++ b/lib-commonjs/components/AreaChart/AreaChart.js
-@@ -915,9 +915,9 @@ const AreaChart = /*#__PURE__*/ _react.forwardRef((props, forwardedRef)=>{
+diff --git a/lib-commonjs/components/AreaChart/AreaChart.cjs b/lib-commonjs/components/AreaChart/AreaChart.cjs
+index 8d3f43c..499b4be 100644
+--- a/lib-commonjs/components/AreaChart/AreaChart.cjs
++++ b/lib-commonjs/components/AreaChart/AreaChart.cjs
+@@ -933,12 +933,12 @@ const AreaChart = /*#__PURE__*/ _react.forwardRef((props, forwardedRef)=>{
+             children: (props)=>{
+                 _xAxisRectScale = props.xScale;
+                 const ticks = _xAxisRectScale.ticks();
 -                const width1 = _xAxisRectScale(ticks[ticks.length - 1]);
 +                const width1 = _xAxisRectScale.range()[1];
                  const rectHeight = props.containerHeight - _margins.top;
@@ -142,10 +148,10 @@ index 5204125c8498f697d3673b3017ec7e6cbbbe960e..d44cf7a974d14d42e79528051f049fed
                      fill: 'transparent',
                      onMouseMove: (event)=>_onRectMouseMove(event),
                      onMouseOut: _onRectMouseOut,
-diff --git a/lib-commonjs/components/CommonComponents/CartesianChart.js b/lib-commonjs/components/CommonComponents/CartesianChart.js
-index bcf76c184cfe345e19d58fb199b478c4005539b1..d6873b1f11fd056ed5e648f842ddd1c0ef688a69 100644
---- a/lib-commonjs/components/CommonComponents/CartesianChart.js
-+++ b/lib-commonjs/components/CommonComponents/CartesianChart.js
+diff --git a/lib-commonjs/components/CommonComponents/CartesianChart.cjs b/lib-commonjs/components/CommonComponents/CartesianChart.cjs
+index 66ca340..4b85f99 100644
+--- a/lib-commonjs/components/CommonComponents/CartesianChart.cjs
++++ b/lib-commonjs/components/CommonComponents/CartesianChart.cjs
 @@ -64,7 +64,7 @@ const CartesianChart = /*#__PURE__*/ _react.forwardRef(({ hideTickOverlap = true
          axis: 'horizontal'
      });
@@ -155,14 +161,14 @@ index bcf76c184cfe345e19d58fb199b478c4005539b1..d6873b1f11fd056ed5e648f842ddd1c0
          _fitParentContainer();
          if (props.showYAxisLables) {
              const maxYAxisLabelLength = calculateMaxYAxisLabelLength(classes.yAxis);
-diff --git a/lib-commonjs/components/LineChart/LineChart.js b/lib-commonjs/components/LineChart/LineChart.js
-index 9aa30c4008883b4910888cfeb3c4b2d9858f8efd..5a8be851afc1139c6268952699e986e5967cb150 100644
---- a/lib-commonjs/components/LineChart/LineChart.js
-+++ b/lib-commonjs/components/LineChart/LineChart.js
-@@ -446,7 +446,9 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
+diff --git a/lib-commonjs/components/LineChart/LineChart.cjs b/lib-commonjs/components/LineChart/LineChart.cjs
+index 91a7ec5..b07d69f 100644
+--- a/lib-commonjs/components/LineChart/LineChart.cjs
++++ b/lib-commonjs/components/LineChart/LineChart.cjs
+@@ -435,7 +435,9 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
+                     const supportsTextMode = _points[i].lineOptions?.mode?.includes('text');
                      const text = _points[i].data[0].text;
                      const targetElement = document.getElementById(circleId);
-                     var _points_i_data__text;
 -                    pointsForLine.push(/*#__PURE__*/ _react.createElement(_react.Fragment, null, /*#__PURE__*/ _react.createElement(_react.Fragment, {
 +                    pointsForLine.push(/*#__PURE__*/ _react.createElement(_react.Fragment, {
 +                        key: `${circleId}_single`
@@ -170,18 +176,18 @@ index 9aa30c4008883b4910888cfeb3c4b2d9858f8efd..5a8be851afc1139c6268952699e986e5
                          key: `${circleId}_fragment`
                      }, /*#__PURE__*/ _react.createElement("circle", {
                          id: circleId,
-@@ -641,7 +643,9 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
+@@ -619,7 +621,9 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
+                     if ((0, _index1.isPlottable)(xPoint1, yPoint1)) {
                          const path = _getPath(xPoint1, yPoint1, circleId, j, false, _points[i].index);
                          const targetElement = document.getElementById(circleId);
-                         var _points_i_data__text1;
--                        pointsForLine.push(((_points_i_lineOptions15 = _points[i].lineOptions) === null || _points_i_lineOptions15 === void 0 ? void 0 : (_points_i_lineOptions_mode3 = _points_i_lineOptions15.mode) === null || _points_i_lineOptions_mode3 === void 0 ? void 0 : _points_i_lineOptions_mode3.includes('markers')) || supportsTextMode ? /*#__PURE__*/ _react.createElement(_react.Fragment, null, /*#__PURE__*/ _react.createElement("circle", {
-+                        pointsForLine.push(((_points_i_lineOptions15 = _points[i].lineOptions) === null || _points_i_lineOptions15 === void 0 ? void 0 : (_points_i_lineOptions_mode3 = _points_i_lineOptions15.mode) === null || _points_i_lineOptions_mode3 === void 0 ? void 0 : _points_i_lineOptions_mode3.includes('markers')) || supportsTextMode ? /*#__PURE__*/ _react.createElement(_react.Fragment, {
+-                        pointsForLine.push(_points[i].lineOptions?.mode?.includes('markers') || supportsTextMode ? /*#__PURE__*/ _react.createElement(_react.Fragment, null, /*#__PURE__*/ _react.createElement("circle", {
++                        pointsForLine.push(_points[i].lineOptions?.mode?.includes('markers') || supportsTextMode ? /*#__PURE__*/ _react.createElement(_react.Fragment, {
 +                            key: `${circleId}_marker`
 +                        }, /*#__PURE__*/ _react.createElement("circle", {
                              id: circleId,
                              key: circleId,
                              r: (0, _index1.calculateMarkerRadius)({
-@@ -963,7 +967,7 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
+@@ -931,7 +935,7 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
          });
      }
      // Helper function to update highlight circle, vertical line, and callout for large datasets
@@ -190,7 +196,7 @@ index 9aa30c4008883b4910888cfeb3c4b2d9858f8efd..5a8be851afc1139c6268952699e986e5
          // Check if this point is plottable. If not, close the popover and return.
          const xPoint = _xAxisScale(pointToHighlight.x);
          const yPoint = yScale(pointToHighlight.y);
-@@ -972,15 +976,24 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
+@@ -940,15 +944,24 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
          }
          const found = (0, _index1.findCalloutPoints)(calloutPointsRef.current, pointToHighlight.x);
          const pointToHighlightUpdated = nearestCircleToHighlight === null || nearestCircleToHighlight !== null && pointToHighlight !== null && (nearestCircleToHighlight.x !== pointToHighlight.x || nearestCircleToHighlight.y !== pointToHighlight.y);
@@ -218,7 +224,7 @@ index 9aa30c4008883b4910888cfeb3c4b2d9858f8efd..5a8be851afc1139c6268952699e986e5
              setStackCalloutProps(found);
              setYValueHover(found.values);
              setDataPointCalloutProps(found);
-@@ -1051,7 +1064,7 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
+@@ -1019,7 +1032,7 @@ const LineChart = /*#__PURE__*/ _react.forwardRef(({ isCalloutForStack = true, .
          const { xAxisCalloutData } = lineChartData[linenumber].data[index];
          const formattedDate = xPointToHighlight instanceof Date ? (0, _chartutilities.formatDateToLocaleString)(xPointToHighlight, props.culture, props.useUTC) : xPointToHighlight;
          const pointToHighlight = lineChartData[linenumber].data[index];
@@ -227,11 +233,11 @@ index 9aa30c4008883b4910888cfeb3c4b2d9858f8efd..5a8be851afc1139c6268952699e986e5
      };
      function _handleFocus(event, lineId, x, xAxisCalloutData, circleId, targetElement, xAxisCalloutAccessibilityData) {
          _uniqueCallOutID = circleId;
-diff --git a/lib-commonjs/utilities/utilities.js b/lib-commonjs/utilities/utilities.js
-index 5c6ff58f9d48df22a503c82b4917824813927d8f..990b9a9f2944ddd0cf3654e631f13b79f55fda0e 100644
---- a/lib-commonjs/utilities/utilities.js
-+++ b/lib-commonjs/utilities/utilities.js
-@@ -567,7 +567,10 @@ function createDateXAxis(xAxisParams, tickParams, culture, options, timeFormatLo
+diff --git a/lib-commonjs/utilities/utilities.cjs b/lib-commonjs/utilities/utilities.cjs
+index b35f862..2c94996 100644
+--- a/lib-commonjs/utilities/utilities.cjs
++++ b/lib-commonjs/utilities/utilities.cjs
+@@ -566,7 +566,10 @@ function createDateXAxis(xAxisParams, tickParams, culture, options, timeFormatLo
      ]).range([
          domainNRangeValues.rStartValue,
          domainNRangeValues.rEndValue
@@ -240,10 +246,10 @@ index 5c6ff58f9d48df22a503c82b4917824813927d8f..990b9a9f2944ddd0cf3654e631f13b79
 +    if (!tickParams.tickValues) {
 +        xAxisScale.nice();
 +    }
-     let tickCount = xAxisCount !== null && xAxisCount !== void 0 ? xAxisCount : 6;
+     let tickCount = xAxisCount ?? 6;
      let lowestFormatLevel = 100;
      let highestFormatLevel = -1;
-@@ -1240,7 +1243,7 @@ function domainRangeOfDateForAreaLineScatterVerticalBarCharts(points, margins, w
+@@ -1237,7 +1240,7 @@ function domainRangeOfDateForAreaLineScatterVerticalBarCharts(points, margins, w
              ...tickValues,
              lDate
          ]);

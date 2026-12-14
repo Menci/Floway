@@ -1,8 +1,3 @@
-import { parseGeminiGenerateContentCountTokensHttpStage } from './stages/parse-http.ts';
-import {
-  geminiGenerateContentCountTokensTargetPicker,
-  routeGeminiGenerateContentCountTokensTargetStage,
-} from './stages/route-target.ts';
 import {
   createEncodeProtocolResponseStage,
   createResolveCandidatesStage,
@@ -30,6 +25,11 @@ import {
   geminiGenerateContentUnsupportedModelError,
 } from '../lib/errors.ts';
 import { geminiGenerateContentCountTokensTarget } from '../target.ts';
+import { parseGeminiGenerateContentCountTokensHttpStage } from './stages/parse-http.ts';
+import {
+  geminiGenerateContentCountTokensTargetPicker,
+  routeGeminiGenerateContentCountTokensTargetStage,
+} from './stages/route-target.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 

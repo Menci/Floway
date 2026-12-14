@@ -4,8 +4,8 @@ import { join } from 'node:path';
 
 import { expect, test } from 'vitest';
 
-import { SENTINEL_KEY, SHIM_BIN, backupFiles, bothConfig, claudeConfig, codexConfigPath, codexTokenPath, hostPwsh, installerChildPid, installerMarker, makeWorkspace, modelServer, placeFakeClaude, powerShellCallerSurvivalPath, processExists, readSettings, runPowerShellInstaller, runShellInstaller, runShellInstallerWithAmbientKey, settingsPathFor, shellBody, shellEntry, stagedFiles } from './harness';
 import { renderShellPrefix } from '../../../src/render.ts';
+import { SENTINEL_KEY, SHIM_BIN, backupFiles, bothConfig, claudeConfig, codexConfigPath, codexTokenPath, hostPwsh, installerChildPid, installerMarker, makeWorkspace, modelServer, placeFakeClaude, powerShellCallerSurvivalPath, processExists, readSettings, runPowerShellInstaller, runShellInstaller, runShellInstallerWithAmbientKey, settingsPathFor, shellBody, shellEntry, stagedFiles } from './harness';
 
 test('unrelated settings and env keys are preserved', { timeout: 180_000 }, async () => {
   const ws = makeWorkspace();

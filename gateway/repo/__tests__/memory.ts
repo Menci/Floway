@@ -1,5 +1,3 @@
-import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
-import { partitionTelemetryOverviewRecords } from './telemetry-overview-oracle.ts';
 import { normalizeDisabledPublicModelIds } from '../src/disabled-public-models.ts';
 import { groupNameKey } from '../src/group-names.ts';
 import { AUTOMATIC_REFRESH_INTERVAL_MS, storedModelErrorMessage } from '../src/models-cache-contract.ts';
@@ -84,6 +82,8 @@ import type {
   UsersRepo,
 } from '../src/types.ts';
 import { serializeStoredState } from '../src/upstreams/json.ts';
+import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
+import { partitionTelemetryOverviewRecords } from './telemetry-overview-oracle.ts';
 import {
   accessScopeDepth,
   accessScopeKey,
@@ -1516,7 +1516,7 @@ class MemoryUpstreamModelsRepo implements UpstreamModelsRepo {
   }): Promise<ResolvedUpstreamModelMatch[]> {
     const modelIds = [...new Set(input.modelIds.filter(id => id.length > 0))];
     if (modelIds.length === 0) return Promise.resolve([]);
-    if (input.upstreamIds !== null && input.upstreamIds.length === 0) return Promise.resolve([]);
+    if (input.upstreamIds?.length === 0) return Promise.resolve([]);
 
     const modelIdSet = new Set(modelIds);
     const orderedUpstreams = this.sortedUpstreams(input.upstreamIds);

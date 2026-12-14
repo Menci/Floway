@@ -1,8 +1,8 @@
-import { TranslateInputException } from './input-error.ts';
-import { isPlainJSONObject, parseJSONObject, sameJSONValue } from './json/object.ts';
 import type { RestoredAssistantTurn } from '../composition/reading.ts';
 import type { IRInputTurnWithCallIds } from '../composition/request/call-ids.ts';
 import type { IRInputRequestHeader, IRInputTool } from '../ir/input/types.ts';
+import { TranslateInputException } from './input-error.ts';
+import { isPlainJSONObject, parseJSONObject, sameJSONValue } from './json/object.ts';
 import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
 const ENVELOPE_KEY = 'arguments';

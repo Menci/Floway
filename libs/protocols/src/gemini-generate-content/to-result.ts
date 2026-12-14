@@ -1,7 +1,7 @@
+import type { ProtocolFrame } from '../common/index.ts';
 import { isGeminiGenerateContentErrorEvent } from './error.ts';
 import type { GeminiGenerateContentStreamEvent } from './index.ts';
 import { isGeminiGenerateContentTerminalFinishReason, reassembleGeminiGenerateContentEvents } from './reassemble.ts';
-import type { ProtocolFrame } from '../common/index.ts';
 
 export const GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE = 'Gemini generateContent stream ended without a terminal event.';
 

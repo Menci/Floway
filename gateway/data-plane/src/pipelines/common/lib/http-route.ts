@@ -1,9 +1,9 @@
-import type { HostErrorRenderer } from './errors.ts';
 import type {
   GatewayServices,
   InboundHttpRequest,
   InboundHttpResponse,
 } from '../space.ts';
+import type { HostErrorRenderer } from './errors.ts';
 import type { CompiledPipeline, Pipeline } from '@floway-dev/pipeline';
 
 export interface GatewayHttpRoute {

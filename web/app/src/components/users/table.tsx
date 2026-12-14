@@ -1,9 +1,9 @@
 import { DeleteRegular, EditRegular, KeyRegular } from '@fluentui/react-icons';
 
-import { UserIdentity } from './identity';
 import type { ControlPlaneGroup, ControlPlaneUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { GroupMemberships } from '../groups/memberships';
+import { UserIdentity } from './identity';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, shortDate } from '@floway-dev/web-lib';
 import {

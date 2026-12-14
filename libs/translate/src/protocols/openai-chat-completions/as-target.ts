@@ -1,12 +1,12 @@
-import { readOpenAIChatCompletionsErrorBody } from './as-target/error.ts';
-import { readOpenAIChatCompletionsEvents } from './as-target/events.ts';
-import { openaiChatCompletionsPayloadFromSegments } from './as-target/segmented-request.ts';
 import type { TargetProtocol } from '../../composition/index.ts';
 import type { RestoredAssistantTurn } from '../../composition/reading.ts';
 import { assignCallIds, type IRInputToolResultItemWithCallId, type PendingCall } from '../../composition/request/call-ids.ts';
 import { allocateToolNames, type ToolNameContext } from '../../composition/request/tool-names.ts';
 import type { InputAssistantTurnFor } from '../../round-trip/input-assistant-turn.ts';
 import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
+import { readOpenAIChatCompletionsErrorBody } from './as-target/error.ts';
+import { readOpenAIChatCompletionsEvents } from './as-target/events.ts';
+import { openaiChatCompletionsPayloadFromSegments } from './as-target/segmented-request.ts';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 

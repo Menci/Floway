@@ -1,25 +1,4 @@
 import {
-  projectAnthropicMessagesAffinityIngress,
-  unwrapAnthropicMessagesAffinity,
-} from './lib/affinity.ts';
-import {
-  operationErrorToAnthropicMessagesErrorEvent,
-  renderAnthropicMessagesHostError,
-  anthropicMessagesMissingModelError,
-  anthropicMessagesRoutingUnavailableError,
-  anthropicMessagesUnsupportedModelError,
-} from './lib/errors.ts';
-import { anthropicMessagesGenerateTargetPicker } from './lib/shape.ts';
-import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
-import { collectAnthropicMessagesStreamStage } from './stages/collect-stream.ts';
-import { encodeAnthropicMessagesResponseStage } from './stages/encode-protocol-response.ts';
-import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
-import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
-import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
-import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
-import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
-import { anthropicMessagesTarget } from './target.ts';
-import {
   createInboundEarlyStreamStage,
   createResolveCandidatesStage,
   defineHttpRoute,
@@ -40,6 +19,27 @@ import {
 import { geminiGenerateContentTarget } from '../gemini-generate-content/target.ts';
 import { openaiChatCompletionsTarget } from '../openai-chat-completions/target.ts';
 import { openaiResponsesTarget } from '../openai-responses/target.ts';
+import {
+  projectAnthropicMessagesAffinityIngress,
+  unwrapAnthropicMessagesAffinity,
+} from './lib/affinity.ts';
+import {
+  operationErrorToAnthropicMessagesErrorEvent,
+  renderAnthropicMessagesHostError,
+  anthropicMessagesMissingModelError,
+  anthropicMessagesRoutingUnavailableError,
+  anthropicMessagesUnsupportedModelError,
+} from './lib/errors.ts';
+import { anthropicMessagesGenerateTargetPicker } from './lib/shape.ts';
+import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
+import { collectAnthropicMessagesStreamStage } from './stages/collect-stream.ts';
+import { encodeAnthropicMessagesResponseStage } from './stages/encode-protocol-response.ts';
+import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
+import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
+import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
+import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
+import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
+import { anthropicMessagesTarget } from './target.ts';
 import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 

@@ -1,6 +1,6 @@
+import type { ControlPlaneModel } from '../../api/types';
 import type { CatalogIndex } from './catalog-index';
 import { reachableTargets } from './reachability';
-import type { ControlPlaneModel } from '../../api/types';
 import { ALIAS_RULE_BADGE_FIELDS, formatAliasRuleBadges, type AliasRuleBadge, type AliasRuleBadgeField, type AliasTarget } from '@floway-dev/protocols/common';
 
 export type ModelChipBadge =

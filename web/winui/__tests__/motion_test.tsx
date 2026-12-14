@@ -3,8 +3,8 @@ import { StrictMode, useCallback, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { fluentComponents } from '../src/fluent';
-import { renderInApp } from './testing/render';
 import { NavSelectionIndicator } from '../src/winui/nav-selection-indicator';
+import { renderInApp } from './testing/render';
 import { stubMatchMedia } from '@floway-dev/web-lib/testing';
 
 interface ScheduledAnimation {

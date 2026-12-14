@@ -1,4 +1,5 @@
 import type { accessRecordBody, reorderAccessRecordsBody, resolveAccessBody } from '../schemas.ts';
+import { userToAdminWire } from '../users/wire.ts';
 import {
   canAuditPrincipal,
   hasPermissionAuditTarget,
@@ -6,7 +7,6 @@ import {
   type PermissionAuditContext,
   permissionAuditVisiblePrincipals,
 } from './permission-audit.ts';
-import { userToAdminWire } from '../users/wire.ts';
 import { resolveEffectiveAssignments, AccessRecordConflictError } from '@floway-dev/gateway-access-control';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
 import { getRepo } from '@floway-dev/gateway-repo';

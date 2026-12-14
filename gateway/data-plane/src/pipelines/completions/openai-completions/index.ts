@@ -1,6 +1,3 @@
-import { openaiCompletionsUsageOptions } from './lib/usage.ts';
-import { encodeOpenAICompletionsResponseStage } from './stages/encode-protocol-response.ts';
-import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import {
   createDispatchUpstreamStage,
   createEarlyStreamStage,
@@ -19,6 +16,9 @@ import {
   renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
+import { openaiCompletionsUsageOptions } from './lib/usage.ts';
+import { encodeOpenAICompletionsResponseStage } from './stages/encode-protocol-response.ts';
+import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import {
   compose,
   defineSpace,

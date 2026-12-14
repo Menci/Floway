@@ -1,7 +1,7 @@
-import type { UsageFilters, UsageGroupBy, UsageMetric, UsageRange } from './types';
 import { parseDashboardRange, serializeDashboardRange } from '../telemetry/dashboard-time';
 import { clearGroupedTelemetryFilters } from '../telemetry/filter-state';
 import { parseHiddenSeries, serializeHiddenSeries } from '../telemetry/hidden-series-url';
+import type { UsageFilters, UsageGroupBy, UsageMetric, UsageRange } from './types';
 import { oneOf, repeatedValues } from '@floway-dev/web-lib';
 
 export interface UsageUrlState {

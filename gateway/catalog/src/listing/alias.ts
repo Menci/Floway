@@ -34,8 +34,8 @@
 // reason both rows would have been present). The real entry is removed
 // at the `mergeAliasesIntoModels` step.
 
-import type { AddressableIdEntry } from './addressable.ts';
 import type { InternalAliasedFrom, InternalModel } from '../upstreams/catalog.ts';
+import type { AddressableIdEntry } from './addressable.ts';
 import type { ModelAliasRecord } from '@floway-dev/gateway-repo';
 import { composeAliasDisplayName } from '@floway-dev/protocols/common';
 import type { AliasTarget, AnnouncedMetadata, ChatModelInfo, ModelEndpointKey, ModelEndpoints, OpaqueBlobCompatibilityScope, PublicModelLimits } from '@floway-dev/protocols/common';

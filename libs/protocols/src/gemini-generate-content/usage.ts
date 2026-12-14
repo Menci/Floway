@@ -1,6 +1,6 @@
+import { billableServiceTier, splitInclusiveInputTokens, type BillableUsage } from '../common/usage.ts';
 import { isGeminiGenerateContentErrorEvent } from './error.ts';
 import type { GeminiGenerateContentStreamEvent, GeminiGenerateContentUsageMetadata } from './index.ts';
-import { billableServiceTier, splitInclusiveInputTokens, type BillableUsage } from '../common/usage.ts';
 
 // Gemini's usage buckets add up as
 //   totalTokenCount = promptTokenCount + candidatesTokenCount + toolUsePromptTokenCount + thoughtsTokenCount

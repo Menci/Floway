@@ -1,6 +1,5 @@
 import { test } from 'vitest';
 
-import { byteChunks, collectAsync, hangingByteChunks } from './test-utils.ts';
 import {
   decodeSSEFrames,
   decodeTargetStreamFrames,
@@ -9,6 +8,7 @@ import {
   type StreamResult,
 } from '../../src/common/decode-stream.ts';
 import { type SseFrame, sseFrame, sseRawFrame } from '../../src/common/sse.ts';
+import { byteChunks, collectAsync, hangingByteChunks } from './test-utils.ts';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 test('decodeSSEFrames decodes split multi-byte UTF-8 and flushes a trailing data line without a blank line', async () => {

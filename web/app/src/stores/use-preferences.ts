@@ -1,5 +1,5 @@
-import { useAuthStore } from './auth-store';
 import { updateOwnPreferences } from '../api/auth';
+import { useAuthStore } from './auth-store';
 import type { UserPreferences } from '@floway-dev/protocols/common';
 
 // Preferences are part of the session the server returned, so every surface

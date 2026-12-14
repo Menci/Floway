@@ -1,4 +1,3 @@
-import { isAbortedOperationStreamError } from './errors.ts';
 import { persistPerformanceSample } from '../../../shared/telemetry/performance.ts';
 import {
   recordUsage,
@@ -8,6 +7,7 @@ import type {
   GatewayServices,
   UsageEntry,
 } from '../space.ts';
+import { isAbortedOperationStreamError } from './errors.ts';
 import {
   mergeUsageQuantities,
   type PerformanceOperation,

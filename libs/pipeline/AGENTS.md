@@ -9,7 +9,7 @@ primitives).
 
 `src/core/` owns the domain-free typed pipeline kernel and must remain strictly
 self-contained: it imports only from inside `src/core/` (enforced by
-`no-restricted-imports` in the repository root `eslint.config.ts`). It carries
+`no-restricted-imports` in the repository root `oxlint.config.ts`). It carries
 no dependency on `Result`, `Stream`, `Secret`, `HttpHeaders`, log redaction,
 `VITEST` environment detection, HTTP, AI protocols, or Floway business concepts.
 

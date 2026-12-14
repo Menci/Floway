@@ -8,15 +8,17 @@ packages:
   - platforms/*
   - tools
 
-# pnpm blocks lifecycle scripts by default. These four ship prebuilt binaries
-# or native bindings and need theirs to run: esbuild and sharp for the Node
-# deployment target, unrs-resolver for the ESLint TypeScript resolver, workerd
-# for Wrangler.
-onlyBuiltDependencies:
-  - esbuild
-  - sharp
-  - unrs-resolver
-  - workerd
+# pnpm blocks lifecycle scripts by default. These packages ship prebuilt
+# binaries or native bindings and need theirs to run: esbuild and sharp for the
+# Node deployment target, unrs-resolver for TypeScript module resolution, and
+# workerd for Wrangler.
+allowBuilds:
+  cbor-extract: false
+  core-js-pure: false
+  esbuild: true
+  sharp: true
+  unrs-resolver: true
+  workerd: true
 
 # The @fluentui/react-charts patch carries six fixes, all in code the package
 # ships prebuilt, so none of them can be reached from a prop:
@@ -93,15 +95,26 @@ onlyBuiltDependencies:
 # https://github.com/honojs/node-server/blob/3c196345fe048ee219a4ff05ea616488858fbdfb/src/websocket-types.ts#L16-L34
 # https://github.com/DefinitelyTyped/DefinitelyTyped/blob/2bb69f9ac09fce7b6c84c835358fd6790e151005/types/ws/index.d.ts#L97
 # https://github.com/DefinitelyTyped/DefinitelyTyped/blob/2bb69f9ac09fce7b6c84c835358fd6790e151005/types/ws/index.d.ts#L343
+# monaco-editor 0.58.0 added a package.json `exports` map mapping `./*.js` to
+# `./esm/vs/*.js`, which makes legacy `monaco-editor/esm/vs/...` deep imports
+# unresolvable under strict ESM bundlers (Vite/Rolldown). monaco-worker-manager
+# 2.0.1 still imports the pre-0.58 path inside its worker entry.
+# https://github.com/microsoft/monaco-editor/blob/v0.58.0/package.json
+# Web Animations Level 1 requires canceling an animation to mark the current
+# `finished` promise as handled (`[[PromiseIsHandled]] = true`) so callers that
+# observe `onfinish`/`oncancel` without awaiting `finished` (such as
+# `@fluentui/react-motion`) do not raise unhandled AbortError rejections.
+# https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section
 patchedDependencies:
-  'cbor-x@1.6.6': patches/cbor-x@1.6.6.patch
+  'cbor-x@1.6.9': patches/cbor-x@1.6.9.patch
   '@discoveryjs/json-ext@1.1.0': patches/@discoveryjs__json-ext@1.1.0.patch
-  '@fluentui/react-charts@9.3.22': patches/@fluentui__react-charts@9.3.22.patch
-  '@fluentui/react-utilities@9.26.5': patches/@fluentui__react-utilities@9.26.5.patch
-  '@hono/node-server@2.0.4': patches/@hono__node-server@2.0.4.patch
-  '@reclaimprotocol/tls@0.1.5': patches/@reclaimprotocol__tls@0.1.5.patch
-  'overlayscrollbars@2.13.0': patches/overlayscrollbars@2.13.0.patch
-  'eventsource-parser@3.1.0': patches/eventsource-parser@3.1.0.patch
+  '@fluentui/react-charts@9.3.30': patches/@fluentui__react-charts@9.3.30.patch
+  '@fluentui/react-utilities@9.27.1': patches/@fluentui__react-utilities@9.27.1.patch
+  '@hono/node-server@2.1.12': patches/@hono__node-server@2.1.12.patch
+  '@reclaimprotocol/tls@0.2.0': patches/@reclaimprotocol__tls@0.2.0.patch
+  'eventsource-parser@4.1.3': patches/eventsource-parser@4.1.3.patch
+  'happy-dom@21.0.4': patches/happy-dom@21.0.4.patch
+  'monaco-worker-manager@2.0.1': patches/monaco-worker-manager@2.0.1.patch
 
 # eventsource-parser drops a line it cannot read as an SSE field. Some upstreams
 # end a stream that already produced events with a bare JSON error body — no
@@ -117,25 +130,65 @@ patchedDependencies:
 # https://github.com/microsoft/fluentui/blob/cbee28ba42d268404e9b9663a6a3a33e205c66d1/packages/tokens/package.json
 # https://github.com/microsoft/fluentui/blob/cbee28ba42d268404e9b9663a6a3a33e205c66d1/packages/react-components/react-menu/library/package.json
 packageExtensions:
-  '@fluentui/react-charts@9.3.22':
+  '@fluentui/react-charts@9.3.30':
     dependencies:
-      '@fluentui/tokens': 1.0.0-alpha.23
-      '@fluentui/react-menu': 9.25.1
+      '@fluentui/tokens': 1.0.0-alpha.25
+      '@fluentui/react-menu': 9.25.10
 
 # @react-router/dev pulls in a standalone HTTP server we never run — the SPA is
 # served by Workers Static Assets in production and by the Node target in the
 # docker-compose topology.
 overrides:
-  # Require correct cancellation and error propagation through the Node/Web stream bridge.
-  # https://developers.cloudflare.com/workers/runtime-apis/nodejs/streams/
-  # Exercise D1's cursor expansion guard in local statistics regression tests.
-  # https://github.com/sqlite/sqlite/blob/version-3.54.1/src/select.c#L5672-L5682
-  'workerd@1.20260405.1': 1.20261108.1
   '@react-router/dev>@react-router/serve': '-'
-  # monaco-editor 0.54.0 pins dompurify at exactly 3.1.7, which is behind every
-  # advisory published since. 3.4.12 is the first release no advisory still
-  # covers -- GHSA-c2j3-45gr-mqc4 names it as the fix, and nothing later has
-  # been published against it. Droppable once Monaco's own pin reaches a
-  # release in that position.
-  # https://github.com/advisories/GHSA-c2j3-45gr-mqc4
-  dompurify: 3.4.12
+  # monaco-editor 0.58.0 pins dompurify at 3.4.17, which is still affected by
+  # SAFE_FOR_TEMPLATES advisories fixed in 3.5.0 (GHSA-hrxw-jjj6-2g2j).
+  # Droppable once Monaco's own pin reaches >=3.5.0.
+  # https://github.com/advisories/GHSA-hrxw-jjj6-2g2j
+  dompurify: 3.5.1
+
+minimumReleaseAgeExclude:
+  - '@hono/node-server@2.1.12'
+  - '@oxc-parser/binding-android-arm-eabi@0.163.0'
+  - '@oxc-parser/binding-android-arm64@0.163.0'
+  - '@oxc-parser/binding-darwin-arm64@0.163.0'
+  - '@oxc-parser/binding-darwin-x64@0.163.0'
+  - '@oxc-parser/binding-freebsd-x64@0.163.0'
+  - '@oxc-parser/binding-linux-arm-gnueabihf@0.163.0'
+  - '@oxc-parser/binding-linux-arm-musleabihf@0.163.0'
+  - '@oxc-parser/binding-linux-arm64-gnu@0.163.0'
+  - '@oxc-parser/binding-linux-arm64-musl@0.163.0'
+  - '@oxc-parser/binding-linux-ppc64-gnu@0.163.0'
+  - '@oxc-parser/binding-linux-riscv64-gnu@0.163.0'
+  - '@oxc-parser/binding-linux-riscv64-musl@0.163.0'
+  - '@oxc-parser/binding-linux-s390x-gnu@0.163.0'
+  - '@oxc-parser/binding-linux-x64-gnu@0.163.0'
+  - '@oxc-parser/binding-linux-x64-musl@0.163.0'
+  - '@oxc-parser/binding-openharmony-arm64@0.163.0'
+  - '@oxc-parser/binding-win32-arm64-msvc@0.163.0'
+  - '@oxc-parser/binding-win32-ia32-msvc@0.163.0'
+  - '@oxc-parser/binding-win32-x64-msvc@0.163.0'
+  - '@oxc-project/types@0.163.0'
+  - '@oxlint/binding-android-arm-eabi@1.98.0'
+  - '@oxlint/binding-android-arm64@1.98.0'
+  - '@oxlint/binding-darwin-arm64@1.98.0'
+  - '@oxlint/binding-darwin-x64@1.98.0'
+  - '@oxlint/binding-freebsd-x64@1.98.0'
+  - '@oxlint/binding-linux-arm-gnueabihf@1.98.0'
+  - '@oxlint/binding-linux-arm-musleabihf@1.98.0'
+  - '@oxlint/binding-linux-arm64-gnu@1.98.0'
+  - '@oxlint/binding-linux-arm64-musl@1.98.0'
+  - '@oxlint/binding-linux-ppc64-gnu@1.98.0'
+  - '@oxlint/binding-linux-riscv64-gnu@1.98.0'
+  - '@oxlint/binding-linux-riscv64-musl@1.98.0'
+  - '@oxlint/binding-linux-s390x-gnu@1.98.0'
+  - '@oxlint/binding-linux-x64-gnu@1.98.0'
+  - '@oxlint/binding-linux-x64-musl@1.98.0'
+  - '@oxlint/binding-openharmony-arm64@1.98.0'
+  - '@oxlint/binding-win32-arm64-msvc@1.98.0'
+  - '@oxlint/binding-win32-ia32-msvc@1.98.0'
+  - '@oxlint/binding-win32-x64-msvc@1.98.0'
+  - hono@5.0.3
+  - oxc-parser@0.163.0
+  - oxlint-plugin-eslint@1.98.0
+  - oxlint@1.98.0
+  - vite@8.4.3

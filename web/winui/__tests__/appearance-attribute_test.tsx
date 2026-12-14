@@ -2,8 +2,8 @@ import { fireEvent } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { fluentComponents } from '../src/fluent';
-import { renderInApp } from './testing/render';
 import { winuiCheckedAttribute } from '../src/winui/appearance';
+import { renderInApp } from './testing/render';
 
 const { Checkbox } = fluentComponents;
 

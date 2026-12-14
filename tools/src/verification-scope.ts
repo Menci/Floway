@@ -186,25 +186,25 @@ export const requireNamedTestFiles = (): void => {
   requireCiRunner('Running tests without naming the test files');
 };
 
-const ESLINT_VALUE_OPTIONS = new Set([
-  '-c', '--config', '--ext', '--global', '--parser', '--parser-options', '--plugin', '--rule',
-  '--fix-type', '--ignore-pattern', '--stdin-filename', '--output-file', '-f', '--format',
-  '--max-warnings', '--cache-location',
+const LINT_VALUE_OPTIONS = new Set([
+  '-c', '--config', '--tsconfig', '-A', '--allow', '-W', '--warn', '-D', '--deny',
+  '--ignore-path', '--ignore-pattern', '--max-warnings', '-f', '--format', '--debug',
+  '--threads', '--report-unused-disable-directives-severity',
 ]);
-const ESLINT_LINT_EXTENSIONS = /\.(?:ts|tsx|mjs|cjs|js|jsx)$/;
+const LINT_EXTENSIONS = /\.(?:ts|tsx|mjs|cjs|js|jsx)$/;
 
 /**
- * Refuses an ESLint run that does not name the files it lints. ESLint lints the
+ * Refuses a lint run that does not name the files it lints. Oxlint lints the
  * working directory when no target is named, and a directory target expands to
  * everything beneath it.
  */
 export const requireNamedLintFiles = (): void => {
   const args = argv.slice(2);
-  // `--print-config` and `--inspect-config` read one file's resolved config;
-  // the file after them is that subject, not a lint target.
-  if (args[0] === '--print-config' || args[0] === '--inspect-config') return;
+  // `--print-config`, `--rules`, and `--lsp` inspect configuration or run the
+  // language server rather than linting a file list.
+  if (args.includes('--print-config') || args.includes('--rules') || args.includes('--lsp')) return;
 
-  const targets = parseTargets(args, ESLINT_VALUE_OPTIONS, new Set());
+  const targets = parseTargets(args, LINT_VALUE_OPTIONS, new Set());
   const traps = describesExpansion(targets);
   if (traps.length > 0) {
     throw new Error(
@@ -213,13 +213,13 @@ export const requireNamedLintFiles = (): void => {
       + 'Name the files you changed instead of matching them with a glob.',
     );
   }
-  if (targets.length > 0 && targets.every(target => ESLINT_LINT_EXTENSIONS.test(target))) return;
+  if (targets.length > 0 && targets.every(target => LINT_EXTENSIONS.test(target))) return;
   requireCiRunner('Linting without naming the files');
 };
 
 /**
  * Editors and other API callers pass their own file list instead of CLI
- * arguments, so the argument-based checks apply only when ESLint's own
+ * arguments, so the argument-based checks apply only when Oxlint's own
  * executable is the process entrypoint.
  */
-export const isEslintCliRun = (): boolean => argv[1]?.endsWith('/eslint/bin/eslint.js') ?? false;
+export const isOxlintCliRun = (): boolean => argv[1]?.endsWith('/oxlint/bin/oxlint') ?? false;

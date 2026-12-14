@@ -1,6 +1,3 @@
-import { openaiAudioTranscriptionsUsageOptions } from './lib/usage.ts';
-import { encodeOpenAIAudioTranscriptionsResponseStage } from './stages/encode-protocol-response.ts';
-import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts';
 import {
   createDispatchUpstreamStage,
   createEarlyStreamStage,
@@ -19,6 +16,9 @@ import {
   renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
+import { openaiAudioTranscriptionsUsageOptions } from './lib/usage.ts';
+import { encodeOpenAIAudioTranscriptionsResponseStage } from './stages/encode-protocol-response.ts';
+import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts';
 import { compose } from '@floway-dev/pipeline';
 import { openaiErrorPayloadMessage, sseFrame } from '@floway-dev/protocols/common';
 import { protocolOpSpaces } from '@floway-dev/upstream';

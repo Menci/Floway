@@ -1,6 +1,3 @@
-import { anthropicMessagesErrorFromIR } from './error.ts';
-import { collectAnthropicMessagesTextPlacements, computeAnthropicMessagesTurnDigest, createAnthropicMessagesSidecarBlock } from './round-trip.ts';
-import { usageFromIR } from './usage.ts';
 import type { IRJSONObject } from '../../../ir/common/json.ts';
 import { IRAbsent } from '../../../ir/output/absent.ts';
 import type { IRCollector } from '../../../ir/output/collector.ts';
@@ -17,6 +14,9 @@ import type { SourceEventWriterOptions } from '../../../shared/event-writer-opti
 import { parseJSONObjectUnlessTruncated } from '../../../shared/json/completion.ts';
 import { parseJSONObject, requireJSONObject } from '../../../shared/json/object.ts';
 import type { AnthropicMessagesInputAssistantTurnState, AnthropicMessagesInputAssistantTurn } from '../as-target/assistant-turn.ts';
+import { anthropicMessagesErrorFromIR } from './error.ts';
+import { collectAnthropicMessagesTextPlacements, computeAnthropicMessagesTurnDigest, createAnthropicMessagesSidecarBlock } from './round-trip.ts';
+import { usageFromIR } from './usage.ts';
 import {
   generateAnthropicId,
   createAnthropicMessagesEventAccumulator,
@@ -26,8 +26,7 @@ import {
   type AnthropicMessagesStreamEventEx,
   type AnthropicMessagesUsage,
 } from '@floway-dev/protocols/anthropic-messages';
-import { isJsonObject } from '@floway-dev/protocols/common';
-import { eventFrame, type EventFrame } from '@floway-dev/protocols/common';
+import { isJsonObject, eventFrame, type EventFrame } from '@floway-dev/protocols/common';
 
 interface MessagesUnit {
   readonly path: IRPath;

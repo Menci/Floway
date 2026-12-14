@@ -1,8 +1,8 @@
 import { Outlet, type ShouldRevalidateFunctionArgs } from 'react-router';
 
+import { loadApiKeysSection, type ApiKeysSectionData } from '../components/api-keys/data-store';
 import { dashboardSubpageHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
-import { loadApiKeysSection, type ApiKeysSectionData } from '../components/api-keys/data-store';
 
 const API_KEYS_ROOT = '/dashboard/services/api-keys';
 

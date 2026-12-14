@@ -1,7 +1,7 @@
-import type { IRInputTurnWithCallIds } from './call-ids.ts';
 import type { IRInputCustomToolCallItem, IRInputFunctionCallItem, IRInputRequestHeader, IRInputTool, IRInputToolChoice, IRInputToolSelector } from '../../ir/input/types.ts';
 import { TranslateInputException } from '../../shared/input-error.ts';
 import type { RestoredAssistantTurn } from '../reading.ts';
+import type { IRInputTurnWithCallIds } from './call-ids.ts';
 
 /** Records allocated custom-call names and their original identities for the target event reader. */
 export interface ToolNameContext {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { createUpstreamStateRepoStub } from './upstream-state-repo.ts';
 import { chatgptUpstreamRegistration } from '../src/registration.ts';
+import { createUpstreamStateRepoStub } from './upstream-state-repo.ts';
 import type { Fetcher } from '@floway-dev/http';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
