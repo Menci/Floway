@@ -1,10 +1,10 @@
 import { redirect } from 'react-router';
 
-import type { Route } from './+types/home';
 import { login as loginWithPassword } from '../api/auth';
 import { getSessionToken } from '../auth/session';
 import { LoginForm, type LoginActionData } from '../components/login-form';
 import { useAuthStore } from '../stores/auth-store';
+import type { Route } from './+types/home';
 import { SCROLLPORT_FILL_CLASS } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 

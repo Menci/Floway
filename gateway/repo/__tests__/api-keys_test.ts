@@ -1,9 +1,9 @@
 import { test } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
-import { createSqliteTestDb } from './test-sqlite.ts';
 import { SqlRepo } from '../src/sql.ts';
 import type { ApiKey, Repo } from '../src/types.ts';
+import { InMemoryRepo } from './memory.ts';
+import { createSqliteTestDb } from './test-sqlite.ts';
 import type { SqlBindValue, SqlDatabase, SqlPreparedStatement, SqlResult } from '@floway-dev/platform';
 import { assertEquals } from '@floway-dev/test-utils';
 

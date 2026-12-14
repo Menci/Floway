@@ -1,5 +1,3 @@
-import { resolveReading } from './reading.ts';
-import type { SourceReading, RestoredAssistantTurn } from './reading.ts';
 import type { IRInputRequestHeader, IRInputTurn } from '../ir/input/types.ts';
 import { unspillIRLazyTurns, type UnspillIRLazyOptions } from '../ir/input/unspill-lazy.ts';
 import type { IRErrorPayload } from '../ir/output/error.ts';
@@ -13,6 +11,8 @@ import type { SourceAssistantTurnFor } from '../round-trip/source-assistant-turn
 import type { RoundTripWriter } from '../round-trip/writer.ts';
 import { TranslateInputException } from '../shared/input-error.ts';
 import type { TranslateOptions, Translator } from '../types.ts';
+import { resolveReading } from './reading.ts';
+import type { SourceReading, RestoredAssistantTurn } from './reading.ts';
 import type { ProtocolFrame, TextValue } from '@floway-dev/protocols/common';
 
 export interface SourceProtocol<Name extends AssistantTurnProtocol, Payload, Event> {

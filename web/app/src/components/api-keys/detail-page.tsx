@@ -10,10 +10,6 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { useBlocker, useLocation, useNavigate, type BlockerFunction } from 'react-router';
 import { z } from 'zod';
 
-import { AgentSetupCard } from './agent-setup-card';
-import { reloadApiKeys, useApiKeysDataStore } from './data-store';
-import { KeyIcon } from './key-icons';
-import { RotateKeyDialog } from './rotate-dialog';
 import { api, callApi } from '../../api/client';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
@@ -27,6 +23,10 @@ import {
 import { ClientSettingsSectionHeader } from '../client-settings/section-header';
 import { reachableModels } from '../models/reachability';
 import { UpstreamAccessControl } from '../upstreams/access-control';
+import { AgentSetupCard } from './agent-setup-card';
+import { reloadApiKeys, useApiKeysDataStore } from './data-store';
+import { KeyIcon } from './key-icons';
+import { RotateKeyDialog } from './rotate-dialog';
 import { sortApiKeysByName, type ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import { canonicalJson, pageNavigation, slideBackNavigation, useEntryRewrite } from '@floway-dev/web-lib';
 import {

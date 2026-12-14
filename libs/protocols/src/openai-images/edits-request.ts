@@ -1,4 +1,3 @@
-import type { OpenAIImageEditReference } from './index.ts';
 import {
   decodeForgivingBase64,
   encodeBase64,
@@ -15,6 +14,7 @@ import {
   type TextValue,
   type UploadedFile,
 } from '../common/index.ts';
+import type { OpenAIImageEditReference } from './index.ts';
 
 // Each source stores one authoritative representation. Multipart requires
 // upload-like sources with no extra reference fields plus scalar parameters;

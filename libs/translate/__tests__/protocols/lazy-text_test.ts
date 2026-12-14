@@ -1,8 +1,8 @@
 import { expect, test, vi } from 'vitest';
 
-import { requireTrip } from './require-trip.ts';
 import { createTurnDigestComputer, createTurnDigestVerifier } from '../../src/round-trip/turn-digest.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
+import { requireTrip } from './require-trip.ts';
 import {
   createAnthropicMessagesUsage,
   toAnthropicMessagesUsageDeltaEx,

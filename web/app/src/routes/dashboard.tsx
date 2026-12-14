@@ -10,17 +10,17 @@ import {
   useOutletContext,
 } from 'react-router';
 
-import type { Route } from './+types/dashboard';
-import { isDashboardWorkspaceHandle, readDashboardSubpageRoot } from './dashboard-route-handle';
-import { requireDashboardSession } from './guards';
-import { revalidateOnPathnameChange } from './revalidation';
-import { readRestoredScrollTop, saveScrollPosition } from './scroll-restoration';
 import type { AuthUser } from '../api/auth';
 import { FlowayLogo } from '../components/logo';
 import { pageFrameTransitionClass, usePageFrames } from '../components/page-frames';
 import { Sidebar } from '../components/sidebar/nav';
 import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
+import type { Route } from './+types/dashboard';
+import { isDashboardWorkspaceHandle, readDashboardSubpageRoot } from './dashboard-route-handle';
+import { requireDashboardSession } from './guards';
+import { revalidateOnPathnameChange } from './revalidation';
+import { readRestoredScrollTop, saveScrollPosition } from './scroll-restoration';
 import { prefersReducedMotion, type PageTransitionKind } from '@floway-dev/web-lib';
 import {
   OutcomeToastProvider,

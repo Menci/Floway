@@ -1,6 +1,6 @@
+import type { TextValue } from '../common/lazy-text.ts';
 import { isOpenAIResponsesCompactionItem } from './compact.ts';
 import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
-import type { TextValue } from '../common/lazy-text.ts';
 
 // Assistant-produced entries in the Responses input item union.
 // https://platform.openai.com/docs/api-reference/responses/create

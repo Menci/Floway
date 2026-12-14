@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 
-import type { PlaygroundMessage } from './request';
 import { useTranslation } from '../../i18n/translation';
+import type { PlaygroundMessage } from './request';
 import { DialogShell, Input, Textarea, useDiscardGuard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

@@ -13,11 +13,12 @@ import {
 import { createTestPipelineEnv, makeTestApiKey } from '../pipelines/common/test-fixtures.ts';
 import {
   type AuthVars,
+  initBackgroundSchedulerResolver,
+  initGatewayRuntimeBindingsResolver,
   initWebSocketUpgradeResolver,
   type WebSocketHandlers,
   type WebSocketSocket,
 } from '@floway-dev/gateway-runtime';
-import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { compile, compose } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';

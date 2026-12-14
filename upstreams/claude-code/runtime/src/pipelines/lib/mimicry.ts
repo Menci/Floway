@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { v4 } from 'uuid';
 
+import { CLAUDE_CLI_VERSION } from '../../headers.ts';
 import {
   buildBillingBlock,
   computeCcVersionFingerprint,
@@ -10,7 +11,6 @@ import {
   firstUserFingerprintNeedsUnspill,
   IDENTITY_BLOCK,
 } from './system-blocks.ts';
-import { CLAUDE_CLI_VERSION } from '../../headers.ts';
 import {
   ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
   type AnthropicMessagesMessage,

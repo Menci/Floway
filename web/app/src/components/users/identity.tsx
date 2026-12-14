@@ -1,7 +1,7 @@
 import { PersonRibbon16Regular } from '@fluentui/react-icons';
 
-import { UserAvatar } from './avatar';
 import { useTranslation } from '../../i18n/translation';
+import { UserAvatar } from './avatar';
 import { TruncationTooltip } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

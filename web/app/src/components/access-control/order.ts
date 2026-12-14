@@ -1,5 +1,5 @@
-import { scopeKind, scopeResourceId, type ScopeKind } from './scope';
 import type { AccessRecord } from '../../api/types';
+import { scopeKind, scopeResourceId, type ScopeKind } from './scope';
 import { accessScopeDepth, type AccessScope } from '@floway-dev/gateway-access-control';
 
 const FAMILY_ORDER: Record<ScopeKind, number> = { upstream: 0, self: 1, user: 2, group: 3 };

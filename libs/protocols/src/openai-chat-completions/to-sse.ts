@@ -1,5 +1,5 @@
-import type { OpenAIChatCompletionsStreamEventEx } from './index.ts';
 import { isOpenAIUsageOnlyEventShape, type ProtocolFrame, type SseFrame, sseFrame } from '../common/index.ts';
+import type { OpenAIChatCompletionsStreamEventEx } from './index.ts';
 
 interface OpenAIChatCompletionsSseFrameOptions {
   includeUsageChunk: boolean;

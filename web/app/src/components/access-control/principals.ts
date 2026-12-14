@@ -1,5 +1,5 @@
-import type { ScopeExpressionData } from './scope-expression';
 import type { AccessRecord } from '../../api/types';
+import type { ScopeExpressionData } from './scope-expression';
 import type { AccessPrincipal } from '@floway-dev/gateway-access-control';
 
 export const principalKey = (principal: AccessPrincipal) => `${principal.kind}:${principal.id}`;

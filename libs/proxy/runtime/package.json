@@ -15,10 +15,10 @@
   "dependencies": {
     "@floway-dev/http": "workspace:*",
     "@floway-dev/proxy-shared": "workspace:*",
-    "@noble/ciphers": "^2.2.0",
-    "@noble/hashes": "^2.2.0",
-    "@reclaimprotocol/tls": "0.1.5",
-    "@scure/base": "^2.2.0",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@reclaimprotocol/tls": "0.2.0",
+    "@scure/base": "^2.5.1",
     "ipaddr.js": "2.5.0"
   }
 }

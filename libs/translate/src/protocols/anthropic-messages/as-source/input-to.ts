@@ -1,5 +1,3 @@
-import { partitionAnthropicMessagesTurns, type AnthropicMessagesConversationTurn } from './conversation-turns.ts';
-import type { AnthropicMessagesSourceAssistantTurn } from './round-trip.ts';
 import type { SourceReading, SourceTurnSlot } from '../../../composition/reading.ts';
 import type {
   IRInputAssistantContentPart,
@@ -19,6 +17,8 @@ import type {
   IRInputClientItem,
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
+import { partitionAnthropicMessagesTurns, type AnthropicMessagesConversationTurn } from './conversation-turns.ts';
+import type { AnthropicMessagesSourceAssistantTurn } from './round-trip.ts';
 import type {
   AnthropicMessagesAssistantInputContentBlock,
   AnthropicMessagesClientTool,

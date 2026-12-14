@@ -1,6 +1,6 @@
+import { type ProtocolFrame, type SseFrame, type SseRawFrame, sseFrame, sseRawFrame } from '../common/index.ts';
 import { isGeminiGenerateContentErrorEvent } from './error.ts';
 import type { GeminiGenerateContentStreamEvent } from './index.ts';
-import { type ProtocolFrame, type SseFrame, type SseRawFrame, sseFrame, sseRawFrame } from '../common/index.ts';
 
 // Google streams can finish with a bare JSON error after ordinary SSE chunks.
 // JS and Go SDKs explicitly recognize this bare error.

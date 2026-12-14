@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { CREDIT_BALANCE, LEGACY_BALANCE, USAGE_TOTALS, accountUsage } from './usage-fixture.ts';
 import { readOllamaAccountUsage } from '../src/account-usage.ts';
+import { CREDIT_BALANCE, LEGACY_BALANCE, USAGE_TOTALS, accountUsage } from './usage-fixture.ts';
 
 test('billing mode comes from the current balance shape', () => {
   expect(readOllamaAccountUsage(accountUsage()).included).toEqual({ kind: 'credits', balanceUsd: 18, allowanceUsd: 60, from: '2026-10-01T00:00:00Z', until: '2026-11-01T00:00:00Z' });

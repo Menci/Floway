@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { auditWorkspaceDependencies } from './package-dependencies.ts';
 import { discoverWorkspacePackageDirs } from '../src/workspace.ts';
+import { auditWorkspaceDependencies } from './package-dependencies.ts';
 
 const tempDirs: string[] = [];
 

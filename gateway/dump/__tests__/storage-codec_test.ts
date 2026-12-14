@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
 
-import { fakeMeta } from './test-fixtures.ts';
 import { dumpCodec } from '../src/codec.ts';
 import { decodeDumpHeaders, decodePersistedDumpMetadata, encodeDumpHeaders } from '../src/storage-codec.ts';
+import { fakeMeta } from './test-fixtures.ts';
 
 test('dump storage headers preserve duplicate pairs and their order', () => {
   const headers: Array<[string, string]> = [

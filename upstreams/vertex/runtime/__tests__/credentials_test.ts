@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest';
 
-import { recordingFetcher, serviceAccountKeyPair, userCredentials, vertexRecord, vertexRuntimeRepo } from './fixtures.ts';
 import {
   acquireVertexAccessToken,
   credentialsRequestHeaders,
@@ -9,6 +8,7 @@ import {
   VertexTokenExchangeError,
 } from '../src/credentials.ts';
 import { readVertexUpstreamState, type VertexUpstreamState } from '../src/state.ts';
+import { recordingFetcher, serviceAccountKeyPair, userCredentials, vertexRecord, vertexRuntimeRepo } from './fixtures.ts';
 import type { OAuthDetach } from '@floway-dev/upstream';
 import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 

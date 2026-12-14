@@ -1,7 +1,7 @@
 {
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.24.0",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "dev": "concurrently -k -n api,web -c blue,magenta \"pnpm run dev:api\" \"pnpm run dev:web\"",
     "dev:api": "jiti scripts/require-wrangler-config.ts && wrangler dev --port 8788",
@@ -16,23 +16,20 @@
     "prepare": "husky"
   },
   "devDependencies": {
-    "@eslint/js": "9.39.1",
-    "@stylistic/eslint-plugin": "5.6.1",
+    "@stylistic/eslint-plugin": "6.1.0",
     "@types/node": "^26",
-    "@typescript-eslint/eslint-plugin": "8.48.1",
-    "@typescript-eslint/parser": "8.48.1",
-    "concurrently": "^9.2.1",
+    "concurrently": "^10.1.0",
     "cross-env": "^10.1.0",
-    "eslint": "9.39.1",
-    "eslint-import-resolver-typescript": "4.4.4",
-    "eslint-plugin-import": "2.32.0",
-    "eslint-plugin-react": "^7.37.5",
-    "eslint-plugin-react-hooks": "^7.0.0",
+    "eslint-import-resolver-typescript": "4.4.6",
+    "eslint-plugin-import-x": "4.20.1",
     "husky": "^9.1.7",
-    "jiti": "2.6.1",
+    "jiti": "2.7.0",
     "jsonc-parser": "^3.3.1",
-    "typescript": "^5.9.3",
-    "vitest": "4.1.10",
-    "wrangler": "^4.81.0"
+    "oxlint": "1.98.0",
+    "oxlint-plugin-eslint": "1.98.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "^7.0.2",
+    "vitest": "5.1.2",
+    "wrangler": "^4.173.1"
   }
 }

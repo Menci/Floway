@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
+import { SqlRepo } from '../src/sql.ts';
+import type { Group, Repo } from '../src/types.ts';
 import { InMemoryRepo } from './memory.ts';
 import { recordCompletedStatements } from './recording-sql.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
-import { SqlRepo } from '../src/sql.ts';
-import type { Group, Repo } from '../src/types.ts';
 
 const sampleGroup = (overrides: Partial<Group> = {}): Group => ({
   id: 1,

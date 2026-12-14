@@ -8,14 +8,14 @@ import {
 } from '@fluentui/react-icons';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MutableRefObject } from 'react';
 
-import { EditorIconButton, useUiTextEditorPortal } from './editor-icon-button';
-import { useEditorTranslation } from './use-editor-t';
 import {
   clampPositionToViewport,
   computeAnchoredSurfacePosition,
   getViewportSize,
 } from '../core/geometry';
 import { LANGUAGE_LABELS, useUiTextEditorStore } from '../store';
+import { EditorIconButton, useUiTextEditorPortal } from './editor-icon-button';
+import { useEditorTranslation } from './use-editor-t';
 import { supportedLanguages, type SupportedLanguage } from '@floway-dev/web-i18n';
 import { copyToClipboard, Textarea } from '@floway-dev/web-ui';
 import { ScrollArea, useScrollAreaHost } from '@floway-dev/web-ui/scroll-area';

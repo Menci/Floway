@@ -1,5 +1,5 @@
 diff --git a/decode.js b/decode.js
-index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db675e480ff 100644
+index 20ade13..bd887a9 100644
 --- a/decode.js
 +++ b/decode.js
 @@ -102,7 +102,7 @@ export class Decoder {
@@ -11,25 +11,26 @@ index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db6
  		return res
  	}
  	
-@@ -322,13 +322,13 @@ export function read() {
- 							if (currentDecoder.keyMap) {
- 								while((key = read()) != STOP_CODE) {
- 									if (i++ >= maxMapSize) throw new Error(`Property count exceeds ${maxMapSize}`)
+@@ -358,14 +358,14 @@ export function read() {
+ 								while (!readBreak()) {
+ 									key = read()
+ 									if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
 -									object[safeKey(currentDecoder.decodeKey(key))] = read()
 +									setObjectProperty(object, safeKey(currentDecoder.decodeKey(key)), read())
  								}
  							}
  							else {
- 								while ((key = read()) != STOP_CODE) {
- 									if (i++ >= maxMapSize) throw new Error(`Property count exceeds ${maxMapSize}`)
+ 								while (!readBreak()) {
+ 									key = read()
+ 									if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
 -									object[safeKey(key)] = read()
 +									setObjectProperty(object, safeKey(key), read())
  								}
  							}
  							return object
-@@ -400,8 +400,8 @@ export function read() {
- 			if (token > (srcEnd - position) / 2) throw endOfCBORError() // each entry needs at least two bytes
- 			if (currentDecoder.mapsAsObjects) {
+@@ -444,8 +444,8 @@ export function read() {
+ 				if (token > objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+ 				if (token > (srcEnd - position) / 2) throw endOfCBORError(position + 2 * token) // each entry needs at least two bytes
  				let object = {}
 -				if (currentDecoder.keyMap) for (let i = 0; i < token; i++) object[safeKey(currentDecoder.decodeKey(read()))] = read()
 -				else for (let i = 0; i < token; i++) object[safeKey(read())] = read()
@@ -38,7 +39,7 @@ index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db6
  				return object
  			} else {
  				if (restoreMapsAsObject) {
-@@ -431,11 +431,11 @@ export function read() {
+@@ -477,11 +477,11 @@ export function read() {
  						let object = {}
  						if (currentDecoder.keyMap) for (let i = 2; i < length; i++) {
  							let key = currentDecoder.decodeKey(structure[i - 2])
@@ -52,7 +53,7 @@ index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db6
  						}
  						return object
  					}
-@@ -529,8 +529,8 @@ function createStructureReader(structure) {
+@@ -575,8 +575,8 @@ function createStructureReader(structure) {
  		if (this.slowReads++ >= inlineObjectReadThreshold) { // create a fast compiled reader
  			let array = this.length == length ? this : this.slice(0, length)
  			compiledReader = currentDecoder.keyMap 
@@ -63,7 +64,7 @@ index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db6
  			if (this.compiledReader)
  				compiledReader.next = this.compiledReader // if there is an existing one, we store multiple readers as a linked list because it is usually pretty rare to have multiple readers (of different length) for the same structure
  			compiledReader.propertyCount = length
-@@ -538,9 +538,9 @@ function createStructureReader(structure) {
+@@ -584,9 +584,9 @@ function createStructureReader(structure) {
  			return compiledReader(read)
  		}
  		let object = {}
@@ -75,7 +76,7 @@ index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db6
  		}
  		return object
  	}
-@@ -548,9 +548,24 @@ function createStructureReader(structure) {
+@@ -594,9 +594,24 @@ function createStructureReader(structure) {
  	return readObject
  }
  
@@ -102,7 +103,7 @@ index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db6
  	if (typeof key === 'number' || typeof key === 'boolean' || typeof key === 'bigint') return key.toString();
  	if (key == null) return key + '';
  	// protect against expensive (DoS) string conversions
-@@ -995,7 +1010,7 @@ currentExtensions[LEGACY_RECORD_INLINE_ID] = (data) => {
+@@ -1042,7 +1057,7 @@ currentExtensions[LEGACY_RECORD_INLINE_ID] = (data) => {
  	let object = {}
  	for (let i = 2; i < length; i++) {
  		let key = structure[i - 2]
@@ -111,7 +112,7 @@ index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db6
  	}
  	return object
  }
-@@ -1010,6 +1025,31 @@ currentExtensions[15] = (value) => {
+@@ -1058,6 +1073,31 @@ currentExtensions[15] = (value) => {
  	return new Tag(value, 15)
  }
  let glbl = { Error, RegExp }
@@ -143,7 +144,7 @@ index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db6
  currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
  	return (glbl[data[0]] || Error)(data[1], data[2])
  }
-@@ -1098,7 +1138,7 @@ currentExtensions[28] = (read) => {
+@@ -1137,7 +1177,7 @@ currentExtensions[28] = (read) => {
  			referenceMap.set(id, { target })
  			targetProperties = read()
  		}
@@ -152,7 +153,7 @@ index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db6
  	}
  	refEntry.target = targetProperties // the placeholder wasn't used, replace with the deserialized one
  	return targetProperties // no cycle, can just use the returned read object
-@@ -1127,7 +1167,7 @@ function combine(a, b) {
+@@ -1176,7 +1216,7 @@ function combine(a, b) {
  		return a + b
  	if (a instanceof Array)
  		return a.concat(b)
@@ -162,10 +163,10 @@ index e165032d096486d1c761357bcf44aa4b286dd20a..17418faba7b3a098ad311654f82a2db6
  function getPackedValues() {
  	if (!packedValues) {
 diff --git a/dist/decode-no-eval.cjs b/dist/decode-no-eval.cjs
-index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932598792da 100644
+index 500a8bd..3dbaf70 100644
 --- a/dist/decode-no-eval.cjs
 +++ b/dist/decode-no-eval.cjs
-@@ -103,7 +103,7 @@
+@@ -106,7 +106,7 @@
  			}
  			let res = {};
  			//map.forEach((v,k) => res[Object.keys(this._keyMap)[Object.values(this._keyMap).indexOf(k)] || k] = v)
@@ -174,25 +175,26 @@ index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932
  			return res
  		}
  		
-@@ -323,13 +323,13 @@
- 								if (currentDecoder.keyMap) {
- 									while((key = read()) != STOP_CODE) {
- 										if (i++ >= maxMapSize) throw new Error(`Property count exceeds ${maxMapSize}`)
+@@ -362,14 +362,14 @@
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
 -										object[safeKey(currentDecoder.decodeKey(key))] = read();
 +										setObjectProperty(object, safeKey(currentDecoder.decodeKey(key)), read());
  									}
  								}
  								else {
- 									while ((key = read()) != STOP_CODE) {
- 										if (i++ >= maxMapSize) throw new Error(`Property count exceeds ${maxMapSize}`)
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
 -										object[safeKey(key)] = read();
 +										setObjectProperty(object, safeKey(key), read());
  									}
  								}
  								return object
-@@ -401,8 +401,8 @@
- 				if (token > (srcEnd - position) / 2) throw endOfCBORError() // each entry needs at least two bytes
- 				if (currentDecoder.mapsAsObjects) {
+@@ -448,8 +448,8 @@
+ 					if (token > objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+ 					if (token > (srcEnd - position) / 2) throw endOfCBORError(position + 2 * token) // each entry needs at least two bytes
  					let object = {};
 -					if (currentDecoder.keyMap) for (let i = 0; i < token; i++) object[safeKey(currentDecoder.decodeKey(read()))] = read();
 -					else for (let i = 0; i < token; i++) object[safeKey(read())] = read();
@@ -201,7 +203,7 @@ index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932
  					return object
  				} else {
  					if (restoreMapsAsObject) {
-@@ -432,11 +432,11 @@
+@@ -481,11 +481,11 @@
  							let object = {};
  							if (currentDecoder.keyMap) for (let i = 2; i < length; i++) {
  								let key = currentDecoder.decodeKey(structure[i - 2]);
@@ -215,7 +217,7 @@ index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932
  							}
  							return object
  						}
-@@ -530,8 +530,8 @@
+@@ -579,8 +579,8 @@
  			if (this.slowReads++ >= inlineObjectReadThreshold) { // create a fast compiled reader
  				let array = this.length == length ? this : this.slice(0, length);
  				compiledReader = currentDecoder.keyMap 
@@ -226,7 +228,7 @@ index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932
  				if (this.compiledReader)
  					compiledReader.next = this.compiledReader; // if there is an existing one, we store multiple readers as a linked list because it is usually pretty rare to have multiple readers (of different length) for the same structure
  				compiledReader.propertyCount = length;
-@@ -539,9 +539,9 @@
+@@ -588,9 +588,9 @@
  				return compiledReader(read)
  			}
  			let object = {};
@@ -238,7 +240,7 @@ index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932
  			}
  			return object
  		}
-@@ -549,9 +549,24 @@
+@@ -598,9 +598,24 @@
  		return readObject
  	}
  
@@ -265,7 +267,7 @@ index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932
  		if (typeof key === 'number' || typeof key === 'boolean' || typeof key === 'bigint') return key.toString();
  		if (key == null) return key + '';
  		// protect against expensive (DoS) string conversions
-@@ -920,7 +935,7 @@
+@@ -969,7 +984,7 @@
  		let object = {};
  		for (let i = 2; i < length; i++) {
  			let key = structure[i - 2];
@@ -274,11 +276,10 @@ index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932
  		}
  		return object
  	};
-@@ -935,7 +950,32 @@
+@@ -985,6 +1000,31 @@
  		return new Tag(value, 15)
  	};
  	let glbl = { Error, RegExp };
--	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
 +	// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
 +	currentExtensions[273] = function decodeWtf8(bytes) {
 +		const units = [];
@@ -304,11 +305,10 @@ index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932
 +		}
 +		return result + String.fromCharCode(...units);
 +	}
-+	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
+ 	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
  		return (glbl[data[0]] || Error)(data[1], data[2])
  	};
- 	const packedTable = (read) => {
-@@ -1023,7 +1063,7 @@
+@@ -1064,7 +1104,7 @@
  				referenceMap.set(id, { target });
  				targetProperties = read();
  			}
@@ -317,7 +317,7 @@ index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932
  		}
  		refEntry.target = targetProperties; // the placeholder wasn't used, replace with the deserialized one
  		return targetProperties // no cycle, can just use the returned read object
-@@ -1052,7 +1092,7 @@
+@@ -1103,7 +1143,7 @@
  			return a + b
  		if (a instanceof Array)
  			return a.concat(b)
@@ -327,10 +327,10 @@ index a3559829b352716acbf07e0e1961966081c38426..83b502e0644d7285e1e223cb10585932
  	function getPackedValues() {
  		if (!packedValues) {
 diff --git a/dist/index-no-eval.cjs b/dist/index-no-eval.cjs
-index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed12a73af46 100644
+index 17be09a..f03ad2d 100644
 --- a/dist/index-no-eval.cjs
 +++ b/dist/index-no-eval.cjs
-@@ -99,7 +99,7 @@
+@@ -103,7 +103,7 @@
  			}
  			let res = {};
  			//map.forEach((v,k) => res[Object.keys(this._keyMap)[Object.values(this._keyMap).indexOf(k)] || k] = v)
@@ -339,25 +339,26 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  			return res
  		}
  		
-@@ -314,13 +314,13 @@
- 								if (currentDecoder.keyMap) {
- 									while((key = read()) != STOP_CODE) {
- 										if (i++ >= maxMapSize) throw new Error(`Property count exceeds ${maxMapSize}`)
+@@ -354,14 +354,14 @@
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
 -										object[safeKey(currentDecoder.decodeKey(key))] = read();
 +										setObjectProperty(object, safeKey(currentDecoder.decodeKey(key)), read());
  									}
  								}
  								else {
- 									while ((key = read()) != STOP_CODE) {
- 										if (i++ >= maxMapSize) throw new Error(`Property count exceeds ${maxMapSize}`)
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
 -										object[safeKey(key)] = read();
 +										setObjectProperty(object, safeKey(key), read());
  									}
  								}
  								return object
-@@ -392,8 +392,8 @@
- 				if (token > (srcEnd - position$1) / 2) throw endOfCBORError() // each entry needs at least two bytes
- 				if (currentDecoder.mapsAsObjects) {
+@@ -440,8 +440,8 @@
+ 					if (token > objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+ 					if (token > (srcEnd - position$1) / 2) throw endOfCBORError(position$1 + 2 * token) // each entry needs at least two bytes
  					let object = {};
 -					if (currentDecoder.keyMap) for (let i = 0; i < token; i++) object[safeKey(currentDecoder.decodeKey(read()))] = read();
 -					else for (let i = 0; i < token; i++) object[safeKey(read())] = read();
@@ -366,7 +367,7 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  					return object
  				} else {
  					if (restoreMapsAsObject) {
-@@ -423,11 +423,11 @@
+@@ -473,11 +473,11 @@
  							let object = {};
  							if (currentDecoder.keyMap) for (let i = 2; i < length; i++) {
  								let key = currentDecoder.decodeKey(structure[i - 2]);
@@ -380,7 +381,7 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  							}
  							return object
  						}
-@@ -521,8 +521,8 @@
+@@ -571,8 +571,8 @@
  			if (this.slowReads++ >= inlineObjectReadThreshold) { // create a fast compiled reader
  				let array = this.length == length ? this : this.slice(0, length);
  				compiledReader = currentDecoder.keyMap 
@@ -391,7 +392,7 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  				if (this.compiledReader)
  					compiledReader.next = this.compiledReader; // if there is an existing one, we store multiple readers as a linked list because it is usually pretty rare to have multiple readers (of different length) for the same structure
  				compiledReader.propertyCount = length;
-@@ -530,9 +530,9 @@
+@@ -580,9 +580,9 @@
  				return compiledReader(read)
  			}
  			let object = {};
@@ -403,7 +404,7 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  			}
  			return object
  		}
-@@ -540,9 +540,24 @@
+@@ -590,9 +590,24 @@
  		return readObject
  	}
  
@@ -430,7 +431,7 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  		if (typeof key === 'number' || typeof key === 'boolean' || typeof key === 'bigint') return key.toString();
  		if (key == null) return key + '';
  		// protect against expensive (DoS) string conversions
-@@ -876,7 +891,7 @@
+@@ -926,7 +941,7 @@
  		let object = {};
  		for (let i = 2; i < length; i++) {
  			let key = structure[i - 2];
@@ -439,11 +440,10 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  		}
  		return object
  	};
-@@ -891,7 +906,32 @@
+@@ -942,6 +957,31 @@
  		return new Tag(value, 15)
  	};
  	let glbl = { Error, RegExp };
--	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
 +	// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
 +	currentExtensions[273] = function decodeWtf8(bytes) {
 +		const units = [];
@@ -469,11 +469,10 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
 +		}
 +		return result + String.fromCharCode(...units);
 +	}
-+	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
+ 	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
  		return (glbl[data[0]] || Error)(data[1], data[2])
  	};
- 	const packedTable = (read) => {
-@@ -979,7 +1019,7 @@
+@@ -1021,7 +1061,7 @@
  				referenceMap.set(id, { target });
  				targetProperties = read();
  			}
@@ -482,7 +481,7 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  		}
  		refEntry.target = targetProperties; // the placeholder wasn't used, replace with the deserialized one
  		return targetProperties // no cycle, can just use the returned read object
-@@ -1008,7 +1048,7 @@
+@@ -1060,7 +1100,7 @@
  			return a + b
  		if (a instanceof Array)
  			return a.concat(b)
@@ -491,7 +490,7 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  	}
  	function getPackedValues() {
  		if (!packedValues) {
-@@ -1212,7 +1252,54 @@
+@@ -1365,7 +1405,54 @@
  		return ((multiplier * float32Number + (float32Number > 0 ? 0.5 : -0.5)) >> 0) / multiplier
  	}
  
@@ -547,7 +546,7 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  	try {
  		textEncoder = new TextEncoder();
  	} catch (error) {}
-@@ -1473,6 +1560,7 @@
+@@ -1626,6 +1713,7 @@
  				var type = typeof value;
  				var length;
  				if (type === 'string') {
@@ -556,10 +555,10 @@ index 4866836e63f0a459f3d2a25f8eadeb6e78a738ff..b811fedb06bc6edc4e4edc9619454ed1
  						let packedPosition = packedObjectMap[value];
  						if (packedPosition >= 0) {
 diff --git a/dist/index.js b/dist/index.js
-index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260dd99a95b9 100644
+index 2b30609..41b7131 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -98,7 +98,7 @@
+@@ -102,7 +102,7 @@
  			}
  			let res = {};
  			//map.forEach((v,k) => res[Object.keys(this._keyMap)[Object.values(this._keyMap).indexOf(k)] || k] = v)
@@ -568,25 +567,26 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  			return res
  		}
  		
-@@ -313,13 +313,13 @@
- 								if (currentDecoder.keyMap) {
- 									while((key = read()) != STOP_CODE) {
- 										if (i++ >= maxMapSize) throw new Error(`Property count exceeds ${maxMapSize}`)
+@@ -353,14 +353,14 @@
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
 -										object[safeKey(currentDecoder.decodeKey(key))] = read();
 +										setObjectProperty(object, safeKey(currentDecoder.decodeKey(key)), read());
  									}
  								}
  								else {
- 									while ((key = read()) != STOP_CODE) {
- 										if (i++ >= maxMapSize) throw new Error(`Property count exceeds ${maxMapSize}`)
+ 									while (!readBreak()) {
+ 										key = read();
+ 										if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
 -										object[safeKey(key)] = read();
 +										setObjectProperty(object, safeKey(key), read());
  									}
  								}
  								return object
-@@ -391,8 +391,8 @@
- 				if (token > (srcEnd - position$1) / 2) throw endOfCBORError() // each entry needs at least two bytes
- 				if (currentDecoder.mapsAsObjects) {
+@@ -439,8 +439,8 @@
+ 					if (token > objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+ 					if (token > (srcEnd - position$1) / 2) throw endOfCBORError(position$1 + 2 * token) // each entry needs at least two bytes
  					let object = {};
 -					if (currentDecoder.keyMap) for (let i = 0; i < token; i++) object[safeKey(currentDecoder.decodeKey(read()))] = read();
 -					else for (let i = 0; i < token; i++) object[safeKey(read())] = read();
@@ -595,7 +595,7 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  					return object
  				} else {
  					if (restoreMapsAsObject) {
-@@ -422,11 +422,11 @@
+@@ -472,11 +472,11 @@
  							let object = {};
  							if (currentDecoder.keyMap) for (let i = 2; i < length; i++) {
  								let key = currentDecoder.decodeKey(structure[i - 2]);
@@ -609,7 +609,7 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  							}
  							return object
  						}
-@@ -520,8 +520,8 @@
+@@ -570,8 +570,8 @@
  			if (this.slowReads++ >= inlineObjectReadThreshold) { // create a fast compiled reader
  				let array = this.length == length ? this : this.slice(0, length);
  				compiledReader = currentDecoder.keyMap 
@@ -620,7 +620,7 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  				if (this.compiledReader)
  					compiledReader.next = this.compiledReader; // if there is an existing one, we store multiple readers as a linked list because it is usually pretty rare to have multiple readers (of different length) for the same structure
  				compiledReader.propertyCount = length;
-@@ -529,9 +529,9 @@
+@@ -579,9 +579,9 @@
  				return compiledReader(read)
  			}
  			let object = {};
@@ -632,7 +632,7 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  			}
  			return object
  		}
-@@ -539,9 +539,24 @@
+@@ -589,9 +589,24 @@
  		return readObject
  	}
  
@@ -659,7 +659,7 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  		if (typeof key === 'number' || typeof key === 'boolean' || typeof key === 'bigint') return key.toString();
  		if (key == null) return key + '';
  		// protect against expensive (DoS) string conversions
-@@ -875,7 +890,7 @@
+@@ -925,7 +940,7 @@
  		let object = {};
  		for (let i = 2; i < length; i++) {
  			let key = structure[i - 2];
@@ -668,11 +668,10 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  		}
  		return object
  	};
-@@ -890,7 +905,32 @@
+@@ -941,6 +956,31 @@
  		return new Tag(value, 15)
  	};
  	let glbl = { Error, RegExp };
--	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
 +	// CBOR Tag 273 specifies this WTF-8 string representation: https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
 +	currentExtensions[273] = function decodeWtf8(bytes) {
 +		const units = [];
@@ -698,11 +697,10 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
 +		}
 +		return result + String.fromCharCode(...units);
 +	}
-+	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
+ 	currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
  		return (glbl[data[0]] || Error)(data[1], data[2])
  	};
- 	const packedTable = (read) => {
-@@ -978,7 +1018,7 @@
+@@ -1020,7 +1060,7 @@
  				referenceMap.set(id, { target });
  				targetProperties = read();
  			}
@@ -711,7 +709,7 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  		}
  		refEntry.target = targetProperties; // the placeholder wasn't used, replace with the deserialized one
  		return targetProperties // no cycle, can just use the returned read object
-@@ -1007,7 +1047,7 @@
+@@ -1059,7 +1099,7 @@
  			return a + b
  		if (a instanceof Array)
  			return a.concat(b)
@@ -720,7 +718,7 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  	}
  	function getPackedValues() {
  		if (!packedValues) {
-@@ -1211,7 +1251,54 @@
+@@ -1364,7 +1404,54 @@
  		return ((multiplier * float32Number + (float32Number > 0 ? 0.5 : -0.5)) >> 0) / multiplier
  	}
  
@@ -776,7 +774,7 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  	try {
  		textEncoder = new TextEncoder();
  	} catch (error) {}
-@@ -1472,6 +1559,7 @@
+@@ -1625,6 +1712,7 @@
  				var type = typeof value;
  				var length;
  				if (type === 'string') {
@@ -785,10 +783,10 @@ index b4f561063aeabdde5f44d219b7f240eff835caaf..8fc103a65892225887bcf89568a6260d
  						let packedPosition = packedObjectMap[value];
  						if (packedPosition >= 0) {
 diff --git a/dist/node.cjs b/dist/node.cjs
-index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b0cc11e44 100644
+index a73c71d..c3c815d 100644
 --- a/dist/node.cjs
 +++ b/dist/node.cjs
-@@ -102,7 +102,7 @@ class Decoder {
+@@ -105,7 +105,7 @@ class Decoder {
  		}
  		let res = {};
  		//map.forEach((v,k) => res[Object.keys(this._keyMap)[Object.values(this._keyMap).indexOf(k)] || k] = v)
@@ -797,25 +795,26 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  		return res
  	}
  	
-@@ -319,13 +319,13 @@ function read() {
- 							if (currentDecoder.keyMap) {
- 								while((key = read()) != STOP_CODE) {
- 									if (i++ >= maxMapSize) throw new Error(`Property count exceeds ${maxMapSize}`)
+@@ -358,14 +358,14 @@ function read() {
+ 								while (!readBreak()) {
+ 									key = read();
+ 									if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
 -									object[safeKey(currentDecoder.decodeKey(key))] = read();
 +									setObjectProperty(object, safeKey(currentDecoder.decodeKey(key)), read());
  								}
  							}
  							else {
- 								while ((key = read()) != STOP_CODE) {
- 									if (i++ >= maxMapSize) throw new Error(`Property count exceeds ${maxMapSize}`)
+ 								while (!readBreak()) {
+ 									key = read();
+ 									if (i++ >= objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
 -									object[safeKey(key)] = read();
 +									setObjectProperty(object, safeKey(key), read());
  								}
  							}
  							return object
-@@ -397,8 +397,8 @@ function read() {
- 			if (token > (srcEnd - position$1) / 2) throw endOfCBORError() // each entry needs at least two bytes
- 			if (currentDecoder.mapsAsObjects) {
+@@ -444,8 +444,8 @@ function read() {
+ 				if (token > objectSizeLimit) throw new Error(`Property count exceeds ${objectSizeLimit}`)
+ 				if (token > (srcEnd - position$1) / 2) throw endOfCBORError(position$1 + 2 * token) // each entry needs at least two bytes
  				let object = {};
 -				if (currentDecoder.keyMap) for (let i = 0; i < token; i++) object[safeKey(currentDecoder.decodeKey(read()))] = read();
 -				else for (let i = 0; i < token; i++) object[safeKey(read())] = read();
@@ -824,7 +823,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  				return object
  			} else {
  				if (restoreMapsAsObject) {
-@@ -428,11 +428,11 @@ function read() {
+@@ -477,11 +477,11 @@ function read() {
  						let object = {};
  						if (currentDecoder.keyMap) for (let i = 2; i < length; i++) {
  							let key = currentDecoder.decodeKey(structure[i - 2]);
@@ -838,7 +837,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  						}
  						return object
  					}
-@@ -526,8 +526,8 @@ function createStructureReader(structure) {
+@@ -575,8 +575,8 @@ function createStructureReader(structure) {
  		if (this.slowReads++ >= inlineObjectReadThreshold) { // create a fast compiled reader
  			let array = this.length == length ? this : this.slice(0, length);
  			compiledReader = currentDecoder.keyMap 
@@ -849,7 +848,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  			if (this.compiledReader)
  				compiledReader.next = this.compiledReader; // if there is an existing one, we store multiple readers as a linked list because it is usually pretty rare to have multiple readers (of different length) for the same structure
  			compiledReader.propertyCount = length;
-@@ -535,9 +535,9 @@ function createStructureReader(structure) {
+@@ -584,9 +584,9 @@ function createStructureReader(structure) {
  			return compiledReader(read)
  		}
  		let object = {};
@@ -861,7 +860,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  		}
  		return object
  	}
-@@ -545,9 +545,24 @@ function createStructureReader(structure) {
+@@ -594,9 +594,24 @@ function createStructureReader(structure) {
  	return readObject
  }
  
@@ -888,7 +887,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  	if (typeof key === 'number' || typeof key === 'boolean' || typeof key === 'bigint') return key.toString();
  	if (key == null) return key + '';
  	// protect against expensive (DoS) string conversions
-@@ -916,7 +931,7 @@ currentExtensions[LEGACY_RECORD_INLINE_ID] = (data) => {
+@@ -965,7 +980,7 @@ currentExtensions[LEGACY_RECORD_INLINE_ID] = (data) => {
  	let object = {};
  	for (let i = 2; i < length; i++) {
  		let key = structure[i - 2];
@@ -897,7 +896,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  	}
  	return object
  };
-@@ -931,6 +946,31 @@ currentExtensions[15] = (value) => {
+@@ -981,6 +996,31 @@ currentExtensions[15] = (value) => {
  	return new Tag(value, 15)
  };
  let glbl = { Error, RegExp };
@@ -929,7 +928,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  currentExtensions[27] = (data) => { // http://cbor.schmorp.de/generic-object
  	return (glbl[data[0]] || Error)(data[1], data[2])
  };
-@@ -1019,7 +1059,7 @@ currentExtensions[28] = (read) => {
+@@ -1060,7 +1100,7 @@ currentExtensions[28] = (read) => {
  			referenceMap.set(id, { target });
  			targetProperties = read();
  		}
@@ -938,7 +937,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  	}
  	refEntry.target = targetProperties; // the placeholder wasn't used, replace with the deserialized one
  	return targetProperties // no cycle, can just use the returned read object
-@@ -1048,7 +1088,7 @@ function combine(a, b) {
+@@ -1099,7 +1139,7 @@ function combine(a, b) {
  		return a + b
  	if (a instanceof Array)
  		return a.concat(b)
@@ -947,7 +946,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  }
  function getPackedValues() {
  	if (!packedValues) {
-@@ -1256,6 +1296,53 @@ function roundFloat32(float32Number) {
+@@ -1413,6 +1453,53 @@ function roundFloat32(float32Number) {
  	return ((multiplier * float32Number + (float32Number > 0 ? 0.5 : -0.5)) >> 0) / multiplier
  }
  
@@ -1001,7 +1000,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  let textEncoder;
  try {
  	textEncoder = new TextEncoder();
-@@ -1517,6 +1604,7 @@ class Encoder extends Decoder {
+@@ -1674,6 +1761,7 @@ class Encoder extends Decoder {
  			var type = typeof value;
  			var length;
  			if (type === 'string') {
@@ -1010,7 +1009,7 @@ index 91d80ca3a96e56199dcca453606f9ebcabe20e9c..d29dcecf725d676c6830134d02f9d25b
  					let packedPosition = packedObjectMap[value];
  					if (packedPosition >= 0) {
 diff --git a/encode.js b/encode.js
-index 3814b24a2128e7a8b80722fe534c75ba289947f9..6c8224f5084333b026bb229be8e358d224fb8f77 100644
+index 9270a4b..df77adc 100644
 --- a/encode.js
 +++ b/encode.js
 @@ -1,4 +1,51 @@

@@ -1,6 +1,6 @@
+import type { TFunction } from '../../i18n/translation';
 import type { ModelLimitKey } from './limits';
 import { limitKeysForKind } from './limits';
-import type { TFunction } from '../../i18n/translation';
 import type { PublicModelLimits, ModelKind } from '@floway-dev/protocols/common';
 import { fluentComponents } from '@floway-dev/web-winui';
 

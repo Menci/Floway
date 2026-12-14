@@ -1,3 +1,5 @@
+import { parseJsonNumber, type JsonNumber } from '../common/json.ts';
+import type { DecisionProtocol } from '../common/models.ts';
 import type {
   CanonicalDecisionRequest,
   CanonicalDecisionResponse,
@@ -16,8 +18,6 @@ import type {
   DecisionUsage,
   ParsedDecisionRequest,
 } from './index.ts';
-import { parseJsonNumber, type JsonNumber } from '../common/json.ts';
-import type { DecisionProtocol } from '../common/models.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

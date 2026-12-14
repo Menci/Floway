@@ -1,5 +1,5 @@
-import { pricingEntryDraftsFor, pricingIsValid } from './pricing-model';
 import { upstreamWebRegistry } from '../../upstreams';
+import { pricingEntryDraftsFor, pricingIsValid } from './pricing-model';
 import { kindForEndpoints } from '@floway-dev/protocols/common';
 import { modelsField, validateUpstreamPath, type UpstreamKind, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import type { ModelValidationField, ModelValidationIssue } from '@floway-dev/upstream-web';

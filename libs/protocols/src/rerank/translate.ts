@@ -1,6 +1,6 @@
-import type { ParsedRerankRequest, CanonicalRerankRequest, CanonicalRerankResponse, CanonicalRerankResult, RerankInput } from './index.ts';
 import { readFiniteJsonNumber } from '../common/json.ts';
 import type { RerankProtocol, RerankSourceProtocol } from '../common/models.ts';
+import type { ParsedRerankRequest, CanonicalRerankRequest, CanonicalRerankResponse, CanonicalRerankResult, RerankInput } from './index.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

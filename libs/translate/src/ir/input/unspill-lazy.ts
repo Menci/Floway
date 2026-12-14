@@ -1,6 +1,6 @@
-import type { IRInputToolResultItem, IRInputTurn } from './types.ts';
 import type { RestoredAssistantTurn } from '../../composition/reading.ts';
 import { dataUrlNeedsUnspill } from '../../shared/data-url.ts';
+import type { IRInputToolResultItem, IRInputTurn } from './types.ts';
 import {
   isLazyText,
   isTextValue,

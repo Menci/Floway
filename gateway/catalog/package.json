@@ -20,7 +20,7 @@
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
-    "es-toolkit": "^1.49.0"
+    "es-toolkit": "^1.54.0"
   },
   "devDependencies": {
     "@floway-dev/gateway-runtime": "workspace:*",

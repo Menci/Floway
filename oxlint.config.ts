@@ -1,19 +1,10 @@
-import tsParser from '@typescript-eslint/parser';
-import tsPlugin from '@typescript-eslint/eslint-plugin';
-import importPlugin from 'eslint-plugin-import';
-import reactPlugin from 'eslint-plugin-react';
-import reactHooksPlugin from 'eslint-plugin-react-hooks';
-import stylisticPlugin from '@stylistic/eslint-plugin';
+import { defineConfig } from 'oxlint';
 
-import type { Linter } from 'eslint';
-
-import { monospaceEslintPlugin } from './tools/src/eslint-monospace.ts';
-import { pipelineEslintPlugin } from './tools/src/eslint-pipeline.ts';
-import { isEslintCliRun, requireNamedLintFiles } from './tools/src/verification-scope.ts';
+import { isOxlintCliRun, requireNamedLintFiles } from './tools/src/verification-scope.ts';
 import { discoverWorkspaceTsconfigs } from './tools/src/workspace.ts';
 
 // Local work lints the files it touched; a repository-wide walk belongs to CI.
-if (isEslintCliRun()) requireNamedLintFiles();
+if (isOxlintCliRun()) requireNamedLintFiles();
 
 const TEST_ONLY_IMPORT_RESTRICTION = {
   group: [
@@ -92,7 +83,19 @@ const UPSTREAMS_LAYER_PATTERNS = [
 
 const UPSTREAMS_CONTROL_PLANE_LAYER_PATTERNS = [
   {
-    regex: '^@floway-dev/gateway(?:$|/|-(?!(?:contracts|dial|repo|runtime)(?:$|/)))',
+    group: [
+      '@floway-dev/gateway',
+      '@floway-dev/gateway/*',
+      '@floway-dev/gateway-*',
+      '!@floway-dev/gateway-contracts',
+      '!@floway-dev/gateway-contracts/*',
+      '!@floway-dev/gateway-dial',
+      '!@floway-dev/gateway-dial/*',
+      '!@floway-dev/gateway-repo',
+      '!@floway-dev/gateway-repo/*',
+      '!@floway-dev/gateway-runtime',
+      '!@floway-dev/gateway-runtime/*',
+    ],
     message: 'upstreams/*/control-plane packages may only import gateway/{contracts,dial,repo,runtime} from gateway/*.',
   },
   {
@@ -119,12 +122,22 @@ const GATEWAY_LAYER_PATTERNS = [
 ];
 
 const GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN = {
-  regex: '^@floway-dev/upstream-(?!control-plane(?:$|/)|shared(?:$|/))',
+  group: [
+    '@floway-dev/upstream-*',
+    '!@floway-dev/upstream-control-plane',
+    '!@floway-dev/upstream-control-plane/*',
+    '!@floway-dev/upstream-shared',
+    '!@floway-dev/upstream-shared/*',
+  ],
   message: 'Only gateway/app may depend on concrete vendor upstream packages; other gateway/* packages must reach upstreams through @floway-dev/upstream, @floway-dev/upstream-shared, or @floway-dev/upstream-control-plane.',
 };
 
 const GATEWAY_NO_CONTROL_PLANE_OR_VENDOR_UPSTREAMS_PATTERN = {
-  regex: '^@floway-dev/upstream-(?!shared(?:$|/))',
+  group: [
+    '@floway-dev/upstream-*',
+    '!@floway-dev/upstream-shared',
+    '!@floway-dev/upstream-shared/*',
+  ],
   message: 'Gateway data-plane, catalog, and scheduled packages must have no static dependency on concrete upstream packages; read registered upstreams through upstreamRegistry in @floway-dev/upstream.',
 };
 
@@ -189,7 +202,11 @@ const WEB_SERVER_RUNTIME_PATTERN = {
 };
 
 const WEB_GATEWAY_PATTERN = {
-  regex: '^@floway-dev/gateway(?:$|/(?!app-type$))',
+  group: [
+    '@floway-dev/gateway',
+    '@floway-dev/gateway/*',
+    '!@floway-dev/gateway/app-type',
+  ],
   message: 'Web packages may only import types from @floway-dev/gateway/app-type.',
 };
 
@@ -221,12 +238,34 @@ const UPSTREAMS_WEB_APP_PATTERN = {
 };
 
 const WEB_UPSTREAM_RUNTIME_PATTERN = {
-  regex: '^@floway-dev/upstream(?:$|-(?!(?:web|shared|control-plane)(?:$|/)|.+-(?:web|shared|control-plane)(?:$|/)))',
+  group: [
+    '@floway-dev/upstream',
+    '@floway-dev/upstream/*',
+    '@floway-dev/upstream-*',
+    '!@floway-dev/upstream-web',
+    '!@floway-dev/upstream-web/*',
+    '!@floway-dev/upstream-shared',
+    '!@floway-dev/upstream-shared/*',
+    '!@floway-dev/upstream-control-plane',
+    '!@floway-dev/upstream-control-plane/*',
+    '!@floway-dev/upstream-*-web',
+    '!@floway-dev/upstream-*-web/*',
+    '!@floway-dev/upstream-*-shared',
+    '!@floway-dev/upstream-*-shared/*',
+    '!@floway-dev/upstream-*-control-plane',
+    '!@floway-dev/upstream-*-control-plane/*',
+  ],
   message: 'Web packages cannot import server-side upstream runtime packages; use @floway-dev/upstream-shared, @floway-dev/upstream-web, or type-only imports from control-plane.',
 };
 
 const WEB_NO_VENDOR_UPSTREAMS_PATTERN = {
-  regex: '^@floway-dev/upstream-(?!(?:web|shared)(?:$|/))',
+  group: [
+    '@floway-dev/upstream-*',
+    '!@floway-dev/upstream-web',
+    '!@floway-dev/upstream-web/*',
+    '!@floway-dev/upstream-shared',
+    '!@floway-dev/upstream-shared/*',
+  ],
   message: 'Web app code must have no static dependency on concrete upstream packages; register vendors in web/app/src/upstreams/ and read them through upstreamWebRegistry.',
 };
 
@@ -357,16 +396,61 @@ const WEB_SUPPORT_SRC_DIRS = [
   './web/ui-text-editor/src',
 ];
 
+const WEB_FILES = [
+  'web/**/*.{ts,tsx}',
+  'upstreams/*/web/**/*.{ts,tsx}',
+];
+
+const WEB_SUPPORT_SRC_FILES = [
+  'web/lib/src/**/*.{ts,tsx}',
+  'web/i18n/src/**/*.{ts,tsx}',
+  'web/winui/src/**/*.{ts,tsx}',
+  'web/ui/src/**/*.{ts,tsx}',
+  'web/charts/src/**/*.{ts,tsx}',
+  'web/ui-text-editor/src/**/*.{ts,tsx}',
+];
+
 const projectList = discoverWorkspaceTsconfigs();
 
-const commonConfig: Linter.Config = {
-  plugins: {
-    import: importPlugin,
-    '@typescript-eslint': tsPlugin as any,
-    stylistic: stylisticPlugin,
+export default defineConfig({
+  options: {
+    typeAware: true,
+  },
+  categories: {
+    correctness: 'off',
+  },
+  plugins: ['eslint', 'typescript', 'import'],
+  jsPlugins: [
+    { name: 'stylistic', specifier: '@stylistic/eslint-plugin' },
+    { name: 'import-js', specifier: 'eslint-plugin-import-x' },
+    { name: 'eslint-js', specifier: 'oxlint-plugin-eslint' },
+  ],
+  ignorePatterns: [
+    '**/node_modules/**',
+    '**/.wrangler/**',
+    '**/.worktrees/**',
+    '**/.claude/**',
+    '**/dist/**',
+    '**/.react-router/**',
+    '**/build/**',
+    '**/coverage/**',
+    'oxlint.config.ts',
+    'vitest.config.ts',
+  ],
+  settings: {
+    'import-x/internal-regex': '^@floway-dev/',
+    'import-x/resolver': {
+      typescript: {
+        project: projectList,
+        noWarnOnMultipleProjects: true,
+      },
+    },
+    react: {
+      version: '19.3',
+    },
   },
   rules: {
-    'import/order': [
+    'import-js/order': [
       'error',
       {
         groups: ['builtin', 'external', ['internal', 'parent', 'sibling', 'index']],
@@ -385,7 +469,7 @@ const commonConfig: Linter.Config = {
     // Belt-and-suspenders alongside `no-restricted-imports`: relative imports
     // bypass package-specifier patterns, so enforce platform isolation and
     // architectural layer boundaries at the filesystem level too.
-    'import/no-restricted-paths': ['error', {
+    'import-js/no-restricted-paths': ['error', {
       basePath: import.meta.dirname,
       zones: [
         { target: './platforms/cloudflare', from: './platforms/node', message: 'Platform-target apps cannot import each other; share via libs/ or gateway/.' },
@@ -410,7 +494,7 @@ const commonConfig: Linter.Config = {
       ],
     }],
 
-    '@typescript-eslint/no-unused-vars': ['error', {
+    'no-unused-vars': ['error', {
       argsIgnorePattern: '^_',
       caughtErrorsIgnorePattern: '^_',
       destructuredArrayIgnorePattern: '^_',
@@ -424,19 +508,20 @@ const commonConfig: Linter.Config = {
     'prefer-template': 'error',
     eqeqeq: ['error', 'always', { null: 'ignore' }],
 
-    '@typescript-eslint/prefer-optional-chain': 'error',
-    '@typescript-eslint/prefer-nullish-coalescing': 'error',
-    '@typescript-eslint/return-await': ['error', 'always'],
-    '@typescript-eslint/no-floating-promises': 'error',
-    '@typescript-eslint/await-thenable': 'error',
-    '@typescript-eslint/no-misused-promises': ['error'],
-    '@typescript-eslint/prefer-as-const': 'error',
-    '@typescript-eslint/prefer-for-of': 'error',
-    '@typescript-eslint/prefer-includes': 'error',
-    '@typescript-eslint/prefer-string-starts-ends-with': 'error',
-    '@typescript-eslint/consistent-type-imports': ['error', { disallowTypeAnnotations: false }],
+    'typescript/prefer-optional-chain': 'error',
+    'typescript/prefer-nullish-coalescing': 'error',
+    'typescript/return-await': ['error', 'always'],
+    'typescript/no-floating-promises': 'error',
+    'typescript/await-thenable': 'error',
+    'typescript/no-misused-promises': 'error',
+    'typescript/prefer-as-const': 'error',
+    'typescript/prefer-for-of': 'error',
+    'typescript/prefer-includes': 'error',
+    'typescript/prefer-string-starts-ends-with': 'error',
+    'typescript/consistent-type-imports': ['error', { disallowTypeAnnotations: false }],
 
     'stylistic/indent': ['error', 2, {
+      SwitchCase: 0,
       offsetTernaryExpressions: true,
     }],
     'stylistic/linebreak-style': ['error', 'unix'],
@@ -484,583 +569,506 @@ const commonConfig: Linter.Config = {
     }],
     'stylistic/type-annotation-spacing': ['error'],
   },
-  settings: {
-    'import/internal-regex': '^@floway-dev/',
-    'import/resolver': {
-      typescript: {
-        project: projectList,
-        noWarnOnMultipleProjects: true,
-      },
-    },
-  },
-};
-
-const parserOptions: Linter.ParserOptions = {
-  parser: tsParser,
-  ecmaVersion: 'latest',
-  sourceType: 'module',
-  project: true,
-  tsconfigRootDir: import.meta.dirname,
-};
-
-const WEB_FILES = [
-  'web/**/*.{ts,tsx}',
-  'upstreams/*/web/**/*.{ts,tsx}',
-];
-
-const WEB_SUPPORT_SRC_FILES = [
-  'web/lib/src/**/*.{ts,tsx}',
-  'web/i18n/src/**/*.{ts,tsx}',
-  'web/winui/src/**/*.{ts,tsx}',
-  'web/ui/src/**/*.{ts,tsx}',
-  'web/charts/src/**/*.{ts,tsx}',
-  'web/ui-text-editor/src/**/*.{ts,tsx}',
-];
-
-const config: Linter.Config[] = [
-  {
-    ...commonConfig,
-    // .mjs is the installers' embedded Node helper; it has no .ts counterpart.
-    files: ['**/*.{ts,tsx,mjs}'],
-    languageOptions: {
-      parser: tsParser,
-      ecmaVersion: 'latest',
-      sourceType: 'module',
-      parserOptions,
-    },
-  },
-  {
-    files: ['scripts/**/*.ts'],
-    languageOptions: {
-      parserOptions: {
-        ...parserOptions,
-        project: ['./tsconfig.scripts.json'],
-      },
-    },
-  },
-  {
-    files: [
-      'gateway/agent-setup/runtime/scripts/**/*.ts',
-      'gateway/agent-setup/runtime/installers/node/*.mjs',
-    ],
-    languageOptions: {
-      parserOptions: {
-        ...parserOptions,
-        project: ['./gateway/agent-setup/runtime/tsconfig.scripts.json'],
-      },
-    },
-  },
-  {
-    // Server-side production sources only. `web/*` runs in a browser, where
-    // Blob is the ordinary way to hand bytes to a download, and tests construct
-    // Blobs deliberately as fixtures for code that must accept a caller-supplied
-    // one — the hazard is retention across a long-lived process.
-    files: [
-      'libs/**/*.ts',
-      'upstreams/*/shared/**/*.ts',
-      'upstreams/*/runtime/**/*.ts',
-      'upstreams/*/control-plane/**/*.ts',
-      'gateway/**/*.ts',
-      'platforms/**/*.ts',
-      'tools/**/*.ts',
-      'scripts/**/*.ts',
-    ],
-    ignores: ['**/__tests__/**'],
-    rules: {
-      'no-restricted-syntax': ['error', {
-        selector: 'NewExpression[callee.name="Blob"]',
-        message: 'Blob is a Node BaseObject rooted in the realm, and Blob.prototype.stream() never releases the source buffer, so the bytes are retained for the process lifetime and stay invisible to heapUsed. Build a ReadableStream directly — gateway/repo/src/gzip.ts shows the shape. https://github.com/nodejs/node/issues/63574',
-      }],
-    },
-  },
-  {
-    files: ['**/*.{ts,tsx}'],
-    ignores: [
-      '**/__tests__/**',
-      'libs/test-utils/**',
-      'tools/**',
-    ],
-    plugins: {
-      pipeline: pipelineEslintPlugin as any,
-    },
-    rules: {
-      'pipeline/define-space-allowlist': 'error',
-      'pipeline/compile-allowlist': 'error',
-      'pipeline/pure-space-values': 'error',
-      'pipeline/dial-started-at-allowlist': 'error',
-      'pipeline/stage-discipline': 'error',
-    },
-  },
-  {
-    // Server-side production sources run under pipeline StageScope where
-    // `scope.signal.aborted` is the sole cancellation authority; browser web
-    // packages use native fetch + AbortController directly.
-    files: ['**/*.{ts,tsx}'],
-    ignores: [
-      '**/__tests__/**',
-      'libs/test-utils/**',
-      'tools/**',
-      ...WEB_FILES,
-    ],
-    rules: {
-      'pipeline/no-is-abort-error': 'error',
-    },
-  },
-  {
-    files: [
-      'gateway/data-plane/src/pipelines/common/**/*.ts',
-      'upstreams/core/runtime/src/http/**/*.ts',
-    ],
-    ignores: ['**/__tests__/**'],
-    rules: {
-      'pipeline/no-common-protocol-hardcoding': 'error',
-    },
-  },
-  {
-    files: ['libs/**/*.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...LIBS_LAYER_PATTERNS,
-        ],
-      }],
-    },
-  },
-  {
-    files: ['libs/pipeline/src/core/*.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...LIBS_LAYER_PATTERNS,
-          {
-            group: ['../*', '@floway-dev/pipeline'],
-            message: 'libs/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
-          },
-        ],
-      }],
-    },
-  },
-  {
-    files: ['libs/pipeline/src/core/*/*.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...LIBS_LAYER_PATTERNS,
-          {
-            group: ['../../*', '@floway-dev/pipeline'],
-            message: 'libs/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
-          },
-        ],
-      }],
-    },
-  },
-  {
-    files: [
-      'libs/poly-hash/src/**/*.ts',
-      'libs/protocols/src/**/*.ts',
-      'libs/*/shared/src/**/*.ts',
-    ],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...LIBS_LAYER_PATTERNS,
-          ...BROWSER_SHARED_PATTERNS,
-        ],
-      }],
-    },
-  },
-  {
-    files: [
-      'upstreams/*/runtime/**/*.ts',
-      'upstreams/*/shared/**/*.ts',
-    ],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...UPSTREAMS_LAYER_PATTERNS,
-        ],
-      }],
-    },
-  },
-  {
-    files: ['upstreams/*/control-plane/**/*.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...UPSTREAMS_CONTROL_PLANE_LAYER_PATTERNS,
-        ],
-      }],
-    },
-  },
-  {
-    files: ['upstreams/*/shared/src/**/*.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...UPSTREAMS_LAYER_PATTERNS,
-          ...BROWSER_SHARED_PATTERNS,
-        ],
-      }],
-    },
-  },
-  {
-    files: ['gateway/**/*.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...GATEWAY_LAYER_PATTERNS,
-        ],
-      }],
-    },
-  },
-  {
-    files: ['gateway/**/*.ts'],
-    ignores: ['gateway/app/**'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...GATEWAY_LAYER_PATTERNS,
-          GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN,
-        ],
-      }],
-    },
-  },
-  {
-    files: [
-      'gateway/access-control/src/**/*.ts',
-      'gateway/*/shared/src/**/*.ts',
-      'gateway/contracts/src/**/*.ts',
-    ],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...GATEWAY_LAYER_PATTERNS,
-          ...BROWSER_SHARED_PATTERNS,
-          GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN,
-        ],
-      }],
-    },
-  },
-  {
-    files: [
-      'gateway/data-plane/src/**/*.ts',
-      'gateway/catalog/src/**/*.ts',
-      'gateway/scheduled/src/**/*.ts',
-    ],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          ...GATEWAY_LAYER_PATTERNS,
-          GATEWAY_NO_CONTROL_PLANE_OR_VENDOR_UPSTREAMS_PATTERN,
-        ],
-      }],
-    },
-  },
-  {
-    // Custom hooks live in plain .ts files, so scoping the React rules to .tsx
-    // would leave rules-of-hooks unenforced exactly where it matters most.
-    files: WEB_FILES,
-    plugins: {
-      floway: monospaceEslintPlugin as any,
-      react: reactPlugin,
-      'react-hooks': reactHooksPlugin,
-    },
-    languageOptions: {
-      parserOptions: {
-        ...parserOptions,
-        ecmaFeatures: { jsx: true },
-      },
-    },
-    settings: {
-      react: { version: 'detect' },
-    },
-    rules: {
-      ...reactHooksPlugin.configs.recommended.rules,
-      'floway/monospace-sizing': 'error',
-      'react/jsx-key': 'error',
-      'react/jsx-no-target-blank': 'error',
-      'react/no-danger-with-children': 'error',
-      // The compiler handles JSX; importing React to use it is not required.
-      'react/react-in-jsx-scope': 'off',
-      'react/prop-types': 'off',
-    },
-  },
-  {
-    // Flat-config replaces each rule's complete options, so web restrictions
-    // repeat the shared import patterns.
-    files: WEB_FILES,
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [WEB_REACT_I18NEXT_RESTRICTION],
-        patterns: WEB_RESTRICTED_IMPORT_PATTERNS,
-      }],
-      'no-restricted-syntax': [
-        'error',
-        ...WEB_COMMON_SYNTAX_RULES,
-        WEB_FLUENT_COMPONENTS_SYNTAX_RULE,
-        WEB_FLUENT_TOAST_SYNTAX_RULE,
+  overrides: [
+    {
+      // Server-side production sources only. `web/*` runs in a browser, where
+      // Blob is the ordinary way to hand bytes to a download, and tests construct
+      // Blobs deliberately as fixtures for code that must accept a caller-supplied
+      // one — the hazard is retention across a long-lived process.
+      files: [
+        'libs/**/*.ts',
+        'upstreams/*/shared/**/*.ts',
+        'upstreams/*/runtime/**/*.ts',
+        'upstreams/*/control-plane/**/*.ts',
+        'gateway/**/*.ts',
+        'platforms/**/*.ts',
+        'tools/**/*.ts',
+        'scripts/**/*.ts',
       ],
-    },
-  },
-  {
-    files: ['web/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [WEB_REACT_I18NEXT_RESTRICTION],
-        patterns: [
-          ...WEB_RESTRICTED_IMPORT_PATTERNS,
-          WEB_CONTROL_PLANE_PATTERN,
-        ],
-      }],
-    },
-  },
-  {
-    files: ['upstreams/*/web/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [WEB_REACT_I18NEXT_RESTRICTION],
-        patterns: [
-          ...WEB_RESTRICTED_IMPORT_PATTERNS,
-          UPSTREAMS_WEB_APP_PATTERN,
-        ],
-      }],
-    },
-  },
-  {
-    files: WEB_SUPPORT_SRC_FILES,
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [WEB_REACT_I18NEXT_RESTRICTION],
-        patterns: WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS,
-      }],
-    },
-  },
-  {
-    files: ['web/app/src/**/*.{ts,tsx}'],
-    ignores: ['web/app/src/upstreams/**'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [WEB_REACT_I18NEXT_RESTRICTION],
-        patterns: [
-          ...WEB_RESTRICTED_IMPORT_PATTERNS,
-          WEB_CONTROL_PLANE_PATTERN,
-          WEB_NO_VENDOR_UPSTREAMS_PATTERN,
-        ],
-      }],
-    },
-  },
-  {
-    files: [
-      'web/winui/src/font-stacks.ts',
-      'web/winui/src/theme.ts',
-      'web/winui/src/monospace-scale.ts',
-      'web/winui/src/monospace.ts',
-      'web/winui/src/winui/controls/monospace.css.ts',
-      'web/winui/__tests__/monospace_test.tsx',
-      'web/app/__tests__/stylesheet-composition_test.ts',
-    ],
-    rules: {
-      'floway/monospace-sizing': 'off',
-    },
-  },
-  {
-    // HTTP method/status badges are the one intentional exception to the -1px
-    // monospace ramp: they keep the badge's own 12px Caption size inside the
-    // 24px pill (see web/ui/src/http-badge.tsx).
-    files: ['web/ui/src/http-badge.tsx'],
-    rules: {
-      'floway/monospace-sizing': 'off',
-    },
-  },
-  {
-    files: ['web/winui/src/fluent.ts', 'web/winui/src/theme.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        ...WEB_COMMON_SYNTAX_RULES,
-        WEB_FLUENT_TOAST_SYNTAX_RULE,
-      ],
-    },
-  },
-  {
-    files: ['web/winui/src/winui/toaster.tsx'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        ...WEB_COMMON_SYNTAX_RULES,
-        WEB_FLUENT_COMPONENTS_SYNTAX_RULE,
-      ],
-    },
-  },
-  {
-    files: ['web/i18n/src/runtime.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [{
-          name: 'react-i18next',
-          allowImportNames: ['initReactI18next'],
-          message: 'i18n initialization owns only the React plugin; hooks and components belong to translation.tsx.',
+      excludeFiles: ['**/__tests__/**'],
+      rules: {
+        'eslint-js/no-restricted-syntax': ['error', {
+          selector: 'NewExpression[callee.name="Blob"]',
+          message: 'Blob is a Node BaseObject rooted in the realm, and Blob.prototype.stream() never releases the source buffer, so the bytes are retained for the process lifetime and stay invisible to heapUsed. Build a ReadableStream directly — gateway/repo/src/gzip.ts shows the shape. https://github.com/nodejs/node/issues/63574',
         }],
-        patterns: WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS,
-      }],
+      },
     },
-  },
-  {
-    files: ['web/i18n/src/translation.tsx', 'web/i18n/src/use-locale.ts', 'web/i18n/src/form-issues.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [{
-          name: 'react-i18next',
-          allowImportNames: ['Trans', 'useTranslation'],
-          message: 'The typed translation boundary owns only Trans and useTranslation.',
+    {
+      files: ['**/*.{ts,tsx}'],
+      excludeFiles: [
+        '**/__tests__/**',
+        'libs/test-utils/**',
+        'tools/**',
+      ],
+      jsPlugins: [
+        { name: 'pipeline', specifier: './tools/src/eslint-pipeline.ts' },
+      ],
+      rules: {
+        'pipeline/define-space-allowlist': 'error',
+        'pipeline/compile-allowlist': 'error',
+        'pipeline/pure-space-values': 'error',
+        'pipeline/dial-started-at-allowlist': 'error',
+        'pipeline/stage-discipline': 'error',
+      },
+    },
+    {
+      // Server-side production sources run under pipeline StageScope where
+      // `scope.signal.aborted` is the sole cancellation authority; browser web
+      // packages use native fetch + AbortController directly.
+      files: ['**/*.{ts,tsx}'],
+      excludeFiles: [
+        '**/__tests__/**',
+        'libs/test-utils/**',
+        'tools/**',
+        ...WEB_FILES,
+      ],
+      jsPlugins: [
+        { name: 'pipeline', specifier: './tools/src/eslint-pipeline.ts' },
+      ],
+      rules: {
+        'pipeline/no-is-abort-error': 'error',
+      },
+    },
+    {
+      files: [
+        'gateway/data-plane/src/pipelines/common/**/*.ts',
+        'upstreams/core/runtime/src/http/**/*.ts',
+      ],
+      excludeFiles: ['**/__tests__/**'],
+      jsPlugins: [
+        { name: 'pipeline', specifier: './tools/src/eslint-pipeline.ts' },
+      ],
+      rules: {
+        'pipeline/no-common-protocol-hardcoding': 'error',
+      },
+    },
+    {
+      files: ['libs/**/*.ts'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...LIBS_LAYER_PATTERNS,
+          ],
         }],
-        patterns: WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS,
-      }],
+      },
     },
-  },
-  {
-    files: ['**/__tests__/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: BASE_RESTRICTED_IMPORT_PATTERNS,
-      }],
+    {
+      files: ['libs/pipeline/src/core/*.ts'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...LIBS_LAYER_PATTERNS,
+            {
+              group: ['../*', '@floway-dev/pipeline'],
+              message: 'libs/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
+            },
+          ],
+        }],
+      },
     },
-  },
-  {
-    files: [
-      'libs/*/__tests__/**/*.ts',
-      'libs/*/*/__tests__/**/*.ts',
-      'libs/test-utils/**/*.ts',
-    ],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...BASE_RESTRICTED_IMPORT_PATTERNS,
-          ...LIBS_LAYER_PATTERNS,
+    {
+      files: ['libs/pipeline/src/core/*/*.ts'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...LIBS_LAYER_PATTERNS,
+            {
+              group: ['../../*', '@floway-dev/pipeline'],
+              message: 'libs/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
+            },
+          ],
+        }],
+      },
+    },
+    {
+      files: [
+        'libs/poly-hash/src/**/*.ts',
+        'libs/protocols/src/**/*.ts',
+        'libs/*/shared/src/**/*.ts',
+      ],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...LIBS_LAYER_PATTERNS,
+            ...BROWSER_SHARED_PATTERNS,
+          ],
+        }],
+      },
+    },
+    {
+      files: [
+        'upstreams/*/runtime/**/*.ts',
+        'upstreams/*/shared/**/*.ts',
+      ],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...UPSTREAMS_LAYER_PATTERNS,
+          ],
+        }],
+      },
+    },
+    {
+      files: ['upstreams/*/control-plane/**/*.ts'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...UPSTREAMS_CONTROL_PLANE_LAYER_PATTERNS,
+          ],
+        }],
+      },
+    },
+    {
+      files: ['upstreams/*/shared/src/**/*.ts'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...UPSTREAMS_LAYER_PATTERNS,
+            ...BROWSER_SHARED_PATTERNS,
+          ],
+        }],
+      },
+    },
+    {
+      files: ['gateway/**/*.ts'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...GATEWAY_LAYER_PATTERNS,
+          ],
+        }],
+      },
+    },
+    {
+      files: ['gateway/**/*.ts'],
+      excludeFiles: ['gateway/app/**'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...GATEWAY_LAYER_PATTERNS,
+            GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN,
+          ],
+        }],
+      },
+    },
+    {
+      files: [
+        'gateway/access-control/src/**/*.ts',
+        'gateway/*/shared/src/**/*.ts',
+        'gateway/contracts/src/**/*.ts',
+      ],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...GATEWAY_LAYER_PATTERNS,
+            ...BROWSER_SHARED_PATTERNS,
+            GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN,
+          ],
+        }],
+      },
+    },
+    {
+      files: [
+        'gateway/data-plane/src/**/*.ts',
+        'gateway/catalog/src/**/*.ts',
+        'gateway/scheduled/src/**/*.ts',
+      ],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...RESTRICTED_IMPORT_PATTERNS,
+            ...GATEWAY_LAYER_PATTERNS,
+            GATEWAY_NO_CONTROL_PLANE_OR_VENDOR_UPSTREAMS_PATTERN,
+          ],
+        }],
+      },
+    },
+    {
+      // Custom hooks live in plain .ts files, so scoping the React rules to .tsx
+      // would leave rules-of-hooks unenforced exactly where it matters most.
+      files: WEB_FILES,
+      plugins: ['eslint', 'typescript', 'import', 'react'],
+      jsPlugins: [
+        { name: 'floway', specifier: './tools/src/eslint-monospace.ts' },
+      ],
+      rules: {
+        'react/rules-of-hooks': 'error',
+        'react/exhaustive-deps': 'warn',
+        'react/error-boundaries': 'error',
+        'react/globals': 'error',
+        'react/immutability': 'error',
+        'react/incompatible-library': 'warn',
+        'react/preserve-manual-memoization': 'error',
+        'react/purity': 'error',
+        'react/refs': 'error',
+        'react/set-state-in-effect': 'error',
+        'react/set-state-in-render': 'error',
+        'react/static-components': 'error',
+        'react/unsupported-syntax': 'warn',
+        'react/use-memo': 'error',
+        'floway/monospace-sizing': 'error',
+        'react/jsx-key': 'error',
+        'react/jsx-no-target-blank': 'error',
+        'react/no-danger-with-children': 'error',
+      },
+    },
+    {
+      // Overrides replace each rule's complete options, so web restrictions
+      // repeat the shared import patterns.
+      files: WEB_FILES,
+      rules: {
+        'no-restricted-imports': ['error', {
+          paths: [WEB_REACT_I18NEXT_RESTRICTION],
+          patterns: WEB_RESTRICTED_IMPORT_PATTERNS,
+        }],
+        'eslint-js/no-restricted-syntax': [
+          'error',
+          ...WEB_COMMON_SYNTAX_RULES,
+          WEB_FLUENT_COMPONENTS_SYNTAX_RULE,
+          WEB_FLUENT_TOAST_SYNTAX_RULE,
         ],
-      }],
+      },
     },
-  },
-  {
-    files: [
-      'upstreams/*/runtime/__tests__/**/*.ts',
-      'upstreams/*/shared/__tests__/**/*.ts',
-    ],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...BASE_RESTRICTED_IMPORT_PATTERNS,
-          ...UPSTREAMS_LAYER_PATTERNS,
+    {
+      files: ['web/**/*.{ts,tsx}'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          paths: [WEB_REACT_I18NEXT_RESTRICTION],
+          patterns: [
+            ...WEB_RESTRICTED_IMPORT_PATTERNS,
+            WEB_CONTROL_PLANE_PATTERN,
+          ],
+        }],
+      },
+    },
+    {
+      files: ['upstreams/*/web/**/*.{ts,tsx}'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          paths: [WEB_REACT_I18NEXT_RESTRICTION],
+          patterns: [
+            ...WEB_RESTRICTED_IMPORT_PATTERNS,
+            UPSTREAMS_WEB_APP_PATTERN,
+          ],
+        }],
+      },
+    },
+    {
+      files: WEB_SUPPORT_SRC_FILES,
+      rules: {
+        'no-restricted-imports': ['error', {
+          paths: [WEB_REACT_I18NEXT_RESTRICTION],
+          patterns: WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS,
+        }],
+      },
+    },
+    {
+      files: ['web/app/src/**/*.{ts,tsx}'],
+      excludeFiles: ['web/app/src/upstreams/**'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          paths: [WEB_REACT_I18NEXT_RESTRICTION],
+          patterns: [
+            ...WEB_RESTRICTED_IMPORT_PATTERNS,
+            WEB_CONTROL_PLANE_PATTERN,
+            WEB_NO_VENDOR_UPSTREAMS_PATTERN,
+          ],
+        }],
+      },
+    },
+    {
+      files: [
+        'web/winui/src/font-stacks.ts',
+        'web/winui/src/theme.ts',
+        'web/winui/src/monospace-scale.ts',
+        'web/winui/src/monospace.ts',
+        'web/winui/src/winui/controls/monospace.css.ts',
+        'web/winui/__tests__/monospace_test.tsx',
+        'web/app/__tests__/stylesheet-composition_test.ts',
+      ],
+      rules: {
+        'floway/monospace-sizing': 'off',
+      },
+    },
+    {
+      // HTTP method/status badges are the one intentional exception to the -1px
+      // monospace ramp: they keep the badge's own 12px Caption size inside the
+      // 24px pill (see web/ui/src/http-badge.tsx).
+      files: ['web/ui/src/http-badge.tsx'],
+      rules: {
+        'floway/monospace-sizing': 'off',
+      },
+    },
+    {
+      files: ['web/winui/src/fluent.ts', 'web/winui/src/theme.ts'],
+      rules: {
+        'eslint-js/no-restricted-syntax': [
+          'error',
+          ...WEB_COMMON_SYNTAX_RULES,
+          WEB_FLUENT_TOAST_SYNTAX_RULE,
         ],
-      }],
+      },
     },
-  },
-  {
-    files: ['upstreams/*/control-plane/__tests__/**/*.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...BASE_RESTRICTED_IMPORT_PATTERNS,
-          ...UPSTREAMS_CONTROL_PLANE_LAYER_PATTERNS,
+    {
+      files: ['web/winui/src/winui/toaster.tsx'],
+      rules: {
+        'eslint-js/no-restricted-syntax': [
+          'error',
+          ...WEB_COMMON_SYNTAX_RULES,
+          WEB_FLUENT_COMPONENTS_SYNTAX_RULE,
         ],
-      }],
+      },
     },
-  },
-  {
-    files: [
-      'gateway/*/__tests__/**/*.ts',
-      'gateway/*/*/__tests__/**/*.ts',
-    ],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...BASE_RESTRICTED_IMPORT_PATTERNS,
-          ...GATEWAY_LAYER_PATTERNS,
-        ],
-      }],
+    {
+      files: ['web/i18n/src/runtime.ts'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          paths: [{
+            name: 'react-i18next',
+            allowImportNames: ['initReactI18next'],
+            message: 'i18n initialization owns only the React plugin; hooks and components belong to translation.tsx.',
+          }],
+          patterns: WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS,
+        }],
+      },
     },
-  },
-  {
-    files: [
-      'gateway/*/__tests__/**/*.ts',
-      'gateway/*/*/__tests__/**/*.ts',
-    ],
-    ignores: ['gateway/app/**'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...BASE_RESTRICTED_IMPORT_PATTERNS,
-          ...GATEWAY_LAYER_PATTERNS,
-          GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN,
-        ],
-      }],
+    {
+      files: ['web/i18n/src/translation.tsx', 'web/i18n/src/use-locale.ts', 'web/i18n/src/form-issues.ts'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          paths: [{
+            name: 'react-i18next',
+            allowImportNames: ['Trans', 'useTranslation'],
+            message: 'The typed translation boundary owns only Trans and useTranslation.',
+          }],
+          patterns: WEB_SUPPORT_RESTRICTED_IMPORT_PATTERNS,
+        }],
+      },
     },
-  },
-  {
-    files: ['web/*/__tests__/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [WEB_REACT_I18NEXT_RESTRICTION],
-        patterns: [
-          ...WEB_TEST_RESTRICTED_IMPORT_PATTERNS,
-          WEB_CONTROL_PLANE_PATTERN,
-        ],
-      }],
+    {
+      files: ['**/__tests__/**/*.{ts,tsx}'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: BASE_RESTRICTED_IMPORT_PATTERNS,
+        }],
+      },
     },
-  },
-  {
-    files: ['web/app/__tests__/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [WEB_REACT_I18NEXT_RESTRICTION],
-        patterns: [
-          ...WEB_TEST_RESTRICTED_IMPORT_PATTERNS,
-          WEB_CONTROL_PLANE_PATTERN,
-          WEB_NO_VENDOR_UPSTREAMS_PATTERN,
-        ],
-      }],
+    {
+      files: [
+        'libs/*/__tests__/**/*.ts',
+        'libs/*/*/__tests__/**/*.ts',
+        'libs/test-utils/**/*.ts',
+      ],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...BASE_RESTRICTED_IMPORT_PATTERNS,
+            ...LIBS_LAYER_PATTERNS,
+          ],
+        }],
+      },
     },
-  },
-  {
-    files: ['upstreams/*/web/__tests__/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [WEB_REACT_I18NEXT_RESTRICTION],
-        patterns: [
-          ...WEB_TEST_RESTRICTED_IMPORT_PATTERNS,
-          UPSTREAMS_WEB_APP_PATTERN,
-        ],
-      }],
+    {
+      files: [
+        'upstreams/*/runtime/__tests__/**/*.ts',
+        'upstreams/*/shared/__tests__/**/*.ts',
+      ],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...BASE_RESTRICTED_IMPORT_PATTERNS,
+            ...UPSTREAMS_LAYER_PATTERNS,
+          ],
+        }],
+      },
     },
-  },
-  {
-    ignores: [
-      '**/node_modules/**',
-      '**/.wrangler/**',
-      '**/.worktrees/**',
-      '**/.claude/**',
-      // Build output
-      '**/dist/**',
-      // react-router typegen output, regenerated by `pnpm run typecheck`.
-      '**/.react-router/**',
-      '**/build/**',
-      '**/coverage/**',
-      // Workspace-root configs (live outside any checked TS project).
-      'eslint.config.ts',
-      'vitest.config.ts',
-    ],
-  },
-];
-
-export default config;
+    {
+      files: ['upstreams/*/control-plane/__tests__/**/*.ts'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...BASE_RESTRICTED_IMPORT_PATTERNS,
+            ...UPSTREAMS_CONTROL_PLANE_LAYER_PATTERNS,
+          ],
+        }],
+      },
+    },
+    {
+      files: [
+        'gateway/*/__tests__/**/*.ts',
+        'gateway/*/*/__tests__/**/*.ts',
+      ],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...BASE_RESTRICTED_IMPORT_PATTERNS,
+            ...GATEWAY_LAYER_PATTERNS,
+          ],
+        }],
+      },
+    },
+    {
+      files: [
+        'gateway/*/__tests__/**/*.ts',
+        'gateway/*/*/__tests__/**/*.ts',
+      ],
+      excludeFiles: ['gateway/app/**'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          patterns: [
+            ...BASE_RESTRICTED_IMPORT_PATTERNS,
+            ...GATEWAY_LAYER_PATTERNS,
+            GATEWAY_NO_VENDOR_UPSTREAMS_PATTERN,
+          ],
+        }],
+      },
+    },
+    {
+      files: ['web/*/__tests__/**/*.{ts,tsx}'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          paths: [WEB_REACT_I18NEXT_RESTRICTION],
+          patterns: [
+            ...WEB_TEST_RESTRICTED_IMPORT_PATTERNS,
+            WEB_CONTROL_PLANE_PATTERN,
+          ],
+        }],
+      },
+    },
+    {
+      files: ['web/app/__tests__/**/*.{ts,tsx}'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          paths: [WEB_REACT_I18NEXT_RESTRICTION],
+          patterns: [
+            ...WEB_TEST_RESTRICTED_IMPORT_PATTERNS,
+            WEB_CONTROL_PLANE_PATTERN,
+            WEB_NO_VENDOR_UPSTREAMS_PATTERN,
+          ],
+        }],
+      },
+    },
+    {
+      files: ['upstreams/*/web/__tests__/**/*.{ts,tsx}'],
+      rules: {
+        'no-restricted-imports': ['error', {
+          paths: [WEB_REACT_I18NEXT_RESTRICTION],
+          patterns: [
+            ...WEB_TEST_RESTRICTED_IMPORT_PATTERNS,
+            UPSTREAMS_WEB_APP_PATTERN,
+          ],
+        }],
+      },
+    },
+  ],
+});

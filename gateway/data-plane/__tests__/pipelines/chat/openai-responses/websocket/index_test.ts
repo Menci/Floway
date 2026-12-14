@@ -17,11 +17,12 @@ import {
 } from '../fixtures.ts';
 import {
   type AuthVars,
+  initBackgroundSchedulerResolver,
+  initGatewayRuntimeBindingsResolver,
   initWebSocketUpgradeResolver,
   type WebSocketHandlers,
   type WebSocketSocket,
 } from '@floway-dev/gateway-runtime';
-import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';
 import { ok } from '@floway-dev/pipeline';

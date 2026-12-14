@@ -1,16 +1,3 @@
-import {
-  decodeDisabledPublicModelIds,
-  decodeProxyFallbackList,
-  decodeUpstreamConfig,
-  decodeUpstreamManualModel,
-  decodeUpstreamModel,
-  decodeUpstreamOptionOverrides,
-  decodeUpstreamState,
-  encodeUpstreamManualModel,
-  encodeUpstreamModel,
-} from './codecs.ts';
-import { serializeStoredConfig, serializeStoredState } from './json.ts';
-import { parseUpstreamHue, parseUpstreamKind } from './parse.ts';
 import { normalizeDisabledPublicModelIds } from '../disabled-public-models.ts';
 import { AUTOMATIC_REFRESH_INTERVAL_MS, storedModelErrorMessage } from '../models-cache-contract.ts';
 import { MODELS_REFRESH_BACKOFF_DELAYS_MS } from '../models-refresh-backoff.ts';
@@ -34,6 +21,19 @@ import type {
   UpstreamModelsWritePayload,
   UpstreamRepo,
 } from '../types.ts';
+import {
+  decodeDisabledPublicModelIds,
+  decodeProxyFallbackList,
+  decodeUpstreamConfig,
+  decodeUpstreamManualModel,
+  decodeUpstreamModel,
+  decodeUpstreamOptionOverrides,
+  decodeUpstreamState,
+  encodeUpstreamManualModel,
+  encodeUpstreamModel,
+} from './codecs.ts';
+import { serializeStoredConfig, serializeStoredState } from './json.ts';
+import { parseUpstreamHue, parseUpstreamKind } from './parse.ts';
 import type { SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 import {
   MODEL_PREFIX_MAX_LENGTH,
@@ -826,7 +826,7 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
   }): Promise<ResolvedUpstreamModelMatch[]> {
     const modelIds = [...new Set(input.modelIds.filter(id => id.length > 0))];
     if (modelIds.length === 0) return [];
-    if (input.upstreamIds !== null && input.upstreamIds.length === 0) return [];
+    if (input.upstreamIds?.length === 0) return [];
 
     const prefixPairs = extractPrefixPairs(modelIds);
     const hasUpstreamFilter = input.upstreamIds !== null;

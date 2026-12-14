@@ -1,4 +1,3 @@
-import { parseOpenAIEmbeddingsHttpStage } from './stages/parse-http.ts';
 import { tokenUsage } from '../../../shared/telemetry/usage.ts';
 import {
   createDispatchUpstreamStage,
@@ -19,6 +18,7 @@ import {
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../../common/lib/openai-errors.ts';
+import { parseOpenAIEmbeddingsHttpStage } from './stages/parse-http.ts';
 import type { TokenUsage } from '@floway-dev/gateway-contracts';
 import { compose } from '@floway-dev/pipeline';
 import type { OpenAIEmbeddingsResultEx } from '@floway-dev/protocols/openai-embeddings';

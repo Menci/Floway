@@ -1,5 +1,5 @@
-import { canonicalizeStoredJson } from './json.ts';
 import { parseStoredJson } from '../stored-json.ts';
+import { canonicalizeStoredJson } from './json.ts';
 import type { ProxyFallbackEntry, UpstreamModel, UpstreamModelConfig, UpstreamOptionOverrides } from '@floway-dev/upstream';
 
 export const decodeUpstreamConfig = (raw: string, id: string): unknown =>

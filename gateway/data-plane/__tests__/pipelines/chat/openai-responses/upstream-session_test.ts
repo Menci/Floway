@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { invokeHttpEntry, seedUpstreamModel } from './fixtures.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
@@ -9,6 +8,7 @@ import {
   makeTestUpstreamModel,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
+import { invokeHttpEntry, seedUpstreamModel } from './fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';

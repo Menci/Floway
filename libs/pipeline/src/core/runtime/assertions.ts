@@ -1,6 +1,6 @@
-import { createDeepFreezer } from './freeze.ts';
 import { getCarriedResources, isResource } from '../resource.ts';
 import type { NormalizedSpec } from '../spec.ts';
+import { createDeepFreezer } from './freeze.ts';
 
 const freezeValueGraph = createDeepFreezer(isResource);
 

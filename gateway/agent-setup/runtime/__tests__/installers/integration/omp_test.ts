@@ -4,9 +4,9 @@ import { dirname, join } from 'node:path';
 
 import { expect, test } from 'vitest';
 
+import { SETUP_NODE_OMP_EXTENSION } from '../../../src/script-assets.generated.ts';
 import { OMP_PLUGIN_NAME, SENTINEL_KEY, hostOmpBin, hostPwsh, makeWorkspace, modelServer, ompConfig, ompConfigPath, ompExtensionPath, ompModelsPath, ompPackagePath, ompPluginLinkPath, ompPluginLockPath, ompPluginsDirFor, ompStagedFiles, placeFakeOmp, readOmpConnections, readOmpPluginLock, runPowerShellInstaller, runShellInstaller, seedOmpPlugin, shellLiteral } from './harness';
 import type { OMP_PLUGIN_MANIFEST, OmpPluginLock, RunResult } from './harness';
-import { SETUP_NODE_OMP_EXTENSION } from '../../../src/script-assets.generated.ts';
 
 test('fresh install downloads a protected JS extension without model or role configuration', { timeout: 180_000 }, async () => {
   const ws = makeWorkspace();

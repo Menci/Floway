@@ -1,7 +1,5 @@
 import { jsonrepair } from 'jsonrepair';
 
-import { imageGenerationHostedTool } from './image-generation.ts';
-import { webSearchHostedTool } from './web-search.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
 import {
   isAbortedOperationStreamError,
@@ -14,6 +12,8 @@ import {
   openaiResponsesStreamErrorMessage,
 } from '../../lib/errors.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
+import { imageGenerationHostedTool } from './image-generation.ts';
+import { webSearchHostedTool } from './web-search.ts';
 import {
   createStream,
   defineStep,

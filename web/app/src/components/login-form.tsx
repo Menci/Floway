@@ -4,8 +4,8 @@ import { Controller, useForm } from 'react-hook-form';
 import { useFetcher } from 'react-router';
 import { z } from 'zod';
 
-import { FlowayLogo } from './logo';
 import { Trans, useTranslation } from '../i18n/translation';
+import { FlowayLogo } from './logo';
 import { Input, CONTROL_ROW_CLASS, OutcomeMessageBar, Panel } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

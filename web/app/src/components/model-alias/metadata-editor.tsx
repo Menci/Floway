@@ -1,10 +1,10 @@
 import { useState } from 'react';
 
-import type { AnnouncedMetadataField, AnnouncedMetadataIssues } from './validation';
 import { useTranslation } from '../../i18n/translation';
 import { ModelInputFields } from '../models/input-modalities';
 import type { ModelLimitKey } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
+import type { AnnouncedMetadataField, AnnouncedMetadataIssues } from './validation';
 import type { AnnouncedMetadata, ModelKind } from '@floway-dev/protocols/common';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import { Dropdown, Input, Switch, SECTION_STACK_CLASS, TWO_COLUMN_FORM_CLASS, SectionHeader } from '@floway-dev/web-ui';

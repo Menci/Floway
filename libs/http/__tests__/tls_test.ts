@@ -4,9 +4,9 @@ import * as reclaimTls from '@reclaimprotocol/tls';
 import { webcryptoCrypto } from '@reclaimprotocol/tls/webcrypto';
 import { describe, expect, it } from 'vitest';
 
+import { userspaceTls } from '../src/tls.ts';
 import { connectRaw, startFixtureTlsServer } from './test-utils/tls-server.ts';
 import { makeFakeDuplex } from './test-utils.ts';
-import { userspaceTls } from '../src/tls.ts';
 
 const { loadX509FromPem, setCryptoImplementation, verifyCertificateChain } = reclaimTls;
 

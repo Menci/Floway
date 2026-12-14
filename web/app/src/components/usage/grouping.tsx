@@ -1,8 +1,8 @@
 import { InfoRegular } from '@fluentui/react-icons';
 
-import type { UsageGroupBy } from './types';
 import { useTranslation } from '../../i18n/translation';
 import { TelemetryGroupByField, type TelemetryDimension } from '../telemetry/dimension-controls';
+import type { UsageGroupBy } from './types';
 import { CONTROL_ROW_CLASS } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

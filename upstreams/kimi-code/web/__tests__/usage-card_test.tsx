@@ -1,9 +1,9 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { currentUsage, kimiCodeRecord, legacyUsage } from './fixture';
 import { kimiCodeWebEn } from '../src/locales/en';
 import { KimiCodeUsageCard } from '../src/usage-card';
+import { currentUsage, kimiCodeRecord, legacyUsage } from './fixture';
 import { createUpstreamWebTestTranslator } from '@floway-dev/upstream-web/testing';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 

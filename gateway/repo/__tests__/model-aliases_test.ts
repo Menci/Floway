@@ -4,10 +4,10 @@
 
 import { test } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
-import { createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, type SqlJsDatabase } from './test-sqlite.ts';
 import { SqlRepo } from '../src/sql.ts';
 import type { ModelAliasRecord, Repo } from '../src/types.ts';
+import { InMemoryRepo } from './memory.ts';
+import { createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, type SqlJsDatabase } from './test-sqlite.ts';
 import { assertEquals, assertExists, assertRejects, assertThrows } from '@floway-dev/test-utils';
 
 const REPO_BACKENDS: Array<readonly [string, () => Promise<Repo>]> = [

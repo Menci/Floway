@@ -69,39 +69,23 @@ jobs:
       - name: ${{ matrix.name }}
         run: ${{ matrix.run }}
 
-  # Lint is type-aware: every file is parsed against its TypeScript project, so
-  # its cost scales with file count and loaded TS projects. It runs as three
-  # category-level jobs (`web` + `platforms`, `gateway` + `scripts` + `tools`,
-  # and `libs` + `upstreams`), covering every lintable file without enumerating
-  # individual packages.
+  # Lint runs Oxlint (native Rust rules, `oxlint-tsgolint` type-aware rules,
+  # and JS plugins for stylistic, import ordering/paths, and custom architecture
+  # rules) across the full repository in a single job after route typegen.
   lint:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: lint (web & platforms)
-            targets: web platforms
-            typegen: true
-          - name: lint (gateway & tooling)
-            targets: gateway scripts tools
-            typegen: false
-          - name: lint (libs & upstreams)
-            targets: libs upstreams
-            typegen: false
-    name: ${{ matrix.name }}
+    name: lint
     steps:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Set up workspace
         uses: ./.github/actions/setup-workspace
       - name: Generate route types
-        if: matrix.typegen
         run: pnpm run typegen
-      - name: ${{ matrix.name }}
-        run: pnpm exec cross-env NODE_OPTIONS="--max-old-space-size=12288" eslint --cache ${{ matrix.targets }}
+      - name: lint
+        run: pnpm exec oxlint
 
   # The suite splits into two shapes that cannot share one runner budget: the
   # installer integration project runs one file at a time (each case spawns a
@@ -140,10 +124,10 @@ jobs:
   # import dominate over test execution (~85% of Vitest CPU time), so shrinking
   # case count left wall-clock governed by file count.
   #
-  # Keeping total Verify jobs at 19 (<= 19 so even a `main` push running
+  # Keeping total Verify jobs at 17 (<= 19 so even a `main` push running
   # alongside `build.yaml`'s single job stays within the 20-runner concurrency
   # cap) avoids the 25–35 s runner-queue stall that 21 jobs hit on every run,
-  # while bringing the slowest test shard in line with `lint`'s ~90 s floor.
+  # while bringing the slowest test shard in line with `lint`'s floor.
   test:
     permissions:
       contents: read

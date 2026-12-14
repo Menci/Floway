@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import {
   acquireChatGPTAccessTokenLease,
   ensureChatGPTAccessToken,
@@ -10,6 +9,7 @@ import {
 } from '../src/access-token.ts';
 import { ChatGPTOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ChatGPTUpstreamState } from '../src/state.ts';
+import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import { directFetcher } from '@floway-dev/http';
 import type { OAuthDetach, UpstreamRecord } from '@floway-dev/upstream';
 

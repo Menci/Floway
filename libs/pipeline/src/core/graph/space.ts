@@ -1,3 +1,5 @@
+import { createPipelineHandle, createSpaceHandle } from '../spec.ts';
+import type { AnySpace, EmptyRecord, ExactKeySpec, PickSpec, Pipeline, Space } from '../spec.ts';
 import {
   branchInternals,
   getInternal,
@@ -17,8 +19,6 @@ import type {
   SpaceStep,
   SpaceTail,
 } from './types.ts';
-import { createPipelineHandle, createSpaceHandle } from '../spec.ts';
-import type { AnySpace, EmptyRecord, ExactKeySpec, PickSpec, Pipeline, Space } from '../spec.ts';
 
 const validateSpaces = (name: string, rawSpaces: unknown): void => {
   if (!Array.isArray(rawSpaces) || rawSpaces.length === 0) {

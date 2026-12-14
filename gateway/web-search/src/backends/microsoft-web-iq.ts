@@ -1,5 +1,3 @@
-import { extractWebSearchBackendErrorMessage, fetchWithRetry, httpStatusToErrorCode, toWebSearchTextBlocks, validateWebSearchQuery } from './shared.ts';
-import { truncateUtf8 } from './truncate.ts';
 import { normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
@@ -11,6 +9,8 @@ import {
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
 } from '../types.ts';
+import { extractWebSearchBackendErrorMessage, fetchWithRetry, httpStatusToErrorCode, toWebSearchTextBlocks, validateWebSearchQuery } from './shared.ts';
+import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 
 // Microsoft publishes api.microsoft.ai/v3 as Web IQ's REST API base.

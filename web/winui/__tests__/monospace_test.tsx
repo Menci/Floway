@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { fluentComponents } from '../src/fluent';
 import { monoCss, monoEditorFont, monoTextStyle } from '../src/monospace';
 import { MONO_RAMP, MONO_TYPE_STEPS, monoFontSizeVar, monoLineHeightVar } from '../src/monospace-scale';
-import { renderInApp } from './testing/render';
 import { winuiFontAttribute, winuiTextSizeAttribute } from '../src/winui/appearance';
 import { winuiCss } from '../src/winui/index';
 import { winuiDarkTheme, winuiLightTheme } from '../src/winui/theme';
+import { renderInApp } from './testing/render';
 
 const {
   Badge,

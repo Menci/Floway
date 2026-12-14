@@ -1,11 +1,11 @@
 import { test } from 'vitest';
 
-import { seedModelsCache } from './models-cache-fixture.ts';
-import { createSqliteTestDb } from './test-sqlite.ts';
-import { saveUpstreamForTest } from './upstreams.ts';
 import { MODEL_CATALOG_REVISION } from '../src/models-cache-contract.ts';
 import { SqlRepo } from '../src/sql.ts';
 import { UPSTREAM_STATE_WRITE_ATTEMPTS } from '../src/upstreams/models-sql.ts';
+import { seedModelsCache } from './models-cache-fixture.ts';
+import { createSqliteTestDb } from './test-sqlite.ts';
+import { saveUpstreamForTest } from './upstreams.ts';
 import type { SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';

@@ -1,5 +1,5 @@
-import type { OpenAIChatCompletionsErrorEvent } from './index.ts';
 import { openaiErrorPayloadMessage } from '../common/openai-stream.ts';
+import type { OpenAIChatCompletionsErrorEvent } from './index.ts';
 
 export const openaiChatCompletionsErrorPayloadMessage = (value: unknown): string | null =>
   openaiErrorPayloadMessage(value);
