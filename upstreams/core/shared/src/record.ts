@@ -1,4 +1,5 @@
 import type { UpstreamOptionOverrides } from './options.ts';
+import type { ProxyFallbackEntry } from './proxy-fallback-list.ts';
 import type { ModelPrefixConfig } from '@floway-dev/protocols/common';
 
 export const ALL_UPSTREAM_KINDS = ['copilot', 'custom', 'azure', 'vertex', 'chatgpt', 'claude-code', 'kimi-code', 'ollama'] as const;
@@ -19,18 +20,6 @@ export const hasLocalManualCatalog = (kind: UpstreamKind): kind is 'azure' | 've
 
 export const supportsManualModels = (kind: UpstreamKind): kind is 'custom' | 'azure' | 'vertex' | 'ollama' =>
   kind === 'custom' || kind === 'ollama' || hasLocalManualCatalog(kind);
-
-// One entry in `UpstreamRecord.proxyFallbackList`. `id` is the proxy id from
-// the proxies catalog or a built-in transport (`direct_fetch`,
-// `direct_connect`). `colos` is an optional whitelist of location tags
-// (Cloudflare colos / the Node `RUNTIME_LOCATION` env var); when set, the dial
-// layer only attempts this entry from a request that landed in one of the
-// listed locations. Missing means "all locations". An empty array is never
-// persisted — the wire schema rejects it and the repo normalizer strips it.
-export interface ProxyFallbackEntry {
-  id: string;
-  colos?: string[];
-}
 
 // One upstream's persisted record. `config` is a per-upstream opaque payload;
 // `state` is gateway-managed runtime data.

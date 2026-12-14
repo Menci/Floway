@@ -3,31 +3,15 @@ import { hex } from '@scure/base';
 
 export interface VerifiedBlobDescriptor {
   readonly fileKey: string;
-  readonly rawByteLength: number;
+  readonly byteLength: number;
   readonly sha256: string;
 }
 
-export type VerifiedBlobErrorCode =
-  | 'reader-failed'
-  | 'read-failed'
-  | 'invalid-chunk'
-  | 'size-mismatch'
-  | 'hash-mismatch';
-
 export class VerifiedBlobError extends Error {
   override readonly name = 'VerifiedBlobError';
-  readonly code: VerifiedBlobErrorCode;
-  readonly fileKey: string;
 
-  constructor(
-    code: VerifiedBlobErrorCode,
-    fileKey: string,
-    message: string,
-    options?: ErrorOptions,
-  ) {
+  constructor(message: string, options?: ErrorOptions) {
     super(message, options);
-    this.code = code;
-    this.fileKey = fileKey;
   }
 }
 
@@ -44,8 +28,6 @@ export const verifyBlobStream = (
     reader = stream.getReader();
   } catch (cause) {
     throw new VerifiedBlobError(
-      'reader-failed',
-      descriptor.fileKey,
       `Failed to acquire reader for blob stream ${descriptor.fileKey}`,
       { cause },
     );
@@ -53,26 +35,23 @@ export const verifyBlobStream = (
 
   const hasher = sha256.create();
   let bytesRead = 0;
-  let finished = false;
   let cancelled = false;
   let released = false;
 
   const cancelAndRelease = async (reason?: unknown): Promise<void> => {
     if (released) return;
     released = true;
-    if (!finished) {
-      try {
-        await reader.cancel(reason);
-      } catch {
-        // Underlying stream may already be closed or errored.
-      }
+    try {
+      await reader.cancel(reason);
+    } catch {
+      // Underlying stream may already be errored or reject cancel; still release
+      // the lock without masking the primary error.
     }
     reader.releaseLock();
   };
 
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (cancelled) return;
       try {
         for (;;) {
           let step: ReadableStreamReadResult<Uint8Array>;
@@ -81,8 +60,6 @@ export const verifyBlobStream = (
           } catch (cause) {
             if (cancelled) return;
             throw new VerifiedBlobError(
-              'read-failed',
-              descriptor.fileKey,
               `Failed reading blob stream ${descriptor.fileKey}`,
               { cause },
             );
@@ -90,25 +67,16 @@ export const verifyBlobStream = (
           if (cancelled) return;
 
           if (step.done) {
-            finished = true;
-            if (!released) {
-              released = true;
-              reader.releaseLock();
-            }
-            if (bytesRead !== descriptor.rawByteLength) {
+            released = true;
+            reader.releaseLock();
+            if (bytesRead !== descriptor.byteLength) {
               throw new VerifiedBlobError(
-                'size-mismatch',
-                descriptor.fileKey,
-                `Blob size mismatch for ${descriptor.fileKey}: expected ${descriptor.rawByteLength}, got ${bytesRead}`,
+                `Blob size mismatch for ${descriptor.fileKey}: expected ${descriptor.byteLength}, got ${bytesRead}`,
               );
             }
             const actualSha256 = hex.encode(hasher.digest());
             if (actualSha256 !== descriptor.sha256) {
-              throw new VerifiedBlobError(
-                'hash-mismatch',
-                descriptor.fileKey,
-                `Blob hash mismatch for ${descriptor.fileKey}`,
-              );
+              throw new VerifiedBlobError(`Blob hash mismatch for ${descriptor.fileKey}`);
             }
             controller.close();
             return;
@@ -117,19 +85,15 @@ export const verifyBlobStream = (
           const chunk = step.value;
           if (!(chunk instanceof Uint8Array)) {
             throw new VerifiedBlobError(
-              'invalid-chunk',
-              descriptor.fileKey,
               `Blob stream yielded a non-Uint8Array chunk: ${descriptor.fileKey}`,
             );
           }
           if (chunk.byteLength === 0) continue;
 
           bytesRead += chunk.byteLength;
-          if (bytesRead > descriptor.rawByteLength) {
+          if (bytesRead > descriptor.byteLength) {
             throw new VerifiedBlobError(
-              'size-mismatch',
-              descriptor.fileKey,
-              `Blob size mismatch for ${descriptor.fileKey}: exceeded expected ${descriptor.rawByteLength} bytes`,
+              `Blob size mismatch for ${descriptor.fileKey}: exceeded expected ${descriptor.byteLength} bytes`,
             );
           }
           hasher.update(chunk);
@@ -137,7 +101,6 @@ export const verifyBlobStream = (
           return;
         }
       } catch (error) {
-        if (cancelled) return;
         await cancelAndRelease(error);
         throw error;
       }

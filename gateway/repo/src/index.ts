@@ -46,7 +46,6 @@ export type {
   CatalogUpstreamRow,
   ClientSettingsRecord,
   ClientSettingsRepo,
-  EnabledUpstreamModelsCacheRow,
   ExpirationDomain,
   ExpirationSweepCompletion,
   Group,

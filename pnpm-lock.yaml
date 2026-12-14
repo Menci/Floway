@@ -288,9 +288,6 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
-      '@floway-dev/gateway-dial':
-        specifier: workspace:*
-        version: link:../dial
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils

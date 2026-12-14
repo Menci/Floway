@@ -504,7 +504,7 @@ export class SqlUpstreamRepo implements UpstreamRepo {
     return row ? toUpstreamRecord(row) : null;
   }
 
-  async listEnabledModelsRefreshStates(): Promise<EnabledUpstreamModelsCacheRow[]> {
+  async listEnabledModelsCacheRows(): Promise<EnabledUpstreamModelsCacheRow[]> {
     const { results } = await this.db
       .prepare(
         `SELECT

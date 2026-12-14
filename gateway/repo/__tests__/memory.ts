@@ -14,6 +14,7 @@ import {
 import { quantizeOpenAIResponsesRefreshedAt, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS, openaiResponsesStateCutoff } from '../src/openai-responses/retention.ts';
 import { SEED_ADMIN_USER_ID } from '../src/seed-admin.ts';
 import { generateSessionToken } from '../src/session-tokens.ts';
+import { proxyDialBackoffMaxShift } from '../src/sql.ts';
 import { bucketForTtftMs, bucketForTpotUs } from '../src/telemetry/performance-histogram.ts';
 import { overviewBucketId } from '../src/telemetry/telemetry-bucket-sql.ts';
 import type {
@@ -1359,7 +1360,7 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     return Promise.resolve(found ? cloneUpstreamRecord(found) : null);
   }
 
-  listEnabledModelsRefreshStates(): Promise<EnabledUpstreamModelsCacheRow[]> {
+  listEnabledModelsCacheRows(): Promise<EnabledUpstreamModelsCacheRow[]> {
     return Promise.resolve(
       this.sorted()
         .filter(record => record.enabled)
@@ -2187,22 +2188,16 @@ class MemoryProxyBackoffRepo implements ProxyBackoffRepo {
     return `${proxyId}\0${upstreamId}`;
   }
 
-  recordDialFailure(
+  async recordDialFailure(
     proxyId: string,
     upstreamId: string,
     errorMessage: string,
     policy: ProxyDialBackoffPolicy,
   ): Promise<void> {
-    if (!Number.isSafeInteger(policy.initialDelaySeconds) || policy.initialDelaySeconds < 1) {
-      return Promise.reject(new RangeError(`initialDelaySeconds must be a positive safe integer, got ${policy.initialDelaySeconds}`));
-    }
-    if (!Number.isSafeInteger(policy.maxDelaySeconds) || policy.maxDelaySeconds < policy.initialDelaySeconds) {
-      return Promise.reject(new RangeError(`maxDelaySeconds must be a safe integer >= initialDelaySeconds, got ${policy.maxDelaySeconds}`));
-    }
+    const maxShift = proxyDialBackoffMaxShift(policy);
     if (!this.proxies.has(proxyId) || !this.upstreams.has(upstreamId)) {
-      return Promise.reject(new Error('FOREIGN KEY constraint failed'));
+      throw new Error('FOREIGN KEY constraint failed');
     }
-    const maxShift = Math.min(30, Math.ceil(Math.log2(policy.maxDelaySeconds / policy.initialDelaySeconds)));
     const k = this.key(proxyId, upstreamId);
     const now = Math.floor(Date.now() / 1000);
     const existing = this.rows.get(k);
@@ -2215,7 +2210,7 @@ class MemoryProxyBackoffRepo implements ProxyBackoffRepo {
         lastError: errorMessage,
         lastErrorAt: now,
       });
-      return Promise.resolve();
+      return;
     }
     // Mirror the SQL UPSERT schedule (see SqlProxyBackoffRepo.recordDialFailure).
     const previousFailCount = existing.failCount;
@@ -2227,7 +2222,6 @@ class MemoryProxyBackoffRepo implements ProxyBackoffRepo {
       lastError: errorMessage,
       lastErrorAt: now,
     });
-    return Promise.resolve();
   }
 
   recordDialSuccess(proxyId: string, upstreamId: string): Promise<void> {

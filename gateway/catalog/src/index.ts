@@ -26,7 +26,6 @@ export {
   refreshModelsExplicit,
   scheduleUpstreamModelsRefresh,
   upstreamRequiresNetworkForModels,
-  type DueModelsRefreshCandidate,
 } from './upstreams/models-refresh.ts';
 export {
   enumerateModelCandidates,

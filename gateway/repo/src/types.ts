@@ -359,7 +359,7 @@ export interface UpstreamRepo {
   listMeta(): Promise<StoredUpstreamMeta[]>;
   getMetaByIds(ids: readonly string[]): Promise<StoredUpstreamMeta[]>;
   getById(id: string): Promise<StoredUpstreamRecord | null>;
-  listEnabledModelsRefreshStates(): Promise<EnabledUpstreamModelsCacheRow[]>;
+  listEnabledModelsCacheRows(): Promise<EnabledUpstreamModelsCacheRow[]>;
   reorder(
     expectedIds: readonly string[],
     assignments: readonly { id: string; sortOrder: number }[],

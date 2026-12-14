@@ -96,35 +96,16 @@ const openLazyMultipartStream = (
     if (stream === null) {
       throw new HttpBodySourceError(`External lazy-text blob missing: ${blob.fileKey}`);
     }
-    let reader: ReadableStreamDefaultReader<Uint8Array>;
-    try {
-      reader = verifyBlobStream(stream, blob).getReader();
-    } catch (cause) {
-      if (cause instanceof VerifiedBlobError) {
-        throw new HttpBodySourceError(cause.message, { cause: cause.cause ?? cause });
-      }
-      throw new HttpBodySourceError(
-        `Failed to acquire reader for external lazy-text blob stream ${blob.fileKey}`,
-        { cause },
-      );
-    }
+    const reader = verifyBlobStream(stream, {
+      fileKey: blob.fileKey,
+      byteLength: blob.rawByteLength,
+      sha256: blob.sha256,
+    }).getReader();
     activeReader = reader;
     let finished = false;
     try {
       for (;;) {
-        let step: ReadableStreamReadResult<Uint8Array>;
-        try {
-          step = await reader.read();
-        } catch (cause) {
-          if (cancelled) return;
-          if (cause instanceof VerifiedBlobError) {
-            throw new HttpBodySourceError(cause.message, { cause: cause.cause ?? cause });
-          }
-          throw new HttpBodySourceError(
-            `Failed reading external lazy-text blob stream ${blob.fileKey}`,
-            { cause },
-          );
-        }
+        const step = await reader.read();
         if (step.done) {
           finished = true;
           break;
@@ -317,10 +298,12 @@ const openLazyMultipartStream = (
         if (cancelled) return;
         const bodySourceError = error instanceof HttpBodySourceError
           ? error
-          : new HttpBodySourceError(
-              error instanceof Error ? error.message : String(error),
-              { cause: error },
-            );
+          : error instanceof VerifiedBlobError
+            ? new HttpBodySourceError(error.message, { cause: error.cause ?? error })
+            : new HttpBodySourceError(
+                error instanceof Error ? error.message : String(error),
+                { cause: error },
+              );
         cancelled = true;
         cancelReason = bodySourceError;
         await cancelActiveReader(bodySourceError);

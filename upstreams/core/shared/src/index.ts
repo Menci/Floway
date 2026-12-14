@@ -48,6 +48,7 @@ export {
   DIRECT_FETCH_ID,
   isDirectFallbackId,
   normalizeProxyFallbackList,
+  type ProxyFallbackEntry,
 } from './proxy-fallback-list.ts';
 export {
   ALL_UPSTREAM_KINDS,
@@ -57,7 +58,6 @@ export {
   supportsManualModels,
   toUpstreamSnapshot,
   UpstreamGoneError,
-  type ProxyFallbackEntry,
   type UpstreamKind,
   type UpstreamRecord,
   type UpstreamSnapshot,

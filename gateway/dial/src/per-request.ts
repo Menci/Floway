@@ -1,6 +1,6 @@
+import { entryMatchesColo } from './colo-match.ts';
 import { createFetcher } from './fetcher.ts';
 import { loadProxyCatalog, type ProxyCatalog, type ProxyEntry } from './proxy-catalog.ts';
-import { entryMatchesColo } from './proxy-fallback-list.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { ProxyRecord, Repo } from '@floway-dev/gateway-repo';
 import type { Fetcher } from '@floway-dev/http';

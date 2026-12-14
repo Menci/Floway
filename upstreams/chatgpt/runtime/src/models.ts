@@ -185,12 +185,10 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
   if (input !== undefined) {
     chat.modalities = { input, output: ['text'] };
   }
-  // Resolve the capability to a stated boolean for every entry. The remote
-  // provider catalog owns this fact, so we treat an omitted field as unsupported
-  // rather than inherit from a same-named client-catalog entry. `ModelInfo`
-  // declares the field under `#[serde(default)]`
-  // (https://github.com/openai/codex/blob/f66d793a2d78287c8c28a5f41f39c58ac49bcc25/codex-rs/protocol/src/openai_models.rs#L383-L385),
-  // so a catalog that predates the field carries none and is treated as false.
+  // Upstream `ModelInfo` declares `supports_image_detail_original` under
+  // `#[serde(default)]`, so an omitted field means unsupported (`false`) and is
+  // always recorded as an explicit boolean.
+  // https://github.com/openai/codex/blob/f66d793a2d78287c8c28a5f41f39c58ac49bcc25/codex-rs/protocol/src/openai_models.rs#L383-L385
   chat.image_detail_original = raw.image_detail_original ?? false;
   if (raw.reasoning_efforts && raw.reasoning_efforts.length > 0) {
     let effortDefault: string;

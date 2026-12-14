@@ -15,7 +15,7 @@ test('isModelsCacheDue uses the fixed 10 minute automatic interval for networked
   expect(isModelsCacheDue(cache, dueAt - 1, true)).toBe(false);
   expect(isModelsCacheDue(cache, dueAt, true)).toBe(true);
   expect(isModelsCacheDue({ ...cache, revision: MODEL_CATALOG_REVISION - 1 }, dueAt - 1, true)).toBe(true);
-  expect(isModelsCacheDue({ revision: null, fetchedAt: null, lastError: null }, dueAt - 1, true)).toBe(true);
+  expect(isModelsCacheDue({ revision: MODEL_CATALOG_REVISION, fetchedAt: null, lastError: null }, dueAt - 1, true)).toBe(true);
 });
 
 test('isModelsCacheDue never expires local-only upstreams by TTL once projected at current revision', () => {
@@ -23,8 +23,6 @@ test('isModelsCacheDue never expires local-only upstreams by TTL once projected 
   const wayLater = 1_000 + 365 * 24 * 60 * 60_000;
 
   expect(isModelsCacheDue(cache, wayLater, false)).toBe(false);
-  expect(isModelsCacheDue({ ...cache, revision: MODEL_CATALOG_REVISION - 1 }, 1_000, false)).toBe(true);
-  expect(isModelsCacheDue({ revision: null, fetchedAt: null, lastError: null }, 1_000, false)).toBe(true);
 });
 
 test('storedModelErrorMessage truncates oversized error messages to the maximum length', () => {

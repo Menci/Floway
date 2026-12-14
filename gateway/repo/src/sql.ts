@@ -1547,6 +1547,16 @@ const toProxyRecord = (row: ProxyRow): ProxyRecord => ({
   dialTimeoutSeconds: row.dial_timeout_seconds,
 });
 
+export const proxyDialBackoffMaxShift = (policy: ProxyDialBackoffPolicy): number => {
+  if (!Number.isSafeInteger(policy.initialDelaySeconds) || policy.initialDelaySeconds < 1) {
+    throw new RangeError(`initialDelaySeconds must be a positive safe integer, got ${policy.initialDelaySeconds}`);
+  }
+  if (!Number.isSafeInteger(policy.maxDelaySeconds) || policy.maxDelaySeconds < policy.initialDelaySeconds) {
+    throw new RangeError(`maxDelaySeconds must be a safe integer >= initialDelaySeconds, got ${policy.maxDelaySeconds}`);
+  }
+  return Math.min(30, Math.ceil(Math.log2(policy.maxDelaySeconds / policy.initialDelaySeconds)));
+};
+
 class SqlProxyBackoffRepo implements ProxyBackoffRepo {
   constructor(private db: SqlDatabase) {}
 
@@ -1556,20 +1566,15 @@ class SqlProxyBackoffRepo implements ProxyBackoffRepo {
     errorMessage: string,
     policy: ProxyDialBackoffPolicy,
   ): Promise<void> {
-    if (!Number.isSafeInteger(policy.initialDelaySeconds) || policy.initialDelaySeconds < 1) {
-      throw new RangeError(`initialDelaySeconds must be a positive safe integer, got ${policy.initialDelaySeconds}`);
-    }
-    if (!Number.isSafeInteger(policy.maxDelaySeconds) || policy.maxDelaySeconds < policy.initialDelaySeconds) {
-      throw new RangeError(`maxDelaySeconds must be a safe integer >= initialDelaySeconds, got ${policy.maxDelaySeconds}`);
-    }
-    const maxShift = Math.min(30, Math.ceil(Math.log2(policy.maxDelaySeconds / policy.initialDelaySeconds)));
+    const maxShift = proxyDialBackoffMaxShift(policy);
     const now = Math.floor(Date.now() / 1000);
     // SQLite reads RHS column references at the start of the UPDATE, before
-    // the increment is applied. So `1 << fail_count` resolves against the
-    // pre-increment value, yielding `initialDelaySeconds * 2^(n-1)` capped at
-    // `maxDelaySeconds` when this call records the n-th consecutive failure.
-    // Clamping the shift keeps both SQLite and the JS mirror bounded even if
-    // a broken proxy accumulates thousands of consecutive failures.
+    // the increment is applied. So `1 << min(fail_count, maxShift)` resolves
+    // against the pre-increment value, yielding `initialDelaySeconds * 2^(n-1)`
+    // capped at `maxDelaySeconds` when this call records the n-th consecutive
+    // failure. Clamping the shift prevents SQLite 64-bit signed shift overflow
+    // (`1 << 63` wraps negative and `1 << 64` becomes `0`, defeating `min`)
+    // when a broken proxy accumulates many consecutive failures.
     await this.db
       .prepare(
         `INSERT INTO proxy_upstream_backoffs

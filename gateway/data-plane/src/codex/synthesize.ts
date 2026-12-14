@@ -1,6 +1,6 @@
 // Matched client-catalog entries retain their model-specific instructions and
-// opaque fields. Standard public/catalog model metadata controls identity,
-// priced service tiers, modalities, reasoning presets, and context limits.
+// opaque fields. Floway's catalog model metadata controls identity, priced
+// service tiers, modalities, reasoning presets, and context limits.
 
 import type { CatalogModel, CodexCatalogCapabilities, CodexReasoningLevel, CodexServiceTier } from './catalog.ts';
 import { synthesizedBaseInstructions } from './synthesized-base-instructions.ts';
@@ -104,11 +104,11 @@ export const synthesizeCatalogEntry = (
   capabilities: CodexCatalogCapabilities = {},
   catalogServiceTiers: ReadonlyMap<string, CodexServiceTier> = EMPTY_SERVICE_TIERS,
   chatUpstreamModels?: readonly UpstreamModel[],
-): CatalogModel => {
+): CatalogModel & { input_modalities: string[] } => {
   // Codex 0.147.0+ reads `model_messages.instructions_template` directly and
   // ignores top-level `base_instructions`; strip it from matched entries too.
   // https://github.com/openai/codex/blob/df72fdb415ee7d21b19aaf3d0e8f30101273273d/codex-rs/protocol/src/openai_models.rs#L633-L685
-  const { max_context_window: _sourceMaxContextWindow, base_instructions: _sourceBaseInstructions, ...source }: CatalogModel = { ...(base ?? BASELINE) };
+  const { base_instructions: _sourceBaseInstructions, ...source }: CatalogModel = base ?? BASELINE;
 
   const supportsAudio = capabilities.audioInput && model.endpoints.openaiResponses !== undefined && model.chat?.modalities?.input.includes('audio')
     && (chatUpstreamModels?.every(upstreamModel => upstreamModel.endpoints.openaiResponses !== undefined && upstreamModel.chat?.modalities?.input.includes('audio')) ?? true);
@@ -146,7 +146,7 @@ export const synthesizeCatalogEntry = (
     : source.context_window ?? BASELINE.context_window;
   const serviceTiers = deriveServiceTiers(model, source.service_tiers ?? [], catalogServiceTiers);
 
-  const entry: CatalogModel = {
+  const entry: CatalogModel & { input_modalities: string[] } = {
     ...source,
     slug: model.id,
     display_name: model.display_name ?? source.display_name ?? model.id,
@@ -167,7 +167,8 @@ export const synthesizeCatalogEntry = (
   }
 
   // Codex resolves Ultra through this field before sending the wire effort.
-  // Keep a valid model-owned mapping, falling back to the last enabled thinking preset.
+  // Keep a valid client-catalog mapping (including explicit `null`), falling
+  // back to the last enabled thinking preset.
   // https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L35
   if ((hasUltra || ultraToAppend !== undefined) && highestThinkingEffort !== undefined && entry.multi_agent_reasoning_effort !== null
     && !supportedReasoning.some(level => level.effort !== 'ultra' && level.effort === entry.multi_agent_reasoning_effort)) {

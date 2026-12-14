@@ -5,7 +5,6 @@ import { createDataTransferRoutes } from '../../src/data-transfer/routes.ts';
 import { exportQuery, importBody } from '../../src/schemas.ts';
 import { testUpstreamRegistry, installTestUpstreamRegistrations, upstreamRecordToFullJson } from '../test-utils/app.ts';
 import type { PerformanceTelemetryRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
-import { PROXY_DIAL_BACKOFF_POLICY } from '@floway-dev/gateway-dial';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
@@ -18,6 +17,7 @@ import type {
 } from '@floway-dev/gateway-repo';
 import {
   InMemoryRepo,
+  TEST_PROXY_DIAL_BACKOFF_POLICY,
   createSqliteTestDb,
   saveUpstreamForTest,
   tokenUsageMetrics,
@@ -724,7 +724,7 @@ test('import replace wipes proxy_upstream_backoffs alongside the proxies it cool
   const { app, repo } = setup();
   await repo.proxies.save({ id: 'p_old', name: 'Old', url: HTTP_PROXY_URL, dialTimeoutSeconds: null });
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
-  await repo.proxyBackoffs.recordDialFailure('p_old', CUSTOM_UPSTREAM.id, 'transport reset', PROXY_DIAL_BACKOFF_POLICY);
+  await repo.proxyBackoffs.recordDialFailure('p_old', CUSTOM_UPSTREAM.id, 'transport reset', TEST_PROXY_DIAL_BACKOFF_POLICY);
   assertEquals((await repo.proxyBackoffs.listAll()).length, 1);
 
   const result = await doImport(app, 'replace', latestImportData({

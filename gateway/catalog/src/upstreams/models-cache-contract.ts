@@ -11,9 +11,8 @@ export const isModelsCacheDue = (
   cache: UpstreamModelsCacheState,
   now: number,
   requiresNetwork: boolean,
-  revision = MODEL_CATALOG_REVISION,
 ): boolean => {
-  if (cache.revision !== revision || cache.fetchedAt === null) return true;
+  if (cache.revision !== MODEL_CATALOG_REVISION || cache.fetchedAt === null) return true;
   if (!requiresNetwork) return false;
   return now - cache.fetchedAt >= AUTOMATIC_REFRESH_INTERVAL_MS;
 };

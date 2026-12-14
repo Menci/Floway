@@ -36,7 +36,6 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@floway-dev/gateway-dial": "workspace:*",
     "@floway-dev/test-utils": "workspace:*"
   }
 }

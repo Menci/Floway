@@ -1,4 +1,15 @@
-import type { ProxyFallbackEntry } from './record.ts';
+// One entry in `UpstreamRecord.proxyFallbackList`. `id` is the proxy id from
+// the proxies catalog or a built-in transport (`direct_fetch`,
+// `direct_connect`). `colos` is an optional whitelist of location tags
+// (Cloudflare colos / the Node `RUNTIME_LOCATION` env var); when set, the dial
+// layer only attempts this entry from a request that landed in one of the
+// listed locations. Missing means "all locations". An empty array is never
+// persisted — the wire schema rejects it and `normalizeProxyFallbackList`
+// strips it.
+export interface ProxyFallbackEntry {
+  id: string;
+  colos?: string[];
+}
 
 // Built-in egress candidates occupy the same ordered fallback list as
 // operator-managed proxies, but do not resolve through the proxies table.

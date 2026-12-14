@@ -1,13 +1,18 @@
-import { PROXY_DIAL_BACKOFF_POLICY } from './proxy-backoff.ts';
+import { entryMatchesColo } from './colo-match.ts';
 import type { ProxyEntry } from './proxy-catalog.ts';
-import { entryMatchesColo } from './proxy-fallback-list.ts';
 import { createReplayableRequest, type ReplayableRequest } from './replayable-request.ts';
 import { runUpstreamTransport } from './transport-error.ts';
-import type { Repo } from '@floway-dev/gateway-repo';
+import type { ProxyDialBackoffPolicy, Repo } from '@floway-dev/gateway-repo';
 import { findHttpBodySourceError, type Fetcher, type FetchInit, type HttpContentDecoders, type HttpRequest } from '@floway-dev/http';
 import type { SocketDial } from '@floway-dev/platform';
 import { ProxyDialError, type ProxyConfig, type ProxyRequestTarget, type RunDirectConnectRequestOptions, type RunProxiedRequestOptions } from '@floway-dev/proxy';
 import { DIRECT_CONNECT_ID, DIRECT_FETCH_ID, isDirectFallbackId, type ProxyFallbackEntry } from '@floway-dev/upstream-shared';
+
+// Bounds for the doubling dial cooldown schedule applied per (proxy, upstream) pair.
+const PROXY_DIAL_BACKOFF_POLICY: ProxyDialBackoffPolicy = {
+  initialDelaySeconds: 60,
+  maxDelaySeconds: 3600,
+};
 
 interface CreateFetcherInput {
   repo: Pick<Repo, 'proxyBackoffs'>;

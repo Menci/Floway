@@ -25,11 +25,6 @@ interface CodexModelsResponse {
     supported_reasoning_levels?: Array<{ effort: string }>;
     default_reasoning_level?: string;
     service_tiers?: Array<{ id: string; name: string; description: string }>;
-    additional_speed_tiers?: string[];
-    multi_agent_version?: string | null;
-    multi_agent_reasoning_effort?: string | null;
-    base_instructions?: string;
-    model_messages?: { instructions_template?: string | null } | null;
   }>;
 }
 
@@ -105,22 +100,6 @@ describe('Codex model-provider routes', () => {
         if (url.pathname === '/models') {
           const data: MockCatalogItem[] = [
             {
-              id: 'gpt-6.2-sol',
-              display_name: 'gpt-6.2-sol',
-              limits: { max_context_window_tokens: 872000 },
-              chat: {
-                modalities: { input: ['text', 'image'], output: ['text'] },
-                image_detail_original: false,
-                reasoning: { effort: { supported: ['xhigh', 'max', 'ultra'], default: 'xhigh' } },
-              },
-              pricing: {
-                entries: [
-                  { rates: { input_tokens: '1' } },
-                  { selector: { serviceTier: 'priority' }, rates: { input_tokens: '2' } },
-                ],
-              },
-            },
-            {
               id: 'audio-model',
               display_name: 'Audio',
               limits: { max_context_window_tokens: 64000 },
@@ -140,12 +119,6 @@ describe('Codex model-provider routes', () => {
               id: 'gpt-6.1-sol',
               display_name: 'GPT-6.1 Sol',
               limits: { max_context_window_tokens: 872000 },
-              chat: { image_detail_original: false },
-            },
-            {
-              id: 'future-model',
-              display_name: 'Future Model',
-              limits: { max_context_window_tokens: 600000 },
               chat: { image_detail_original: false },
             },
             {
@@ -191,15 +164,6 @@ describe('Codex model-provider routes', () => {
       },
     ));
     const bySlug = Object.fromEntries(body.models.map(model => [model.slug, model]));
-    expect(bySlug['gpt-6.2-sol']).toMatchObject({
-      context_window: 872000,
-      max_context_window: 872000,
-      service_tiers: [expect.objectContaining({ id: 'priority' })],
-      additional_speed_tiers: ['fast'],
-      input_modalities: ['text', 'image'],
-      multi_agent_version: 'v2',
-      multi_agent_reasoning_effort: 'xhigh',
-    });
     expect(bySlug['audio-model']).toMatchObject({
       context_window: 64000,
       max_context_window: 64000,
@@ -208,9 +172,6 @@ describe('Codex model-provider routes', () => {
     });
     expect(bySlug).not.toHaveProperty('video-only');
     expect(bySlug['gpt-6.1-sol']).toMatchObject({ context_window: 872000, max_context_window: 872000, auto_compact_token_limit: null });
-    expect(bySlug['future-model']).toMatchObject({ context_window: 600000, max_context_window: 600000, auto_compact_token_limit: null, multi_agent_version: 'v2' });
-    expect(bySlug['future-model']).not.toHaveProperty('base_instructions');
-    expect(bySlug['future-model'].model_messages?.instructions_template).toContain('future-model');
     expect(bySlug['unlimited-model']).toMatchObject({ context_window: 128000, max_context_window: 128000 });
     expect(bySlug['codex-auto-review']).toMatchObject({
       display_name: 'Codex Auto Review', context_window: 200000, max_context_window: 200000,
@@ -222,8 +183,6 @@ describe('Codex model-provider routes', () => {
       input_modalities: ['text', 'image'], supports_image_detail_original: false,
     });
     expect(bySlug).not.toHaveProperty('hidden-codex');
-    const storedModels = await repo.upstreamModels.listByUpstream('up_codex');
-    expect(storedModels.find(entry => entry.model.id === 'gpt-6.1-sol')?.model.limits.max_context_window_tokens).toBe(872000);
   });
 
   it('only uses an auto-approval model reachable by the requesting API key', async () => {

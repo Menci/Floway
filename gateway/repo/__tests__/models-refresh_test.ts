@@ -32,17 +32,18 @@ const factories: [string, () => Promise<Repo>][] = [
 ];
 
 describe.each(factories)('%s models refresh persistence', (_name, createRepo) => {
-  test('listEnabledModelsRefreshStates returns only enabled rows in sort order with cache state', async () => {
+  test('listEnabledModelsCacheRows returns only enabled rows in sort order with cache state', async () => {
     const repo = (await createRepo()).upstreams;
     await saveUpstreamForTest(repo, { ...record, id: 'up_second', sortOrder: 2 });
     await saveUpstreamForTest(repo, { ...record, id: 'up_first', sortOrder: 1 });
     await saveUpstreamForTest(repo, { ...record, id: 'up_disabled', enabled: false, sortOrder: 0 });
     const first = (await repo.getById('up_first'))!;
     await repo.recordModelsRefreshFailure({ id: 'up_first', version: first.version, error: { message: 'boom', at: 1_000 } });
+    await repo.recordModelsRefreshFailure({ id: 'up_first', version: first.version, error: { message: 'boom again', at: 2_000 } });
 
-    const rows = await repo.listEnabledModelsRefreshStates();
+    const rows = await repo.listEnabledModelsCacheRows();
     expect(rows.map(row => row.id)).toEqual(['up_first', 'up_second']);
-    expect(rows[0]!.modelsCache.lastError).toEqual({ message: 'boom', at: 1_000, failureCount: 1 });
+    expect(rows[0]!.modelsCache.lastError).toEqual({ message: 'boom again', at: 2_000, failureCount: 2 });
     expect(rows[1]!.modelsCache).toEqual({ revision: null, fetchedAt: null, lastError: null });
   });
 

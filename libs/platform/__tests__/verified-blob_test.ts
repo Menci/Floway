@@ -58,7 +58,7 @@ describe('verifyBlobStream', () => {
     for (let i = 0; i < payload.length; i += 1) payload[i] = (i * 17) & 0xff;
     const descriptor: VerifiedBlobDescriptor = {
       fileKey: 'blobs/good.bin',
-      rawByteLength: payload.byteLength,
+      byteLength: payload.byteLength,
       sha256: await sha256Hex(payload),
     };
 
@@ -70,7 +70,7 @@ describe('verifyBlobStream', () => {
     const payload = new TextEncoder().encode('hello verified blob');
     const descriptor: VerifiedBlobDescriptor = {
       fileKey: 'blobs/item.bin',
-      rawByteLength: payload.byteLength,
+      byteLength: payload.byteLength,
       sha256: await sha256Hex(payload),
     };
 
@@ -87,7 +87,6 @@ describe('verifyBlobStream', () => {
       pull() { throw readCause; },
     }), descriptor)).catch((error: unknown) => error);
     expect(readErr).toBeInstanceOf(VerifiedBlobError);
-    expect((readErr as VerifiedBlobError).code).toBe('read-failed');
     expect((readErr as VerifiedBlobError).cause).toBe(readCause);
 
     const nonBytesStream = new ReadableStream<unknown>({
@@ -96,31 +95,23 @@ describe('verifyBlobStream', () => {
         controller.close();
       },
     }) as ReadableStream<Uint8Array>;
-    await expect(readAll(verifyBlobStream(nonBytesStream, descriptor))).rejects.toMatchObject({
-      code: 'invalid-chunk',
-    });
+    await expect(readAll(verifyBlobStream(nonBytesStream, descriptor))).rejects.toThrow(VerifiedBlobError);
 
-    await expect(readAll(verifyBlobStream(chunkedStream(payload.subarray(0, 5), 2), descriptor))).rejects.toMatchObject({
-      code: 'size-mismatch',
-    });
+    await expect(readAll(verifyBlobStream(chunkedStream(payload.subarray(0, 5), 2), descriptor))).rejects.toThrow(VerifiedBlobError);
 
     const oversized = new Uint8Array([...payload, 0]);
-    await expect(readAll(verifyBlobStream(chunkedStream(oversized, 4), descriptor))).rejects.toMatchObject({
-      code: 'size-mismatch',
-    });
+    await expect(readAll(verifyBlobStream(chunkedStream(oversized, 4), descriptor))).rejects.toThrow(VerifiedBlobError);
 
     const tampered = payload.slice();
     tampered[0] ^= 0xff;
-    await expect(readAll(verifyBlobStream(chunkedStream(tampered, 4), descriptor))).rejects.toMatchObject({
-      code: 'hash-mismatch',
-    });
+    await expect(readAll(verifyBlobStream(chunkedStream(tampered, 4), descriptor))).rejects.toThrow(VerifiedBlobError);
   });
 
   test('propagates cancellation reason to the underlying stream without throwing size mismatch', async () => {
     const payload = new Uint8Array(64).fill(3);
     const descriptor: VerifiedBlobDescriptor = {
       fileKey: 'blobs/cancel.bin',
-      rawByteLength: payload.byteLength,
+      byteLength: payload.byteLength,
       sha256: await sha256Hex(payload),
     };
     let cancelReason: unknown;

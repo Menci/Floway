@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { entryMatchesColo } from '../src/proxy-fallback-list.ts';
+import { entryMatchesColo } from '../src/colo-match.ts';
 
 describe('entryMatchesColo', () => {
   it('treats missing colos as "active in all colos"', () => {

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { createGunzipTransform, createGzipTransform, gunzipBytes, gzipBytes } from '../src/gzip.ts';
+import { gunzipBytes, gzipBytes } from '../src/gzip.ts';
 
 const roundTrip = async (bytes: Uint8Array): Promise<Uint8Array> => await gunzipBytes(await gzipBytes(bytes));
 
@@ -19,19 +19,4 @@ test('gzipBytes accepts a view over a larger buffer', async () => {
   backing.fill(7);
   const view = backing.subarray(16, 48);
   expect([...await roundTrip(view)]).toEqual([...view]);
-});
-
-test('createGzipTransform and createGunzipTransform stream bytes end-to-end', async () => {
-  const original = new TextEncoder().encode('streaming-gzip-round-trip-payload');
-  const source = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(original.subarray(0, 10));
-      controller.enqueue(original.subarray(10));
-      controller.close();
-    },
-  });
-  const restored = new Uint8Array(
-    await new Response(source.pipeThrough(createGzipTransform()).pipeThrough(createGunzipTransform())).arrayBuffer(),
-  );
-  expect([...restored]).toEqual([...original]);
 });

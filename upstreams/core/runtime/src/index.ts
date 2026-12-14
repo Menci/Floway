@@ -148,9 +148,7 @@ export {
   ALL_UPSTREAM_KINDS,
   assertUpstreamKind,
   createSnapshotConfigReader,
-  DIRECT_CONNECT_ID,
   DIRECT_FALLBACK_IDS,
-  DIRECT_FETCH_ID,
   isDirectFallbackId,
   normalizeDisabledPublicModelIds,
   normalizeProxyFallbackList,
@@ -158,11 +156,12 @@ export {
   parseDisabledPublicModelIdsWire,
   toUpstreamSnapshot,
   UPSTREAM_HUE_DEGREES,
+  UpstreamGoneError,
 } from '@floway-dev/upstream-shared';
 export type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream-shared';
 
-export { createUpstreamRuntimeRepo, UpstreamGoneError } from './repo.ts';
-export type { UpstreamRuntimeRepo, UpstreamRuntimeRepoSource, UpstreamStateRepo } from './repo.ts';
+export { createUpstreamRuntimeRepo } from './repo.ts';
+export type { UpstreamRuntimeRepo, UpstreamStateRepo } from './repo.ts';
 
 export { runScheduledUsageRefresh } from './scheduled.ts';
 export type { UpstreamScheduledOptions } from './scheduled.ts';

@@ -7,12 +7,11 @@
 // (`{"object":"list","data":[...]}`) we serve at `/v1/models`.
 //
 // Pipeline: codex publishes a versioned catalog per release (see catalog.ts);
-// for each chat-kind model the registry lists as addressable, we call
-// `synthesizeCatalogEntry(model, base?)` with the segment-matched client
-// catalog entry as `base` (or `undefined` when no catalog entry matches). The
-// synthesizer builds the codex-shaped entry strictly from that client catalog
-// base, standard public/catalog model metadata, and capabilities proven by the
-// exact client catalog (see synthesize.ts for the exact field precedence rules).
+// for each listed chat-kind addressable model, we call `synthesizeCatalogEntry`
+// with the segment-matched client catalog entry as `base` (falling back to
+// `BASELINE` and synthesized instructions on miss), service-tier display
+// metadata indexed across the client catalog, Floway's catalog/upstream model
+// metadata, and resolved client capabilities (see synthesize.ts).
 
 import { resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizeCatalogEntry } from './synthesize.ts';
@@ -68,11 +67,9 @@ export const assembleCodexCatalog = (
     // request time but never surface as their own picker row.
     if (entry.unlisted !== undefined) continue;
     if (entry.model.kind !== 'chat') continue;
-    const chatUpstreamModels = entry.model.aliasedFrom === undefined
-      ? entry.contributions
-          .filter(contribution => contribution.model.kind === 'chat')
-          .map(contribution => contribution.model)
-      : undefined;
+    const chatUpstreamModels = entry.contributions
+      .filter(contribution => contribution.model.kind === 'chat')
+      .map(contribution => contribution.model);
     const model = synthesizeCatalogEntry(
       entry.model,
       matchCatalog(entry.model.id),
@@ -80,7 +77,7 @@ export const assembleCodexCatalog = (
       catalogTierById,
       chatUpstreamModels,
     );
-    if ((model.input_modalities?.length ?? 0) === 0) continue;
+    if (model.input_modalities.length === 0) continue;
     models.push(model);
   }
   // Codex reads the parent model's override before applying its own defaults.

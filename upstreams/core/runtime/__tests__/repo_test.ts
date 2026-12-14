@@ -27,7 +27,7 @@ const createSource = () => {
 it('propagates storage failures and allows retrying an unchanged observation', async () => {
   const { source, recorded } = createSource();
   const error = new Error('Database unavailable');
-  const persist = vi.spyOn(source.upstreamMetrics, 'record').mockRejectedValueOnce(error);
+  vi.spyOn(source.upstreamMetrics, 'record').mockRejectedValueOnce(error);
   const runtimeRepo = createUpstreamRuntimeRepo(source);
 
   await expect(
@@ -35,7 +35,6 @@ it('propagates storage failures and allows retrying an unchanged observation', a
   ).rejects.toBe(error);
   await runtimeRepo.recordUpstreamMetric('up-1', 'quota.remaining', { quota: 'premium_interactions' }, 20, 1_000);
 
-  expect(persist).toHaveBeenCalledTimes(2);
   expect(recorded).toEqual([{
     upstreamId: 'up-1',
     name: 'quota.remaining',

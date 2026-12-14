@@ -1,11 +1,8 @@
 import {
   normalizeUpstreamMetricIdentity,
-  UpstreamGoneError,
   type UpstreamMetricLabels,
   type UpstreamRecord,
 } from '@floway-dev/upstream-shared';
-
-export { UpstreamGoneError };
 
 // Slim upstream-state surface for upstreams that own runtime state (e.g.
 // ChatGPT OAuth rotated tokens). Reached from the data plane as a request runs and

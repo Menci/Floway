@@ -20,16 +20,12 @@ const chat = (id: string, displayName?: string, ctx = 100000): InternalModel => 
   endpoints: { openaiChatCompletions: {} },
 });
 
-const entry = (
-  model: InternalModel,
-  unlisted?: true,
-  contributions: AddressableIdEntry['contributions'] = [],
-): AddressableIdEntry => ({
+const entry = (model: InternalModel, unlisted?: true): AddressableIdEntry => ({
   id: model.id,
   unlisted,
   model,
-  upstreams: contributions.map(c => c.upstream),
-  contributions,
+  upstreams: [],
+  contributions: [],
 });
 
 const entries = (...models: InternalModel[]): AddressableIdEntry[] => models.map(m => entry(m));
@@ -79,7 +75,6 @@ describe('assembleCodexCatalog', () => {
     };
     const out = assembleCodexCatalog(bundled, entries(im));
     expect(out.models[0].service_tiers).toEqual([{ id: 'priority', name: 'Fast', description: '1.5x speed' }]);
-    expect(out.models[0].additional_speed_tiers).toEqual(['fast']);
   });
 
   test('unmatched model reuses service-tier metadata from another catalog model', () => {
@@ -89,7 +84,6 @@ describe('assembleCodexCatalog', () => {
     };
     const out = assembleCodexCatalog(bundled, entries(im));
     expect(out.models[0].service_tiers).toEqual([{ id: 'priority', name: 'Fast', description: '1.5x speed' }]);
-    expect(out.models[0].additional_speed_tiers).toEqual(['fast']);
   });
 
   test('clears bundled additional_speed_tiers when no priority service tier is priced', () => {
