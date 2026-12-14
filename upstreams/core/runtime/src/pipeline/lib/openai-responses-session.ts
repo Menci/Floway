@@ -1,9 +1,6 @@
 import type { ProtocolOperationError } from '../ops.ts';
 import {
   isOpenAIErrorBody,
-  writeCanonicalValue,
-  type IncrementalByteHasher,
-  type IncrementalHashCheckpoint,
   type TextValue,
 } from '@floway-dev/protocols/common';
 import {
@@ -14,7 +11,10 @@ import {
   isOpenAIResponsesCompactionItem,
   isOpenAIResponsesOutputBoundaryItem,
   toOpenAIResponsesInputItem,
+  writeValueToHashStream,
   type CanonicalOpenAIResponsesInputItem,
+  type IncrementalByteHasher,
+  type IncrementalHashCheckpoint,
   type OpenAIResponsesCanonicalHistoryState,
   type OpenAIResponsesOutputItemEx,
 } from '@floway-dev/protocols/openai-responses';
@@ -52,7 +52,7 @@ export const computeUpstreamResponsesPrefixSeed = (
   upstreamModelId: string,
 ): IncrementalHashCheckpoint => {
   const stream = hasher.create();
-  writeCanonicalValue([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, scopeKey, upstreamModelId], stream);
+  writeValueToHashStream([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, scopeKey, upstreamModelId], stream);
   return stream.checkpoint();
 };
 

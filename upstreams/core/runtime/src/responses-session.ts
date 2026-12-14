@@ -1,4 +1,4 @@
-import type { IncrementalByteHasher } from '@floway-dev/protocols/common';
+import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-responses';
 
 export interface UpstreamResponsesSessionMatch {
   readonly prefixHash: string;

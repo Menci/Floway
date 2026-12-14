@@ -8,8 +8,8 @@ import {
   createLazyText,
   encodeBase64,
   parseJSONWithRawNumbers,
-  writeCanonicalValue,
 } from '@floway-dev/protocols/common';
+import { writeValueToHashStream } from '@floway-dev/protocols/openai-responses';
 
 const SECRET_A = 'aa'.repeat(32);
 const SECRET_B = 'bb'.repeat(32);
@@ -42,7 +42,7 @@ test('produces keyed v3 content hashes invariant to object key order and omitted
 
   // Domain-separated from bare incremental canonical streams (e.g. prefix chains).
   const rawStream = hasherA.incrementalHasher.create();
-  writeCanonicalValue(left, rawStream);
+  writeValueToHashStream(left, rawStream);
   expect(rawStream.finalize()).not.toBe(hashA);
 });
 

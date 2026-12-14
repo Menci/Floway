@@ -11,12 +11,12 @@ import type {
   UpstreamSnapshot,
 } from '../src/index.ts';
 import { directFetcher } from '@floway-dev/http';
+import type { ExternalBlobRef } from '@floway-dev/protocols/common';
 import type {
-  ExternalBlobRef,
   IncrementalByteHasher,
   IncrementalHashCheckpoint,
   IncrementalHashStream,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/protocols/openai-responses';
 
 export { OAuthRefreshTimeoutError } from '../src/oauth.ts';
 export type { UpstreamPipelineRequest } from '../src/pipeline/space.ts';

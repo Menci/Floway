@@ -45,16 +45,16 @@ import {
 import {
   createLazyText,
   encodeBase64,
-  writeCanonicalValue,
   type ExternalBlobRef,
-  type IncrementalByteHasher,
-  type IncrementalHashCheckpoint,
   type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   toOpenAIResponsesInputItem,
+  writeValueToHashStream,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
+  type IncrementalByteHasher,
+  type IncrementalHashCheckpoint,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
@@ -65,7 +65,7 @@ const TEST_HASHER_A = stubIncrementalByteHasher(TEST_SECRET_A);
 
 const hashCanonicalSequence = (hasher: IncrementalByteHasher, ...values: readonly unknown[]): string => {
   const stream = hasher.create();
-  for (const value of values) writeCanonicalValue(value, stream);
+  for (const value of values) writeValueToHashStream(value, stream);
   return stream.finalize();
 };
 

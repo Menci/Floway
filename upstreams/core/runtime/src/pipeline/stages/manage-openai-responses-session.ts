@@ -27,17 +27,15 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type {
-  IncrementalByteHasher,
-  IncrementalHashCheckpoint,
-  TextValue,
-} from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
   isOpenAIResponsesCompactionItem,
   isOpenAIResponsesOutputBoundaryItem,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
+  type IncrementalByteHasher,
+  type IncrementalHashCheckpoint,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';

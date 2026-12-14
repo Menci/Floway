@@ -11,13 +11,13 @@ import {
   type PolyHashDigest,
   type PolyHashKey,
 } from '@floway-dev/poly-hash';
+import type { ExternalBlobRef } from '@floway-dev/protocols/common';
 import {
-  writeCanonicalValue,
-  type ExternalBlobRef,
+  writeValueToHashStream,
   type IncrementalByteHasher,
   type IncrementalHashCheckpoint,
   type IncrementalHashStream,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/protocols/openai-responses';
 
 // Shared PolyHash KDF domain across stored item/payload hashes, spilled blob
 // text digests, and upstream Responses prefix chains so external blobs combine
@@ -98,7 +98,7 @@ export const createInternalOpenAIResponsesHasher = (
   const hashValue = (value: unknown): string => {
     const stream = incrementalHasher.create();
     stream.writeBytes(CANONICAL_HASH_DOMAIN_PREFIX);
-    writeCanonicalValue(value, stream);
+    writeValueToHashStream(value, stream);
     return stream.finalize();
   };
 

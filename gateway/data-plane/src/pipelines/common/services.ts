@@ -17,7 +17,7 @@ import type { AuthFailure, GatewayRuntimeBindings } from '@floway-dev/gateway-ru
 import { createLocalWebSearchService, type LocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { Fetcher } from '@floway-dev/http';
 import type { ExternalResourceFetcher, FileStore, ImageProcessor } from '@floway-dev/platform';
-import type { IncrementalByteHasher } from '@floway-dev/protocols/common';
+import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-responses';
 import type {
   HttpCapture,
   UpstreamHttpService,

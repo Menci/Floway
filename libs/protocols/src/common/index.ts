@@ -10,13 +10,6 @@ export * from './usage.ts';
 export * from './telemetry-time.ts';
 export * from './histogram-percentile.ts';
 export * from './lazy-text.ts';
-export {
-  writeCanonicalValue,
-  type CanonicalByteSink,
-  type IncrementalByteHasher,
-  type IncrementalHashCheckpoint,
-  type IncrementalHashStream,
-} from './canonical-value.ts';
 export * from './openai-stream.ts';
 export * from './opaque-blob-affinity.ts';
 export * from './opaque-value.ts';

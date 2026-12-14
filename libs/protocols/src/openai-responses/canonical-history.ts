@@ -1,17 +1,17 @@
-import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
 import {
   isJsonOmittedValue,
-  writeCanonicalArrayStart,
-  writeCanonicalContainerEnd,
-  writeCanonicalObject,
-  writeCanonicalObjectStart,
-  writeCanonicalString,
-  writeCanonicalValue,
-  type CanonicalByteSink,
+  writeArrayStartToHashStream,
+  writeContainerEndToHashStream,
+  writeObjectStartToHashStream,
+  writeObjectToHashStream,
+  writeStringToHashStream,
+  writeValueToHashStream,
+  type HashByteSink,
   type IncrementalByteHasher,
   type IncrementalHashCheckpoint,
   type IncrementalHashStream,
-} from '../common/canonical-value.ts';
+} from './hash-framing.ts';
+import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
 import { isJsonObject } from '../common/json.ts';
 import {
   concatTextValues,
@@ -32,21 +32,21 @@ const checkpointWith = (
 // Wrap parsed vs unparseable upstream-emitted JSON strings in disjoint objects
 // so semantically identical JSON re-serialized with different whitespace or key
 // order converges without colliding with raw invalid JSON strings.
-const writeStringifiedJsonCanonical = (raw: string, sink: CanonicalByteSink): void => {
+const writeStringifiedJsonCanonical = (raw: string, sink: HashByteSink): void => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    writeCanonicalObjectStart(sink);
-    writeCanonicalString('raw', sink);
-    writeCanonicalString(raw, sink);
-    writeCanonicalContainerEnd(sink);
+    writeObjectStartToHashStream(sink);
+    writeStringToHashStream('raw', sink);
+    writeStringToHashStream(raw, sink);
+    writeContainerEndToHashStream(sink);
     return;
   }
-  writeCanonicalObjectStart(sink);
-  writeCanonicalString('parsed', sink);
-  writeCanonicalValue(parsed, sink);
-  writeCanonicalContainerEnd(sink);
+  writeObjectStartToHashStream(sink);
+  writeStringToHashStream('parsed', sink);
+  writeValueToHashStream(parsed, sink);
+  writeContainerEndToHashStream(sink);
 };
 
 type PureTextPart =
@@ -109,32 +109,32 @@ const extractNormalizedPureTextPart = (
 };
 
 // Keys stay in sorted order (`'refusal' < 'type'` and `'text' < 'type'`),
-// emitting the exact bytes of `writeCanonicalObject({ [field]: value, type })`.
-const writePureTextPart = (part: PureTextPart, sink: CanonicalByteSink): void => {
-  writeCanonicalObjectStart(sink);
-  writeCanonicalString(part.field, sink);
-  writeCanonicalString(part.value, sink);
-  writeCanonicalString('type', sink);
-  writeCanonicalString(part.type, sink);
-  writeCanonicalContainerEnd(sink);
+// emitting the exact bytes of `writeObjectToHashStream({ [field]: value, type })`.
+const writePureTextPart = (part: PureTextPart, sink: HashByteSink): void => {
+  writeObjectStartToHashStream(sink);
+  writeStringToHashStream(part.field, sink);
+  writeStringToHashStream(part.value, sink);
+  writeStringToHashStream('type', sink);
+  writeStringToHashStream(part.type, sink);
+  writeContainerEndToHashStream(sink);
 };
 
 const writeNormalizedContentPart = (
   part: unknown,
   isAssistant: boolean,
-  sink: CanonicalByteSink,
+  sink: HashByteSink,
 ): void => {
   if (!isJsonObject(part)) {
-    writeCanonicalValue(part, sink);
+    writeValueToHashStream(part, sink);
     return;
   }
   const effectiveType = effectiveContentPartType(part, isAssistant);
-  writeCanonicalObject(
+  writeObjectToHashStream(
     part,
     sink,
     (key, value) => keepContentPartKey(effectiveType, key, value),
     (key, value, out) => {
-      writeCanonicalValue(key === 'type' ? effectiveType : value, out);
+      writeValueToHashStream(key === 'type' ? effectiveType : value, out);
     },
   );
 };
@@ -151,9 +151,9 @@ const mergePureTextParts = (left: PureTextPart, right: PureTextPart): PureTextPa
 const writeCoalescedContentParts = (
   parts: readonly unknown[],
   isAssistant: boolean,
-  sink: CanonicalByteSink,
+  sink: HashByteSink,
 ): void => {
-  writeCanonicalArrayStart(sink);
+  writeArrayStartToHashStream(sink);
   let pendingPure: PureTextPart | null = null;
 
   for (const rawPart of parts) {
@@ -179,7 +179,7 @@ const writeCoalescedContentParts = (
   if (pendingPure !== null) {
     writePureTextPart(pendingPure, sink);
   }
-  writeCanonicalContainerEnd(sink);
+  writeContainerEndToHashStream(sink);
 };
 
 const keepItemKey = (
@@ -217,17 +217,17 @@ const keepItemKey = (
 
 const writeShellCallOutputEntries = (
   entries: readonly unknown[],
-  sink: CanonicalByteSink,
+  sink: HashByteSink,
 ): void => {
-  writeCanonicalArrayStart(sink);
+  writeArrayStartToHashStream(sink);
   for (const entry of entries) {
     if (isJsonObject(entry)) {
-      writeCanonicalObject(entry, sink, key => key !== 'created_by');
+      writeObjectToHashStream(entry, sink, key => key !== 'created_by');
     } else {
-      writeCanonicalValue(entry, sink);
+      writeValueToHashStream(entry, sink);
     }
   }
-  writeCanonicalContainerEnd(sink);
+  writeContainerEndToHashStream(sink);
 };
 
 // Fingerprint-only streaming item canonicalization (never sent upstream and
@@ -236,11 +236,11 @@ const writeShellCallOutputEntries = (
 // JSON, and streams coalesced content parts directly into the sink.
 const writeCanonicalItem = (
   item: CanonicalOpenAIResponsesInputItem<TextValue>,
-  sink: CanonicalByteSink,
+  sink: HashByteSink,
 ): void => {
   const type = item.type;
   const record = item as unknown as Readonly<Record<string, unknown>>;
-  writeCanonicalObject(
+  writeObjectToHashStream(
     record,
     sink,
     (key, value) => keepItemKey(type, key, value),
@@ -248,11 +248,11 @@ const writeCanonicalItem = (
       if (type === 'message' && key === 'content') {
         const isAssistant = record.role === 'assistant';
         if (isTextValue(value)) {
-          writeCanonicalArrayStart(out);
+          writeArrayStartToHashStream(out);
           if (isTextValueNonEmpty(value)) {
             writePureTextPart({ type: isAssistant ? 'output_text' : 'input_text', field: 'text', value }, out);
           }
-          writeCanonicalContainerEnd(out);
+          writeContainerEndToHashStream(out);
           return;
         }
         if (Array.isArray(value)) {
@@ -269,7 +269,7 @@ const writeCanonicalItem = (
         writeShellCallOutputEntries(value, out);
         return;
       }
-      writeCanonicalValue(value, out);
+      writeValueToHashStream(value, out);
     },
   );
 };
@@ -359,12 +359,12 @@ const extractAssistantExtraEntries = (
   if (extraKeys.length > 1) extraKeys.sort();
   const extraEntries: CanonicalFieldEntry[] = extraKeys.map(key => [
     key,
-    checkpointWith(hasher, stream => writeCanonicalValue(record[key], stream)),
+    checkpointWith(hasher, stream => writeValueToHashStream(record[key], stream)),
   ]);
   const extraKey = hasher.finalize(
     checkpointWith(hasher, stream => {
       for (const [key, checkpoint] of extraEntries) {
-        writeCanonicalString(key, stream);
+        writeStringToHashStream(key, stream);
         stream.writeCheckpoint(checkpoint);
       }
     }),
@@ -397,7 +397,7 @@ const writeNormalizedContentParts = (
   parts: readonly NormalizedContentPart[],
   stream: IncrementalHashStream,
 ): void => {
-  writeCanonicalArrayStart(stream);
+  writeArrayStartToHashStream(stream);
   for (const entry of parts) {
     if (entry.kind === 'pure') {
       writePureTextPart(entry.part, stream);
@@ -405,36 +405,36 @@ const writeNormalizedContentParts = (
       stream.writeCheckpoint(entry.checkpoint);
     }
   }
-  writeCanonicalContainerEnd(stream);
+  writeContainerEndToHashStream(stream);
 };
 
 const writePendingAssistantMessage = (
   pending: PendingAssistantMessage,
   stream: IncrementalHashStream,
 ): void => {
-  writeCanonicalObjectStart(stream);
+  writeObjectStartToHashStream(stream);
   let extraIndex = 0;
   let fixedIndex = 0;
   while (extraIndex < pending.extraEntries.length || fixedIndex < FIXED_ASSISTANT_KEYS.length) {
     const extra = pending.extraEntries[extraIndex];
     const fixedKey = FIXED_ASSISTANT_KEYS[fixedIndex];
     if (extra !== undefined && (fixedKey === undefined || extra[0] < fixedKey)) {
-      writeCanonicalString(extra[0], stream);
+      writeStringToHashStream(extra[0], stream);
       stream.writeCheckpoint(extra[1]);
       extraIndex += 1;
     } else {
-      writeCanonicalString(fixedKey!, stream);
+      writeStringToHashStream(fixedKey!, stream);
       if (fixedKey === 'content') {
         writeNormalizedContentParts(pending.content, stream);
       } else if (fixedKey === 'role') {
-        writeCanonicalString('assistant', stream);
+        writeStringToHashStream('assistant', stream);
       } else {
-        writeCanonicalString('message', stream);
+        writeStringToHashStream('message', stream);
       }
       fixedIndex += 1;
     }
   }
-  writeCanonicalContainerEnd(stream);
+  writeContainerEndToHashStream(stream);
 };
 
 const feedItemToHistoryStream = (

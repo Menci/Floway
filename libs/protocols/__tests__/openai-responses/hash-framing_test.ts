@@ -4,19 +4,21 @@ import {
   createLazyText,
   encodeHex,
   parseJSONWithRawNumbers,
-  writeCanonicalValue,
-  type CanonicalByteSink,
   type ExternalBlobRef,
 } from '../../src/common/index.ts';
+import {
+  writeValueToHashStream,
+  type HashByteSink,
+} from '../../src/openai-responses/index.ts';
 
 const textEncoder = new TextEncoder();
 
-const encodeCanonicalBytes = (
+const encodeFramedBytes = (
   value: unknown,
   blobTextByKey: ReadonlyMap<string, string> = new Map(),
 ): Uint8Array => {
   const chunks: Uint8Array[] = [];
-  const sink: CanonicalByteSink = {
+  const sink: HashByteSink = {
     writeBytes(bytes: Uint8Array) {
       chunks.push(bytes.slice());
     },
@@ -29,7 +31,7 @@ const encodeCanonicalBytes = (
       chunks.push(textEncoder.encode(text));
     },
   };
-  writeCanonicalValue(value, sink);
+  writeValueToHashStream(value, sink);
   const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
   const out = new Uint8Array(total);
   let offset = 0;
@@ -40,7 +42,7 @@ const encodeCanonicalBytes = (
   return out;
 };
 
-describe('writeCanonicalValue', () => {
+describe('writeValueToHashStream', () => {
   it('encodes all JSON-model value types canonically with key sorting, omitted entries, and raw numbers', () => {
     const left = {
       z: 1,
@@ -62,7 +64,7 @@ describe('writeCanonicalValue', () => {
       z: 1,
     };
 
-    expect(encodeCanonicalBytes(left)).toEqual(encodeCanonicalBytes(right));
+    expect(encodeFramedBytes(left)).toEqual(encodeFramedBytes(right));
   });
 
   it('produces strictly injective, collision-free bytes across distinct types, boundaries, and embedded tag bytes', () => {
@@ -104,7 +106,7 @@ describe('writeCanonicalValue', () => {
       { a: '1' },
     ];
 
-    const encodedHex = distinctValues.map(value => encodeHex(encodeCanonicalBytes(value)));
+    const encodedHex = distinctValues.map(value => encodeHex(encodeFramedBytes(value)));
     expect(new Set(encodedHex).size).toBe(distinctValues.length);
   });
 
@@ -126,8 +128,8 @@ describe('writeCanonicalValue', () => {
     ]);
     const flatValue = `prefix-\x07-\ud800-${body}-\udc00-suffix\n`;
 
-    const lazyEncoded = encodeCanonicalBytes({ text: lazyValue }, new Map([['blob-1', body]]));
-    const flatEncoded = encodeCanonicalBytes({ text: flatValue });
+    const lazyEncoded = encodeFramedBytes({ text: lazyValue }, new Map([['blob-1', body]]));
+    const flatEncoded = encodeFramedBytes({ text: flatValue });
     expect(lazyEncoded).toEqual(flatEncoded);
   });
 
@@ -143,7 +145,7 @@ describe('writeCanonicalValue', () => {
         sha256: '00'.repeat(32),
       },
     }]);
-    expect(() => encodeCanonicalBytes(badNegative)).toThrow(RangeError);
+    expect(() => encodeFramedBytes(badNegative)).toThrow(RangeError);
 
     const overflowLazy = createLazyText([
       { kind: 'inline', text: 'ab' },
@@ -159,6 +161,6 @@ describe('writeCanonicalValue', () => {
         },
       },
     ]);
-    expect(() => encodeCanonicalBytes(overflowLazy)).toThrow(RangeError);
+    expect(() => encodeFramedBytes(overflowLazy)).toThrow(RangeError);
   });
 });

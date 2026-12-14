@@ -1,9 +1,9 @@
-import { isRawNumber } from './json.ts';
+import { isRawNumber } from '../common/json.ts';
 import {
   isLazyText,
   type ExternalBlobRef,
   type TextValue,
-} from './lazy-text.ts';
+} from '../common/lazy-text.ts';
 
 const TAG_NULL = 0x00;
 const TAG_FALSE = 0x01;
@@ -23,7 +23,7 @@ const TAG_END_BYTES = new Uint8Array([TAG_END]);
 
 const TWO32 = 0x1_0000_0000;
 
-export interface CanonicalByteSink {
+export interface HashByteSink {
   writeBytes(bytes: Uint8Array): void;
   writeUtf8(text: string): void;
   writeBlob(blob: ExternalBlobRef): void;
@@ -38,7 +38,7 @@ export interface IncrementalHashCheckpoint {
   readonly [INCREMENTAL_HASH_CHECKPOINT]: unknown;
 }
 
-export interface IncrementalHashStream extends CanonicalByteSink {
+export interface IncrementalHashStream extends HashByteSink {
   writeCheckpoint(checkpoint: IncrementalHashCheckpoint): void;
   checkpoint(): IncrementalHashCheckpoint;
   finalize(): string;
@@ -111,7 +111,7 @@ const encodeWtf8 = (text: string, byteLength: number): Uint8Array => {
   return out;
 };
 
-const writeInlineStringBytes = (text: string, byteLength: number, sink: CanonicalByteSink): void => {
+const writeInlineStringBytes = (text: string, byteLength: number, sink: HashByteSink): void => {
   if (text.length === 0) return;
   if (text.isWellFormed()) {
     sink.writeUtf8(text);
@@ -120,7 +120,7 @@ const writeInlineStringBytes = (text: string, byteLength: number, sink: Canonica
   sink.writeBytes(encodeWtf8(text, byteLength));
 };
 
-const writeTaggedLength = (tag: number, byteLength: number, sink: CanonicalByteSink): void => {
+const writeTaggedLength = (tag: number, byteLength: number, sink: HashByteSink): void => {
   const header = new Uint8Array(9);
   header[0] = tag;
   const hi = Math.floor(byteLength / TWO32);
@@ -139,22 +139,22 @@ const writeTaggedLength = (tag: number, byteLength: number, sink: CanonicalByteS
 export const isJsonOmittedValue = (value: unknown): boolean =>
   value === undefined || typeof value === 'function' || typeof value === 'symbol';
 
-export const writeCanonicalArrayStart = (sink: CanonicalByteSink): void => {
+export const writeArrayStartToHashStream = (sink: HashByteSink): void => {
   sink.writeBytes(TAG_ARRAY_START_BYTES);
 };
 
-export const writeCanonicalObjectStart = (sink: CanonicalByteSink): void => {
+export const writeObjectStartToHashStream = (sink: HashByteSink): void => {
   sink.writeBytes(TAG_OBJECT_START_BYTES);
 };
 
-export const writeCanonicalContainerEnd = (sink: CanonicalByteSink): void => {
+export const writeContainerEndToHashStream = (sink: HashByteSink): void => {
   sink.writeBytes(TAG_END_BYTES);
 };
 
 // Length-prefixed raw UTF-8/WTF-8 framing keeps all JS strings prefix-free and
 // injective while letting external well-formed UTF-8 `LazyText` blobs splice
 // their precomputed raw digests in O(1).
-export const writeCanonicalString = (value: TextValue, sink: CanonicalByteSink): void => {
+export const writeStringToHashStream = (value: TextValue, sink: HashByteSink): void => {
   if (typeof value === 'string') {
     const byteLength = wtf8ByteLength(value);
     writeTaggedLength(TAG_STRING, byteLength, sink);
@@ -172,7 +172,7 @@ export const writeCanonicalString = (value: TextValue, sink: CanonicalByteSink):
       throw new RangeError(`Invalid textByteLength in LazyText chunk: ${chunkBytes}`);
     }
     if (chunkBytes > Number.MAX_SAFE_INTEGER - totalBytes) {
-      throw new RangeError('Canonical string byte length exceeds Number.MAX_SAFE_INTEGER');
+      throw new RangeError('Hash-framed string byte length exceeds Number.MAX_SAFE_INTEGER');
     }
     chunkLengths.push(chunkBytes);
     totalBytes += chunkBytes;
@@ -189,11 +189,11 @@ export const writeCanonicalString = (value: TextValue, sink: CanonicalByteSink):
   }
 };
 
-export const writeCanonicalObject = (
+export const writeObjectToHashStream = (
   obj: Readonly<Record<string, unknown>>,
-  sink: CanonicalByteSink,
+  sink: HashByteSink,
   keepKey?: (key: string, value: unknown) => boolean,
-  writeValue?: (key: string, value: unknown, sink: CanonicalByteSink) => void,
+  writeValue?: (key: string, value: unknown, sink: HashByteSink) => void,
 ): void => {
   const keys = Object.keys(obj);
   if (keys.length > 1) keys.sort();
@@ -202,22 +202,22 @@ export const writeCanonicalObject = (
     const entry = obj[key];
     if (isJsonOmittedValue(entry)) continue;
     if (keepKey !== undefined && !keepKey(key, entry)) continue;
-    writeCanonicalString(key, sink);
+    writeStringToHashStream(key, sink);
     if (writeValue !== undefined) {
       writeValue(key, entry, sink);
     } else {
-      writeCanonicalValue(entry, sink);
+      writeValueToHashStream(entry, sink);
     }
   }
   sink.writeBytes(TAG_END_BYTES);
 };
 
 // Emits a deterministic, prefix-free (self-delimiting) tagged encoding
-// (injective over canonical JSON-model values) so consecutive values can be
-// concatenated in one sink without delimiters.
-export const writeCanonicalValue = (value: unknown, sink: CanonicalByteSink): void => {
+// (injective over JSON-model values) so consecutive values can be
+// concatenated in one hash stream without delimiters.
+export const writeValueToHashStream = (value: unknown, sink: HashByteSink): void => {
   if (typeof value === 'string' || isLazyText(value)) {
-    writeCanonicalString(value, sink);
+    writeStringToHashStream(value, sink);
     return;
   }
   if (typeof value === 'number') {
@@ -251,11 +251,11 @@ export const writeCanonicalValue = (value: unknown, sink: CanonicalByteSink): vo
       if (isJsonOmittedValue(entry)) {
         sink.writeBytes(TAG_NULL_BYTES);
       } else {
-        writeCanonicalValue(entry, sink);
+        writeValueToHashStream(entry, sink);
       }
     }
     sink.writeBytes(TAG_END_BYTES);
     return;
   }
-  writeCanonicalObject(value as Readonly<Record<string, unknown>>, sink);
+  writeObjectToHashStream(value as Readonly<Record<string, unknown>>, sink);
 };
