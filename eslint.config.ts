@@ -128,9 +128,9 @@ const GATEWAY_NO_CONTROL_PLANE_OR_VENDOR_UPSTREAMS_PATTERN = {
   message: 'Gateway data-plane, catalog, and scheduled packages must have no static dependency on concrete upstream packages; read registered upstreams through upstreamRegistry in @floway-dev/upstream.',
 };
 
-const GATEWAY_NO_UPSTREAM_RUNTIME_PATTERN = {
-  regex: '^@floway-dev/upstream(?:$|/)',
-  message: 'gateway/repo and gateway/dial must not depend on @floway-dev/upstream runtime; use @floway-dev/upstream-shared for shared upstream contracts.',
+const GATEWAY_ONLY_UPSTREAM_SHARED_PATTERN = {
+  regex: '^@floway-dev/upstream(?!-shared(?:$|/))',
+  message: 'gateway/repo and gateway/dial may only import @floway-dev/upstream-shared from upstream packages.',
 };
 
 const UPSTREAM_CONTROL_PLANE_PACKAGES = [
@@ -783,8 +783,7 @@ const config: Linter.Config[] = [
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
           ...GATEWAY_LAYER_PATTERNS,
-          GATEWAY_NO_CONTROL_PLANE_OR_VENDOR_UPSTREAMS_PATTERN,
-          GATEWAY_NO_UPSTREAM_RUNTIME_PATTERN,
+          GATEWAY_ONLY_UPSTREAM_SHARED_PATTERN,
         ],
       }],
     },

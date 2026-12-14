@@ -15,7 +15,9 @@
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
-    "@floway-dev/upstream-shared": "workspace:*",
+    "@floway-dev/upstream-shared": "workspace:*"
+  },
+  "devDependencies": {
     "@noble/hashes": "^2.2.0"
   }
 }

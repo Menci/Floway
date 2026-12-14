@@ -15,16 +15,9 @@ export type {
   InternalModel,
 } from './upstreams/catalog.ts';
 export {
-  AUTOMATIC_REFRESH_INTERVAL_MS,
   isModelsCacheDue,
-  MAX_STORED_MODEL_ERROR_LENGTH,
   MODEL_CATALOG_REVISION,
-  storedModelErrorMessage,
 } from './upstreams/models-cache-contract.ts';
-export {
-  MODELS_REFRESH_BACKOFF_DELAYS_MS,
-  modelsRefreshRetryAt,
-} from './upstreams/models-refresh-backoff.ts';
 export {
   isModelsRefreshConfigurationError,
   listDueModelsRefresh,

@@ -788,9 +788,6 @@ importers:
       '@floway-dev/gateway-catalog':
         specifier: workspace:*
         version: link:../gateway/catalog
-      '@floway-dev/gateway-repo':
-        specifier: workspace:*
-        version: link:../gateway/repo
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../libs/protocols
@@ -1295,6 +1292,7 @@ importers:
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../shared
+    devDependencies:
       '@noble/hashes':
         specifier: ^2.2.0
         version: 2.2.0

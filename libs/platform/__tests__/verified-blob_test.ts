@@ -1,9 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
-import type { FileStore } from '../src/file-store.ts';
 import { sha256Hex } from '../src/sha256.ts';
 import {
-  openVerifiedBlobStream,
   VerifiedBlobError,
   verifyBlobStream,
   type VerifiedBlobDescriptor,
@@ -54,8 +52,8 @@ const readAll = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> 
   return out;
 };
 
-describe('verified-blob', () => {
-  test('openVerifiedBlobStream streams matching bytes intact across chunks', async () => {
+describe('verifyBlobStream', () => {
+  test('streams matching bytes intact across chunks', async () => {
     const payload = new Uint8Array(256);
     for (let i = 0; i < payload.length; i += 1) payload[i] = (i * 17) & 0xff;
     const descriptor: VerifiedBlobDescriptor = {
@@ -63,15 +61,12 @@ describe('verified-blob', () => {
       rawByteLength: payload.byteLength,
       sha256: await sha256Hex(payload),
     };
-    const store: Pick<FileStore, 'getStream'> = {
-      getStream: async key => key === descriptor.fileKey ? chunkedStream(payload, 31) : null,
-    };
 
-    const result = await readAll(await openVerifiedBlobStream(store, descriptor));
+    const result = await readAll(verifyBlobStream(chunkedStream(payload, 31), descriptor));
     expect([...result]).toEqual([...payload]);
   });
 
-  test('rejects missing blobs, open failures, read errors, non-Uint8Array chunks, size mismatches, and hash mismatches', async () => {
+  test('rejects locked streams, read errors, non-Uint8Array chunks, size mismatches, and hash mismatches', async () => {
     const payload = new TextEncoder().encode('hello verified blob');
     const descriptor: VerifiedBlobDescriptor = {
       fileKey: 'blobs/item.bin',
@@ -79,19 +74,13 @@ describe('verified-blob', () => {
       sha256: await sha256Hex(payload),
     };
 
-    await expect(openVerifiedBlobStream({ getStream: async () => null }, descriptor)).rejects.toMatchObject({
-      name: 'VerifiedBlobError',
-      code: 'missing',
-      fileKey: descriptor.fileKey,
-    });
-
-    const openCause = new Error('R2 timeout');
-    const openErr = await openVerifiedBlobStream({
-      getStream: async () => { throw openCause; },
-    }, descriptor).catch((error: unknown) => error);
-    expect(openErr).toBeInstanceOf(VerifiedBlobError);
-    expect((openErr as VerifiedBlobError).code).toBe('open-failed');
-    expect((openErr as VerifiedBlobError).cause).toBe(openCause);
+    const lockedStream = chunkedStream(payload, 8);
+    const lock = lockedStream.getReader();
+    try {
+      expect(() => verifyBlobStream(lockedStream, descriptor)).toThrow(VerifiedBlobError);
+    } finally {
+      lock.releaseLock();
+    }
 
     const readCause = new Error('disk EIO');
     const readErr = await readAll(verifyBlobStream(new ReadableStream<Uint8Array>({

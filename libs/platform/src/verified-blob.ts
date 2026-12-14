@@ -1,8 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hex } from '@scure/base';
 
-import type { FileStore } from './file-store.ts';
-
 export interface VerifiedBlobDescriptor {
   readonly fileKey: string;
   readonly rawByteLength: number;
@@ -10,8 +8,6 @@ export interface VerifiedBlobDescriptor {
 }
 
 export type VerifiedBlobErrorCode =
-  | 'open-failed'
-  | 'missing'
   | 'reader-failed'
   | 'read-failed'
   | 'invalid-chunk'
@@ -151,29 +147,4 @@ export const verifyBlobStream = (
       await cancelAndRelease(reason);
     },
   }, { highWaterMark: 0 });
-};
-
-export const openVerifiedBlobStream = async (
-  store: Pick<FileStore, 'getStream'>,
-  descriptor: VerifiedBlobDescriptor,
-): Promise<ReadableStream<Uint8Array>> => {
-  let stream: ReadableStream<Uint8Array> | null;
-  try {
-    stream = await store.getStream(descriptor.fileKey);
-  } catch (cause) {
-    throw new VerifiedBlobError(
-      'open-failed',
-      descriptor.fileKey,
-      `Failed to open blob stream ${descriptor.fileKey}`,
-      { cause },
-    );
-  }
-  if (stream === null) {
-    throw new VerifiedBlobError(
-      'missing',
-      descriptor.fileKey,
-      `Blob missing: ${descriptor.fileKey}`,
-    );
-  }
-  return verifyBlobStream(stream, descriptor);
 };

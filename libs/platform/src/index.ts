@@ -30,7 +30,6 @@ export {
 export type { SqlBindValue, SqlDatabase, SqlPreparedStatement, SqlResult } from './sql-database.ts';
 export { initTimingSafeEqual, timingSafeEqual, type TimingSafeEqual } from './timing-safe-equal.ts';
 export {
-  openVerifiedBlobStream,
   VerifiedBlobError,
   verifyBlobStream,
   type VerifiedBlobDescriptor,
