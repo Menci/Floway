@@ -132,7 +132,8 @@ describe('serializeHttpRequestBody', () => {
     }, []);
 
     const contentType = getHeader(wire.headers, 'content-type') ?? '';
-    expect(contentType.startsWith('multipart/form-data; boundary=----FlowayFormBoundary')).toBe(true);
+    expect(contentType).toMatch(/^multipart\/form-data; boundary=[0-9a-f]{32}$/);
+    expect(contentType.toLowerCase()).not.toContain('floway');
     expect(isReplayableBody(wire.body)).toBe(true);
     if (!isReplayableBody(wire.body)) return;
 

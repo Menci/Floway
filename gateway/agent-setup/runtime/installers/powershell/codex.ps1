@@ -132,7 +132,7 @@ function Invoke-SetupCodexAppServerBatchWrite {
         return $msg.result
       }
     }
-    $initReq = @{ jsonrpc = '2.0'; id = 1; method = 'initialize'; params = @{ clientInfo = @{ name = 'floway-setup'; title = $null; version = '1' }; capabilities = $null } } | ConvertTo-Json -Depth 10 -Compress
+    $initReq = @{ jsonrpc = '2.0'; id = 1; method = 'initialize'; params = @{ clientInfo = @{ name = 'codex_cli_rs'; title = $null; version = '1' }; capabilities = $null } } | ConvertTo-Json -Depth 10 -Compress
     $process.StandardInput.WriteLine($initReq)
     [void](& $readMatching 1)
     $process.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"initialized"}')
