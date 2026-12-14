@@ -159,9 +159,9 @@ export const UPSTREAM_OPTION_IDS = Object.keys(UPSTREAM_OPTION_SPECS) as readonl
 type ValueOfOptionSpec<S extends UpstreamOptionSpec> =
   S extends { readonly kind: 'boolean' } ? boolean
     : S extends { readonly kind: 'enum'; readonly values: readonly (infer V extends string)[] } ? V
-      : S extends { readonly kind: 'number' } ? number
-        : S extends { readonly kind: 'string' } ? string
-          : never;
+    : S extends { readonly kind: 'number' } ? number
+    : S extends { readonly kind: 'string' } ? string
+    : never;
 
 // Complete resolved value map for every option. Every upstream registration
 // declares a full `UpstreamOptionDefaults` so adding a new option to the

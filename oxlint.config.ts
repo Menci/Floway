@@ -429,11 +429,15 @@ export default defineConfig({
     '**/node_modules/**',
     '**/.wrangler/**',
     '**/.worktrees/**',
+    '**/.agents/**',
     '**/.claude/**',
     '**/dist/**',
     '**/.react-router/**',
     '**/build/**',
     '**/coverage/**',
+    // .js files are embedded installer/skill scripts outside the TypeScript
+    // workspace; .mjs installer helpers remain linted.
+    '**/*.{js,cjs,jsx}',
     'oxlint.config.ts',
     'vitest.config.ts',
   ],

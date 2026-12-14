@@ -11,7 +11,7 @@ import type {
 } from './index.ts';
 import { shortId } from '@floway-dev/gateway-runtime';
 import {
- normalizeDomainEntry, truncatePreservingCodePoints,
+  normalizeDomainEntry, truncatePreservingCodePoints,
   actionSearchQueries,
   assertLocalWebSearchSupport,
   CONTEXT_SIZE_TO_MAX_RESULTS,
@@ -33,7 +33,7 @@ import {
   type WebSearchCallIR,
   type WebSearchExecutionSession,
   type WebSearchFilters,
-  type WebSearchOperation 
+  type WebSearchOperation,
 } from '@floway-dev/gateway-web-search';
 import { isJsonObject, type OpenAIErrorBodyEx, type TextValue } from '@floway-dev/protocols/common';
 import {
