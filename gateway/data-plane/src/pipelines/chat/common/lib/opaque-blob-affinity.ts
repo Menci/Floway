@@ -11,9 +11,9 @@ export interface OpaqueBlobAffinity {
   readonly compatibility: OpaqueBlobCompatibilityIdentity;
 }
 
-export type OpaqueBlobAffinitySlots<Slot extends string> = Readonly<Partial<Record<Slot, OpaqueBlobAffinity>>>;
+type OpaqueBlobAffinitySlots<Slot extends string> = Readonly<Partial<Record<Slot, OpaqueBlobAffinity>>>;
 
-export type WithOpaqueBlobAffinity<Slot extends string> = {
+type WithOpaqueBlobAffinity<Slot extends string> = {
   readonly [OPAQUE_BLOB_AFFINITY]?: OpaqueBlobAffinitySlots<Slot>;
 };
 

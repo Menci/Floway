@@ -1,12 +1,8 @@
 import { QUOTA_DISPLAYS, type QuotaDisplay } from '@floway-dev/upstream-shared';
 
-export { QUOTA_DISPLAYS, type QuotaDisplay };
-
 export const SUPPORTED_LANGUAGES = ['en', 'zh-Hans'] as const;
 
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
-
-export const DEFAULT_LANGUAGE: SupportedLanguage = 'en';
 
 export interface UserPreferences {
   quotaDisplay: QuotaDisplay;

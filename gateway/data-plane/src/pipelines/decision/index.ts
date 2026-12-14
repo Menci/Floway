@@ -37,11 +37,11 @@ import {
   openaiErrorBody,
   splitInclusiveInputTokens,
 } from '@floway-dev/protocols/common';
+import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 import type {
   CanonicalDecisionRequest,
-  DecisionProtocol,
   DecisionUsage,
-} from '@floway-dev/protocols/decision';
+} from '@floway-dev/translate/decision';
 import {
   protocolOpSpaces,
   type OperationOk,

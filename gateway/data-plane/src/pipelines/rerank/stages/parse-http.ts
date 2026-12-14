@@ -8,12 +8,12 @@ import { defineStep, required, service } from '@floway-dev/pipeline';
 import type {
   HttpRequestBody,
 } from '@floway-dev/protocols/common';
-import type {
-  CanonicalRerankRequest,
-  ParsedRerankRequest,
-  RerankSourceProtocol,
-} from '@floway-dev/protocols/rerank';
-import { parseRerankRequest } from '@floway-dev/translate/rerank';
+import type { RerankSourceProtocol } from '@floway-dev/protocols/rerank';
+import {
+  parseRerankRequest,
+  type CanonicalRerankRequest,
+  type ParsedRerankRequest,
+} from '@floway-dev/translate/rerank';
 
 export const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
   defineStep({

@@ -29,9 +29,7 @@ export type InputModality = Modality | 'audio';
 
 // Chat capability metadata for one model. Providers that can read it off the
 // raw upstream catalog fill it themselves; elsewhere it comes from the
-// operator's model config. Flows verbatim onto PublicModel.chat and is also
-// aliased as UpstreamChatModelConfig for the catalog side; one definition
-// serves both surfaces.
+// operator's model config, and flows verbatim onto PublicModel.chat.
 export interface ChatModelInfo {
   modalities?: {
     input: readonly InputModality[];

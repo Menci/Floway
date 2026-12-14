@@ -27,7 +27,7 @@ import {
   type PricingSelector,
   validateModelPricing,
 } from '@floway-dev/pricing';
-import { chatField, fetchUpstreamModels, type UpstreamChatModelConfig, opaqueBlobCompatibilityScopeField } from '@floway-dev/upstream';
+import { chatField, fetchUpstreamModels, type ChatModelInfo, opaqueBlobCompatibilityScopeField } from '@floway-dev/upstream';
 import type { ModelKind, OpaqueBlobCompatibilityScope } from '@floway-dev/upstream-shared';
 
 export interface CustomRawModel {
@@ -52,7 +52,7 @@ export interface CustomRawModel {
   kind?: ModelKind;
   // Optional chat metadata from Floway-shaped upstreams; absent on plain
   // OpenAI-compat upstreams.
-  chat?: UpstreamChatModelConfig;
+  chat?: ChatModelInfo;
   opaqueBlobCompatibilityScope?: OpaqueBlobCompatibilityScope;
 }
 

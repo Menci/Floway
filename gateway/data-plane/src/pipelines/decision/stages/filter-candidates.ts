@@ -7,11 +7,11 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import type {
-  CanonicalDecisionRequest,
-  DecisionProtocol,
-} from '@floway-dev/protocols/decision';
-import { decisionRequestIncompatibility } from '@floway-dev/translate/decision';
+import type { DecisionProtocol } from '@floway-dev/protocols/decision';
+import {
+  decisionRequestIncompatibility,
+  type CanonicalDecisionRequest,
+} from '@floway-dev/translate/decision';
 import {
   requireDecisionTarget,
   type OperationOk,

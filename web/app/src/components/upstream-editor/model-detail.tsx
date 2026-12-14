@@ -15,7 +15,7 @@ import { upstreamWebRegistry } from '../../upstreams';
 import { ModelInputFields } from '../models/input-modalities';
 import { pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
-import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import type { ChatModelInfo, UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { EditorSection } from '@floway-dev/upstream-web';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import {
@@ -95,9 +95,9 @@ export function ModelDetail({
     patch({ limits: Object.keys(limits).length ? limits : undefined });
   };
 
-  const updateChat = (update: FieldPatch<UpstreamChatModelConfig>) => patch({ chat: cleanChat(applyFieldPatch(row.config.chat ?? {}, update)) });
+  const updateChat = (update: FieldPatch<ChatModelInfo>) => patch({ chat: cleanChat(applyFieldPatch(row.config.chat ?? {}, update)) });
 
-  const updateReasoning = (update: FieldPatch<NonNullable<UpstreamChatModelConfig['reasoning']>>) => {
+  const updateReasoning = (update: FieldPatch<NonNullable<ChatModelInfo['reasoning']>>) => {
     const reasoning = applyFieldPatch(row.config.chat?.reasoning ?? {}, update);
     updateChat({ reasoning: Object.keys(reasoning).length ? reasoning : undefined });
   };
@@ -276,7 +276,7 @@ function NumberField({ label, onChange, placeholder, readOnly, value }: { label:
   return <Field className="min-w-0" label={label}><Input className="!w-full" min={0} placeholder={placeholder} readOnly={readOnly} type="number" value={value === undefined ? '' : String(value)} onChange={(_, data) => onChange(data.value)} /></Field>;
 }
 
-function EffortEditor({ effort, onChange, readOnly, t }: { readOnly: boolean; effort: NonNullable<UpstreamChatModelConfig['reasoning']>['effort'] & {}; onChange: (effort: NonNullable<UpstreamChatModelConfig['reasoning']>['effort']) => void; t: TFunction }) {
+function EffortEditor({ effort, onChange, readOnly, t }: { readOnly: boolean; effort: NonNullable<ChatModelInfo['reasoning']>['effort'] & {}; onChange: (effort: NonNullable<ChatModelInfo['reasoning']>['effort']) => void; t: TFunction }) {
   const supported = effort.supported;
   const setSupported = (values: readonly string[]) => onChange({
     supported: [...values],
@@ -315,7 +315,7 @@ const modelKindLabel = (kind: UpstreamModelConfig['kind']): string => {
 };
 
 const optionalNumber = (raw: string): number | undefined => raw === '' ? undefined : Number.isFinite(Number(raw)) && Number(raw) >= 0 ? Number(raw) : undefined;
-const cleanChat = (chat: UpstreamChatModelConfig): UpstreamChatModelConfig | undefined => chat.modalities || chat.image_detail_original !== undefined || chat.reasoning ? chat : undefined;
+const cleanChat = (chat: ChatModelInfo): ChatModelInfo | undefined => chat.modalities || chat.image_detail_original !== undefined || chat.reasoning ? chat : undefined;
 const numberRange = (range: { min?: number; max?: number }, key: 'min' | 'max', raw: string) => applyFieldPatch(range, { [key]: optionalNumber(raw) });
 
 const ENDPOINT_CHOICE_KINDS = new Set<UpstreamModelConfig['kind']>(['chat', 'image']);

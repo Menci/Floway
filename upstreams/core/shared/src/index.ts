@@ -40,7 +40,6 @@ export {
   opaqueBlobCompatibilityScopeField,
   pricingField,
   publicModelId,
-  type UpstreamChatModelConfig,
   type UpstreamModelConfig,
 } from './model-config.ts';
 export {

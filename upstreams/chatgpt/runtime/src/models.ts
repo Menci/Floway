@@ -22,7 +22,7 @@ import {
   UpstreamModelsUnavailableError,
   type CodexModelMetadata,
   type CodexModelSettings,
-  type UpstreamChatModelConfig,
+  type ChatModelInfo,
   type UpstreamGetModelsOptions,
   type UpstreamModel,
   type UpstreamOptionValues,
@@ -248,7 +248,7 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     throw new TypeError(`ChatGPT model entry ${raw.id} use_responses_lite not a boolean`);
   }
   const pricing = pricingForChatGPTPublicModelId(raw.id);
-  const chat: UpstreamChatModelConfig = {};
+  const chat: ChatModelInfo = {};
   const input = raw.input_modalities?.filter(modality => modality === 'text' || modality === 'image' || modality === 'audio');
   if (input !== undefined) {
     chat.modalities = { input, output: ['text'] };

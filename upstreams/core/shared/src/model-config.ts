@@ -22,10 +22,6 @@ import {
 import { DECISION_PROTOCOLS, type DecisionProtocol } from '@floway-dev/protocols/decision';
 import { RERANK_PROTOCOLS, type RerankProtocol } from '@floway-dev/protocols/rerank';
 
-// The catalog-side name for chat capability metadata. Shares `ChatModelInfo`
-// directly so PublicModel.chat and the upstream catalog use one declaration.
-export type UpstreamChatModelConfig = ChatModelInfo;
-
 // One model row on an upstream. A row's kind names the source of its config,
 // not its shape — both kinds are this interface:
 //   • Manual — an entry of the upstream's persisted `config.models[]`. The
@@ -41,7 +37,7 @@ export interface UpstreamModelConfig {
   display_name?: string;
   limits?: PublicModelLimits;
   pricing?: ModelPricing;
-  chat?: UpstreamChatModelConfig;
+  chat?: ChatModelInfo;
   rerankTarget?: RerankTarget;
   decisionTarget?: DecisionTarget;
   opaqueBlobCompatibilityScope?: OpaqueBlobCompatibilityScope;
@@ -191,10 +187,10 @@ const optionalNonNegativeIntField = (value: unknown, label: string): number | un
   return value;
 };
 
-const reasoningField = (value: unknown, label: string): NonNullable<UpstreamChatModelConfig['reasoning']> => {
+const reasoningField = (value: unknown, label: string): NonNullable<ChatModelInfo['reasoning']> => {
   if (!isRecord(value)) throw new Error(`Malformed ${label}: must be an object`);
 
-  const result: NonNullable<UpstreamChatModelConfig['reasoning']> = {};
+  const result: NonNullable<ChatModelInfo['reasoning']> = {};
 
   if (value.effort !== undefined) {
     if (!isRecord(value.effort)) throw new Error(`Malformed ${label}.effort: must be an object`);
@@ -243,10 +239,10 @@ const reasoningField = (value: unknown, label: string): NonNullable<UpstreamChat
   return result;
 };
 
-export const chatField = (value: unknown, label: string): UpstreamChatModelConfig | undefined => {
+export const chatField = (value: unknown, label: string): ChatModelInfo | undefined => {
   if (value === undefined) return undefined;
   if (!isRecord(value)) throw new Error(`Malformed ${label}: must be an object`);
-  const out: UpstreamChatModelConfig = {};
+  const out: ChatModelInfo = {};
   if (value.modalities !== undefined) {
     if (!isRecord(value.modalities)) throw new Error(`Malformed ${label}.modalities: must be an object`);
     out.modalities = {

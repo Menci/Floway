@@ -21,8 +21,6 @@ import {
   type OpaqueBlobCompatibilityIdentity,
 } from '@floway-dev/upstream-shared';
 
-export type { OpaqueBlobCompatibilityIdentity };
-
 interface AffinityTarget {
   readonly upstreamId: string;
   readonly modelId: string;

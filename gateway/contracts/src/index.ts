@@ -116,14 +116,11 @@ export type {
   PerformanceTelemetryRecord,
 } from './performance-types.ts';
 export {
-  DEFAULT_LANGUAGE,
   defaultUserPreferences,
   parseStoredUserPreferences,
   parseUserPreferences,
-  QUOTA_DISPLAYS,
   serializeUserPreferences,
   SUPPORTED_LANGUAGES,
-  type QuotaDisplay,
   type SupportedLanguage,
   type UserPreferences,
 } from './preferences.ts';

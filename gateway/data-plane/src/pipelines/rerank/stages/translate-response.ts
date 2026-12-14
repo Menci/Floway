@@ -4,11 +4,11 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import type {
-  CanonicalRerankRequest,
-  RerankSourceProtocol,
-} from '@floway-dev/protocols/rerank';
-import { renderRerankResponse } from '@floway-dev/translate/rerank';
+import type { RerankSourceProtocol } from '@floway-dev/protocols/rerank';
+import {
+  renderRerankResponse,
+  type CanonicalRerankRequest,
+} from '@floway-dev/translate/rerank';
 import {
   operationOk,
   requireRerankTarget,

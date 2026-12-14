@@ -28,7 +28,8 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import { parseDecimalString } from '@floway-dev/pricing';
-import type { CanonicalRerankRequest, RerankSourceProtocol } from '@floway-dev/protocols/rerank';
+import type { RerankSourceProtocol } from '@floway-dev/protocols/rerank';
+import type { CanonicalRerankRequest } from '@floway-dev/translate/rerank';
 import {
   protocolOpSpaces,
   type OperationOk,

@@ -33,10 +33,6 @@ import {
   type SseReadableFrame,
   type TextValue,
 } from '@floway-dev/protocols/common';
-import type {
-  CanonicalDecisionRequest,
-  CanonicalDecisionResponse,
-} from '@floway-dev/protocols/decision';
 import {
   decodeGeminiGenerateContentError,
   decodeGeminiGenerateContentStream,
@@ -80,13 +76,17 @@ import {
   type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type {
-  CanonicalRerankRequest,
-  CanonicalRerankResponse,
-  RerankErrorBody,
-} from '@floway-dev/protocols/rerank';
-import { parseDecisionResponse } from '@floway-dev/translate/decision';
-import { parseRerankResponse } from '@floway-dev/translate/rerank';
+import type { RerankErrorBody } from '@floway-dev/protocols/rerank';
+import {
+  parseDecisionResponse,
+  type CanonicalDecisionRequest,
+  type CanonicalDecisionResponse,
+} from '@floway-dev/translate/decision';
+import {
+  parseRerankResponse,
+  type CanonicalRerankRequest,
+  type CanonicalRerankResponse,
+} from '@floway-dev/translate/rerank';
 import {
   requireDecisionTarget,
   requireRerankTarget,
