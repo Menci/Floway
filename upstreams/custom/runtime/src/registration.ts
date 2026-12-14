@@ -2,7 +2,7 @@ import { assertCustomUpstreamRecord } from './config.ts';
 import { CUSTOM_DEFAULT_OPTIONS } from './defaults.ts';
 import { fetchCustomModels } from './fetch-models.ts';
 import { projectCustomManualModels, projectCustomModels } from './models.ts';
-import { customOpenAIResponsesSessionPolicy, customPipelines } from './pipelines/index.ts';
+import { customPipelines } from './pipelines/index.ts';
 import type { UpstreamRegistration } from '@floway-dev/upstream';
 
 const sameEndpoints = (left: object, right: object): boolean => {
@@ -30,7 +30,6 @@ export const customUpstreamRegistration: UpstreamRegistration = {
       && prevCfg.modelsFetch.endpoint === nextCfg.modelsFetch.endpoint;
   },
   pipelines: customPipelines,
-  openaiResponsesSessionPolicy: customOpenAIResponsesSessionPolicy,
   getModels: async (record, { fetcher, manualModels = [] }) => {
     const { config } = assertCustomUpstreamRecord(record);
     if (!config.modelsFetch.enabled) return projectCustomModels(record, manualModels);

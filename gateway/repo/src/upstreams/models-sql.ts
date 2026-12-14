@@ -15,7 +15,7 @@ import { normalizeDisabledPublicModelIds } from '../disabled-public-models.ts';
 import { AUTOMATIC_REFRESH_INTERVAL_MS, storedModelErrorMessage } from '../models-cache-contract.ts';
 import { MODELS_REFRESH_BACKOFF_DELAYS_MS } from '../models-refresh-backoff.ts';
 import { normalizeProxyFallbackList } from '../proxy-fallback-list.ts';
-import { requireChanges, runStatements } from '../sql-batch.ts';
+import { runStatements } from '../sql-batch.ts';
 import type {
   CatalogUpstreamRow,
   DueModelsRefreshCandidate,
@@ -54,6 +54,11 @@ export const UPSTREAM_STATE_WRITE_ATTEMPTS = 4;
 const JSON_INSERT_CHUNK_SIZE = 100;
 
 const sqliteBoolean = (value: boolean): 0 | 1 => value ? 1 : 0;
+
+const requireChanges = (result: { readonly meta: { readonly changes?: number } } | undefined, label: string): number => {
+  if (result?.meta.changes === undefined) throw new Error(`SQLite driver omitted meta.changes for ${label}`);
+  return result.meta.changes;
+};
 
 type StoredAddressableMode = 'unprefixed' | 'prefixed' | 'both';
 type StoredListedMode = 'none' | 'unprefixed' | 'prefixed' | 'both';

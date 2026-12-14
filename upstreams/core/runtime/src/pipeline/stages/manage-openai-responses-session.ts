@@ -1,7 +1,4 @@
 import type {
-  OpenAIResponsesSessionPolicy,
-  OpenAIResponsesUpstreamLinkTarget,
-  OpenAIResponsesUpstreamSessionMode,
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
 } from '../../responses-session.ts';
@@ -11,7 +8,6 @@ import {
   classifyOpenAIResponsesPreviousResponseMismatch,
   computeUpstreamResponsesExpiresAt,
   computeUpstreamResponsesPrefixSeed,
-  computeUpstreamResponsesSessionKey,
   createUpstreamResponsesPrefixState,
   finalizeUpstreamResponsesPrefixHash,
   findLastCompactionIndex,
@@ -26,7 +22,6 @@ import type { ProtocolOperationResult, UpstreamServices } from '../space.ts';
 import {
   createStream,
   defineStep,
-  optional,
   required,
   service,
   type StageScope,
@@ -45,8 +40,10 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream-shared';
 
-export interface ManageOpenAIResponsesSessionOptions extends OpenAIResponsesSessionPolicy {
+export interface ManageOpenAIResponsesSessionOptions {
   readonly name: string;
+  readonly resolveRetentionSeconds: (upstream: UpstreamSnapshot, model: UpstreamModel) => number;
+  readonly resolveScopeKey: (upstream: UpstreamSnapshot) => string;
 }
 
 interface UpstreamSessionWriteContext {
@@ -60,9 +57,6 @@ interface UpstreamSessionWriteContext {
 
 const hasExternalStateReference = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
   payload.previous_response_id != null || payload.conversation != null || payload.prompt != null;
-
-const isPersistablePayload = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
-  payload.store !== false && payload.truncation !== 'auto' && payload.background !== true;
 
 const isRetainedCompactionPrefixItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean =>
   item.type === 'reasoning'
@@ -156,8 +150,7 @@ const wrapUpstreamSessionStream = (
           persisted = true;
           const outcome = accumulator.outcome();
           if (outcome.kind === 'response' && outcome.event.type === 'response.completed') {
-            const nowMs = Date.now();
-            const record = buildStoredRecord(session.prefixHashKey, writeContext, outcome.response, nowMs);
+            const record = buildStoredRecord(session.prefixHashKey, writeContext, outcome.response, Date.now());
             if (record !== null) {
               await session.upsert(record);
             }
@@ -170,28 +163,19 @@ const wrapUpstreamSessionStream = (
     }
   })(), { moveResources: [body] });
 
-// Maintains upstream OpenAI Responses stateful chains (`previous_response_id`)
-// inside an upstream's own `openaiResponses` pipeline. Runs ahead of outbound
-// serialization so wire-level payload transforms see full input before
-// prefix-matched delta slicing.
+// Maintains upstream OpenAI Responses prefix chains (`previous_response_id`)
+// inside an upstream's own `openaiResponses` pipeline, directly ahead of
+// outbound serialization so wire-level payload transforms see full input first.
 //
-// - Direct upstream link (`upstreamMode.kind === 'direct'`): skips prefix
-//   scanning and `lookupLongestPrefix`, attaches `previous_response_id`
-//   directly, returns pre-stream errors to the gateway without internal retry
-//   so the gateway can expand deferred history and re-enter cleanly, and emits
-//   `'openaiResponses.stateful.linkTarget'` on persistable responses without
-//   wrapping the stream.
-// - Prefix-matched session (decoupled read/write):
-//   - Read probes recent output boundaries whenever the upstream promises
-//     positive retention (including `store: false` turns). On a pre-stream
-//     mismatch it cancels the delta attempt, cascade-deletes ancestors, and
-//     retries once statelessly so both attempts remain in HTTP capture.
-//   - Write: when persistable (`store !== false`, `truncation !== 'auto'`,
-//     `background !== true`, no external state ref, not suppressed via
-//     `upstreamMode.kind === 'no-write'` or an `unsupported` rejection), emits
-//     `'openaiResponses.stateful.linkTarget'` pre-stream and wraps the stream
-//     to persist the prefix hash before yielding `response.completed` when the
-//     output ends on a replayable boundary and `response.store !== false`.
+// Read and write are decoupled:
+// - Read probes recent output boundaries whenever the upstream promises
+//   positive retention (including `store: false` turns). On a pre-stream
+//   mismatch it cancels the delta attempt, cascade-deletes ancestors, and
+//   retries once statelessly so both attempts remain in HTTP capture.
+// - Write persists eligible turns when `payload.store !== false`,
+//   `previous_response_id` was not rejected as unsupported, and the stream
+//   completes with a replayable boundary output and `response.store !== false`,
+//   awaiting persistence before yielding `response.completed`.
 export const createManageOpenAIResponsesSessionStage = (
   options: ManageOpenAIResponsesSessionOptions,
 ) =>
@@ -204,7 +188,6 @@ export const createManageOpenAIResponsesSessionStage = (
         model: required<UpstreamModel>(),
         payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
         action: required<OpenAIResponsesAction>(),
-        'openaiResponses.stateful.upstreamMode': optional<OpenAIResponsesUpstreamSessionMode>(),
       },
       provides: {
         payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
@@ -216,7 +199,6 @@ export const createManageOpenAIResponsesSessionStage = (
       },
       provides: {
         response: required<ProtocolOperationResult<'openaiResponses'>>(),
-        'openaiResponses.stateful.linkTarget': optional<OpenAIResponsesUpstreamLinkTarget>(),
       },
     },
     execute: async (req, scope) => {
@@ -234,31 +216,6 @@ export const createManageOpenAIResponsesSessionStage = (
         return await scope.next(req);
       }
 
-      const scopeKey = options.resolveScopeKey(req.upstream);
-      const upstreamMode = req['openaiResponses.stateful.upstreamMode'];
-      const buildLinkTarget = (): OpenAIResponsesUpstreamLinkTarget => ({
-        upstreamId: req.upstream.id,
-        upstreamSessionKey: computeUpstreamResponsesSessionKey(session.prefixHashKey, scopeKey),
-        upstreamModelId: req.model.upstreamModelId,
-        retentionSeconds,
-      });
-
-      if (upstreamMode?.kind === 'direct') {
-        const directRes = await scope.next({
-          ...req,
-          payload: {
-            ...req.payload,
-            previous_response_id: upstreamMode.previousResponseId,
-          },
-        });
-        if (!directRes.response.ok) {
-          return directRes;
-        }
-        return isPersistablePayload(req.payload)
-          ? { ...directRes, 'openaiResponses.stateful.linkTarget': buildLinkTarget() }
-          : directRes;
-      }
-
       const externalState = hasExternalStateReference(req.payload);
       const canRead = !externalState && req.payload.input.length > 0;
 
@@ -266,13 +223,13 @@ export const createManageOpenAIResponsesSessionStage = (
       let scan: UpstreamResponsesPrefixScan | null = null;
       let matchedHit: UpstreamResponsesPrefixCandidate | null = null;
       let finalRes: Awaited<ReturnType<typeof scope.next>> | null = null;
-      let suppressWrite = upstreamMode?.kind === 'no-write';
+      let suppressWrite = false;
 
       if (canRead) {
         const prefixHashKey = session.prefixHashKey;
         seedDigest = computeUpstreamResponsesPrefixSeed(
           prefixHashKey,
-          scopeKey,
+          options.resolveScopeKey(req.upstream),
           req.model.upstreamModelId,
         );
         scan = scanOpenAIResponsesPrefixCandidates(prefixHashKey, seedDigest, req.payload.input);
@@ -319,7 +276,11 @@ export const createManageOpenAIResponsesSessionStage = (
         return finalRes;
       }
 
-      const shouldWrite = !suppressWrite && !externalState && isPersistablePayload(req.payload);
+      const shouldWrite = !suppressWrite
+        && req.payload.store !== false
+        && !externalState
+        && req.payload.truncation !== 'auto'
+        && req.payload.background !== true;
 
       if (!shouldWrite) {
         return finalRes;
@@ -328,7 +289,7 @@ export const createManageOpenAIResponsesSessionStage = (
       const prefixHashKey = session.prefixHashKey;
       seedDigest ??= computeUpstreamResponsesPrefixSeed(
         prefixHashKey,
-        scopeKey,
+        options.resolveScopeKey(req.upstream),
         req.model.upstreamModelId,
       );
       const afterInputState = scan !== null
@@ -355,7 +316,6 @@ export const createManageOpenAIResponsesSessionStage = (
       return {
         ...finalRes,
         response: operationOk(head, wrapUpstreamSessionStream(scope, body, session, writeContext)),
-        'openaiResponses.stateful.linkTarget': buildLinkTarget(),
       };
     },
   });

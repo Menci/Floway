@@ -13,22 +13,33 @@ import {
   PROTOCOL_OPS,
   upstreamRegistry,
   type OperationError,
-  type OperationResponse,
   type ProtocolError,
   type ProtocolOp,
   type ProtocolOperationResult,
   type ProtocolOpMap,
   type UpstreamModel,
   type UpstreamPipeline,
-  type UpstreamPipelineRequest,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
+type UpstreamDispatchTestRequest<Op extends ProtocolOp> =
+  & {
+    readonly upstream: UpstreamSnapshot;
+    readonly model: UpstreamModel;
+    readonly 'inbound.http.headers': HttpHeaders;
+  }
+  & ProtocolOpMap[Op]['request'];
+
+type UpstreamDispatchTestResponse<Op extends ProtocolOp> = {
+  readonly response: ProtocolOperationResult<Op>;
+  readonly 'outbound.http.dialStartedAt'?: number;
+};
+
 export type UpstreamDispatchTestHandler<Op extends ProtocolOp = ProtocolOp> = (
-  req: UpstreamPipelineRequest<Op>,
+  req: UpstreamDispatchTestRequest<Op>,
   scope: StageScope<GatewayServices>,
-) => Promise<OperationResponse<Op>>;
+) => Promise<UpstreamDispatchTestResponse<Op>>;
 
 export type UpstreamDispatchTestOverrides = ReadonlyMap<
   string,
@@ -104,7 +115,7 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
         if (handler === undefined) {
           return { response: options.unsupportedUpstreamError(req.upstream.kind) };
         }
-        const res = await handler(req as UpstreamPipelineRequest<Op>, scope);
+        const res = await handler(req as UpstreamDispatchTestRequest<Op>, scope);
         if (!res.response.ok) {
           scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
         }

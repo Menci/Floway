@@ -562,17 +562,6 @@ export interface OpenAIResponsesItemsRepo {
     earliestVisibleCutoff: number,
     polyHashKey: PolyHashKey,
   ): Promise<void>;
-  verifyManyByIds(
-    apiKeyId: string,
-    ids: readonly string[],
-    earliestVisibleCutoff: number,
-  ): Promise<{ readonly minRefreshedAt: number } | null>;
-  refreshManyByIds(
-    apiKeyId: string,
-    ids: readonly string[],
-    refreshedAt: number,
-    earliestVisibleCutoff: number,
-  ): Promise<{ readonly minRefreshedAt: number } | null>;
   deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number>;
   findOldestRefreshedAt(apiKeyId: string): Promise<number | null>;
   deleteAll(): Promise<void>;
@@ -620,31 +609,9 @@ export interface UpstreamResponsesStateBackend {
   ): Promise<UpstreamResponsesStateMatch | null>;
   upsert(record: StoredUpstreamResponsesState): Promise<void>;
   deleteAncestors(upstreamId: string, apiKeyId: string, prefixHash: string): Promise<number>;
-  deleteByResponseId(upstreamId: string, apiKeyId: string, responseId: string): Promise<number>;
 }
 
 export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBackend {
-  deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
-}
-
-export interface StoredOpenAIResponsesUpstreamLink {
-  readonly apiKeyId: string;
-  readonly downstreamResponseId: string;
-  readonly upstreamId: string;
-  readonly upstreamSessionKey: string;
-  readonly upstreamModelId: string;
-  readonly upstreamResponseId: string;
-  readonly expiresAt: number;
-}
-
-export interface OpenAIResponsesUpstreamLinksRepo {
-  lookup(
-    apiKeyId: string,
-    downstreamResponseId: string,
-    nowMs: number,
-  ): Promise<StoredOpenAIResponsesUpstreamLink | null>;
-  insert(record: StoredOpenAIResponsesUpstreamLink): Promise<void>;
-  delete(apiKeyId: string, downstreamResponseId: string): Promise<boolean>;
   deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
 }
 
@@ -711,7 +678,6 @@ export interface Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: OpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: OpenAIResponsesSnapshotsRepo;
-  openaiResponsesUpstreamLinks: OpenAIResponsesUpstreamLinksRepo;
   upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;

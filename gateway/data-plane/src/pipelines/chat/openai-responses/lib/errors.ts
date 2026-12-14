@@ -57,47 +57,6 @@ export const openaiResponsesRoutingUnavailableError = (
     code: 'responses_item_routing_unavailable',
   });
 
-export type OpenAIResponsesSessionError =
-  | { readonly kind: 'previous_response_not_found'; readonly previousResponseId: string }
-  | { readonly kind: 'item_not_found'; readonly itemId: string };
-
-// Structured domain error descriptors matching OpenAI Responses wire status and
-// error fields byte-for-byte so HTTP and WebSocket render from one source.
-// - https://github.com/cline/cline/issues/9399
-// - https://github.com/microsoft/semantic-kernel/issues/13128
-// - https://github.com/router-for-me/CLIProxyAPI/issues/999
-// - https://github.com/openai/openai-agents-python/issues/2020
-export const describeOpenAIResponsesSessionError = (
-  error: OpenAIResponsesSessionError,
-): { readonly status: 400 | 404; readonly error: OpenAIErrorBodyEx['error'] } => (
-  error.kind === 'previous_response_not_found'
-    ? {
-        status: 400,
-        error: {
-          message: `Previous response with id '${error.previousResponseId}' not found.`,
-          type: 'invalid_request_error',
-          param: 'previous_response_id',
-          code: 'previous_response_not_found',
-        },
-      }
-    : {
-        status: 404,
-        error: {
-          message: `Item with id '${error.itemId}' not found.`,
-          type: 'invalid_request_error',
-          param: 'input',
-          code: null,
-        },
-      }
-);
-
-export const openaiResponsesSessionErrorToOperationError = (
-  error: OpenAIResponsesSessionError,
-): Err<OperationError<OpenAIResponsesErrorBodyEx>> => {
-  const described = describeOpenAIResponsesSessionError(error);
-  return protocolError(described.status, { error: described.error });
-};
-
 export const wrapNonJsonOpenAIResponsesError = (text: string, status: number): OpenAIErrorBodyEx => {
   const type = status >= 500 ? 'server_error' : 'invalid_request_error';
   return {

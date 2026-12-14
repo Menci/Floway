@@ -16,7 +16,6 @@ import {
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
 import { parseOpenAIResponsesCompactHttpStage } from './stages/parse-compact-http.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
-import { resolveOpenAIResponsesDeferredHistoryStage } from './stages/resolve-deferred-history.ts';
 import {
   createInboundEarlyStreamStage,
   defineHttpRoute,
@@ -52,7 +51,6 @@ export const openaiResponsesRoute = defineHttpRoute(
       manageOpenAIResponsesHttpSessionStage,
       ...openaiResponsesRoutingStages(),
       serializeOpenAIResponsesStreamItemsStage,
-      resolveOpenAIResponsesDeferredHistoryStage,
       openaiResponsesDispatchTail,
     ],
   }),

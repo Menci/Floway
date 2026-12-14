@@ -19,7 +19,6 @@ import {
   defineStep,
   err,
   ok,
-  optional,
   required,
   service,
   type CompiledPipeline,
@@ -54,7 +53,6 @@ import {
   formatBufferedBodySnippet,
   operationOk,
   type OpenAIResponsesAction,
-  type OpenAIResponsesUpstreamLinkTarget,
   type OperationError,
   type OperationStreamError,
   type ProtocolOperationResult,
@@ -1309,24 +1307,6 @@ const prepareHostedToolsRequest = async (
   };
 };
 
-const HOSTED_TOOLS_RESPONSE_SLOTS = {
-  response: required<ProtocolOperationResult<'openaiResponses'>>(),
-  'openaiResponses.stateful.linkTarget': optional<OpenAIResponsesUpstreamLinkTarget>(),
-} as const;
-
-// Hosted-tool rewriting alters upstream conversation items relative to
-// downstream canonical history; omit any upstream link target returned by the
-// underlying turn so follow-ups do not chain directly onto rewritten upstream
-// state.
-const omitUpstreamLinkTarget = <
-  T extends { readonly 'openaiResponses.stateful.linkTarget'?: OpenAIResponsesUpstreamLinkTarget },
->(
-  res: T,
-): Omit<T, 'openaiResponses.stateful.linkTarget'> => {
-  const { 'openaiResponses.stateful.linkTarget': _omitted, ...rest } = res;
-  return rest;
-};
-
 export const runOpenAIResponsesHostedToolsStage = defineStep({
   name: 'gateway:openai-responses:run-hosted-tools',
   services: service<GatewayServices>(),
@@ -1341,9 +1321,8 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     },
   },
   response: {
-    needs: HOSTED_TOOLS_RESPONSE_SLOTS,
-    consumes: ['openaiResponses.stateful.linkTarget'],
-    provides: HOSTED_TOOLS_RESPONSE_SLOTS,
+    needs: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+    provides: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
   },
   shortCircuit: {
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -1368,7 +1347,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
       (entry): entry is ActiveHostedTool & { readonly hosted: HostedToolDispatchSpec } =>
         entry.hosted !== undefined,
     );
-    if (hostedActive.length === 0) return omitUpstreamLinkTarget(await scope.next(turn1Req));
+    if (hostedActive.length === 0) return await scope.next(turn1Req);
 
     const dispatchers = new Map<string, HostedToolDispatcher>();
     for (const entry of hostedActive) dispatchers.set(entry.toolName, entry.hosted.dispatcher);
@@ -1643,7 +1622,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
       })(), { moveResources: [firstStream] });
 
     return {
-      ...omitUpstreamLinkTarget(firstRes),
+      ...firstRes,
       response: operationOk(firstHead, wrappedStream),
     };
   },

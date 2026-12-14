@@ -1,7 +1,6 @@
 import { SqlExpirationSweepsRepo } from './expiration-sweeps-sql.ts';
 import { decodeAliasTargets, decodeAnnouncedMetadata, encodeAliasTargets, encodeAnnouncedMetadata } from './model-alias-codecs.ts';
 import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses/state-sql.ts';
-import { SqlOpenAIResponsesUpstreamLinksRepo } from './openai-responses/upstream-links-sql.ts';
 import { SqlUpstreamResponsesStateRepo } from './openai-responses/upstream-state-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { parseServerSecret } from './server-secret.ts';
@@ -36,7 +35,6 @@ import type {
   Repo,
   OpenAIResponsesItemsRepo,
   OpenAIResponsesSnapshotsRepo,
-  OpenAIResponsesUpstreamLinksRepo,
   ScheduledMaintenanceRepo,
   SpilledFilesRepo,
   SiteSettings,
@@ -1907,7 +1905,6 @@ export class SqlRepo implements Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: OpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: OpenAIResponsesSnapshotsRepo;
-  openaiResponsesUpstreamLinks: OpenAIResponsesUpstreamLinksRepo;
   upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;
@@ -1973,7 +1970,6 @@ export class SqlRepo implements Repo {
     this.modelAliases = new SqlModelAliasesRepo(db);
     this.openaiResponsesItems = new SqlOpenAIResponsesItemsRepo(db, fileStore);
     this.openaiResponsesSnapshots = new SqlOpenAIResponsesSnapshotsRepo(db);
-    this.openaiResponsesUpstreamLinks = new SqlOpenAIResponsesUpstreamLinksRepo(db);
     this.upstreamResponsesState = new SqlUpstreamResponsesStateRepo(db);
     this.spilledFiles = new SqlSpilledFilesRepo(db);
     this.expirationSweeps = new SqlExpirationSweepsRepo(db);

@@ -6,8 +6,8 @@ import type { DumpWriteRecord } from '@floway-dev/gateway-contracts';
 import { FileDumpStore, initDumpStore } from '@floway-dev/gateway-dump';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import type { ApiKey } from '@floway-dev/gateway-repo';
-import { createSqliteTestDb, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { buildMockUpstreamRecord, setupAppTest } from '@floway-dev/gateway-runtime/testing';
+import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
+import { setupAppTest } from '@floway-dev/gateway-runtime/testing';
 import { initFileStore, initImageCacheStore } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
@@ -214,23 +214,9 @@ test('final heartbeat and release failures are both preserved', async () => {
   expect((error as AggregateError).errors).toEqual([renewalError, releaseError]);
 });
 
-test('sweepUpstreamResponsesState drains expired rows and expired responses upstream links while keeping live rows', async () => {
+test('sweepUpstreamResponsesState drains expired rows while keeping live rows', async () => {
   const repo = new SqlRepo(await createSqliteTestDb());
   initRepo(repo);
-
-  await repo.apiKeys.save({
-    id: 'key_1',
-    userId: 1,
-    name: 'Sweep key',
-    key: 'raw-key-1',
-    serverSecret: '11'.repeat(32),
-    createdAt: '2026-01-01T00:00:00.000Z',
-    upstreamIds: null,
-    enabled: true,
-    deletedAt: null,
-    dumpRetentionSeconds: null,
-  });
-  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id: 'up_a', name: 'Up A' }));
 
   await repo.upstreamResponsesState.upsert({
     upstreamId: 'up_a',
@@ -248,44 +234,12 @@ test('sweepUpstreamResponsesState drains expired rows and expired responses upst
     parentPrefixHash: null,
     expiresAt: 10_000,
   });
-  await repo.openaiResponsesSnapshots.insert({
-    id: 'down_exp',
-    apiKeyId: 'key_1',
-    itemIds: ['item_1'],
-    refreshedAt: 0,
-  });
-  await repo.openaiResponsesSnapshots.insert({
-    id: 'down_live',
-    apiKeyId: 'key_1',
-    itemIds: ['item_1'],
-    refreshedAt: 0,
-  });
-  await repo.openaiResponsesUpstreamLinks.insert({
-    apiKeyId: 'key_1',
-    downstreamResponseId: 'down_exp',
-    upstreamId: 'up_a',
-    upstreamSessionKey: 'v1:scope',
-    upstreamModelId: 'gpt-test',
-    upstreamResponseId: 'r_e1',
-    expiresAt: 1_500,
-  });
-  await repo.openaiResponsesUpstreamLinks.insert({
-    apiKeyId: 'key_1',
-    downstreamResponseId: 'down_live',
-    upstreamId: 'up_a',
-    upstreamSessionKey: 'v1:scope',
-    upstreamModelId: 'gpt-test',
-    upstreamResponseId: 'r_live',
-    expiresAt: 10_000,
-  });
 
-  expect(await sweepUpstreamResponsesState(2_000)).toBe(2);
+  expect(await sweepUpstreamResponsesState(2_000)).toBe(1);
   expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_a', 'key_1', ['exp_1'], 0)).toBeNull();
   expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_a', 'key_1', ['live'], 2_000)).toEqual({
     prefixHash: 'live',
     responseId: 'r_live',
     expiresAt: 10_000,
   });
-  expect(await repo.openaiResponsesUpstreamLinks.lookup('key_1', 'down_exp', 0)).toBeNull();
-  expect((await repo.openaiResponsesUpstreamLinks.lookup('key_1', 'down_live', 2_000))?.upstreamResponseId).toBe('r_live');
 });
