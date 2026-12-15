@@ -6,6 +6,7 @@ import { chatgptResponsesContextSpace } from '../../../../../src/pipelines/index
 import {
   compose,
   defineTerminal,
+  optional,
   required,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -37,7 +38,7 @@ const runShape = async (
     name: 'test:chatgpt-shape-payload',
     spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
     request: { 'payload.unspilled': required, 'chatgpt.responsesContext': required },
-    response: {},
+    response: { response: optional },
     stages: [
       chatgptOpenAIResponsesShapePayloadStage,
       defineTerminal({

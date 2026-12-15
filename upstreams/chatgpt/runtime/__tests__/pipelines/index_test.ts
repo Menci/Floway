@@ -237,6 +237,31 @@ const errorJson = (status: number, body: unknown, extraHeaders: Record<string, s
   new Response(JSON.stringify(body), { status, headers: new Headers({ 'content-type': 'application/json', ...extraHeaders }) });
 
 describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', () => {
+  test.each(['ultra', 'persistent'])('rejects raw Codex %s before dispatch', async effort => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());
+    const { response } = await runOp('openaiResponses', {
+      model, action: 'generate', payload: { input: [], reasoning: { effort } },
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(response.response).toMatchObject({
+      ok: false, error: { kind: 'protocol', head: { status: 400 }, error: { error: { type: 'invalid_request_error' } } },
+    });
+  });
+
+  test('passes through Codex persistent wire settings and developer instructions', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
+    const reasoning = { effort: 'disabled', context: 'all_turns' };
+    const input = [
+      { type: 'message', role: 'developer', content: '<persistent_mode>Keep working</persistent_mode>' },
+      { type: 'message', role: 'user', content: 'hi' },
+    ] satisfies CanonicalOpenAIResponsesInputItem[];
+    const { response } = await runOp('openaiResponses', {
+      model, action: 'generate', payload: { input, reasoning, stream: true },
+    });
+    expect(response.response.ok).toBe(true);
+    expect(await readJsonRequest(fetchSpy.mock.calls[0]![1] as RequestInit)).toMatchObject({ input, reasoning });
+  });
+
   test('refuses non-active state with synthetic 503', async () => {
     seedAccount({ state: 'session_terminated' });
     const { response } = await runOp('openaiResponses', {

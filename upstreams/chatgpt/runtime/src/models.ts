@@ -8,6 +8,7 @@ import {
   CHATGPT_MODELS_PATH,
   CHATGPT_ORIGINATOR,
   CHATGPT_USER_AGENT,
+  isCodexClientEffort,
 } from './constants.ts';
 import { CHATGPT_DEFAULT_OPTIONS } from './defaults.ts';
 import { GPT_IMAGE_2_PRICING, pricingForChatGPTPublicModelId } from './pricing.ts';
@@ -190,19 +191,21 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
   // always recorded as an explicit boolean.
   // https://github.com/openai/codex/blob/f66d793a2d78287c8c28a5f41f39c58ac49bcc25/codex-rs/protocol/src/openai_models.rs#L383-L385
   chat.image_detail_original = raw.image_detail_original ?? false;
-  if (raw.reasoning_efforts && raw.reasoning_efforts.length > 0) {
-    let effortDefault: string;
-    if (raw.default_reasoning_effort !== undefined) {
-      if (!raw.reasoning_efforts.includes(raw.default_reasoning_effort)) {
-        throw new Error(`ChatGPT model ${raw.id}: default_reasoning_level not in supported_reasoning_levels`);
-      }
-      effortDefault = raw.default_reasoning_effort;
-    } else {
-      effortDefault = raw.reasoning_efforts.includes('medium') ? 'medium' : raw.reasoning_efforts[0]!;
-    }
-    chat.reasoning = { effort: { supported: raw.reasoning_efforts, default: effortDefault } };
+  const efforts = raw.reasoning_efforts ?? [];
+  const requestedDefault = raw.default_reasoning_effort;
+  if (efforts.length > 0 && requestedDefault !== undefined && !efforts.includes(requestedDefault)) {
+    throw new Error(`ChatGPT model ${raw.id}: default_reasoning_level not in supported_reasoning_levels`);
+  }
+  const codexReasoningLevels = efforts.filter(isCodexClientEffort);
+  const supported = efforts.filter(effort => !isCodexClientEffort(effort));
+  if (supported.length > 0) {
+    const effortDefault = requestedDefault !== undefined && supported.includes(requestedDefault)
+      ? requestedDefault
+      : supported.includes('medium') ? 'medium' : supported[0]!;
+    chat.reasoning = { effort: { supported, default: effortDefault } };
   }
   return {
+    ...(codexReasoningLevels.length > 0 ? { codexReasoningLevels } : {}),
     id: raw.id,
     upstreamModelId: raw.id,
     display_name: raw.display_name,

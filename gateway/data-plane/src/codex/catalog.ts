@@ -72,6 +72,10 @@ const inMemoryCache = new Map<string, CodexCatalogResolution>();
 
 const bundled = bundledCatalog as unknown as CodexCatalog;
 
+// A released client catalog can predate a model offered by the upstream.
+// https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/models-manager/models.json
+export const bundledModelBySlug: ReadonlyMap<string, CatalogModel> = new Map(bundled.models.map(model => [model.slug.toLowerCase(), model]));
+
 // The exact client-version catalog establishes support for v2 Ultra semantics.
 // The bundled catalog is shared across client versions and leaves this capability unset.
 // https://github.com/openai/codex/blob/2deed3fb9c00c74dac3d177ea700d6fb7a94539d/codex-rs/models-manager/models.json#L19-L58

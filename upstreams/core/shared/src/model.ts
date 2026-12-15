@@ -125,6 +125,8 @@ export interface UpstreamModel extends ModelMetadata {
   upstreamModelId: string;
   opaqueBlobCompatibilityScope: OpaqueBlobCompatibilityScope;
   upstreamData?: unknown;
+  // Local presets for Codex discovery only. Public chat metadata lists wire efforts.
+  codexReasoningLevels?: readonly string[];
   rerankTarget?: RerankTarget;
   decisionTarget?: DecisionTarget;
   options: UpstreamOptionValues;

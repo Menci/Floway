@@ -13,7 +13,7 @@
 // metadata indexed across the client catalog, Floway's catalog/upstream model
 // metadata, and resolved client capabilities (see synthesize.ts).
 
-import { resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
+import { bundledModelBySlug, resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizeCatalogEntry } from './synthesize.ts';
 import {
   loadModelListingCatalog,
@@ -70,9 +70,15 @@ export const assembleCodexCatalog = (
     const chatUpstreamModels = entry.contributions
       .filter(contribution => contribution.model.kind === 'chat')
       .map(contribution => contribution.model);
+    // The first contributor owns the registry reasoning metadata. A newer
+    // Codex model can be missing from the client's release snapshot.
+    const primary = chatUpstreamModels[0];
+    const base = matchCatalog(entry.model.id) ?? (primary?.codexReasoningLevels !== undefined
+      ? bundledModelBySlug.get(primary.upstreamModelId.toLowerCase())
+      : undefined);
     const model = synthesizeCatalogEntry(
       entry.model,
-      matchCatalog(entry.model.id),
+      base,
       capabilities,
       catalogTierById,
       chatUpstreamModels,

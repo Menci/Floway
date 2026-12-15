@@ -135,7 +135,20 @@ export const synthesizeCatalogEntry = (
   const supportedReasoning: CodexReasoningLevel[] = registryEffort !== undefined
     ? registryEffort.supported.map(effort => ({ effort, description: '' }))
     : (source.supported_reasoning_levels ?? BASELINE.supported_reasoning_levels);
-  const highestThinkingEffort = supportedReasoning.findLast(level => level.effort !== 'none' && level.effort !== 'ultra')?.effort;
+  // Codex resolves local presets before dispatch. Only wire efforts can back Ultra.
+  // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
+  const isLocal = (effort: string): boolean => effort === 'ultra' || effort === 'persistent';
+  const highestThinkingEffort = supportedReasoning.findLast(level => level.effort !== 'none' && !isLocal(level.effort))?.effort;
+  if (registryEffort !== undefined) {
+    const localLevels = chatUpstreamModels?.length
+      ? chatUpstreamModels[0].codexReasoningLevels ?? []
+      : source.supported_reasoning_levels?.map(level => level.effort).filter(isLocal) ?? [];
+    for (const effort of localLevels) {
+      if (supportedReasoning.some(level => level.effort === effort)) continue;
+      const preset = source.supported_reasoning_levels?.find(level => level.effort === effort);
+      supportedReasoning.push((effort === 'ultra' ? capabilities.ultraReasoningLevel : undefined) ?? preset ?? { effort, description: '' });
+    }
+  }
   const hasUltra = supportedReasoning.some(level => level.effort === 'ultra');
   const ultraToAppend = highestThinkingEffort !== undefined && !hasUltra ? capabilities.ultraReasoningLevel : undefined;
 
@@ -171,16 +184,17 @@ export const synthesizeCatalogEntry = (
   // back to the last enabled thinking preset.
   // https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L35
   if ((hasUltra || ultraToAppend !== undefined) && highestThinkingEffort !== undefined && entry.multi_agent_reasoning_effort !== null
-    && !supportedReasoning.some(level => level.effort !== 'ultra' && level.effort === entry.multi_agent_reasoning_effort)) {
+    && !supportedReasoning.some(level => !isLocal(level.effort) && level.effort === entry.multi_agent_reasoning_effort)) {
     entry.multi_agent_reasoning_effort = highestThinkingEffort;
   }
 
-  // `default_reasoning_level` pairs with `supported_reasoning_levels` — both
-  // come from the same source. When registry supplied `effort`, its schema
-  // requires both fields together; otherwise the catalog pair rides through
-  // from the spread untouched.
+  // Registry defaults are validated against wire efforts during discovery.
+  // A client snapshot can also carry a default absent from its own presets.
   if (registryEffort !== undefined) {
     entry.default_reasoning_level = registryEffort.default;
+  } else if (typeof entry.default_reasoning_level === 'string'
+    && !supportedReasoning.some(level => level.effort === entry.default_reasoning_level)) {
+    entry.default_reasoning_level = supportedReasoning[0]?.effort ?? null;
   }
 
   if (base === undefined) {

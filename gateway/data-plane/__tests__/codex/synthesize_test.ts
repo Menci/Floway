@@ -39,6 +39,23 @@ const ultraCapabilities: CodexCatalogCapabilities = {
 };
 
 describe('synthesizeCatalogEntry', () => {
+  test('keeps Codex presets and messages without mapping Ultra to Persistent', () => {
+    const model_messages = { instructions_template: 'Base', persistent_instructions: 'Keep working', persistent_turn_budget: 42, extra: {} };
+    const entry = synthesizeCatalogEntry({
+      ...base,
+      chat: { reasoning: { effort: { supported: ['high'], default: 'high' } } },
+    }, {
+      ...bundledBase,
+      model_messages,
+      supported_reasoning_levels: ['low', 'ultra', 'persistent'].map(effort => ({ effort, description: effort })),
+      multi_agent_reasoning_effort: 'xhigh',
+    });
+    expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'ultra', 'persistent']);
+    expect(entry.default_reasoning_level).toBe('high');
+    expect(entry.multi_agent_reasoning_effort).toBe('high');
+    expect(entry.model_messages).toEqual(model_messages);
+  });
+
   test('synthesizes a text-only entry that names the routed model', () => {
     const entry = synthesizeCatalogEntry(base);
     expect(entry.slug).toBe('deepseek-v4-pro');
@@ -207,6 +224,7 @@ describe('synthesizeCatalogEntry', () => {
         default_reasoning_level: 'none',
         multi_agent_version: 'v2',
       });
+      expect(entry.default_reasoning_level).toBe('high');
       expect(entry.multi_agent_reasoning_effort).toBe('vendor-specific');
       expect(entry.supported_reasoning_levels).toEqual(supportedReasoning);
     });

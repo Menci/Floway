@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import bundled from '../../src/codex/catalog/bundled.json' with { type: 'json' };
 import { app as codexApp, buildMockUpstreamRecord, requestApp, setupAppTest, warmModelsForTest } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
@@ -36,6 +37,46 @@ const requestCodexModels = async (apiKey: string): Promise<Response> => {
 };
 
 describe('Codex model-provider routes', () => {
+  it('uses bundled Astra metadata when the 0.177.0 client catalog predates the model', async () => {
+    const { apiKey, repo } = await setupAppTest({ upstream: buildMockUpstreamRecord({ id: 'up_astra' }) });
+    await repo.modelAliases.deleteAll();
+    const id = 'gpt-6.3-astra';
+    const supported = ['low', 'medium', 'high', 'xhigh', 'max'];
+    const registration = createMockUpstreamRegistration({
+      kind: 'custom',
+      catalogMode: 'remote',
+      getModels: async () => [stubUpstreamModel({
+        id, upstreamModelId: id, endpoints: { openaiResponses: {} },
+        chat: { reasoning: { effort: { supported, default: 'medium' } } },
+        codexReasoningLevels: ['ultra', 'persistent'],
+      })],
+    });
+    let fetched = false;
+    await withMockUpstreamRegistrations([registration], async () => await withMockedFetch(request => {
+      expect(request.url).toContain('/rust-v0.177.0/');
+      fetched = true;
+      return jsonResponse({ models: bundled.models.filter(model => model.slug !== id) });
+    }, async () => {
+      await warmModelsForTest();
+      const authorization = `Bearer ${apiKey.key}`;
+      const plain = await requestApp('/v1/models', { headers: { authorization } });
+      expect(plain.status).toBe(200);
+      expect(await plain.json()).toMatchObject({ data: [{ id, chat: { reasoning: { effort: { supported, default: 'medium' } } } }] });
+      const response = await requestApp('/v1/models?client_version=0.177.0', {
+        headers: { authorization, 'user-agent': 'codex_cli_rs/0.177.0' },
+      });
+      expect(response.status).toBe(200);
+      expect(fetched).toBe(true);
+      const [astra] = (await response.json() as CodexModelsResponse).models;
+      expect(astra.slug).toBe(id);
+      expect(astra.supported_reasoning_levels?.map(level => level.effort)).toEqual([...supported, 'ultra', 'persistent']);
+      const source = bundled.models.find(model => model.slug === id)!;
+      expect(source.model_messages.persistent_instructions).toBeTruthy();
+      expect(source.model_messages.persistent_turn_budget).toBeDefined();
+      expect(astra).toMatchObject({ multi_agent_reasoning_effort: 'xhigh', model_messages: source.model_messages });
+    }));
+  });
+
   it('synthesizes Codex catalog entries from standard model metadata across both model routes', async () => {
     const { apiKey, repo } = await setupAppTest({
       upstream: buildMockUpstreamRecord({ id: 'up_codex' }),
