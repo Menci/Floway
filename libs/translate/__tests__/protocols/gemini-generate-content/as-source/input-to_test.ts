@@ -85,3 +85,17 @@ test('still rejects mixed model content with functionResponse and non-functionRe
   });
   expect(() => badFunctionRole.turns[0].toIRInputTurns()).toThrow(TranslateInputException);
 });
+
+test.each([
+  ['codeExecution', { codeExecution: {} }],
+  ['googleSearch', { googleSearch: {} }],
+  ['urlContext', { urlContext: {} }],
+  ['googleMaps', { googleMaps: {} }],
+  ['computerUse', { computerUse: { environment: 'ENVIRONMENT_BROWSER' } }],
+  ['fileSearch', { fileSearch: { fileSearchStoreNames: ['stores/1'] } }],
+] as const)('rejects untranslatable Gemini tool %s', (name, group) => {
+  expect(() => readGeminiGenerateContentRequest({
+    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+    tools: [group as never],
+  })).toThrow(new TranslateInputException(`Cannot translate Gemini GenerateContent tool '${name}'.`));
+});

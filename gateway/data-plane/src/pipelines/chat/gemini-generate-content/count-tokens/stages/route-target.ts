@@ -10,7 +10,6 @@ import {
   geminiGenerateContentInputError,
   geminiGenerateContentRpcErrorPayload,
 } from '../../lib/errors.ts';
-import { shapeGeminiTranslatedPayload } from '../../lib/shape.ts';
 import {
   defineBranch,
   required,
@@ -62,9 +61,8 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
       return await scope.to.self(req);
     }
 
-    const cleaned = shapeGeminiTranslatedPayload(req.payload);
     const trip = await routeGeminiGenerateContentViaAnthropicMessages(
-      cleaned,
+      req.payload,
       {
         sidecarCodec: sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.TranslatedAssistantTurn),
         fallbackModel: req.model.id,

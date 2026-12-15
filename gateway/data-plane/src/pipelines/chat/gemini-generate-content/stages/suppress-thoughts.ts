@@ -1,7 +1,4 @@
-import {
-  geminiGenerateContentGenerateTargetPicker,
-  shapeGeminiTranslatedPayload,
-} from '../lib/shape.ts';
+import { geminiGenerateContentGenerateTargetPicker } from '../lib/shape.ts';
 import {
   createStream,
   defineStep,
@@ -13,9 +10,9 @@ import {
 } from '@floway-dev/pipeline';
 import type { TextValue } from '@floway-dev/protocols/common';
 import {
+  isGeminiGenerateContentErrorEvent,
   type GeminiGenerateContentPayload,
   type GeminiGenerateContentStreamEvent,
-  isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import {
   operationOk,
@@ -69,14 +66,15 @@ const suppressThoughtPartsStream = <S>(
     }
   })(), { moveResources: [source] });
 
-export const adaptGeminiGenerateContentTranslatedStage = defineStep({
-  name: 'gateway:gemini-generate-content:adapt-translated',
+// Cross-protocol Gemini translation emits empty `{ text: '', thought: true }`
+// placeholders when `includeThoughts !== true` so round-trip sidecars can carry
+// hidden reasoning. Strip those thought parts on translated chat targets before
+// downstream consumers observe the candidate parts.
+export const suppressGeminiGenerateContentThoughtsStage = defineStep({
+  name: 'gateway:gemini-generate-content:suppress-thoughts',
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<GeminiGenerateContentPayload<TextValue>>(),
-    },
-    provides: {
       payload: required<GeminiGenerateContentPayload<TextValue>>(),
     },
   },
@@ -89,18 +87,15 @@ export const adaptGeminiGenerateContentTranslatedStage = defineStep({
     },
   },
   execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (!res.response.ok) return res;
+    if (req.model.kind !== 'chat') return res;
+
     const targetApi = geminiGenerateContentGenerateTargetPicker.pick(req.model.endpoints);
-    if (targetApi === 'geminiGenerateContent') {
-      return await scope.next(req);
-    }
+    if (targetApi === 'geminiGenerateContent') return res;
 
     const includeThoughts = req.payload.generationConfig?.thinkingConfig?.includeThoughts === true;
-    const cleaned = shapeGeminiTranslatedPayload(req.payload);
-    const res = await scope.next(cleaned === req.payload ? req : { ...req, payload: cleaned });
-
-    if (!res.response.ok || includeThoughts) {
-      return res;
-    }
+    if (includeThoughts) return res;
 
     const { head, body } = res.response.value;
     const suppressed = suppressThoughtPartsStream(scope, body);
