@@ -74,6 +74,7 @@ export function UpstreamAccessControl({
         label={t('apiKeys.upstreamAccess.title')}
         onChange={toggleOverride}
       />}
+      defaultOpen={override}
       description={t('apiKeys.upstreamAccess.description')}
       disclosureDisabled={!override}
       header={t('apiKeys.upstreamAccess.title')}
