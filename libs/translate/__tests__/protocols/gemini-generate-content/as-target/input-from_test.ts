@@ -817,6 +817,13 @@ test('covers assistant custom_tool_call/refusal, empty boundaries, single-kind l
     },
   ]);
 
+  const maxEffort = write({
+    settings: { stream: true, reasoning_effort: 'max' },
+  }, [{ kind: 'client', items: [{ type: 'message', role: 'user', content: [{ type: 'text', text: 'hi' }] }] }]);
+  expect(maxEffort.generationConfig).toEqual({
+    thinkingConfig: { thinkingLevel: 'MAX', includeThoughts: true },
+  });
+
   const openEffort = write({
     settings: { stream: true, reasoning_effort: 'custom_level' as never },
   }, [{ kind: 'client', items: [{ type: 'message', role: 'user', content: [{ type: 'text', text: 'hi' }] }] }]);

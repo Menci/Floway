@@ -9,6 +9,8 @@ test.each([
   ['MEDIUM', 'medium'],
   ['HIGH', 'high'],
   ['XHIGH', 'xhigh'],
+  ['EXTRA_HIGH', 'xhigh'],
+  ['MAX', 'max'],
   ['MINIMAL', 'minimal'],
   ['THINKING_LEVEL_UNSPECIFIED', undefined],
   ['', ''],
