@@ -15,7 +15,11 @@ import type {
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { generateContentServiceTierToIR } from '../service-tier.ts';
-import { partitionGeminiGenerateContentTurns, type GeminiGenerateContentConversationTurn as GeminiGenerateContentTurn } from './conversation-turns.ts';
+import {
+  isGeminiFunctionResponseContent,
+  partitionGeminiGenerateContentTurns,
+  type GeminiGenerateContentConversationTurn as GeminiGenerateContentTurn,
+} from './conversation-turns.ts';
 import type { GeminiGenerateContentSourceAssistantTurn } from './round-trip.ts';
 import { geminiFunctionParameters, geminiResponseSchema } from './schema.ts';
 import {
@@ -36,7 +40,10 @@ const geminiGenerateContentReasoningEffortToIR = (thinkingConfig?: GeminiGenerat
   case 'LOW': return 'low';
   case 'MEDIUM': return 'medium';
   case 'HIGH': return 'high';
-  case 'XHIGH': return 'xhigh';
+  case 'XHIGH':
+  case 'EXTRA_HIGH':
+    return 'xhigh';
+  case 'MAX': return 'max';
   case 'MINIMAL': return 'minimal';
   case 'THINKING_LEVEL_UNSPECIFIED': return undefined;
   default: return level;
@@ -174,7 +181,10 @@ const turnToIRTurns = (
   : [{
       kind: 'client',
       items: turn.items.flatMap(content => {
-        if (content.role !== 'user' && content.role != null) {
+        const isAllowedRole = content.role === 'user'
+          || content.role == null
+          || ((content.role === 'model' || content.role === 'function') && isGeminiFunctionResponseContent(content));
+        if (!isAllowedRole) {
           throw new TranslateInputException(`"${(content as { role: string }).role}" is not a supported content role.`);
         }
         return (content.parts?.length ?? 0) === 0
