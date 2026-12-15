@@ -317,25 +317,19 @@ const rewriteToolsAndConfig = (
     helperNames.push(entry.toolName);
   }
 
-  // `functionCallingConfig.mode: 'NONE'` only suppresses client
-  // `functionDeclarations`; server-side hosted tools still run.
-  // Strip client function declarations here and clear `mode: 'NONE'` below so
-  // client functions remain uncallable while shimmed server tools stay active.
-  const suppressClientFunctions = helperNames.length > 0
-    && payload.toolConfig?.functionCallingConfig?.mode === 'NONE';
   let hasClientFunctionDeclarations = false;
   let firstReplacedGroupIndex = -1;
   const rewrittenGroups: GeminiGenerateContentToolGroup[] = [];
 
   for (const group of payload.tools ?? []) {
-    if (!suppressClientFunctions && (group.functionDeclarations?.length ?? 0) > 0) {
+    if ((group.functionDeclarations?.length ?? 0) > 0) {
       hasClientFunctionDeclarations = true;
     }
     let strippedAny = false;
     const nextGroup: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(group)) {
       if (value === undefined) continue;
-      if (keysToStrip.has(key) || (suppressClientFunctions && key === 'functionDeclarations')) {
+      if (keysToStrip.has(key)) {
         strippedAny = true;
         continue;
       }
@@ -366,7 +360,17 @@ const rewriteToolsAndConfig = (
     let nextFcConfig = rawFcConfig;
 
     if (nextFcConfig !== undefined && helperNames.length > 0) {
-      if (suppressClientFunctions || (nextFcConfig.mode === 'ANY' && !hasClientFunctionDeclarations)) {
+      if (nextFcConfig.mode === 'NONE') {
+        // `FunctionCallingConfig.Mode.NONE` suppresses client `functionDeclarations` while
+        // keeping server-side built-in tools callable. Retain all client declarations in
+        // `tools` so prompt-prefix caching stays intact, and restrict callable functions to
+        // shimmed server helpers via `VALIDATED` + `allowedFunctionNames` when client
+        // declarations are present.
+        // Reference: https://github.com/googleapis/googleapis/blob/bc7e3baa28fbb223fa93782e130260fab8205bfc/google/ai/generativelanguage/v1beta/content.proto#L481-L483
+        nextFcConfig = hasClientFunctionDeclarations
+          ? { ...nextFcConfig, mode: 'VALIDATED', allowedFunctionNames: [...helperNames] }
+          : undefined;
+      } else if (nextFcConfig.mode === 'ANY' && !hasClientFunctionDeclarations) {
         nextFcConfig = undefined;
       } else {
         if (nextFcConfig.mode === 'ANY') {

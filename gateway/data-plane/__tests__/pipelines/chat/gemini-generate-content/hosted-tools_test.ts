@@ -27,6 +27,9 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
+import type {
+  AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
 import {
   serializeSseFrame,
   type HttpRequestBody,
@@ -540,6 +543,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     };
 
     const observedChatPayloads: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
+    const observedAnthropicToolChoices: unknown[] = [];
     const observedCountToolNames: string[][] = [];
     let chatTurn = 0;
 
@@ -581,6 +585,47 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           })());
           return { response: operationOk({ status: 200, headers: [] }, stream) };
         },
+        anthropicMessages: async (req, scope) => {
+          observedAnthropicToolChoices.push(req.payload.tool_choice);
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              type: 'message_start',
+              message: {
+                id: 'msg_1',
+                type: 'message',
+                role: 'assistant',
+                model: 'claude-count',
+                content: [],
+                stop_reason: null,
+                stop_details: null,
+                container: null,
+                diagnostics: null,
+                stop_sequence: null,
+                usage: {
+                  input_tokens: 10,
+                  output_tokens: 0,
+                  cache_creation: null,
+                  cache_creation_input_tokens: null,
+                  cache_read_input_tokens: null,
+                  inference_geo: null,
+                  output_tokens_details: null,
+                  server_tool_use: null,
+                  service_tier: null,
+                },
+              },
+            });
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Grounded.' } });
+            yield ok({ type: 'content_block_stop', index: 0 });
+            yield ok({
+              type: 'message_delta',
+              delta: { container: null, stop_reason: 'end_turn', stop_details: null, stop_sequence: null },
+              usage: { input_tokens: null, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens_details: null, server_tool_use: null, output_tokens: 2 },
+            });
+            yield ok({ type: 'message_stop' });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
         anthropicMessagesCountTokens: async req => {
           observedCountToolNames.push((req.payload.tools ?? []).map(t => ('name' in t ? t.name : '')));
           return { response: operationOk({ status: 200, headers: [] }, { total_tokens: 42 }) };
@@ -588,9 +633,10 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       },
     }, async () => {
       // 1. mode=NONE with client functionDeclarations + googleSearch:
-      //    client functions are suppressed, googleSearch stays callable, tolerant
-      //    excludeDomains / inverted timeRangeFilter / empty searchTypes succeed,
-      //    and parallel SSTI emits all toolCalls before all toolResponses.
+      //    all client declarations stay in `tools` (preserving prompt-prefix cache) while
+      //    `tool_choice` restricts calls to `google_search`, tolerant excludeDomains /
+      //    inverted timeRangeFilter / empty searchTypes succeed, and parallel SSTI emits
+      //    all toolCalls before all toolResponses.
       const res1 = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
@@ -612,12 +658,53 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         }),
       });
       expect(res1.status).toBe(200);
-      expect(observedChatPayloads[0]?.tool_choice).toBeUndefined();
+      const expectedAllowedSearchChoice = {
+        type: 'allowed_tools',
+        allowed_tools: {
+          mode: 'auto',
+          tools: [{ type: 'function', function: { name: 'google_search' } }],
+        },
+      };
+      expect(observedChatPayloads[0]?.tool_choice).toEqual(expectedAllowedSearchChoice);
+      expect(observedChatPayloads[1]?.tool_choice).toEqual(expectedAllowedSearchChoice);
       expect((observedChatPayloads[0]?.tools ?? []).map(t => (t.type === 'function' ? t.function.name : ''))).toEqual([
+        'disabled_client_fn',
+        'google_search',
+      ]);
+      expect((observedChatPayloads[1]?.tools ?? []).map(t => (t.type === 'function' ? t.function.name : ''))).toEqual([
+        'disabled_client_fn',
         'google_search',
       ]);
       expect(searchCalls[0]?.blockedDomains).toEqual(['spam.example.com']);
       expect(searchCalls[0]?.recencyDays).toBeUndefined();
+
+      // 1b. mode=NONE without client functionDeclarations clears functionCallingConfig
+      //     (works on Anthropic Messages too); combining with client declarations rejects
+      //     with 400 on Anthropic Messages at translation rather than stripping tools.
+      const anthropicSearchOnlyNone = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/claude-count:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Search only' }] }],
+          tools: [{ googleSearch: {} }],
+          toolConfig: { functionCallingConfig: { mode: 'NONE' } },
+        }),
+      });
+      expect(anthropicSearchOnlyNone.status).toBe(200);
+      expect(observedAnthropicToolChoices).toEqual([undefined]);
+
+      const anthropicMixedNone = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/claude-count:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Search with disabled fn' }] }],
+          tools: [
+            { functionDeclarations: [{ name: 'disabled_client_fn', description: 'Client fn' }] },
+            { googleSearch: {} },
+          ],
+          toolConfig: { functionCallingConfig: { mode: 'NONE' } },
+        }),
+      });
+      expect(anthropicMixedNone.status).toBe(400);
+      expect(JSON.parse(anthropicMixedNone.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
 
       const body1 = JSON.parse(res1.bodyText) as GeminiGenerateContentResult;
       const parts1 = body1.candidates?.[0]?.content?.parts ?? [];
