@@ -1,3 +1,5 @@
+import { isEqual } from 'es-toolkit';
+
 import { getCompiledDataPlane } from '../../../../compiled.ts';
 import {
   GOOGLE_SEARCH_HOSTED_TOOL_KEYS,
@@ -8,11 +10,21 @@ import {
 } from '../../lib/hosted-tools.ts';
 import { geminiGenerateContentGenerateTargetPicker } from '../../lib/shape.ts';
 import type {
+  GeminiHostedToolCandidateCollector,
   GeminiHostedToolExecutionReturn,
   GeminiHostedToolHistoryExpansion,
+  GeminiHostedToolHistoryInvocation,
   GeminiHostedToolProducerContext,
   GeminiHostedToolRegistration,
 } from './index.ts';
+import {
+  abortedHostedToolReturn,
+  errorMessage,
+  extractHostname,
+  formatSubRequestOperationError,
+  mergeGroundingMetadata,
+  settleHostedToolExecution,
+} from './shared.ts';
 import {
   normalizeDomainEntry,
   truncatePreservingCodePoints,
@@ -24,7 +36,6 @@ import type {
   GeminiGenerateContentGroundingChunk,
   GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
-import { formatBufferedBodySnippet } from '@floway-dev/upstream';
 
 const SHIM_TOOL_NAME = 'google_search';
 const ITERATION_CAP = 30;
@@ -39,21 +50,57 @@ interface GoogleSearchConfig {
   readonly retrievalHint?: string;
 }
 
-const errorMessage = (error: unknown): string =>
-  (error instanceof Error ? error.message : String(error));
+interface GoogleSearchMetadata {
+  readonly webSearchQueries?: readonly string[];
+  readonly groundingChunks?: readonly GeminiGenerateContentGroundingChunk[];
+}
 
-const abortedReturn = (signal: AbortSignal): GeminiHostedToolExecutionReturn => ({
-  aborted: true,
-  ...(signal.reason === undefined ? {} : { reason: signal.reason }),
+interface GoogleSearchReplayData {
+  readonly toolCallArgs: Record<string, unknown>;
+  readonly response: Record<string, unknown>;
+}
+
+const isGoogleSearchReplayData = (value: unknown): value is GoogleSearchReplayData =>
+  isJsonObject(value)
+  && isJsonObject(value.toolCallArgs)
+  && isJsonObject(value.response);
+
+const buildGoogleSearchExecutionResult = (args: {
+  readonly toolCallArgs: Record<string, unknown>;
+  readonly response: Record<string, unknown>;
+  readonly toolResponse?: Record<string, unknown>;
+  readonly metadata?: GoogleSearchMetadata;
+}): GeminiHostedToolExecutionReturn => ({
+  response: args.response,
+  toolType: 'GOOGLE_SEARCH_WEB',
+  toolCallArgs: args.toolCallArgs,
+  ...(args.toolResponse !== undefined ? { toolResponse: args.toolResponse } : {}),
+  ...(args.metadata !== undefined ? { metadata: args.metadata } : {}),
+  replayData: {
+    toolCallArgs: args.toolCallArgs,
+    response: args.response,
+  } satisfies GoogleSearchReplayData,
 });
 
-const extractHostname = (uri: string): string | undefined => {
-  try {
-    const hostname = new URL(uri).hostname;
-    return hostname === '' ? undefined : hostname;
-  } catch {
-    return undefined;
-  }
+const createGoogleSearchCollector = (): GeminiHostedToolCandidateCollector => {
+  const webSearchQueries: string[] = [];
+  const groundingChunks: GeminiGenerateContentGroundingChunk[] = [];
+  return {
+    record: metadata => {
+      const typed = metadata as GoogleSearchMetadata;
+      if (typed.webSearchQueries !== undefined) webSearchQueries.push(...typed.webSearchQueries);
+      if (typed.groundingChunks !== undefined) groundingChunks.push(...typed.groundingChunks);
+    },
+    applyToCandidate: candidate => {
+      const groundingMetadata = mergeGroundingMetadata(candidate.groundingMetadata, {
+        webSearchQueries,
+        groundingChunks,
+      });
+      return groundingMetadata === candidate.groundingMetadata
+        ? candidate
+        : { ...candidate, ...(groundingMetadata !== undefined ? { groundingMetadata } : {}) };
+    },
+  };
 };
 
 // Vertex AI tolerates empty strings and scheme-prefixed URLs in `excludeDomains`,
@@ -271,7 +318,7 @@ const executeAlphaSearchFallback = async (args: {
 }): Promise<GeminiHostedToolExecutionReturn> => {
   const { producerCtx, sessionId, queries } = args;
   const { signal } = producerCtx.producer;
-  if (signal.aborted) return abortedReturn(signal);
+  if (signal.aborted) return abortedHostedToolReturn(signal);
 
   const res = await producerCtx.runSubRequest(getCompiledDataPlane().subRequests.alphaSearch, {
     'inbound.http.headers': [],
@@ -290,52 +337,39 @@ const executeAlphaSearchFallback = async (args: {
     if (error.kind === 'aborted') {
       return { aborted: true, ...(error.reason === undefined ? {} : { reason: error.reason }) };
     }
-    if (signal.aborted) return abortedReturn(signal);
-    const detail = error.kind === 'transport'
-      ? errorMessage(error.error)
-      : error.kind === 'protocol'
-        ? error.error.error.message
-        : error.body.kind === 'text'
-          ? error.body.text
-          : error.body.kind === 'json'
-            ? JSON.stringify(error.body.value)
-            : formatBufferedBodySnippet(error.body);
-    const payload = { error: `Web search failed: ${detail}` };
-    return {
-      response: payload,
-      toolType: 'GOOGLE_SEARCH_WEB',
+    if (signal.aborted) return abortedHostedToolReturn(signal);
+    const payload = { error: `Web search failed: ${formatSubRequestOperationError(error)}` };
+    return buildGoogleSearchExecutionResult({
       toolCallArgs: { queries: [...queries] },
+      response: payload,
       toolResponse: payload,
       metadata: { webSearchQueries: queries },
-    };
+    });
   }
 
-  if (signal.aborted) return abortedReturn(signal);
+  if (signal.aborted) return abortedHostedToolReturn(signal);
   const body = res.response.value.body;
   if (body.kind !== 'json' || !isJsonObject(body.value) || typeof body.value.output !== 'string') {
     const payload = { error: 'Search backend returned an unexpected response shape.' };
-    return {
-      response: payload,
-      toolType: 'GOOGLE_SEARCH_WEB',
+    return buildGoogleSearchExecutionResult({
       toolCallArgs: { queries: [...queries] },
+      response: payload,
       toolResponse: payload,
       metadata: { webSearchQueries: queries },
-    };
+    });
   }
 
   const output = body.value.output;
   const groundingChunks = extractMarkdownLinksToChunks(output);
-  const payload = { output };
-  return {
-    response: payload,
-    toolType: 'GOOGLE_SEARCH_WEB',
+  return buildGoogleSearchExecutionResult({
     toolCallArgs: { queries: [...queries] },
-    toolResponse: payload,
+    response: { output },
+    toolResponse: { queries: [...queries] },
     metadata: {
       webSearchQueries: queries,
       ...(groundingChunks.length > 0 ? { groundingChunks } : {}),
     },
-  };
+  });
 };
 
 const renderLocalQueryResult = (
@@ -381,53 +415,31 @@ const renderLocalQueryResult = (
   };
 };
 
-const settleGoogleSearch = (
-  run: () => Promise<GeminiHostedToolExecutionReturn>,
-  queries: readonly string[],
-  signal: AbortSignal,
-): (() => Promise<GeminiHostedToolExecutionReturn>) => {
-  if (signal.aborted) {
-    const aborted = Promise.resolve(abortedReturn(signal));
-    return () => aborted;
-  }
-  const handleError = (error: unknown): GeminiHostedToolExecutionReturn => {
-    if (signal.aborted) return abortedReturn(signal);
-    const payload = { error: `Web search failed: ${errorMessage(error)}` };
-    return {
-      response: payload,
-      toolType: 'GOOGLE_SEARCH_WEB',
-      toolCallArgs: { queries: [...queries] },
-      toolResponse: payload,
-      ...(queries.length > 0 ? { metadata: { webSearchQueries: queries } } : {}),
-    };
-  };
-  let promise: Promise<GeminiHostedToolExecutionReturn>;
-  try {
-    promise = run().then(
-      outcome => (signal.aborted && !('aborted' in outcome) ? abortedReturn(signal) : outcome),
-      handleError,
-    );
-  } catch (error) {
-    promise = Promise.resolve(handleError(error));
-  }
-  return () => promise;
-};
-
 const expandGoogleSearchHistoryInvocation = (
-  toolType: string,
-  args: Record<string, unknown> | undefined,
-  response: Record<string, unknown> | undefined,
-  id: string | undefined,
+  invocation: GeminiHostedToolHistoryInvocation,
+  replay?: { readonly data: unknown },
 ): GeminiHostedToolHistoryExpansion | undefined => {
-  if (!GOOGLE_SEARCH_TOOL_TYPES.includes(toolType as (typeof GOOGLE_SEARCH_TOOL_TYPES)[number])) {
+  if (!GOOGLE_SEARCH_TOOL_TYPES.includes(invocation.toolType as (typeof GOOGLE_SEARCH_TOOL_TYPES)[number])) {
     return undefined;
   }
+  if (replay !== undefined) {
+    if (!isGoogleSearchReplayData(replay.data)) {
+      throw new TypeError('Invalid Google Search replay data');
+    }
+    if (invocation.args === undefined || isEqual(replay.data.toolCallArgs, invocation.args)) {
+      return {
+        callSource: 'replay',
+        response: replay.data.response,
+      };
+    }
+  }
   return {
+    callSource: 'synthesized',
     synthesizedCall: {
-      ...(id === undefined ? {} : { id }),
-      args: args ?? {},
+      ...(invocation.id === undefined ? {} : { id: invocation.id }),
+      args: invocation.args ?? {},
     },
-    response: response ?? {
+    response: invocation.response ?? {
       notice: 'Prior Google Search results were not preserved in conversation history. Call google_search again if you need them.',
     },
   };
@@ -460,7 +472,7 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
   return {
     type: 'active',
     baseToolName: SHIM_TOOL_NAME,
-    consumesRetrievalConfig: hasDeclared,
+    ...(hasDeclared ? { consumedToolConfigKeys: ['retrievalConfig'] as const } : {}),
     expandHistoryInvocation: expandGoogleSearchHistoryInvocation,
     ...(hasDeclared
       ? {
@@ -468,41 +480,40 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
             toolKeys: GOOGLE_SEARCH_HOSTED_TOOL_KEYS,
             toolTypes: GOOGLE_SEARCH_TOOL_TYPES,
             buildFunctionDeclaration: toolName => buildGoogleSearchFunctionDeclaration(toolName, config),
+            createCollector: createGoogleSearchCollector,
             dispatcher: ({ call, loopState, producerCtx }) => {
               const { signal } = producerCtx.producer;
               const slotId = call.id ?? `gs_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
               if (loopState.iterationCount > ITERATION_CAP) {
-                const payload = {
+                const limitPayload = {
                   error: `Web search iteration limit (${ITERATION_CAP}) reached. Summarize what you have already found and answer the user directly.`,
                 };
                 return {
                   id: slotId,
-                  run: async () => ({
-                    response: payload,
-                    toolType: 'GOOGLE_SEARCH_WEB',
+                  run: async () => buildGoogleSearchExecutionResult({
                     toolCallArgs: call.args ?? {},
-                    toolResponse: payload,
+                    response: limitPayload,
+                    toolResponse: limitPayload,
                   }),
                 };
               }
 
               const parsed = extractSearchQueries(call.args);
               if (!parsed.ok) {
-                const payload = { error: parsed.message };
+                const invalidPayload = { error: parsed.message };
                 return {
                   id: slotId,
-                  run: async () => ({
-                    response: payload,
-                    toolType: 'GOOGLE_SEARCH_WEB',
+                  run: async () => buildGoogleSearchExecutionResult({
                     toolCallArgs: call.args ?? {},
-                    toolResponse: payload,
+                    response: invalidPayload,
+                    toolResponse: invalidPayload,
                   }),
                 };
               }
 
               const { queries } = parsed;
-              const run = settleGoogleSearch(
+              const run = settleHostedToolExecution(
                 async () => {
                   const configured = await producerCtx.producer.services.localWebSearch.resolveBackend();
                   if (configured.type === 'enabled') {
@@ -522,23 +533,19 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
                         }),
                       })),
                     );
-                    if (signal.aborted) return abortedReturn(signal);
+                    if (signal.aborted) return abortedHostedToolReturn(signal);
 
                     const rendered = results.map(({ query, result }) => renderLocalQueryResult(query, result));
                     const groundingChunks = rendered.flatMap(entry => entry.chunks);
-                    const responsePayload = {
-                      results: rendered.map(entry => entry.entry),
-                    };
-                    return {
-                      response: responsePayload,
-                      toolType: 'GOOGLE_SEARCH_WEB',
+                    return buildGoogleSearchExecutionResult({
                       toolCallArgs: { queries },
-                      toolResponse: responsePayload,
+                      response: { results: rendered.map(entry => entry.entry) },
+                      toolResponse: { queries },
                       metadata: {
                         webSearchQueries: queries,
                         ...(groundingChunks.length > 0 ? { groundingChunks } : {}),
                       },
-                    };
+                    });
                   }
 
                   if (passthroughAlpha) {
@@ -549,15 +556,22 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
                     ? 'Web search is not enabled in Floway search settings.'
                     : `Configured web search backend '${configured.backend}' is missing its API credential.`;
                   const errorPayload = { error: message };
-                  return {
-                    response: errorPayload,
-                    toolType: 'GOOGLE_SEARCH_WEB',
+                  return buildGoogleSearchExecutionResult({
                     toolCallArgs: { queries },
+                    response: errorPayload,
                     toolResponse: errorPayload,
                     metadata: { webSearchQueries: queries },
-                  };
+                  });
                 },
-                queries,
+                error => {
+                  const errorPayload = { error: `Web search failed: ${errorMessage(error)}` };
+                  return buildGoogleSearchExecutionResult({
+                    toolCallArgs: { queries: [...queries] },
+                    response: errorPayload,
+                    toolResponse: errorPayload,
+                    ...(queries.length > 0 ? { metadata: { webSearchQueries: queries } } : {}),
+                  });
+                },
                 signal,
               );
 
