@@ -42,4 +42,5 @@ export type {
   WebSearchBackendRequest,
   WebSearchBackendResult,
   WebSearchConfig,
+  WebSearchImageResult,
 } from './types.ts';

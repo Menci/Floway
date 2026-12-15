@@ -49,6 +49,74 @@ test('createMicrosoftWebIqWebSearchBackend calls v3 search/web with passage cont
   );
 });
 
+test('createMicrosoftWebIqWebSearchBackend forwards language, coordinates, freshness interval, and image search', async () => {
+  const captured: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+  await withMockedFetch(
+    async incoming => {
+      const body = JSON.parse(await incoming.text());
+      captured.push({ url: incoming.url, body });
+      if (incoming.url.endsWith('/images')) {
+        return jsonResponse({
+          imageResults: [
+            {
+              title: 'Mount Fuji',
+              url: 'https://cdn.example.com/fuji.jpg',
+              hostPageUrl: 'https://japan.example.com/fuji',
+              caption: 'Snow-capped volcano',
+            },
+          ],
+        });
+      }
+      return jsonResponse({
+        webResults: [
+          {
+            title: 'Mount Fuji Guide',
+            url: 'https://japan.example.com/fuji',
+            content: 'Tallest peak in Japan.',
+          },
+        ],
+      });
+    },
+    async () => {
+      const provider = createMicrosoftWebIqWebSearchBackend('ms-test');
+      const result = await provider.search({
+        query: 'Mount Fuji',
+        language: 'ja-JP',
+        publishedAfter: '2025-01-01T00:00:00.000Z',
+        publishedBefore: '2025-12-31T23:59:59.000Z',
+        userLocation: {
+          country: 'JP',
+          coordinates: { latitude: 35.3606, longitude: 138.7274 },
+        },
+        searchTypes: { web: true, images: true },
+      });
+
+      assertEquals(captured.length, 2);
+      const webCall = captured.find(c => c.url === 'https://api.microsoft.ai/v3/search/web');
+      const imgCall = captured.find(c => c.url === 'https://api.microsoft.ai/v3/search/images');
+      assertEquals(webCall?.body.language, 'ja');
+      assertEquals(webCall?.body.region, 'JP');
+      assertEquals(webCall?.body.location, 'lat:35.3606;long:138.7274');
+      assertEquals(webCall?.body.freshness, '2025-01-01T00:00:00Z/2025-12-31T23:59:59Z');
+      assertEquals(imgCall?.body.language, 'ja');
+      assertEquals(imgCall?.body.region, 'JP');
+      assertEquals(imgCall?.body.maxResults, 10);
+      if (result.type !== 'ok') throw new Error('expected ok');
+      assertEquals(result.results.length, 1);
+      assertEquals(result.images, [
+        {
+          imageUrl: 'https://cdn.example.com/fuji.jpg',
+          sourceUrl: 'https://japan.example.com/fuji',
+          title: 'Mount Fuji',
+          domain: 'japan.example.com',
+          description: 'Snow-capped volcano',
+        },
+      ]);
+    },
+  );
+});
+
 test('createMicrosoftWebIqWebSearchBackend returns too_many_requests after four by-design 429 retries and ignores retryAfter', async () => {
   const fakeTime = new FakeTime();
   const attemptTimes: number[] = [];

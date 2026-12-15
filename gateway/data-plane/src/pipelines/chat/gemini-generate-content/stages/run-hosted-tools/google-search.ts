@@ -45,13 +45,17 @@ const MAX_EXCLUDE_DOMAINS = 2_000;
 
 interface GoogleSearchConfig {
   readonly blockedDomains?: readonly string[];
-  readonly recencyDays?: number;
-  readonly timeRangeHint?: string;
-  readonly retrievalHint?: string;
+  readonly publishedAfter?: string;
+  readonly publishedBefore?: string;
+  readonly language?: string;
+  readonly coordinates?: { readonly latitude: number; readonly longitude: number };
+  readonly webSearch: boolean;
+  readonly imageSearch: boolean;
 }
 
 interface GoogleSearchMetadata {
   readonly webSearchQueries?: readonly string[];
+  readonly imageSearchQueries?: readonly string[];
   readonly groundingChunks?: readonly GeminiGenerateContentGroundingChunk[];
 }
 
@@ -84,16 +88,19 @@ const buildGoogleSearchExecutionResult = (args: {
 
 const createGoogleSearchCollector = (): GeminiHostedToolCandidateCollector => {
   const webSearchQueries: string[] = [];
+  const imageSearchQueries: string[] = [];
   const groundingChunks: GeminiGenerateContentGroundingChunk[] = [];
   return {
     record: metadata => {
       const typed = metadata as GoogleSearchMetadata;
       if (typed.webSearchQueries !== undefined) webSearchQueries.push(...typed.webSearchQueries);
+      if (typed.imageSearchQueries !== undefined) imageSearchQueries.push(...typed.imageSearchQueries);
       if (typed.groundingChunks !== undefined) groundingChunks.push(...typed.groundingChunks);
     },
     applyToCandidate: candidate => {
       const groundingMetadata = mergeGroundingMetadata(candidate.groundingMetadata, {
         webSearchQueries,
+        imageSearchQueries,
         groundingChunks,
       });
       return groundingMetadata === candidate.groundingMetadata
@@ -143,8 +150,10 @@ const validateAndExtractGoogleSearchConfig = (
   retrievalConfig: { readonly latLng?: { readonly latitude?: number; readonly longitude?: number }; readonly languageCode?: string } | undefined,
 ): { readonly ok: true; readonly config: GoogleSearchConfig } | { readonly ok: false; readonly message: string } => {
   let blockedDomains: string[] | undefined;
-  let recencyDays: number | undefined;
-  let timeRangeHint: string | undefined;
+  let publishedAfter: string | undefined;
+  let publishedBefore: string | undefined;
+  let webSearch = true;
+  let imageSearch = false;
 
   for (const [toolIndex, group] of tools.entries()) {
     if (group.googleSearch !== undefined) {
@@ -167,15 +176,9 @@ const validateAndExtractGoogleSearchConfig = (
           : undefined;
         if (endParsed !== undefined && !endParsed.ok) return endParsed;
         const invertedRange = startParsed !== undefined && endParsed !== undefined && endParsed.ms < startParsed.ms;
-        if (startParsed !== undefined && !invertedRange) {
-          const ageMs = Date.now() - startParsed.ms;
-          recencyDays = ageMs > 0 ? Math.max(1, Math.ceil(ageMs / 86_400_000)) : 1;
-        }
-        if ((startParsed !== undefined || endParsed !== undefined) && !invertedRange) {
-          timeRangeHint = [
-            startParsed ? `from ${startParsed.text}` : undefined,
-            endParsed ? `until ${endParsed.text}` : undefined,
-          ].filter(Boolean).join(' ');
+        if (!invertedRange) {
+          if (startParsed !== undefined) publishedAfter = startParsed.text;
+          if (endParsed !== undefined) publishedBefore = endParsed.text;
         }
       }
 
@@ -183,11 +186,11 @@ const validateAndExtractGoogleSearchConfig = (
         if (!isJsonObject(gs.searchTypes)) {
           return { ok: false, message: `tools[${toolIndex}].googleSearch.searchTypes must be an object.` };
         }
-        if (gs.searchTypes.imageSearch !== undefined && gs.searchTypes.webSearch === undefined) {
-          return {
-            ok: false,
-            message: `tools[${toolIndex}].googleSearch.searchTypes.imageSearch is not supported without webSearch.`,
-          };
+        const hasWeb = gs.searchTypes.webSearch !== undefined;
+        const hasImage = gs.searchTypes.imageSearch !== undefined;
+        if (hasWeb || hasImage) {
+          webSearch = hasWeb;
+          imageSearch = hasImage;
         }
       }
 
@@ -211,28 +214,26 @@ const validateAndExtractGoogleSearchConfig = (
     }
   }
 
-  let retrievalHint: string | undefined;
-  if (retrievalConfig !== undefined) {
-    const hints: string[] = [];
-    if (typeof retrievalConfig.languageCode === 'string' && retrievalConfig.languageCode.trim().length > 0) {
-      hints.push(`language=${retrievalConfig.languageCode.trim()}`);
-    }
-    if (
-      typeof retrievalConfig.latLng?.latitude === 'number'
-      && typeof retrievalConfig.latLng?.longitude === 'number'
-    ) {
-      hints.push(`location=(${retrievalConfig.latLng.latitude}, ${retrievalConfig.latLng.longitude})`);
-    }
-    if (hints.length > 0) retrievalHint = hints.join(', ');
-  }
+  const language = typeof retrievalConfig?.languageCode === 'string' && retrievalConfig.languageCode.trim().length > 0
+    ? retrievalConfig.languageCode.trim()
+    : undefined;
+  const coordinates = typeof retrievalConfig?.latLng?.latitude === 'number'
+    && typeof retrievalConfig?.latLng?.longitude === 'number'
+    && Number.isFinite(retrievalConfig.latLng.latitude)
+    && Number.isFinite(retrievalConfig.latLng.longitude)
+    ? { latitude: retrievalConfig.latLng.latitude, longitude: retrievalConfig.latLng.longitude }
+    : undefined;
 
   return {
     ok: true,
     config: {
       ...(blockedDomains !== undefined && blockedDomains.length > 0 ? { blockedDomains } : {}),
-      ...(recencyDays !== undefined ? { recencyDays } : {}),
-      ...(timeRangeHint !== undefined ? { timeRangeHint } : {}),
-      ...(retrievalHint !== undefined ? { retrievalHint } : {}),
+      ...(publishedAfter !== undefined ? { publishedAfter } : {}),
+      ...(publishedBefore !== undefined ? { publishedBefore } : {}),
+      ...(language !== undefined ? { language } : {}),
+      ...(coordinates !== undefined ? { coordinates } : {}),
+      webSearch,
+      imageSearch,
     },
   };
 };
@@ -241,18 +242,49 @@ const buildGoogleSearchFunctionDeclaration = (
   toolName: string,
   config: GoogleSearchConfig,
 ): GeminiGenerateContentFunctionDeclaration => {
-  const hints: string[] = [];
-  if (config.timeRangeHint !== undefined) hints.push(`Focus on results ${config.timeRangeHint}.`);
-  if (config.retrievalHint !== undefined) hints.push(`Default search context: ${config.retrievalHint}.`);
-  const description = [
-    'Search the web via Google Search to retrieve current, verifiable information and source URLs.',
-    'You may submit multiple concise queries in parallel in one call.',
-    ...hints,
-  ].join(' ');
+  if (!config.webSearch && config.imageSearch) {
+    return {
+      name: toolName,
+      description: 'Search for images via Google Image Search to retrieve relevant image URLs and source pages. You may submit multiple concise image queries in parallel in one call.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          image_queries: {
+            type: 'ARRAY',
+            description: 'One or more concise image search queries to run.',
+            items: { type: 'STRING' },
+          },
+        },
+        required: ['image_queries'],
+      },
+    };
+  }
+
+  if (config.webSearch && config.imageSearch) {
+    return {
+      name: toolName,
+      description: 'Search the web and images via Google Search to retrieve current, verifiable information, source URLs, and relevant images. Populate `queries` for web search and/or `image_queries` for image search.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          queries: {
+            type: 'ARRAY',
+            description: 'One or more concise web search queries to run.',
+            items: { type: 'STRING' },
+          },
+          image_queries: {
+            type: 'ARRAY',
+            description: 'One or more concise image search queries to run.',
+            items: { type: 'STRING' },
+          },
+        },
+      },
+    };
+  }
 
   return {
     name: toolName,
-    description,
+    description: 'Search the web via Google Search to retrieve current, verifiable information and source URLs. You may submit multiple concise queries in parallel in one call.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -267,18 +299,12 @@ const buildGoogleSearchFunctionDeclaration = (
   };
 };
 
-const extractSearchQueries = (args: Record<string, unknown> | undefined): { readonly ok: true; readonly queries: string[] } | { readonly ok: false; readonly message: string } => {
-  if (args === undefined || !isJsonObject(args)) {
-    return { ok: false, message: 'Arguments must be a JSON object with a non-empty `queries` string array.' };
-  }
-  const rawList = Array.isArray(args.queries)
-    ? args.queries
-    : typeof args.query === 'string'
-      ? [args.query]
-      : null;
-  if (rawList === null) {
-    return { ok: false, message: 'Missing required `queries` string array.' };
-  }
+const normalizeQueryList = (raw: unknown): string[] => {
+  const rawList = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? [raw]
+      : [];
   const queries: string[] = [];
   const seen = new Set<string>();
   for (const entry of rawList) {
@@ -289,10 +315,36 @@ const extractSearchQueries = (args: Record<string, unknown> | undefined): { read
     queries.push(trimmed);
     if (queries.length >= MAX_QUERIES_PER_CALL) break;
   }
-  if (queries.length === 0) {
+  return queries;
+};
+
+const extractSearchQueries = (
+  args: Record<string, unknown> | undefined,
+  config: GoogleSearchConfig,
+):
+  | { readonly ok: true; readonly webQueries: string[]; readonly imageQueries: string[] }
+  | { readonly ok: false; readonly message: string } => {
+  if (args === undefined || !isJsonObject(args)) {
+    return { ok: false, message: 'Arguments must be a JSON object with a non-empty query array.' };
+  }
+  const rawWeb = normalizeQueryList(args.queries ?? args.query);
+  const rawImages = normalizeQueryList(args.image_queries ?? args.image_query);
+
+  const webQueries = config.webSearch ? rawWeb : [];
+  const imageQueries = config.imageSearch
+    ? (rawImages.length > 0 ? rawImages : (!config.webSearch ? rawWeb : []))
+    : [];
+
+  if (webQueries.length === 0 && imageQueries.length === 0) {
+    if (!config.webSearch && config.imageSearch) {
+      return { ok: false, message: '`image_queries` must contain at least one non-empty image search query string.' };
+    }
+    if (config.webSearch && config.imageSearch) {
+      return { ok: false, message: 'Provide at least one non-empty query in `queries` or `image_queries`.' };
+    }
     return { ok: false, message: '`queries` must contain at least one non-empty search query string.' };
   }
-  return { ok: true, queries };
+  return { ok: true, webQueries, imageQueries };
 };
 
 const MARKDOWN_LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
@@ -311,22 +363,43 @@ const extractMarkdownLinksToChunks = (text: string): GeminiGenerateContentGround
   return chunks;
 };
 
+const buildToolCallArgs = (
+  webQueries: readonly string[],
+  imageQueries: readonly string[],
+): Record<string, unknown> => ({
+  ...(webQueries.length > 0 ? { queries: [...webQueries] } : {}),
+  ...(imageQueries.length > 0 ? { imageQueries: [...imageQueries] } : {}),
+});
+
+const buildQueryMetadata = (
+  webQueries: readonly string[],
+  imageQueries: readonly string[],
+  groundingChunks?: readonly GeminiGenerateContentGroundingChunk[],
+): GoogleSearchMetadata => ({
+  ...(webQueries.length > 0 ? { webSearchQueries: webQueries } : {}),
+  ...(imageQueries.length > 0 ? { imageSearchQueries: imageQueries } : {}),
+  ...(groundingChunks !== undefined && groundingChunks.length > 0 ? { groundingChunks } : {}),
+});
+
 const executeAlphaSearchFallback = async (args: {
   readonly producerCtx: GeminiHostedToolProducerContext;
   readonly sessionId: string;
-  readonly queries: readonly string[];
+  readonly webQueries: readonly string[];
+  readonly imageQueries: readonly string[];
 }): Promise<GeminiHostedToolExecutionReturn> => {
-  const { producerCtx, sessionId, queries } = args;
+  const { producerCtx, sessionId, webQueries, imageQueries } = args;
   const { signal } = producerCtx.producer;
   if (signal.aborted) return abortedHostedToolReturn(signal);
 
+  const toolCallArgs = buildToolCallArgs(webQueries, imageQueries);
   const res = await producerCtx.runSubRequest(getCompiledDataPlane().subRequests.alphaSearch, {
     'inbound.http.headers': [],
     payload: {
       id: sessionId,
       input: [],
       commands: {
-        search_query: queries.map(q => ({ q })),
+        ...(webQueries.length > 0 ? { search_query: webQueries.map(q => ({ q })) } : {}),
+        ...(imageQueries.length > 0 ? { image_query: imageQueries.map(q => ({ q })) } : {}),
       },
       settings: {},
     },
@@ -340,10 +413,10 @@ const executeAlphaSearchFallback = async (args: {
     if (signal.aborted) return abortedHostedToolReturn(signal);
     const payload = { error: `Web search failed: ${formatSubRequestOperationError(error)}` };
     return buildGoogleSearchExecutionResult({
-      toolCallArgs: { queries: [...queries] },
+      toolCallArgs,
       response: payload,
       toolResponse: payload,
-      metadata: { webSearchQueries: queries },
+      metadata: buildQueryMetadata(webQueries, imageQueries),
     });
   }
 
@@ -352,23 +425,20 @@ const executeAlphaSearchFallback = async (args: {
   if (body.kind !== 'json' || !isJsonObject(body.value) || typeof body.value.output !== 'string') {
     const payload = { error: 'Search backend returned an unexpected response shape.' };
     return buildGoogleSearchExecutionResult({
-      toolCallArgs: { queries: [...queries] },
+      toolCallArgs,
       response: payload,
       toolResponse: payload,
-      metadata: { webSearchQueries: queries },
+      metadata: buildQueryMetadata(webQueries, imageQueries),
     });
   }
 
   const output = body.value.output;
   const groundingChunks = extractMarkdownLinksToChunks(output);
   return buildGoogleSearchExecutionResult({
-    toolCallArgs: { queries: [...queries] },
+    toolCallArgs,
     response: { output },
-    toolResponse: { queries: [...queries] },
-    metadata: {
-      webSearchQueries: queries,
-      ...(groundingChunks.length > 0 ? { groundingChunks } : {}),
-    },
+    toolResponse: toolCallArgs,
+    metadata: buildQueryMetadata(webQueries, imageQueries, groundingChunks),
   });
 };
 
@@ -411,6 +481,46 @@ const renderLocalQueryResult = (
   });
   return {
     entry: { query, sources },
+    chunks,
+  };
+};
+
+const renderLocalImageQueryResult = (
+  query: string,
+  result: WebSearchBackendResult,
+): {
+  readonly entry: Record<string, unknown>;
+  readonly chunks: GeminiGenerateContentGroundingChunk[];
+} => {
+  if (result.type === 'error') {
+    return {
+      entry: {
+        query,
+        error: result.message ?? `Image search failed (${result.errorCode}).`,
+      },
+      chunks: [],
+    };
+  }
+  const chunks: GeminiGenerateContentGroundingChunk[] = [];
+  const images = (result.images ?? []).map(item => {
+    const domain = item.domain ?? extractHostname(item.sourceUrl ?? item.imageUrl);
+    chunks.push({
+      image: {
+        imageUri: item.imageUrl,
+        ...(item.sourceUrl !== undefined ? { sourceUri: item.sourceUrl } : {}),
+        ...(domain !== undefined ? { domain } : {}),
+        ...(item.title !== undefined ? { title: item.title } : {}),
+      },
+    });
+    return {
+      image_url: item.imageUrl,
+      ...(item.sourceUrl !== undefined ? { source_url: item.sourceUrl } : {}),
+      ...(item.title !== undefined ? { title: item.title } : {}),
+      ...(item.description !== undefined ? { description: item.description } : {}),
+    };
+  });
+  return {
+    entry: { query, images },
     chunks,
   };
 };
@@ -499,7 +609,7 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
                 };
               }
 
-              const parsed = extractSearchQueries(call.args);
+              const parsed = extractSearchQueries(call.args, config);
               if (!parsed.ok) {
                 const invalidPayload = { error: parsed.message };
                 return {
@@ -512,44 +622,74 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
                 };
               }
 
-              const { queries } = parsed;
+              const { webQueries, imageQueries } = parsed;
+              const toolCallArgs = buildToolCallArgs(webQueries, imageQueries);
+              const sharedRequestOptions = {
+                ...(config.blockedDomains !== undefined ? { blockedDomains: [...config.blockedDomains] } : {}),
+                ...(config.publishedAfter !== undefined ? { publishedAfter: config.publishedAfter } : {}),
+                ...(config.publishedBefore !== undefined ? { publishedBefore: config.publishedBefore } : {}),
+                ...(config.language !== undefined ? { language: config.language } : {}),
+                ...(config.coordinates !== undefined ? { userLocation: { coordinates: config.coordinates } } : {}),
+                signal,
+              };
               const run = settleHostedToolExecution(
                 async () => {
                   const configured = await producerCtx.producer.services.localWebSearch.resolveBackend();
                   if (configured.type === 'enabled') {
-                    const results = await Promise.all(
-                      queries.map(async query => ({
-                        query,
-                        result: await producerCtx.producer.services.localWebSearch.search({
-                          backend: configured.impl,
-                          backendName: configured.backend,
-                          keyId: apiKeyId,
-                          request: {
-                            query,
-                            ...(config.blockedDomains !== undefined ? { blockedDomains: [...config.blockedDomains] } : {}),
-                            ...(config.recencyDays !== undefined ? { recencyDays: config.recencyDays } : {}),
-                            signal,
-                          },
-                        }),
-                      })),
-                    );
+                    const [webResults, imageResults] = await Promise.all([
+                      Promise.all(
+                        webQueries.map(async query => ({
+                          query,
+                          result: await producerCtx.producer.services.localWebSearch.search({
+                            backend: configured.impl,
+                            backendName: configured.backend,
+                            keyId: apiKeyId,
+                            request: {
+                              query,
+                              ...sharedRequestOptions,
+                              searchTypes: { web: true, images: false },
+                            },
+                          }),
+                        })),
+                      ),
+                      Promise.all(
+                        imageQueries.map(async query => ({
+                          query,
+                          result: await producerCtx.producer.services.localWebSearch.search({
+                            backend: configured.impl,
+                            backendName: configured.backend,
+                            keyId: apiKeyId,
+                            request: {
+                              query,
+                              ...sharedRequestOptions,
+                              searchTypes: { web: false, images: true },
+                            },
+                          }),
+                        })),
+                      ),
+                    ]);
                     if (signal.aborted) return abortedHostedToolReturn(signal);
 
-                    const rendered = results.map(({ query, result }) => renderLocalQueryResult(query, result));
-                    const groundingChunks = rendered.flatMap(entry => entry.chunks);
+                    const renderedWeb = webResults.map(({ query, result }) => renderLocalQueryResult(query, result));
+                    const renderedImages = imageResults.map(({ query, result }) => renderLocalImageQueryResult(query, result));
+                    const groundingChunks = [
+                      ...renderedWeb.flatMap(entry => entry.chunks),
+                      ...renderedImages.flatMap(entry => entry.chunks),
+                    ];
+                    const responsePayload: Record<string, unknown> = {
+                      ...(renderedWeb.length > 0 ? { results: renderedWeb.map(entry => entry.entry) } : {}),
+                      ...(renderedImages.length > 0 ? { imageResults: renderedImages.map(entry => entry.entry) } : {}),
+                    };
                     return buildGoogleSearchExecutionResult({
-                      toolCallArgs: { queries },
-                      response: { results: rendered.map(entry => entry.entry) },
-                      toolResponse: { queries },
-                      metadata: {
-                        webSearchQueries: queries,
-                        ...(groundingChunks.length > 0 ? { groundingChunks } : {}),
-                      },
+                      toolCallArgs,
+                      response: responsePayload,
+                      toolResponse: toolCallArgs,
+                      metadata: buildQueryMetadata(webQueries, imageQueries, groundingChunks),
                     });
                   }
 
                   if (passthroughAlpha) {
-                    return await executeAlphaSearchFallback({ producerCtx, sessionId, queries });
+                    return await executeAlphaSearchFallback({ producerCtx, sessionId, webQueries, imageQueries });
                   }
 
                   const message = configured.type === 'disabled'
@@ -557,19 +697,19 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
                     : `Configured web search backend '${configured.backend}' is missing its API credential.`;
                   const errorPayload = { error: message };
                   return buildGoogleSearchExecutionResult({
-                    toolCallArgs: { queries },
+                    toolCallArgs,
                     response: errorPayload,
                     toolResponse: errorPayload,
-                    metadata: { webSearchQueries: queries },
+                    metadata: buildQueryMetadata(webQueries, imageQueries),
                   });
                 },
                 error => {
                   const errorPayload = { error: `Web search failed: ${errorMessage(error)}` };
                   return buildGoogleSearchExecutionResult({
-                    toolCallArgs: { queries: [...queries] },
+                    toolCallArgs,
                     response: errorPayload,
                     toolResponse: errorPayload,
-                    ...(queries.length > 0 ? { metadata: { webSearchQueries: queries } } : {}),
+                    metadata: buildQueryMetadata(webQueries, imageQueries),
                   });
                 },
                 signal,

@@ -61,12 +61,13 @@ export const settleHostedToolExecution = (
 
 const appendGroundingChunk = (
   chunks: GeminiGenerateContentGroundingChunk[],
-  indexByUri: Map<string, number>,
+  indexByKey: Map<string, number>,
   chunk: GeminiGenerateContentGroundingChunk,
 ): void => {
-  const uri = chunk.web?.uri;
-  if (typeof uri === 'string' && uri.length > 0) {
-    const existing = indexByUri.get(uri);
+  const webUri = chunk.web?.uri;
+  if (typeof webUri === 'string' && webUri.length > 0) {
+    const key = `web:${webUri}`;
+    const existing = indexByKey.get(key);
     if (existing !== undefined) {
       const existingWeb = chunks[existing]!.web;
       const nextTitle = existingWeb?.title ?? chunk.web?.title;
@@ -74,7 +75,7 @@ const appendGroundingChunk = (
       if (nextTitle !== existingWeb?.title || nextDomain !== existingWeb?.domain) {
         chunks[existing] = {
           web: {
-            uri,
+            uri: webUri,
             ...(nextTitle !== undefined ? { title: nextTitle } : {}),
             ...(nextDomain !== undefined ? { domain: nextDomain } : {}),
           },
@@ -82,8 +83,41 @@ const appendGroundingChunk = (
       }
       return;
     }
-    indexByUri.set(uri, chunks.length);
+    indexByKey.set(key, chunks.length);
+    chunks.push(chunk);
+    return;
   }
+
+  const imageUri = chunk.image?.imageUri;
+  if (typeof imageUri === 'string' && imageUri.length > 0) {
+    const key = `image:${imageUri}`;
+    const existing = indexByKey.get(key);
+    if (existing !== undefined) {
+      const existingImage = chunks[existing]!.image;
+      const nextSourceUri = existingImage?.sourceUri ?? chunk.image?.sourceUri;
+      const nextDomain = existingImage?.domain ?? chunk.image?.domain;
+      const nextTitle = existingImage?.title ?? chunk.image?.title;
+      if (
+        nextSourceUri !== existingImage?.sourceUri
+        || nextDomain !== existingImage?.domain
+        || nextTitle !== existingImage?.title
+      ) {
+        chunks[existing] = {
+          image: {
+            imageUri,
+            ...(nextSourceUri !== undefined ? { sourceUri: nextSourceUri } : {}),
+            ...(nextDomain !== undefined ? { domain: nextDomain } : {}),
+            ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+          },
+        };
+      }
+      return;
+    }
+    indexByKey.set(key, chunks.length);
+    chunks.push(chunk);
+    return;
+  }
+
   chunks.push(chunk);
 };
 
@@ -94,30 +128,37 @@ export const mergeGroundingMetadata = (
   existing: GeminiGenerateContentGroundingMetadata | undefined,
   incoming: {
     readonly webSearchQueries?: readonly string[];
+    readonly imageSearchQueries?: readonly string[];
     readonly groundingChunks?: readonly GeminiGenerateContentGroundingChunk[];
   },
 ): GeminiGenerateContentGroundingMetadata | undefined => {
-  const hasIncomingQueries = (incoming.webSearchQueries?.length ?? 0) > 0;
+  const hasIncomingWebQueries = (incoming.webSearchQueries?.length ?? 0) > 0;
+  const hasIncomingImageQueries = (incoming.imageSearchQueries?.length ?? 0) > 0;
   const hasIncomingChunks = (incoming.groundingChunks?.length ?? 0) > 0;
-  if (!hasIncomingQueries && !hasIncomingChunks) return existing;
+  if (!hasIncomingWebQueries && !hasIncomingImageQueries && !hasIncomingChunks) return existing;
 
   const chunks: GeminiGenerateContentGroundingChunk[] = [];
-  const indexByUri = new Map<string, number>();
+  const indexByKey = new Map<string, number>();
   for (const chunk of existing?.groundingChunks ?? []) {
-    appendGroundingChunk(chunks, indexByUri, chunk);
+    appendGroundingChunk(chunks, indexByKey, chunk);
   }
   for (const chunk of incoming.groundingChunks ?? []) {
-    appendGroundingChunk(chunks, indexByUri, chunk);
+    appendGroundingChunk(chunks, indexByKey, chunk);
   }
 
   const webSearchQueries = [
     ...(existing?.webSearchQueries ?? []),
     ...(incoming.webSearchQueries ?? []),
   ];
+  const imageSearchQueries = [
+    ...(existing?.imageSearchQueries ?? []),
+    ...(incoming.imageSearchQueries ?? []),
+  ];
 
   return {
     ...existing,
     ...(webSearchQueries.length > 0 ? { webSearchQueries } : {}),
+    ...(imageSearchQueries.length > 0 ? { imageSearchQueries } : {}),
     ...(chunks.length > 0 ? { groundingChunks: chunks } : {}),
   };
 };
