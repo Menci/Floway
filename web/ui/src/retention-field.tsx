@@ -82,11 +82,7 @@ export function RetentionDurationControl({
     invalid={invalid}
     label={label}
     offLabel={offLabel}
-    onChange={raw => {
-      const next = retentionValueFor(raw);
-      onChange(next);
-      return comboboxValueFor(next, offValue);
-    }}
+    onChange={raw => onChange(retentionValueFor(raw))}
     placeholder={t('ui.retention.durationPlaceholder')}
     presets={presets}
     value={comboboxValue}
@@ -94,8 +90,7 @@ export function RetentionDurationControl({
 }
 
 // Freeform combobox rather than a list plus a second field, so an off-preset
-// period stays inside the 240 a settings row gives its action.
-// https://github.com/microsoft/PowerToys/blob/70e0fc22952c79c6e12dce4096f4b0692ded9d90/src/settings-ui/Settings.UI/SettingsXAML/App.xaml#L68
+// period stays inside the one control a settings row gives its action.
 export function RetentionField({
   description,
   icon,

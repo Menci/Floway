@@ -200,6 +200,22 @@ describe('ClientSettingsCards', () => {
     expect(screen.getByRole('alert').textContent).toBe(i18n.t('ui.retention.invalid'));
   });
 
+  // The inherited label is the value the row resolves to rather than a hint,
+  // so it takes the fill the field gives its own text. Every select beside it
+  // already shows the same string that way.
+  it('states the inherited retention value in the fill the field gives its own text', () => {
+    renderCards({
+      parentLayers: { global: { openaiResponsesRetentionSeconds: 30 * 86400 } },
+      scope: 'key',
+    });
+
+    const input = screen.getByRole('combobox', {
+      name: i18n.t('settings.client.openaiResponsesRetention.title'),
+    }) as HTMLInputElement;
+    expect((input.closest('.fui-Combobox') as HTMLElement).style.getPropertyValue('--floway-select-placeholder'))
+      .toBe('var(--winui-text-fill-primary)');
+  });
+
   it('shows inherited Anthropic Messages cache TTL origin and supports overriding or reverting to inherit', async () => {
     const { getDraft } = renderCards({
       parentLayers: {
