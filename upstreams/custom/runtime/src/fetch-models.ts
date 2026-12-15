@@ -66,14 +66,15 @@ const optionalNumberField = (value: unknown): number | undefined => (typeof valu
 
 const optionalStringField = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined);
 
-const parseLimits = (value: unknown): CustomRawModel['limits'] => {
-  if (!isRecord(value)) return undefined;
+const parseLimits = (model: Record<string, unknown>): CustomRawModel['limits'] => {
+  const native = isRecord(model.limits) ? model.limits : {};
+  const limit = isRecord(model.limit) && optionalNumberField(model.limit.context) !== undefined ? model.limit : {};
   const limits: NonNullable<CustomRawModel['limits']> = {};
-  const max_output_tokens = optionalNumberField(value.max_output_tokens);
+  const max_output_tokens = optionalNumberField(native.max_output_tokens) ?? optionalNumberField(limit.output);
   if (max_output_tokens !== undefined) limits.max_output_tokens = max_output_tokens;
-  const max_context_window_tokens = optionalNumberField(value.max_context_window_tokens);
+  const max_context_window_tokens = optionalNumberField(native.max_context_window_tokens) ?? optionalNumberField(limit.context);
   if (max_context_window_tokens !== undefined) limits.max_context_window_tokens = max_context_window_tokens;
-  const max_prompt_tokens = optionalNumberField(value.max_prompt_tokens);
+  const max_prompt_tokens = optionalNumberField(native.max_prompt_tokens) ?? optionalNumberField(limit.input);
   if (max_prompt_tokens !== undefined) limits.max_prompt_tokens = max_prompt_tokens;
   return Object.keys(limits).length > 0 ? limits : undefined;
 };
@@ -128,7 +129,7 @@ const parseRawModel = (value: unknown): CustomRawModel | null => {
   if (name !== undefined) model.name = name;
   const owned_by = optionalStringField(value.owned_by);
   if (owned_by !== undefined) model.owned_by = owned_by;
-  const limits = parseLimits(value.limits);
+  const limits = parseLimits(value);
   if (limits !== undefined) model.limits = limits;
   const pricing = parsePricing(value.pricing);
   if (pricing !== undefined) model.pricing = pricing;
