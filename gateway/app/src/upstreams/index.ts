@@ -1,6 +1,6 @@
 import { upstreamRegistry } from '@floway-dev/upstream';
 import { azureControlPlaneRegistration } from '@floway-dev/upstream-azure-control-plane';
-import { chatgptControlPlaneRegistration } from '@floway-dev/upstream-chatgpt-control-plane';
+import { chatgptControlPlaneRegistration, chatgptModelSupportsDisabledReasoning } from '@floway-dev/upstream-chatgpt-control-plane';
 import { claudeCodeControlPlaneRegistration } from '@floway-dev/upstream-claude-code-control-plane';
 import { copilotControlPlaneRegistration } from '@floway-dev/upstream-copilot-control-plane';
 import { customControlPlaneRegistration } from '@floway-dev/upstream-custom-control-plane';
@@ -27,3 +27,6 @@ export const BUILTIN_UPSTREAM_REGISTRATIONS = [
 for (const registration of BUILTIN_UPSTREAM_REGISTRATIONS) {
   upstreamRegistry.register(registration.runtime);
 }
+
+// Only the owning upstream can interpret its private model data.
+export const disabledReasoningReaders = { [chatgptControlPlaneRegistration.kind]: chatgptModelSupportsDisabledReasoning };

@@ -1,4 +1,4 @@
-import { BUILTIN_UPSTREAM_REGISTRATIONS } from './upstreams/index.ts';
+import { BUILTIN_UPSTREAM_REGISTRATIONS, disabledReasoningReaders } from './upstreams/index.ts';
 import { createControlPlaneApp } from '@floway-dev/gateway-control-plane';
 import { mountDataPlane } from '@floway-dev/gateway-data-plane';
 import { controlPlaneAuthMiddleware } from '@floway-dev/gateway-runtime';
@@ -17,7 +17,7 @@ export type ControlPlaneAppType = ReturnType<typeof createBuiltinControlPlaneApp
 // through the Hono RPC client.
 export const createApp = () => {
   const honoApp = createBuiltinControlPlaneApp();
-  mountDataPlane(honoApp);
+  mountDataPlane(honoApp, disabledReasoningReaders);
   // Require credentials before reporting 404 on unmatched paths so
   // unauthenticated probes cannot enumerate routes.
   honoApp.all('*', controlPlaneAuthMiddleware, c => c.notFound());

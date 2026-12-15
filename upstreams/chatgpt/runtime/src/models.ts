@@ -8,6 +8,7 @@ import {
   CHATGPT_MODELS_PATH,
   CHATGPT_ORIGINATOR,
   CHATGPT_USER_AGENT,
+  isCodexClientEffort,
 } from './constants.ts';
 import { CHATGPT_DEFAULT_OPTIONS } from './defaults.ts';
 import { GPT_IMAGE_2_PRICING, pricingForChatGPTPublicModelId } from './pricing.ts';
@@ -17,7 +18,6 @@ import {
   persistChatGPTTerminalState,
 } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { CODEX_PERSISTENT_WIRE_EFFORT, isCodexClientEffort } from '@floway-dev/protocols/codex-models';
 import {
   resolveEffectiveOptions,
   UpstreamModelsUnavailableError,
@@ -30,6 +30,7 @@ import {
 
 interface ChatGPTUpstreamData {
   useResponsesLite: boolean;
+  supportsDisabledReasoning?: boolean;
 }
 
 export interface ChatGPTRawModel {
@@ -146,19 +147,24 @@ const assertRawModel = (value: unknown): ChatGPTRawModel => {
   return raw;
 };
 
-export const chatgptModelUsesResponsesLite = (model: UpstreamModel): boolean => {
+const readModelFlag = (model: UpstreamModel, key: keyof ChatGPTUpstreamData): boolean | undefined => {
   const upstreamData = model.upstreamData;
-  if (upstreamData === undefined) return false;
+  if (upstreamData === undefined) return undefined;
   if (!isPlainRecord(upstreamData)) {
     throw new TypeError(`ChatGPT model ${model.id} upstreamData is not an object`);
   }
-  const value = upstreamData.useResponsesLite;
-  if (value === undefined) return false;
-  if (typeof value !== 'boolean') {
-    throw new TypeError(`ChatGPT model ${model.id} upstreamData.useResponsesLite is not a boolean`);
+  const value = upstreamData[key];
+  if (value !== undefined && typeof value !== 'boolean') {
+    throw new TypeError(`ChatGPT model ${model.id} upstreamData.${key} is not a boolean`);
   }
   return value;
 };
+
+export const chatgptModelUsesResponsesLite = (model: UpstreamModel): boolean =>
+  readModelFlag(model, 'useResponsesLite') ?? false;
+
+export const chatgptModelSupportsDisabledReasoning = (model: UpstreamModel): boolean | undefined =>
+  readModelFlag(model, 'supportsDisabledReasoning');
 
 // Every entry returned by the remote ChatGPT catalog is an OpenAI Responses chat model.
 // Pricing is looked up from the per-slug table in pricing.ts so the dashboard
@@ -204,12 +210,6 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     chat.reasoning = { effort: { supported, default: effortDefault } };
   }
   return {
-    // Only Persistent adds a separate wire effort. Ultra reuses a listed
-    // effort, so a catalog containing only Ultra has no usable fallback.
-    // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L36-L37
-    ...(supported.length < efforts.length ? {
-      unlistedReasoningEfforts: efforts.includes('persistent') ? [CODEX_PERSISTENT_WIRE_EFFORT] : [],
-    } : {}),
     id: raw.id,
     upstreamModelId: raw.id,
     display_name: raw.display_name,
@@ -221,6 +221,10 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     endpoints: { openaiResponses: {} },
     upstreamData: {
       useResponsesLite: raw.use_responses_lite ?? false,
+      // Persistent resolves to "disabled". An Ultra-only list explicitly
+      // declares no wire efforts, unlike a missing list.
+      // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L36-L37
+      ...(supported.length < efforts.length ? { supportsDisabledReasoning: efforts.includes('persistent') } : {}),
     } satisfies ChatGPTUpstreamData,
     options,
     opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' },

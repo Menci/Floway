@@ -125,10 +125,6 @@ export interface UpstreamModel extends ModelMetadata {
   upstreamModelId: string;
   opaqueBlobCompatibilityScope: OpaqueBlobCompatibilityScope;
   upstreamData?: unknown;
-  // Additional wire efforts requiring a client-managed request shape.
-  // When present, this and chat.reasoning.effort exhaust the upstream's
-  // choices. An empty list means the client modes add no wire effort.
-  unlistedReasoningEfforts?: readonly string[];
   rerankTarget?: RerankTarget;
   decisionTarget?: DecisionTarget;
   options: UpstreamOptionValues;

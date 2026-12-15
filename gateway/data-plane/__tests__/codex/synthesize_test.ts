@@ -46,11 +46,11 @@ const astra = {
   supported_reasoning_levels: ['low', 'ultra', 'persistent'].map(effort => ({ effort, description: effort })),
   multi_agent_reasoning_effort: 'xhigh',
 };
-const capable = stubUpstreamModel({
+const capable = {
   endpoints: { openaiResponses: {} },
   chat: { reasoning: { effort: { supported: ['high', 'max'], default: 'high' } } },
-  unlistedReasoningEfforts: ['disabled'],
-});
+  supportsDisabledReasoning: true,
+};
 const thinking = { ...base, endpoints: capable.endpoints, chat: { reasoning: { effort: { supported: ['high'], default: 'high' } } } };
 
 describe('synthesizeCatalogEntry', () => {
@@ -111,7 +111,7 @@ describe('synthesizeCatalogEntry', () => {
       expect(current.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'max', 'ultra']);
       expect(current.multi_agent_reasoning_effort).toBe('high');
     }
-    const localOnly = stubUpstreamModel({ chat: {}, unlistedReasoningEfforts: ['disabled'] });
+    const localOnly = { ...capable, chat: {} };
     const noCommonEffort = synthesizeCatalogEntry(model, snapshot, modern, undefined, [both, localOnly]);
     expect(noCommonEffort.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'max']);
   });
@@ -159,13 +159,13 @@ describe('synthesizeCatalogEntry', () => {
 
   test('does not invent wire efforts or Ultra for a none-only registry or an upstream with only local presets', () => {
     const none = { ...thinking, chat: { reasoning: { effort: { supported: ['none'], default: 'none' } } } };
-    const entry = synthesizeCatalogEntry(none, astra, ultraCapabilities, undefined, [{ ...capable, chat: none.chat, unlistedReasoningEfforts: [] }]);
+    const entry = synthesizeCatalogEntry(none, astra, ultraCapabilities, undefined, [{ ...capable, chat: none.chat, supportsDisabledReasoning: false }]);
     expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(['none']);
     const localOnly = { ...capable, chat: {} };
     const only = synthesizeCatalogEntry({ ...thinking, chat: {} }, astra, modern, undefined, [localOnly]);
     expect(only.supported_reasoning_levels?.map(level => level.effort)).toEqual(['persistent']);
     expect(only.default_reasoning_level).toBeNull();
-    const ultraOnly = synthesizeCatalogEntry({ ...thinking, chat: {} }, astra, modern, undefined, [{ ...localOnly, unlistedReasoningEfforts: [] }]);
+    const ultraOnly = synthesizeCatalogEntry({ ...thinking, chat: {} }, astra, modern, undefined, [{ ...localOnly, supportsDisabledReasoning: false }]);
     expect(ultraOnly.supported_reasoning_levels).toEqual([]);
     expect(ultraOnly.default_reasoning_level).toBeNull();
   });

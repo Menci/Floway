@@ -21,7 +21,6 @@
 // `instructions_template` in the refreshed snapshot.
 
 import bundledCatalog from './catalog/bundled.json' with { type: 'json' };
-import type { CodexReasoningLevel } from '@floway-dev/protocols/codex-models';
 
 export interface CatalogModel {
   slug: string;
@@ -40,6 +39,11 @@ export interface CatalogModel {
 export interface CodexServiceTier {
   id: string;
   name: string;
+  description: string;
+}
+
+export interface CodexReasoningLevel {
+  effort: string;
   description: string;
 }
 

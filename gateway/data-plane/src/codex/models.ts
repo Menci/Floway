@@ -23,6 +23,10 @@ import {
 } from '@floway-dev/gateway-catalog';
 import { selectCodexAutoApprovalModel } from '@floway-dev/gateway-contracts';
 import type { User } from '@floway-dev/gateway-repo';
+import type { UpstreamKind, UpstreamModel } from '@floway-dev/upstream';
+
+// Read the unadvertised wire capability only for this provider's own rows.
+export type DisabledReasoningReaders = Partial<Record<UpstreamKind, (model: UpstreamModel) => boolean | undefined>>;
 
 // Pure transformation: client catalog + addressable entries →
 // codex-shaped catalog (drops unlisted alternates and non-chat kinds).
@@ -33,6 +37,7 @@ export const assembleCodexCatalog = (
   addressable: readonly AddressableIdEntry[],
   capabilities: CodexCatalogCapabilities = {},
   autoApprovalModels: readonly string[] = [],
+  disabledReasoningReaders: DisabledReasoningReaders = {},
 ): CodexCatalog => {
   const catalogBySlug = new Map<string, CatalogModel>();
   const catalogTierById = new Map<string, CodexServiceTier>();
@@ -69,7 +74,12 @@ export const assembleCodexCatalog = (
     if (entry.model.kind !== 'chat') continue;
     const chatUpstreamModels = entry.contributions
       .filter(contribution => contribution.model.kind === 'chat')
-      .map(contribution => contribution.model);
+      .map(({ upstream, model }) => ({
+        upstreamModelId: model.upstreamModelId,
+        endpoints: model.endpoints,
+        chat: model.chat,
+        supportsDisabledReasoning: disabledReasoningReaders[upstream.kind]?.(model),
+      }));
     // A prefix or rename can hide the catalog slug. Only use an underlying
     // model ID when every candidate points to the same model.
     const underlying = chatUpstreamModels[0]?.upstreamModelId;
@@ -99,6 +109,7 @@ export const loadCodexCatalog = async (
   upstreamIds: readonly string[] | null,
   repo: ModelListingRepo,
   autoApprovalModels: readonly string[] = [],
+  disabledReasoningReaders: DisabledReasoningReaders = {},
 ): Promise<CodexCatalog> => {
   const [resolution, listing] = await Promise.all([
     resolveCodexCatalog(userAgent),
@@ -123,5 +134,5 @@ export const loadCodexCatalog = async (
     if (entry === undefined || entry.unlisted !== undefined) throw new Error(`Codex catalog model ${model.id} has no listed addressable entry`);
     return entry;
   });
-  return assembleCodexCatalog(resolution.catalog, addressable, resolution.capabilities, autoApprovalModels);
+  return assembleCodexCatalog(resolution.catalog, addressable, resolution.capabilities, autoApprovalModels, disabledReasoningReaders);
 };

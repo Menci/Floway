@@ -5,7 +5,6 @@
 import { meetsCodexMinimum, type CatalogModel, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizedBaseInstructions } from './synthesized-base-instructions.ts';
 import type { InternalModel } from '@floway-dev/gateway-catalog';
-import { CODEX_PERSISTENT_WIRE_EFFORT, isCodexClientEffort } from '@floway-dev/protocols/codex-models';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Keep the established 128K compaction policy for synthesized models whose
@@ -102,29 +101,38 @@ const deriveServiceTiers = (
   return [...ids].map(id => modelTierById.get(id) ?? catalogTierById.get(id) ?? { id, name: id, description: '' });
 };
 
+interface CodexModelSource {
+  endpoints: UpstreamModel['endpoints'];
+  chat?: UpstreamModel['chat'];
+  // An explicit false still means the provider declared its choices. Never
+  // borrow efforts from a snapshot if all of those choices were local.
+  supportsDisabledReasoning?: boolean | undefined;
+}
+
 // Only effort presets fit Codex's catalog. Floway translates them into
 // upstream-specific budgets or adaptive thinking at request time.
 // https://github.com/openai/codex/blob/f66d793a2d78287c8c28a5f41f39c58ac49bcc25/codex-rs/protocol/src/openai_models.rs#L356-L357
 const applyReasoning = (
   entry: CatalogModel,
   model: InternalModel,
-  upstreams: readonly UpstreamModel[],
+  upstreams: readonly CodexModelSource[],
   { clientVersion, ultraReasoningLevel }: CodexCatalogCapabilities,
   compatible: boolean,
 ): void => {
   const registry = model.chat?.reasoning?.effort;
   // Alias metadata already accounts for fixed efforts and target intersections.
   // A slug match cannot restore a choice that the alias or upstream omitted.
-  const inheritLevels = model.aliasedFrom === undefined && !upstreams.some(upstream => upstream.unlistedReasoningEfforts !== undefined);
+  const inheritLevels = model.aliasedFrom === undefined && !upstreams.some(upstream => upstream.supportsDisabledReasoning !== undefined);
   const levels = registry !== undefined
     ? registry.supported.map(effort => ({ effort, description: '' }))
     : inheritLevels ? entry.supported_reasoning_levels ?? [] : [];
-  const wire = levels.filter(level => !isCodexClientEffort(level.effort));
+  // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
+  const wire = levels.filter(({ effort }) => effort !== 'ultra' && effort !== 'persistent');
   // The public list can come from the first provider. Codex resolves Ultra
   // before routing, so its wire effort must also work on declared fallbacks.
-  const thinking = wire.filter(({ effort }) => effort !== 'none' && effort !== CODEX_PERSISTENT_WIRE_EFFORT
+  const thinking = wire.filter(({ effort }) => effort !== 'none' && effort !== 'disabled'
     && upstreams.every(upstream => upstream.chat?.reasoning?.effort?.supported.includes(effort)
-      ?? upstream.unlistedReasoningEfforts === undefined));
+      ?? upstream.supportsDisabledReasoning === undefined));
 
   // Older v2 clients always send Max for Ultra, even with an explicit mapping.
   // From 0.151.0 Codex honors model-specific mappings and resolves Persistent.
@@ -139,7 +147,7 @@ const applyReasoning = (
   const persistent = supportsModelEfforts && compatible && model.endpoints.openaiResponses !== undefined
     && !model.aliasedFrom?.targets.some(target => target.rules.reasoning?.effort !== undefined)
     && upstreams.length > 0 && upstreams.every(upstream => upstream.endpoints.openaiResponses !== undefined
-      && upstream.unlistedReasoningEfforts?.includes(CODEX_PERSISTENT_WIRE_EFFORT));
+      && upstream.supportsDisabledReasoning === true);
   const supported = levels.filter(level => {
     if (level.effort === 'ultra') return ultra !== undefined;
     if (level.effort === 'persistent') return persistent;
@@ -175,7 +183,7 @@ export const synthesizeCatalogEntry = (
   candidate?: CatalogModel,
   capabilities: CodexCatalogCapabilities = {},
   catalogServiceTiers: ReadonlyMap<string, CodexServiceTier> = EMPTY_SERVICE_TIERS,
-  chatUpstreamModels: readonly UpstreamModel[] = [],
+  chatUpstreamModels: readonly CodexModelSource[] = [],
 ): CatalogModel & { input_modalities: string[] } => {
   const { clientVersion } = capabilities;
   const compatible = candidate?.minimal_client_version == null

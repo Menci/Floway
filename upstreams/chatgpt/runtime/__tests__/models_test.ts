@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { CHATGPT_CLI_VERSION, CHATGPT_ORIGINATOR, CHATGPT_USER_AGENT } from '../src/constants.ts';
-import { chatgptPlanSupportsImages, chatgptRawToUpstreamModel, fetchChatGPTCatalog } from '../src/models.ts';
+import { chatgptModelSupportsDisabledReasoning, chatgptPlanSupportsImages, chatgptRawToUpstreamModel, fetchChatGPTCatalog } from '../src/models.ts';
 import { directFetcher } from '@floway-dev/http';
 import { STUB_UPSTREAM_OPTIONS } from '@floway-dev/upstream/testing';
 
@@ -85,12 +85,13 @@ describe('fetchChatGPTCatalog', () => {
 describe('chatgptRawToUpstreamModel', () => {
   const noFlags = STUB_UPSTREAM_OPTIONS;
 
-  test('exposes max_context_window when present and keeps upstreamData scoped to Responses Lite', () => {
+  test('exposes max_context_window without inferring disabled reasoning for missing presets', () => {
     const m = chatgptRawToUpstreamModel({ id: 'gpt-5.4', display_name: 'GPT-5.4', context_window: 272000, max_context_window: 872000 }, noFlags);
     expect(m.endpoints).toEqual({ openaiResponses: {} });
     expect(m.kind).toBe('chat');
     expect(m.limits.max_context_window_tokens).toBe(872000);
     expect(m.upstreamData).toEqual({ useResponsesLite: false });
+    expect(chatgptModelSupportsDisabledReasoning(m)).toBeUndefined();
   });
 
   test('rejects a default exceeding the declared maximum', () => {
@@ -121,18 +122,20 @@ describe('chatgptRawToUpstreamModel', () => {
     };
     const model = chatgptRawToUpstreamModel(raw, noFlags);
     expect(model.chat?.reasoning?.effort).toEqual({ supported: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' });
-    expect(model.unlistedReasoningEfforts).toEqual(['disabled']);
+    expect(chatgptModelSupportsDisabledReasoning(model)).toBe(true);
+    expect(() => chatgptModelSupportsDisabledReasoning({ ...model, upstreamData: { supportsDisabledReasoning: 'false' } }))
+      .toThrow('upstreamData.supportsDisabledReasoning is not a boolean');
     const future = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['persistent', 'future'] }, noFlags);
     expect(future.chat?.reasoning?.effort).toEqual({ supported: ['future'], default: 'future' });
     const clientOnly = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['persistent'] }, noFlags);
     expect(clientOnly.chat?.reasoning).toBeUndefined();
-    expect(clientOnly.unlistedReasoningEfforts).toEqual(['disabled']);
+    expect(chatgptModelSupportsDisabledReasoning(clientOnly)).toBe(true);
     const ultra = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['high', 'ultra'], default_reasoning_effort: 'ultra' }, noFlags);
     expect(ultra.chat?.reasoning?.effort).toEqual({ supported: ['high'], default: 'high' });
-    expect(ultra.unlistedReasoningEfforts).toEqual([]);
+    expect(chatgptModelSupportsDisabledReasoning(ultra)).toBe(false);
     const onlyUltra = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['ultra'], default_reasoning_effort: 'ultra' }, noFlags);
     expect(onlyUltra.chat?.reasoning).toBeUndefined();
-    expect(onlyUltra.unlistedReasoningEfforts).toEqual([]);
+    expect(chatgptModelSupportsDisabledReasoning(onlyUltra)).toBe(false);
   });
 
   test('throws when default_reasoning_effort is not in reasoning_efforts', () => {

@@ -1,3 +1,4 @@
+import { isCodexClientEffort } from '../../../../constants.ts';
 import type { ChatGPTResponsesRequestContext } from '../../../common/lib/codex-request.ts';
 import {
   injectChatGPTDefaultInstructions,
@@ -8,7 +9,6 @@ import {
   required,
   type Err,
 } from '@floway-dev/pipeline';
-import { isCodexClientEffort } from '@floway-dev/protocols/codex-models';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { protocolError, type OperationError } from '@floway-dev/upstream';

@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     "./common": { "import": "./src/common/index.ts", "types": "./src/common/index.ts" },
-    "./codex-models": { "import": "./src/codex-models/index.ts", "types": "./src/codex-models/index.ts" },
     "./openai-completions": { "import": "./src/openai-completions/index.ts", "types": "./src/openai-completions/index.ts" },
     "./openai-chat-completions": { "import": "./src/openai-chat-completions/index.ts", "types": "./src/openai-chat-completions/index.ts" },
     "./openai-responses": { "import": "./src/openai-responses/index.ts", "types": "./src/openai-responses/index.ts" },
