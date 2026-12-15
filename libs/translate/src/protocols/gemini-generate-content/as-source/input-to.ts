@@ -36,7 +36,10 @@ const geminiGenerateContentReasoningEffortToIR = (thinkingConfig?: GeminiGenerat
   case 'LOW': return 'low';
   case 'MEDIUM': return 'medium';
   case 'HIGH': return 'high';
-  case 'XHIGH': return 'xhigh';
+  case 'XHIGH':
+  case 'EXTRA_HIGH':
+    return 'xhigh';
+  case 'MAX': return 'max';
   case 'MINIMAL': return 'minimal';
   case 'THINKING_LEVEL_UNSPECIFIED': return undefined;
   default: return level;
