@@ -1,9 +1,12 @@
-import type { OverviewBucket, OverviewBucketId } from './telemetry/telemetry-bucket-sql.ts';
+import type { OverviewBucket, OverviewBucketId } from './monitoring/bucket-sql.ts';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
 import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup';
 import type {
-  ClientSettingsOverrideScope,
+  AliasSelection,
+  AliasTarget,
+  AnnouncedMetadata,
   ClientSettingsOverrides,
+  ClientSettingsOverrideScope,
   PerformanceDimensions,
   PerformanceGroupBy,
   PerformanceOverviewFilters,
@@ -11,19 +14,25 @@ import type {
   PerformanceOverviewResult,
   PerformanceQuerySlice,
   PerformanceSample,
-  PerformanceTelemetryRecord,
+  PerformanceMetricsRecord,
   UpstreamMetricRecord,
   UsageOverviewFilters,
   UsageOverviewResult,
   UsageRecord,
+  UserPreferences,
   WebSearchBackendName,
   WebSearchConfig,
   WebSearchUsageAction,
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import type { PolyHashKey } from '@floway-dev/poly-hash';
-import type { AliasSelection, AliasTarget, AnnouncedMetadata, ModelKind, ModelPrefixConfig, UserPreferences } from '@floway-dev/protocols/common';
-import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
+import type {
+  ModelKind,
+  ModelPrefixConfig,
+  UpstreamKind,
+  UpstreamModel,
+  UpstreamModelConfig,
+  UpstreamRecord,
+} from '@floway-dev/upstream-shared';
 
 export interface UpstreamModelsCacheError {
   message: string;
@@ -280,9 +289,9 @@ export interface PerformanceRepo {
   recordNeutral(dims: PerformanceDimensions): Promise<void>;
   queryOverview(opts: PerformanceOverviewQueryOptions): Promise<PerformanceOverviewResult>;
   querySlices(opts: PerformanceSliceQuery): Promise<PerformanceQuerySlice[]>;
-  listAll(): Promise<PerformanceTelemetryRecord[]>;
+  listAll(): Promise<PerformanceMetricsRecord[]>;
   // Replacement upsert used by admin restore paths.
-  set(record: PerformanceTelemetryRecord): Promise<void>;
+  set(record: PerformanceMetricsRecord): Promise<void>;
   deleteAll(): Promise<void>;
 }
 
@@ -340,9 +349,12 @@ export interface UpstreamModelsWritePayload {
   readonly cacheAction: UpstreamModelsCacheAction;
 }
 
-export interface DueModelsRefreshCandidate {
+export interface EnabledUpstreamModelsCacheRow {
   readonly id: string;
   readonly version: number;
+  readonly kind: UpstreamKind;
+  readonly config: unknown;
+  readonly modelsCache: UpstreamModelsCacheState;
 }
 
 export interface UpstreamInsertInput {
@@ -357,7 +369,7 @@ export interface UpstreamRepo {
   listMeta(): Promise<StoredUpstreamMeta[]>;
   getMetaByIds(ids: readonly string[]): Promise<StoredUpstreamMeta[]>;
   getById(id: string): Promise<StoredUpstreamRecord | null>;
-  listDueModelsRefresh(revision: number, nowMs: number): Promise<DueModelsRefreshCandidate[]>;
+  listEnabledModelsCacheRows(): Promise<EnabledUpstreamModelsCacheRow[]>;
   reorder(
     expectedIds: readonly string[],
     assignments: readonly { id: string; sortOrder: number }[],
@@ -377,7 +389,7 @@ export interface UpstreamRepo {
   // gateway's own token-rotation work and by the operator-triggered OAuth
   // refresh / probe routes. The repo reads, applies `mutate`, and writes under
   // a CAS, retrying against the winner when it loses; exhausting the retries
-  // throws. See UpstreamsRepoSlim in @floway-dev/upstream for why the change
+  // throws. See UpstreamStateRepo in @floway-dev/upstream for why the change
   // is a function.
   saveState(id: string, mutate: (current: unknown, version: number) => unknown): Promise<void>;
   publishModelsRefresh(input: ModelsRefreshSuccessInput): Promise<number | null>;
@@ -478,8 +490,18 @@ export interface BackoffRow {
   lastErrorAt: number | null;
 }
 
+export interface ProxyDialBackoffPolicy {
+  readonly initialDelaySeconds: number;
+  readonly maxDelaySeconds: number;
+}
+
 export interface ProxyBackoffRepo {
-  recordDialFailure(proxyId: string, upstreamId: string, errorMessage: string): Promise<void>;
+  recordDialFailure(
+    proxyId: string,
+    upstreamId: string,
+    errorMessage: string,
+    policy: ProxyDialBackoffPolicy,
+  ): Promise<void>;
   recordDialSuccess(proxyId: string, upstreamId: string): Promise<void>;
   listForUpstream(upstreamId: string): Promise<BackoffRow[]>;
   listForProxy(proxyId: string): Promise<BackoffRow[]>;
@@ -488,9 +510,9 @@ export interface ProxyBackoffRepo {
   reset(proxyId: string, upstreamId: string): Promise<void>;
 }
 
-// One alias row. The wire DTO (`ModelAlias` in @floway-dev/protocols/common)
+// One alias row. The wire DTO (`ModelAlias` in @floway-dev/gateway-contracts)
 // is the snake_case projection of this record; conversion lives in
-// control-plane/model-aliases/serialize.ts.
+// gateway/control-plane/src/model-aliases/serialize.ts.
 export interface ModelAliasRecord {
   // Server-issued row handle. Stable across renames, so it is what the
   // control-plane routes address; `name` is operator-owned public data.
@@ -554,25 +576,12 @@ export interface OpenAIResponsesItemsRepo {
   insertMany(
     items: readonly StoredOpenAIResponsesItem[],
     earliestVisibleCutoff: number,
-    polyHashKey: PolyHashKey,
   ): Promise<void>;
   refreshMany(
     items: readonly StoredOpenAIResponsesItem[],
     refreshedAt: number,
     earliestVisibleCutoff: number,
-    polyHashKey: PolyHashKey,
   ): Promise<void>;
-  verifyManyByIds(
-    apiKeyId: string,
-    ids: readonly string[],
-    earliestVisibleCutoff: number,
-  ): Promise<{ readonly minRefreshedAt: number } | null>;
-  refreshManyByIds(
-    apiKeyId: string,
-    ids: readonly string[],
-    refreshedAt: number,
-    earliestVisibleCutoff: number,
-  ): Promise<{ readonly minRefreshedAt: number } | null>;
   deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number>;
   findOldestRefreshedAt(apiKeyId: string): Promise<number | null>;
   deleteAll(): Promise<void>;
@@ -620,31 +629,9 @@ export interface UpstreamResponsesStateBackend {
   ): Promise<UpstreamResponsesStateMatch | null>;
   upsert(record: StoredUpstreamResponsesState): Promise<void>;
   deleteAncestors(upstreamId: string, apiKeyId: string, prefixHash: string): Promise<number>;
-  deleteByResponseId(upstreamId: string, apiKeyId: string, responseId: string): Promise<number>;
 }
 
 export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBackend {
-  deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
-}
-
-export interface StoredOpenAIResponsesUpstreamLink {
-  readonly apiKeyId: string;
-  readonly downstreamResponseId: string;
-  readonly upstreamId: string;
-  readonly upstreamSessionKey: string;
-  readonly upstreamModelId: string;
-  readonly upstreamResponseId: string;
-  readonly expiresAt: number;
-}
-
-export interface OpenAIResponsesUpstreamLinksRepo {
-  lookup(
-    apiKeyId: string,
-    downstreamResponseId: string,
-    nowMs: number,
-  ): Promise<StoredOpenAIResponsesUpstreamLink | null>;
-  insert(record: StoredOpenAIResponsesUpstreamLink): Promise<void>;
-  delete(apiKeyId: string, downstreamResponseId: string): Promise<boolean>;
   deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
 }
 
@@ -711,7 +698,6 @@ export interface Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: OpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: OpenAIResponsesSnapshotsRepo;
-  openaiResponsesUpstreamLinks: OpenAIResponsesUpstreamLinksRepo;
   upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;

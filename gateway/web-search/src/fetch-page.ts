@@ -12,7 +12,7 @@ export const fetchPageAndRecordUsage = async (args: {
   try {
     return await args.backend.fetchPage(args.request);
   } finally {
-    // Telemetry must never mask the backend result; log and swallow
+    // Usage recording must never mask the backend result; log and swallow
     // recording failures.
     try {
       await recordWebSearchUsage({

@@ -12,20 +12,20 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router';
 
-import type { Route } from './+types/dashboard-providers-upstreams';
-import { useDashboardOutletContext } from './dashboard';
-import { requireDashboardUser } from './guards';
-import { revalidateOnPathnameChange } from './revalidation';
 import { abortOptions, api, callApi } from '../api/client';
 import type { ListedUpstreamRecord } from '../api/types';
+import { UpstreamMetricsRow, loadUpstreamMetricsPanel, type UpstreamMetricsData, type UpstreamMetricsQuery } from '../components/upstreams/metrics';
 import { MODEL_ERROR_TOOLTIP_LENGTH, modelErrorExcerpt } from '../components/upstreams/model-error';
 import { UpstreamSignals } from '../components/upstreams/signals';
-import { UpstreamTelemetryRow, loadUpstreamTelemetry, type UpstreamTelemetryData, type UpstreamTelemetryQuery } from '../components/upstreams/telemetry';
 import { UpstreamBadge } from '../components/upstreams/upstream-kind-badge';
 import { createUsageOverviewLoader } from '../components/usage/data';
 import { type TFunction, useTranslation } from '../i18n/translation';
 import { upstreamWebRegistry } from '../upstreams';
-import { usageUpstreamDimensionValue } from '@floway-dev/protocols/common';
+import type { Route } from './+types/dashboard-providers-upstreams';
+import { useDashboardOutletContext } from './dashboard';
+import { requireDashboardUser } from './guards';
+import { revalidateOnPathnameChange } from './revalidation';
+import { usageUpstreamDimensionValue } from '@floway-dev/gateway-contracts';
 import { UpstreamKindIcon, type UpstreamTranslator } from '@floway-dev/upstream-web';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, useEntryRewrite } from '@floway-dev/web-lib';
@@ -79,7 +79,7 @@ const {
 
 const useStyles = makeStyles({
   // At a phone's width each row is restacked in place rather than replaced by
-  // a list: the rows carry the priority drag and the telemetry disclosure, and
+  // a list: the rows carry the priority drag and the metrics disclosure, and
   // all of that keeps working on the same markup. The selectors double the row
   // and cell classes to outrank the inset and height
   // ../components/ui/resource-list.tsx states for a table row.
@@ -181,10 +181,10 @@ export const shouldRevalidate = revalidateOnPathnameChange;
 export default function DashboardProvidersUpstreams({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const { user } = useDashboardOutletContext();
-  const [initialQuery] = useState<UpstreamTelemetryQuery>({ upstreamId: null, range: 'today', groupBy: 'model', filters: { model: [], upstream: [], userId: [], keyId: [] } });
+  const [initialQuery] = useState<UpstreamMetricsQuery>({ upstreamId: null, range: 'today', groupBy: 'model', filters: { model: [], upstream: [], userId: [], keyId: [] } });
   const queryRef = useRef(initialQuery);
   const loadedQueryRef = useRef(initialQuery);
-  const [telemetry, setTelemetry] = useState<UpstreamTelemetryData | null>(null);
+  const [metrics, setMetrics] = useState<UpstreamMetricsData | null>(null);
   const [loadUsageOverview] = useState(createUsageOverviewLoader);
   const [editingRange, setEditingRange] = useState(false);
   const [immediateCollapse, setImmediateCollapse] = useState(false);
@@ -245,7 +245,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
     const requested = queryRef.current;
     const [next, readings] = await Promise.all([
       loadPageData(signal),
-      requested.upstreamId === null ? Promise.resolve(null) : loadUpstreamTelemetry(requested, Date.now(), signal, loadUsageOverview),
+      requested.upstreamId === null ? Promise.resolve(null) : loadUpstreamMetricsPanel(requested, Date.now(), signal, loadUsageOverview),
     ]);
     if (signal.aborted) return;
     setData(current => ({
@@ -256,12 +256,12 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
     if (next.loadError !== null) { queryRef.current = loadedQueryRef.current; return; }
     if (requested.upstreamId !== null && !next.upstreams!.some(record => record.id === requested.upstreamId)) {
       queryRef.current = loadedQueryRef.current = { ...requested, upstreamId: null };
-      setTelemetry(null);
+      setMetrics(null);
       return;
     }
     if (readings !== null) {
       if (readings.error) { setPageError(readings.error.message); queryRef.current = loadedQueryRef.current; return; }
-      setTelemetry(readings.data);
+      setMetrics(readings.data);
     }
     loadedQueryRef.current = requested;
   }, [loadUsageOverview]));
@@ -270,16 +270,16 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
   const surfaceBusy = refreshing;
   usePollWhileVisible(poll, 60_000, !editingRange && !reorderBusy);
 
-  const closeTelemetry = (immediate: boolean) => {
+  const closeMetrics = (immediate: boolean) => {
     cancel();
     queryRef.current = loadedQueryRef.current = { ...loadedQueryRef.current, upstreamId: null };
     setImmediateCollapse(immediate);
     setEditingRange(false);
-    setTelemetry(null);
+    setMetrics(null);
   };
-  const toggleTelemetry = (record: ListedUpstreamRecord) => {
+  const toggleMetrics = (record: ListedUpstreamRecord) => {
     setPageError(null);
-    if (telemetry?.query.upstreamId === record.id) { closeTelemetry(false); return; }
+    if (metrics?.query.upstreamId === record.id) { closeMetrics(false); return; }
     setImmediateCollapse(false);
     queryRef.current = {
       ...loadedQueryRef.current, upstreamId: record.id,
@@ -287,7 +287,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
     };
     void reload();
   };
-  const changeTelemetryQuery = (next: UpstreamTelemetryQuery) => {
+  const changeMetricsQuery = (next: UpstreamMetricsQuery) => {
     setPageError(null);
     queryRef.current = next;
     void reload();
@@ -326,7 +326,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
     const plan = snapshot === null ? null : planReorder(snapshot, from, to);
     if (plan === null) return;
 
-    closeTelemetry(true);
+    closeMetrics(true);
     setMutation({ kind: 'reorder', id: plan.movedId });
     setPageError(null);
     setData(current => ({ ...current, upstreams: plan.next }));
@@ -462,12 +462,12 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
           data={data}
           busy={mutation !== null || refreshing}
           currentUserId={String(user.id)}
-          telemetry={telemetry}
-          expandedId={telemetry?.query.upstreamId ?? null}
+          metrics={metrics}
+          expandedId={metrics?.query.upstreamId ?? null}
           immediateCollapse={immediateCollapse}
-          onDragStart={() => flushSync(() => closeTelemetry(true))}
-          onTelemetry={toggleTelemetry}
-          onTelemetryQueryChange={changeTelemetryQuery}
+          onDragStart={() => flushSync(() => closeMetrics(true))}
+          onMetrics={toggleMetrics}
+          onMetricsQueryChange={changeMetricsQuery}
           onRangeEditingChange={setEditingRange}
           mutation={mutation}
           onDelete={openDeleteDialog}
@@ -535,7 +535,7 @@ function UpstreamsTable({
   onToggle,
   pendingEnabled,
   reorderBusy,
-  currentUserId, telemetry, expandedId, immediateCollapse, onDragStart, onTelemetry, onTelemetryQueryChange, onRangeEditingChange,
+  currentUserId, metrics, expandedId, immediateCollapse, onDragStart, onMetrics, onMetricsQueryChange, onRangeEditingChange,
 }: {
   administrator: boolean;
   busy: boolean;
@@ -549,12 +549,12 @@ function UpstreamsTable({
   pendingEnabled: { id: string; enabled: boolean } | null;
   reorderBusy: boolean;
   currentUserId: string;
-  telemetry: UpstreamTelemetryData | null;
+  metrics: UpstreamMetricsData | null;
   expandedId: string | null;
   immediateCollapse: boolean;
   onDragStart: () => void;
-  onTelemetry: (record: ListedUpstreamRecord) => void;
-  onTelemetryQueryChange: (query: UpstreamTelemetryQuery) => void;
+  onMetrics: (record: ListedUpstreamRecord) => void;
+  onMetricsQueryChange: (query: UpstreamMetricsQuery) => void;
   onRangeEditingChange: (editing: boolean) => void;
 }) {
   const { t } = useTranslation();
@@ -595,13 +595,13 @@ function UpstreamsTable({
           onDropError={onDropError}
           onMove={onMove}
           onRangeEditingChange={onRangeEditingChange}
-          onTelemetry={onTelemetry}
-          onTelemetryQueryChange={onTelemetryQueryChange}
+          onMetrics={onMetrics}
+          onMetricsQueryChange={onMetricsQueryChange}
           onToggle={onToggle}
           pendingEnabled={pendingEnabled}
           reorderBusy={reorderBusy}
           segment={segment}
-          telemetry={telemetry}
+          metrics={metrics}
         />)}
       </Table>
     </ScrollArea>
@@ -626,7 +626,7 @@ const upstreamSegments = (upstreams: readonly ListedUpstreamRecord[]): UpstreamS
 
 function UpstreamSegment({
   administrator, busy, currentUserId, expandedId, immediateCollapse, mutation, onDelete, onDragStart, onDrop, onDropError, onMove,
-  onRangeEditingChange, onTelemetry, onTelemetryQueryChange, onToggle, pendingEnabled, reorderBusy, segment, telemetry,
+  onRangeEditingChange, onMetrics, onMetricsQueryChange, onToggle, pendingEnabled, reorderBusy, segment, metrics,
 }: {
   administrator: boolean;
   busy: boolean;
@@ -640,13 +640,13 @@ function UpstreamSegment({
   onDropError: (error: unknown, from: number, to: number) => void | Promise<void>;
   onMove: (from: number, to: number) => void;
   onRangeEditingChange: (editing: boolean) => void;
-  onTelemetry: (record: ListedUpstreamRecord) => void;
-  onTelemetryQueryChange: (query: UpstreamTelemetryQuery) => void;
+  onMetrics: (record: ListedUpstreamRecord) => void;
+  onMetricsQueryChange: (query: UpstreamMetricsQuery) => void;
   onToggle: (record: ListedUpstreamRecord, enabled: boolean) => void;
   pendingEnabled: { id: string; enabled: boolean } | null;
   reorderBusy: boolean;
   segment: UpstreamSegment;
-  telemetry: UpstreamTelemetryData | null;
+  metrics: UpstreamMetricsData | null;
 }) {
   const { t } = useTranslation();
   const reorder = useReorderList({
@@ -665,19 +665,19 @@ function UpstreamSegment({
   return <TableBody {...reorder.listProps()} data-upstream-segment={segment.key}>
     {segment.records.map((record, index) => {
       const deleting = mutation?.kind === 'delete' && mutation.id === record.id;
-      const canAudit = administrator || record.audit;
+      const canView = administrator || record.view;
       const canEdit = administrator || record.editLevel !== 'off';
       const canFullEdit = administrator || record.editLevel === 'full';
       return <Fragment key={record.id}><TableRow {...reorder.itemProps(index)}
-        aria-controls={canAudit ? `upstream-telemetry-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canAudit ? expandedId === record.id : undefined}
-        aria-label={canAudit ? t('upstreams.actions.metricsNamed', { name: record.name }) : undefined} tabIndex={canAudit && !busy ? 0 : undefined}
+        aria-controls={canView ? `upstream-metrics-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canView ? expandedId === record.id : undefined}
+        aria-label={canView ? t('upstreams.actions.metricsNamed', { name: record.name }) : undefined} tabIndex={canView && !busy ? 0 : undefined}
         onClickCapture={event => {
           const target = event.target as Element;
-          if (!canAudit || busy || !event.currentTarget.contains(target) || target.closest(`a, button, .${switchClassNames.root}`) || !window.getSelection()!.isCollapsed) return;
-          onTelemetry(record);
+          if (!canView || busy || !event.currentTarget.contains(target) || target.closest(`a, button, .${switchClassNames.root}`) || !window.getSelection()!.isCollapsed) return;
+          onMetrics(record);
         }} onKeyDown={event => {
-          if (!canAudit || busy || event.target !== event.currentTarget) return;
-          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onTelemetry(record); }
+          if (!canView || busy || event.target !== event.currentTarget) return;
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onMetrics(record); }
         }}>
         <TableCell>
           <div className="inline-flex items-center gap-1">
@@ -686,7 +686,7 @@ function UpstreamSegment({
           </div>
         </TableCell>
         <TableCell className="overflow-hidden">
-          <UpstreamBadge label={record.name} to={canAudit || canEdit ? upstreamEditorPath(record) : undefined} upstream={record} />
+          <UpstreamBadge label={record.name} to={canView || canEdit ? upstreamEditorPath(record) : undefined} upstream={record} />
         </TableCell>
         <TableCell className="overflow-hidden"><UpstreamDetailsCell record={record} /></TableCell>
         <TableCell><ModelStatus count={record.modelsCache.modelCount} record={record} /></TableCell>
@@ -695,8 +695,8 @@ function UpstreamSegment({
             disabled={busy || !canFullEdit} onChange={(_, detail) => onToggle(record, detail.checked)} />
         </TableCentredCell>
         <TableCell>
-          <TableActions leading={<TooltipIconButton aria-controls={canAudit ? `upstream-telemetry-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canAudit ? expandedId === record.id : undefined}
-            disabled={reorderBusy || !canAudit} icon={<DataTrendingRegular />} label={t('upstreams.actions.metricsNamed', { name: record.name })} onClick={() => onTelemetry(record)} />}>
+          <TableActions leading={<TooltipIconButton aria-controls={canView ? `upstream-metrics-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canView ? expandedId === record.id : undefined}
+            disabled={reorderBusy || !canView} icon={<DataTrendingRegular />} label={t('upstreams.actions.metricsNamed', { name: record.name })} onClick={() => onMetrics(record)} />}>
             <TooltipIconButton disabled={busy} icon={<EditRegular />} label={t('upstreams.actions.editNamed', { name: record.name })} to={upstreamEditorPath(record)} />
             {administrator && <TooltipIconButton disabled={busy} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
             {administrator && <TooltipIconButton danger disabled={busy && !deleting} disabledFocusable={deleting} icon={deleting ? <Spinner size="tiny" /> : <DeleteRegular />}
@@ -704,8 +704,8 @@ function UpstreamSegment({
           </TableActions>
         </TableCell>
       </TableRow>
-      {canAudit && <UpstreamTelemetryRow immediateCollapse={immediateCollapse} busy={busy} currentUserId={currentUserId} data={expandedId === record.id ? telemetry : null} record={record}
-        onQueryChange={onTelemetryQueryChange} onRangeEditingChange={onRangeEditingChange} />}
+      {canView && <UpstreamMetricsRow immediateCollapse={immediateCollapse} busy={busy} currentUserId={currentUserId} data={expandedId === record.id ? metrics : null} record={record}
+        onQueryChange={onMetricsQueryChange} onRangeEditingChange={onRangeEditingChange} />}
       </Fragment>;
     })}
   </TableBody>;

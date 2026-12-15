@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { kimiCodeRecord } from './fixture';
 import { kimiCodeAccount, kimiCodeAccountName, kimiCodePlanLabel } from '../src/account';
+import { kimiCodeRecord } from './fixture';
 
 test('account identity is optional and empty names retain a readable identity', () => {
   const record = kimiCodeRecord();

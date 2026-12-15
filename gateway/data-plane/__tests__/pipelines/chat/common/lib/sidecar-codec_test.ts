@@ -5,8 +5,11 @@ import { createSidecarCodecFactory, encodeCBORValue, SidecarDomain } from '../..
 import { decodeForgivingBase64, decodeHex, encodeBase64, encodeBase64url } from '@floway-dev/protocols/common';
 import { SidecarTaggedValue } from '@floway-dev/translate';
 
-const secret = 'key';
+const secret = '11'.repeat(32);
+const secondSecret = '22'.repeat(32);
+const otherSecret = '33'.repeat(32);
 const factory = createSidecarCodecFactory(secret);
+const textEncoder = new TextEncoder();
 const rawJSON = JSON as typeof JSON & {
   isRawJSON: (value: unknown) => boolean;
   rawJSON: (text: string) => {
@@ -19,27 +22,44 @@ const record = (value: unknown): Record<string, unknown> => {
     throw new TypeError('Expected an object');
   return value;
 };
+const deriveWebCryptoSidecarHmacKey = async (serverSecret: string): Promise<CryptoKey> => {
+  const root = await crypto.subtle.importKey('raw', new Uint8Array(decodeHex(serverSecret)), 'HKDF', false, ['deriveKey']);
+  return await crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: textEncoder.encode('floway:server-secret:v1'),
+      info: textEncoder.encode('floway:server-secret:subkey:v1:sidecar'),
+    },
+    root,
+    { name: 'HMAC', hash: 'SHA-256', length: 256 },
+    false,
+    ['sign'],
+  );
+};
 const sign = async (data: Uint8Array): Promise<string> => {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const key = await deriveWebCryptoSidecarHmacKey(secret);
   const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, Uint8Array.from(data)));
   return encodeBase64(new Uint8Array([...signature, ...data]));
 };
 describe('signed CBOR sidecars', () => {
-  it('matches an independent CBOR and HMAC-SHA256 wire vector', async () => {
+  it('matches an independent CBOR, WebCrypto HKDF-SHA256 subkey, and HMAC-SHA256 wire vector', async () => {
     const payload = new Uint8Array([1, 2, 3]);
     const data = new Uint8Array([
       0xb9, 0, 2, 0x66, 0x64, 0x6f, 0x6d, 0x61, 0x69, 0x6e, 0,
       0x67, 0x70, 0x61, 0x79, 0x6c, 0x6f, 0x61, 0x64, 0x43, 1, 2, 3,
     ]);
-    const signature = decodeHex('7641d53877b66c8c963c02e5f7df2e77ef63ff9c596dc307ec6de1c79889b6d7');
+    const key = await deriveWebCryptoSidecarHmacKey(secret);
+    const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, data));
     const expected = encodeBase64(new Uint8Array([...signature, ...data]));
     const encoded = await factory.codecFor(SidecarDomain.TranslatedAssistantTurn).encode(payload);
     expect(encoded).toBe(expected);
     expect(decodeForgivingBase64(encoded).subarray(0, 32)).toEqual(signature);
     expect(await factory.codecFor(SidecarDomain.TranslatedAssistantTurn).decode(expected)).toEqual(payload);
+    expect(() => createSidecarCodecFactory('not-hex')).toThrow(TypeError);
   });
   it('isolates concurrent encodes across shared buffer allocations and signing keys', async () => {
-    const codecs = [createSidecarCodecFactory('first-key'), createSidecarCodecFactory('second-key')];
+    const codecs = [createSidecarCodecFactory(secret), createSidecarCodecFactory(secondSecret)];
     const payloads = Array.from({ length: 32 }, (_, index) => ({ index, text: `Payload ${index}. `.repeat(900 + index * 10) }));
     const encoded = await Promise.all(payloads.map((payload, index) => codecs[index % 2].codecFor(SidecarDomain.TranslatedAssistantTurn).encode(payload)));
     await Promise.all(encoded.map(async (value, index) => {
@@ -87,7 +107,7 @@ describe('signed CBOR sidecars', () => {
     const changed = decodeForgivingBase64(encoded);
     changed[changed.length - 1] ^= 1;
     expect(await factory.codecFor(SidecarDomain.TranslatedAssistantTurn).decode(encodeBase64(changed))).toBeUndefined();
-    expect(await createSidecarCodecFactory('another-key').codecFor(SidecarDomain.TranslatedAssistantTurn).decode(encoded)).toBeUndefined();
+    expect(await createSidecarCodecFactory(otherSecret).codecFor(SidecarDomain.TranslatedAssistantTurn).decode(encoded)).toBeUndefined();
     const envelope = record(decode(decodeForgivingBase64(encoded).subarray(32)));
     const forged = new Uint8Array([...decodeForgivingBase64(encoded).subarray(0, 32), ...encode({ ...envelope, domain: 1 })]);
     expect(await factory.codecFor(SidecarDomain.TranslatedAssistantTurn).decode(encodeBase64(forged))).toBeUndefined();

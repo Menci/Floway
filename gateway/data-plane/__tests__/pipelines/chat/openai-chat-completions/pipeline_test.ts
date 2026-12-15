@@ -16,7 +16,7 @@ import {
   makeTestUpstreamModel,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { HttpTransportError } from '@floway-dev/http';
@@ -309,7 +309,6 @@ describe('chat/openai-chat-completions pipeline', () => {
         textByteLength: 8,
         jsonEscapedByteLength: 8,
         sha256: 'b'.repeat(64),
-        jsonEscapedPolyHash: { hash: 7n, byteLength: 8 },
       },
     }]);
     const deepseekLazyOut = normalizeVendorDeepSeekOutbound({

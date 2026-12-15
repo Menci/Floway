@@ -24,7 +24,7 @@ cd Floway
 ADMIN_KEY='replace-with-a-secret' docker compose -f docker/docker-compose.yml up --build -d
 ```
 
-Open <http://localhost:8788>, leave the username blank, and log in with
+Open <http://localhost:8788>, leave the username blank, and sign in with
 `ADMIN_KEY`. Data persists in the `floway-data` volume.
 
 ### Podman/systemd
@@ -35,8 +35,8 @@ to run Floway as a systemd service with Podman.
 ## Usage
 
 Add an upstream under **Providers → Upstreams**, then create a key under
-**Services → API Keys**. Use the API key in your client code or configure your
-agents to use Floway as provider through **Agent Setup**.
+**Services → API keys**. Use the API key in your client code or configure your
+agents to use Floway as a provider through **Agent Setup**.
 
 ## Development
 

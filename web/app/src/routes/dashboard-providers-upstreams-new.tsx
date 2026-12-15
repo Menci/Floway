@@ -1,9 +1,5 @@
 import { redirect } from 'react-router';
 
-import type { Route } from './+types/dashboard-providers-upstreams-new';
-import { dashboardWorkspaceHandle } from './dashboard-route-handle';
-import { requireDashboardAdmin } from './guards';
-import { revalidateOnPathnameChange } from './revalidation';
 import { api, callApi } from '../api/client';
 import {
   loadEditorAux,
@@ -11,6 +7,10 @@ import {
 } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
 import { upstreamWebRegistry } from '../upstreams';
+import type { Route } from './+types/dashboard-providers-upstreams-new';
+import { dashboardWorkspaceHandle } from './dashboard-route-handle';
+import { requireDashboardAdmin } from './guards';
+import { revalidateOnPathnameChange } from './revalidation';
 import { pickDistinctHue } from '@floway-dev/web-lib';
 
 export const handle = dashboardWorkspaceHandle;

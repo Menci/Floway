@@ -1,6 +1,7 @@
 import { AddRegular, DeleteRegular, WarningRegular } from '@fluentui/react-icons';
 import { useId, useMemo, useState } from 'react';
 
+import { useTranslation } from '../../i18n/translation';
 import {
   baseEntryOf,
   collectDraftIssues,
@@ -19,8 +20,8 @@ import {
   type PricingEntryDraft,
   type PricingField,
 } from './pricing-model';
-import { useTranslation } from '../../i18n/translation';
-import { PRICING_AXES, type BillingMetric, type ModelKind, type ModelPricing, type ModelPricingIssue } from '@floway-dev/protocols/common';
+import { type BillingMetric, type ModelPricing, type ModelPricingIssue, PRICING_AXES } from '@floway-dev/pricing';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 import { EmptyState, Dropdown, Input, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS, OutcomeMessageBar, SectionHeader, TooltipIconButton, TruncationTooltip } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
@@ -166,8 +167,13 @@ export function PricingEditor({ kind, onChange, readOnly, value }: {
         selectionMode="single"
       >
         {drafts.map((draft, index) => {
-          const label = pricingEntryCoordinateLabel(draft);
-          const displayLabel = index === baseIndex ? t('models.editor.pricingBase') : label;
+          const label = pricingEntryCoordinateLabel(draft, (operator, thresholdValue) => t('models.editor.pricingThreshold', {
+            operator: operator === 'gte' ? '≥' : '>',
+            value: thresholdValue,
+          }));
+          const displayLabel = index === baseIndex
+            ? t('models.editor.pricingBase')
+            : label ?? t('models.editor.untitledPricingOverride');
           return <ListItem checkmark={null} key={draft.id} value={draft.id}>
             <span className="flex min-w-0 items-center gap-2">
               <TruncationTooltip content={displayLabel} relationship="label">
@@ -254,7 +260,7 @@ export function PricingEditor({ kind, onChange, readOnly, value }: {
         <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
           {fields.map((field: PricingField) => <RateInput
             key={field.metric}
-            label={pricingFieldLabel(metricName(field.metric), field)}
+            label={pricingFieldLabel(metricName(field.metric), t(`models.editor.pricingUnits.${field.displayUnitKey}`))}
             readOnly={readOnly}
             value={pricingFieldRate(active, field)}
             onChange={raw => patchActive(draft => withRate(draft, field, raw))}

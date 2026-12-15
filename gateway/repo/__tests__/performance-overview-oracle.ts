@@ -1,11 +1,12 @@
-import type {
-  PerformanceDisplayRecord,
-  PerformanceGroupBy,
-  PerformanceMetric,
-  PerformanceSliceRecord,
-  PerformanceTelemetryRecord,
+import {
+  type HistogramBucket,
+  percentileFromBuckets,
+  type PerformanceDisplayRecord,
+  type PerformanceGroupBy,
+  type PerformanceMetric,
+  type PerformanceSliceRecord,
+  type PerformanceMetricsRecord,
 } from '@floway-dev/gateway-contracts';
-import { type HistogramBucket, percentileFromBuckets } from '@floway-dev/protocols/common';
 
 export interface AggregateOptions {
   groupBy: PerformanceGroupBy;
@@ -25,7 +26,7 @@ interface MutableAggregate {
 }
 
 const displayGroup = (
-  record: PerformanceTelemetryRecord,
+  record: PerformanceMetricsRecord,
   options: AggregateOptions,
   keyToUser: ReadonlyMap<string, number>,
 ): string | null => {
@@ -39,7 +40,7 @@ const displayGroup = (
 
 const updateAggregate = (
   aggregates: Map<string, MutableAggregate>,
-  record: PerformanceTelemetryRecord,
+  record: PerformanceMetricsRecord,
   bucketFor: (hour: string) => string,
   options: AggregateOptions,
   keyToUser: ReadonlyMap<string, number>,
@@ -102,7 +103,7 @@ const toDisplayRecord = (aggregate: MutableAggregate): PerformanceDisplayRecord 
 };
 
 export const aggregatePerformanceSlice = (
-  records: readonly PerformanceTelemetryRecord[],
+  records: readonly PerformanceMetricsRecord[],
   groupBy: PerformanceGroupBy,
   keyToUser: ReadonlyMap<string, number>,
   visibleKeyIds: ReadonlySet<string>,
@@ -128,7 +129,7 @@ export const aggregatePerformanceSlice = (
 };
 
 export const aggregatePerformanceForDisplay = <K extends string>(
-  records: readonly PerformanceTelemetryRecord[],
+  records: readonly PerformanceMetricsRecord[],
   axes: Record<K, AggregateOptions>,
   keyToUser: ReadonlyMap<string, number>,
   visibleKeyIds: ReadonlySet<string>,

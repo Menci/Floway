@@ -1,10 +1,3 @@
-import { anthropicMessagesGatewayError } from './lib/errors.ts';
-import {
-  anthropicMessagesUsageOptions,
-  createAnthropicMessagesStreamCompletenessTracker,
-} from './lib/usage.ts';
-import { overrideAnthropicMessagesCacheTtlStage } from './stages/override-cache-ttl.ts';
-import { shapeAnthropicMessagesRequestStage } from './stages/shape-request.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -16,6 +9,13 @@ import {
   createEnforceStreamCompletenessStage,
   isAnthropicMessagesFirstOutputToken,
 } from '../common/index.ts';
+import { anthropicMessagesGatewayError } from './lib/errors.ts';
+import {
+  anthropicMessagesUsageOptions,
+  createAnthropicMessagesStreamCompletenessTracker,
+} from './lib/usage.ts';
+import { overrideAnthropicMessagesCacheTtlStage } from './stages/override-cache-ttl.ts';
+import { shapeAnthropicMessagesRequestStage } from './stages/shape-request.ts';
 import { compose } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,

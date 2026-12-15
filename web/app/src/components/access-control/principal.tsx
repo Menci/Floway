@@ -3,12 +3,12 @@ import { PeopleRegular, PersonRegular } from '@fluentui/react-icons';
 import { useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 
-import { parsePrincipal, principalKey, principalName } from './principals';
-import type { ScopeExpressionData } from './scope-expression';
 import { useTranslation } from '../../i18n/translation';
 import { GroupAvatar, GroupIdentity } from '../groups/identity';
 import { UserAvatar } from '../users/avatar';
 import { UserIdentity } from '../users/identity';
+import { parsePrincipal, principalKey, principalName } from './principals';
+import type { ScopeExpressionData } from './scope-expression';
 import type { AccessPrincipal } from '@floway-dev/gateway-access-control';
 import { Combobox } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';

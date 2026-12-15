@@ -5,12 +5,14 @@ import type {
   UpstreamModelsFailureResponse,
   UpstreamRecord,
 } from '../../api/types';
+import { i18n } from '../../i18n';
 import { upstreamWebRegistry } from '../../upstreams';
 import type { UpstreamEditLevel } from '@floway-dev/gateway-access-control';
 import type { RuntimeInfo } from '@floway-dev/gateway-contracts';
-import { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX } from '@floway-dev/protocols/common';
 import {
   hasLocalManualCatalog as isLocalManualCatalogKind,
+  MODEL_PREFIX_MAX_LENGTH,
+  MODEL_PREFIX_REGEX,
   supportsManualModels,
   type UpstreamKind,
   type UpstreamModelConfig,
@@ -28,7 +30,7 @@ export interface EditorAuxData {
 }
 
 interface UpstreamEditorLoaderDataBase extends EditorAuxData {
-  audit?: boolean;
+  view?: boolean;
   editLevel: UpstreamEditLevel;
   record: UpstreamRecord;
   discovered: UpstreamModelConfig[] | null;
@@ -68,8 +70,10 @@ export type UpstreamEditorValues = CoreUpstreamEditorValues<
   UpstreamRecord['state']
 >;
 
-export const upstreamDefaultNameFor = (kind: UpstreamKind): string =>
-  upstreamWebRegistry.get(kind).defaultName;
+export const upstreamDefaultNameFor = (kind: UpstreamKind): string => {
+  const registration = upstreamWebRegistry.get(kind);
+  return registration.defaultNameKey !== undefined ? i18n.t(registration.defaultNameKey) : registration.defaultName;
+};
 
 // Proxy names are part of an upstream's readable configuration, so every
 // editor loads them; only changing the fallback list needs Full.
@@ -103,7 +107,7 @@ export const canFetchModelCatalog = (record: UpstreamRecord, config: UpstreamEdi
 };
 
 // Turning a listed model on or off is a catalog edit rather than a structural
-// one: an editor who may change the catalog may set it, and only an audit-only
+// one: an editor who may change the catalog may set it, and only a view-only
 // editor may not. The sidebar's disabled-models combobox and the workspace's
 // per-row switch are two presentations of that one field, so both read this
 // predicate instead of deriving read-only flags of their own -- each derived

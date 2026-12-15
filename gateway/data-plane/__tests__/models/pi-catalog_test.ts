@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { toPiCatalog } from '../../src/models/pi-catalog.ts';
-import type { PublicModel } from '@floway-dev/protocols/common';
+import type { PublicModel } from '@floway-dev/gateway-contracts';
 
 const model = (overrides: Partial<PublicModel> = {}): PublicModel => ({
   id: 'model',

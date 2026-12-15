@@ -68,7 +68,7 @@ const saveGeneratedKey = async (template: Omit<ApiKey, 'key'>): Promise<KeyWrite
       throw error;
     }
   }
-  return keyWriteError(500, 'Could not allocate a unique API key; retry the request.');
+  return keyWriteError(500, 'Could not generate a unique API key; try again.');
 };
 
 const saveCustomKey = async (template: Omit<ApiKey, 'key'>, rawKey: string): Promise<KeyWriteResult> => {
@@ -175,7 +175,7 @@ export const updateKey = async (c: CtxWithJson<typeof updateKeyBody>) => {
     || body.dump_retention_seconds !== undefined;
 
   if (!hasKeyRowUpdate && body.client_settings === undefined) {
-    return c.json({ error: 'Provide a new name, enabled state, upstream selection, dump retention, or client settings to update.' }, 400);
+    return c.json({ error: 'Provide a new name, enabled state, upstream selection, request retention, or client settings to update.' }, 400);
   }
 
   const owned = await ownedKeyForUser(c, id);
@@ -196,7 +196,7 @@ export const updateKey = async (c: CtxWithJson<typeof updateKeyBody>) => {
         ...(body.dump_retention_seconds !== undefined ? { dumpRetentionSeconds: body.dump_retention_seconds } : {}),
       })
     : owned;
-  if (updated === null) throw new Error(`API key disappeared during update: ${id}`);
+  if (updated === null) throw new Error(`API key was deleted during update: ${id}`);
 
   if (body.client_settings !== undefined) {
     await repo.clientSettings.save('key', id, body.client_settings);

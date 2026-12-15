@@ -12,9 +12,10 @@ import { createCopilotBuildHttpRequestStage } from './common/stages/build-http-r
 import { copilotCaptureQuotaStage } from './common/stages/capture-quota.ts';
 import { createCopilotSelectVariantStage } from './common/stages/select-variant.ts';
 import { compose } from '@floway-dev/pipeline';
-import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
+import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
+import { serializeDecisionRequest } from '@floway-dev/translate/decision';
 import {
   createDecodeProtocolResponseStage,
   protocolOpSpaces,

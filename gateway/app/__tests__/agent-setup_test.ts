@@ -63,7 +63,7 @@ test('the public GET serves the rendered script with hardened headers and no COR
   assertEquals(ompResponse.status, 200);
   const ompText = await ompResponse.text();
   expect(ompText).toContain("SETUP_API_KEY='raw-key'");
-  expect(ompText).toContain("main 'oh-my-pi'");
+  expect(ompText).toContain("main 'OMP'");
 });
 
 test('Pi discovery uses authenticated model visibility and preserves upstream filters', async () => {

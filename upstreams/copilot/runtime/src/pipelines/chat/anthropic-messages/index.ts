@@ -1,4 +1,11 @@
 import {
+  copilotAuthenticateRequestStage,
+  copilotAuthSpace,
+} from '../../common/stages/authenticate-request.ts';
+import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
+import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
+import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
+import {
   deriveAnthropicCountTokensWireHeaders,
   deriveAnthropicMessagesWireHeaders,
 } from './lib/headers.ts';
@@ -18,13 +25,6 @@ import {
   copilotAnthropicMessagesCountTokensSelectVariantStage,
   copilotAnthropicMessagesSelectVariantStage,
 } from './stages/select-variant.ts';
-import {
-  copilotAuthenticateRequestStage,
-  copilotAuthSpace,
-} from '../../common/stages/authenticate-request.ts';
-import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
-import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
-import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
 import { compose } from '@floway-dev/pipeline';
 import {
   attachAnthropicBetaHeaderStage,

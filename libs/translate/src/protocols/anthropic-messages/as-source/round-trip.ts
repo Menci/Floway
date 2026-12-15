@@ -68,7 +68,7 @@ export const collectAnthropicMessagesReplayContents = (turn: AnthropicMessagesSo
   for (const message of turn) {
     if (isTextValue(message.content)) candidates.push(message.content);
     else {
-      for (const text of collectTextValueGroups(message.content, anthropicMessagesTextGroup).values()) candidates.push(text);
+      for (const text of collectTextValueGroups<AnthropicMessagesReplayPart<TextValue>, AnthropicMessagesTextGroup>(message.content, anthropicMessagesTextGroup).values()) candidates.push(text);
       for (const block of message.content) {
         if (block.type === 'text') for (const citation of block.citations ?? []) candidates.push(citation.cited_text);
         else if (block.type === 'tool_use' && isPlainJSONObject(block.input)) candidates.push(block.input);

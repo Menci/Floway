@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { dashboardChartBuckets } from '../../../src/components/monitoring/dashboard-time';
 import {
   buildPerformanceChartData,
   buildPerformanceQuery,
@@ -11,9 +12,11 @@ import {
   type PerformanceQuery,
 } from '../../../src/components/performance/data';
 import type { PerformanceLabels } from '../../../src/components/performance/overview';
-import { dashboardChartBuckets } from '../../../src/components/telemetry/dashboard-time';
-import type { PerformanceSlice, PerformanceSlicesResponse } from '@floway-dev/gateway-contracts';
-import { percentileFromBuckets } from '@floway-dev/protocols/common';
+import {
+  percentileFromBuckets,
+  type PerformanceSlice,
+  type PerformanceSlicesResponse,
+} from '@floway-dev/gateway-contracts';
 import { OTHER_SERIES_ID } from '@floway-dev/web-charts';
 
 afterEach(() => vi.unstubAllGlobals());

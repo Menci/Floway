@@ -1,17 +1,17 @@
 import {
   requestOnlyUsageMeasurement,
   type UsageMeasurement,
-} from '../../../../shared/telemetry/usage.ts';
+} from '../../../../shared/metering/usage.ts';
 import {
   requestOnlyUsageEntry,
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { UsageQuantities } from '@floway-dev/gateway-contracts';
 import { getHeader } from '@floway-dev/pipeline';
+import { parseDecimalString } from '@floway-dev/pricing';
 import {
   isJsonMediaType,
   isRawNumber,
-  parseDecimalString,
   readFiniteJsonNumber,
 } from '@floway-dev/protocols/common';
 import { isOpenAIAudioTranscriptionDoneEvent } from '@floway-dev/protocols/openai-audio';

@@ -1,6 +1,5 @@
 import { expect, test, vi } from 'vitest';
 
-import { createTestSidecarCodec } from './sidecar-codec.ts';
 import { computeAnthropicMessagesTurnDigest, findAnthropicMessagesSidecarOccurrences, verifyAnthropicMessagesTurnDigest, type AnthropicMessagesSourceAssistantTurn } from '../../src/protocols/anthropic-messages/as-source/round-trip.ts';
 import { computeGeminiGenerateContentTurnDigest, findGeminiGenerateContentSidecarOccurrences, verifyGeminiGenerateContentTurnDigest, type GeminiGenerateContentSourceAssistantTurn } from '../../src/protocols/gemini-generate-content/as-source/round-trip.ts';
 import { computeOpenAIChatCompletionsTurnDigest, findOpenAIChatCompletionsSidecarOccurrences, verifyOpenAIChatCompletionsTurnDigest, type OpenAIChatCompletionsSourceAssistantTurn } from '../../src/protocols/openai-chat-completions/as-source/round-trip.ts';
@@ -9,6 +8,7 @@ import { type AssistantTurnProtocol } from '../../src/round-trip/input-assistant
 import { roundTripAssistantTurn, type SidecarOccurrence } from '../../src/round-trip/resolve.ts';
 import { encodeRoundTripSidecar } from '../../src/round-trip/sidecar.ts';
 import type { RoundTripTurnDigest } from '../../src/round-trip/turn-digest.ts';
+import { createTestSidecarCodec } from './sidecar-codec.ts';
 import type { UnspilledText } from '@floway-dev/protocols/common';
 
 const sourceCase = <Turn>(

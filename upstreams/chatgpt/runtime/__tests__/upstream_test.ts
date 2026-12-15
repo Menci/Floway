@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import { CHATGPT_DEFAULT_OPTIONS } from '../src/defaults.ts';
 import { chatgptUpstreamRegistration } from '../src/registration.ts';
 import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state.ts';
+import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import { directFetcher } from '@floway-dev/http';
 import { isStream } from '@floway-dev/pipeline';
 import { readJsonRequest, runPipeline } from '@floway-dev/test-utils';
@@ -105,8 +105,9 @@ describe('chatgptUpstreamRegistration', () => {
     const models = await chatgptUpstreamRegistration.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
     expect(models.map(m => m.id)).toEqual(['gpt-5.4', 'codex-auto-review', 'gpt-image-2']);
     expect(models[0].endpoints).toEqual({ openaiResponses: {} });
-    expect(models[0].upstreamData).toEqual({ contextWindow: 272000, useResponsesLite: false });
-    expect(models[1].upstreamData).toEqual({ contextWindow: 272000, useResponsesLite: true });
+    expect(models[0].limits).toEqual({ max_context_window_tokens: 1000000 });
+    expect(models[0].upstreamData).toEqual({ useResponsesLite: false });
+    expect(models[1].upstreamData).toEqual({ useResponsesLite: true });
     expect(models[2]).toMatchObject({ kind: 'image', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } });
     expect(models[0].options.openaiResponsesStore).toBe('force-false');
   });

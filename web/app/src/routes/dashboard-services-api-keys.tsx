@@ -1,11 +1,11 @@
 import { useState } from 'react';
 
-import { requireDashboardSession } from './guards';
 import { api, callApi } from '../api/client';
 import type { ApiKey } from '../api/types';
 import { reloadApiKeys, useApiKeysDataStore } from '../components/api-keys/data-store';
 import { ApiKeysList } from '../components/api-keys/list';
 import { useTranslation } from '../i18n/translation';
+import { requireDashboardSession } from './guards';
 import {
   EmptyStateLine,
   OutcomeMessageBar,

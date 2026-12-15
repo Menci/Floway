@@ -1,10 +1,4 @@
-import type { PolyHashKey } from '@floway-dev/poly-hash';
-import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream-shared';
-
-export interface OpenAIResponsesSessionPolicy {
-  readonly resolveRetentionSeconds: (upstream: UpstreamSnapshot, model: UpstreamModel) => number;
-  readonly resolveScopeKey: (upstream: UpstreamSnapshot) => string;
-}
+import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-responses';
 
 export interface UpstreamResponsesSessionMatch {
   readonly prefixHash: string;
@@ -20,24 +14,13 @@ export interface UpstreamResponsesSessionRecord {
   readonly expiresAt: number;
 }
 
-export type OpenAIResponsesUpstreamSessionMode =
-  | { readonly kind: 'direct'; readonly previousResponseId: string }
-  | { readonly kind: 'no-write' };
-
-export interface OpenAIResponsesUpstreamLinkTarget {
-  readonly upstreamId: string;
-  readonly upstreamSessionKey: string;
-  readonly upstreamModelId: string;
-  readonly retentionSeconds: number;
-}
-
 // Caller-scoped persistence contract for upstream OpenAI Responses prefix
 // chaining (`previous_response_id`). Hosts bind caller isolation (such as a
-// gateway API key) and its `Poly130` prefix-hash key when constructing
-// `UpstreamServices`, keeping upstream packages decoupled from auth and
-// storage implementations.
+// gateway API key) and its keyed `IncrementalByteHasher` when constructing
+// `UpstreamServices`, keeping upstream packages decoupled from auth, hashing
+// primitives, and storage implementations.
 export interface UpstreamResponsesSessionStore {
-  readonly prefixHashKey: PolyHashKey;
+  readonly prefixHasher: IncrementalByteHasher;
   lookupLongestPrefix(
     upstreamId: string,
     candidateHashesDesc: readonly string[],

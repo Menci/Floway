@@ -2,7 +2,7 @@ import { chatTargetPicker } from '../../common/index.ts';
 import type {
   AnthropicMessagesAssistantMessage,
   AnthropicMessagesMessage,
-  AnthropicMessagesPayloadEx,
+  AnthropicMessagesPayload,
   AnthropicMessagesSystemMessage,
 } from '@floway-dev/protocols/anthropic-messages';
 import { isTextValueNonEmpty, type TextValue } from '@floway-dev/protocols/common';
@@ -24,7 +24,7 @@ const stripBillingText = (text: string): string =>
   text.replace(BILLING_HEADER_LINE_RE, '').replace(CCH_HASH_RE, '').trim();
 
 export const stripBillingAttributionFromPayload = <TText extends TextValue = string>(
-  payload: AnthropicMessagesPayloadEx<TText>,
+  payload: AnthropicMessagesPayload<TText>,
   anthropicBeta: readonly string[],
   options: UpstreamOptionValues,
 ) => {
@@ -50,15 +50,15 @@ export const stripBillingAttributionFromPayload = <TText extends TextValue = str
 };
 
 export const disableReasoningOnForcedToolChoice = <TText extends TextValue = string>(
-  payload: AnthropicMessagesPayloadEx<TText>,
+  payload: AnthropicMessagesPayload<TText>,
   options: UpstreamOptionValues,
-): AnthropicMessagesPayloadEx<TText> => {
+): AnthropicMessagesPayload<TText> => {
   if (!options.disableReasoningOnForcedToolChoice) return payload;
   const type = payload.tool_choice?.type;
   if (type !== 'tool' && type !== 'any') return payload;
 
   const { output_config, ...rest } = payload;
-  const next: AnthropicMessagesPayloadEx<TText> = { ...rest, thinking: { type: 'disabled' as const } };
+  const next: AnthropicMessagesPayload<TText> = { ...rest, thinking: { type: 'disabled' as const } };
   if (output_config !== undefined) {
     const { effort: _effort, ...remaining } = output_config;
     if (Object.keys(remaining).length > 0) next.output_config = remaining;
@@ -67,9 +67,9 @@ export const disableReasoningOnForcedToolChoice = <TText extends TextValue = str
 };
 
 export const normalizeEmptyToolsToolChoice = <TText extends TextValue = string>(
-  payload: AnthropicMessagesPayloadEx<TText>,
+  payload: AnthropicMessagesPayload<TText>,
   options: UpstreamOptionValues,
-): AnthropicMessagesPayloadEx<TText> => {
+): AnthropicMessagesPayload<TText> => {
   if (!options.emptyToolsToolChoiceNone) return payload;
   if (!Array.isArray(payload.tools) || payload.tools.length !== 0) return payload;
   return { ...payload, tool_choice: { type: 'none' } };
@@ -129,9 +129,9 @@ const disallowedContentSystemMessageIndexes = (
 };
 
 export const applyAnthropicRoleCompatibility = <TText extends TextValue = string>(
-  payload: AnthropicMessagesPayloadEx<TText>,
+  payload: AnthropicMessagesPayload<TText>,
   options: UpstreamOptionValues,
-): AnthropicMessagesPayloadEx<TText> => {
+): AnthropicMessagesPayload<TText> => {
   const inlineSystem = options.inlineSystem;
   if (inlineSystem === 'keep') return payload;
 

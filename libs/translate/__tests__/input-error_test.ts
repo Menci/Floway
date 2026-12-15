@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { createTestSidecarCodec } from './round-trip/sidecar-codec.ts';
 import { createOpenAIChatCompletionsSidecarDetails } from '../src/protocols/openai-chat-completions/as-source/round-trip.ts';
+import { createTestSidecarCodec } from './round-trip/sidecar-codec.ts';
 import type { OpenAIChatCompletionsAssistantMessageEx } from '@floway-dev/protocols/openai-chat-completions';
 import * as translate from '@floway-dev/translate';
 

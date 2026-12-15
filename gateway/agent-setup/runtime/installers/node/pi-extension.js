@@ -32,9 +32,9 @@ export default async pi => {
         headers: { Authorization: `Bearer ${apiKey}`, 'User-Agent': userAgent, 'Accept-Encoding': acceptEncoding },
         signal,
       });
-      if (!response.ok) throw new Error(`Floway model discovery failed: HTTP ${response.status}: ${await response.text()}`);
+      if (!response.ok) throw new Error(`Floway model discovery failed (HTTP ${response.status}): ${await response.text()}`);
       const { models } = await response.json();
-      if (!Array.isArray(models)) throw new Error('Floway returned an invalid model catalog');
+      if (!Array.isArray(models)) throw new Error('Floway returned an invalid model catalog.');
       return models;
     };
     let models = [];

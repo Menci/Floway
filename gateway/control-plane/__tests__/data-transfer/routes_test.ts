@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { createDataTransferRoutes } from '../../src/data-transfer/routes.ts';
 import { exportQuery, importBody } from '../../src/schemas.ts';
 import { testUpstreamRegistry, installTestUpstreamRegistrations, upstreamRecordToFullJson } from '../test-utils/app.ts';
-import type { PerformanceTelemetryRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
+import type { PerformanceMetricsRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
@@ -17,6 +17,7 @@ import type {
 } from '@floway-dev/gateway-repo';
 import {
   InMemoryRepo,
+  TEST_PROXY_DIAL_BACKOFF_POLICY,
   createSqliteTestDb,
   saveUpstreamForTest,
   tokenUsageMetrics,
@@ -25,9 +26,6 @@ import {
 import { zValidator } from '@floway-dev/gateway-runtime';
 import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search/testing';
 import { assertEquals } from '@floway-dev/test-utils';
-import { deriveUpstreamResponsesPrefixHashKey } from '@floway-dev/upstream';
-
-const TEST_POLY_HASH_KEY = deriveUpstreamResponsesPrefixHashKey('data-transfer-test-secret');
 
 const { exportData, importData } = createDataTransferRoutes(testUpstreamRegistry);
 
@@ -210,7 +208,7 @@ const STORED_OPENAI_RESPONSES_ITEM: StoredOpenAIResponsesItem = {
   refreshedAt: 1_000,
 };
 
-const PERFORMANCE_1: PerformanceTelemetryRecord = {
+const PERFORMANCE_1: PerformanceMetricsRecord = {
   hour: '2026-01-01T10',
   keyId: 'key-a',
   model: 'claude-opus-4-7',
@@ -231,7 +229,7 @@ const PERFORMANCE_1: PerformanceTelemetryRecord = {
   ],
 };
 
-const PERFORMANCE_2: PerformanceTelemetryRecord = {
+const PERFORMANCE_2: PerformanceMetricsRecord = {
   hour: '2026-01-01T11',
   keyId: 'key-b',
   model: 'gpt-public',
@@ -267,7 +265,7 @@ const doExport = async (app: Hono, includePerformance = false) => {
   return (await resp.json()) as Record<string, any>;
 };
 
-const doImport = async (app: Hono, mode: string, data: unknown, version: unknown = 30) => {
+const doImport = async (app: Hono, mode: string, data: unknown, version: unknown = 31) => {
   const resp = await app.request('/import', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -331,7 +329,7 @@ test('import rejects any version other than the current one before deleting data
   await repo.apiKeys.save(KEY_A);
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
 
-  const VERSION_ERROR = 'version must be 30 — older export formats are not supported; re-export from the current deployment';
+  const VERSION_ERROR = 'version must be 31 — older export formats are not supported; re-export from the current deployment';
   const previousV25 = await doImport(app, 'replace', latestImportData(), 25);
   const previousV11 = await doImport(app, 'replace', latestImportData(), 11);
   const ancientVersion = await doImport(app, 'replace', { apiKeys: [] }, 1);
@@ -361,7 +359,7 @@ test('import replace writes upstreams and clears replaced collections', async ()
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
   await repo.usage.set(USAGE_1);
   await repo.webSearchUsage.set(WEB_SEARCH_USAGE_1);
-  await repo.openaiResponsesItems.insertMany([STORED_OPENAI_RESPONSES_ITEM], 0, TEST_POLY_HASH_KEY);
+  await repo.openaiResponsesItems.insertMany([STORED_OPENAI_RESPONSES_ITEM], 0);
   await repo.webSearchConfig.save({
     backend: 'tavily',
     tavily: { apiKey: 'old' },
@@ -442,7 +440,7 @@ test('import merge upserts by repository key without clearing unrelated rows', a
 test('import rejects performance records that break the recorder invariants', async () => {
   const { app } = setup();
 
-  const withPerf = (record: PerformanceTelemetryRecord) => latestImportData({
+  const withPerf = (record: PerformanceMetricsRecord) => latestImportData({
     upstreamMetrics: [],
     performanceIncluded: true,
     performance: [record],
@@ -726,7 +724,7 @@ test('import replace wipes proxy_upstream_backoffs alongside the proxies it cool
   const { app, repo } = setup();
   await repo.proxies.save({ id: 'p_old', name: 'Old', url: HTTP_PROXY_URL, dialTimeoutSeconds: null });
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
-  await repo.proxyBackoffs.recordDialFailure('p_old', CUSTOM_UPSTREAM.id, 'transport reset');
+  await repo.proxyBackoffs.recordDialFailure('p_old', CUSTOM_UPSTREAM.id, 'transport reset', TEST_PROXY_DIAL_BACKOFF_POLICY);
   assertEquals((await repo.proxyBackoffs.listAll()).length, 1);
 
   const result = await doImport(app, 'replace', latestImportData({
@@ -756,7 +754,7 @@ test('replace-mode import clears sessions before writing users', async () => {
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
-  }, 30);
+  }, 31);
 
   assertEquals(result.status, 200);
   // No public listAll on sessions; create a fresh session and check the
@@ -765,7 +763,7 @@ test('replace-mode import clears sessions before writing users', async () => {
   assertEquals(await repo.sessions.deleteByUserId(USER_BOB.id), 0);
 });
 
-test('v30 replace import refuses payload missing user 1', async () => {
+test('v31 replace import refuses payload missing user 1', async () => {
   const { app } = setup();
   const result = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -778,12 +776,12 @@ test('v30 replace import refuses payload missing user 1', async () => {
     performanceIncluded: false,
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
-  }, 30);
+  }, 31);
   assertEquals(result.status, 400);
   expect(result.body.error).toContain('user 1');
 });
 
-test('a full v30 export re-imports verbatim — the export→import round trip is closed', async () => {
+test('a full v31 export re-imports verbatim — the export→import round trip is closed', async () => {
   const { app, repo } = setup();
   await repo.users.save(SEED_ADMIN);
   await repo.users.save(USER_BOB);
@@ -817,12 +815,12 @@ test('a full v30 export re-imports verbatim — the export→import round trip i
   });
 
   const exported = await doExport(app, true);
-  assertEquals(exported.version, 30);
+  assertEquals(exported.version, 31);
 
   // Replace-import the export's own `data`, verbatim. If the export emits any
   // shape the import parser rejects, this 400s — the round trip is the
   // invariant, so this test fails the moment the two sides drift.
-  const result = await doImport(app, 'replace', exported.data, 30);
+  const result = await doImport(app, 'replace', exported.data, 31);
   assertEquals(result.status, 200);
   assertEquals(result.body.imported, { users: 2, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
 
@@ -879,7 +877,7 @@ test('replace-mode import cuts SSE subscribers for every pre-existing dump key',
   assertEquals(stubs.closedChannels.some(c => c.keyId === KEY_B.id), true);
 });
 
-test('backup restores historical upstream gauges and replaces existing telemetry', async () => {
+test('backup restores historical upstream gauges and replaces existing metrics', async () => {
   const { app, repo } = setup();
   await repo.users.save(SEED_ADMIN);
   const labels = JSON.parse('{"window_seconds":18000,"__proto__":"prototype","limit":"codex"}') as Record<string, string | number>;

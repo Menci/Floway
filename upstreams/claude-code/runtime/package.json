@@ -15,11 +15,12 @@
   "dependencies": {
     "@floway-dev/http": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-claude-code-shared": "workspace:*",
-    "@noble/hashes": "^2.2.0",
-    "uuid": "^14.0.1"
+    "@noble/hashes": "^2.5.0",
+    "uuid": "^14.0.3"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*"

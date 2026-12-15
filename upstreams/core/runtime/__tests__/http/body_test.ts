@@ -14,7 +14,6 @@ import {
   readReplayableBody,
 } from '@floway-dev/http';
 import { getHeader } from '@floway-dev/pipeline';
-import { createPolyHasher, derivePolyHashKey, hashUtf8String } from '@floway-dev/poly-hash';
 import {
   createLazyText,
   encodeBase64,
@@ -23,7 +22,6 @@ import {
   isRawNumber,
   parseJSONWithRawNumbers,
   unspillAllLazyText,
-  writeJsonStringContent,
   type ExternalBlobRef,
   type LazyTextBlobStore,
   type UploadedFile,
@@ -31,7 +29,6 @@ import {
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-const TEST_POLY_KEY = derivePolyHashKey('body-lazy-json-test-secret', 'floway:test:v2');
 
 const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
   const copy = new Uint8Array(bytes);
@@ -39,13 +36,11 @@ const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
   return encodeHex(new Uint8Array(digest));
 };
 
+const jsonEscapedByteLength = (text: string): number =>
+  textEncoder.encode(JSON.stringify(text).slice(1, -1)).byteLength;
+
 const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: ExternalBlobRef; bytes: Uint8Array }> => {
   const bytes = textEncoder.encode(text);
-  const hasher = createPolyHasher(TEST_POLY_KEY);
-  writeJsonStringContent(text, chunk => {
-    hasher.updateUtf8String(chunk);
-  });
-  const digest = hasher.digest();
   return {
     bytes,
     blob: {
@@ -53,16 +48,14 @@ const makeUtf8Blob = async (fileKey: string, text: string): Promise<{ blob: Exte
       encoding: 'utf8',
       rawByteLength: bytes.byteLength,
       textByteLength: bytes.byteLength,
-      jsonEscapedByteLength: digest.byteLength,
+      jsonEscapedByteLength: jsonEscapedByteLength(text),
       sha256: await sha256Hex(bytes),
-      jsonEscapedPolyHash: digest,
     },
   };
 };
 
 const makeBase64Blob = async (fileKey: string, raw: Uint8Array): Promise<{ blob: ExternalBlobRef; raw: Uint8Array; base64: string }> => {
   const base64 = encodeBase64(raw);
-  const digest = hashUtf8String(TEST_POLY_KEY, base64);
   return {
     raw,
     base64,
@@ -73,7 +66,6 @@ const makeBase64Blob = async (fileKey: string, raw: Uint8Array): Promise<{ blob:
       textByteLength: base64.length,
       jsonEscapedByteLength: base64.length,
       sha256: await sha256Hex(raw),
-      jsonEscapedPolyHash: digest,
     },
   };
 };
@@ -132,7 +124,8 @@ describe('serializeHttpRequestBody', () => {
     }, []);
 
     const contentType = getHeader(wire.headers, 'content-type') ?? '';
-    expect(contentType.startsWith('multipart/form-data; boundary=----FlowayFormBoundary')).toBe(true);
+    expect(contentType).toMatch(/^multipart\/form-data; boundary=[0-9a-f]{32}$/);
+    expect(contentType.toLowerCase()).not.toContain('floway');
     expect(isReplayableBody(wire.body)).toBe(true);
     if (!isReplayableBody(wire.body)) return;
 
@@ -628,7 +621,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
         textByteLength: invalidUtf8.byteLength,
         jsonEscapedByteLength: invalidUtf8.byteLength,
         sha256: await sha256Hex(invalidUtf8),
-        jsonEscapedPolyHash: { hash: 1n, byteLength: invalidUtf8.byteLength },
       },
     }]);
     await expectBodySourceError(
@@ -648,7 +640,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
         textByteLength: truncatedMultibyte.byteLength,
         jsonEscapedByteLength: truncatedMultibyte.byteLength,
         sha256: await sha256Hex(truncatedMultibyte),
-        jsonEscapedPolyHash: { hash: 1n, byteLength: truncatedMultibyte.byteLength },
       },
     }]);
     await expectBodySourceError(
@@ -663,7 +654,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       blob: {
         ...utf8.blob,
         jsonEscapedByteLength: utf8.blob.jsonEscapedByteLength - 1,
-        jsonEscapedPolyHash: { hash: 1n, byteLength: utf8.blob.jsonEscapedByteLength - 1 },
       },
     }]);
     await expectBodySourceError(
@@ -676,7 +666,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
       blob: {
         ...utf8.blob,
         jsonEscapedByteLength: utf8.blob.jsonEscapedByteLength + 1,
-        jsonEscapedPolyHash: { hash: 1n, byteLength: utf8.blob.jsonEscapedByteLength + 1 },
       },
     }]);
     await expectBodySourceError(
@@ -692,7 +681,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
         ...b64.blob,
         textByteLength: b64.blob.textByteLength - 1,
         jsonEscapedByteLength: b64.blob.jsonEscapedByteLength - 1,
-        jsonEscapedPolyHash: { hash: 1n, byteLength: b64.blob.jsonEscapedByteLength - 1 },
       },
     }]);
     await expectBodySourceError(
@@ -706,7 +694,6 @@ describe('streaming LazyText JSON ReplayableBody', () => {
         ...b64.blob,
         textByteLength: b64.blob.textByteLength + 1,
         jsonEscapedByteLength: b64.blob.jsonEscapedByteLength + 1,
-        jsonEscapedPolyHash: { hash: 1n, byteLength: b64.blob.jsonEscapedByteLength + 1 },
       },
     }]);
     await expectBodySourceError(

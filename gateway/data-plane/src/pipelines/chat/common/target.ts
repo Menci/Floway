@@ -5,11 +5,11 @@ import {
   optional,
   required,
 } from '@floway-dev/pipeline';
-import type { ModelEndpoints } from '@floway-dev/protocols/common';
 import type {
   ProtocolOp,
   ProtocolOperationResult,
 } from '@floway-dev/upstream';
+import type { ModelEndpoints } from '@floway-dev/upstream-shared';
 
 export type ChatTargetApi =
   | 'anthropicMessages'

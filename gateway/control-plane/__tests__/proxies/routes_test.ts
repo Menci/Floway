@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, test } from 'vitest';
+import { afterEach, beforeEach, expect, test } from 'vitest';
 
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
 import type { SerializedBackoffRow } from '@floway-dev/gateway-contracts';
-import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
+import { saveUpstreamForTest, TEST_PROXY_DIAL_BACKOFF_POLICY } from '@floway-dev/gateway-repo/testing';
 import { initSocketDial, type SocketDial } from '@floway-dev/platform';
 import { resetSocketDialForTesting } from '@floway-dev/platform/testing';
 import { assertEquals, assertExists } from '@floway-dev/test-utils';
@@ -83,8 +83,8 @@ test('PATCH /api/proxies/:id with a new url clears outstanding backoff rows', as
   // Two upstreams have already escalated this proxy through several failures.
   // After the URL changes the operator expects an immediate retry; the dial
   // layer must not keep skipping the row up to an hour against stale state.
-  for (let n = 0; n < 5; n++) await repo.proxyBackoffs.recordDialFailure('p1', 'up_a', 'boom');
-  for (let n = 0; n < 5; n++) await repo.proxyBackoffs.recordDialFailure('p1', 'up_b', 'boom');
+  for (let n = 0; n < 5; n++) await repo.proxyBackoffs.recordDialFailure('p1', 'up_a', 'boom', TEST_PROXY_DIAL_BACKOFF_POLICY);
+  for (let n = 0; n < 5; n++) await repo.proxyBackoffs.recordDialFailure('p1', 'up_b', 'boom', TEST_PROXY_DIAL_BACKOFF_POLICY);
 
   const resp = await requestApp('/api/proxies/p1', patchAuthed(adminSession, { url: SOCKS_URL }));
   assertEquals(resp.status, 200);
@@ -111,8 +111,8 @@ test('GET /api/proxies/backoffs returns every backoff row regardless of proxy', 
     { id: 'up_a', name: 'Primary Copilot', hue: 210 },
     { id: 'up_b', name: 'Backup Copilot', hue: 120 },
   ]);
-  await repo.proxyBackoffs.recordDialFailure('p_a', 'up_a', 'boom');
-  await repo.proxyBackoffs.recordDialFailure('p_b', 'up_b', 'kaboom');
+  await repo.proxyBackoffs.recordDialFailure('p_a', 'up_a', 'boom', TEST_PROXY_DIAL_BACKOFF_POLICY);
+  await repo.proxyBackoffs.recordDialFailure('p_b', 'up_b', 'kaboom', TEST_PROXY_DIAL_BACKOFF_POLICY);
 
   const resp = await requestApp('/api/proxies/backoffs', authed(adminSession));
   assertEquals(resp.status, 200);
@@ -127,9 +127,9 @@ test('POST /api/proxies/:id/backoffs/reset with no body clears every row for the
   const ctx = await setupAppTest();
   const { repo, adminSession } = ctx;
   await seedBackoffParents(ctx, ['p_a', 'p_b'], [{ id: 'up_x', name: 'X', hue: 210 }, { id: 'up_y', name: 'Y', hue: 120 }]);
-  await repo.proxyBackoffs.recordDialFailure('p_a', 'up_x', 'boom');
-  await repo.proxyBackoffs.recordDialFailure('p_a', 'up_y', 'boom');
-  await repo.proxyBackoffs.recordDialFailure('p_b', 'up_x', 'boom');
+  await repo.proxyBackoffs.recordDialFailure('p_a', 'up_x', 'boom', TEST_PROXY_DIAL_BACKOFF_POLICY);
+  await repo.proxyBackoffs.recordDialFailure('p_a', 'up_y', 'boom', TEST_PROXY_DIAL_BACKOFF_POLICY);
+  await repo.proxyBackoffs.recordDialFailure('p_b', 'up_x', 'boom', TEST_PROXY_DIAL_BACKOFF_POLICY);
 
   const resp = await requestApp('/api/proxies/p_a/backoffs/reset', authed(adminSession, {}));
   assertEquals(resp.status, 200);
@@ -137,4 +137,49 @@ test('POST /api/proxies/:id/backoffs/reset with no body clears every row for the
 
   assertEquals((await repo.proxyBackoffs.listForProxy('p_a')).length, 0);
   assertEquals((await repo.proxyBackoffs.listForProxy('p_b')).length, 1);
+});
+
+test('POST /api/proxies/test probes the anchor without a Floway User-Agent header', async () => {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const innerWrites: string[] = [];
+
+  const { adminSession } = await setupAppTest();
+  resetSocketDialForTesting();
+  initSocketDial({
+    connect: async () => ({
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('HTTP/1.1 200 Connection Established\r\n\r\n'));
+          controller.close();
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write() {},
+      }),
+      close: async () => {},
+    }),
+    startTls: async () => ({
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\n203.0.113.42'));
+          controller.close();
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write(chunk) {
+          innerWrites.push(decoder.decode(chunk));
+        },
+      }),
+      close: async () => {},
+    }),
+  });
+
+  const resp = await requestApp('/api/proxies/test', authed(adminSession, { url: HTTP_URL, anchor: 'ipify' }));
+  assertEquals(resp.status, 200);
+  assertEquals(await resp.json(), { ok: true, egress_ip: '203.0.113.42' });
+
+  const requestHead = innerWrites.join('');
+  expect(requestHead.toLowerCase()).not.toContain('user-agent');
+  expect(requestHead.toLowerCase()).not.toContain('floway');
 });

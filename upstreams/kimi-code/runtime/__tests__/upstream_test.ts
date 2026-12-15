@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest';
 
-import { config, profile, rawModel, recentState, record, speedCatalog, usage } from './fixtures.ts';
 import { kimiCodePipelines } from '../src/pipelines/index.ts';
 import { kimiCodeUpstreamRegistration } from '../src/registration.ts';
+import { config, profile, rawModel, recentState, record, speedCatalog, usage } from './fixtures.ts';
 import { HttpTransportError, type Fetcher } from '@floway-dev/http';
 import { getHeader, isSecret, isStream, unwrapSecret, type HostScope, type Pipeline, type Result, type Stream } from '@floway-dev/pipeline';
-import { priceRequest } from '@floway-dev/protocols/common';
+import { priceRequest } from '@floway-dev/pricing';
 import { runPipeline, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,

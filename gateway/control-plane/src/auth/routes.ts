@@ -1,4 +1,4 @@
-import { canViewPermissions } from '../access-control/permission-audit.ts';
+import { canViewPermissions } from '../access-control/permission-view.ts';
 import { canViewUpstreams } from '../access-control/upstream-edit.ts';
 import { isProductionRequest } from '../is-production-request.ts';
 import type { authLoginBody } from '../schemas.ts';

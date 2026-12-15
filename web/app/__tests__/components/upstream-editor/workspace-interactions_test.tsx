@@ -12,7 +12,7 @@ import { valuesFromRecord } from '../../../src/components/upstream-editor/data';
 import { UpstreamWorkspace, type ModelsYamlDraft } from '../../../src/components/upstream-editor/workspace';
 import { i18n } from '../../../src/i18n';
 import { upstreamRecord } from '../../api/upstream-fixture';
-import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import type { ChatModelInfo, UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 vi.mock('../../../src/components/upstream-editor/models-yaml-editor', () => ({
@@ -26,7 +26,7 @@ vi.mock('@floway-dev/web-ui', async importOriginal => ({
   ScrollArea: forwardRef<HTMLDivElement, PropsWithChildren>(({ children }, ref) => <div ref={ref}>{children}</div>),
 }));
 
-const model = (id: string, chat?: UpstreamChatModelConfig) => ({
+const model = (id: string, chat?: ChatModelInfo) => ({
   upstreamModelId: id,
   publicModelId: id,
   display_name: id,
@@ -152,7 +152,7 @@ describe('upstream model workspace field-array transitions', () => {
   });
 
   it('initializes, preserves, and clears original-detail support with image input', () => {
-    const withChat = (chat: UpstreamChatModelConfig): UpstreamRecord => ({
+    const withChat = (chat: ChatModelInfo): UpstreamRecord => ({
       ...record,
       manual_models: [model('model-a', chat)],
     });

@@ -323,7 +323,6 @@ test('compressAnthropicInlineImages unspills LazyText base64 images via fileStor
       textByteLength: base64.length,
       jsonEscapedByteLength: base64.length,
       sha256: digest,
-      jsonEscapedPolyHash: { hash: 1n, byteLength: base64.length },
     },
   }]);
 
@@ -356,7 +355,6 @@ test('compressAnthropicInlineImages unspills LazyText base64 images via fileStor
       textByteLength: 5,
       jsonEscapedByteLength: 5,
       sha256: 'c'.repeat(64),
-      jsonEscapedPolyHash: { hash: 2n, byteLength: 5 },
     },
   }]);
   const ported = applyTopLevelCacheControl({

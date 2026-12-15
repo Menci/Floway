@@ -1,7 +1,5 @@
 import { jsonrepair } from 'jsonrepair';
 
-import { imageGenerationHostedTool } from './image-generation.ts';
-import { webSearchHostedTool } from './web-search.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
 import {
   isAbortedOperationStreamError,
@@ -14,12 +12,13 @@ import {
   openaiResponsesStreamErrorMessage,
 } from '../../lib/errors.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
+import { imageGenerationHostedTool } from './image-generation.ts';
+import { webSearchHostedTool } from './web-search.ts';
 import {
   createStream,
   defineStep,
   err,
   ok,
-  optional,
   required,
   service,
   type CompiledPipeline,
@@ -54,7 +53,6 @@ import {
   formatBufferedBodySnippet,
   operationOk,
   type OpenAIResponsesAction,
-  type OpenAIResponsesUpstreamLinkTarget,
   type OperationError,
   type OperationStreamError,
   type ProtocolOperationResult,
@@ -1298,7 +1296,7 @@ const prepareHostedToolsRequest = async (
   }
 
   const canonicalInput = workingPayload.input;
-  const replayCodec = sidecarCodecFactoryFor(scope.services).codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
+  const replayCodec = sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
   const expandedInput = await expandServerToolHistory(canonicalInput, active, replayCodec);
   return {
     kind: 'active',
@@ -1307,24 +1305,6 @@ const prepareHostedToolsRequest = async (
     replayCodec,
     payload: { ...workingPayload, input: expandedInput },
   };
-};
-
-const HOSTED_TOOLS_RESPONSE_SLOTS = {
-  response: required<ProtocolOperationResult<'openaiResponses'>>(),
-  'openaiResponses.stateful.linkTarget': optional<OpenAIResponsesUpstreamLinkTarget>(),
-} as const;
-
-// Hosted-tool rewriting alters upstream conversation items relative to
-// downstream canonical history; omit any upstream link target returned by the
-// underlying turn so follow-ups do not chain directly onto rewritten upstream
-// state.
-const omitUpstreamLinkTarget = <
-  T extends { readonly 'openaiResponses.stateful.linkTarget'?: OpenAIResponsesUpstreamLinkTarget },
->(
-  res: T,
-): Omit<T, 'openaiResponses.stateful.linkTarget'> => {
-  const { 'openaiResponses.stateful.linkTarget': _omitted, ...rest } = res;
-  return rest;
 };
 
 export const runOpenAIResponsesHostedToolsStage = defineStep({
@@ -1341,9 +1321,8 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     },
   },
   response: {
-    needs: HOSTED_TOOLS_RESPONSE_SLOTS,
-    consumes: ['openaiResponses.stateful.linkTarget'],
-    provides: HOSTED_TOOLS_RESPONSE_SLOTS,
+    needs: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+    provides: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
   },
   shortCircuit: {
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -1368,7 +1347,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
       (entry): entry is ActiveHostedTool & { readonly hosted: HostedToolDispatchSpec } =>
         entry.hosted !== undefined,
     );
-    if (hostedActive.length === 0) return omitUpstreamLinkTarget(await scope.next(turn1Req));
+    if (hostedActive.length === 0) return await scope.next(turn1Req);
 
     const dispatchers = new Map<string, HostedToolDispatcher>();
     for (const entry of hostedActive) dispatchers.set(entry.toolName, entry.hosted.dispatcher);
@@ -1643,7 +1622,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
       })(), { moveResources: [firstStream] });
 
     return {
-      ...omitUpstreamLinkTarget(firstRes),
+      ...firstRes,
       response: operationOk(firstHead, wrappedStream),
     };
   },

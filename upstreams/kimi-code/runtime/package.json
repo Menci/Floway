@@ -15,6 +15,7 @@
   "dependencies": {
     "@floway-dev/http": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-kimi-code-shared": "workspace:*"

@@ -1,7 +1,7 @@
+import { type EventFrame, eventFrame } from '../common/index.ts';
 import { imageGenerationCallLifecycleEvents } from './image-generation-lifecycle.ts';
 import type { OpenAIResponsesCompactionResultEx, OpenAIResponsesOutputCustomToolCall, OpenAIResponsesOutputFunctionCallEx, OpenAIResponsesOutputImageGenerationCall, OpenAIResponsesOutputItemEx, OpenAIResponsesOutputMessageEx, OpenAIResponsesOutputReasoning, OpenAIResponsesOutputWebSearchCall, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from './index.ts';
 import { webSearchCallLifecycleEvents } from './web-search-lifecycle.ts';
-import { type EventFrame, eventFrame } from '../common/index.ts';
 
 const getTerminalEventName = (response: OpenAIResponsesResultEx): 'response.failed' | 'response.incomplete' | 'response.completed' => {
   switch (response.status) {

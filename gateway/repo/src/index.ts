@@ -1,6 +1,4 @@
 import type { Repo } from './types.ts';
-import { createUpstreamMetricsRecorder } from './upstreams/metrics-recorder.ts';
-import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 let _repo: Repo | null = null;
 
@@ -13,45 +11,28 @@ export function getRepo(): Repo {
   return _repo;
 }
 
-export const createUpstreamRuntimeRepo = (repo: Repo): UpstreamRuntimeRepo => ({
-  upstreams: repo.upstreams,
-  recordUpstreamMetric: createUpstreamMetricsRecorder(repo),
-});
-
-export {
-  normalizeDisabledPublicModelIds,
-  parseDisabledPublicModelIdsWire,
-} from './disabled-public-models.ts';
 export { groupNameKey } from './group-names.ts';
-export { gunzipBytes, gzipBytes } from './gzip.ts';
-export { isModelsCacheDue, MODEL_CATALOG_REVISION } from './models-cache-contract.ts';
-export { modelsRefreshRetryAt } from './models-refresh-backoff.ts';
 export {
-  assertSameStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesSnapshot,
   compareOpenAIResponsesItemsByFreshness,
   scopedOpenAIResponsesKey,
 } from './openai-responses/clone.ts';
-export { hashOpenAIResponsesJson } from './openai-responses/hash.ts';
+export {
+  createOpenAIResponsesContentHasher,
+  type OpenAIResponsesContentHasher,
+} from './openai-responses/hash.ts';
 export {
   OPENAI_RESPONSES_REFRESH_GRANULARITY_MS,
   openaiResponsesStateCutoff,
   quantizeOpenAIResponsesRefreshedAt,
 } from './openai-responses/retention.ts';
-export {
-  DIRECT_CONNECT_ID,
-  DIRECT_FALLBACK_IDS,
-  DIRECT_FETCH_ID,
-  entryMatchesColo,
-  isDirectFallbackId,
-  normalizeProxyFallbackList,
-} from './proxy-fallback-list.ts';
 export { SEED_ADMIN_USER_ID } from './seed-admin.ts';
 export {
+  deriveServerSecretSubkey,
   generateServerSecret,
   parseServerSecret,
-  serverSecretBytes,
+  type ServerSecretDomain,
 } from './server-secret.ts';
 export { SPILLED_FILE_STAGE_GRACE_MS } from './spilled-files-policy.ts';
 export { SqlRepo } from './sql.ts';
@@ -59,7 +40,7 @@ export {
   type OverviewBucket,
   overviewBucketId,
   overviewBucketKey,
-} from './telemetry/telemetry-bucket-sql.ts';
+} from './monitoring/bucket-sql.ts';
 export type {
   ApiKey,
   BackoffRow,
@@ -72,6 +53,7 @@ export type {
   ModelAliasesRepo,
   ModelAliasRecord,
   PerformanceSliceQuery,
+  ProxyDialBackoffPolicy,
   ProxyRecord,
   Repo,
   ResolvedUpstreamModelMatch,
@@ -79,12 +61,12 @@ export type {
   SiteSettings,
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
-  StoredOpenAIResponsesUpstreamLink,
   StoredUpstreamMeta,
   StoredUpstreamRecord,
   StoredUpstreamResponsesState,
   UpstreamCatalogFilter,
   UpstreamModelEntry,
+  UpstreamModelsCacheState,
   UpstreamModelsWritePayload,
   UpstreamResponsesStateBackend,
   UpstreamResponsesStateMatch,
@@ -95,8 +77,6 @@ export type {
 } from './types.ts';
 export { serializeStoredConfig, serializeStoredState } from './upstreams/json.ts';
 export {
-  normalizeUpstreamHue,
   parseUpstreamHue,
   parseUpstreamKind,
-  UPSTREAM_HUE_DEGREES,
 } from './upstreams/parse.ts';

@@ -2,11 +2,13 @@ import { InfoRegular } from '@fluentui/react-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { useTranslation } from '../i18n/translation';
-import type { Route } from './+types/dashboard-monitor-performance';
-import { requireDashboardUser } from './guards';
-import { revalidateOnPathnameChange } from './revalidation';
 import { api, callApi, type GlobalError } from '../api/client';
+import { dashboardChartBuckets, sameDashboardRange } from '../components/monitoring/dashboard-time';
+import { MonitoringFilterFields, MonitoringGroupByField, type MonitoringDimension } from '../components/monitoring/dimension-controls';
+import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
+import { changeMonitoringFilter, changeMonitoringGroupBy, scopeMonitoringIdentity } from '../components/monitoring/filter-state';
+import { MonitoringTimeRange } from '../components/monitoring/time-range';
+import { useMonitoringPolling } from '../components/monitoring/use-poll';
 import { PerformanceChartSection } from '../components/performance/chart';
 import {
   buildPerformanceChartData,
@@ -35,13 +37,11 @@ import {
 } from '../components/performance/overview';
 import { buildPerformanceChart } from '../components/performance/plot';
 import { PerformanceTable } from '../components/performance/table';
-import { dashboardChartBuckets, sameDashboardRange } from '../components/telemetry/dashboard-time';
-import { TelemetryFilterFields, TelemetryGroupByField, type TelemetryDimension } from '../components/telemetry/dimension-controls';
-import { TelemetryDisplayOptionsMenu } from '../components/telemetry/display-options-menu';
-import { changeTelemetryFilter, changeTelemetryGroupBy, scopeTelemetryIdentity } from '../components/telemetry/filter-state';
-import { TelemetryTimeRange } from '../components/telemetry/time-range';
-import { useTelemetryPolling } from '../components/telemetry/use-poll';
+import { useTranslation } from '../i18n/translation';
 import { useUserPreferences } from '../stores/use-preferences';
+import type { Route } from './+types/dashboard-monitor-performance';
+import { requireDashboardUser } from './guards';
+import { revalidateOnPathnameChange } from './revalidation';
 import { sortApiKeyIdsByName } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatCount, formatTokenRateFromTpot, useEntryRewrite } from '@floway-dev/web-lib';
@@ -84,7 +84,7 @@ type RankingRead = {
 export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
   const user = await requireDashboardUser();
   const parsed = parsePerformanceUrlState(new URL(request.url).searchParams);
-  const scoped = scopeTelemetryIdentity(parsed.groupBy, parsed.filters, {
+  const scoped = scopeMonitoringIdentity(parsed.groupBy, parsed.filters, {
     currentUserId: String(user.id),
     fallbackGroup: 'model',
     userDimensionAvailable: true,
@@ -241,7 +241,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   );
 
   const [editingRange, setEditingRange] = useState(false);
-  useTelemetryPolling(poll, loadedQuery.range, !editingRange && !refreshing);
+  useMonitoringPolling(poll, loadedQuery.range, !editingRange && !refreshing);
 
   const rankingDimension = pendingBreakdown ?? breakdownGroup;
   const needsRanking = overview !== null && regionAvailable !== null
@@ -297,7 +297,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     if (next === query.groupBy) return;
     setQuery(current => ({
       ...current,
-      ...changeTelemetryGroupBy(current, next, identityContext),
+      ...changeMonitoringGroupBy(current, next, identityContext),
     }));
   };
   const changeRange = (next: PerformanceRange) => {
@@ -309,7 +309,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   };
   const setFilter = (key: keyof PerformanceFilters, value: string[]) => setQuery(current => ({
     ...current,
-    ...changeTelemetryFilter(current, key, value, identityContext),
+    ...changeMonitoringFilter(current, key, value, identityContext),
   }));
   const buckets = useMemo(() => dashboardChartBuckets(loadedQuery.range, loadedAt), [loadedAt, loadedQuery.range]);
   const labels = useMemo(() => overview && performanceLabels(overview, overview.upstreams), [overview]);
@@ -383,7 +383,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error.message}</OutcomeMessageBar>}
     {(() => {
       if (overview === null || chartView === null || labels === null || regionAvailable === null) return <Panel><EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine></Panel>;
-      const dimensions: Array<TelemetryDimension<PerformanceGroupBy>> = [
+      const dimensions: Array<MonitoringDimension<PerformanceGroupBy>> = [
         { key: 'model', groupLabel: t('monitoring.performance.groupBy.model'), filterLabel: t('monitoring.performance.filters.model'), allLabel: t('monitoring.performance.filters.all.model'), options: overview.dimensionValues.models.map(value => ({ value, label: value })) },
         { key: 'upstream', groupLabel: t('monitoring.performance.groupBy.upstream'), filterLabel: t('monitoring.performance.filters.upstream'), allLabel: t('monitoring.performance.filters.all.upstream'), options: overview.dimensionValues.upstreams.map(value => ({ value, label: labels.upstreams.get(value) ?? value })) },
         { key: 'operation', groupLabel: t('monitoring.performance.groupBy.operation'), filterLabel: t('monitoring.performance.filters.operation'), allLabel: t('monitoring.performance.filters.all.operation'), options: overview.dimensionValues.operations.map(value => ({ value, label: value })) },
@@ -409,7 +409,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       return <>
         <Panel className={`${PANEL_STACK_CLASS} min-w-0`}>
           <div className="flex items-end gap-3 min-w-0 flex-wrap">
-            <TelemetryGroupByField
+            <MonitoringGroupByField
               disabled={refreshing}
               dimensions={availableDimensions}
               groupBy={loadedQuery.groupBy}
@@ -425,7 +425,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
               onGroupByChange={changeGroupBy}
             />
             <div className="ml-auto flex-none">
-              <TelemetryTimeRange
+              <MonitoringTimeRange
                 addressOf={range => addressOf({ range })}
                 ariaLabel={t('monitoring.performance.range.label')}
                 loadedAt={loadedAt}
@@ -436,7 +436,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
             </div>
           </div>
           <div className="flex items-end gap-3 min-w-0 flex-wrap">
-            <TelemetryFilterFields
+            <MonitoringFilterFields
               disabled={refreshing}
               dimensions={availableDimensions}
               filters={loadedQuery.filters}
@@ -462,7 +462,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
           </div>
           <PerformanceChartSection
             actions={
-              <TelemetryDisplayOptionsMenu
+              <MonitoringDisplayOptionsMenu
                 onMergeModelVariantsChange={() => setHiddenSeries(new Set())}
                 showMergeModelVariants={loadedQuery.groupBy === 'model'}
               />

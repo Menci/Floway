@@ -1,6 +1,7 @@
+import { entryMatchesColo } from './colo-match.ts';
 import { createFetcher } from './fetcher.ts';
 import { loadProxyCatalog, type ProxyCatalog, type ProxyEntry } from './proxy-catalog.ts';
-import { getRepo, entryMatchesColo, isDirectFallbackId, normalizeProxyFallbackList } from '@floway-dev/gateway-repo';
+import { getRepo } from '@floway-dev/gateway-repo';
 import type { ProxyRecord, Repo } from '@floway-dev/gateway-repo';
 import type { Fetcher } from '@floway-dev/http';
 import { getFetch, getHttpContentDecoders, getSocketDial } from '@floway-dev/platform';
@@ -10,7 +11,7 @@ import {
   runProxiedRequest,
   type ProxyUriError,
 } from '@floway-dev/proxy';
-import type { ProxyFallbackEntry } from '@floway-dev/upstream';
+import { isDirectFallbackId, normalizeProxyFallbackList, type ProxyFallbackEntry } from '@floway-dev/upstream-shared';
 
 interface UpstreamDialTarget {
   readonly id: string;

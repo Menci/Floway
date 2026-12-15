@@ -1,3 +1,5 @@
+import { createCompiledPipelineHandle } from '../spec.ts';
+import type { CompiledPipeline, NormalizedSpec, Pipeline, SlotPresence } from '../spec.ts';
 import {
   compiledInternals,
   edgeForTarget,
@@ -7,8 +9,6 @@ import {
   pipelineInternals,
 } from './ir.ts';
 import type { NormalizedBranchEdge, PipelineInternal, StepInternal } from './ir.ts';
-import { createCompiledPipelineHandle } from '../spec.ts';
-import type { CompiledPipeline, NormalizedSpec, Pipeline, SlotPresence } from '../spec.ts';
 
 const presenceLabel = (presence: SlotPresence | undefined): string =>
   presence ?? 'unavailable';

@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
-import { refreshModelsExplicit, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
+import { MODEL_CATALOG_REVISION, refreshModelsExplicit, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
 import { saveUpstream } from '@floway-dev/gateway-control-plane/testing';
-import { initRepo, MODEL_CATALOG_REVISION, SqlRepo } from '@floway-dev/gateway-repo';
+import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import type { Repo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, wrapSqlJsDatabase, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
@@ -19,17 +19,13 @@ const baseUpstream = (overrides: Partial<UpstreamRecord> & Pick<UpstreamRecord, 
   sortOrder: 0,
   createdAt: '2026-09-01T00:00:00.000Z',
   updatedAt: '2026-09-01T00:00:00.000Z',
-  config: overrides.kind === 'azure'
-    ? { endpoint: 'https://example.openai.azure.com', apiKey: 'az-key' }
-    : overrides.kind === 'vertex'
-      ? { projectId: 'my-project', location: 'global', credentials: '{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r"}' }
-      : {
-          baseUrl: 'https://custom.example.com',
-          apiKey: 'sk-test',
-          endpoints: { openaiChatCompletions: {} },
-          ingressHeadersRules: [],
-          modelsFetch: { enabled: true, authStyle: 'bearer' },
-        },
+  config: {
+    baseUrl: 'https://custom.example.com',
+    apiKey: 'sk-test',
+    endpoints: { openaiChatCompletions: {} },
+    ingressHeadersRules: [],
+    modelsFetch: { enabled: true, authStyle: 'bearer' },
+  },
   state: null,
   optionOverrides: {},
   disabledPublicModelIds: [],
@@ -278,43 +274,6 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
     expect(counts.get('up_unlisted_prefix')).toBe(2);
     expect(counts.get('up_cold_empty')).toBeNull();
     expect(counts.get('up_cold_manual')).toBe(1);
-  });
-
-  test('listDueModelsRefresh skips fresh local-only upstreams even past the 10-minute interval', async () => {
-    const repo = await createRepo();
-    await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_azure', kind: 'azure', sortOrder: 0 }));
-    await saveUpstreamForTest(repo.upstreams, baseUpstream({
-      id: 'up_local_custom',
-      kind: 'custom',
-      sortOrder: 1,
-      config: { baseUrl: 'https://a.example', apiKey: 'k', endpoints: {}, ingressHeadersRules: [], modelsFetch: { enabled: false, authStyle: 'bearer' } },
-    }));
-    await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_net_custom', kind: 'custom', sortOrder: 2 }));
-    await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_disabled', kind: 'custom', enabled: false, sortOrder: 3 }));
-    await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_vertex', kind: 'vertex', sortOrder: 4 }));
-
-    const t0 = 1_800_000_000_000;
-    for (const id of ['up_azure', 'up_local_custom', 'up_net_custom', 'up_vertex']) {
-      const stored = (await repo.upstreams.getById(id))!;
-      await repo.upstreams.publishModelsRefresh({
-        id,
-        version: stored.version,
-        revision: MODEL_CATALOG_REVISION,
-        fetchedAt: t0,
-        models: [],
-      });
-    }
-
-    const dueAfterHour = await repo.upstreams.listDueModelsRefresh(MODEL_CATALOG_REVISION, t0 + 60 * 60_000);
-    expect(dueAfterHour.map(c => c.id)).toEqual(['up_net_custom']);
-
-    const dueOnBump = await repo.upstreams.listDueModelsRefresh(MODEL_CATALOG_REVISION + 1, t0 + 1_000);
-    expect(dueOnBump.map(c => c.id)).toEqual([
-      'up_azure',
-      'up_local_custom',
-      'up_net_custom',
-      'up_vertex',
-    ]);
   });
 });
 
@@ -654,6 +613,10 @@ test('explicit refresh stays local for non-network upstreams and saveUpstream ha
   initRepo(repo);
 
   expect(upstreamRequiresNetworkForModels({ kind: 'custom', config: null })).toBe(true);
+  expect(upstreamRequiresNetworkForModels({ kind: 'custom', config: { modelsFetch: { enabled: true } } })).toBe(true);
+  expect(upstreamRequiresNetworkForModels({ kind: 'custom', config: { modelsFetch: { enabled: false } } })).toBe(false);
+  expect(upstreamRequiresNetworkForModels({ kind: 'azure', config: {} })).toBe(false);
+  expect(upstreamRequiresNetworkForModels({ kind: 'vertex', config: {} })).toBe(false);
 
   const localCustom = baseUpstream({
     id: 'up_local',

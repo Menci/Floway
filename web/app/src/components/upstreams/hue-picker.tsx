@@ -1,5 +1,5 @@
-import { UpstreamBadge } from './upstream-kind-badge';
 import { useTranslation } from '../../i18n/translation';
+import { UpstreamBadge } from './upstream-kind-badge';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import { HUE_RAIL_GRADIENT } from '@floway-dev/web-lib';
 import { fluentComponents } from '@floway-dev/web-winui';

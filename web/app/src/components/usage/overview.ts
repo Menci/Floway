@@ -1,6 +1,13 @@
 import type { DisplayUsageRecord, UsageGroupBy, UsageOverviewResponse } from './types';
-import { compareApiKeysByName, sortApiKeyIdsByName, sortApiKeysByName, type TokenUsageOverviewBucket, type TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
-import { addDecimalStrings, usageUpstreamFromDimensionValue } from '@floway-dev/protocols/common';
+import {
+  compareApiKeysByName,
+  sortApiKeyIdsByName,
+  sortApiKeysByName,
+  type TokenUsageOverviewBucket,
+  type TokenUsageOverviewResponse,
+  usageUpstreamFromDimensionValue,
+} from '@floway-dev/gateway-contracts';
+import { addDecimalStrings } from '@floway-dev/pricing';
 
 type UsageAxis = keyof TokenUsageOverviewBucket['axes'];
 
@@ -64,7 +71,7 @@ export const usageOverviewForDisplay = (data: TokenUsageOverviewResponse, groupB
     },
     dimensionValues,
     users,
-    auditableUserIds: users.map(user => user.id),
+    visibleUserIds: users.map(user => user.id),
     upstreams: data.upstreams.filter(upstream => upstreamIds.has(upstream.id)).sort((left, right) => left.id.localeCompare(right.id)),
     keys,
   };

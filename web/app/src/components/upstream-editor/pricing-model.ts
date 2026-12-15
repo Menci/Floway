@@ -1,19 +1,36 @@
-import { BILLING_METRICS, PRICING_AXES, collectModelPricingIssues, divideDecimalString, multiplyDecimalStrings, parseNonNegativeDecimalString, type BillingMetric, type DecimalString, type ModelKind, type ModelPricing, type ModelPricingIssue, type PricingCoordinateValue, type PricingSelector, type PricingThresholdOperator } from '@floway-dev/protocols/common';
+import {
+  BILLING_METRICS,
+  type BillingMetric,
+  collectModelPricingIssues,
+  type DecimalString,
+  divideDecimalString,
+  type ModelPricing,
+  type ModelPricingIssue,
+  multiplyDecimalStrings,
+  parseNonNegativeDecimalString,
+  PRICING_AXES,
+  type PricingCoordinateValue,
+  type PricingSelector,
+  type PricingThresholdOperator,
+} from '@floway-dev/pricing';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
+
+export type PricingDisplayUnitKey = 'mtok' | 'second' | 'kSearches';
 
 export interface PricingField {
   readonly metric: BillingMetric;
-  readonly displayUnit: string;
+  readonly displayUnitKey: PricingDisplayUnitKey;
   readonly displayScale: DecimalString;
 }
 
 // Rates are stored per base unit but authored per display unit; the scale bridges the two.
-const tokenPricingField = (metric: BillingMetric): PricingField => ({ metric, displayUnit: 'MTok', displayScale: '1000000' });
+const tokenPricingField = (metric: BillingMetric): PricingField => ({ metric, displayUnitKey: 'mtok', displayScale: '1000000' });
 const tokenPricingFields = (...metrics: BillingMetric[]): PricingField[] => metrics.map(tokenPricingField);
 
 const pricingField = (metric: BillingMetric): PricingField => {
-  if (metric === 'input_audio_seconds') return { metric, displayUnit: 'Second', displayScale: '1' };
-  if (metric === 'rerank_searches') return { metric, displayUnit: '1K searches', displayScale: '1000' };
+  if (metric === 'input_audio_seconds') return { metric, displayUnitKey: 'second', displayScale: '1' };
+  if (metric === 'rerank_searches') return { metric, displayUnitKey: 'kSearches', displayScale: '1000' };
   return tokenPricingField(metric);
 };
 
@@ -79,20 +96,22 @@ export const visiblePricingFields = (drafts: readonly PricingEntryDraft[], kind:
   return [...fields.values()];
 };
 
-export const pricingEntryCoordinateLabel = (draft: PricingEntryDraft): string => {
+export const pricingEntryCoordinateLabel = (
+  draft: PricingEntryDraft,
+  formatThreshold: (operator: PricingThresholdOperator, value: number) => string,
+): string | null => {
   const labels = PRICING_AXES.flatMap(axis => {
     const coordinate = draft.selector[axis.id];
     if (axis.kind === 'equality') return typeof coordinate === 'string' && coordinate !== '' ? [coordinate] : [];
     if (!coordinate || typeof coordinate !== 'object') return [];
     if (coordinate.value === undefined) return [];
-    return [`${coordinate.operator === 'gte' ? '>=' : '>'} ${coordinate.value} tokens`];
+    return [formatThreshold(coordinate.operator, coordinate.value)];
   });
-  return labels.length > 0 ? labels.join(', ') : 'Base';
+  return labels.length > 0 ? labels.join(', ') : null;
 };
 
-// Not translated: the unit is a symbol, and the same metric changes it between kinds.
-export const pricingFieldLabel = (name: string, { displayUnit }: PricingField): string =>
-  `${name} ($/${displayUnit})`;
+export const pricingFieldLabel = (name: string, unit: string): string =>
+  `${name} ($/${unit})`;
 
 export const pricingFieldRate = (draft: PricingEntryDraft, { metric, displayScale }: PricingField): DecimalString | undefined => {
   const price = draft.rates[metric];

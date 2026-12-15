@@ -31,10 +31,10 @@ export {
 } from './lib/keepalive.ts';
 export {
   emitUsageEntries,
-  performanceTelemetry,
+  performanceMetricsContext,
   recordScalarMetering,
   requestOnlyUsageEntry,
-  telemetryIdentity,
+  meteredIdentity,
   usageEntryFromTokenUsage,
   wrapMeteredStream,
   type MeteringUsageContext,
@@ -44,7 +44,7 @@ export {
 export { type SseStreamHandlers } from './lib/sse-stream.ts';
 export {
   createGatewayServices,
-  responsesPrefixHashKeyFor,
+  responsesContentHasherFor,
   type ReauthenticateResult,
 } from './services.ts';
 export {
@@ -57,7 +57,6 @@ export {
   INBOUND_HTTP_RESPONSE,
   INBOUND_WS_REQUEST,
   INBOUND_WS_RESPONSE,
-  type DeferredOpenAIResponsesHistory,
   type GatewayAuth,
   type GatewayCoreOutput,
   type GatewayRequest,

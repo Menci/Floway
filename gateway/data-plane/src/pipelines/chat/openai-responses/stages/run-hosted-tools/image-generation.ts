@@ -1,14 +1,5 @@
 import { isEqual } from 'es-toolkit';
 
-import type {
-  HostedToolHistoryExpansion,
-  HostedToolLifecycleEvent,
-  HostedToolOutputItem,
-  HostedToolProducerContext,
-  HostedToolRegistration,
-  HostedToolSlotResult,
-  HostedToolSlotReturn,
-} from './index.ts';
 import {
   isAbortedOperationStreamError,
   toOwnedBytes,
@@ -20,20 +11,23 @@ import {
   type ExternalImageFetcher,
   type ExternalImageFetchResult,
 } from '../../lib/external-image-fetcher.ts';
-import {
-  hasImageGenerationReplayInput,
-  imageGenerationHostedToolEnabled,
-  isHostedImageGenerationTool,
-} from '../../lib/hosted-tools.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
+import type {
+  HostedToolHistoryExpansion,
+  HostedToolLifecycleEvent,
+  HostedToolOutputItem,
+  HostedToolProducerContext,
+  HostedToolRegistration,
+  HostedToolSlotResult,
+  HostedToolSlotReturn,
+} from './index.ts';
 import {
   getHeader,
   isStream,
   type HttpHeaders,
   type StreamReader,
 } from '@floway-dev/pipeline';
-import { sleep } from '@floway-dev/platform';
-import { dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
+import { sleep, dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
 import {
   createLazyText,
   decodeForgivingBase64,
@@ -133,6 +127,9 @@ const editFileExt = (mime: EditMime): string =>
 
 const outputFormatMime = (outputFormat: string | null | undefined): string =>
   (outputFormat === 'jpeg' ? 'image/jpeg' : outputFormat === 'webp' ? 'image/webp' : 'image/png');
+
+const isHostedImageGenerationTool = <TText extends TextValue>(tool: OpenAIResponsesTool<TText>): tool is OpenAIResponsesImageGenerationTool<TText> =>
+  tool.type === 'image_generation';
 
 const recognizeImageGenerationTool = <TText extends TextValue>(raw: OpenAIResponsesTool<TText>): OpenAIResponsesImageGenerationTool<TText> | undefined =>
   (isHostedImageGenerationTool(raw) ? raw : undefined);
@@ -1633,13 +1630,14 @@ const expandImageGenerationCall = (
 
 export const imageGenerationHostedTool: HostedToolRegistration = async ({ payload, model, scope }) => {
   const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
-  if (!imageGenerationHostedToolEnabled(targetApi, model.options)) {
+  if (targetApi === 'openaiResponses' && model.options.openaiResponsesImageGeneration !== 'shim') {
     return { type: 'inactive' };
   }
 
   const initialDeclarations = collectOpenAIResponsesToolEntries(payload);
   const hasHostedTool = initialDeclarations.some(entry => isHostedImageGenerationTool(entry.tool));
-  if (!hasHostedTool && !hasImageGenerationReplayInput(payload)) return { type: 'inactive' };
+  const hasReplayInput = payload.input.some(item => item.type === 'image_generation_call');
+  if (!hasHostedTool && !hasReplayInput) return { type: 'inactive' };
 
   const unspilledPayload = await unspillLazyFields(
     payload,

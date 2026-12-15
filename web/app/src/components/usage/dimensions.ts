@@ -1,8 +1,12 @@
-import type { UsageGroupBy, UsageOverviewResponse, UsageUpstream } from './types';
 import type { TFunction } from '../../i18n/translation';
-import type { TelemetryDimension } from '../telemetry/dimension-controls';
-import { sortApiKeyIdsByName } from '@floway-dev/gateway-contracts';
-import { tokenUsageUnattributedUserId, usageUpstreamDimensionValue, usageUpstreamFromDimensionValue } from '@floway-dev/protocols/common';
+import type { MonitoringDimension } from '../monitoring/dimension-controls';
+import type { UsageGroupBy, UsageOverviewResponse, UsageUpstream } from './types';
+import {
+  sortApiKeyIdsByName,
+  tokenUsageUnattributedUserId,
+  usageUpstreamDimensionValue,
+  usageUpstreamFromDimensionValue,
+} from '@floway-dev/gateway-contracts';
 
 const requiredLabel = (labels: ReadonlyMap<string, string>, value: string, dimension: string) => {
   const label = labels.get(value);
@@ -15,7 +19,7 @@ export const usageDimensions = ({ usage, upstreams, currentUserId, t }: {
   upstreams: readonly UsageUpstream[];
   currentUserId: string;
   t: TFunction;
-}): Array<TelemetryDimension<UsageGroupBy>> => {
+}): Array<MonitoringDimension<UsageGroupBy>> => {
   const upstreamNames = new Map(upstreams.map(upstream => [usageUpstreamDimensionValue(upstream.id), upstream.name]));
   const unknownUpstreamLabel = t('monitoring.usage.filters.unknownUpstream');
   for (const value of usage.dimensionValues.upstreams) {
@@ -27,7 +31,7 @@ export const usageDimensions = ({ usage, upstreams, currentUserId, t }: {
     ...usage.users.map(user => String(user.id)),
     ...usage.dimensionValues.userIds.map(String),
   ])];
-  const dimensions: Array<TelemetryDimension<UsageGroupBy>> = [
+  const dimensions: Array<MonitoringDimension<UsageGroupBy>> = [
     { key: 'model', groupLabel: t('monitoring.usage.groupBy.model'), filterLabel: t('monitoring.usage.filters.model'), allLabel: t('monitoring.usage.filters.all.model'), options: usage.dimensionValues.models.map(value => ({ value, label: value })) },
     { key: 'upstream', groupLabel: t('monitoring.usage.groupBy.upstream'), filterLabel: t('monitoring.usage.filters.upstream'), allLabel: t('monitoring.usage.filters.all.upstream'), options: usage.dimensionValues.upstreams.map(value => ({ value, label: requiredLabel(upstreamNames, value, 'upstream') })) },
     {

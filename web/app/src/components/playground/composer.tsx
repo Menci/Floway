@@ -5,6 +5,7 @@ import {
   StopRegular,
 } from '@fluentui/react-icons';
 
+import broomUrl from '../../assets/broom.svg';
 import {
   bingAccentForeground,
   bingAccentForegroundHover,
@@ -31,7 +32,6 @@ import {
   bingComposePressScale,
   bingOnAccentForeground,
 } from './bing-chat-tokens';
-import broomUrl from '../../assets/broom.svg';
 import { Input } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 

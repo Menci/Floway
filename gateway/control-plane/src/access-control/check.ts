@@ -1,5 +1,4 @@
-import { type AccessCheck, type AccessRequirement, type AccessResolver, type AccessTarget, createAccessResolver } from '@floway-dev/gateway-access-control';
-import { permissionsForScope } from '@floway-dev/gateway-access-control';
+import { type AccessCheck, type AccessRequirement, type AccessResolver, type AccessTarget, createAccessResolver, permissionsForScope } from '@floway-dev/gateway-access-control';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { User } from '@floway-dev/gateway-repo';
 
@@ -22,7 +21,7 @@ export const checkMany = async (
 ): Promise<boolean[]> => {
   for (const check of checks) assertCompatible(check.target, check.requirement);
   const bypass = checks.map(({ target, requirement }) => subject.isAdmin
-    || (requirement.permission === 'User.Audit' && target.kind === 'user' && target.userId === subject.id));
+    || (requirement.permission === 'User.ViewStats' && target.kind === 'user' && target.userId === subject.id));
   if (bypass.every(Boolean)) return bypass;
 
   const repo = getRepo();

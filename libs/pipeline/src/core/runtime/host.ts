@@ -1,26 +1,3 @@
-import { assertExactSpec, assertHandoff } from './assertions.ts';
-import {
-  activeCallCount,
-  assertScopeOpen,
-  cancelCallRecord,
-  checkChildNormalExit,
-  cleanupScopeAbnormalExit,
-  createRootCancelNode,
-  createScopeState,
-  detachRootCancelNode,
-  discardResources,
-  getActiveCall,
-  getCancelNodeSignal,
-  hasUnfulfilledResource,
-  launchChildCall,
-  prepareOutbound,
-  releaseContinuation,
-  retainCancelNode,
-  settleOwnedResourcesOnExit,
-  takeActiveCallEntries,
-  transferCallOwnership,
-} from './custody.ts';
-import type { BackgroundSubmitter, CallRecord, CancelNode, ScopeState, StageResult } from './custody.ts';
 import { compiledInternals, edgeForTarget, getInternal } from '../graph/ir.ts';
 import type {
   BoundBranchInternal,
@@ -47,6 +24,29 @@ import type {
 } from '../resource.ts';
 import type { CoreHostScopeOptions, HostScope, Scope } from '../scope.ts';
 import type { CompiledPipeline, NormalizedSpec } from '../spec.ts';
+import { assertExactSpec, assertHandoff } from './assertions.ts';
+import {
+  activeCallCount,
+  assertScopeOpen,
+  cancelCallRecord,
+  checkChildNormalExit,
+  cleanupScopeAbnormalExit,
+  createRootCancelNode,
+  createScopeState,
+  detachRootCancelNode,
+  discardResources,
+  getActiveCall,
+  getCancelNodeSignal,
+  hasUnfulfilledResource,
+  launchChildCall,
+  prepareOutbound,
+  releaseContinuation,
+  retainCancelNode,
+  settleOwnedResourcesOnExit,
+  takeActiveCallEntries,
+  transferCallOwnership,
+} from './custody.ts';
+import type { BackgroundSubmitter, CallRecord, CancelNode, ScopeState, StageResult } from './custody.ts';
 
 interface ContinuationContext {
   readonly pipeline: PipelineInternal;

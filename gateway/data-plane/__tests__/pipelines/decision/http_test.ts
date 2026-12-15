@@ -5,8 +5,9 @@ import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import type { Repo } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { modelPricing, tokenPricingEntry, type DecisionTarget, type ModelPricing } from '@floway-dev/protocols/common';
+import { modelPricing, type ModelPricing, tokenPricingEntry } from '@floway-dev/pricing';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
+import type { DecisionTarget } from '@floway-dev/upstream-shared';
 
 const saveDecisionUpstream = async (
   repo: Repo,

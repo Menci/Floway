@@ -1,7 +1,7 @@
+import { parseDashboardRange, serializeDashboardRange } from '../monitoring/dashboard-time';
+import { clearGroupedMonitoringFilters } from '../monitoring/filter-state';
+import { parseHiddenSeries, serializeHiddenSeries } from '../monitoring/hidden-series-url';
 import type { UsageFilters, UsageGroupBy, UsageMetric, UsageRange } from './types';
-import { parseDashboardRange, serializeDashboardRange } from '../telemetry/dashboard-time';
-import { clearGroupedTelemetryFilters } from '../telemetry/filter-state';
-import { parseHiddenSeries, serializeHiddenSeries } from '../telemetry/hidden-series-url';
 import { oneOf, repeatedValues } from '@floway-dev/web-lib';
 
 export interface UsageUrlState {
@@ -27,7 +27,7 @@ export const parseUsageUrlState = (search: URLSearchParams): UsageUrlState => {
   return {
     range: parseDashboardRange(search),
     groupBy,
-    filters: clearGroupedTelemetryFilters(filters, groupBy),
+    filters: clearGroupedMonitoringFilters(filters, groupBy),
     metric: oneOf(search.get('m'), usageMetricValues, 'total'),
     hidden: parseHiddenSeries(search, 'hide'),
     hiddenSearch: parseHiddenSeries(search, 'hideSearch'),

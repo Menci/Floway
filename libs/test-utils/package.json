@@ -13,6 +13,6 @@
     "@floway-dev/http": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/platform": "workspace:*",
-    "vitest": "4.1.10"
+    "vitest": "5.1.2"
   }
 }

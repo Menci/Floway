@@ -1,10 +1,11 @@
-import { tokenUsageFromBillableUsage } from '../../../../shared/telemetry/usage.ts';
+import { tokenUsageFromBillableUsage, type BillableUsage } from '../../../../shared/metering/usage.ts';
 import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
+import { billableServiceTier } from '@floway-dev/pricing';
 import {
   anthropicMessagesUsageSnapshot,
   mergeAnthropicMessagesUsageSnapshot,
@@ -12,7 +13,6 @@ import {
   type AnthropicMessagesStreamEventEx,
   type AnthropicMessagesUsageSnapshot,
 } from '@floway-dev/protocols/anthropic-messages';
-import { billableServiceTier, type BillableUsage } from '@floway-dev/protocols/common';
 
 // Anthropic reports `input_tokens` exclusive of both cache buckets already,
 // and splits cache creation by TTL — the two rates we are billed at.

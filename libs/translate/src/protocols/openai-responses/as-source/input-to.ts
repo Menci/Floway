@@ -1,7 +1,3 @@
-import { requireCallableSelector } from './allowed-tools.ts';
-import { partitionOpenAIResponsesTurns, type OpenAIResponsesConversationTurn } from './conversation-turns.ts';
-import { rejectProgramCaller, rejectProgrammaticOpenAIResponsesPayload } from './programmatic-tooling.ts';
-import type { OpenAIResponsesSourceAssistantTurn } from './round-trip.ts';
 import type { SourceReading } from '../../../composition/reading.ts';
 import type {
   IRInputAssistantContentPart,
@@ -24,6 +20,10 @@ import { lowerOpenAIResponsesAgentMessageContent } from '../../../lowering/opena
 import { lowerOpenAIResponsesStandaloneToolOutputContent } from '../../../lowering/openai-responses/standalone-tool-output.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
+import { requireCallableSelector } from './allowed-tools.ts';
+import { partitionOpenAIResponsesTurns, type OpenAIResponsesConversationTurn } from './conversation-turns.ts';
+import { rejectProgramCaller, rejectProgrammaticOpenAIResponsesPayload } from './programmatic-tooling.ts';
+import type { OpenAIResponsesSourceAssistantTurn } from './round-trip.ts';
 import {
   isLazyText,
   isTextValue,

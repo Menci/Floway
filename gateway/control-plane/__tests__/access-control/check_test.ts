@@ -25,23 +25,23 @@ beforeEach(() => {
   initRepo(repo);
 });
 
-test('a Group scope expands to its current members for User.Audit', async () => {
+test('a Group scope expands to its current members for User.ViewStats', async () => {
   const targetGroup = await repo.groups.create('team', 120);
   await repo.groups.replaceMembers(targetGroup.id, [7]);
   await repo.accessRecords.save({
     principal: { kind: 'user', id: subject.id },
     scope: { kind: 'group', groupId: targetGroup.id },
     sortOrder: 0,
-    values: { 'User.Audit': true },
+    values: { 'User.ViewStats': true },
   });
 
-  expect(await check(subject, { kind: 'user', userId: 7 }, { permission: 'User.Audit' })).toBe(true);
-  expect(await check(subject, { kind: 'user', userId: 8 }, { permission: 'User.Audit' })).toBe(false);
+  expect(await check(subject, { kind: 'user', userId: 7 }, { permission: 'User.ViewStats' })).toBe(true);
+  expect(await check(subject, { kind: 'user', userId: 8 }, { permission: 'User.ViewStats' })).toBe(false);
 });
 
-test('a user may always audit themselves without an ACL record', async () => {
-  expect(await check(subject, { kind: 'user', userId: subject.id }, { permission: 'User.Audit' })).toBe(true);
-  expect(await check(subject, { kind: 'user', userId: subject.id + 1 }, { permission: 'User.Audit' })).toBe(false);
+test('a user may always view their own stats without an ACL record', async () => {
+  expect(await check(subject, { kind: 'user', userId: subject.id }, { permission: 'User.ViewStats' })).toBe(true);
+  expect(await check(subject, { kind: 'user', userId: subject.id + 1 }, { permission: 'User.ViewStats' })).toBe(false);
 });
 
 test('Upstream.Edit levels compare against the requested minimum', async () => {

@@ -5,6 +5,10 @@ import { FormProvider, useForm } from 'react-hook-form';
 import { useBlocker, useNavigate, useSearchParams, type BlockerFunction } from 'react-router';
 import { z } from 'zod';
 
+import { api, callApi } from '../../api/client';
+import type { UpstreamRecord } from '../../api/types';
+import { useTranslation } from '../../i18n/translation';
+import { upstreamWebRegistry } from '../../upstreams';
 import { UpstreamConfigSidebar } from './config-sidebar';
 import {
   canFetchModelCatalog,
@@ -24,10 +28,6 @@ import {
 import { modelsAreValid } from './model-validation';
 import { parseModels } from './models-yaml';
 import { configSectionSearch, isConfigSectionError, UpstreamWorkspace, type ModelsYamlDraft } from './workspace';
-import { api, callApi } from '../../api/client';
-import type { UpstreamRecord } from '../../api/types';
-import { useTranslation } from '../../i18n/translation';
-import { upstreamWebRegistry } from '../../upstreams';
 import { canonicalJson, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import { BackNavigationButton, ConfirmDialog, PANE_GAP_CLASS, PINNED_CARD_FILL_CLASS, OutcomeMessageBar, useOutcomeToasts, Panel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
@@ -50,9 +50,9 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
   const toasts = useOutcomeToasts();
   const [record, setRecord] = useState(data.record);
   const editLevel = data.editLevel;
-  // Audit-only access is a read of the record's configuration, not an edit at
+  // View-only access is a read of the record's configuration, not an edit at
   // level `off`; the editor has to withdraw every mutation control either way.
-  const readOnly = editLevel === 'off' && data.audit;
+  const readOnly = editLevel === 'off' && data.view;
   // Two provider patches can be in flight at once -- refreshing a credential
   // and probing a quota are separate buttons, neither disabling the other -- so
   // the second one's continuation holds the render the first was dispatched

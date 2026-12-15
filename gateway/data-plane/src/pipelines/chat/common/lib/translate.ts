@@ -1,5 +1,3 @@
-import { sidecarCodecFactoryFor } from './codecs.ts';
-import { SidecarDomain } from './sidecar-codec.ts';
 import {
   protocolError,
   serializeBufferedHttpResponseBody,
@@ -10,6 +8,8 @@ import type {
   ChatTargetApi,
   UpstreamTranslationMeta,
 } from '../target.ts';
+import { sidecarCodecFactoryFor } from './codecs.ts';
+import { SidecarDomain } from './sidecar-codec.ts';
 import type { DumpTargetApi } from '@floway-dev/gateway-contracts';
 import {
   createStream,
@@ -153,7 +153,7 @@ export const executePairwiseTranslation = async <
 > => {
   const { scope, model, targetApi } = options;
   const translateOptions: TranslateOptions = {
-    sidecarCodec: sidecarCodecFactoryFor(scope.services).codecFor(SidecarDomain.TranslatedAssistantTurn),
+    sidecarCodec: sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.TranslatedAssistantTurn),
     fileStore: scope.services.fileStore,
     fallbackModel: model.id,
     ...(model.limits.max_output_tokens !== undefined

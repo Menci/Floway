@@ -1,11 +1,10 @@
+import type { AliasSelection, AliasTarget } from '@floway-dev/gateway-contracts';
+import type { ModelMetadata, UpstreamKind, UpstreamModel } from '@floway-dev/upstream';
 import {
   kindForEndpoints,
-  type AliasSelection,
-  type AliasTarget,
   type ModelEndpointKey,
   type OpaqueBlobCompatibilityScope,
-} from '@floway-dev/protocols/common';
-import type { ModelMetadata, UpstreamKind, UpstreamModel } from '@floway-dev/upstream';
+} from '@floway-dev/upstream-shared';
 
 // The neutral catalog model shape consumed across listing pipelines (`/v1/models`,
 // `/v1beta/models`, `/api/models`, alias synthesis, Codex catalog). Metadata

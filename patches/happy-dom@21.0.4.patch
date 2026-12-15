@@ -1,0 +1,22 @@
+diff --git a/lib/animation/Animation.js b/lib/animation/Animation.js
+--- a/lib/animation/Animation.js
++++ b/lib/animation/Animation.js
+@@ -158,6 +158,7 @@
+         this.#playState = 'idle';
+         this.#currentTime = null;
+         this.startTime = null;
++        this.finished.catch(() => {});
+         this.#rejectFinished?.(new this[PropertySymbol.window].DOMException('The animation was canceled.', DOMExceptionNameEnum.abortError));
+         this.dispatchEvent(new this[PropertySymbol.window].Event('cancel'));
+     }
+diff --git a/src/animation/Animation.ts b/src/animation/Animation.ts
+--- a/src/animation/Animation.ts
++++ b/src/animation/Animation.ts
+@@ -192,6 +192,7 @@
+ 		this.#playState = 'idle';
+ 		this.#currentTime = null;
+ 		this.startTime = null;
++		this.finished.catch(() => {});
+ 		this.#rejectFinished?.(
+ 			new this[PropertySymbol.window].DOMException(
+ 				'The animation was canceled.',

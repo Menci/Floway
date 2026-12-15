@@ -96,9 +96,9 @@ pi_write_version() {
       _pv_version_status=$?
       cat "$_pv_version_file" >&2
       if [ "$_pv_version_status" -eq 124 ]; then
-        out_error '`pi --version` timed out.'
+        out_error 'pi --version timed out.'
       else
-        out_error '`pi --version` failed.'
+        out_error 'pi --version failed.'
       fi
       return 1
     fi
@@ -118,7 +118,7 @@ pi_write_version() {
     _pv_help_file="$SETUP_TMPDIR/pi-update-help.out"
     if ! _run_with_timeout "$_pv_timeout" "$PI_BIN" update --help > "$_pv_help_file" 2>&1; then
       cat "$_pv_help_file" >&2
-      out_error '`pi update --help` failed.'
+      out_error 'pi update --help failed.'
       return 1
     fi
     if node -e 'process.exit(require("fs").readFileSync(process.argv[1], "utf8").includes("--self") ? 0 : 1)' "$_pv_help_file"; then
@@ -300,7 +300,7 @@ pi_fetch_extension() {
   fi
   IFS= read -r _pi_stage_marker < "$PI_EXTENSION_STAGE" || true
   if [ "$_pi_stage_marker" != '// Managed by Floway Agent Setup.' ]; then
-    out_error 'the Pi extension download has an invalid ownership marker'
+    out_error 'The gateway did not return a Floway extension.'
     return 1
   fi
   PI_CONNECTIONS_STAGE="$PI_CONNECTIONS_PATH.floway-stage.$$"
@@ -439,17 +439,17 @@ configure_agent() {
   fi
 
   if ! pi_apply_staged; then
-    out_warn 'Pi applying changes failed; rolling back configuration.'
+    out_warn 'Failed to apply Pi changes; rolling back configuration.'
     pi_rollback
     return 1
   fi
 
   pi_cleanup_backups || return 1
 
-  out_info "Written to \`$PI_EXTENSION_PATH\`."
-  out_info "Written to \`$PI_AUTH_PATH\`."
+  out_info "Written to $PI_EXTENSION_PATH."
+  out_info "Written to $PI_AUTH_PATH."
   if [ -e "$PI_SETTINGS_PATH" ]; then
-    out_info "Written to \`$PI_SETTINGS_PATH\`."
+    out_info "Written to $PI_SETTINGS_PATH."
   fi
   out_info 'The Floway extension refreshes available models when Pi starts and when the model picker opens.'
   out_agent_notice 'Completed Agent Setup' 'Pi'

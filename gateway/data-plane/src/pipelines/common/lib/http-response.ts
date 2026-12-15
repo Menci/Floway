@@ -1,8 +1,8 @@
-import { filterResponseHeaders } from './errors.ts';
 import type {
   InboundHttpResponse,
   InboundHttpResponseValue,
 } from '../space.ts';
+import { filterResponseHeaders } from './errors.ts';
 import {
   carryResources,
   getHeader,

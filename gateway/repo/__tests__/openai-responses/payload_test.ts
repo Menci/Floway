@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 
+import { createInternalOpenAIResponsesHasher } from '../../src/openai-responses/hash.ts';
 import {
   BLOB_SPILL_THRESHOLD_BYTES,
   parseStoredOpenAIResponsesPayload,
@@ -7,7 +8,6 @@ import {
   writePreparedStoredOpenAIResponsesPayload,
 } from '../../src/openai-responses/payload.ts';
 import { initFileStore } from '@floway-dev/platform';
-import { derivePolyHashKey } from '@floway-dev/poly-hash';
 import {
   encodeBase64,
   isLazyText,
@@ -16,7 +16,7 @@ import {
 } from '@floway-dev/protocols/common';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
-const POLY_KEY = derivePolyHashKey('payload-test-secret', 'floway:egress-prefix:v2');
+const SPILL_HASHER = createInternalOpenAIResponsesHasher('33'.repeat(32));
 
 const makeLargeBase64 = (rawBytes: number, seed: number): string => {
   const bytes = new Uint8Array(rawBytes);
@@ -36,15 +36,16 @@ const makeLargeIncompressibleSkeleton = (): Record<string, unknown> => ({
   })),
 });
 
-test('ignores legacy v1 OpenAI Responses payloads by returning null', async () => {
+test('ignores non-v3 OpenAI Responses payloads by returning null', async () => {
   initFileStore(new MemoryFileStore());
-  const legacyDescriptor = JSON.stringify({
-    version: 1,
+  const legacyV2Descriptor = JSON.stringify({
+    version: 2,
     storage: 'inline',
     encoding: 'gzip',
+    sha256: '00'.repeat(32),
     payload: 'H4sIAAAAAAAAE0XKOwrAMAwE0btsrRPoMsHEizHEHyw1wfjuQVXKGd5GdTbohr+TUDSapUIIao60ck0uq+bMEKzxhEoWJ3WH4B7d2R2KH57zAX61IIJZAAAA',
   });
-  await expect(parseStoredOpenAIResponsesPayload('msg_legacy', legacyDescriptor, null)).resolves.toBeNull();
+  await expect(parseStoredOpenAIResponsesPayload('msg_legacy_v2', legacyV2Descriptor, null)).resolves.toBeNull();
 });
 
 test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8 into lazy blobs while keeping excluded keys and lone surrogates inline', async () => {
@@ -55,7 +56,7 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   const img1 = `data:image/png;base64,${makeLargeBase64(30 * 1024, 1)}`;
   const img2 = `data:image/jpeg;base64,${makeLargeBase64(30 * 1024, 2)}`;
   const rawB64 = makeLargeBase64(30 * 1024, 3);
-  const largeUtf8 = `Start "quote"\n中文😀${'hello-utf8-text\n'.repeat(3_000)}`;
+  const largeUtf8 = `Start "quote" \\ \u0000\u0007\b\t\n\u000b\f\r\u001f中文😀${'hello-utf8-text\n'.repeat(3_000)}`;
   const largeArguments = JSON.stringify({ patch: 'p'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 1024) });
   const largeEncrypted = 'e'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 1024);
   const largeLoneSurrogate = `\ud800${'z'.repeat(BLOB_SPILL_THRESHOLD_BYTES + 1024)}`;
@@ -79,7 +80,7 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
     },
   };
 
-  const prepared = await prepareStoredOpenAIResponsesPayload('msg_multi_blob', 'key-a', original, POLY_KEY, files);
+  const prepared = await prepareStoredOpenAIResponsesPayload('msg_multi_blob', 'key-a', original, SPILL_HASHER, files);
   expect(prepared.file).toBeNull();
   expect(prepared.blobs).toHaveLength(4);
   await writePreparedStoredOpenAIResponsesPayload(prepared, files);
@@ -111,13 +112,22 @@ test('spills large canonical base64 data URLs, raw base64, and well-formed UTF-8
   expect(isLazyText(item.content[1]!.image_url)).toBe(true);
   expect(isLazyText(item.content[2]!.file_data)).toBe(true);
   expect(isLazyText(item.content[3]!.text)).toBe(true);
+  const utf8Chunk = (item.content[3]!.text as LazyText).chunks[0];
+  expect(utf8Chunk?.kind).toBe('blob');
+  if (utf8Chunk?.kind === 'blob') {
+    expect(utf8Chunk.blob.jsonEscapedByteLength).toBe(
+      new TextEncoder().encode(JSON.stringify(largeUtf8).slice(1, -1)).byteLength,
+    );
+    expect(utf8Chunk.blob.textByteLength).toBe(new TextEncoder().encode(largeUtf8).byteLength);
+    expect(utf8Chunk.blob.textHash).toBe(SPILL_HASHER.digestBytes(new TextEncoder().encode(largeUtf8)));
+  }
 
   const loaded = await unspillAllLazyText(parsed!, files);
   expect(loaded).toEqual(original);
   expect(getSpy).toHaveBeenCalledTimes(4);
 
   // Re-staging a LazyText payload allocates fresh owned blob keys for the new item.
-  const restaged = await prepareStoredOpenAIResponsesPayload('msg_copied', 'key-a', parsed!, POLY_KEY, files);
+  const restaged = await prepareStoredOpenAIResponsesPayload('msg_copied', 'key-a', parsed!, SPILL_HASHER, files);
   expect(restaged.blobs).toHaveLength(4);
   for (let i = 0; i < 4; i++) {
     expect(restaged.blobs[i]!.fileKey).not.toBe(prepared.blobs[i]!.fileKey);
@@ -133,7 +143,7 @@ test('large structural skeletons still spill to an external skeleton file with i
   initFileStore(globalFiles);
 
   const original = { item: makeLargeIncompressibleSkeleton() };
-  const prepared = await prepareStoredOpenAIResponsesPayload('msg_skeleton', 'key-a', original, POLY_KEY, requestFiles);
+  const prepared = await prepareStoredOpenAIResponsesPayload('msg_skeleton', 'key-a', original, SPILL_HASHER, requestFiles);
   if (prepared.file === null) throw new Error('expected large skeleton to spill');
   expect(prepared.blobs).toHaveLength(0);
   expect(prepared.payloadJson).not.toContain(prepared.file.key);
@@ -178,7 +188,7 @@ test('preserves short data URL headers and URL schemes inline when spilling larg
     },
   };
 
-  const prepared = await prepareStoredOpenAIResponsesPayload('msg_url_prefixes', 'key-b', original, POLY_KEY, files);
+  const prepared = await prepareStoredOpenAIResponsesPayload('msg_url_prefixes', 'key-b', original, SPILL_HASHER, files);
   expect(prepared.blobs).toHaveLength(4);
   await writePreparedStoredOpenAIResponsesPayload(prepared, files);
 

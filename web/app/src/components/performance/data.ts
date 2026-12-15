@@ -1,3 +1,7 @@
+import { api, callApi, type ApiResult } from '../../api/client';
+import { dashboardFixedRangeQuery, type ChartBucket } from '../monitoring/dashboard-time';
+import { groupModelNames } from '../monitoring/model-grouping';
+import { canContinueMonitoringSnapshot, mergeMonitoringSnapshot, sameMonitoringBucketGrid, sameMonitoringScope } from '../monitoring/snapshot';
 import {
   resolvePerformanceGroup,
   type PerformanceDisplayRecord,
@@ -8,12 +12,16 @@ import {
   type PerformanceOverviewView,
   type PerformanceRange,
 } from './overview';
-import { api, callApi, type ApiResult } from '../../api/client';
-import { dashboardFixedRangeQuery, type ChartBucket } from '../telemetry/dashboard-time';
-import { groupModelNames } from '../telemetry/model-grouping';
-import { canContinueTelemetrySnapshot, mergeTelemetrySnapshot, sameTelemetryBucketGrid, sameTelemetryScope } from '../telemetry/snapshot';
-import { compareApiKeysByName, sortApiKeyIdsByName, sortApiKeysByName, type PerformanceSlice, type PerformanceSliceRow, type PerformanceSlicesResponse } from '@floway-dev/gateway-contracts';
-import { percentileFromBuckets, type HistogramBucket } from '@floway-dev/protocols/common';
+import {
+  compareApiKeysByName,
+  type HistogramBucket,
+  percentileFromBuckets,
+  type PerformanceSlice,
+  type PerformanceSliceRow,
+  type PerformanceSlicesResponse,
+  sortApiKeyIdsByName,
+  sortApiKeysByName,
+} from '@floway-dev/gateway-contracts';
 import { type ChartSectionOther, OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, type SeriesLegendEntry, stableSeriesHues } from '@floway-dev/web-charts';
 
 export type PerformanceQuery = { range: PerformanceRange; groupBy: PerformanceGroupBy; filters: PerformanceFilters };
@@ -56,18 +64,18 @@ const queryKey = ({ start: _start, end: _end, ...query }: WindowQuery): string =
 
 const reusable = (previous: PerformanceDataset | undefined, request: WindowQuery): previous is PerformanceDataset =>
   previous !== undefined && queryKey(previous.request) === queryKey(request)
-  && sameTelemetryBucketGrid(previous.request, request)
-  && canContinueTelemetrySnapshot(previous.snapshot, request);
+  && sameMonitoringBucketGrid(previous.request, request)
+  && canContinueMonitoringSnapshot(previous.snapshot, request);
 
 const fetchDataset = async (request: WindowQuery, now: number, previous?: PerformanceDataset): Promise<ApiResult<PerformanceDataset>> => {
   const query = previous === undefined ? request : { ...request, cursor: previous.snapshot.cursor };
   const result = await callApi(() => api.api.performance.overview.$get({ query }));
   if (result.error) return result;
   if (!('edges' in result.data)) throw new Error('Expected Performance histogram slices');
-  if (previous !== undefined && !result.data.reset && !sameTelemetryScope(result.data.scope, previous.snapshot.scope)) {
+  if (previous !== undefined && !result.data.reset && !sameMonitoringScope(result.data.scope, previous.snapshot.scope)) {
     return await fetchDataset(request, now);
   }
-  return { data: { request, snapshot: mergeTelemetrySnapshot(previous?.snapshot, decode(result.data), request.start), loadedAt: now } };
+  return { data: { request, snapshot: mergeMonitoringSnapshot(previous?.snapshot, decode(result.data), request.start), loadedAt: now } };
 };
 
 export const createPerformanceLoader = (initial?: PerformanceDataset) => {

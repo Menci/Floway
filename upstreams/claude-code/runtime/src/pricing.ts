@@ -11,7 +11,13 @@
 //
 // Refresh procedure: .agents/skills/fetching-models-pricing/.
 
-import { modelPricing, tokenBasePricing, tokenPricingEntry, type ModelPricing, type PriceVector } from '@floway-dev/protocols/common';
+import {
+  modelPricing,
+  type ModelPricing,
+  type PriceVector,
+  tokenBasePricing,
+  tokenPricingEntry,
+} from '@floway-dev/pricing';
 
 const fastPricing = (rates: PriceVector, fastRates: PriceVector): ModelPricing =>
   modelPricing(tokenPricingEntry(rates), tokenPricingEntry(fastRates, { serviceTier: 'fast' }));

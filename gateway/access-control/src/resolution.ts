@@ -275,7 +275,7 @@ export const createAccessResolver = (records: readonly AccessRecord[]): AccessRe
 // Callers supply only the selected principal's personal and membership rules.
 // Scope wins first, personal assignment wins within that scope, then group
 // assignments combine by maximum while all contributing group rules stay active.
-// A rule scoped to /Groups/:id never contributes Permission.Audit to a user resolution.
+// A rule scoped to /Groups/:id never contributes Permission.View to a user resolution.
 export const resolveAssignments = (records: readonly AccessRecord[], scope: ResolveScope, evaluation: AccessEvaluation): AccessResolution =>
   createAccessResolver(records).resolve(scope, evaluation);
 
@@ -291,9 +291,9 @@ export const resolveEffectiveAssignments = ({ records, scope, targetGroups, isAd
   if (!isSelfUserScope(scope, subjectUserId)) return resolution;
   return {
     ...resolution,
-    values: { ...resolution.values, 'User.Audit': true },
+    values: { ...resolution.values, 'User.ViewStats': true },
     decisions: resolution.decisions.map(({ recordId, permissions }) => {
-      const { 'User.Audit': _selfAudit, ...rest } = permissions;
+      const { 'User.ViewStats': _selfViewStats, ...rest } = permissions;
       return { recordId, permissions: rest };
     }),
   };

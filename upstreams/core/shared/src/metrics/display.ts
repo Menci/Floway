@@ -1,5 +1,12 @@
 import { upstreamMetricIdentityKey, type UpstreamMetricIdentity } from './identity.ts';
-import type { QuotaDisplay } from '@floway-dev/protocols/common';
+
+export const QUOTA_DISPLAYS = ['remaining', 'used'] as const;
+
+/**
+ * How a quota percentage is read: how much of an allowance is left, or how much
+ * of it has been spent.
+ */
+export type QuotaDisplay = (typeof QUOTA_DISPLAYS)[number];
 
 export type UpstreamMetricUnit = 'percent' | 'usd' | 'credits' | 'count' | 'none';
 

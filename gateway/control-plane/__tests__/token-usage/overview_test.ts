@@ -90,7 +90,7 @@ test('/api/token-usage/overview shows the union of visible user rows and upstrea
     principal: { kind: 'user', id: apiKey.userId },
     scope: { kind: 'upstream', upstreamId: 'up-b' },
     sortOrder: 0,
-    values: { 'Upstream.Audit': true },
+    values: { 'Upstream.View': true },
   });
   await seedUsage(repo, { keyId: apiKey.id, model: 'self', upstream: 'up-a', hour: '2026-04-30T10', requests: 2 });
   await seedUsage(repo, { keyId: adminKey.id, model: 'visible-column', upstream: 'up-b', hour: '2026-04-30T10', requests: 5 });

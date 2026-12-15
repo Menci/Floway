@@ -1,3 +1,19 @@
+import type { StageScope } from '../scope.ts';
+import { createStepHandle, createTailHandle, DYNAMIC_TARGET_BRAND } from '../spec.ts';
+import type {
+  AnyServiceMarker,
+  DynamicTargetMarker,
+  EmptyRecord,
+  PassthroughRequest,
+  PassthroughResponse,
+  PickTypedSpec,
+  ServiceOf,
+  Step,
+  Tail,
+  TypedHandoff,
+  TypedKeySlice,
+  TypedKeySpec,
+} from '../spec.ts';
 import {
   branchInternals,
   getInternal,
@@ -24,22 +40,6 @@ import type {
   EdgeHandoffReturn,
   StaticBranch,
 } from './types.ts';
-import type { StageScope } from '../scope.ts';
-import { createStepHandle, createTailHandle, DYNAMIC_TARGET_BRAND } from '../spec.ts';
-import type {
-  AnyServiceMarker,
-  DynamicTargetMarker,
-  EmptyRecord,
-  PassthroughRequest,
-  PassthroughResponse,
-  PickTypedSpec,
-  ServiceOf,
-  Step,
-  Tail,
-  TypedHandoff,
-  TypedKeySlice,
-  TypedKeySpec,
-} from '../spec.ts';
 
 type ShortCircuitWrite<SC> = SC extends TypedKeySpec ? TypedKeySlice<SC> : never;
 type ShortCircuitKeys<SC> = SC extends TypedKeySpec ? keyof SC & string : never;

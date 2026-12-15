@@ -1,8 +1,7 @@
 import { test } from 'vitest';
 
 import { resolveUsagePricing, type StoredUpstream } from '../../src/backfill-usage-pricing/pricing.ts';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
-import { basePricing } from '@floway-dev/protocols/common';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import { assertEquals } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
 
@@ -26,7 +25,7 @@ const upstream = (
 });
 
 test('custom fetched pricing requires a current catalog with unambiguous matching model id', () => {
-  const pricing = basePricing({ input_tokens: '0.02' });
+  const pricing = { entries: [{ rates: { input_tokens: '0.02' } }] };
   const cache = {
     modelsCacheRevision: MODEL_CATALOG_REVISION,
     modelsCacheFetchedAt: Date.UTC(2026, 0, 1),
@@ -69,7 +68,7 @@ test('custom disabled model fetching does not reuse cached pricing', () => {
       manualModels: [{ kind: 'chat', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', publicModelId: 'public' }],
       modelsCacheRevision: MODEL_CATALOG_REVISION,
       modelsCacheFetchedAt: Date.UTC(2026, 0, 1),
-      cachedModels: [{ id: 'public', upstreamData: 'wire', pricing: basePricing({ input_tokens: '0.02' }) }],
+      cachedModels: [{ id: 'public', upstreamData: 'wire', pricing: { entries: [{ rates: { input_tokens: '0.02' } }] } }],
     }),
     'public',
     Date.UTC(2026, 0, 1, 1),

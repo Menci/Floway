@@ -1,7 +1,7 @@
-import { flushBackground, trackBackground } from './background-tracker.ts';
 import { initBackgroundSchedulerResolver } from '../../src/background.ts';
 import { initGatewayRuntimeBindingsResolver } from '../../src/bindings.ts';
-import type { ClientSettingsOverrides, WebSearchConfig } from '@floway-dev/gateway-contracts';
+import { flushBackground, trackBackground } from './background-tracker.ts';
+import type { ClientSettingsOverrides, UserPreferences, WebSearchConfig } from '@floway-dev/gateway-contracts';
 import { getDumpBroker, getDumpStore, initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import { getRepo, initRepo, type ApiKey, type User } from '@floway-dev/gateway-repo';
@@ -15,7 +15,6 @@ import {
   initSocketDial,
   type ImageCacheStore,
 } from '@floway-dev/platform';
-import type { UserPreferences } from '@floway-dev/protocols/common';
 import { createInMemoryImageProcessor, MemoryFileStore } from '@floway-dev/test-utils';
 import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
 import {

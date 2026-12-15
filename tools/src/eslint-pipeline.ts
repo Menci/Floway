@@ -57,7 +57,7 @@ const DIAL_STARTED_AT_KEY = 'outbound.http.dialStartedAt';
  *   3. Vendor-private internal key
  *      -> that vendor's existing provider-private Space (`upstreams/<vendor>`)
  *   4. Item-level metadata riding on protocol payloads
- *      -> non-enumerable `[Symbol]` on `*Ex` types
+ *      -> private `[Symbol]` attached via data-plane carrier helpers (see `opaque-blob-affinity.ts`)
  *   5. Model capability metadata
  *      -> read directly from `UpstreamModel`
  *   6. Per-connection/session runtime state
@@ -143,7 +143,7 @@ export const COMPILE_ALLOWLIST: ReadonlySet<string> = new Set([
  * ============================================================================
  *
  * `'outbound.http.dialStartedAt'` exists strictly for TTFT and upstream-dial
- * latency telemetry. It MUST NEVER be read to infer error origin, retry
+ * latency metering. It MUST NEVER be read to infer error origin, retry
  * eligibility, failover decisions, or any other control-flow branching.
  *
  * Only the HTTP dial producer (`send-http`), the space declarations,
@@ -214,7 +214,7 @@ const FUNCTION_NODE_TYPES = new Set([
   'FunctionExpression',
   'ArrowFunctionExpression',
 ]);
-const IGNORED_AST_KEYS = new Set(['parent', 'loc', 'range', 'tokens', 'comments']);
+const IGNORED_AST_KEYS = new Set(['parent', 'loc', 'range', 'start', 'end', 'tokens', 'comments']);
 
 const normalizeRepoRelativePath = (context: RuleContext): string => {
   const raw = context.filename ?? context.getFilename?.() ?? '';
@@ -406,7 +406,7 @@ const defineSpaceAllowlistRule = {
     },
     schema: [],
     messages: {
-      notAllowlisted: 'defineSpace() is forbidden in "{{file}}". Host new keys in an existing Space instead of adding a Space: (1) protocol op cross-boundary key -> ProtocolOpMap[Op] / protocolOpSpaces[op], (2) gateway infrastructure key -> gatewaySpace, (3) vendor-private key -> existing vendor Space, (4) item metadata -> [Symbol] on *Ex types, (5) model metadata -> UpstreamModel, (6) session runtime state -> closure or GatewayServices. See the STOP! allowlist in tools/src/eslint-pipeline.ts before adding a new top-level domain or vendor Space.',
+      notAllowlisted: 'defineSpace() is forbidden in "{{file}}". Host new keys in an existing Space instead of adding a Space: (1) protocol op cross-boundary key -> ProtocolOpMap[Op] / protocolOpSpaces[op], (2) gateway infrastructure key -> gatewaySpace, (3) vendor-private key -> existing vendor Space, (4) item metadata -> private [Symbol] carrier helper, (5) model metadata -> UpstreamModel, (6) session runtime state -> closure or GatewayServices. See the STOP! allowlist in tools/src/eslint-pipeline.ts before adding a new top-level domain or vendor Space.',
       insideFunction: 'defineSpace() must be declared as a module top-level singleton, never inside a function, method, or generic Space factory. See tools/src/eslint-pipeline.ts.',
       exportForbidden: 'Route-local Spaces in "{{file}}" must remain file-private and must not be exported. Shared keys belong in gatewaySpace, protocolOpSpaces, or an allowlisted domain Space (see tools/src/eslint-pipeline.ts).',
     },
@@ -735,11 +735,11 @@ const dialStartedAtAllowlistRule = {
   meta: {
     type: 'problem' as const,
     docs: {
-      description: 'Restrict references to the outbound.http.dialStartedAt telemetry slot key to its allowlisted producer, space declarations, and metering consumer.',
+      description: 'Restrict references to the outbound.http.dialStartedAt metering slot key to its allowlisted producer, space declarations, and metering consumer.',
     },
     schema: [],
     messages: {
-      dialStartedAtNotAllowlisted: '\'outbound.http.dialStartedAt\' is strictly for TTFT/dial latency telemetry and is forbidden in "{{file}}". Never inspect it for error origin, retry eligibility, or control-flow branching; see the STOP! allowlist in tools/src/eslint-pipeline.ts.',
+      dialStartedAtNotAllowlisted: '\'outbound.http.dialStartedAt\' is strictly for TTFT/dial latency metering and is forbidden in "{{file}}". Never inspect it for error origin, retry eligibility, or control-flow branching; see the STOP! allowlist in tools/src/eslint-pipeline.ts.',
     },
   },
   create(context: RuleContext) {
@@ -1159,6 +1159,9 @@ const stageDisciplineRule = {
 };
 
 export const pipelineEslintPlugin = {
+  meta: {
+    name: 'pipeline',
+  },
   rules: {
     'define-space-allowlist': defineSpaceAllowlistRule,
     'compile-allowlist': compileAllowlistRule,
@@ -1169,3 +1172,5 @@ export const pipelineEslintPlugin = {
     'stage-discipline': stageDisciplineRule,
   },
 };
+
+export default pipelineEslintPlugin;

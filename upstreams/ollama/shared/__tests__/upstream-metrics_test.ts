@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { LEGACY_BALANCE, USAGE_TOTALS, accountUsage } from './usage-fixture.ts';
 import { ollamaMetrics } from '../src/upstream-metrics.ts';
+import { LEGACY_BALANCE, USAGE_TOTALS, accountUsage } from './usage-fixture.ts';
 
 test('credit balances and period consumption retain distinct money gauges', () => {
   expect(ollamaMetrics(accountUsage())).toEqual([

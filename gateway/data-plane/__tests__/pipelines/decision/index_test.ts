@@ -10,25 +10,21 @@ import {
   makeTestUser,
   withUpstreamHandlers,
 } from '../common/test-fixtures.ts';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
+import { modelPricing, type ModelPricing, tokenPricingEntry } from '@floway-dev/pricing';
 import {
   encodeJsonBody,
-  modelPricing,
   parseJSONWithRawNumbers,
-  tokenPricingEntry,
-  type DecisionProtocol,
-  type DecisionTarget,
-  type ModelPricing,
 } from '@floway-dev/protocols/common';
-import {
-  parseDecisionResponse,
-  serializeDecisionRequest,
+import type {
+  DecisionProtocol,
 } from '@floway-dev/protocols/decision';
+import { parseDecisionResponse, serializeDecisionRequest } from '@floway-dev/translate/decision';
 import {
   operationOk,
   requireDecisionTarget,
@@ -36,6 +32,7 @@ import {
   UpstreamContractError,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import type { DecisionTarget } from '@floway-dev/upstream-shared';
 
 const DECISION_ROUTE_KEYS = {
   'typesafe-systemone': 'typesafeSystemOne',

@@ -1,22 +1,20 @@
-import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
-import { partitionTelemetryOverviewRecords } from './telemetry-overview-oracle.ts';
-import { normalizeDisabledPublicModelIds } from '../src/disabled-public-models.ts';
 import { groupNameKey } from '../src/group-names.ts';
-import { AUTOMATIC_REFRESH_INTERVAL_MS, storedModelErrorMessage } from '../src/models-cache-contract.ts';
-import { modelsRefreshRetryAt } from '../src/models-refresh-backoff.ts';
+import { overviewBucketId } from '../src/monitoring/bucket-sql.ts';
+import { bucketForTtftMs, bucketForTpotUs } from '../src/monitoring/performance-histogram.ts';
 import {
-  assertSameStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesItem,
   cloneStoredOpenAIResponsesSnapshot,
   compareOpenAIResponsesItemsByFreshness,
   scopedOpenAIResponsesKey,
 } from '../src/openai-responses/clone.ts';
+import {
+  createOpenAIResponsesContentHasher,
+  type OpenAIResponsesContentHasher,
+} from '../src/openai-responses/hash.ts';
 import { quantizeOpenAIResponsesRefreshedAt, OPENAI_RESPONSES_REFRESH_GRANULARITY_MS, openaiResponsesStateCutoff } from '../src/openai-responses/retention.ts';
-import { normalizeProxyFallbackList } from '../src/proxy-fallback-list.ts';
 import { SEED_ADMIN_USER_ID } from '../src/seed-admin.ts';
 import { generateSessionToken } from '../src/session-tokens.ts';
-import { bucketForTtftMs, bucketForTpotUs } from '../src/telemetry/performance-histogram.ts';
-import { overviewBucketId } from '../src/telemetry/telemetry-bucket-sql.ts';
+import { proxyDialBackoffMaxShift } from '../src/sql.ts';
 import type {
   ApiKey,
   ApiKeyRepo,
@@ -30,7 +28,7 @@ import type {
   CatalogUpstreamRow,
   ClientSettingsRecord,
   ClientSettingsRepo,
-  DueModelsRefreshCandidate,
+  EnabledUpstreamModelsCacheRow,
   Group,
   GroupWithMembers,
   GroupsRepo,
@@ -42,14 +40,13 @@ import type {
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
   ProxyBackoffRepo,
+  ProxyDialBackoffPolicy,
   ProxyRecord,
   ProxyRepo,
   Repo,
   ResolvedUpstreamModelMatch,
   OpenAIResponsesItemsRepo,
   OpenAIResponsesSnapshotsRepo,
-  OpenAIResponsesUpstreamLinksRepo,
-  StoredOpenAIResponsesUpstreamLink,
   StoredUpstreamResponsesState,
   UpstreamResponsesStateMatch,
   UpstreamResponsesStateRepo,
@@ -83,6 +80,8 @@ import type {
   UsersRepo,
 } from '../src/types.ts';
 import { serializeStoredState } from '../src/upstreams/json.ts';
+import { partitionMonitoringOverviewRecords } from './monitoring-overview-oracle.ts';
+import { aggregatePerformanceForDisplay, aggregatePerformanceSlice } from './performance-overview-oracle.ts';
 import {
   accessScopeDepth,
   accessScopeKey,
@@ -103,30 +102,52 @@ import {
 } from '@floway-dev/gateway-agent-setup';
 import {
   assertWebSearchBackendName,
+  type ClientSettingsOverrides,
+  type ClientSettingsOverrideScope,
   compareApiKeysByName,
+  defaultUserPreferences,
   normalizeClientSettingsOverrides,
   parseClientSettingsOverrides,
-  resolveClientSettings,
-  usageMetricRows,
-  type ClientSettingsOverrideScope,
-  type ClientSettingsOverrides,
+  parseUserPreferences,
   type PerformanceBucketRow,
   type PerformanceDimensions,
   type PerformanceMetric,
   type PerformanceOverviewResult,
   type PerformanceSample,
-  type PerformanceTelemetryRecord,
+  type PerformanceMetricsRecord,
+  resolveClientSettings,
+  tokenUsageUnattributedUserId,
+  usageMetricRows,
   type UsageOverviewAxis,
   type UsageOverviewRecord,
   type UsageOverviewResult,
   type UsageRecord,
+  usageUpstreamDimensionValue,
+  type UserPreferences,
   type WebSearchConfig,
   type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
-import type { PolyHashKey } from '@floway-dev/poly-hash';
-import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
-import { normalizeOptionOverrides, normalizeUpstreamMetricIdentity, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
-import { upstreamMetricIdentityKey } from '@floway-dev/upstream/testing';
+import {
+  addDecimalStrings,
+  type BillingMetric,
+  canonicalizePricingSelector,
+  canonicalPricingSelectorKey,
+  type DecimalString,
+  multiplyDecimalStrings,
+  type PricingSelector,
+} from '@floway-dev/pricing';
+import {
+  type ModelKind,
+  normalizeDisabledPublicModelIds,
+  normalizeOptionOverrides,
+  normalizeProxyFallbackList,
+  normalizeUpstreamMetricIdentity,
+  UpstreamGoneError,
+  upstreamMetricIdentityKey,
+  type UpstreamModel,
+  type UpstreamModelConfig,
+  type UpstreamRecord,
+} from '@floway-dev/upstream-shared';
 
 const SEED_ADMIN_USER: User = {
   id: SEED_ADMIN_USER_ID,
@@ -511,14 +532,7 @@ class MemorySessionsRepo implements SessionsRepo {
 class MemoryApiKeyRepo implements ApiKeyRepo {
   private keys: ApiKey[] = [];
 
-  constructor(
-    private readonly expirationSweeps: ExpirationSweepsRepo,
-    private readonly openaiResponsesUpstreamLinks: MemoryOpenAIResponsesUpstreamLinkRows,
-  ) {}
-
-  has(id: string): boolean {
-    return this.keys.some(key => key.id === id);
-  }
+  constructor(private readonly expirationSweeps: ExpirationSweepsRepo) {}
 
   private schedulePolicyChanges(previous: ApiKey, next: ApiKey): Promise<void> {
     const schedules: Promise<void>[] = [];
@@ -635,7 +649,6 @@ class MemoryApiKeyRepo implements ApiKeyRepo {
         this.expirationSweeps.schedule('responses', key.id, 0),
         this.expirationSweeps.schedule('dumps', key.id, 0),
       ]));
-      this.openaiResponsesUpstreamLinks.clear();
     } catch (error) {
       this.keys = previous;
       throw error;
@@ -780,7 +793,7 @@ class MemoryUsageRepo implements UsageRepo {
       return hourlyBuckets.has(bucket) ? hour : bucket;
     });
     return [...buckets.values()].map(bucketRecords => {
-      const partitioned = partitionTelemetryOverviewRecords(bucketRecords, {
+      const partitioned = partitionMonitoringOverviewRecords(bucketRecords, {
         keyId: {
           value: record => record.keyId,
           includeFacet: record => visibleKeyIds.has(record.keyId),
@@ -899,7 +912,7 @@ class MemoryWebSearchUsageRepo implements WebSearchUsageRepo {
   }
 }
 
-type StoredPerformanceRow = Omit<PerformanceTelemetryRecord, 'buckets'> & { bucketMap: Map<string, PerformanceBucketRow> };
+type StoredPerformanceRow = Omit<PerformanceMetricsRecord, 'buckets'> & { bucketMap: Map<string, PerformanceBucketRow> };
 
 const comparePerformanceRow = (a: StoredPerformanceRow, b: StoredPerformanceRow): number =>
   a.hour.localeCompare(b.hour)
@@ -912,7 +925,7 @@ const comparePerformanceRow = (a: StoredPerformanceRow, b: StoredPerformanceRow)
 const compareBucketRow = (a: PerformanceBucketRow, b: PerformanceBucketRow): number =>
   a.metric.localeCompare(b.metric) || a.lower - b.lower;
 
-const freezePerformanceRow = ({ bucketMap, ...rest }: StoredPerformanceRow): PerformanceTelemetryRecord => ({
+const freezePerformanceRow = ({ bucketMap, ...rest }: StoredPerformanceRow): PerformanceMetricsRecord => ({
   ...rest,
   buckets: [...bucketMap.values()].map(b => ({ ...b })).sort(compareBucketRow),
 });
@@ -1005,12 +1018,12 @@ class MemoryPerformanceRepo implements PerformanceRepo {
   }
 
   private partitionOverview(
-    authorized: readonly PerformanceTelemetryRecord[],
+    authorized: readonly PerformanceMetricsRecord[],
     filters: PerformanceOverviewQueryOptions['filters'],
     keyToUser: ReadonlyMap<string, number>,
     visibleKeyIds: ReadonlySet<string>,
   ) {
-    const partitioned = partitionTelemetryOverviewRecords(authorized, {
+    const partitioned = partitionMonitoringOverviewRecords(authorized, {
       model: { value: record => record.model },
       upstream: { value: record => record.upstream },
       operation: { value: record => record.operation },
@@ -1044,11 +1057,11 @@ class MemoryPerformanceRepo implements PerformanceRepo {
     };
   }
 
-  async listAll(): Promise<PerformanceTelemetryRecord[]> {
+  async listAll(): Promise<PerformanceMetricsRecord[]> {
     return [...this.summaries.values()].sort(comparePerformanceRow).map(freezePerformanceRow);
   }
 
-  async set(record: PerformanceTelemetryRecord): Promise<void> {
+  async set(record: PerformanceMetricsRecord): Promise<void> {
     const key = this.rowKey(record);
     const { buckets, ...dims } = record;
     const bucketMap = new Map(buckets.map(b => [`${b.metric}\0${b.lower}`, { ...b }] as const));
@@ -1313,21 +1326,6 @@ class MemoryUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo {
     return Promise.resolve(deleted);
   }
 
-  deleteByResponseId(
-    upstreamId: string,
-    apiKeyId: string,
-    responseId: string,
-  ): Promise<number> {
-    let deleted = 0;
-    for (const [k, row] of this.rows) {
-      if (row.upstreamId === upstreamId && row.apiKeyId === apiKeyId && row.responseId === responseId) {
-        this.rows.delete(k);
-        deleted += 1;
-      }
-    }
-    return Promise.resolve(deleted);
-  }
-
   deleteExpiredBatch(nowMs: number, limit: number): Promise<number> {
     const expired = [...this.rows.entries()]
       .filter(([, row]) => row.expiresAt <= nowMs)
@@ -1342,7 +1340,6 @@ class MemoryUpstreamRepo implements UpstreamRepo {
   constructor(
     private readonly shared: MemoryUpstreamStore,
     private readonly backoffs: MemoryProxyBackoffRows,
-    private readonly openaiResponsesUpstreamLinks: MemoryOpenAIResponsesUpstreamLinkRows,
   ) {}
 
   has(id: string): boolean {
@@ -1377,22 +1374,21 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     return Promise.resolve(found ? cloneUpstreamRecord(found) : null);
   }
 
-  listDueModelsRefresh(revision: number, nowMs: number): Promise<DueModelsRefreshCandidate[]> {
-    const staleBefore = nowMs - AUTOMATIC_REFRESH_INTERVAL_MS;
-    const due: DueModelsRefreshCandidate[] = [];
-    for (const record of this.sorted()) {
-      if (!record.enabled) continue;
-      if (record.modelsCache.lastError !== null && modelsRefreshRetryAt(record.modelsCache.lastError) > nowMs) continue;
-      const isDue = record.modelsCache.revision !== revision
-        || record.modelsCache.fetchedAt === null
-        || (record.modelsCache.fetchedAt <= staleBefore && upstreamRequiresNetworkForModels(record));
-      if (!isDue) continue;
-      due.push({
-        id: record.id,
-        version: record.version,
-      });
-    }
-    return Promise.resolve(due);
+  listEnabledModelsCacheRows(): Promise<EnabledUpstreamModelsCacheRow[]> {
+    return Promise.resolve(
+      this.sorted()
+        .filter(record => record.enabled)
+        .map(record => {
+          const cloned = cloneUpstreamRecord(record);
+          return {
+            id: cloned.id,
+            version: cloned.version,
+            kind: cloned.kind,
+            config: cloned.config,
+            modelsCache: cloned.modelsCache,
+          };
+        }),
+    );
   }
 
   async reorder(
@@ -1474,7 +1470,6 @@ class MemoryUpstreamRepo implements UpstreamRepo {
       this.shared.models.delete(id);
       this.shared.manualModels.delete(id);
       this.backoffs.deleteWhere(row => row.upstreamId === id);
-      this.openaiResponsesUpstreamLinks.deleteWhere(row => row.upstreamId === id);
     }
     return Promise.resolve(deleted);
   }
@@ -1484,7 +1479,6 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     this.shared.models.clear();
     this.shared.manualModels.clear();
     this.backoffs.clear();
-    this.openaiResponsesUpstreamLinks.clear();
     return Promise.resolve();
   }
 
@@ -1515,7 +1509,7 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     existing.modelsCache = {
       ...existing.modelsCache,
       lastError: {
-        message: storedModelErrorMessage(error.message),
+        message: error.message,
         at: error.at,
         failureCount: previousCount + 1,
       },
@@ -1542,7 +1536,7 @@ class MemoryUpstreamModelsRepo implements UpstreamModelsRepo {
   }): Promise<ResolvedUpstreamModelMatch[]> {
     const modelIds = [...new Set(input.modelIds.filter(id => id.length > 0))];
     if (modelIds.length === 0) return Promise.resolve([]);
-    if (input.upstreamIds !== null && input.upstreamIds.length === 0) return Promise.resolve([]);
+    if (input.upstreamIds?.length === 0) return Promise.resolve([]);
 
     const modelIdSet = new Set(modelIds);
     const orderedUpstreams = this.sortedUpstreams(input.upstreamIds);
@@ -1770,22 +1764,42 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     return Promise.resolve(rows.toSorted(compareOpenAIResponsesItemsByFreshness));
   }
 
+  private async hasherForApiKeyId(
+    cache: Map<string, OpenAIResponsesContentHasher>,
+    apiKeyId: string,
+    missingMessage: string,
+  ): Promise<OpenAIResponsesContentHasher> {
+    let hasher = cache.get(apiKeyId);
+    if (hasher === undefined) {
+      const apiKey = await this.apiKeys.getById(apiKeyId);
+      if (apiKey === null) throw new Error(missingMessage);
+      hasher = createOpenAIResponsesContentHasher(apiKey.serverSecret);
+      cache.set(apiKeyId, hasher);
+    }
+    return hasher;
+  }
+
   async insertMany(
     items: readonly StoredOpenAIResponsesItem[],
     earliestVisibleCutoff: number,
-    polyHashKey: PolyHashKey,
   ): Promise<void> {
     const quantizedItems = items.map(item => ({
       ...item,
       refreshedAt: quantizeOpenAIResponsesRefreshedAt(item.refreshedAt),
     }));
+    const hashers = new Map<string, OpenAIResponsesContentHasher>();
     const pending = new Map<string, StoredOpenAIResponsesItem>();
     const dueByApiKey = new Map<string, number>();
     for (const item of quantizedItems) {
+      const hasher = await this.hasherForApiKeyId(
+        hashers,
+        item.apiKeyId,
+        `OpenAI Responses item disappeared after insert: ${item.id}`,
+      );
       const key = scopedOpenAIResponsesKey(item.apiKeyId, item.id);
       const existing = pending.get(key) ?? this.store.get(key);
       if (existing !== undefined && existing.refreshedAt >= earliestVisibleCutoff) {
-        assertSameStoredOpenAIResponsesItem(item, existing, polyHashKey);
+        hasher.assertSameItem(item, existing);
       } else {
         pending.set(key, item);
       }
@@ -1819,7 +1833,6 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     items: readonly StoredOpenAIResponsesItem[],
     refreshedAt: number,
     earliestVisibleCutoff: number,
-    polyHashKey: PolyHashKey,
   ): Promise<void> {
     const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
     const existing = items.map(item => this.store.get(scopedOpenAIResponsesKey(item.apiKeyId, item.id)));
@@ -1828,9 +1841,15 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     if (missingIndex !== -1) {
       throw new Error(`OpenAI Responses item disappeared before retention refresh: ${items[missingIndex].id}`);
     }
+    const hashers = new Map<string, OpenAIResponsesContentHasher>();
     const dueByApiKey = new Map<string, number>();
     for (let index = 0; index < existing.length; index += 1) {
-      assertSameStoredOpenAIResponsesItem(items[index], existing[index]!, polyHashKey);
+      const hasher = await this.hasherForApiKeyId(
+        hashers,
+        items[index].apiKeyId,
+        `OpenAI Responses item disappeared before retention refresh: ${items[index].id}`,
+      );
+      hasher.assertSameItem(items[index], existing[index]!);
       const nextRefreshedAt = Math.max(existing[index]!.refreshedAt, quantizedRefreshedAt);
       const dueAt = await openaiResponsesCleanupDueAt(this.apiKeys, this.clientSettings, items[index].apiKeyId, nextRefreshedAt);
       dueByApiKey.set(items[index].apiKeyId, Math.min(dueByApiKey.get(items[index].apiKeyId) ?? dueAt, dueAt));
@@ -1849,56 +1868,6 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
       for (const [key, item] of previous) this.store.set(key, item);
       throw error;
     }
-  }
-
-  async verifyManyByIds(
-    apiKeyId: string,
-    ids: readonly string[],
-    earliestVisibleCutoff: number,
-  ): Promise<{ readonly minRefreshedAt: number } | null> {
-    const unique = [...new Set(ids)];
-    if (unique.length === 0) {
-      throw new RangeError('verifyManyByIds requires at least one item id');
-    }
-    const existing = unique.map(id => this.store.get(scopedOpenAIResponsesKey(apiKeyId, id)));
-    if (existing.some(item => item === undefined || item.refreshedAt < earliestVisibleCutoff)) {
-      return null;
-    }
-    const present = existing as StoredOpenAIResponsesItem[];
-    return { minRefreshedAt: Math.min(...present.map(item => item.refreshedAt)) };
-  }
-
-  async refreshManyByIds(
-    apiKeyId: string,
-    ids: readonly string[],
-    refreshedAt: number,
-    earliestVisibleCutoff: number,
-  ): Promise<{ readonly minRefreshedAt: number } | null> {
-    const unique = [...new Set(ids)];
-    if (unique.length === 0) {
-      throw new RangeError('refreshManyByIds requires at least one item id');
-    }
-    const quantizedRefreshedAt = quantizeOpenAIResponsesRefreshedAt(refreshedAt);
-
-    const existing = unique.map(id => this.store.get(scopedOpenAIResponsesKey(apiKeyId, id)));
-    if (existing.some(item => item === undefined || item.refreshedAt < earliestVisibleCutoff)) {
-      return null;
-    }
-    const present = existing as StoredOpenAIResponsesItem[];
-    const previous = new Map(present.map(row =>
-      [scopedOpenAIResponsesKey(row.apiKeyId, row.id), cloneStoredOpenAIResponsesItem(row)] as const));
-    for (const item of present) {
-      if (item.refreshedAt < quantizedRefreshedAt) item.refreshedAt = quantizedRefreshedAt;
-    }
-    const minNextRefreshedAt = Math.min(...present.map(item => item.refreshedAt));
-    const dueAt = await openaiResponsesCleanupDueAt(this.apiKeys, this.clientSettings, apiKeyId, minNextRefreshedAt);
-    try {
-      await this.expirationSweeps.schedule('responses', apiKeyId, dueAt);
-    } catch (error) {
-      for (const [key, item] of previous) this.store.set(key, item);
-      throw error;
-    }
-    return { minRefreshedAt: minNextRefreshedAt };
   }
 
   async deleteExpiredBatch(apiKeyId: string, now: number, limit: number): Promise<number> {
@@ -1936,12 +1905,7 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
     private readonly apiKeys: ApiKeyRepo,
     private readonly clientSettings: ClientSettingsRepo,
     private readonly expirationSweeps: ExpirationSweepsRepo,
-    private readonly openaiResponsesUpstreamLinks: MemoryOpenAIResponsesUpstreamLinkRows,
   ) {}
-
-  has(apiKeyId: string, id: string): boolean {
-    return this.store.has(scopedOpenAIResponsesKey(apiKeyId, id));
-  }
 
   listStoredApiKeyIds(): string[] {
     return [...new Set([...this.store.values()].map(row => row.apiKeyId))];
@@ -1987,9 +1951,6 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
         || snapshot.refreshedAt < openaiResponsesStateCutoff(now, retentionSeconds)
       ) {
         this.store.delete(key);
-        this.openaiResponsesUpstreamLinks.deleteWhere(
-          row => row.apiKeyId === snapshot.apiKeyId && row.downstreamResponseId === snapshot.id,
-        );
         changes += 1;
       }
     }
@@ -2003,70 +1964,7 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
 
   deleteAll(): Promise<void> {
     this.store.clear();
-    this.openaiResponsesUpstreamLinks.clear();
     return Promise.resolve();
-  }
-}
-
-// Shared by the api-key, upstream, and snapshot repos so their deletes cascade
-// the way the SQL foreign keys on responses_upstream_links do.
-class MemoryOpenAIResponsesUpstreamLinkRows extends Map<string, StoredOpenAIResponsesUpstreamLink> {
-  deleteWhere(predicate: (row: StoredOpenAIResponsesUpstreamLink) => boolean): void {
-    for (const [key, row] of this) if (predicate(row)) this.delete(key);
-  }
-}
-
-class MemoryOpenAIResponsesUpstreamLinksRepo implements OpenAIResponsesUpstreamLinksRepo {
-  constructor(
-    private readonly rows: MemoryOpenAIResponsesUpstreamLinkRows,
-    private readonly apiKeys: MemoryApiKeyRepo,
-    private readonly upstreams: MemoryUpstreamRepo,
-    private readonly snapshots: MemoryOpenAIResponsesSnapshotsRepo,
-  ) {}
-
-  private key(apiKeyId: string, downstreamResponseId: string): string {
-    return `${apiKeyId}\0${downstreamResponseId}`;
-  }
-
-  lookup(
-    apiKeyId: string,
-    downstreamResponseId: string,
-    nowMs: number,
-  ): Promise<StoredOpenAIResponsesUpstreamLink | null> {
-    const row = this.rows.get(this.key(apiKeyId, downstreamResponseId));
-    if (row === undefined || row.expiresAt <= nowMs) return Promise.resolve(null);
-    return Promise.resolve({ ...row });
-  }
-
-  insert(record: StoredOpenAIResponsesUpstreamLink): Promise<void> {
-    if (
-      !this.apiKeys.has(record.apiKeyId)
-      || !this.upstreams.has(record.upstreamId)
-      || !this.snapshots.has(record.apiKeyId, record.downstreamResponseId)
-    ) {
-      return Promise.reject(new Error('FOREIGN KEY constraint failed'));
-    }
-    const k = this.key(record.apiKeyId, record.downstreamResponseId);
-    if (this.rows.has(k)) {
-      return Promise.reject(new Error(
-        'UNIQUE constraint failed: responses_upstream_links.api_key_id, responses_upstream_links.downstream_response_id',
-      ));
-    }
-    this.rows.set(k, { ...record });
-    return Promise.resolve();
-  }
-
-  delete(apiKeyId: string, downstreamResponseId: string): Promise<boolean> {
-    return Promise.resolve(this.rows.delete(this.key(apiKeyId, downstreamResponseId)));
-  }
-
-  deleteExpiredBatch(nowMs: number, limit: number): Promise<number> {
-    const expired = [...this.rows.entries()]
-      .filter(([, row]) => row.expiresAt <= nowMs)
-      .toSorted(([, a], [, b]) => a.expiresAt - b.expiresAt)
-      .slice(0, limit);
-    for (const [k] of expired) this.rows.delete(k);
-    return Promise.resolve(expired.length);
   }
 }
 
@@ -2304,9 +2202,15 @@ class MemoryProxyBackoffRepo implements ProxyBackoffRepo {
     return `${proxyId}\0${upstreamId}`;
   }
 
-  recordDialFailure(proxyId: string, upstreamId: string, errorMessage: string): Promise<void> {
+  async recordDialFailure(
+    proxyId: string,
+    upstreamId: string,
+    errorMessage: string,
+    policy: ProxyDialBackoffPolicy,
+  ): Promise<void> {
+    const maxShift = proxyDialBackoffMaxShift(policy);
     if (!this.proxies.has(proxyId) || !this.upstreams.has(upstreamId)) {
-      return Promise.reject(new Error('FOREIGN KEY constraint failed'));
+      throw new Error('FOREIGN KEY constraint failed');
     }
     const k = this.key(proxyId, upstreamId);
     const now = Math.floor(Date.now() / 1000);
@@ -2316,26 +2220,22 @@ class MemoryProxyBackoffRepo implements ProxyBackoffRepo {
         proxyId,
         upstreamId,
         failCount: 1,
-        expiresAt: now + 60,
+        expiresAt: now + policy.initialDelaySeconds,
         lastError: errorMessage,
         lastErrorAt: now,
       });
-      return Promise.resolve();
+      return;
     }
     // Mirror the SQL UPSERT schedule (see SqlProxyBackoffRepo.recordDialFailure).
-    // The exponent is clamped at 6 to stay within JS's 32-bit signed shift
-    // semantics — `1 << 31` wraps to negative and would resolve `Math.min`
-    // to a far-past expiresAt, effectively voiding the backoff.
     const previousFailCount = existing.failCount;
     this.rows.set(k, {
       proxyId,
       upstreamId,
       failCount: previousFailCount + 1,
-      expiresAt: now + Math.min(60 * (1 << Math.min(previousFailCount, 6)), 3600),
+      expiresAt: now + Math.min(policy.maxDelaySeconds, policy.initialDelaySeconds * (2 ** Math.min(previousFailCount, maxShift))),
       lastError: errorMessage,
       lastErrorAt: now,
     });
-    return Promise.resolve();
   }
 
   recordDialSuccess(proxyId: string, upstreamId: string): Promise<void> {
@@ -2562,7 +2462,6 @@ export class InMemoryRepo implements Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: MemoryOpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: MemoryOpenAIResponsesSnapshotsRepo;
-  openaiResponsesUpstreamLinks: MemoryOpenAIResponsesUpstreamLinksRepo;
   upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;
@@ -2586,10 +2485,8 @@ export class InMemoryRepo implements Repo {
     this.expirationSweeps = new MemoryExpirationSweepsRepo();
     this.scheduledMaintenance = new MemoryScheduledMaintenanceRepo();
     const backoffRows = new MemoryProxyBackoffRows();
-    const linkRows = new MemoryOpenAIResponsesUpstreamLinkRows();
     const upstreamStore = new MemoryUpstreamStore();
-    const apiKeys = new MemoryApiKeyRepo(this.expirationSweeps, linkRows);
-    this.apiKeys = apiKeys;
+    this.apiKeys = new MemoryApiKeyRepo(this.expirationSweeps);
     this.usage = new MemoryUsageRepo(this.apiKeys);
     this.webSearchUsage = new MemoryWebSearchUsageRepo();
     this.performance = new MemoryPerformanceRepo(this.apiKeys);
@@ -2608,7 +2505,7 @@ export class InMemoryRepo implements Repo {
       await Promise.all(targets.map(keyId => this.expirationSweeps.schedule('responses', keyId, 0)));
     });
     this.webSearchConfig = new MemoryWebSearchConfigRepo();
-    const upstreams = new MemoryUpstreamRepo(upstreamStore, backoffRows, linkRows);
+    const upstreams = new MemoryUpstreamRepo(upstreamStore, backoffRows);
     const proxies = new MemoryProxyRepo(upstreams, backoffRows);
     this.upstreams = upstreams;
     this.upstreamModels = new MemoryUpstreamModelsRepo(upstreamStore);
@@ -2616,19 +2513,7 @@ export class InMemoryRepo implements Repo {
     this.proxyBackoffs = new MemoryProxyBackoffRepo(backoffRows, proxies, upstreams);
     this.modelAliases = new MemoryModelAliasesRepo();
     this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
-    const snapshots = new MemoryOpenAIResponsesSnapshotsRepo(
-      this.apiKeys,
-      this.clientSettings,
-      this.expirationSweeps,
-      linkRows,
-    );
-    this.openaiResponsesSnapshots = snapshots;
-    this.openaiResponsesUpstreamLinks = new MemoryOpenAIResponsesUpstreamLinksRepo(
-      linkRows,
-      apiKeys,
-      upstreams,
-      snapshots,
-    );
+    this.openaiResponsesSnapshots = new MemoryOpenAIResponsesSnapshotsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.upstreamResponsesState = new MemoryUpstreamResponsesStateRepo();
     this.spilledFiles = new MemorySpilledFilesRepo();
     this.agentSetup = new MemoryAgentSetupRepo();

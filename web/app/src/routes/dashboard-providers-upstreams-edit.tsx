@@ -1,12 +1,12 @@
 import { redirect } from 'react-router';
 
+import { api, callApi } from '../api/client';
+import { loadEditorAux } from '../components/upstream-editor/data';
+import { UpstreamEditorPage } from '../components/upstream-editor/page';
 import type { Route } from './+types/dashboard-providers-upstreams-edit';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
-import { api, callApi } from '../api/client';
-import { loadEditorAux } from '../components/upstream-editor/data';
-import { UpstreamEditorPage } from '../components/upstream-editor/page';
 
 export const handle = dashboardWorkspaceHandle;
 
@@ -17,11 +17,11 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
     throw redirect('/dashboard/providers/upstreams?missing=1');
   }
   if (recordResult.error) throw new Error(recordResult.error.message);
-  if (recordResult.data.editLevel === 'off' && !recordResult.data.audit) throw redirect('/dashboard/providers/upstreams');
+  if (recordResult.data.editLevel === 'off' && !recordResult.data.view) throw redirect('/dashboard/providers/upstreams');
   const aux = await loadEditorAux(params.id);
   return {
     ...aux,
-    audit: recordResult.data.audit,
+    view: recordResult.data.view,
     editLevel: recordResult.data.editLevel,
     record: recordResult.data,
     discovered: recordResult.data.cachedModels,

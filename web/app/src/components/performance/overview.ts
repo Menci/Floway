@@ -1,6 +1,6 @@
-import { parseDashboardRange, serializeDashboardRange, type DashboardRange } from '../telemetry/dashboard-time';
-import { clearGroupedTelemetryFilters } from '../telemetry/filter-state';
-import { parseHiddenSeries, serializeHiddenSeries } from '../telemetry/hidden-series-url';
+import { parseDashboardRange, serializeDashboardRange, type DashboardRange } from '../monitoring/dashboard-time';
+import { clearGroupedMonitoringFilters } from '../monitoring/filter-state';
+import { parseHiddenSeries, serializeHiddenSeries } from '../monitoring/hidden-series-url';
 import { oneOf, repeatedValues } from '@floway-dev/web-lib';
 
 export type PerformanceRange = DashboardRange;
@@ -128,7 +128,7 @@ export const resolvePerformanceGroup = (
 export const parsePerformanceUrlState = (search: URLSearchParams): PerformanceUrlState => {
   const metric = oneOf(search.get('m'), ['ttft', 'tokPerSec'], 'ttft');
   const groupBy = oneOf(search.get('g'), performanceGroupByValues, 'model');
-  const filters = clearGroupedTelemetryFilters({
+  const filters = clearGroupedMonitoringFilters({
     model: repeatedValues(search, 'fm'), upstream: repeatedValues(search, 'fu'), operation: repeatedValues(search, 'fo'),
     runtimeLocation: repeatedValues(search, 'fr'), userId: repeatedValues(search, 'fusr'), keyId: repeatedValues(search, 'fk'),
   }, groupBy);
@@ -184,7 +184,7 @@ export const normalizePerformanceDimensionsForRuntime = <State extends Performan
     state: {
       ...state,
       groupBy,
-      filters: groupedByRegion ? clearGroupedTelemetryFilters(filtersWithoutRegion, groupBy) : filtersWithoutRegion,
+      filters: groupedByRegion ? clearGroupedMonitoringFilters(filtersWithoutRegion, groupBy) : filtersWithoutRegion,
       hidden: groupedByRegion ? [] : state.hidden,
     },
   };

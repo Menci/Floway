@@ -1,17 +1,17 @@
 import type { accessRecordBody, reorderAccessRecordsBody, resolveAccessBody } from '../schemas.ts';
-import {
-  canAuditPrincipal,
-  hasPermissionAuditTarget,
-  loadPermissionAuditContext,
-  type PermissionAuditContext,
-  permissionAuditVisiblePrincipals,
-} from './permission-audit.ts';
 import { userToAdminWire } from '../users/wire.ts';
+import {
+  canViewPrincipal,
+  hasPermissionViewTarget,
+  loadPermissionViewContext,
+  type PermissionViewContext,
+  permissionViewVisiblePrincipals,
+} from './permission-view.ts';
 import { resolveEffectiveAssignments, AccessRecordConflictError } from '@floway-dev/gateway-access-control';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { type AuthedContext, type CtxWithJson, userFromContext } from '@floway-dev/gateway-runtime';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
 
 const parseRecordId = (raw: string): number | null => {
   const id = Number(raw);
@@ -27,16 +27,16 @@ const principalError = async (input: AccessRecordInput): Promise<string | null> 
 };
 
 const loadPermissionSnapshot = async (c: AuthedContext): Promise<{
-  context: PermissionAuditContext;
+  context: PermissionViewContext;
   visibleRecords: AccessRecord[];
 } | null> => {
-  const context = await loadPermissionAuditContext(userFromContext(c));
-  if (!hasPermissionAuditTarget(context)) return null;
-  const visibleRecords = await getRepo().accessRecords.listByPrincipals(permissionAuditVisiblePrincipals(context));
+  const context = await loadPermissionViewContext(userFromContext(c));
+  if (!hasPermissionViewTarget(context)) return null;
+  const visibleRecords = await getRepo().accessRecords.listByPrincipals(permissionViewVisiblePrincipals(context));
   return { context, visibleRecords };
 };
 
-const projectPermissionDirectory = async (context: PermissionAuditContext, records: readonly AccessRecord[], admin: boolean) => {
+const projectPermissionDirectory = async (context: PermissionViewContext, records: readonly AccessRecord[], admin: boolean) => {
   const renderUserIds = new Set(admin ? context.directory.users.map(user => user.id) : context.userIds);
   const renderGroupIds = new Set(admin ? context.directory.groups.map(group => group.id) : context.groupIds);
   if (!admin) {
@@ -90,12 +90,12 @@ const permissionUpstreamOptions = async (visibleRecords: readonly AccessRecord[]
 
 export const listAccessRecords = async (c: AuthedContext) => {
   const snapshot = await loadPermissionSnapshot(c);
-  return snapshot === null ? c.json({ error: 'Permission audit access required' }, 403) : c.json(snapshot.visibleRecords);
+  return snapshot === null ? c.json({ error: 'Permission view access required' }, 403) : c.json(snapshot.visibleRecords);
 };
 
 export const getPermissionsData = async (c: AuthedContext) => {
   const snapshot = await loadPermissionSnapshot(c);
-  if (snapshot === null) return c.json({ error: 'Permission audit access required' }, 403);
+  if (snapshot === null) return c.json({ error: 'Permission view access required' }, 403);
   const admin = userFromContext(c).isAdmin;
   const upstreams = await permissionUpstreamOptions(snapshot.visibleRecords, admin);
   const directory = await projectPermissionDirectory(snapshot.context, snapshot.visibleRecords, admin);
@@ -116,13 +116,13 @@ export const createAccessRecord = async (c: CtxWithJson<typeof accessRecordBody>
 
 export const updateAccessRecord = async (c: CtxWithJson<typeof accessRecordBody>) => {
   const id = parseRecordId(c.req.param('id')!);
-  if (id === null) return c.json({ error: 'invalid access record id' }, 400);
+  if (id === null) return c.json({ error: 'Invalid permission rule ID' }, 400);
   const input = c.req.valid('json');
   const error = await principalError(input);
   if (error) return c.json({ error }, 400);
   try {
     const record = await getRepo().accessRecords.replace(id, input);
-    return record ? c.json(record) : c.json({ error: 'access record not found' }, 404);
+    return record ? c.json(record) : c.json({ error: 'Permission rule not found' }, 404);
   } catch (cause) {
     if (cause instanceof AccessRecordConflictError) return c.json({ error: cause.message }, 409);
     throw cause;
@@ -131,17 +131,17 @@ export const updateAccessRecord = async (c: CtxWithJson<typeof accessRecordBody>
 
 export const deleteAccessRecord = async (c: AuthedContext) => {
   const id = parseRecordId(c.req.param('id')!);
-  if (id === null) return c.json({ error: 'invalid access record id' }, 400);
+  if (id === null) return c.json({ error: 'Invalid permission rule ID' }, 400);
   return await getRepo().accessRecords.delete(id)
     ? c.json({ ok: true })
-    : c.json({ error: 'access record not found' }, 404);
+    : c.json({ error: 'Permission rule not found' }, 404);
 };
 
 export const resolveAccess = async (c: CtxWithJson<typeof resolveAccessBody>) => {
   const { principal, scope, excludeRecordId } = c.req.valid('json');
   const repo = getRepo();
   const actor = userFromContext(c);
-  if (!await canAuditPrincipal(actor, principal)) {
+  if (!await canViewPrincipal(actor, principal)) {
     return c.json({ error: 'Principal not found' }, 404);
   }
   const subject = principal.kind === 'user' ? await repo.users.getById(principal.id) : await repo.groups.getById(principal.id);
@@ -166,9 +166,9 @@ export const reorderAccessRecords = async (c: CtxWithJson<typeof reorderAccessRe
   const { expectedIds, ids } = c.req.valid('json');
   const repo = getRepo();
   const first = await repo.accessRecords.getById(expectedIds[0]!);
-  if (first?.scope.kind !== 'upstreamModel') return c.json({ error: 'Rules do not belong to a model-pattern reorder segment.' }, 409);
+  if (first?.scope.kind !== 'upstreamModel') return c.json({ error: 'Only model-level rules within the same upstream can be reordered.' }, 409);
   const records = await repo.accessRecords.reorderModel(first.scope.upstreamId, expectedIds, ids);
   return records === null
-    ? c.json({ error: 'Rules changed or cross a fixed priority boundary. Refresh before reordering.' }, 409)
+    ? c.json({ error: 'Rules changed since last load. Refresh and try reordering again.' }, 409)
     : c.json({ records });
 };

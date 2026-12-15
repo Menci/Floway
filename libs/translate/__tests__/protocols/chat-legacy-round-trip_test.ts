@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest';
 
-import { toOpenAIResponsesInputItems } from './helpers.ts';
 import { computeAnthropicMessagesTurnDigest, createAnthropicMessagesSidecarBlock } from '../../src/protocols/anthropic-messages/as-source/round-trip.ts';
 import { openaiChatCompletionsTargetProtocol } from '../../src/protocols/openai-chat-completions/as-target.ts';
 import { encodeRoundTripSidecar } from '../../src/round-trip/sidecar.ts';
@@ -8,6 +7,7 @@ import { TranslateInputException } from '../../src/shared/input-error.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { iterate } from '../shared/iterables.ts';
 import { expectTrip } from '../trip.ts';
+import { toOpenAIResponsesInputItems } from './helpers.ts';
 import { collectAnthropicMessagesProtocolEventsToResult, type AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { doneFrame, eventFrame, type ProtocolFrame, type TextValue } from '@floway-dev/protocols/common';
 import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';

@@ -25,7 +25,7 @@ describe('what an import reports it took', () => {
   // English shape showing through.
   it('reads as Chinese under zh-Hans', async () => {
     await setLanguage('zh-Hans');
-    expect(summary({ users: 1, usage: 18309 })).toBe('1 个用户和18,309 条使用记录');
+    expect(summary({ users: 1, usage: 18309 })).toBe('1 个用户和18,309 条用量记录');
     expect(summary({ users: 1, apiKeys: 8, upstreams: 3 })).toBe('1 个用户、8 个 API 密钥和3 个上游');
   });
 });

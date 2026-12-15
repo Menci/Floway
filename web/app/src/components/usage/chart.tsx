@@ -1,10 +1,10 @@
 import { AreaChart, LineChart, type CustomizedCalloutData } from '@fluentui/react-charts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 
+import { useTranslation } from '../../i18n/translation';
+import type { ChartBucket } from '../monitoring/dashboard-time';
 import { hasUsageCallout, UsageChartCallout } from './callout';
 import type { CalloutPoint, UsageChartModel } from './types';
-import { useTranslation } from '../../i18n/translation';
-import type { ChartBucket } from '../telemetry/dashboard-time';
 import { AssumedChartHover, chartHoverPointer, ChartHost, chartMargins, chartPlotWidth, chartTickCount, chartTickValues, FluentChartPointMarkers, formatAxisDate, LinkedChartAssumedHover, nearestChartPoint, useChartFrame, useLinkedChartHover, visibleSeriesData, type ChartHoverPointer } from '@floway-dev/web-charts';
 import { fluentComponents } from '@floway-dev/web-winui';
 

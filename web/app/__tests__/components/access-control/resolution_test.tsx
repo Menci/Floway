@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import type { AccessRecord } from '../../../src/api/types';
 import { resolveAccess } from '../../../src/components/access-control/resolution';
 import type { AccessPrincipal, AccessScope } from '@floway-dev/gateway-access-control';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 
 const scope: AccessScope = { kind: 'upstream', upstreamId: 'up_a' };
 const row = (id: number, principal: AccessPrincipal, recordScope: AccessScope, values: AccessRecord['values'], sortOrder = id): AccessRecord => ({
@@ -20,28 +20,28 @@ test('resolveAccess computes values, applicable records, and decisions for users
   const records: AccessRecord[] = [
     row(1, { kind: 'group', id: 3 }, { kind: 'upstreams' }, { 'Model.Use': true, 'Upstream.Edit': 'models' }, 0),
     row(2, { kind: 'user', id: 2 }, scope, { 'Model.Use': false }, 0),
-    row(3, { kind: 'group', id: 3 }, { kind: 'self' }, { 'Permission.Audit': true }, 0),
-    row(4, { kind: 'group', id: 4 }, { kind: 'upstreams' }, { 'Upstream.Audit': true }, 0),
+    row(3, { kind: 'group', id: 3 }, { kind: 'self' }, { 'Permission.View': true }, 0),
+    row(4, { kind: 'group', id: 4 }, { kind: 'upstreams' }, { 'Upstream.View': true }, 0),
   ];
 
   const excluded = resolveAccess({ data, excludeRecordId: 2, principal: { kind: 'user', id: 2 }, records, scope })!;
-  expect(excluded.values).toEqual({ 'Model.Use': true, 'Upstream.Audit': false, 'Upstream.Edit': 'models' });
+  expect(excluded.values).toEqual({ 'Model.Use': true, 'Upstream.View': false, 'Upstream.Edit': 'models' });
   expect(excluded.records.map(record => record.id)).toEqual([1]);
 
   const effective = resolveAccess({ data, principal: { kind: 'user', id: 2 }, records, scope })!;
-  expect(effective.values).toEqual({ 'Model.Use': false, 'Upstream.Audit': false, 'Upstream.Edit': 'models' });
+  expect(effective.values).toEqual({ 'Model.Use': false, 'Upstream.View': false, 'Upstream.Edit': 'models' });
   expect(effective.decisions).toEqual([
     { recordId: 1, permissions: { 'Model.Use': { kind: 'overridden', by: records[1] }, 'Upstream.Edit': { kind: 'effective' } } },
     { recordId: 2, permissions: { 'Model.Use': { kind: 'effective' } } },
   ]);
 
   const selfUser = resolveAccess({ data, principal: { kind: 'user', id: 2 }, records, scope: { kind: 'user', userId: 2 } })!;
-  expect(selfUser.values).toEqual({ 'User.Audit': true, 'Permission.Audit': true });
+  expect(selfUser.values).toEqual({ 'User.ViewStats': true, 'Permission.View': true });
   expect(selfUser.records.map(record => record.id)).toEqual([3]);
 
   const admin = resolveAccess({ data, principal: { kind: 'user', id: 1 }, records, scope })!;
   expect(admin).toEqual({
-    values: { 'Model.Use': true, 'Upstream.Audit': true, 'Upstream.Edit': 'full' },
+    values: { 'Model.Use': true, 'Upstream.View': true, 'Upstream.Edit': 'full' },
     records: [],
     decisions: [],
   });
@@ -68,7 +68,7 @@ test('resolveAccess matches gateway precedence for personal overrides, group uni
     ],
     scope,
   })!;
-  expect(combined.values).toEqual({ 'Model.Use': false, 'Upstream.Audit': false, 'Upstream.Edit': 'full' });
+  expect(combined.values).toEqual({ 'Model.Use': false, 'Upstream.View': false, 'Upstream.Edit': 'full' });
   expect(combined.decisions.find(row => row.recordId === 1)!.permissions).toEqual({
     'Model.Use': { kind: 'overridden', by: expect.objectContaining({ id: 3 }) },
     'Upstream.Edit': { kind: 'effective' },
@@ -100,7 +100,7 @@ test('resolveAccess matches gateway precedence for personal overrides, group uni
   expect(resolveAccess({
     data,
     principal: { kind: 'user', id: 2 },
-    records: [row(1, { kind: 'group', id: 3 }, { kind: 'group', groupId: 3 }, { 'Permission.Audit': true })],
+    records: [row(1, { kind: 'group', id: 3 }, { kind: 'group', groupId: 3 }, { 'Permission.View': true })],
     scope: { kind: 'user', userId: 2 },
-  })!.values).toEqual({ 'User.Audit': true, 'Permission.Audit': false });
+  })!.values).toEqual({ 'User.ViewStats': true, 'Permission.View': false });
 });

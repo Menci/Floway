@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { buildMockUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 
-it('scopes upstream subscription history to Upstream.Audit and validates query intervals', async () => {
+it('scopes upstream subscription history to Upstream.View and validates query intervals', async () => {
   const { repo, apiKey } = await setupAppTest();
   const headers = { 'x-api-key': apiKey.key };
   await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id: 'historical', sortOrder: 0 }));
@@ -12,7 +12,7 @@ it('scopes upstream subscription history to Upstream.Audit and validates query i
     principal: { kind: 'user', id: apiKey.userId },
     scope: { kind: 'upstream', upstreamId: 'historical' },
     sortOrder: 0,
-    values: { 'Upstream.Audit': true },
+    values: { 'Upstream.View': true },
   });
   expect((await requestApp('/api/upstream-metrics?upstream_id=historical&start=0&end=60000&step=60000', { headers })).status).toBe(200);
   await repo.upstreams.delete('historical');

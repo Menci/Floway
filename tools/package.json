@@ -13,24 +13,25 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/gateway-repo": "workspace:*",
-    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/gateway-catalog": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-claude-code": "workspace:*",
     "@floway-dev/upstream-chatgpt": "workspace:*",
     "@floway-dev/upstream-copilot": "workspace:*",
     "@floway-dev/upstream-kimi-code": "workspace:*",
     "@floway-dev/upstream-ollama": "workspace:*",
-    "fflate": "^0.8.3",
+    "fflate": "^0.8.4",
     "jsonc-parser": "^3.3.1",
-    "tsx": "^4",
-    "yaml": "^2.9.0"
+    "tsx": "^4.23.16",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*",
     "@types/node": "^26",
-    "typescript": "^5.9.3",
-    "vitest": "4.1.10",
-    "wrangler": "^4.81.0"
+    "oxc-parser": "^0.163.0",
+    "typescript": "^7.0.2",
+    "vitest": "5.1.2",
+    "wrangler": "^4.173.1"
   }
 }

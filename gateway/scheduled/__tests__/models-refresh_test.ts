@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { scheduleModelsCacheRefreshes } from '../src/models-refresh.ts';
-import { initRepo, MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
+import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { buildMockUpstreamRecord, mockModelsResponse } from '@floway-dev/gateway-runtime/testing';
 import { initSocketDial } from '@floway-dev/platform';

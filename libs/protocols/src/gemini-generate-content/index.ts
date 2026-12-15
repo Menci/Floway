@@ -1,5 +1,4 @@
 import type { TextValue } from '../common/lazy-text.ts';
-import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 
 // Developer REST wire types; SDK-only and Vertex-only configuration stay outside this contract.
 // https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
@@ -17,17 +16,11 @@ export interface GeminiGenerateContentPayload<TText extends TextValue = string> 
   labels?: Record<string, string>;
   store?: boolean;
 }
-export interface GeminiGenerateContentPayloadEx<TText extends TextValue = string> extends Omit<GeminiGenerateContentPayload<TText>, 'contents'> {
-  contents: GeminiGenerateContentContentEx<TText>[];
-}
 export interface GeminiCountTokensPayload<TText extends TextValue = string> {
   contents?: GeminiGenerateContentContent<TText>[];
   generateContentRequest?: GeminiGenerateContentPayload<TText> & { model: string };
 }
 export interface GeminiGenerateContentContent<TText extends TextValue = string> { role?: 'user' | 'model' | (string & {}); parts?: GeminiGenerateContentPart<TText>[] }
-export interface GeminiGenerateContentContentEx<TText extends TextValue = string> extends Omit<GeminiGenerateContentContent<TText>, 'parts'> {
-  parts?: GeminiGenerateContentPartEx<TText>[];
-}
 export interface GeminiGenerateContentPartMetadata {
   thought?: boolean;
   thoughtSignature?: string;
@@ -62,7 +55,6 @@ export type GeminiGenerateContentPart<TText extends TextValue = string> = Gemini
   | { [Key in keyof GeminiGenerateContentPartData<TText>]-?: Required<Pick<GeminiGenerateContentPartData<TText>, Key>> & Partial<Record<Exclude<keyof GeminiGenerateContentPartData<TText>, Key>, never>> }[keyof GeminiGenerateContentPartData<TText>]
   | Partial<Record<keyof GeminiGenerateContentPartData<TText>, never>>
 );
-export type GeminiGenerateContentPartEx<TText extends TextValue = string> = GeminiGenerateContentPart<TText> & WithOpaqueBlobAffinity<'thoughtSignature'>;
 export interface GeminiGenerateContentSchema {
   type: string;
   format?: string; title?: string; description?: string; nullable?: boolean;
@@ -85,7 +77,7 @@ export interface GeminiGenerateContentGenerationConfig {
   audioTranscriptionConfig?: { languageCodes?: string[]; adaptationPhrases?: string[]; customVocabulary?: string[]; wordTimestamp?: boolean; diarization?: boolean; mode?: string; languageHints?: { languageCodes: string[] }; languageAuto?: Record<string, never> };
   responseFormat?: { text?: { mimeType?: string; schema?: unknown }; image?: { mimeType?: string; delivery?: string; aspectRatio?: string; imageSize?: string }; audio?: { mimeType?: string; sampleRate?: number; bitRate?: number; delivery?: string } };
 }
-export interface GeminiGenerateContentThinkingConfig { thinkingBudget?: number; thinkingLevel?: 'THINKING_LEVEL_UNSPECIFIED' | 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH' | (string & {}); includeThoughts?: boolean }
+export interface GeminiGenerateContentThinkingConfig { thinkingBudget?: number; thinkingLevel?: 'THINKING_LEVEL_UNSPECIFIED' | 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH' | 'EXTRA_HIGH' | 'MAX' | (string & {}); includeThoughts?: boolean }
 export interface GeminiGenerateContentFunctionCallingConfig { mode?: 'MODE_UNSPECIFIED' | 'AUTO' | 'NONE' | 'ANY' | 'VALIDATED' | (string & {}); allowedFunctionNames?: string[] }
 export interface GeminiGenerateContentToolConfig { functionCallingConfig?: GeminiGenerateContentFunctionCallingConfig; retrievalConfig?: { latLng?: { latitude?: number; longitude?: number }; languageCode?: string }; includeServerSideToolInvocations?: boolean }
 export interface GeminiGenerateContentToolGroup {
@@ -169,4 +161,3 @@ export {
 } from './stream.ts';
 
 export { geminiGenerateContentPartKind, hasGeminiGenerateContentPartData, type GeminiGenerateContentPartKind } from './part.ts';
-export { billableUsageFromGeminiGenerateContentEvent, billableUsageFromGeminiGenerateContentUsage } from './usage.ts';

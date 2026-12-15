@@ -8,9 +8,6 @@ import type { ApiKey, StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo
 import { createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, wrapSqlJsDatabase } from '@floway-dev/gateway-repo/testing';
 import { initFileStore } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
-import { deriveUpstreamResponsesPrefixHashKey } from '@floway-dev/upstream';
-
-const TEST_POLY_HASH_KEY = deriveUpstreamResponsesPrefixHashKey('expiration-sweeps-test-secret');
 
 afterEach(() => vi.useRealTimers());
 
@@ -82,9 +79,8 @@ test('one fair driver drains bounded OpenAI Responses and dump backlogs', async 
   await repo.openaiResponsesItems.insertMany(
     Array.from({ length: 150 }, (_, index) => responseItem(`msg-expired-${index}`, openaiResponsesExpiredAt)),
     0,
-    TEST_POLY_HASH_KEY,
   );
-  await repo.openaiResponsesItems.insertMany([responseItem('msg-current', now)], 0, TEST_POLY_HASH_KEY);
+  await repo.openaiResponsesItems.insertMany([responseItem('msg-current', now)], 0);
   for (let index = 0; index < 150; index += 1) {
     await dumps.put('key-a', dumpRecord(`01K00000000000000000${String(index).padStart(4, '0')}`, dumpExpiredAt));
   }
@@ -123,9 +119,8 @@ test('a partial hot key yields the current tick to another due key', async () =>
   await repo.openaiResponsesItems.insertMany(
     Array.from({ length: 450 }, (_, index) => responseItem(`msg-hot-${index}`, expiredAt, 'a-hot')),
     0,
-    TEST_POLY_HASH_KEY,
   );
-  await repo.openaiResponsesItems.insertMany([responseItem('msg-small', expiredAt, 'b-small')], 0, TEST_POLY_HASH_KEY);
+  await repo.openaiResponsesItems.insertMany([responseItem('msg-small', expiredAt, 'b-small')], 0);
   await repo.clientSettings.save('key', 'a-hot', { openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
   await repo.clientSettings.save('key', 'b-small', { openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
 
@@ -223,7 +218,7 @@ test('global and user retention reductions schedule and drain inherited API key 
   await repo.openaiResponsesItems.insertMany([
     responseItem('msg-inherit', twoDaysOld, 'key-inherit'),
     responseItem('msg-override', twoDaysOld, 'key-override'),
-  ], 0, TEST_POLY_HASH_KEY);
+  ], 0);
 
   await repo.clientSettings.save('global', 'global', { openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
   await sweepExpirations(now);

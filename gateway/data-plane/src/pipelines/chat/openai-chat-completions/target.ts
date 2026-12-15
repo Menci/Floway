@@ -1,7 +1,3 @@
-import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
-import { normalizeOpenAIChatCompletionsStreamStage } from './stages/normalize-stream.ts';
-import { shapeOpenAIChatCompletionsRequestStage } from './stages/shape-request.ts';
-import { shimOpenAIChatCompletionsCustomToolStage } from './stages/shim-custom-tool.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -13,6 +9,10 @@ import {
   CHAT_TARGET_REQUEST,
   isOpenAIChatCompletionsFirstOutputToken,
 } from '../common/index.ts';
+import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
+import { normalizeOpenAIChatCompletionsStreamStage } from './stages/normalize-stream.ts';
+import { shapeOpenAIChatCompletionsRequestStage } from './stages/shape-request.ts';
+import { shimOpenAIChatCompletionsCustomToolStage } from './stages/shim-custom-tool.ts';
 import { compose } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { protocolOpSpaces } from '@floway-dev/upstream';

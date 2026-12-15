@@ -1,17 +1,16 @@
 import { SqlExpirationSweepsRepo } from './expiration-sweeps-sql.ts';
 import { decodeAliasTargets, decodeAnnouncedMetadata, encodeAliasTargets, encodeAnnouncedMetadata } from './model-alias-codecs.ts';
+import { bucketForTtftMs, bucketForTpotUs } from './monitoring/performance-histogram.ts';
+import { querySqlPerformanceOverview } from './monitoring/performance-overview-sql.ts';
+import { querySqlPerformanceSlices } from './monitoring/performance-slices-sql.ts';
+import { querySqlUsageOverview } from './monitoring/usage-overview-sql.ts';
 import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses/state-sql.ts';
-import { SqlOpenAIResponsesUpstreamLinksRepo } from './openai-responses/upstream-links-sql.ts';
 import { SqlUpstreamResponsesStateRepo } from './openai-responses/upstream-state-sql.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { parseServerSecret } from './server-secret.ts';
 import { generateSessionToken } from './session-tokens.ts';
 import { SqlSpilledFilesRepo } from './spilled-files-sql.ts';
 import { runStatements } from './sql-batch.ts';
-import { bucketForTtftMs, bucketForTpotUs } from './telemetry/performance-histogram.ts';
-import { querySqlPerformanceOverview } from './telemetry/performance-overview-sql.ts';
-import { querySqlPerformanceSlices } from './telemetry/performance-slices-sql.ts';
-import { querySqlUsageOverview } from './telemetry/usage-overview-sql.ts';
 import type {
   AccessRecordsRepo,
   ApiKey,
@@ -31,12 +30,12 @@ import type {
   PerformanceSliceQuery,
   PerformanceRepo,
   ProxyBackoffRepo,
+  ProxyDialBackoffPolicy,
   ProxyRecord,
   ProxyRepo,
   Repo,
   OpenAIResponsesItemsRepo,
   OpenAIResponsesSnapshotsRepo,
-  OpenAIResponsesUpstreamLinksRepo,
   ScheduledMaintenanceRepo,
   SpilledFilesRepo,
   SiteSettings,
@@ -79,30 +78,41 @@ import {
   AgentSetupTokenCollisionError,
 } from '@floway-dev/gateway-agent-setup';
 import {
+  type AliasSelection,
+  type AnnouncedMetadata,
   assertWebSearchBackendName,
   compareApiKeysByName,
+  defaultUserPreferences,
   parsePerformanceOperation,
   parseStoredClientSettingsOverrides,
+  parseStoredUserPreferences,
   serializeClientSettingsOverrides,
+  serializeUserPreferences,
   usageMetricRows,
-} from '@floway-dev/gateway-contracts';
-import type {
-  ClientSettingsOverrideScope,
-  ClientSettingsOverrides,
-  PerformanceBucketRow,
-  PerformanceDimensions,
-  PerformanceMetric,
-  PerformanceOverviewResult,
-  PerformanceSample,
-  PerformanceTelemetryRecord,
-  UsageMetricRecord,
-  UsageOverviewResult,
-  UsageRecord,
-  WebSearchConfig,
-  WebSearchUsageRecord,
+  type ClientSettingsOverrideScope,
+  type ClientSettingsOverrides,
+  type PerformanceBucketRow,
+  type PerformanceDimensions,
+  type PerformanceMetric,
+  type PerformanceOverviewResult,
+  type PerformanceSample,
+  type PerformanceMetricsRecord,
+  type UsageMetricRecord,
+  type UsageOverviewResult,
+  type UsageRecord,
+  type UserPreferences,
+  type WebSearchConfig,
+  type WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import type { FileStore, SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
-import { addDecimalStrings, canonicalPricingSelectorKey, defaultUserPreferences, parseBillingMetric, parseModelKind, parseNonNegativeDecimalString, parsePricingSelectorKey, parseStoredUserPreferences, serializeUserPreferences, type AliasSelection, type AnnouncedMetadata, type UserPreferences } from '@floway-dev/protocols/common';
+import {
+  addDecimalStrings,
+  canonicalPricingSelectorKey,
+  parseBillingMetric,
+  parseNonNegativeDecimalString,
+  parsePricingSelectorKey,
+} from '@floway-dev/pricing';
+import { parseModelKind } from '@floway-dev/upstream-shared';
 
 interface ApiKeyRow {
   id: string;
@@ -1101,11 +1111,11 @@ class SqlPerformanceRepo implements PerformanceRepo {
     return querySqlPerformanceSlices(this.db, opts);
   }
 
-  async listAll(): Promise<PerformanceTelemetryRecord[]> {
+  async listAll(): Promise<PerformanceMetricsRecord[]> {
     return await this.rowsFor();
   }
 
-  async set(record: PerformanceTelemetryRecord): Promise<void> {
+  async set(record: PerformanceMetricsRecord): Promise<void> {
     const summaryStmt = this.upsertSummary(record, {
       requests: record.requests,
       ttft_samples_ok: record.ttftSamplesOk,
@@ -1165,13 +1175,13 @@ class SqlPerformanceRepo implements PerformanceRepo {
     ).bind(...performanceDimensionBinds(dims), metric, edges.lower, edges.upper);
   }
 
-  private async rowsFor(): Promise<PerformanceTelemetryRecord[]> {
+  private async rowsFor(): Promise<PerformanceMetricsRecord[]> {
     const { results: summaryRows } = await this.db.prepare(
       `SELECT hour, key_id, model, upstream, operation, runtime_location, requests, ttft_samples_ok, errors_with_output, errors_no_output, neutral, tpot_samples, ttft_ms_sum, tpot_us_sum
        FROM performance_summary ORDER BY hour`,
     ).all<PerformanceDimensionRow & { requests: number; ttft_samples_ok: number; errors_with_output: number; errors_no_output: number; neutral: number; tpot_samples: number; ttft_ms_sum: number; tpot_us_sum: number }>();
 
-    const records = new Map<string, Omit<PerformanceTelemetryRecord, 'buckets'> & { buckets: PerformanceBucketRow[] }>();
+    const records = new Map<string, Omit<PerformanceMetricsRecord, 'buckets'> & { buckets: PerformanceBucketRow[] }>();
     for (const row of summaryRows) {
       const dims = performanceDimensionsFromRow(row);
       records.set(performanceRecordKey(dims), {
@@ -1548,32 +1558,50 @@ const toProxyRecord = (row: ProxyRow): ProxyRecord => ({
   dialTimeoutSeconds: row.dial_timeout_seconds,
 });
 
+export const proxyDialBackoffMaxShift = (policy: ProxyDialBackoffPolicy): number =>
+  Math.ceil(Math.log2(policy.maxDelaySeconds / policy.initialDelaySeconds));
+
 class SqlProxyBackoffRepo implements ProxyBackoffRepo {
   constructor(private db: SqlDatabase) {}
 
-  async recordDialFailure(proxyId: string, upstreamId: string, errorMessage: string): Promise<void> {
+  async recordDialFailure(
+    proxyId: string,
+    upstreamId: string,
+    errorMessage: string,
+    policy: ProxyDialBackoffPolicy,
+  ): Promise<void> {
+    const maxShift = proxyDialBackoffMaxShift(policy);
     const now = Math.floor(Date.now() / 1000);
     // SQLite reads RHS column references at the start of the UPDATE, before
-    // the increment is applied. So `1 << fail_count` resolves against the
-    // pre-increment value, yielding the 60 * 2^(n-1) schedule when this
-    // call records the n-th consecutive failure. The exponent is clamped
-    // at 6 because anything larger already exceeds the 3600s cap and would
-    // risk integer overflow if a runaway proxy stays broken for thousands
-    // of consecutive calls (the JS mirror in memory.ts wraps at 2^31; SQL
-    // is wider but still finite — capping the exponent keeps both impls
-    // bounded by construction).
+    // the increment is applied. So `1 << min(fail_count, maxShift)` resolves
+    // against the pre-increment value, yielding `initialDelaySeconds * 2^(n-1)`
+    // capped at `maxDelaySeconds` when this call records the n-th consecutive
+    // failure. Clamping the shift prevents SQLite 64-bit signed shift overflow
+    // (`1 << 63` wraps negative and `1 << 64` becomes `0`, defeating `min`)
+    // when a broken proxy accumulates many consecutive failures.
     await this.db
       .prepare(
         `INSERT INTO proxy_upstream_backoffs
            (proxy_id, upstream_id, fail_count, expires_at, last_error, last_error_at)
-         VALUES (?, ?, 1, ? + 60, ?, ?)
+         VALUES (?, ?, 1, ? + ?, ?, ?)
          ON CONFLICT (proxy_id, upstream_id) DO UPDATE SET
            fail_count = fail_count + 1,
-           expires_at = ? + min(60 * (1 << min(fail_count, 6)), 3600),
+           expires_at = ? + min(? * (1 << min(fail_count, ?)), ?),
            last_error = excluded.last_error,
            last_error_at = excluded.last_error_at`,
       )
-      .bind(proxyId, upstreamId, now, errorMessage, now, now)
+      .bind(
+        proxyId,
+        upstreamId,
+        now,
+        policy.initialDelaySeconds,
+        errorMessage,
+        now,
+        now,
+        policy.initialDelaySeconds,
+        maxShift,
+        policy.maxDelaySeconds,
+      )
       .run();
   }
 
@@ -1907,7 +1935,6 @@ export class SqlRepo implements Repo {
   modelAliases: ModelAliasesRepo;
   openaiResponsesItems: OpenAIResponsesItemsRepo;
   openaiResponsesSnapshots: OpenAIResponsesSnapshotsRepo;
-  openaiResponsesUpstreamLinks: OpenAIResponsesUpstreamLinksRepo;
   upstreamResponsesState: UpstreamResponsesStateRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;
@@ -1973,7 +2000,6 @@ export class SqlRepo implements Repo {
     this.modelAliases = new SqlModelAliasesRepo(db);
     this.openaiResponsesItems = new SqlOpenAIResponsesItemsRepo(db, fileStore);
     this.openaiResponsesSnapshots = new SqlOpenAIResponsesSnapshotsRepo(db);
-    this.openaiResponsesUpstreamLinks = new SqlOpenAIResponsesUpstreamLinksRepo(db);
     this.upstreamResponsesState = new SqlUpstreamResponsesStateRepo(db);
     this.spilledFiles = new SqlSpilledFilesRepo(db);
     this.expirationSweeps = new SqlExpirationSweepsRepo(db);

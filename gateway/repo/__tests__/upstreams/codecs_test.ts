@@ -4,8 +4,8 @@ import {
   decodeUpstreamModel,
   encodeUpstreamModel,
 } from '../../src/upstreams/codecs.ts';
-import type { UpstreamModel } from '@floway-dev/upstream';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
+import type { UpstreamModel } from '@floway-dev/upstream-shared';
 
 test('stored model codec round-trips a decision target and typed options', () => {
   const model: UpstreamModel = {

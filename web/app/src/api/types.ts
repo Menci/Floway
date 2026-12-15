@@ -15,7 +15,7 @@ export type ApiKey = InferResponseType<typeof api.api.keys.$get, 200>[number];
 export type AccessRecord = InferResponseType<typeof api.api['access-records']['$get'], 200>[number];
 export type ControlPlaneUserDirectory = InferResponseType<(typeof api.api)['user-directory']['$get'], 200>;
 // `/api/permissions` projects its own directory: it carries membership ids
-// inline and the principals this caller may audit, neither of which the user
+// inline and the principals this caller may view, neither of which the user
 // directory exposes.
 export type PermissionsDirectory = InferResponseType<typeof api.api.permissions.$get, 200>['directory'];
 export type PermissionsUser = PermissionsDirectory['users'][number];

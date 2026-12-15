@@ -1,12 +1,11 @@
-import { userToAdminWire, userToDirectoryWire } from './wire.ts';
 import type { changeOwnPasswordBody, createUserBody, updateOwnPreferencesBody, updateUserBody } from '../schemas.ts';
 import { generateApiKeyToken } from '../shared/api-key-tokens.ts';
 import { hashPassword, verifyPassword } from '../shared/passwords.ts';
+import { userToAdminWire, userToDirectoryWire } from './wire.ts';
+import { defaultUserPreferences, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
-import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
-import type { ApiKey, User } from '@floway-dev/gateway-repo';
+import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID, type ApiKey, type User } from '@floway-dev/gateway-repo';
 import { type AuthedContext, type CtxWithJson, sessionIdFromContext, userFromContext } from '@floway-dev/gateway-runtime';
-import { defaultUserPreferences, type UserPreferences } from '@floway-dev/protocols/common';
 
 const parseUserId = (raw: string): number | null => {
   const n = Number(raw);
@@ -85,23 +84,23 @@ export const createUser = async (c: CtxWithJson<typeof createUserBody>) => {
 
 export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
   const id = parseUserId(c.req.param('id')!);
-  if (id === null) return c.json({ error: 'invalid user id' }, 400);
+  if (id === null) return c.json({ error: 'Invalid user ID' }, 400);
   const body = c.req.valid('json');
   const actorId = userFromContext(c).id;
   const repo = getRepo();
 
   const existing = await repo.users.getById(id);
-  if (!existing) return c.json({ error: 'user not found' }, 404);
+  if (!existing) return c.json({ error: 'User not found' }, 404);
   const groupError = await unknownGroupsError(body.groupIds);
   if (groupError) return c.json({ error: groupError }, 400);
 
-  if (id === SEED_ADMIN_USER_ID && body.isAdmin === false) return c.json({ error: 'user 1 cannot be demoted' }, 400);
+  if (id === SEED_ADMIN_USER_ID && body.isAdmin === false) return c.json({ error: 'Cannot remove administrator access from the primary administrator.' }, 400);
   if (id === actorId && body.isAdmin === false) {
-    return c.json({ error: 'cannot demote yourself' }, 400);
+    return c.json({ error: 'You cannot remove your own administrator access.' }, 400);
   }
   if (body.username !== undefined && body.username !== existing.username) {
     const dup = await repo.users.findByUsername(body.username);
-    if (dup && dup.id !== id) return c.json({ error: 'username taken' }, 400);
+    if (dup && dup.id !== id) return c.json({ error: 'That username is already taken (usernames are case-insensitive).' }, 400);
   }
   const overrides: Partial<User> = {};
   if (body.username !== undefined) overrides.username = body.username;
@@ -121,10 +120,10 @@ export const updateUser = async (c: CtxWithJson<typeof updateUserBody>) => {
 
 export const deleteUser = async (c: AuthedContext) => {
   const id = parseUserId(c.req.param('id')!);
-  if (id === null) return c.json({ error: 'invalid user id' }, 400);
+  if (id === null) return c.json({ error: 'Invalid user ID' }, 400);
   const actorId = userFromContext(c).id;
-  if (id === SEED_ADMIN_USER_ID) return c.json({ error: 'user 1 cannot be deleted' }, 400);
-  if (id === actorId) return c.json({ error: 'cannot delete yourself' }, 400);
+  if (id === SEED_ADMIN_USER_ID) return c.json({ error: 'The default administrator cannot be deleted.' }, 400);
+  if (id === actorId) return c.json({ error: 'You cannot delete yourself.' }, 400);
 
   const repo = getRepo();
 
@@ -140,14 +139,14 @@ export const deleteUser = async (c: AuthedContext) => {
   await repo.groups.deleteMembershipsByUserId(id);
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id });
   const ok = await repo.users.softDelete(id);
-  if (!ok) return c.json({ error: 'user not found' }, 404);
+  if (!ok) return c.json({ error: 'User not found' }, 404);
   return c.json({ ok: true });
 };
 
 export const updateOwnPreferences = async (c: CtxWithJson<typeof updateOwnPreferencesBody>) => {
   const sessionId = sessionIdFromContext(c);
   if (!sessionId) {
-    return c.json({ error: 'Preferences require a logged-in dashboard session' }, 401);
+    return c.json({ error: 'Preferences require a signed-in dashboard session' }, 401);
   }
   const userId = userFromContext(c).id;
   const repo = getRepo();
@@ -161,7 +160,7 @@ export const updateOwnPreferences = async (c: CtxWithJson<typeof updateOwnPrefer
 export const changeOwnPassword = async (c: CtxWithJson<typeof changeOwnPasswordBody>) => {
   const sessionId = sessionIdFromContext(c);
   if (!sessionId) {
-    return c.json({ error: 'Self-service password change requires a logged-in dashboard session' }, 401);
+    return c.json({ error: 'Changing your password requires a signed-in dashboard session' }, 401);
   }
   const user = userFromContext(c);
   const { currentPassword, newPassword } = c.req.valid('json');

@@ -2,8 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { collectSpilledFiles } from '../../src/spilled-files.ts';
 import {
-  gzipBytes,
-  hashOpenAIResponsesJson,
+  createOpenAIResponsesContentHasher,
   initRepo,
   openaiResponsesStateCutoff,
   quantizeOpenAIResponsesRefreshedAt,
@@ -11,20 +10,20 @@ import {
 } from '@floway-dev/gateway-repo';
 import type { ApiKey, Repo, StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, InMemoryRepo, prepareStoredOpenAIResponsesPayload } from '@floway-dev/gateway-repo/testing';
-import { initFileStore, sha256Hex } from '@floway-dev/platform';
+import { gzipBytes, initFileStore, sha256Hex } from '@floway-dev/platform';
 import {
   encodeBase64,
   isLazyText,
   unspillAllLazyText,
 } from '@floway-dev/protocols/common';
 import { MemoryFileStore } from '@floway-dev/test-utils';
-import { deriveUpstreamResponsesPrefixHashKey } from '@floway-dev/upstream';
 
 const RETENTION_SECONDS = 24 * 60 * 60;
 const DAY_MS = RETENTION_SECONDS * 1000;
 const DAY_ZERO = Date.UTC(2026, 0, 1);
 const atDay = (day: number, milliseconds = 0): number => DAY_ZERO + day * DAY_MS + milliseconds;
-const TEST_POLY_KEY = deriveUpstreamResponsesPrefixHashKey('responses-items-test-secret');
+const TEST_SECRET = '11'.repeat(32);
+const TEST_HASHER = createOpenAIResponsesContentHasher(TEST_SECRET);
 
 afterEach(() => vi.useRealTimers());
 
@@ -58,7 +57,7 @@ const storedItem = (
     id,
     apiKeyId,
     payload: { item },
-    itemHash: hashOpenAIResponsesJson(item, TEST_POLY_KEY),
+    itemHash: TEST_HASHER.hashValue(item),
     refreshedAt,
   };
 };
@@ -106,7 +105,7 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
       itemHash: 'shared-hash',
       refreshedAt: atDay(2),
     };
-    await repo.openaiResponsesItems.insertMany([old, current, foreign], 0, TEST_POLY_KEY);
+    await repo.openaiResponsesItems.insertMany([old, current, foreign], 0);
 
     expect(await repo.openaiResponsesItems.lookupMany('key-a', [old.id, current.id], atDay(1, 1))).toEqual([current]);
     expect(await repo.openaiResponsesItems.lookupMany('key-b', [current.id], 0)).toEqual([]);
@@ -121,11 +120,11 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
     await saveKeyWithRetention(repo);
     const original = storedItem('msg-collision', atDay(10), 'original');
     const replacement = storedItem('msg-collision', atDay(12), 'replacement');
-    await repo.openaiResponsesItems.insertMany([original], 0, TEST_POLY_KEY);
+    await repo.openaiResponsesItems.insertMany([original], 0);
 
-    await expect(repo.openaiResponsesItems.insertMany([replacement], atDay(9), TEST_POLY_KEY)).rejects.toThrow('id collision');
+    await expect(repo.openaiResponsesItems.insertMany([replacement], atDay(9))).rejects.toThrow('id collision');
     vi.setSystemTime(atDay(12, 1));
-    await expect(repo.openaiResponsesItems.insertMany([replacement], atDay(10, 1), TEST_POLY_KEY)).resolves.toBeUndefined();
+    await expect(repo.openaiResponsesItems.insertMany([replacement], atDay(10, 1))).resolves.toBeUndefined();
     expect(await repo.openaiResponsesItems.lookupMany('key-a', [original.id], atDay(10, 1))).toEqual([replacement]);
   });
 
@@ -136,12 +135,12 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
     const repo = await makeRepo();
     await saveKeyWithRetention(repo);
     const item = storedItem('msg-refresh', atDay(10));
-    await repo.openaiResponsesItems.insertMany([item], 0, TEST_POLY_KEY);
+    await repo.openaiResponsesItems.insertMany([item], 0);
 
-    await repo.openaiResponsesItems.refreshMany([item], atDay(11, 1_000), atDay(9), TEST_POLY_KEY);
-    await repo.openaiResponsesItems.refreshMany([item], atDay(11, DAY_MS - 1), atDay(9), TEST_POLY_KEY);
+    await repo.openaiResponsesItems.refreshMany([item], atDay(11, 1_000), atDay(9));
+    await repo.openaiResponsesItems.refreshMany([item], atDay(11, DAY_MS - 1), atDay(9));
     expect((await repo.openaiResponsesItems.lookupMany('key-a', [item.id], 0))[0]!.refreshedAt).toBe(atDay(11));
-    await expect(repo.openaiResponsesItems.refreshMany([item], atDay(12), atDay(11, 1), TEST_POLY_KEY)).rejects.toThrow('disappeared');
+    await expect(repo.openaiResponsesItems.refreshMany([item], atDay(12), atDay(11, 1))).rejects.toThrow('disappeared');
   });
 
   test('deletes rows outside each key current rolling policy', async () => {
@@ -153,7 +152,7 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
     await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
     const expired = storedItem('msg-expired', openaiResponsesStateCutoff(now, RETENTION_SECONDS) - 1);
     const current = storedItem('msg-current', openaiResponsesStateCutoff(now, RETENTION_SECONDS));
-    await repo.openaiResponsesItems.insertMany([expired, current], 0, TEST_POLY_KEY);
+    await repo.openaiResponsesItems.insertMany([expired, current], 0);
     await repo.openaiResponsesSnapshots.insert({ id: 'resp-expired', apiKeyId: 'key-a', itemIds: [expired.id], refreshedAt: expired.refreshedAt });
     await repo.openaiResponsesSnapshots.insert({ id: 'resp-current', apiKeyId: 'key-a', itemIds: [current.id], refreshedAt: current.refreshedAt });
     await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
@@ -177,12 +176,12 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
     vi.setSystemTime(now);
     await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
     const original = storedItem('msg-reused', now - 2.5 * DAY_MS, 'original');
-    await repo.openaiResponsesItems.insertMany([original], openaiResponsesStateCutoff(now, 2 * RETENTION_SECONDS), TEST_POLY_KEY);
+    await repo.openaiResponsesItems.insertMany([original], openaiResponsesStateCutoff(now, 2 * RETENTION_SECONDS));
     await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
     const replacement = storedItem(original.id, now, 'replacement');
-    await repo.openaiResponsesItems.insertMany([replacement], openaiResponsesStateCutoff(now, RETENTION_SECONDS), TEST_POLY_KEY);
+    await repo.openaiResponsesItems.insertMany([replacement], openaiResponsesStateCutoff(now, RETENTION_SECONDS));
 
-    await expect(repo.openaiResponsesItems.refreshMany([original], now + 1, openaiResponsesStateCutoff(now, 2 * RETENTION_SECONDS), TEST_POLY_KEY))
+    await expect(repo.openaiResponsesItems.refreshMany([original], now + 1, openaiResponsesStateCutoff(now, 2 * RETENTION_SECONDS)))
       .rejects.toThrow('id collision');
     expect((await repo.openaiResponsesItems.lookupMany('key-a', [original.id], 0))[0]).toEqual({
       ...replacement,
@@ -191,7 +190,7 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
   });
 });
 
-test('SQL v2 multi-blob items adopt N blobs, lookup without FileStore reads, refresh without retiring blobs, and cascade retirement on expiration', async () => {
+test('SQL v3 multi-blob items adopt N blobs, lookup without FileStore reads, refresh without retiring blobs, and cascade retirement on expiration', async () => {
   const db = await createSqliteTestDb();
   const files = new MemoryFileStore();
   const repo = new SqlRepo(db, files);
@@ -215,7 +214,7 @@ test('SQL v2 multi-blob items adopt N blobs, lookup without FileStore reads, ref
       { type: 'input_text', text: utf8Text },
     ],
   };
-  const itemHash = hashOpenAIResponsesJson(rawItem, TEST_POLY_KEY);
+  const itemHash = TEST_HASHER.hashValue(rawItem);
   const item: StoredOpenAIResponsesItem = {
     id: 'msg-multi-blob',
     apiKeyId: 'key-a',
@@ -224,7 +223,7 @@ test('SQL v2 multi-blob items adopt N blobs, lookup without FileStore reads, ref
     refreshedAt: now - 2.5 * DAY_MS,
   };
 
-  await repo.openaiResponsesItems.insertMany([item], 0, TEST_POLY_KEY);
+  await repo.openaiResponsesItems.insertMany([item], 0);
 
   const blobRows = (await db.prepare(
     'SELECT api_key_id, item_id, blob_index, file_key FROM responses_item_blobs ORDER BY blob_index',
@@ -255,7 +254,7 @@ test('SQL v2 multi-blob items adopt N blobs, lookup without FileStore reads, ref
   expect(isLazyText(loaded.content[2]!.text)).toBe(true);
 
   // Refreshing a lazy item updates refreshed_at with 0 FileStore reads and keeps all 3 blobs owned.
-  await repo.openaiResponsesItems.refreshMany([byId[0]!], now - 2 * DAY_MS, 0, TEST_POLY_KEY);
+  await repo.openaiResponsesItems.refreshMany([byId[0]!], now - 2 * DAY_MS, 0);
   expect(getSpy).toHaveBeenCalledTimes(0);
   expect(
     (await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'owned'").first<{ count: number }>())?.count,
@@ -285,7 +284,7 @@ test('SQL v2 multi-blob items adopt N blobs, lookup without FileStore reads, ref
   ).toBe(0);
 });
 
-test('SQL overwriting an expired v2 blob-bearing item fires responses_items_replace_blobs, retires old blobs, and adopts replacement blobs', async () => {
+test('SQL overwriting an expired v3 blob-bearing item fires responses_items_replace_blobs, retires old blobs, and adopts replacement blobs', async () => {
   const db = await createSqliteTestDb();
   const files = new MemoryFileStore();
   const repo = new SqlRepo(db, files);
@@ -297,28 +296,28 @@ test('SQL overwriting an expired v2 blob-bearing item fires responses_items_repl
   await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
 
   const oldImg = makeBase64DataUrl('image/png', 30 * 1024, 3);
-  const oldItem = storedItem('msg-v2-overwrite', atDay(1), [{ type: 'input_image', image_url: oldImg }]);
-  await repo.openaiResponsesItems.insertMany([oldItem], 0, TEST_POLY_KEY);
+  const oldItem = storedItem('msg-v3-overwrite', atDay(1), [{ type: 'input_image', image_url: oldImg }]);
+  await repo.openaiResponsesItems.insertMany([oldItem], 0);
 
   const oldBlobs = (await db.prepare(
-    "SELECT file_key FROM responses_item_blobs WHERE item_id = 'msg-v2-overwrite'",
+    "SELECT file_key FROM responses_item_blobs WHERE item_id = 'msg-v3-overwrite'",
   ).all<{ file_key: string }>()).results;
   expect(oldBlobs).toHaveLength(1);
   const oldBlobKey = oldBlobs[0]!.file_key;
 
   const newImg1 = makeBase64DataUrl('image/png', 30 * 1024, 41);
   const newImg2 = makeBase64DataUrl('image/jpeg', 30 * 1024, 59);
-  const replacementItem = storedItem('msg-v2-overwrite', now, [
+  const replacementItem = storedItem('msg-v3-overwrite', now, [
     { type: 'input_image', image_url: newImg1 },
     { type: 'input_image', image_url: newImg2 },
   ]);
-  await repo.openaiResponsesItems.insertMany([replacementItem], atDay(5), TEST_POLY_KEY);
+  await repo.openaiResponsesItems.insertMany([replacementItem], atDay(5));
 
   expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(oldBlobKey).first<{ state: string }>())?.state)
     .toBe('retired');
 
   const newBlobs = (await db.prepare(
-    "SELECT blob_index, file_key FROM responses_item_blobs WHERE item_id = 'msg-v2-overwrite' ORDER BY blob_index",
+    "SELECT blob_index, file_key FROM responses_item_blobs WHERE item_id = 'msg-v3-overwrite' ORDER BY blob_index",
   ).all<{ blob_index: number; file_key: string }>()).results;
   expect(newBlobs).toHaveLength(2);
   for (const blob of newBlobs) {
@@ -327,7 +326,7 @@ test('SQL overwriting an expired v2 blob-bearing item fires responses_items_repl
       .toBe('owned');
   }
 
-  const restored = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-v2-overwrite'], atDay(5));
+  const restored = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-v3-overwrite'], atDay(5));
   expect(restored).toHaveLength(1);
   expect(await unspillAllLazyText(restored[0]!.payload, files)).toEqual(replacementItem.payload);
 
@@ -338,7 +337,7 @@ test('SQL overwriting an expired v2 blob-bearing item fires responses_items_repl
   }
 });
 
-test('SQL ignores legacy v1 rows on lookup, overwrites them cleanly on conflict while retiring v1 files, and sweeps expired v1 rows', async () => {
+test('SQL ignores legacy pre-v3 (v1/v2) rows on lookup, overwrites them cleanly on conflict while retiring legacy files and blobs, and sweeps expired rows', async () => {
   const db = await createSqliteTestDb();
   const files = new MemoryFileStore();
   const repo = new SqlRepo(db, files);
@@ -349,7 +348,13 @@ test('SQL ignores legacy v1 rows on lookup, overwrites them cleanly on conflict 
   vi.setSystemTime(now);
   await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
 
-  const seedV1FileRow = async (id: string, refreshedAt: number, fileKey: string): Promise<void> => {
+  const seedLegacyFileRow = async (
+    id: string,
+    version: 1 | 2,
+    refreshedAt: number,
+    fileKey: string,
+    blobKey?: string,
+  ): Promise<void> => {
     const gz = await gzipBytes(new TextEncoder().encode(JSON.stringify({ item: { type: 'message', id, role: 'user', content: 'legacy' } })));
     const hash = await sha256Hex(gz);
     await files.put(fileKey, gz);
@@ -357,8 +362,8 @@ test('SQL ignores legacy v1 rows on lookup, overwrites them cleanly on conflict 
       `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
        VALUES (?, 'responses-item', json_array('key-a', ?), 'staged', ?)`,
     ).bind(fileKey, id, now + 60_000).run();
-    const v1Descriptor = JSON.stringify({
-      version: 1,
+    const legacyDescriptor = JSON.stringify({
+      version,
       storage: 'file',
       encoding: 'gzip',
       sha256: hash,
@@ -367,39 +372,57 @@ test('SQL ignores legacy v1 rows on lookup, overwrites them cleanly on conflict 
     await db.prepare(
       `INSERT INTO responses_items (id, api_key_id, payload_json, item_hash, payload_hash, payload_file_key, refreshed_at)
        VALUES (?, 'key-a', ?, 'legacy-item-hash', 'legacy-payload-hash', ?, ?)`,
-    ).bind(id, v1Descriptor, fileKey, quantizeOpenAIResponsesRefreshedAt(refreshedAt)).run();
+    ).bind(id, legacyDescriptor, fileKey, quantizeOpenAIResponsesRefreshedAt(refreshedAt)).run();
+    if (blobKey !== undefined) {
+      await files.put(blobKey, new Uint8Array([1, 2, 3]));
+      await db.prepare(
+        `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
+         VALUES (?, 'responses-item-blob', json_array('key-a', ?, 0), 'staged', ?)`,
+      ).bind(blobKey, id, now + 60_000).run();
+      await db.prepare(
+        `INSERT INTO responses_item_blobs (api_key_id, item_id, blob_index, file_key)
+         VALUES ('key-a', ?, 0, ?)`,
+      ).bind(id, blobKey).run();
+    }
   };
 
-  const overwrittenV1Key = 'responses-items/v2/objects/legacy-overwrite.gz';
-  const expiredV1Key = 'responses-items/v2/objects/legacy-expired.gz';
-  await seedV1FileRow('msg-v1-overwrite', now, overwrittenV1Key);
-  await seedV1FileRow('msg-v1-expired', now - 2.5 * DAY_MS, expiredV1Key);
+  const overwrittenLegacyKey = 'responses-items/v2/objects/legacy-overwrite.gz';
+  const overwrittenLegacyBlobKey = 'responses-items/v2/blobs/legacy-overwrite.bin';
+  const expiredLegacyKey = 'responses-items/v1/objects/legacy-expired.gz';
+  await seedLegacyFileRow('msg-v2-overwrite', 2, now, overwrittenLegacyKey, overwrittenLegacyBlobKey);
+  await seedLegacyFileRow('msg-v1-expired', 1, now - 2.5 * DAY_MS, expiredLegacyKey);
 
-  // v1 rows are invisible to lookupMany / lookupManyByItemHash even while unexpired.
-  expect(await repo.openaiResponsesItems.lookupMany('key-a', ['msg-v1-overwrite', 'msg-v1-expired'], 0)).toEqual([]);
+  // Non-v3 rows are invisible to lookupMany / lookupManyByItemHash even while unexpired.
+  expect(await repo.openaiResponsesItems.lookupMany('key-a', ['msg-v2-overwrite', 'msg-v1-expired'], 0)).toEqual([]);
   expect(await repo.openaiResponsesItems.lookupManyByItemHash('key-a', ['legacy-item-hash'], 0)).toEqual([]);
 
-  // Overwriting an active v1 row with a v2 item succeeds cleanly, retires the v1 file, and adopts v2 blobs.
+  // Overwriting an active non-v3 row with a v3 item succeeds cleanly, retires its files/blobs, and adopts v3 blobs.
   const img = makeBase64DataUrl('image/png', 30 * 1024, 7);
-  const v2Replacement = storedItem('msg-v1-overwrite', now, [{ type: 'input_image', image_url: img }]);
-  await repo.openaiResponsesItems.insertMany([v2Replacement], 0, TEST_POLY_KEY);
+  const v3Replacement = storedItem('msg-v2-overwrite', now, [{ type: 'input_image', image_url: img }]);
+  await repo.openaiResponsesItems.insertMany([v3Replacement], 0);
 
-  expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(overwrittenV1Key).first<{ state: string }>())?.state)
+  expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(overwrittenLegacyKey).first<{ state: string }>())?.state)
     .toBe('retired');
-  expect((await db.prepare("SELECT COUNT(*) AS count FROM responses_item_blobs WHERE item_id = 'msg-v1-overwrite'").first<{ count: number }>())?.count)
-    .toBe(1);
-  const restored = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-v1-overwrite'], 0);
+  expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(overwrittenLegacyBlobKey).first<{ state: string }>())?.state)
+    .toBe('retired');
+  const adoptedBlobs = (await db.prepare(
+    "SELECT file_key FROM responses_item_blobs WHERE item_id = 'msg-v2-overwrite'",
+  ).all<{ file_key: string }>()).results;
+  expect(adoptedBlobs).toHaveLength(1);
+  expect(adoptedBlobs[0]!.file_key).not.toBe(overwrittenLegacyBlobKey);
+  const restored = await repo.openaiResponsesItems.lookupMany('key-a', ['msg-v2-overwrite'], 0);
   expect(restored).toHaveLength(1);
-  expect(await unspillAllLazyText(restored[0]!.payload, files)).toEqual(v2Replacement.payload);
+  expect(await unspillAllLazyText(restored[0]!.payload, files)).toEqual(v3Replacement.payload);
 
-  // Expired v1 rows are still swept by deleteExpiredBatch and their v1 files retired.
+  // Expired non-v3 rows are still swept by deleteExpiredBatch and their files retired.
   await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
   expect(await repo.openaiResponsesItems.deleteExpiredBatch('key-a', now, 100)).toBe(1);
-  expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(expiredV1Key).first<{ state: string }>())?.state)
+  expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(expiredLegacyKey).first<{ state: string }>())?.state)
     .toBe('retired');
   await collectSpilledFiles(now);
-  expect(await files.get(overwrittenV1Key)).toBeNull();
-  expect(await files.get(expiredV1Key)).toBeNull();
+  expect(await files.get(overwrittenLegacyKey)).toBeNull();
+  expect(await files.get(overwrittenLegacyBlobKey)).toBeNull();
+  expect(await files.get(expiredLegacyKey)).toBeNull();
 });
 
 test('SQL skeleton spill ownership is first-class and the shared collector reclaims retired skeleton files', async () => {
@@ -413,7 +436,7 @@ test('SQL skeleton spill ownership is first-class and the shared collector recla
   vi.setSystemTime(now);
   await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
   const item = storedItem('msg-spilled', now - 2.5 * DAY_MS, largeIncompressibleContent());
-  await repo.openaiResponsesItems.insertMany([item], 0, TEST_POLY_KEY);
+  await repo.openaiResponsesItems.insertMany([item], 0);
   await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
 
   const owned = await db.prepare(
@@ -444,10 +467,10 @@ test('SQL hydration retries with every current item identity column after a repl
   await saveKeyWithRetention(repo);
   const original = storedItem('msg-hydration-race', atDay(10), largeIncompressibleContent());
   const replacement = storedItem(original.id, atDay(11), 'replacement');
-  await repo.openaiResponsesItems.insertMany([original], 0, TEST_POLY_KEY);
-  const prepared = await prepareStoredOpenAIResponsesPayload(replacement.id, replacement.apiKeyId, replacement.payload, TEST_POLY_KEY, files);
+  await repo.openaiResponsesItems.insertMany([original], 0);
+  const prepared = await prepareStoredOpenAIResponsesPayload(replacement.id, replacement.apiKeyId, replacement.payload, TEST_SECRET, files);
   if (prepared.file !== null) throw new Error('replacement payload unexpectedly spilled');
-  const payloadHash = hashOpenAIResponsesJson(replacement.payload, TEST_POLY_KEY);
+  const payloadHash = TEST_HASHER.hashValue(replacement.payload);
   vi.spyOn(files, 'get').mockImplementationOnce(async () => {
     await db.prepare(
       `UPDATE responses_items
@@ -465,43 +488,4 @@ test('SQL hydration retries with every current item identity column after a repl
   });
 
   expect(await repo.openaiResponsesItems.lookupMany(replacement.apiKeyId, [replacement.id], 0)).toEqual([replacement]);
-});
-
-describe.each(backends)('%s OpenAI Responses verifyManyByIds and refreshManyByIds', (_backend, makeRepo) => {
-  test('verifies and updates refreshed_at by ID and returns null when an ID is missing', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(atDay(1));
-    const repo = await makeRepo();
-    await saveKeyWithRetention(repo, 7 * RETENTION_SECONDS);
-
-    const older = storedItem('msg-older-refresh', atDay(1), 'older');
-    const newer = storedItem('msg-newer-refresh', atDay(2), 'newer');
-    await repo.openaiResponsesItems.insertMany([older, newer], 0, TEST_POLY_KEY);
-
-    expect(await repo.openaiResponsesItems.verifyManyByIds('key-a', [older.id, newer.id], atDay(1)))
-      .toEqual({ minRefreshedAt: atDay(1) });
-    expect(await repo.openaiResponsesItems.verifyManyByIds('key-a', [older.id, 'msg-missing'], atDay(1)))
-      .toBeNull();
-
-    vi.setSystemTime(atDay(5, 12_345));
-    const refreshed = await repo.openaiResponsesItems.refreshManyByIds(
-      'key-a',
-      [older.id, newer.id],
-      atDay(5, 12_345),
-      atDay(1),
-    );
-    expect(refreshed).toEqual({ minRefreshedAt: atDay(5) });
-
-    const visible = await repo.openaiResponsesItems.lookupMany('key-a', [older.id, newer.id], atDay(5));
-    expect(visible.map(item => [item.id, item.refreshedAt])).toEqual([
-      [older.id, atDay(5)],
-      [newer.id, atDay(5)],
-    ]);
-
-    expect(
-      await repo.openaiResponsesItems.refreshManyByIds('key-a', [older.id, 'msg-missing'], atDay(6), atDay(5)),
-    ).toBeNull();
-    await expect(repo.openaiResponsesItems.verifyManyByIds('key-a', [], atDay(1))).rejects.toThrow(RangeError);
-    await expect(repo.openaiResponsesItems.refreshManyByIds('key-a', [], atDay(6), atDay(5))).rejects.toThrow(RangeError);
-  });
 });

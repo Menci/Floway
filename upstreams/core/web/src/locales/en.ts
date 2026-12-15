@@ -6,9 +6,9 @@ export const upstreamWebEn = {
     remaining: '{{label}}: {{percent, number}}% remaining',
     used: '{{label}}: {{percent, number}}% used',
     resets: 'Resets {{time}}',
-    observed: 'Observed {{time}}',
+    observed: 'Updated {{time}}',
     rateLimited: 'Rate limited',
-    rateLimitedDetail: 'This upstream is refusing requests until {{time}}',
+    rateLimitedDetail: 'Rate-limited until {{time}}.',
   },
   summary: {
     noAccount: 'No account connected',
@@ -37,7 +37,7 @@ export const upstreamWebEn = {
       preparing: 'Preparing authorization…',
       openAuthorize: 'Open authorization page',
       copy: 'Copy authorization URL',
-      callback: 'Redirected callback URL or code',
+      callback: 'Callback URL or code',
       unrecognized: 'Authorization flow was not recognized. Restart the flow.',
     },
     validation: {

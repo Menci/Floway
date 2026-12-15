@@ -1,24 +1,3 @@
-import { geminiGenerateContentCountTokensPipeline } from './count-tokens/index.ts';
-import {
-  projectGeminiGenerateContentAffinityIngress,
-  unwrapGeminiGenerateContentAffinity,
-} from './lib/affinity.ts';
-import {
-  operationErrorToGeminiGenerateContentErrorEvent,
-  renderGeminiGenerateContentHostError,
-  geminiGenerateContentMissingModelError,
-  geminiGenerateContentRoutingUnavailableError,
-  geminiGenerateContentUnsupportedModelError,
-} from './lib/errors.ts';
-import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
-import { adaptGeminiGenerateContentTranslatedStage } from './stages/adapt-translated.ts';
-import { collectGeminiGenerateContentStreamStage } from './stages/collect-stream.ts';
-import { encodeGeminiGenerateContentResponseStage } from './stages/encode-protocol-response.ts';
-import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
-import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
-import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
-import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
-import { geminiGenerateContentTarget } from './target.ts';
 import {
   createInboundEarlyStreamStage,
   createResolveCandidatesStage,
@@ -39,6 +18,27 @@ import {
 } from '../common/index.ts';
 import { openaiChatCompletionsTarget } from '../openai-chat-completions/target.ts';
 import { openaiResponsesTarget } from '../openai-responses/target.ts';
+import { geminiGenerateContentCountTokensPipeline } from './count-tokens/index.ts';
+import {
+  projectGeminiGenerateContentAffinityIngress,
+  unwrapGeminiGenerateContentAffinity,
+} from './lib/affinity.ts';
+import {
+  operationErrorToGeminiGenerateContentErrorEvent,
+  renderGeminiGenerateContentHostError,
+  geminiGenerateContentMissingModelError,
+  geminiGenerateContentRoutingUnavailableError,
+  geminiGenerateContentUnsupportedModelError,
+} from './lib/errors.ts';
+import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
+import { collectGeminiGenerateContentStreamStage } from './stages/collect-stream.ts';
+import { encodeGeminiGenerateContentResponseStage } from './stages/encode-protocol-response.ts';
+import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
+import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
+import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
+import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
+import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
+import { geminiGenerateContentTarget } from './target.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
@@ -67,7 +67,7 @@ const geminiGenerateContentGeneratePipeline = compose({
       unsupportedModelError: geminiGenerateContentUnsupportedModelError('generate'),
     }),
     createUnwrapAffinityStage('geminiGenerateContent', {
-      unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services)),
+      unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services.auth)),
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
     }),
     applyChatTranslationDumpStage,
@@ -76,7 +76,7 @@ const geminiGenerateContentGeneratePipeline = compose({
       project: projectGeminiGenerateContentAffinityIngress,
     }),
     stampGeminiGenerateContentAffinityEgressStage,
-    adaptGeminiGenerateContentTranslatedStage,
+    suppressGeminiGenerateContentThoughtsStage,
     routeGeminiGenerateContentTargetStage.to({
       self: geminiGenerateContentTarget,
       openaiChatCompletions: openaiChatCompletionsTarget,

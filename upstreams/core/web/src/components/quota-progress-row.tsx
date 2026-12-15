@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { quotaBarColor } from '../lib/subscription-quota';
 import { useTranslation } from '../translation';
-import type { QuotaDisplay } from '@floway-dev/protocols/common';
+import type { QuotaDisplay } from '@floway-dev/upstream-shared';
 import { clampPercent, percentText } from '@floway-dev/web-lib';
 import { fluentComponents } from '@floway-dev/web-winui';
 

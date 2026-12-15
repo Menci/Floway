@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
-import type { Route } from './+types/dashboard-monitor-usage';
-import { requireDashboardUser } from './guards';
-import { revalidateOnPathnameChange } from './revalidation';
 import type { GlobalError } from '../api/client';
+import { dashboardChartBuckets, sameDashboardRange } from '../components/monitoring/dashboard-time';
+import { MonitoringFilterFields } from '../components/monitoring/dimension-controls';
+import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
+import { changeMonitoringFilter, changeMonitoringGroupBy, scopeMonitoringIdentity } from '../components/monitoring/filter-state';
+import { MonitoringTimeRange } from '../components/monitoring/time-range';
+import { useMonitoringPolling } from '../components/monitoring/use-poll';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
-import { dashboardChartBuckets, sameDashboardRange } from '../components/telemetry/dashboard-time';
-import { TelemetryFilterFields } from '../components/telemetry/dimension-controls';
-import { TelemetryDisplayOptionsMenu } from '../components/telemetry/display-options-menu';
-import { changeTelemetryFilter, changeTelemetryGroupBy, scopeTelemetryIdentity } from '../components/telemetry/filter-state';
-import { TelemetryTimeRange } from '../components/telemetry/time-range';
-import { useTelemetryPolling } from '../components/telemetry/use-poll';
 import { UsageChartSection } from '../components/usage/chart-section';
 import { createUsageOverviewLoader, loadUsagePageData, type UsageOverviewLoader } from '../components/usage/data';
 import { usageDimensions } from '../components/usage/dimensions';
@@ -22,6 +19,9 @@ import type { UsageGroupBy, UsageMetric, UsageRange } from '../components/usage/
 import { parseUsageUrlState, serializeUsageUrlState, type UsageUrlState } from '../components/usage/url-state';
 import { useTranslation } from '../i18n/translation';
 import { useUserPreferences } from '../stores/use-preferences';
+import type { Route } from './+types/dashboard-monitor-usage';
+import { requireDashboardUser } from './guards';
+import { revalidateOnPathnameChange } from './revalidation';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatCount, useEntryRewrite } from '@floway-dev/web-lib';
 import { PageHeader, EmptyStateLine, OutcomeMessageBar, PANEL_STACK_CLASS, Panel, ResourceListActions, useRefreshOnChange } from '@floway-dev/web-ui';
@@ -36,7 +36,7 @@ type LoaderData = Awaited<ReturnType<typeof loadUsagePageData>> & {
 export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
   const user = await requireDashboardUser();
   const parsed = parseUsageUrlState(new URL(request.url).searchParams);
-  const scoped = scopeTelemetryIdentity(parsed.groupBy, parsed.filters, {
+  const scoped = scopeMonitoringIdentity(parsed.groupBy, parsed.filters, {
     currentUserId: String(user.id),
     fallbackGroup: 'model',
     userDimensionAvailable: true,
@@ -71,7 +71,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set(initialState.hidden));
   const [hiddenSearch, setHiddenSearch] = useState<Set<string>>(() => new Set(initialState.hiddenSearch));
   const [error, setError] = useState<GlobalError | null>(loaderData.error);
-  const auditableUserIdsRef = useRef(loaderData.usage?.auditableUserIds ?? [Number(loaderData.currentUserId)]);
+  const visibleUserIdsRef = useRef(loaderData.usage?.visibleUserIds ?? [Number(loaderData.currentUserId)]);
   const locale = useLocale();
   const { foldSmallSeries } = useUserPreferences();
   const identityContext = {
@@ -82,14 +82,14 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
 
   const reload = useCallback(async (signal: AbortSignal, { background, requestedAt }: { background: boolean; requestedAt: number }) => {
     if (!background) setError(null);
-    const next = await loadUsagePageData(loaderData.loadOverview, loaderData.currentUserId, query.range, query.groupBy, query.filters, requestedAt, signal, auditableUserIdsRef.current);
+    const next = await loadUsagePageData(loaderData.loadOverview, loaderData.currentUserId, query.range, query.groupBy, query.filters, requestedAt, signal, visibleUserIdsRef.current);
     if (signal.aborted) return false;
     if (next.usage === null) {
       setError(next.error);
       return false;
     }
     setUsage(next.usage);
-    auditableUserIdsRef.current = next.usage.auditableUserIds;
+    visibleUserIdsRef.current = next.usage.visibleUserIds;
     setSearch(next.search);
     setUpstreams(next.upstreams);
     setError(next.error);
@@ -107,7 +107,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     onQueryCommit,
   );
   const [editingRange, setEditingRange] = useState(false);
-  useTelemetryPolling(poll, loadedQuery.range, !editingRange && !refreshing);
+  useMonitoringPolling(poll, loadedQuery.range, !editingRange && !refreshing);
 
   const urlState = useMemo<UsageUrlState>(
     () => ({ ...loadedQuery, metric, hidden: [...hiddenSeries], hiddenSearch: [...hiddenSearch] }),
@@ -142,7 +142,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     if (next === query.groupBy) return;
     setQuery(current => ({
       ...current,
-      ...changeTelemetryGroupBy(current, next, identityContext),
+      ...changeMonitoringGroupBy(current, next, identityContext),
     }));
   };
   const changeRange = (next: UsageRange) => {
@@ -154,7 +154,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
   };
   const setFilter = (key: UsageGroupBy, values: string[]) => setQuery(current => ({
     ...current,
-    ...changeTelemetryFilter(current, key, values, identityContext),
+    ...changeMonitoringFilter(current, key, values, identityContext),
   }));
 
   return <section className="dashboard-page">
@@ -168,7 +168,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
       <div className="flex items-end gap-3 min-w-0 flex-wrap">
         {availableDimensions && <UsageGrouping disabled={refreshing} dimensions={availableDimensions} groupBy={loadedQuery.groupBy} onChange={changeGroupBy} />}
         <div className="ml-auto flex-none">
-          <TelemetryTimeRange
+          <MonitoringTimeRange
             addressOf={range => addressOf({ range })}
             ariaLabel={t('monitoring.usage.range.label')}
             loadedAt={loadedAt}
@@ -179,7 +179,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
         </div>
       </div>
       {availableDimensions && <div className="flex items-end gap-3 min-w-0 flex-wrap">
-        <TelemetryFilterFields
+        <MonitoringFilterFields
           disabled={refreshing}
           dimensions={availableDimensions}
           filters={loadedQuery.filters}
@@ -196,7 +196,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     {showSearch && <Panel className="min-w-0">
       {searchChart === null ? <EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine> : (
         <UsageChartSection
-          actions={<TelemetryDisplayOptionsMenu showMergeModelVariants={false} />}
+          actions={<MonitoringDisplayOptionsMenu showMergeModelVariants={false} />}
           chart={searchChart}
           detailsLabel={t('monitoring.usage.charts.search')}
           hidden={hiddenSearch}

@@ -86,7 +86,7 @@ const renderPage = (currentRecord = record, initialDiscovered: UpstreamModelConf
   const router = createMemoryRouter([{
     path: '/editor',
     element: <OutcomeToastProvider><UpstreamEditorPage data={{
-      mode: 'edit', audit: true, editLevel: 'full', record: currentRecord, discovered: initialDiscovered,
+      mode: 'edit', view: true, editLevel: 'full', record: currentRecord, discovered: initialDiscovered,
       proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' },
     }} /></OutcomeToastProvider>,
   }], { initialEntries: ['/editor'] });
@@ -104,7 +104,7 @@ test('auto-fetches on edit mount under React StrictMode when the upstream has ne
   const router = createMemoryRouter([{
     path: '/editor',
     element: <StrictMode><OutcomeToastProvider><UpstreamEditorPage data={{
-      mode: 'edit', audit: true, editLevel: 'full', record: coldRecord, discovered: null,
+      mode: 'edit', view: true, editLevel: 'full', record: coldRecord, discovered: null,
       proxies: [], runtime: { kind: 'node', runtimeLocation: 'TEST' },
     }} /></OutcomeToastProvider></StrictMode>,
   }], { initialEntries: ['/editor'] });

@@ -7,8 +7,7 @@ import MagicString from 'magic-string';
 import { defineConfig, runnerImport, type Plugin } from 'vite';
 
 import { assertLegacyCss, assertMonospaceCss, legacyCssBuild } from './css-compatibility.ts';
-import { VITE_PROXIED_GATEWAY_PATHS } from '@floway-dev/gateway-contracts';
-import { SUPPORTED_LANGUAGES as supportedLanguages } from '@floway-dev/protocols/common';
+import { SUPPORTED_LANGUAGES as supportedLanguages, VITE_PROXIED_GATEWAY_PATHS } from '@floway-dev/gateway-contracts';
 
 // Part of the app's CSS is authored in TypeScript, because its rules spend
 // values the running app spends too: the WinUI layer under web/winui/src/winui

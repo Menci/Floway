@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
-import type { ModelAlias } from '@floway-dev/protocols/common';
+import type { ModelAlias } from '@floway-dev/gateway-contracts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const authed = (adminSession: string, body?: unknown, method?: string): RequestInit => ({

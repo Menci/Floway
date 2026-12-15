@@ -1,11 +1,26 @@
+import { kindForEndpoints, MODEL_KINDS, type ModelEndpointKey, type ModelEndpoints, type ModelKind } from './endpoints.ts';
+import type {
+  ChatModelInfo,
+  DecisionTarget,
+  Modality,
+  ModelLimits,
+  OpaqueBlobCompatibilityScope,
+  RerankTarget,
+} from './model.ts';
 import { type UpstreamOptionOverrides, validateOptionOverridesRecord } from './options.ts';
 import { validateUpstreamPath } from './url.ts';
-import { BILLING_METRICS, canonicalizePricingSelector, DECISION_PROTOCOLS, kindForEndpoints, MODEL_KINDS, parseNonNegativeDecimalString, RERANK_PROTOCOLS, type BillingMetric, type ChatModelInfo, type DecisionProtocol, type DecisionTarget, type ModelEndpointKey, type ModelEndpoints, type ModelKind, type Modality, type ModelPricing, type OpaqueBlobCompatibilityScope, type PriceVector, type PricingSelector, type PublicModelLimits, type RerankProtocol, type RerankTarget, validateModelPricing } from '@floway-dev/protocols/common';
-
-// The catalog-side name for the wire chat metadata. Shape lives in
-// @floway-dev/protocols/common so PublicModel.chat and the upstream catalog
-// share a single declaration.
-export type UpstreamChatModelConfig = ChatModelInfo;
+import {
+  BILLING_METRICS,
+  canonicalizePricingSelector,
+  parseNonNegativeDecimalString,
+  validateModelPricing,
+  type BillingMetric,
+  type ModelPricing,
+  type PriceVector,
+  type PricingSelector,
+} from '@floway-dev/pricing';
+import { DECISION_PROTOCOLS, type DecisionProtocol } from '@floway-dev/protocols/decision';
+import { RERANK_PROTOCOLS, type RerankProtocol } from '@floway-dev/protocols/rerank';
 
 // One model row on an upstream. A row's kind names the source of its config,
 // not its shape — both kinds are this interface:
@@ -20,9 +35,9 @@ export interface UpstreamModelConfig {
   kind: ModelKind;
   endpoints: ModelEndpoints;
   display_name?: string;
-  limits?: PublicModelLimits;
+  limits?: ModelLimits;
   pricing?: ModelPricing;
-  chat?: UpstreamChatModelConfig;
+  chat?: ChatModelInfo;
   rerankTarget?: RerankTarget;
   decisionTarget?: DecisionTarget;
   opaqueBlobCompatibilityScope?: OpaqueBlobCompatibilityScope;
@@ -92,7 +107,7 @@ const optionalMetadataRecord = (value: unknown, label: string): Record<string, u
   return value;
 };
 
-const limitsField = (value: unknown, label: string): PublicModelLimits | undefined => {
+const limitsField = (value: unknown, label: string): ModelLimits | undefined => {
   const record = optionalMetadataRecord(value, label);
   if (!record) return undefined;
   return {
@@ -172,10 +187,10 @@ const optionalNonNegativeIntField = (value: unknown, label: string): number | un
   return value;
 };
 
-const reasoningField = (value: unknown, label: string): NonNullable<UpstreamChatModelConfig['reasoning']> => {
+const reasoningField = (value: unknown, label: string): NonNullable<ChatModelInfo['reasoning']> => {
   if (!isRecord(value)) throw new Error(`Malformed ${label}: must be an object`);
 
-  const result: NonNullable<UpstreamChatModelConfig['reasoning']> = {};
+  const result: NonNullable<ChatModelInfo['reasoning']> = {};
 
   if (value.effort !== undefined) {
     if (!isRecord(value.effort)) throw new Error(`Malformed ${label}.effort: must be an object`);
@@ -224,10 +239,10 @@ const reasoningField = (value: unknown, label: string): NonNullable<UpstreamChat
   return result;
 };
 
-export const chatField = (value: unknown, label: string): UpstreamChatModelConfig | undefined => {
+export const chatField = (value: unknown, label: string): ChatModelInfo | undefined => {
   if (value === undefined) return undefined;
   if (!isRecord(value)) throw new Error(`Malformed ${label}: must be an object`);
-  const out: UpstreamChatModelConfig = {};
+  const out: ChatModelInfo = {};
   if (value.modalities !== undefined) {
     if (!isRecord(value.modalities)) throw new Error(`Malformed ${label}.modalities: must be an object`);
     out.modalities = {

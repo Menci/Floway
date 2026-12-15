@@ -1,4 +1,3 @@
-import type { GeminiGenerateContentInputAssistantTurn } from './assistant-turn.ts';
 import type { RestoredAssistantTurn } from '../../../composition/reading.ts';
 import type { IRInputAssistantItemWithCallIds, IRInputToolResultItemWithCallId, IRInputTurnWithCallIds } from '../../../composition/request/call-ids.ts';
 import { requireStreaming } from '../../../ir/input/streaming.ts';
@@ -18,6 +17,7 @@ import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../sha
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
 import { generateContentServiceTierFromIR } from '../service-tier.ts';
+import type { GeminiGenerateContentInputAssistantTurn } from './assistant-turn.ts';
 import {
   concatTextValues,
   isLazyText,
@@ -431,6 +431,7 @@ const thinkingLevelFromEffort = (effort: string): string => {
   case 'medium': return 'MEDIUM';
   case 'high': return 'HIGH';
   case 'xhigh': return 'XHIGH';
+  case 'max': return 'MAX';
   default: return effort;
   }
 };

@@ -5,15 +5,15 @@ import type { ComponentProps } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
+import { api, callApi } from '../../api/client';
+import type { AccessRecord } from '../../api/types';
+import { useTranslation, type TFunction } from '../../i18n/translation';
 import { PermissionFields } from './permission-fields';
 import { PrincipalPicker } from './principal';
 import { parsePrincipal, principalKey } from './principals';
 import { resolveAccess } from './resolution';
 import { ScopeEditor, type ScopeExpressionData } from './scope-expression';
 import { filterScopeValues, scopePermissions } from './values';
-import { api, callApi } from '../../api/client';
-import type { AccessRecord } from '../../api/types';
-import { useTranslation, type TFunction } from '../../i18n/translation';
 import { accessScopeSchema, type AccessPrincipal, type AccessScope, type AccessValues } from '@floway-dev/gateway-access-control';
 import { DialogShell, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';

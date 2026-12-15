@@ -1,6 +1,6 @@
 import { metricConfig, summaryFieldForMetric } from './metrics';
 import type { TokenSummary, UsageMetric } from './types';
-import type { DecimalString } from '@floway-dev/protocols/common';
+import type { DecimalString } from '@floway-dev/pricing';
 import { decimalStringToPlottableNumber, formatDecimalQuantity, formatUsd, usdFractionDigits, formatCompactCount, formatCount, NO_READING } from '@floway-dev/web-lib';
 
 // A compact spelling is three significant figures by construction, so unlike

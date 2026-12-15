@@ -1,6 +1,6 @@
 import { stripBillingAttributionFromPayload } from '../lib/shape.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
@@ -9,11 +9,11 @@ export const stripAnthropicMessagesBillingAttributionStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
       anthropicBeta: required<readonly string[]>(),
     },
     provides: {
-      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
       anthropicBeta: required<readonly string[]>(),
     },
   },

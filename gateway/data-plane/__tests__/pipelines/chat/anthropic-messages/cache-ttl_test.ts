@@ -9,7 +9,7 @@ import {
   warmModelsForTest,
 } from '../../../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -47,11 +47,11 @@ describe('overrideAnthropicMessagesCacheTtl', () => {
           ],
         },
       ],
-    } as unknown as AnthropicMessagesPayloadEx;
+    } as unknown as AnthropicMessagesPayload;
 
     const forced1h = overrideAnthropicMessagesCacheTtl(payload, ['prompt-caching-scope-2026-01-05'], '1h');
     expect(forced1h.anthropicBeta).toEqual(['prompt-caching-scope-2026-01-05', EXTENDED_CACHE_TTL_BETA]);
-    expect((forced1h.payload as AnthropicMessagesPayloadEx & { cache_control?: unknown }).cache_control).toEqual({
+    expect((forced1h.payload as AnthropicMessagesPayload & { cache_control?: unknown }).cache_control).toEqual({
       type: 'ephemeral',
       ttl: '1h',
     });
@@ -71,7 +71,7 @@ describe('overrideAnthropicMessagesCacheTtl', () => {
     expect(nested[1].cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
 
     const forced5m = overrideAnthropicMessagesCacheTtl(forced1h.payload, forced1h.anthropicBeta, '5m');
-    expect((forced5m.payload as AnthropicMessagesPayloadEx & { cache_control?: unknown }).cache_control).toEqual({
+    expect((forced5m.payload as AnthropicMessagesPayload & { cache_control?: unknown }).cache_control).toEqual({
       type: 'ephemeral',
     });
     expect((forced5m.payload.system as Array<Record<string, unknown>>)[1].cache_control).toEqual({
@@ -88,7 +88,7 @@ describe('overrideAnthropicMessagesCacheTtl', () => {
   });
 
   test('leaves requests without existing cache breakpoints untouched and omits the extended TTL beta header', () => {
-    const payload: AnthropicMessagesPayloadEx = {
+    const payload: AnthropicMessagesPayload = {
       max_tokens: 64,
       system: 'plain system',
       messages: [{ role: 'user', content: 'hello' }],

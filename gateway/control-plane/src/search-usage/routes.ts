@@ -2,13 +2,13 @@
 //
 // Mirrors the token-usage endpoint: the required `view` query parameter selects
 // between `self-by-key` (the actor's own keys) and `all-by-user` (users visible
-// through User.Audit).
+// through User.ViewStats).
 
-import { aggregateWebSearchUsageByKey, aggregateWebSearchUsageByUser } from './aggregate.ts';
 import type { webSearchUsageQuery } from '../schemas.ts';
 import { buildKeyToUserMap } from '../shared/key-to-user.ts';
-import { loadTelemetryOverviewIdentity, telemetryIdentityMetadata, telemetryRecordVisible } from '../shared/telemetry-overview.ts';
+import { loadMonitoringOverviewIdentity, monitoringIdentityMetadata, monitoringRecordVisible } from '../shared/monitoring-overview.ts';
 import { resolveUsageView } from '../shared/usage-view.ts';
+import { aggregateWebSearchUsageByKey, aggregateWebSearchUsageByUser } from './aggregate.ts';
 import { compareApiKeysByName, isWebSearchBackendName, WEB_SEARCH_BACKEND_NAMES, type SearchUsageByKeyResponse, type SearchUsageByUserResponse } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { CtxWithQuery } from '@floway-dev/gateway-runtime';
@@ -36,14 +36,14 @@ export const webSearchUsage = async (c: CtxWithQuery<typeof webSearchUsageQuery>
     const [rawRecords, keys, identity] = await Promise.all([
       repo.webSearchUsage.query({ backend, start, end }),
       repo.apiKeys.listIncludingDeleted(),
-      loadTelemetryOverviewIdentity(c),
+      loadMonitoringOverviewIdentity(c),
     ]);
     const keyToUser = buildKeyToUserMap(keys);
-    const visibleRecords = rawRecords.filter(record => telemetryRecordVisible(identity, record.keyId, null, keyToUser));
+    const visibleRecords = rawRecords.filter(record => monitoringRecordVisible(identity, record.keyId, null, keyToUser));
     const records = aggregateWebSearchUsageByUser(visibleRecords, keyToUser);
 
     if (query.include_user_metadata !== '1') return c.json(records);
-    const userMetadata = telemetryIdentityMetadata(identity, records.map(record => record.userId)).users;
+    const userMetadata = monitoringIdentityMetadata(identity, records.map(record => record.userId)).users;
     return c.json({
       view: 'all-by-user',
       records,
@@ -77,7 +77,7 @@ export const webSearchUsage = async (c: CtxWithQuery<typeof webSearchUsageQuery>
   const keyMap = new Map(keys.map(k => [k.id, k]));
   const recordsWithKeyMetadata = aggregated.map(r => {
     const k = keyMap.get(r.keyId);
-    if (!k) throw new Error(`telemetry row references unknown key ${r.keyId} for user ${resolved.scopeUserId}`);
+    if (!k) throw new Error(`search usage row references unknown key ${r.keyId} for user ${resolved.scopeUserId}`);
     return { ...r, keyName: k.name, keyCreatedAt: k.createdAt };
   });
   const keyMetadata = keys.map(k => ({ id: k.id, name: k.name, createdAt: k.createdAt })).sort(compareApiKeysByName);

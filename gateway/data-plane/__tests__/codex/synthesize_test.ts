@@ -103,10 +103,10 @@ describe('synthesizeCatalogEntry', () => {
     expect(entry.max_context_window).toBe(936000);
   });
 
-  test('private Codex metadata can leave the maximum context window unstated', () => {
-    const entry = synthesizeCatalogEntry(base, bundledBase, {}, undefined, { metadata: { context_window: 200_000 } });
-    expect(entry.context_window).toBe(200_000);
-    expect(Object.hasOwn(entry, 'max_context_window')).toBe(false);
+  test('falls back to matched catalog context window when provider limits are absent', () => {
+    const entry = synthesizeCatalogEntry({ ...base, limits: {} }, bundledBase);
+    expect(entry.context_window).toBe(272_000);
+    expect(entry.max_context_window).toBe(272_000);
   });
 
   test('a matching client snapshot alone cannot grant audio input', () => {
@@ -122,7 +122,7 @@ describe('synthesizeCatalogEntry', () => {
   test('audio requires native Responses and audio input on every chat fallback', () => {
     const chat: NonNullable<UpstreamModel['chat']> = { modalities: { input: ['text', 'audio'], output: ['text'] } };
     const primary = stubUpstreamModel({ endpoints: { openaiResponses: {} }, chat });
-    const listed = (fallback: UpstreamModel) => synthesizeCatalogEntry({ ...base, endpoints: primary.endpoints, chat }, undefined, { audioInput: true }, undefined, { chatUpstreamModels: [primary, fallback] }).input_modalities;
+    const listed = (fallback: UpstreamModel) => synthesizeCatalogEntry({ ...base, endpoints: primary.endpoints, chat }, undefined, { audioInput: true }, undefined, [primary, fallback]).input_modalities;
     expect(listed(primary)).toEqual(['text', 'audio']);
     expect(listed({ ...primary, endpoints: { anthropicMessages: {} } })).toEqual(['text']);
     expect(listed({ ...primary, chat: { modalities: { input: ['text'], output: ['text'] } } })).toEqual(['text']);
@@ -139,7 +139,7 @@ describe('synthesizeCatalogEntry', () => {
     const rejecting = stubUpstreamModel(draft);
 
     for (const chatUpstreamModels of [[accepting, rejecting], [rejecting, accepting]]) {
-      const entry = synthesizeCatalogEntry({ ...base, chat }, bundledBase, {}, undefined, { chatUpstreamModels });
+      const entry = synthesizeCatalogEntry({ ...base, chat }, bundledBase, {}, undefined, chatUpstreamModels);
       expect(entry.supports_image_detail_original).toBe(false);
     }
   });

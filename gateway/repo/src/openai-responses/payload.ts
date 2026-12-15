@@ -1,12 +1,9 @@
-import { gunzipBytes, gzipBytes } from '../gzip.ts';
 import type { StoredOpenAIResponsesItemPayload } from '../types.ts';
-import { getFileStore, sha256Hex, type FileStore } from '@floway-dev/platform';
 import {
-  createPolyHasher,
-  hashUtf8String,
-  type PolyHashDigest,
-  type PolyHashKey,
-} from '@floway-dev/poly-hash';
+  validateStoredOpenAIResponsesBlobHash,
+  type OpenAIResponsesSpillHasher,
+} from './hash.ts';
+import { getFileStore, gunzipBytes, gzipBytes, sha256Hex, type FileStore } from '@floway-dev/platform';
 import {
   createLazyText,
   decodeCanonicalBase64,
@@ -17,7 +14,6 @@ import {
   isRawNumber,
   unspillLazyText,
   matchInlineDataUrlPrefix,
-  writeJsonStringContent,
   type ExternalBlobEncoding,
   type ExternalBlobRef,
   type LazyText,
@@ -32,13 +28,11 @@ export const BLOB_SPILL_THRESHOLD_BYTES = 32 * 1024;
 const INLINE_PAYLOAD_LIMIT_BYTES = 64 * 1024;
 const MAX_INLINE_DATA_URL_HEADER_CHARS = 256;
 const URL_SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]{0,63}:(?:\/\/)?/;
-const OPENAI_RESPONSES_ITEMS_FILE_ROOT = 'responses-items/v2/objects/';
-const OPENAI_RESPONSES_ITEM_BLOBS_FILE_ROOT = 'responses-items/v2/blobs/';
+const OPENAI_RESPONSES_ITEMS_FILE_ROOT = 'responses-items/v3/objects/';
+const OPENAI_RESPONSES_ITEM_BLOBS_FILE_ROOT = 'responses-items/v3/blobs/';
 const LAZY_TEXT_SENTINEL_KEY = '$flowayLazyText';
 const ESCAPED_OBJECT_SENTINEL_KEY = '$flowayEscaped';
-const POLY130_PRIME = (1n << 130n) - 5n;
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
-const POLY_HASH_HEX_PATTERN = /^[0-9a-f]{1,33}$/;
 
 // Keys kept inline because downstream stages parse or unwrap them synchronously
 // (`function_call.arguments` semantic JSON, opaque affinity carriers).
@@ -50,14 +44,14 @@ const NON_SPILLED_KEYS: ReadonlySet<string> = new Set([
 
 type StoredOpenAIResponsesPayloadJson =
   | {
-    version: 2;
+    version: 3;
     storage: 'inline';
     encoding: 'gzip';
     sha256: string;
     payload: string;
   }
   | {
-    version: 2;
+    version: 3;
     storage: 'file';
     encoding: 'gzip';
     sha256: string;
@@ -95,7 +89,7 @@ export interface PreparedStoredOpenAIResponsesPayload {
 interface SpillContext {
   readonly apiKeyHash: string;
   readonly itemScopeHash: string;
-  readonly polyHashKey: PolyHashKey;
+  readonly spillHasher: OpenAIResponsesSpillHasher;
   readonly fileStore: FileStore;
   readonly blobs: PreparedStoredOpenAIResponsesBlob[];
 }
@@ -126,13 +120,30 @@ const appendSerializedChunk = (
   out.push(chunk);
 };
 
+// Computes exact JSON-escaped UTF-8 byte length of well-formed UTF-8 bytes for
+// streaming HTTP `Content-Length` framing (`lazy-json.ts`). Per ECMA-262
+// QuoteJSONString, only ASCII bytes `"` (0x22), `\` (0x5c), and control bytes
+// `< 0x20` expand; UTF-8 multi-byte sequences never contain bytes `< 0x80`.
+const jsonEscapedUtf8ByteLength = (utf8Bytes: Uint8Array): number => {
+  let extra = 0;
+  for (let i = 0; i < utf8Bytes.byteLength; i++) {
+    const b = utf8Bytes[i]!;
+    if (b < 0x20) {
+      extra += (b === 0x08 || b === 0x09 || b === 0x0a || b === 0x0c || b === 0x0d) ? 1 : 5;
+    } else if (b === 0x22 || b === 0x5c) {
+      extra += 1;
+    }
+  }
+  return utf8Bytes.byteLength + extra;
+};
+
 const spillBase64Bytes = async (
   ctx: SpillContext,
   base64: string,
   bytes: Uint8Array,
 ): Promise<SerializedBlobChunk> => {
   const sha256 = await sha256Hex(bytes);
-  const polyDigest = hashUtf8String(ctx.polyHashKey, base64);
+  const textHash = ctx.spillHasher.digestText(base64);
   const fileKey = makeBlobFileKey(ctx, sha256, 'base64-binary');
   ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey, body: bytes });
   return {
@@ -142,21 +153,16 @@ const spillBase64Bytes = async (
     tb: base64.length,
     jb: base64.length,
     s: sha256,
-    ph: polyDigest.hash.toString(16),
+    ph: textHash,
   };
 };
 
 const spillUtf8Text = async (
   ctx: SpillContext,
-  text: string,
   utf8Bytes: Uint8Array,
 ): Promise<SerializedBlobChunk> => {
   const sha256 = await sha256Hex(utf8Bytes);
-  const hasher = createPolyHasher(ctx.polyHashKey);
-  writeJsonStringContent(text, chunk => {
-    hasher.updateUtf8String(chunk);
-  });
-  const polyDigest = hasher.digest();
+  const textHash = ctx.spillHasher.digestBytes(utf8Bytes);
   const fileKey = makeBlobFileKey(ctx, sha256, 'utf8');
   ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey, body: utf8Bytes });
   return {
@@ -164,9 +170,9 @@ const spillUtf8Text = async (
     e: 'utf8',
     rb: utf8Bytes.byteLength,
     tb: utf8Bytes.byteLength,
-    jb: polyDigest.byteLength,
+    jb: jsonEscapedUtf8ByteLength(utf8Bytes),
     s: sha256,
-    ph: polyDigest.hash.toString(16),
+    ph: textHash,
   };
 };
 
@@ -218,11 +224,11 @@ const trySpillStringToChunks = async (
   if (prefix !== null && prefix.length < value.length) {
     const tail = value.slice(prefix.length);
     const tailUtf8 = encoder.encode(tail);
-    const blob = await spillUtf8Text(ctx, tail, tailUtf8);
+    const blob = await spillUtf8Text(ctx, tailUtf8);
     return [prefix, blob];
   }
 
-  const blob = await spillUtf8Text(ctx, value, utf8Bytes);
+  const blob = await spillUtf8Text(ctx, utf8Bytes);
   return [blob];
 };
 
@@ -261,6 +267,9 @@ const encodeLazyText = async (
     if (actualSha256 !== existing.sha256) {
       throw new Error(`External lazy-text blob hash mismatch while re-staging: ${existing.fileKey}`);
     }
+    if (existing.textHash === undefined) {
+      throw new Error(`External lazy-text blob missing textHash while re-staging: ${existing.fileKey}`);
+    }
     const newFileKey = makeBlobFileKey(ctx, existing.sha256, existing.encoding);
     ctx.blobs.push({ blobIndex: ctx.blobs.length, fileKey: newFileKey, body: bytes });
     appendSerializedChunk(encodedChunks, {
@@ -270,7 +279,7 @@ const encodeLazyText = async (
       tb: existing.textByteLength,
       jb: existing.jsonEscapedByteLength,
       s: existing.sha256,
-      ph: existing.jsonEscapedPolyHash.hash.toString(16),
+      ph: existing.textHash,
     });
   }
 
@@ -324,7 +333,7 @@ export const prepareStoredOpenAIResponsesPayload = async (
   id: string,
   apiKeyId: string,
   payload: StoredOpenAIResponsesItemPayload,
-  polyHashKey: PolyHashKey,
+  spillHasher: OpenAIResponsesSpillHasher,
   fileStore: FileStore = getFileStore(),
 ): Promise<PreparedStoredOpenAIResponsesPayload> => {
   const [apiKeyHash, itemScopeHash] = await Promise.all([
@@ -336,7 +345,7 @@ export const prepareStoredOpenAIResponsesPayload = async (
   const ctx: SpillContext = {
     apiKeyHash,
     itemScopeHash,
-    polyHashKey,
+    spillHasher,
     fileStore,
     blobs: [],
   };
@@ -347,7 +356,7 @@ export const prepareStoredOpenAIResponsesPayload = async (
   const skeletonSha256 = await sha256Hex(gzippedBytes);
 
   const inlineJson = JSON.stringify({
-    version: 2,
+    version: 3,
     storage: 'inline',
     encoding: 'gzip',
     sha256: skeletonSha256,
@@ -366,7 +375,7 @@ export const prepareStoredOpenAIResponsesPayload = async (
   // object key outside `payload_json`.
   const key = `${OPENAI_RESPONSES_ITEMS_FILE_ROOT}${apiKeyHash}/${itemScopeHash}/${skeletonSha256}-${randomFileSuffix()}.gz`;
   const payloadJson = JSON.stringify({
-    version: 2,
+    version: 3,
     storage: 'file',
     encoding: 'gzip',
     sha256: skeletonSha256,
@@ -444,21 +453,20 @@ const parseBlobRef = (id: string, value: unknown): ExternalBlobRef => {
     || typeof s !== 'string'
     || !SHA256_HEX_PATTERN.test(s)
     || typeof ph !== 'string'
-    || !POLY_HASH_HEX_PATTERN.test(ph)
   ) {
     throw new Error(`Invalid lazy-text blob metadata in OpenAI Responses payload for id=${id}`);
   }
   if (e === 'base64-binary' && (tb !== Math.ceil(rb / 3) * 4 || jb !== tb)) {
     throw new Error(`Inconsistent base64-binary blob lengths in OpenAI Responses payload for id=${id}`);
   }
-  if (e === 'utf8' && rb !== tb) {
+  if (e === 'utf8' && (rb !== tb || jb < tb)) {
     throw new Error(`Inconsistent utf8 blob lengths in OpenAI Responses payload for id=${id}`);
   }
-  const hash = BigInt(`0x${ph}`);
-  if (hash >= POLY130_PRIME || (jb === 0 && hash !== 0n)) {
-    throw new Error(`Invalid lazy-text blob polyHash in OpenAI Responses payload for id=${id}`);
+  try {
+    validateStoredOpenAIResponsesBlobHash(ph, tb);
+  } catch (cause) {
+    throw new Error(`Invalid lazy-text blob hash in OpenAI Responses payload for id=${id}`, { cause });
   }
-  const jsonEscapedPolyHash: PolyHashDigest = { hash, byteLength: jb };
   return {
     fileKey: k,
     encoding: e,
@@ -466,7 +474,7 @@ const parseBlobRef = (id: string, value: unknown): ExternalBlobRef => {
     textByteLength: tb,
     jsonEscapedByteLength: jb,
     sha256: s,
-    jsonEscapedPolyHash,
+    textHash: ph,
   };
 };
 
@@ -541,9 +549,9 @@ const parseDescriptor = (id: string, raw: string): StoredOpenAIResponsesPayloadJ
   }
 
   if (!isRecord(parsed)) throw new Error(`Invalid responses_items.payload_json for id=${id}`);
-  // Legacy v1 rows (or any non-v2 format) are treated as absent/expired so v2
-  // overwrites them cleanly without carrying v1 compatibility readers.
-  if (parsed.version !== 2) return null;
+  // Unsupported descriptor versions resolve to `null` (absent) so writes
+  // overwrite incompatible rows cleanly while readers only support v3.
+  if (parsed.version !== 3) return null;
 
   if (parsed.storage === 'inline') {
     if (
@@ -553,7 +561,7 @@ const parseDescriptor = (id: string, raw: string): StoredOpenAIResponsesPayloadJ
       && SHA256_HEX_PATTERN.test(parsed.sha256)
     ) {
       return {
-        version: 2,
+        version: 3,
         storage: 'inline',
         encoding: 'gzip',
         sha256: parsed.sha256,
@@ -571,7 +579,7 @@ const parseDescriptor = (id: string, raw: string): StoredOpenAIResponsesPayloadJ
     && parsed.byteLength >= 0
   ) {
     return {
-      version: 2,
+      version: 3,
       storage: 'file',
       encoding: 'gzip',
       sha256: parsed.sha256,

@@ -21,7 +21,7 @@ export const putGlobalClientSettings = async (c: CtxWithJson<typeof clientSettin
 export const putOwnClientSettings = async (c: CtxWithJson<typeof clientSettingsOverridesBody>) => {
   const sessionId = sessionIdFromContext(c);
   if (!sessionId) {
-    return c.json({ error: 'Client settings require a logged-in dashboard session' }, 401);
+    return c.json({ error: 'Client settings require a signed-in dashboard session' }, 401);
   }
   const userId = userFromContext(c).id;
   const settings = c.req.valid('json');

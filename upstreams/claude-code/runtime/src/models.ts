@@ -21,7 +21,7 @@ import type { Fetcher } from '@floway-dev/http';
 import {
   resolveEffectiveOptions,
   UpstreamModelsUnavailableError,
-  type UpstreamChatModelConfig,
+  type ChatModelInfo,
   type UpstreamGetModelsOptions,
   type UpstreamModel,
   type UpstreamOptionValues,
@@ -165,16 +165,16 @@ export const aliasFromApiId = (apiId: string): string => apiId.replace(/-\d{8}$/
 // caller can omit the key entirely and keep the UpstreamModel lean.
 export const chatFromCapabilities = (
   capabilities: ClaudeCodeApiModel['capabilities'],
-): UpstreamChatModelConfig | undefined => {
+): ChatModelInfo | undefined => {
   if (capabilities === undefined) return undefined;
 
-  const chat: UpstreamChatModelConfig = {};
+  const chat: ChatModelInfo = {};
 
   if (capabilities.image_input?.supported === true) {
     chat.modalities = { input: ['text', 'image'], output: ['text'] };
   }
 
-  const reasoning: NonNullable<UpstreamChatModelConfig['reasoning']> = {};
+  const reasoning: NonNullable<ChatModelInfo['reasoning']> = {};
 
   const eff = capabilities.effort;
   if (eff?.supported === true) {

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { modelBadges } from '../../../src/components/models/badges';
 import { indexCatalog } from '../../../src/components/models/catalog-index';
 import { catalogModel } from '../../api/model-fixture';
-import type { AliasTarget } from '@floway-dev/protocols/common';
+import type { AliasTarget } from '@floway-dev/gateway-contracts';
 
 describe('model badges', () => {
   it('places static token limits in borderless facts and leaves chips empty for plain models', () => {

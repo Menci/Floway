@@ -8,7 +8,7 @@ import { PermissionsWorkspace } from '../../src/components/access-control/worksp
 import { i18n } from '../../src/i18n';
 import DashboardAdminPermissions, { clientLoader, shouldRevalidate } from '../../src/routes/dashboard-admin-permissions';
 import { useAuthStore } from '../../src/stores/auth-store';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
@@ -24,7 +24,7 @@ const initial: PermissionsData = {
   },
   records: [
     { id: 1, principal: { kind: 'group', id: 1 }, scope: { kind: 'upstreams' }, sortOrder: 0, values: { 'Model.Use': true }, createdAt: '', updatedAt: '' },
-    { id: 2, principal: { kind: 'group', id: 1 }, scope, sortOrder: 0, values: { 'Model.Use': false, 'Upstream.Audit': true }, createdAt: '', updatedAt: '' },
+    { id: 2, principal: { kind: 'group', id: 1 }, scope, sortOrder: 0, values: { 'Model.Use': false, 'Upstream.View': true }, createdAt: '', updatedAt: '' },
     { id: 3, principal: { kind: 'user', id: 2 }, scope, sortOrder: 0, values: { 'Model.Use': true }, createdAt: '', updatedAt: '' },
   ],
   models: [], upstreams: [{ id: 'a', name: 'Copilot', kind: 'copilot', hue: 210, enabled: true, modelCount: 0 }], error: null,
@@ -69,7 +69,7 @@ test('an operator sees every authorized principal in a read-only view', async ()
   expect(view.container.querySelectorAll('[data-rule-id]')).toHaveLength(3);
 });
 
-test('the permissions loader redirects an operator without Permission.Audit', async () => {
+test('the permissions loader redirects an operator without Permission.View', async () => {
   useAuthStore.getState().primeFromLogin({
     token: 'operator-session',
     user: { id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false, preferences: { ...defaultUserPreferences } },

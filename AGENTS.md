@@ -25,7 +25,7 @@
 | Stacked Pull Requests | Keep dependent Pull Requests draft and targeted at their predecessor; retarget and publish each one when all dependencies reach `main`. | Pull Request state |
 | `CHANGELOG.md` | Apply only the exact content the human requests and otherwise leave the file untouched. | Human request and final diff review |
 | Completion | Run and read every relevant verification selected for the task before claiming completion. | Verification output |
-| Local verification | Name the test files and lint targets under change and select their owning TypeScript projects; every Vitest and ESLint config refuses a run that names none, unless it is the GitHub-hosted runner that runs `verify.yaml`. Never reach tests through a glob: the test tree carries traps that share no filename, marker, or assertion, so no single pattern removes more than one, and a run whose arguments list a trap beside real tests is refused. | Refused commands and final diff |
+| Local verification | Name the test files and lint targets under change and select their owning TypeScript projects; every Vitest and Oxlint config refuses a run that names none, unless it is the GitHub-hosted runner that runs `verify.yaml`. Never reach tests through a glob: the test tree carries traps that share no filename, marker, or assertion, so no single pattern removes more than one, and a run whose arguments list a trap beside real tests is refused. | Refused commands and final diff |
 | Verification ownership | Put repository-wide lint, typecheck, tests, generated-output checks, and builds directly in `verify.yaml`; expose local commands only when their scope is intrinsic or caller-supplied. | Package scripts and CI workflow review |
 | Test placement | Place package tests and test-only support under `__tests__/` mirroring production directories; keep `@floway-dev/test-utils` in its owning production location. | Vitest configs and repository review |
 | Generated files | Give every checked-in generator output a `.generated.` filename infix and keep generated and vendored attributes aligned. | `.gitattributes` and drift checks |
@@ -33,18 +33,18 @@
 | Product name | Write **Floway** in prose, comments, test names, assertions, and logs; use lowercase `floway` only in established technical contracts. | Repository review |
 | Gateway behavior | Preserve upstream status and headers by default, keeping JSON error bodies as JSON and wrapping non-JSON error bodies in the client protocol's JSON error envelope with original text preserved, and surface internal failures with stack traces. | Data-plane tests |
 | Stream closures | Capture only the scalar values required during streaming inside `createStream` and post-stream callbacks so request payloads stay eligible for GC after stage return. | Pipeline and streaming review |
-| Pipeline architecture | Keep `defineSpace`, single-point `compile`, pure synchronous/resource Space slots, telemetry-only `outbound.http.dialStartedAt`, `scope.signal.aborted` cancellation, protocol-agnostic common stages, and static stage contracts aligned with `pipeline/*` rules in `tools/src/eslint-pipeline.ts`. | ESLint and `tools/__tests__/eslint-pipeline_test.ts` |
+| Pipeline architecture | Keep `defineSpace`, single-point `compile`, pure synchronous/resource Space slots, metering-only `outbound.http.dialStartedAt`, `scope.signal.aborted` cancellation, protocol-agnostic common stages, and static stage contracts aligned with `pipeline/*` rules in `tools/src/eslint-pipeline.ts`. | Oxlint and `tools/__tests__/eslint-pipeline_test.ts` |
 | Upstream-owned values | Derive endpoint capability from metadata and operator configuration, forward open-string protocol values verbatim, and keep vendor knowledge inside the owning upstream package. | Protocol, translation, and upstream tests |
 | Vendor constants | Attach a reference URL to every vendor constant and wire workaround. | Owning code review |
 | Upstream research | Compare upstream quirks and generic adapter behavior across multiple LLM gateways. | Research evidence |
-| Workspace dependencies | Keep foundation packages runtime-independent and preserve the dependency direction encoded by workspace manifests and ESLint. | Package manifests, ESLint, and typecheck |
+| Workspace dependencies | Keep foundation packages runtime-independent and preserve the dependency direction encoded by workspace manifests and Oxlint. | Package manifests, Oxlint, and typecheck |
 | Multi-role domains | When a single domain splits across browser-safe shared code and runtime/server code (or additional roles), place it in a domain directory with role-named child packages (`shared/`, `runtime/`, etc.), matching `libs/proxy/{shared,runtime}`, `gateway/agent-setup/{shared,runtime}`, and `upstreams/<vendor>/{shared,runtime}`; never create flat `<domain>-config` or `<domain>-shared` sibling packages. | Workspace layout and repository review |
-| Cross-package imports | Reach runtime code through declared package exports and keep platform-target apps isolated from one another. | ESLint |
+| Cross-package imports | Reach runtime code through declared package exports and keep platform-target apps isolated from one another. | Oxlint |
 | Runtime composition | Keep deployment-specific implementations and entrypoints in `platforms/*` and portable contracts in `libs/platform`. | Package manifests and typecheck |
-| Browser boundary | Keep browser-shared workspace packages free of server modules and Node builtins, and import `@floway-dev/gateway/app-type` and `@floway-dev/upstream-*-control-plane` only as types. | ESLint and web build |
-| Fluent boundary | Import Fluent values through `@floway-dev/web-winui` (`fluentComponents`), place generic controls in `web/ui`, and keep domain imports outside those controls. | ESLint and component tests |
+| Browser boundary | Keep browser-shared workspace packages free of server modules and Node builtins, and import `@floway-dev/gateway/app-type` and `@floway-dev/upstream-*-control-plane` only as types. | Oxlint and web build |
+| Fluent boundary | Import Fluent values through `@floway-dev/web-winui` (`fluentComponents`), place generic controls in `web/ui`, and keep domain imports outside those controls. | Oxlint and component tests |
 | WinUI derivation | Ground WinUI values and intentional departures in permalinks at their owning rules. | UI source review |
-| Localization | Route user-visible strings through the typed i18n boundary and keep `en` and `zh-Hans` resources structurally equivalent. | ESLint and locale tests |
+| Localization | Route user-visible strings through the typed i18n boundary and keep `en` and `zh-Hans` resources structurally equivalent. | Oxlint and locale tests |
 | Cloudflare deployment | Load and follow `$deploy-to-cloudflare` whenever the user mentions a Cloudflare deployment. | `.agents/skills/deploy-to-cloudflare/SKILL.md` |
 
 ## Index
@@ -60,7 +60,7 @@
 | Skill | `$probing-prod-upstream` | Probes production upstreams only when explicitly requested. |
 | Skill | `$run-local-demo` | Starts, reports, and cleans up local demo instances. |
 | Workspace | `gateway/*`, `gateway/*/*` | Domain-layered gateway packages (`access-control`, `agent-setup/{shared,runtime}`, `app`, `catalog`, `contracts`, `control-plane`, `data-plane`, `dial`, `dump`, `repo`, `runtime`, `scheduled`, `web-search`). |
-| Workspace | `libs/*`, `libs/*/*` | Runtime-independent foundation libraries (`http`, `pipeline`, `platform`, `poly-hash`, `protocols`, `proxy/{shared,runtime}`, `test-utils`, `translate`). |
+| Workspace | `libs/*`, `libs/*/*` | Runtime-independent foundation libraries (`http`, `pipeline`, `platform`, `poly-hash`, `pricing`, `protocols`, `proxy/{shared,runtime}`, `test-utils`, `translate`). |
 | Workspace | `platforms/*` | Deployment-target entrypoints (`cloudflare`, `node`). |
 | Workspace | `tools` | Repository operation and verification tooling. |
 | Workspace | `upstreams/*/*` | Upstream contracts (`core/{shared,runtime,control-plane,web}`) and vendor integrations (`<vendor>/{shared,runtime,control-plane,web}`). |

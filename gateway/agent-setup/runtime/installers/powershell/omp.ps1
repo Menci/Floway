@@ -3,27 +3,27 @@
 
 function Install-SetupOmp {
   if ($env:AGENT_SETUP_TEST_INSTALL_OMP_SCRIPT) {
-    Write-SetupInfo 'oh-my-pi CLI not found; running the test installer'
+    Write-SetupInfo 'OMP CLI not found; running the test installer'
     $timeoutSeconds = Get-SetupTimeoutSeconds 120
     $installer = Invoke-SetupProcess -Exe $env:AGENT_SETUP_TEST_INSTALL_OMP_SCRIPT -Arguments @() -TimeoutSeconds $timeoutSeconds
     if ($installer.ExitCode -ne 0) { Stop-Setup "the test installer hook failed." }
     return
   }
   if ($env:AGENT_SETUP_TEST_OMP_URL) {
-    Write-SetupInfo 'oh-my-pi CLI not found; running the test installer download'
+    Write-SetupInfo 'OMP CLI not found; running the test installer download'
     Invoke-SetupRemoteInstaller -Uri $env:AGENT_SETUP_TEST_OMP_URL -BypassExecutionPolicy
     return
   }
   $platform = Get-SetupPlatform
   $npm = Get-Command npm -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($npm) {
-    Write-SetupInfo 'oh-my-pi CLI not found; installing with npm'
+    Write-SetupInfo 'OMP CLI not found; installing with npm'
     Install-SetupNpmPackage -Package '@oh-my-pi/pi-coding-agent'
   } elseif ($platform -eq 'windows') {
-    Write-SetupInfo 'oh-my-pi CLI not found; installing from omp.sh'
+    Write-SetupInfo 'OMP CLI not found; installing from omp.sh'
     Invoke-SetupRemoteInstaller -Uri 'https://omp.sh/install.ps1' -BypassExecutionPolicy
   } else {
-    Write-SetupInfo 'oh-my-pi CLI not found; installing from omp.sh'
+    Write-SetupInfo 'OMP CLI not found; installing from omp.sh'
     Invoke-SetupRemoteInstaller -Uri 'https://omp.sh/install' -Shell
   }
 }
@@ -31,12 +31,12 @@ function Install-SetupOmp {
 function Test-SetupOmpVersion {
   param([string]$Exe)
   $timeoutSeconds = Get-SetupTimeoutSeconds 30
-  $version = Invoke-SetupProcess -Exe $Exe -Arguments @('--version') -TimeoutSeconds $timeoutSeconds -TimeoutMessage '`omp --version` timed out.'
-  if ($version.ExitCode -ne 0) { Stop-Setup ('`omp --version` failed. ' + $version.Output) }
-  Write-SetupInfo "oh-my-pi version: $($version.Output.Trim())"
+  $version = Invoke-SetupProcess -Exe $Exe -Arguments @('--version') -TimeoutSeconds $timeoutSeconds -TimeoutMessage 'omp --version timed out.'
+  if ($version.ExitCode -ne 0) { Stop-Setup ('omp --version failed. ' + $version.Output) }
+  Write-SetupInfo "OMP version: $($version.Output.Trim())"
   $versionText = $version.Output.Trim() -replace '^omp/', ''
   if ($versionText -notmatch '^(\d+\.\d+\.\d+)([-+][0-9A-Za-z.-]+)?$') {
-    Stop-Setup 'oh-my-pi returned an invalid version.'
+    Stop-Setup 'OMP returned an invalid version.'
   }
   $core = [Version]$Matches[1]
   return $core -gt [Version]'18.8.4' -or ($core -eq [Version]'18.8.4' -and $Matches[2] -notlike '-*')
@@ -69,11 +69,11 @@ export default () => {
     [System.IO.File]::WriteAllText($probePath, $probe, (New-Object System.Text.UTF8Encoding($false)))
     $env:FLOWAY_SETUP_PATHS_FILE = $pathsFile
     $probeResult = Invoke-SetupProcess -Exe $Exe -Arguments @('models', '--no-extensions', '-e', $probePath) -TimeoutSeconds (Get-SetupTimeoutSeconds 30)
-    if ($probeResult.ExitCode -ne 0) { Stop-Setup ('`omp` path probe failed. ' + $probeResult.Output) }
-    if (-not (Test-Path -LiteralPath $pathsFile -PathType Leaf)) { Stop-Setup ('`omp` path probe did not write its result. ' + $probeResult.Output) }
+    if ($probeResult.ExitCode -ne 0) { Stop-Setup ('Could not determine OMP config directories. ' + $probeResult.Output) }
+    if (-not (Test-Path -LiteralPath $pathsFile -PathType Leaf)) { Stop-Setup ('Could not determine OMP config directories. ' + $probeResult.Output) }
     $paths = [System.IO.File]::ReadAllText($pathsFile) | ConvertFrom-Json -ErrorAction Stop
     if ($paths.agentDir -isnot [string] -or [string]::IsNullOrEmpty($paths.agentDir) -or $paths.pluginsDir -isnot [string] -or [string]::IsNullOrEmpty($paths.pluginsDir)) {
-      Stop-Setup 'the oh-my-pi path probe returned invalid native directories.'
+      Stop-Setup 'OMP returned invalid config directories.'
     }
     return $paths
   } finally {
@@ -188,9 +188,9 @@ function Restore-SetupOmpFiles {
       Write-SetupWarn "could not remove the new @floway-dev/omp plugin link at $script:OmpPluginLinkPath — remove it by hand."
     }
   }
-  Restore-SetupManagedFile -Existed $script:OmpExtensionExisted -Backup $script:OmpExtensionBackup -Path $script:OmpExtensionPath -OriginalLabel 'plugin extension file' -CreatedLabel 'oh-my-pi plugin extension file'
-  Restore-SetupManagedFile -Existed $script:OmpManifestExisted -Backup $script:OmpManifestBackup -Path $script:OmpManifestPath -OriginalLabel 'plugin manifest' -CreatedLabel 'oh-my-pi plugin manifest'
-  Restore-SetupManagedFile -Existed $script:OmpConfigExisted -Backup $script:OmpConfigBackup -Path $script:OmpConfigPath -OriginalLabel 'config file' -CreatedLabel 'oh-my-pi config file'
+  Restore-SetupManagedFile -Existed $script:OmpExtensionExisted -Backup $script:OmpExtensionBackup -Path $script:OmpExtensionPath -OriginalLabel 'plugin extension file' -CreatedLabel 'OMP plugin extension file'
+  Restore-SetupManagedFile -Existed $script:OmpManifestExisted -Backup $script:OmpManifestBackup -Path $script:OmpManifestPath -OriginalLabel 'plugin manifest' -CreatedLabel 'OMP plugin manifest'
+  Restore-SetupManagedFile -Existed $script:OmpConfigExisted -Backup $script:OmpConfigBackup -Path $script:OmpConfigPath -OriginalLabel 'config file' -CreatedLabel 'OMP config file'
 
   try {
     if ($script:OmpPluginLinkExisted -and $script:OmpPluginLinkAttempted -and (-not (Get-SetupOmpPluginLinkItem))) {
@@ -200,7 +200,7 @@ function Restore-SetupOmpFiles {
   } catch {
     Write-SetupWarn "could not restore the existing @floway-dev/omp plugin link at $script:OmpPluginLinkPath — re-run Agent Setup after restoring the original files."
   }
-  Restore-SetupManagedFile -Existed $script:OmpPluginSettingsExisted -Backup $script:OmpPluginSettingsBackup -Path $script:OmpPluginSettingsPath -OriginalLabel 'plugin settings file' -CreatedLabel 'oh-my-pi plugin settings file'
+  Restore-SetupManagedFile -Existed $script:OmpPluginSettingsExisted -Backup $script:OmpPluginSettingsBackup -Path $script:OmpPluginSettingsPath -OriginalLabel 'plugin settings file' -CreatedLabel 'OMP plugin settings file'
 }
 
 function Remove-SetupOmpBackups {
@@ -257,11 +257,11 @@ function Stage-SetupOmpPluginSettings {
   try {
     $configuration = if (Test-Path -LiteralPath $script:OmpPluginSettingsPath) {
       $source = [System.IO.File]::ReadAllText($script:OmpPluginSettingsPath)
-      if (-not $source.TrimStart().StartsWith('{')) { throw 'the oh-my-pi plugin settings root must be a JSON object.' }
+      if (-not $source.TrimStart().StartsWith('{')) { throw 'the OMP plugin settings root must be a JSON object.' }
       $source | ConvertFrom-Json -ErrorAction Stop
     } else { [PSCustomObject]@{} }
   } catch {
-    throw [System.Exception]::new('could not read oh-my-pi plugin settings', $_.Exception)
+    throw [System.Exception]::new('could not read OMP plugin settings', $_.Exception)
   }
   [void](Get-SetupOmpJsonObject -Parent $configuration -Name 'plugins')
   $settings = Get-SetupOmpJsonObject -Parent $configuration -Name 'settings'
@@ -530,7 +530,7 @@ function Apply-SetupOmpStaged {
 }
 
 function Set-SetupAgent {
-  Write-SetupAgentNotice 'Installing' 'oh-my-pi'
+  Write-SetupAgentNotice 'Installing' 'OMP'
   $candidates = @(
     (Join-Path $HOME '.local/bin/omp'),
     (Join-Path $HOME '.local/bin/omp.exe'),
@@ -543,32 +543,32 @@ function Set-SetupAgent {
     $candidates += (Join-Path $env:USERPROFILE '.local\bin\omp.exe')
     $candidates += (Join-Path $env:USERPROFILE '.bun\bin\omp.exe')
   }
-  $exe = Get-SetupCliExe -Name omp -Label 'oh-my-pi' -Candidates $candidates
+  $exe = Get-SetupCliExe -Name omp -Label 'OMP' -Candidates $candidates
   if (-not $exe) {
     Install-SetupOmp
-    $exe = Get-SetupCliExe -Name omp -Label 'oh-my-pi' -Candidates $candidates
-    if (-not $exe) { Stop-Setup "oh-my-pi CLI is unavailable and could not be installed." }
+    $exe = Get-SetupCliExe -Name omp -Label 'OMP' -Candidates $candidates
+    if (-not $exe) { Stop-Setup "OMP CLI is unavailable and could not be installed." }
   } else {
-    Write-SetupInfo 'oh-my-pi is already installed.'
+    Write-SetupInfo 'OMP is already installed.'
   }
   $supportedVersion = Test-SetupOmpVersion -Exe $exe
   if (-not $supportedVersion) {
-    Write-SetupInfo 'Updating oh-my-pi.'
+    Write-SetupInfo 'Updating OMP.'
     # The native updater owns installation method and release-channel selection.
     # https://github.com/can1357/oh-my-pi/blob/1a96f360262a7c26274646ea1e6c304d6a4ab7c8/packages/coding-agent/src/cli/update-cli.ts#L2227-L2331
     # The updater locates its launcher through PATH, including package-manager symlinks.
     # https://github.com/can1357/oh-my-pi/blob/9350b7990d26ebf69a604edc82d8558ef04adf30/packages/coding-agent/src/cli/update-cli.ts#L1067-L1072
     $updatePath = (Split-Path -Parent $exe) + [System.IO.Path]::PathSeparator + $env:PATH
     Invoke-SetupLiveProcess -Exe $exe -Arguments @('update') -TimeoutSeconds (Get-SetupTimeoutSeconds 120) -Environment @{ PATH = $updatePath }
-    $exe = Get-SetupCliExe -Name omp -Label 'oh-my-pi' -Candidates $candidates
-    if (-not $exe) { Stop-Setup 'oh-my-pi CLI is unavailable after updating.' }
+    $exe = Get-SetupCliExe -Name omp -Label 'OMP' -Candidates $candidates
+    if (-not $exe) { Stop-Setup 'OMP CLI is unavailable after updating.' }
     $supportedVersion = Test-SetupOmpVersion -Exe $exe
     if (-not $supportedVersion) {
-      Stop-Setup 'Floway Agent Setup requires oh-my-pi 18.8.4 or newer; the selected CLI remains older after updating. Check for a shadowing installation.'
+      Stop-Setup 'Floway Agent Setup requires OMP 18.8.4 or newer, but the CLI in PATH is still older after updating. Check for another omp binary earlier in PATH.'
     }
   }
 
-  Write-SetupAgentNotice 'Configuring' 'oh-my-pi'
+  Write-SetupAgentNotice 'Configuring' 'OMP'
   $script:OmpExe = $exe
   $paths = Get-SetupOmpNativePaths -Exe $exe
   $script:OmpAgentDir = $paths.agentDir
@@ -600,13 +600,13 @@ function Set-SetupAgent {
   try {
     Stage-SetupOmpExtension
   } catch {
-    Write-SetupWarn 'oh-my-pi extension staging failed; rolling back configuration.'
+    Write-SetupWarn 'Failed to prepare OMP extension; rolling back configuration.'
     Restore-SetupOmpFiles
     throw
   }
 
   if ($env:AGENT_SETUP_TEST_FAIL_CONFIG) {
-    Write-SetupWarn 'oh-my-pi simulated failure; rolling back configuration.'
+    Write-SetupWarn 'OMP simulated failure; rolling back configuration.'
     Restore-SetupOmpFiles
     throw 'setup-handled'
   }
@@ -614,7 +614,7 @@ function Set-SetupAgent {
   try {
     Stage-SetupOmpConfig
   } catch {
-    Write-SetupWarn 'oh-my-pi config staging failed; rolling back configuration.'
+    Write-SetupWarn 'Failed to prepare OMP config; rolling back configuration.'
     Restore-SetupOmpFiles
     throw
   }
@@ -622,19 +622,19 @@ function Set-SetupAgent {
   try {
     Apply-SetupOmpStaged
   } catch {
-    Write-SetupWarn 'oh-my-pi applying changes failed; rolling back configuration.'
+    Write-SetupWarn 'Failed to apply OMP changes; rolling back configuration.'
     Restore-SetupOmpFiles
     throw
   }
 
   Remove-SetupOmpBackups
 
-  Write-SetupInfo ('Written to `' + $script:OmpExtensionPath + '`.')
-  Write-SetupInfo ('Written to `' + $script:OmpPluginSettingsPath + '`.')
+  Write-SetupInfo ('Written to ' + $script:OmpExtensionPath + '.')
+  Write-SetupInfo ('Written to ' + $script:OmpPluginSettingsPath + '.')
   if (Test-Path -LiteralPath $script:OmpConfigPath) {
-    Write-SetupInfo ('Written to `' + $script:OmpConfigPath + '`.')
+    Write-SetupInfo ('Written to ' + $script:OmpConfigPath + '.')
   }
-  Write-SetupAgentNotice 'Completed Agent Setup' 'oh-my-pi'
+  Write-SetupAgentNotice 'Completed Agent Setup' 'OMP'
 }
 
-$global:LASTEXITCODE = Main 'oh-my-pi'
+$global:LASTEXITCODE = Main 'OMP'

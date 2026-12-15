@@ -1,17 +1,20 @@
 import type { performanceQuery } from '../schemas.ts';
-import { compareOwnedKeyGroup, loadTelemetryOverviewIdentity, planTelemetrySlices, readTelemetryOverviewWindow, shiftTelemetryHour, telemetryIdentityError, telemetryIdentityMetadata, telemetryOverviewVisibility, telemetryUpstreamMetadata, type TelemetryOverviewIdentity, type TelemetryOverviewWindow } from '../shared/telemetry-overview.ts';
+import { compareOwnedKeyGroup, loadMonitoringOverviewIdentity, planMonitoringSlices, readMonitoringOverviewWindow, shiftMonitoringHour, monitoringIdentityError, monitoringIdentityMetadata, monitoringOverviewVisibility, monitoringUpstreamMetadata, type MonitoringOverviewIdentity, type MonitoringOverviewWindow } from '../shared/monitoring-overview.ts';
 import {
-  sortApiKeyIdsByName,
+  createMetricsBucket,
+  parseMetricsHour,
+  percentileFromBuckets,
   type PerformanceDisplayRecord,
   type PerformanceOverviewGroupBy,
   type PerformanceSliceRecord,
   type PerformanceSliceRow,
   type PerformanceSlicesResponse,
+  sortApiKeyIdsByName,
+  metricsBucketHours,
 } from '@floway-dev/gateway-contracts';
 import { getRepo, overviewBucketKey } from '@floway-dev/gateway-repo';
 import type { PerformanceSliceQuery } from '@floway-dev/gateway-repo';
 import type { CtxWithQuery } from '@floway-dev/gateway-runtime';
-import { createTelemetryBucket, parseTelemetryHour, percentileFromBuckets, telemetryBucketHours } from '@floway-dev/protocols/common';
 
 type Ctx = CtxWithQuery<typeof performanceQuery>;
 
@@ -24,7 +27,7 @@ interface PerformanceFilters {
   keyId: ReadonlySet<string>;
 }
 
-interface PerformanceQueryParams extends TelemetryOverviewWindow {
+interface PerformanceQueryParams extends MonitoringOverviewWindow {
   groupBy: PerformanceOverviewGroupBy;
   filters: PerformanceFilters;
 }
@@ -44,7 +47,7 @@ const readPerformanceQuery = (
   c: Ctx,
 ): { type: 'ok'; value: PerformanceQueryParams } | { type: 'error'; error: string } => {
   const query = c.req.valid('query');
-  const window = readTelemetryOverviewWindow(query);
+  const window = readMonitoringOverviewWindow(query);
   if (window.type === 'error') return window;
 
   return {
@@ -68,24 +71,24 @@ const performanceSlices = async (
   c: Ctx,
   params: PerformanceQueryParams,
   query: Omit<PerformanceSliceQuery, 'dimension' | 'bucket' | 'hourlyBuckets' | 'includeTotals' | 'includeFacets'>,
-  identity: TelemetryOverviewIdentity,
+  identity: MonitoringOverviewIdentity,
   useGlobalSummary: boolean,
 ) => {
   const { bucket, start, end } = params;
-  if (bucket === 'month' || bucket === 'year' || bucket === 'all') return c.json({ error: 'Performance slices require fixed-width buckets' }, 400);
+  if (bucket === 'month' || bucket === 'year' || bucket === 'all') return c.json({ error: 'Performance queries require fixed-width buckets' }, 400);
   const request = c.req.valid('query');
   const dimension = request.dimension ?? params.groupBy;
   const includeSummary = dimension === params.groupBy;
   const previous = request.cursor;
   if (previous !== undefined) {
-    try { parseTelemetryHour(previous); } catch (error) {
+    try { parseMetricsHour(previous); } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       return c.json({ error: 'Cursor must be a valid UTC hour' }, 400);
     }
   }
   const nowHour = new Date().toISOString().slice(0, 13);
-  const grid = { origin: start, hours: telemetryBucketHours(bucket) };
-  const { scanStart, windowEnd, cursor, reset, hourlyBuckets } = planTelemetrySlices(start, end, nowHour, previous, grid);
+  const grid = { origin: start, hours: metricsBucketHours(bucket) };
+  const { scanStart, windowEnd, cursor, reset, hourlyBuckets } = planMonitoringSlices(start, end, nowHour, previous, grid);
   const repo = getRepo().performance;
   const [slices, global] = await Promise.all([
     scanStart >= windowEnd ? [] : repo.querySlices({
@@ -119,7 +122,7 @@ const performanceSlices = async (
     return {
       bucket: overviewBucketKey(grid, slice.firstHour),
       start: slice.firstHour,
-      end: shiftTelemetryHour(slice.lastHour, 1),
+      end: shiftMonitoringHour(slice.lastHour, 1),
       rows: dimension === 'keyId' ? rows.toSorted((left, right) => compareOwnedKeyGroup(identity, left.group, right.group)) : rows,
       ...(slice.total === undefined ? {} : { total: encode(slice.total) }),
       dimensionValues: {
@@ -135,9 +138,9 @@ const performanceSlices = async (
   const globalRecord = global[0]?.rows[0];
   return c.json({
     start: scanStart, end: windowEnd, cursor, reset, buckets, edges,
-    ...telemetryOverviewVisibility(identity, query.ownedKeysOnly),
-    ...telemetryIdentityMetadata(identity, revealedUsers),
-    upstreams: telemetryUpstreamMetadata(identity, revealedUpstreams),
+    ...monitoringOverviewVisibility(identity, query.ownedKeysOnly),
+    ...monitoringIdentityMetadata(identity, revealedUsers),
+    upstreams: monitoringUpstreamMetadata(identity, revealedUpstreams),
     ...(includeSummary && useGlobalSummary ? { globalSummary: globalRecord === undefined ? null : displayGlobalSummary(globalRecord) } : {}),
   } satisfies PerformanceSlicesResponse);
 };
@@ -147,8 +150,8 @@ export const performanceOverview = async (c: Ctx) => {
   if (params.type === 'error') return c.json({ error: params.error }, 400);
   const { start, end, bucket, groupBy, timezoneOffsetMinutes, filters } = params.value;
 
-  const identity = await loadTelemetryOverviewIdentity(c);
-  const identityError = telemetryIdentityError(identity, filters.keyId);
+  const identity = await loadMonitoringOverviewIdentity(c);
+  const identityError = monitoringIdentityError(identity, filters.keyId);
   if (identityError !== null) return c.json({ error: identityError.error }, identityError.status);
 
   const query = {
@@ -168,7 +171,7 @@ export const performanceOverview = async (c: Ctx) => {
     },
   } as const;
   // An unfiltered non-Key view may show a global summary. Buckets remain within
-  // Audit visibility, and Key data is limited to the actor's keys.
+  // View visibility, and Key data is limited to the actor's keys.
   const useGlobalSummary = !identity.actor.isAdmin && groupBy !== 'keyId'
     && Object.values(filters).every(values => values.size === 0);
   if (c.req.valid('query').format === 'buckets') {
@@ -177,7 +180,7 @@ export const performanceOverview = async (c: Ctx) => {
   const repo = getRepo().performance;
   const overviewQuery = {
     ...query, groupBy,
-    bucketForHour: createTelemetryBucket({ bucket, start, timeZone: params.value.timeZone, timezoneOffsetMinutes }),
+    bucketForHour: createMetricsBucket({ bucket, start, timeZone: params.value.timeZone, timezoneOffsetMinutes }),
   };
   const [overview, global] = await Promise.all([
     repo.queryOverview(overviewQuery),
@@ -198,11 +201,11 @@ export const performanceOverview = async (c: Ctx) => {
     overview.series = overview.series.toSorted((left, right) => left.bucket.localeCompare(right.bucket) || compareOwnedKeyGroup(identity, left.group, right.group));
   }
   overview.dimensionValues.keyIds = sortApiKeyIdsByName(overview.dimensionValues.keyIds, identity.ownedKeyNames);
-  const metadata = telemetryIdentityMetadata(identity, overview.dimensionValues.userIds);
+  const metadata = monitoringIdentityMetadata(identity, overview.dimensionValues.userIds);
 
   return c.json({
     ...overview,
     ...metadata,
-    upstreams: telemetryUpstreamMetadata(identity, overview.dimensionValues.upstreams),
+    upstreams: monitoringUpstreamMetadata(identity, overview.dimensionValues.upstreams),
   });
 };

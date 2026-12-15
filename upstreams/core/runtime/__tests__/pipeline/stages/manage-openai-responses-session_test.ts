@@ -15,9 +15,7 @@ import {
   classifyOpenAIResponsesPreviousResponseMismatch,
   computeUpstreamResponsesPrefixSeed,
   createUpstreamResponsesPrefixState,
-  deriveUpstreamResponsesPrefixHashKey,
   finalizeUpstreamResponsesPrefixHash,
-  formatUpstreamResponsesPrefixHash,
   outputItemsToReplayableInputItems,
   scanOpenAIResponsesPrefixCandidates,
   UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN,
@@ -25,11 +23,10 @@ import {
 import { protocolOpSpaces, upstreamSpace } from '../../../src/pipeline/space.ts';
 import { createManageOpenAIResponsesSessionStage } from '../../../src/pipeline/stages/manage-openai-responses-session.ts';
 import type {
-  OpenAIResponsesUpstreamLinkTarget,
-  OpenAIResponsesUpstreamSessionMode,
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
 } from '../../../src/responses-session.ts';
+import { stubIncrementalByteHasher } from '../../testing.ts';
 import {
   runPipeline,
   stubUpstreamModel,
@@ -42,52 +39,51 @@ import {
   defineTerminal,
   err,
   ok,
-  optional,
   required,
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  createPolyHasher,
-  hashUtf8String,
-  type PolyHashDigest,
-  type PolyHashKey,
-} from '@floway-dev/poly-hash';
-import {
   createLazyText,
   encodeBase64,
-  writeJsonStringContent,
   type ExternalBlobRef,
   type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   toOpenAIResponsesInputItem,
+  writeValueToHashStream,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
+  type IncrementalByteHasher,
+  type IncrementalHashCheckpoint,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 
 const TEST_SECRET_A = '11'.repeat(32);
-const TEST_SECRET_B = '22'.repeat(32);
-const TEST_KEY_A = deriveUpstreamResponsesPrefixHashKey(TEST_SECRET_A);
-const TEST_KEY_B = deriveUpstreamResponsesPrefixHashKey(TEST_SECRET_B);
+const TEST_HASHER_A = stubIncrementalByteHasher(TEST_SECRET_A);
+
+const hashCanonicalSequence = (hasher: IncrementalByteHasher, ...values: readonly unknown[]): string => {
+  const stream = hasher.create();
+  for (const value of values) writeValueToHashStream(value, stream);
+  return stream.finalize();
+};
 
 const hashItem = (
-  key: PolyHashKey,
-  seed: PolyHashDigest,
+  hasher: IncrementalByteHasher,
+  seed: IncrementalHashCheckpoint,
   item: CanonicalOpenAIResponsesInputItem,
-): string => advanceUpstreamResponsesPrefixHashMany(key, seed, [item]);
+): string => advanceUpstreamResponsesPrefixHashMany(hasher, seed, [item]);
 
 const createMemorySessionStore = (
-  prefixHashKey: PolyHashKey = TEST_KEY_A,
+  prefixHasher: IncrementalByteHasher = TEST_HASHER_A,
 ): UpstreamResponsesSessionStore & {
   readonly rows: Map<string, UpstreamResponsesSessionRecord>;
 } => {
   const rows = new Map<string, UpstreamResponsesSessionRecord>();
   const key = (upstreamId: string, prefixHash: string) => `${upstreamId}\u0000${prefixHash}`;
   return {
-    prefixHashKey,
+    prefixHasher,
     rows,
     lookupLongestPrefix: async (upstreamId, candidateHashesDesc, nowMs) => {
       for (const prefixHash of candidateHashesDesc) {
@@ -172,7 +168,7 @@ const assistantText = (id: string, text: string): OpenAIResponsesOutputItemEx =>
 
 describe('OpenAI Responses upstream-session helpers', () => {
   it('canonicalizes volatile fields, semantic function arguments, adjacent content parts, reasoning skips, and adjacent assistant messages', () => {
-    const key = TEST_KEY_A;
+    const key = TEST_HASHER_A;
     const seed = computeUpstreamResponsesPrefixSeed(key, 'scope-default', 'gpt-5');
 
     const userStr: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'user', content: 'hello' };
@@ -185,7 +181,6 @@ describe('OpenAI Responses upstream-session helpers', () => {
         { type: 'input_text', text: 'lo' },
       ],
     };
-    expect(hashItem(key, seed, userStr)).toMatch(/^v2:[0-9a-f]{64}$/);
     expect(hashItem(key, seed, userStr)).toBe(hashItem(key, seed, userSplitParts));
 
     // Cache-breakpoint metadata prevents plain-text coalescing across the part.
@@ -282,18 +277,16 @@ describe('OpenAI Responses upstream-session helpers', () => {
       name: 'lookup',
       arguments: '{"unterminated":',
     };
-    const seedJson = JSON.stringify([UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, 'scope-default', 'gpt-5']);
-    const expectedMalformedHash = formatUpstreamResponsesPrefixHash(
+    const seedTuple = [UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN, 'scope-default', 'gpt-5'];
+    const expectedMalformedHash = hashCanonicalSequence(
       key,
-      hashUtf8String(
-        key,
-        `${seedJson}\n${JSON.stringify({
-          arguments: { raw: '{"unterminated":' },
-          call_id: 'call_bad',
-          name: 'lookup',
-          type: 'function_call',
-        })}\n`,
-      ),
+      seedTuple,
+      {
+        arguments: { raw: '{"unterminated":' },
+        call_id: 'call_bad',
+        name: 'lookup',
+        type: 'function_call',
+      },
     );
     expect(hashItem(key, seed, malformedFnCall)).toBe(expectedMalformedHash);
     expect(hashItem(key, seed, malformedFnCall)).not.toBe(hashItem(key, seed, {
@@ -351,7 +344,7 @@ describe('OpenAI Responses upstream-session helpers', () => {
       encrypted_content: 'enc_aaa',
     };
     expect(advanceUpstreamResponsesPrefixHashMany(key, seed, [reasoningItem]))
-      .toBe(formatUpstreamResponsesPrefixHash(key, seed));
+      .toBe(key.finalize(seed));
     const withReasoningAndSplitAssistant = advanceUpstreamResponsesPrefixHashMany(key, seed, [
       { type: 'message', role: 'user', content: 'q' },
       { type: 'message', role: 'assistant', content: 'Part 1. ' },
@@ -391,44 +384,23 @@ describe('OpenAI Responses upstream-session helpers', () => {
       { type: 'message', role: 'assistant', content: 'Prefix' },
     ]));
 
-    // Streaming canonical JSON writer preserves key-order invariance across deeply
-    // nested objects (including extra keys on merged assistant messages) and keeps
-    // surrogate pairs intact across the 32 KiB escape chunk boundary.
-    const surrogateBoundaryText = `${'a'.repeat(32_767)}\u{1F680}"tail"`;
-    const expectedSurrogateHash = formatUpstreamResponsesPrefixHash(
-      key,
-      hashUtf8String(
-        key,
-        `${seedJson}\n${JSON.stringify({
-          content: [{ text: surrogateBoundaryText, type: 'input_text' }],
-          role: 'user',
-          type: 'message',
-        })}\n`,
-      ),
-    );
-    expect(hashItem(key, seed, {
-      type: 'message',
-      role: 'user',
-      content: surrogateBoundaryText,
-    })).toBe(expectedSurrogateHash);
+    // Merged assistant messages preserve key-order invariance across nested extra keys.
     const mergedExtraKeys = advanceUpstreamResponsesPrefixHashMany(key, seed, [
       { type: 'message', role: 'assistant', content: 'A', a_pre: 0, extra: { b: 2, a: 1 }, s_mid: 1, z_post: 2 } as unknown as CanonicalOpenAIResponsesInputItem,
       { type: 'message', role: 'assistant', content: 'B', z_post: 2, s_mid: 1, extra: { a: 1, b: 2 }, a_pre: 0 } as unknown as CanonicalOpenAIResponsesInputItem,
     ]);
-    const expectedMergedExtraHash = formatUpstreamResponsesPrefixHash(
+    const expectedMergedExtraHash = hashCanonicalSequence(
       key,
-      hashUtf8String(
-        key,
-        `${seedJson}\n${JSON.stringify({
-          a_pre: 0,
-          content: [{ text: 'AB', type: 'output_text' }],
-          extra: { a: 1, b: 2 },
-          role: 'assistant',
-          s_mid: 1,
-          type: 'message',
-          z_post: 2,
-        })}\n`,
-      ),
+      seedTuple,
+      {
+        a_pre: 0,
+        content: [{ text: 'AB', type: 'output_text' }],
+        extra: { a: 1, b: 2 },
+        role: 'assistant',
+        s_mid: 1,
+        type: 'message',
+        z_post: 2,
+      },
     );
     expect(mergedExtraKeys).toBe(expectedMergedExtraHash);
 
@@ -450,20 +422,18 @@ describe('OpenAI Responses upstream-session helpers', () => {
       computeUpstreamResponsesPrefixSeed(key, 'scope-b', 'gpt-5'),
     );
 
-    // Distinct serverSecrets yield distinct keyed v2 prefix hashes for identical inputs.
-    const seedB = computeUpstreamResponsesPrefixSeed(TEST_KEY_B, 'scope-default', 'gpt-5');
-    expect(hashItem(TEST_KEY_A, seed, userStr)).not.toBe(hashItem(TEST_KEY_B, seedB, userStr));
-
-    // Multi-record newline-delimited canonical JSON framing matches flat concatenated Poly130 hashing.
+    // Multi-record self-delimiting canonical value framing matches flat concatenated hashing.
     const largeText = `${'prefix-leaf-'.repeat(40)}中文🚀`;
     const userItem: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'user', content: largeText };
     const assistantItem: CanonicalOpenAIResponsesInputItem = { type: 'message', role: 'assistant', content: 'ok' };
     const actualPrefixHash = advanceUpstreamResponsesPrefixHashMany(key, seed, [userItem, assistantItem]);
-    const flatDigest = hashUtf8String(
+    const expectedFlatHash = hashCanonicalSequence(
       key,
-      `${seedJson}\n{"content":[{"text":"${largeText}","type":"input_text"}],"role":"user","type":"message"}\n{"content":[{"text":"ok","type":"output_text"}],"role":"assistant","type":"message"}\n`,
+      seedTuple,
+      { content: [{ text: largeText, type: 'input_text' }], role: 'user', type: 'message' },
+      { content: [{ text: 'ok', type: 'output_text' }], role: 'assistant', type: 'message' },
     );
-    expect(actualPrefixHash).toBe(formatUpstreamResponsesPrefixHash(key, flatDigest));
+    expect(actualPrefixHash).toBe(expectedFlatHash);
   });
 
   it('caps prefix scan to the last 4 non-reasoning boundaries and cuts after trailing reasoning', () => {
@@ -474,7 +444,7 @@ describe('OpenAI Responses upstream-session helpers', () => {
     }
     items.push({ type: 'message', role: 'user', content: 'u7' });
 
-    const key = TEST_KEY_A;
+    const key = TEST_HASHER_A;
     const seed = computeUpstreamResponsesPrefixSeed(key, 'scope-default', 'gpt-5');
     const scan = scanOpenAIResponsesPrefixCandidates(key, seed, items);
     expect(scan.candidatesDesc.map(c => c.splitIndex)).toEqual([12, 10, 8, 6]);
@@ -614,11 +584,9 @@ describe('createManageOpenAIResponsesSessionStage', () => {
         model: required,
         payload: required,
         action: required,
-        'openaiResponses.stateful.upstreamMode': optional,
       },
       response: {
         response: required,
-        'openaiResponses.stateful.linkTarget': optional,
       },
       stages: [
         createManageOpenAIResponsesSessionStage({
@@ -639,8 +607,6 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       invokeOptions: {
         readonly scope?: string;
         readonly action?: OpenAIResponsesAction;
-        readonly upstreamMode?: OpenAIResponsesUpstreamSessionMode;
-        readonly onLinkTarget?: (target: OpenAIResponsesUpstreamLinkTarget | undefined) => void;
       } = {},
     ): Promise<readonly Result<OpenAIResponsesStreamEventEx, OperationStreamError>[]> => {
       const collected: Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] = [];
@@ -654,14 +620,10 @@ describe('createManageOpenAIResponsesSessionStage', () => {
           model,
           payload,
           action: invokeOptions.action ?? 'generate',
-          ...(invokeOptions.upstreamMode !== undefined
-            ? { 'openaiResponses.stateful.upstreamMode': invokeOptions.upstreamMode }
-            : {}),
         },
         stubUpstreamServices(store !== undefined ? { responsesSession: store } : {}),
         {
           onResponse: async (res, host) => {
-            invokeOptions.onLinkTarget?.(res['openaiResponses.stateful.linkTarget']);
             if (res.response.ok) {
               for await (const item of host.open(res.response.value.body)) {
                 collected.push(item);
@@ -1048,8 +1010,8 @@ describe('createManageOpenAIResponsesSessionStage', () => {
         { type: 'compaction_trigger' },
       ],
     }, store, { scope: 'scope-d' });
-    const triggerSeed = computeUpstreamResponsesPrefixSeed(store.prefixHashKey, 'scope-d', model.upstreamModelId);
-    const unmatchableTriggerHash = advanceUpstreamResponsesPrefixHashMany(store.prefixHashKey, triggerSeed, [
+    const triggerSeed = computeUpstreamResponsesPrefixSeed(store.prefixHasher, 'scope-d', model.upstreamModelId);
+    const unmatchableTriggerHash = advanceUpstreamResponsesPrefixHashMany(store.prefixHasher, triggerSeed, [
       { type: 'message', role: 'user', content: 'Before trigger' },
       { type: 'compaction_trigger' },
       { type: 'message', role: 'assistant', content: `R${triggerTurn}` },
@@ -1057,8 +1019,8 @@ describe('createManageOpenAIResponsesSessionStage', () => {
     expect(await store.lookupLongestPrefix(upstream.id, [unmatchableTriggerHash], 0)).toBeNull();
   });
 
-  it('produces exact same v2 prefix_hash for LazyText blobs (base64 data URLs, wrapped UTF-8, and assistant parts) as flat strings', () => {
-    const key = TEST_KEY_A;
+  it('produces exact same v3 prefix_hash for LazyText blobs (base64 data URLs, wrapped UTF-8, and assistant parts) as flat strings', () => {
+    const key = TEST_HASHER_A;
     const seed = computeUpstreamResponsesPrefixSeed(key, 'scope-lazy', 'gpt-5');
 
     const pngBytes = new Uint8Array(40 * 1024);
@@ -1071,24 +1033,19 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       textByteLength: pngBase64.length,
       jsonEscapedByteLength: pngBase64.length,
       sha256: 'aa'.repeat(32),
-      jsonEscapedPolyHash: hashUtf8String(key, pngBase64),
+      textHash: pngBase64,
     };
 
     const utf8Text = `Line 1 "quoted" \\ slash\nLine 2\t中文😀\r\n${'segment-'.repeat(5_000)}`;
-    const utf8Hasher = createPolyHasher(key);
-    writeJsonStringContent(utf8Text, chunk => {
-      utf8Hasher.updateUtf8String(chunk);
-    });
-    const utf8Digest = utf8Hasher.digest();
     const utf8BytesLen = new TextEncoder().encode(utf8Text).byteLength;
     const utf8Blob: ExternalBlobRef = {
       fileKey: 'blobs/utf8-1.txt',
       encoding: 'utf8',
       rawByteLength: utf8BytesLen,
       textByteLength: utf8BytesLen,
-      jsonEscapedByteLength: utf8Digest.byteLength,
+      jsonEscapedByteLength: new TextEncoder().encode(JSON.stringify(utf8Text).slice(1, -1)).byteLength,
       sha256: 'bb'.repeat(32),
-      jsonEscapedPolyHash: utf8Digest,
+      textHash: utf8Text,
     };
 
     const lazyDataUrl = createLazyText([
@@ -1156,7 +1113,6 @@ describe('createManageOpenAIResponsesSessionStage', () => {
 
     const flatHash = advanceUpstreamResponsesPrefixHashMany(key, seed, flatItems);
     const lazyHash = advanceUpstreamResponsesPrefixHashMany(key, seed, lazyItems);
-    expect(lazyHash).toMatch(/^v2:[0-9a-f]{64}$/);
     expect(lazyHash).toBe(flatHash);
 
     const flatScan = scanOpenAIResponsesPrefixCandidates(key, seed, [
@@ -1168,105 +1124,5 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       { type: 'message', role: 'user', content: 'next turn' },
     ]);
     expect(lazyScan.candidatesDesc).toEqual(flatScan.candidatesDesc);
-  });
-
-  it('direct upstream link skips prefix upsert, forwards previous_response_id, emits linkTarget, respects no-write, and returns pre-stream rejections without internal retry', async () => {
-    let upsertCalls = 0;
-    const baseStore = createMemorySessionStore();
-    const store: UpstreamResponsesSessionStore = {
-      prefixHashKey: baseStore.prefixHashKey,
-      lookupLongestPrefix: (...args) => baseStore.lookupLongestPrefix(...args),
-      upsert: async record => {
-        upsertCalls += 1;
-        await baseStore.upsert(record);
-      },
-      deleteAncestors: (upstreamId, prefixHash) => baseStore.deleteAncestors(upstreamId, prefixHash),
-    };
-
-    let responseKind: 'ok' | 'not_found' = 'ok';
-    const { invoke, seenPayloads } = makeHarness({
-      handler: () => {
-        if (responseKind === 'not_found') {
-          return {
-            kind: 'error',
-            error: {
-              kind: 'protocol',
-              head: { status: 400, headers: [] },
-              error: {
-                error: {
-                  type: 'invalid_request_error',
-                  code: 'previous_response_not_found',
-                  param: 'previous_response_id',
-                  message: "Previous response with id 'resp_up_1' not found.",
-                },
-              },
-            },
-          };
-        }
-        return {
-          kind: 'events',
-          events: makeEvents({
-            responseId: 'resp_up_2',
-            output: [assistantText('msg_2', 'Direct linked reply')],
-          }),
-        };
-      },
-    });
-
-    let lastLinkTarget: OpenAIResponsesUpstreamLinkTarget | undefined;
-    await invoke(
-      { input: [{ type: 'message', role: 'user', content: 'Suffix only' }] },
-      store,
-      {
-        upstreamMode: { kind: 'direct', previousResponseId: 'resp_up_1' },
-        onLinkTarget: target => { lastLinkTarget = target; },
-      },
-    );
-    expect(upsertCalls).toBe(0);
-    expect(seenPayloads).toHaveLength(1);
-    expect(seenPayloads[0]!.previous_response_id).toBe('resp_up_1');
-    expect(seenPayloads[0]!.input).toEqual([{ type: 'message', role: 'user', content: 'Suffix only' }]);
-    expect(lastLinkTarget).toMatchObject({
-      upstreamId: 'up_1',
-      upstreamSessionKey: expect.stringMatching(/^v1:[0-9a-f]{64}$/),
-      upstreamModelId: 'gpt-test-wire',
-      retentionSeconds: 3600,
-    });
-
-    lastLinkTarget = undefined;
-    await invoke(
-      { store: false, input: [{ type: 'message', role: 'user', content: 'No store' }] },
-      store,
-      {
-        upstreamMode: { kind: 'direct', previousResponseId: 'resp_up_1' },
-        onLinkTarget: target => { lastLinkTarget = target; },
-      },
-    );
-    expect(lastLinkTarget).toBeUndefined();
-
-    await invoke(
-      { input: [{ type: 'message', role: 'user', content: 'No write fallback' }] },
-      store,
-      {
-        upstreamMode: { kind: 'no-write' },
-        onLinkTarget: target => { lastLinkTarget = target; },
-      },
-    );
-    expect(lastLinkTarget).toBeUndefined();
-    expect(upsertCalls).toBe(0);
-
-    responseKind = 'not_found';
-    const beforeReject = seenPayloads.length;
-    const events = await invoke(
-      { input: [{ type: 'message', role: 'user', content: 'Expired link' }] },
-      store,
-      {
-        upstreamMode: { kind: 'direct', previousResponseId: 'resp_up_1' },
-        onLinkTarget: target => { lastLinkTarget = target; },
-      },
-    );
-    expect(events).toEqual([]);
-    expect(lastLinkTarget).toBeUndefined();
-    expect(seenPayloads).toHaveLength(beforeReject + 1);
   });
 });

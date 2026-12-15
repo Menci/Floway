@@ -1,4 +1,3 @@
-import type { OpenAICompletionsErrorEvent, OpenAICompletionsStreamEventEx } from './index.ts';
 import {
   abortedProtocolStreamError,
   decodeTargetStreamFrames,
@@ -9,6 +8,7 @@ import {
 } from '../common/decode-stream.ts';
 import { openaiErrorPayloadMessage } from '../common/openai-stream.ts';
 import type { SseReadableFrame } from '../common/sse.ts';
+import type { OpenAICompletionsErrorEvent, OpenAICompletionsStreamEventEx } from './index.ts';
 
 export const openaiCompletionsErrorPayloadMessage = (value: unknown): string | null =>
   openaiErrorPayloadMessage(value);

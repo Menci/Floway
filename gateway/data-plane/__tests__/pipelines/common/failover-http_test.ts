@@ -182,7 +182,7 @@ test('failover-http: when every candidate returns non-2xx the most recent upstre
 
       // The last-attempted upstream's status, body, and allow-listed
       // headers pass through unchanged so clients see real upstream
-      // telemetry — no synthetic gateway envelope.
+      // metering — no synthetic gateway envelope.
       assertEquals(response.status, 429);
       assertEquals(response.headers.get('retry-after'), '17');
       const body = await response.json() as { error: { message: string } };

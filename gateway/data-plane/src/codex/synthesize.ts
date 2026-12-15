@@ -1,11 +1,11 @@
 // Matched client-catalog entries retain their model-specific instructions and
-// opaque fields. Registry metadata controls identity, modalities and limits;
-// ChatGPT catalogs additionally supply private Codex settings and tier availability.
+// opaque fields. Floway's catalog model metadata controls identity, priced
+// service tiers, modalities, reasoning presets, and context limits.
 
 import type { CatalogModel, CodexCatalogCapabilities, CodexReasoningLevel, CodexServiceTier } from './catalog.ts';
 import { synthesizedBaseInstructions } from './synthesized-base-instructions.ts';
 import type { InternalModel } from '@floway-dev/gateway-catalog';
-import type { CodexModelMetadata, UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Keep the established 128K compaction policy for synthesized models whose
 // provider has no published limit. Operators can replace it with a model limit.
@@ -103,16 +103,12 @@ export const synthesizeCatalogEntry = (
   base?: CatalogModel,
   capabilities: CodexCatalogCapabilities = {},
   catalogServiceTiers: ReadonlyMap<string, CodexServiceTier> = EMPTY_SERVICE_TIERS,
-  { metadata: codexMetadata, serviceTiers, chatUpstreamModels }: {
-    metadata?: CodexModelMetadata | undefined;
-    serviceTiers?: CodexServiceTier[] | undefined;
-    chatUpstreamModels?: readonly UpstreamModel[] | undefined;
-  } = {},
-): CatalogModel => {
+  chatUpstreamModels?: readonly UpstreamModel[],
+): CatalogModel & { input_modalities: string[] } => {
   // Codex 0.147.0+ reads `model_messages.instructions_template` directly and
   // ignores top-level `base_instructions`; strip it from matched entries too.
   // https://github.com/openai/codex/blob/df72fdb415ee7d21b19aaf3d0e8f30101273273d/codex-rs/protocol/src/openai_models.rs#L633-L685
-  const { max_context_window: _sourceMaxContextWindow, base_instructions: _sourceBaseInstructions, ...source }: CatalogModel = { ...(base ?? BASELINE), ...codexMetadata };
+  const { base_instructions: _sourceBaseInstructions, ...source }: CatalogModel = base ?? BASELINE;
 
   const supportsAudio = capabilities.audioInput && model.endpoints.openaiResponses !== undefined && model.chat?.modalities?.input.includes('audio')
     && (chatUpstreamModels?.every(upstreamModel => upstreamModel.endpoints.openaiResponses !== undefined && upstreamModel.chat?.modalities?.input.includes('audio')) ?? true);
@@ -145,15 +141,12 @@ export const synthesizeCatalogEntry = (
 
   const upstreamLimits = [model.limits.max_context_window_tokens, model.limits.max_prompt_tokens]
     .filter((limit): limit is number => limit !== undefined);
-  const upstreamWindow = upstreamLimits.length > 0
+  const contextWindow = upstreamLimits.length > 0
     ? Math.min(...upstreamLimits)
     : source.context_window ?? BASELINE.context_window;
-  const contextWindow = codexMetadata?.context_window ?? upstreamWindow;
-  const maxContextWindow = codexMetadata === undefined
-    ? upstreamWindow
-    : codexMetadata.max_context_window;
+  const serviceTiers = deriveServiceTiers(model, source.service_tiers ?? [], catalogServiceTiers);
 
-  const entry: CatalogModel = {
+  const entry: CatalogModel & { input_modalities: string[] } = {
     ...source,
     slug: model.id,
     display_name: model.display_name ?? source.display_name ?? model.id,
@@ -161,19 +154,21 @@ export const synthesizeCatalogEntry = (
     supports_image_detail_original: imageDetailOriginal,
     web_search_tool_type: hasImage ? 'text_and_image' : 'text',
     supported_reasoning_levels: ultraToAppend === undefined ? supportedReasoning : [...supportedReasoning, ultraToAppend],
-    service_tiers: serviceTiers ?? deriveServiceTiers(model, source.service_tiers ?? [], catalogServiceTiers),
-    ...(serviceTiers === undefined ? {} : { additional_speed_tiers: serviceTiers.some(tier => tier.id === 'priority') ? ['fast'] : [] }),
+    service_tiers: serviceTiers,
+    additional_speed_tiers: serviceTiers.some(tier => tier.id === 'priority') ? ['fast'] : [],
     context_window: contextWindow,
-    ...(maxContextWindow === undefined ? {} : { max_context_window: maxContextWindow }),
+    max_context_window: contextWindow,
   };
 
   // Codex uses the advertised version to select the local agent tools for a new thread.
   // https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/core/src/session/mod.rs#L5046-L5057
-  const isPurelySynthesized = base === undefined && codexMetadata === undefined;
-  if ((isPurelySynthesized || ultraToAppend !== undefined) && entry.multi_agent_version === undefined) entry.multi_agent_version = 'v2';
+  if ((base === undefined || ultraToAppend !== undefined) && entry.multi_agent_version === undefined) {
+    entry.multi_agent_version = 'v2';
+  }
 
   // Codex resolves Ultra through this field before sending the wire effort.
-  // Keep a valid model-owned mapping, falling back to the last enabled thinking preset.
+  // Keep a valid client-catalog mapping (including explicit `null`), falling
+  // back to the last enabled thinking preset.
   // https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L35
   if ((hasUltra || ultraToAppend !== undefined) && highestThinkingEffort !== undefined && entry.multi_agent_reasoning_effort !== null
     && !supportedReasoning.some(level => level.effort !== 'ultra' && level.effort === entry.multi_agent_reasoning_effort)) {

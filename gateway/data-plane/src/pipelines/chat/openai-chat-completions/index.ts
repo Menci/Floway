@@ -1,20 +1,4 @@
 import {
-  projectOpenAIChatCompletionsAffinityIngress,
-  unwrapOpenAIChatCompletionsAffinity,
-} from './lib/affinity.ts';
-import {
-  openaiChatCompletionsMissingModelError,
-  openaiChatCompletionsRoutingUnavailableError,
-  openaiChatCompletionsUnsupportedModelError,
-} from './lib/errors.ts';
-import { openaiChatCompletionsTargetPicker } from './lib/shape.ts';
-import { collectOpenAIChatCompletionsStreamStage } from './stages/collect-stream.ts';
-import { encodeOpenAIChatCompletionsResponseStage } from './stages/encode-protocol-response.ts';
-import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
-import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts';
-import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
-import { openaiChatCompletionsTarget } from './target.ts';
-import {
   createInboundEarlyStreamStage,
   createResolveCandidatesStage,
   defineHttpRoute,
@@ -38,6 +22,22 @@ import {
 } from '../common/index.ts';
 import { geminiGenerateContentTarget } from '../gemini-generate-content/target.ts';
 import { openaiResponsesTarget } from '../openai-responses/target.ts';
+import {
+  projectOpenAIChatCompletionsAffinityIngress,
+  unwrapOpenAIChatCompletionsAffinity,
+} from './lib/affinity.ts';
+import {
+  openaiChatCompletionsMissingModelError,
+  openaiChatCompletionsRoutingUnavailableError,
+  openaiChatCompletionsUnsupportedModelError,
+} from './lib/errors.ts';
+import { openaiChatCompletionsTargetPicker } from './lib/shape.ts';
+import { collectOpenAIChatCompletionsStreamStage } from './stages/collect-stream.ts';
+import { encodeOpenAIChatCompletionsResponseStage } from './stages/encode-protocol-response.ts';
+import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
+import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts';
+import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
+import { openaiChatCompletionsTarget } from './target.ts';
 import { compose, defineSpace } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
@@ -70,7 +70,7 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
         unsupportedModelError: openaiChatCompletionsUnsupportedModelError,
       }),
       createUnwrapAffinityStage('openaiChatCompletions', {
-        unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, affinityCodecFor(scope.services)),
+        unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, affinityCodecFor(scope.services.auth)),
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
       }),
       applyChatTranslationDumpStage,

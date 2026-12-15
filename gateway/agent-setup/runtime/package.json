@@ -15,9 +15,9 @@
   },
   "dependencies": {
     "@floway-dev/gateway-agent-setup-shared": "workspace:*",
-    "@hono/zod-validator": "^0.8.0",
-    "hono": "^4.13.20",
-    "zod": "^4.4.3"
+    "@hono/zod-validator": "^0.9.1",
+    "hono": "^5.0.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*",

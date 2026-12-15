@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { createUpstreamRuntimeRepo, getRepo } from '@floway-dev/gateway-repo';
+import { getRepo } from '@floway-dev/gateway-repo';
 import {
   getRuntimeLocation,
   userFromContext,
@@ -10,6 +10,7 @@ import {
   type CtxWithJson,
 } from '@floway-dev/gateway-runtime';
 import type { Fetcher } from '@floway-dev/http';
+import { createUpstreamRuntimeRepo } from '@floway-dev/upstream';
 import {
   cloneValue,
   defineUpstreamControlPlaneRegistration,

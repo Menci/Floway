@@ -1,4 +1,3 @@
-import { assertExactSpec, freezeAndVerifyOutbound, freezeValue } from './assertions.ts';
 import type { LogSink } from '../log.ts';
 import {
   discardResource,
@@ -9,6 +8,7 @@ import {
 import type { ResourceInternal, ResourceOwner } from '../resource.ts';
 import type { BackgroundErrorSource } from '../scope.ts';
 import type { NormalizedSpec } from '../spec.ts';
+import { assertExactSpec, freezeAndVerifyOutbound, freezeValue } from './assertions.ts';
 
 export type BackgroundSubmitter = (promise: Promise<unknown>, source: BackgroundErrorSource) => void;
 export type CallKind = 'step' | 'branch' | 'run';

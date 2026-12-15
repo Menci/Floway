@@ -5,10 +5,14 @@ import {
   useLocation,
   useNavigationType,
   UNSAFE_DataRouterContext,
+  UNSAFE_DataRouterDataContext,
+  UNSAFE_DataRouterNavigationContext,
   UNSAFE_DataRouterStateContext,
+  UNSAFE_FetchersContext,
   UNSAFE_LocationContext,
   UNSAFE_NavigationContext,
   UNSAFE_RouteContext,
+  UNSAFE_ViewTransitionContext,
 } from 'react-router';
 
 import { isPageChange, readPageTransition, type PageTransitionKind } from '@floway-dev/web-lib';
@@ -23,9 +27,12 @@ import { PAGE_LEAVE_ANIMATIONS } from '@floway-dev/web-winui';
 // once a data router is present, so the tree renders with no loader data, and
 // `withComponentProps` calls `useLoaderData()` unconditionally. So the old page
 // is held as the element the router already handed out. That element carries
-// its route context as a prop, but `useLoaderData` reads
-// `state.loaderData[routeId]` out of the LIVE state, which `mergeLoaderData`
-// has already narrowed to the new match set -- hence the five frozen contexts.
+// its route context as a prop, but React Router 8 reads route data
+// (`loaderData`, `actionData`, `errors`), navigation state, and fetchers from
+// split live contexts (`UNSAFE_DataRouterDataContext`,
+// `UNSAFE_DataRouterNavigationContext`, `UNSAFE_FetchersContext`, etc.), which
+// `mergeLoaderData` has already narrowed to the new match set -- hence
+// freezing every per-navigation router context.
 //
 // The contexts must be captured while the page is still current. This component
 // mounts during the render that navigated AWAY, so `useState(useContext(X))`
@@ -38,10 +45,38 @@ type RouterContexts = ReturnType<typeof useRouterContexts>;
 const useRouterContexts = () => ({
   dataRouter: useContext(UNSAFE_DataRouterContext),
   dataRouterState: useContext(UNSAFE_DataRouterStateContext),
+  dataRouterData: useContext(UNSAFE_DataRouterDataContext),
+  dataRouterNavigation: useContext(UNSAFE_DataRouterNavigationContext),
+  fetchers: useContext(UNSAFE_FetchersContext),
+  viewTransition: useContext(UNSAFE_ViewTransitionContext),
   location: useContext(UNSAFE_LocationContext),
   navigation: useContext(UNSAFE_NavigationContext),
   route: useContext(UNSAFE_RouteContext),
 });
+
+const sameRouterContexts = (a: RouterContexts, b: RouterContexts): boolean =>
+  a.dataRouter === b.dataRouter
+  && a.dataRouterState === b.dataRouterState
+  && a.dataRouterData === b.dataRouterData
+  && a.dataRouterNavigation === b.dataRouterNavigation
+  && a.fetchers === b.fetchers
+  && a.viewTransition === b.viewTransition
+  && a.location === b.location
+  && a.navigation === b.navigation
+  && a.route === b.route;
+
+// `RouterProvider` stores `fetcherData` in a mutable ref `Map` and deletes
+// unmounted fetchers in place on navigation, so copy it once when freezing.
+const snapshotLeavingContexts = (contexts: RouterContexts): RouterContexts =>
+  contexts.fetchers
+    ? {
+        ...contexts,
+        fetchers: {
+          ...contexts.fetchers,
+          fetcherData: new Map(contexts.fetchers.fetcherData),
+        },
+      }
+    : contexts;
 
 // The current page is wrapped too, with the values already in scope: React
 // reconciles by type at a position, so a page rendered bare while current and
@@ -50,13 +85,21 @@ const useRouterContexts = () => ({
 function FrozenRoute({ contexts, children }: { contexts: RouterContexts; children: ReactNode }) {
   return <UNSAFE_DataRouterContext.Provider value={contexts.dataRouter}>
     <UNSAFE_DataRouterStateContext.Provider value={contexts.dataRouterState}>
-      <UNSAFE_LocationContext.Provider value={contexts.location}>
-        <UNSAFE_NavigationContext.Provider value={contexts.navigation}>
-          <UNSAFE_RouteContext.Provider value={contexts.route}>
-            {children}
-          </UNSAFE_RouteContext.Provider>
-        </UNSAFE_NavigationContext.Provider>
-      </UNSAFE_LocationContext.Provider>
+      <UNSAFE_DataRouterDataContext.Provider value={contexts.dataRouterData}>
+        <UNSAFE_DataRouterNavigationContext.Provider value={contexts.dataRouterNavigation}>
+          <UNSAFE_FetchersContext.Provider value={contexts.fetchers}>
+            <UNSAFE_ViewTransitionContext.Provider value={contexts.viewTransition}>
+              <UNSAFE_LocationContext.Provider value={contexts.location}>
+                <UNSAFE_NavigationContext.Provider value={contexts.navigation}>
+                  <UNSAFE_RouteContext.Provider value={contexts.route}>
+                    {children}
+                  </UNSAFE_RouteContext.Provider>
+                </UNSAFE_NavigationContext.Provider>
+              </UNSAFE_LocationContext.Provider>
+            </UNSAFE_ViewTransitionContext.Provider>
+          </UNSAFE_FetchersContext.Provider>
+        </UNSAFE_DataRouterNavigationContext.Provider>
+      </UNSAFE_DataRouterDataContext.Provider>
     </UNSAFE_DataRouterStateContext.Provider>
   </UNSAFE_DataRouterContext.Provider>;
 }
@@ -176,7 +219,9 @@ export const usePageFrames = (outlet: ReactNode, options?: PageFramesOptions): P
         }) ?? readPageTransition(location.state) ?? 'entrance')
       : current.transition;
 
-    setLeaving(pageChange ? { id: current.id, node: current.node, contexts: current.contexts, transition } : null);
+    setLeaving(pageChange
+      ? { id: current.id, node: current.node, contexts: snapshotLeavingContexts(current.contexts), transition }
+      : null);
     setCurrent({
       id: pageChange ? current.id + 1 : current.id,
       key: location.key,
@@ -185,6 +230,12 @@ export const usePageFrames = (outlet: ReactNode, options?: PageFramesOptions): P
       node: outlet,
       contexts,
       transition,
+    });
+  } else if (!sameRouterContexts(current.contexts, contexts)) {
+    setCurrent({
+      ...current,
+      node: outlet,
+      contexts,
     });
   }
 

@@ -10,18 +10,15 @@ import {
   makeTestUser,
   withUpstreamHandlers,
 } from '../common/test-fixtures.ts';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
-import type {
-  ModelPricing,
-  RerankSourceProtocol,
-  RerankTarget,
-} from '@floway-dev/protocols/common';
-import { parseRerankResponse } from '@floway-dev/protocols/rerank';
+import type { ModelPricing } from '@floway-dev/pricing';
+import type { RerankSourceProtocol } from '@floway-dev/protocols/rerank';
+import { parseRerankResponse } from '@floway-dev/translate/rerank';
 import {
   operationOk,
   rawError,
@@ -30,6 +27,7 @@ import {
   UpstreamContractError,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import type { RerankTarget } from '@floway-dev/upstream-shared';
 
 const RERANK_ROUTE_KEYS = {
   'cohere-v1': 'cohereV1Rerank',

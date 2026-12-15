@@ -205,9 +205,9 @@ claude_write_version() {
   else
     _cv_version_status=$?
     if [ "$_cv_version_status" -eq 124 ]; then
-      out_error '`claude --version` timed out.'
+      out_error 'claude --version timed out.'
     else
-      out_error '`claude --version` failed.'
+      out_error 'claude --version failed.'
     fi
     return 1
   fi
@@ -228,13 +228,13 @@ configure_agent() {
 
   out_agent_notice 'Configuring' 'Claude Code'
   if ! ensure_jq; then
-    out_error 'jq is required to configure Claude Code but is unavailable and could not be provisioned for this platform. Install jq and re-run.'
+    out_error 'jq is required to configure Claude Code but could not be installed automatically on this platform. Install jq and run setup again.'
     return 1
   fi
   if ! claude_write_settings; then
     return 1
   fi
-  out_info "Written to \`$CLAUDE_SETTINGS_PATH\`."
+  out_info "Written to $CLAUDE_SETTINGS_PATH."
   out_agent_notice 'Completed Agent Setup' 'Claude Code'
 }
 

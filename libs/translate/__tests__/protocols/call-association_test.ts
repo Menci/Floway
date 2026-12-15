@@ -1,12 +1,12 @@
 import { expect, test, vi } from 'vitest';
 
-import { toOpenAIResponsesInputItems } from './helpers.ts';
 import { openaiResponsesSourceProtocol } from '../../src/protocols/openai-responses/as-source.ts';
 import { ContentReference } from '../../src/round-trip/reference/types.ts';
 import { decodeRoundTripSidecar } from '../../src/round-trip/sidecar.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { iterate } from '../shared/iterables.ts';
 import { expectTrip } from '../trip.ts';
+import { toOpenAIResponsesInputItems } from './helpers.ts';
 import { createAnthropicMessagesUsage, toAnthropicMessagesUsageDelta, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import { collectGeminiGenerateContentProtocolEventsToResult } from '@floway-dev/protocols/gemini-generate-content';

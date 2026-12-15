@@ -12,8 +12,8 @@ import {
   makeTestUpstreamModel,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { HttpTransportError } from '@floway-dev/http';

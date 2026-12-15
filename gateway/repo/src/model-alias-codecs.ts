@@ -1,5 +1,5 @@
 import { parseStoredJson } from './stored-json.ts';
-import type { AliasTarget, AnnouncedMetadata } from '@floway-dev/protocols/common';
+import type { AliasTarget, AnnouncedMetadata } from '@floway-dev/gateway-contracts';
 
 export const decodeAliasTargets = (raw: string, id: string): AliasTarget[] =>
   parseStoredJson<AliasTarget[]>(raw, `model_aliases.targets JSON is malformed for id=${id}`);

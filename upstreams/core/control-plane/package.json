@@ -22,9 +22,11 @@
     "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/http": "workspace:*",
     "@floway-dev/platform": "workspace:*",
+    "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
-    "hono": "^4.13.20",
-    "zod": "^4.4.3"
+    "@floway-dev/upstream-shared": "workspace:*",
+    "hono": "^5.0.3",
+    "zod": "^4.6.7"
   }
 }

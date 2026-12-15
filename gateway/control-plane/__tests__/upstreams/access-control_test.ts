@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { buildMockUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { assertEquals } from '@floway-dev/test-utils';
 import type { UpstreamModel, UpstreamModelConfig } from '@floway-dev/upstream';
@@ -97,7 +97,7 @@ test('reorder rejects a selection that crosses a non-Full upstream', async () =>
   assertEquals((await repo.upstreams.list()).filter(record => testIds.has(record.id)).map(record => record.id), ['full-a', 'locked', 'full-b']);
 });
 
-test('Upstream.Audit exposes a redacted record in the listing, detail, and metrics route', async () => {
+test('Upstream.View exposes a redacted record in the listing, detail, and metrics route', async () => {
   const { repo, apiKey } = await setupAppTest();
   await saveUpstreamForTest(repo.upstreams, restrictedRecord());
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id: apiKey.userId });
@@ -105,14 +105,14 @@ test('Upstream.Audit exposes a redacted record in the listing, detail, and metri
     principal: { kind: 'user', id: apiKey.userId },
     scope: { kind: 'upstream', upstreamId: 'up_restricted' },
     sortOrder: 0,
-    values: { 'Upstream.Audit': true },
+    values: { 'Upstream.View': true },
   });
   await repo.upstreamMetrics.record({ upstreamId: 'up_restricted', name: 'quota.remaining', labels: {}, timestamp: 10_000, value: 25 });
 
   const list = await requestApp('/api/upstreams', { headers: { 'x-api-key': apiKey.key } });
   const listed = (await list.json() as Array<Record<string, any>>)[0]!;
   assertEquals(listed.editLevel, 'off');
-  assertEquals(listed.audit, true);
+  assertEquals(listed.view, true);
   assertEquals(listed.modelsCache.modelCount, null);
   assertEquals(listed.config.baseUrl, 'https://secret.example.com');
   assertEquals(listed.config.apiKey, undefined);
@@ -120,7 +120,7 @@ test('Upstream.Audit exposes a redacted record in the listing, detail, and metri
   const detail = await requestApp('/api/upstreams/up_restricted', { headers: { 'x-api-key': apiKey.key } });
   const body = await detail.json();
   assertEquals(body.editLevel, 'off');
-  assertEquals(body.audit, true);
+  assertEquals(body.view, true);
   assertEquals(body.config.baseUrl, 'https://secret.example.com');
   assertEquals(body.config.apiKey, undefined);
   assertEquals(body.cachedModels, null);
@@ -141,7 +141,7 @@ test('Upstream.Edit.Models returns a redacted record and only accepts model fiel
   assertEquals(detail.status, 200);
   const body = await detail.json();
   assertEquals(body.editLevel, 'models');
-  assertEquals(body.audit, false);
+  assertEquals(body.view, false);
   assertEquals(body.config.baseUrl, 'https://secret.example.com');
   assertEquals(body.config.apiKey, undefined);
   assertEquals(body.config.apiKeySet, true);
@@ -202,7 +202,7 @@ test('Upstream.Edit.Full returns raw configuration, accepts full patches, and li
   assertEquals(detail.status, 200);
   const body = await detail.json();
   assertEquals(body.editLevel, 'full');
-  assertEquals(body.audit, false);
+  assertEquals(body.view, false);
   assertEquals(body.config.baseUrl, 'https://secret.example.com');
   assertEquals(body.config.apiKey, 'sk-secret');
 
@@ -237,7 +237,7 @@ test('upstream action routes require Full and keep create drafts admin-only', as
   assertEquals((await call('')).status, 403);
 });
 
-test('upstream options apply key, audit, and all view predicates', async () => {
+test('upstream options apply key, view, and all view predicates', async () => {
   const { repo, apiKey } = await setupAppTest();
   const upstream = restrictedRecord();
   await saveUpstreamForTest(repo.upstreams, upstream, { manualModels: manualModelConfigs });
@@ -258,20 +258,20 @@ test('upstream options apply key, audit, and all view predicates', async () => {
   });
 
   const keyView = await requestApp('/api/upstream-options?view=key', { headers: { 'x-api-key': apiKey.key } });
-  const auditBefore = await requestApp('/api/upstream-options?view=audit', { headers: { 'x-api-key': apiKey.key } });
+  const viewBefore = await requestApp('/api/upstream-options?view=view', { headers: { 'x-api-key': apiKey.key } });
   const all = await requestApp('/api/upstream-options?view=all', { headers: { 'x-api-key': apiKey.key } });
   assertEquals((await keyView.json()).map((item: { id: string }) => item.id), [upstream.id]);
-  assertEquals(await auditBefore.json(), []);
+  assertEquals(await viewBefore.json(), []);
   assertEquals(all.status, 403);
 
   await repo.accessRecords.save({
     principal: { kind: 'user', id: apiKey.userId },
     scope: { kind: 'upstream', upstreamId: upstream.id },
     sortOrder: 0,
-    values: { 'Upstream.Audit': true },
+    values: { 'Upstream.View': true },
   });
-  const auditAfter = await requestApp('/api/upstream-options?view=audit', { headers: { 'x-api-key': apiKey.key } });
-  assertEquals((await auditAfter.json()).map((item: { id: string }) => item.id), [upstream.id]);
+  const viewAfter = await requestApp('/api/upstream-options?view=view', { headers: { 'x-api-key': apiKey.key } });
+  assertEquals((await viewAfter.json()).map((item: { id: string }) => item.id), [upstream.id]);
 });
 
 test('upstream model counts deduplicate prefix forms on upstreams and key-view upstream options', async () => {

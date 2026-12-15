@@ -12,7 +12,7 @@ export const runWebSearchAndRecordUsage = async (opts: {
   try {
     return await opts.backend.search(opts.request);
   } finally {
-    // Telemetry must never mask the backend result; log and swallow
+    // Usage recording must never mask the backend result; log and swallow
     // recording failures.
     try {
       await recordWebSearchUsage({

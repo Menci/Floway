@@ -1,19 +1,19 @@
 import { useTranslation } from '../../i18n/translation';
-import { type RerankProtocol, type RerankTarget } from '@floway-dev/protocols/common';
-import { DEFAULT_RERANK_PATHS } from '@floway-dev/protocols/rerank';
+import { DEFAULT_RERANK_PATHS, type RerankProtocol } from '@floway-dev/protocols/rerank';
+import type { RerankTarget } from '@floway-dev/upstream-shared';
 import { Dropdown, Input, TWO_COLUMN_FORM_CLASS } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Field, Option } = fluentComponents;
 
-const PROTOCOL_LABELS: Record<RerankProtocol, string> = {
-  'cohere-v1': 'Cohere v1',
-  'cohere-v2': 'Cohere v2',
-  'jina-v1': 'Jina v1',
-  'voyage-v1': 'Voyage v1',
-  'dashscope-compatible': 'DashScope compatible',
-  'dashscope-native': 'DashScope native',
-};
+const RERANK_PROTOCOLS: readonly RerankProtocol[] = [
+  'cohere-v1',
+  'cohere-v2',
+  'jina-v1',
+  'voyage-v1',
+  'dashscope-compatible',
+  'dashscope-native',
+];
 
 export function RerankTargetEditor({ onChange, readOnly, value }: {
   readOnly: boolean;
@@ -21,17 +21,18 @@ export function RerankTargetEditor({ onChange, readOnly, value }: {
   value: RerankTarget;
 }) {
   const { t } = useTranslation();
+  const labelFor = (protocol: RerankProtocol) => t(`models.editor.rerankProtocols.${protocol}`);
 
   return <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
     <Field className="min-w-0" label={t('models.editor.rerankProtocol')}>
       <Dropdown
         readOnly={readOnly}
         selectedOptions={[value.protocol]}
-        value={PROTOCOL_LABELS[value.protocol]}
+        value={labelFor(value.protocol)}
         onOptionSelect={(_, data) => data.optionValue !== undefined && onChange({ ...value, protocol: data.optionValue as RerankProtocol })}
       >
-        {Object.entries(PROTOCOL_LABELS).map(([protocol, label]) => (
-          <Option key={protocol} value={protocol}>{label}</Option>
+        {RERANK_PROTOCOLS.map(protocol => (
+          <Option key={protocol} value={protocol}>{labelFor(protocol)}</Option>
         ))}
       </Dropdown>
     </Field>

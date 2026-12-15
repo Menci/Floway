@@ -1,3 +1,11 @@
+import { COMPACTION_TRIGGER, compactionResponse } from '../../../compaction.ts';
+import {
+  copilotAuthenticateRequestStage,
+  copilotAuthSpace,
+} from '../../common/stages/authenticate-request.ts';
+import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
+import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
+import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
 import { deriveOpenAIResponsesWireHeaders } from './lib/headers.ts';
 import {
   compressResponsesPayload,
@@ -7,14 +15,6 @@ import {
 import { copilotOpenAIResponsesGuardWhitespaceStage } from './stages/guard-whitespace.ts';
 import { copilotOpenAIResponsesItemIdMembraneStage } from './stages/item-id-membrane.ts';
 import { copilotOpenAIResponsesSelectVariantStage } from './stages/select-variant.ts';
-import { COMPACTION_TRIGGER, compactionResponse } from '../../../compaction.ts';
-import {
-  copilotAuthenticateRequestStage,
-  copilotAuthSpace,
-} from '../../common/stages/authenticate-request.ts';
-import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
-import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
-import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
 import { compose, getHeader, ok } from '@floway-dev/pipeline';
 import {
   fillEmptyNamespaceDescriptions,

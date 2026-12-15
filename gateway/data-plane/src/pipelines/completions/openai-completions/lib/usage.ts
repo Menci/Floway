@@ -2,15 +2,15 @@ import {
   foldsExclusiveCacheTokens,
   openAICacheTokensFromUsage,
   tokenUsage,
-} from '../../../../shared/telemetry/usage.ts';
+} from '../../../../shared/metering/usage.ts';
 import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { TokenUsage } from '@floway-dev/gateway-contracts';
+import { billableServiceTier } from '@floway-dev/pricing';
 import {
-  billableServiceTier,
   isOpenAIUsageOnlyEventShape,
   splitInclusiveInputTokens,
 } from '@floway-dev/protocols/common';

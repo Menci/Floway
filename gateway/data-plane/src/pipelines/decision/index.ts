@@ -1,8 +1,5 @@
-import { createFilterDecisionCandidatesStage } from './stages/filter-candidates.ts';
-import { createParseDecisionHttpStage } from './stages/parse-http.ts';
-import { createTranslateDecisionStage } from './stages/translate-response.ts';
 import { toInternalDebugError } from '../../shared/internal-error.ts';
-import { tokenUsage } from '../../shared/telemetry/usage.ts';
+import { tokenUsage } from '../../shared/metering/usage.ts';
 import {
   createDispatchUpstreamStage,
   createEncodeProtocolResponseStage,
@@ -27,6 +24,9 @@ import {
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../common/lib/openai-errors.ts';
+import { createFilterDecisionCandidatesStage } from './stages/filter-candidates.ts';
+import { createParseDecisionHttpStage } from './stages/parse-http.ts';
+import { createTranslateDecisionStage } from './stages/translate-response.ts';
 import type { TokenUsage } from '@floway-dev/gateway-contracts';
 import {
   compose,
@@ -36,12 +36,12 @@ import {
 import {
   openaiErrorBody,
   splitInclusiveInputTokens,
-  type DecisionProtocol,
 } from '@floway-dev/protocols/common';
+import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 import type {
   CanonicalDecisionRequest,
   DecisionUsage,
-} from '@floway-dev/protocols/decision';
+} from '@floway-dev/translate/decision';
 import {
   protocolOpSpaces,
   type OperationOk,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import en from '../../src/i18n/locales/en';
 import { loadLocale } from '../../src/i18n/resources';
+import { SUPPORTED_LANGUAGES } from '@floway-dev/gateway-contracts';
 import { numberFormats, supportedLanguages } from '@floway-dev/web-i18n';
 import { isPlural, leafEntries, leafKeys, pluralBase } from '@floway-dev/web-i18n/testing';
 
@@ -31,6 +32,10 @@ const formatNames = (value: string): string[] =>
   [...value.matchAll(/\{\{[^},]+,\s*([^}]+?)\s*\}\}/g)].map(([, name]) => name!);
 
 describe('translation resources', () => {
+  it('matches gateway-contracts supported languages', () => {
+    expect(supportedLanguages).toEqual(SUPPORTED_LANGUAGES);
+  });
+
   it('organizes strings by stable domain ownership', () => {
     expect(Object.keys(en.translation)).toEqual([
       'app',

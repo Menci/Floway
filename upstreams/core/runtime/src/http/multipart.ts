@@ -6,9 +6,8 @@
 // https://www.rfc-editor.org/rfc/rfc7578
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
 
-import { sha256 } from '@noble/hashes/sha2.js';
-
 import { HttpBodySourceError, type ReplayableBody } from '@floway-dev/http';
+import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
 import {
   decodeCanonicalBase64,
   encodeBase64,
@@ -40,14 +39,14 @@ const validateMediaType = (mediaType: string): string => {
   return mediaType;
 };
 
-// 128-bit cryptographic random boundary matches WHATWG FormData / Undici
-// without scanning multi-megabyte binary uploads for collisions (< 1e-31).
+// 128-bit cryptographic random hex boundary (matching httpx / RFC 7578) avoids
+// gateway-identifying prefixes and eliminates scanning multi-megabyte binary
+// uploads for collisions (< 1e-31).
+// https://github.com/encode/httpx/blob/e347fb5e93b91f7cf63a575f595f33db8d90fe20/httpx/_multipart.py#L235-L236
 const randomBoundary = (): string => {
   const random = new Uint8Array(16);
   crypto.getRandomValues(random);
-  let hex = '';
-  for (const byte of random) hex += byte.toString(16).padStart(2, '0');
-  return `----FlowayFormBoundary${hex}`;
+  return encodeHex(random);
 };
 
 const openLazyMultipartStream = (
@@ -99,7 +98,11 @@ const openLazyMultipartStream = (
     }
     let reader: ReadableStreamDefaultReader<Uint8Array>;
     try {
-      reader = stream.getReader();
+      reader = verifyBlobStream(stream, {
+        fileKey: blob.fileKey,
+        byteLength: blob.rawByteLength,
+        sha256: blob.sha256,
+      }).getReader();
     } catch (cause) {
       throw new HttpBodySourceError(
         `Failed to acquire reader for external lazy-text blob stream ${blob.fileKey}`,
@@ -107,8 +110,6 @@ const openLazyMultipartStream = (
       );
     }
     activeReader = reader;
-    const hash = sha256.create();
-    let totalBytes = 0;
     let finished = false;
     try {
       for (;;) {
@@ -117,6 +118,7 @@ const openLazyMultipartStream = (
           step = await reader.read();
         } catch (cause) {
           if (cancelled) return;
+          if (cause instanceof VerifiedBlobError) throw cause;
           throw new HttpBodySourceError(
             `Failed reading external lazy-text blob stream ${blob.fileKey}`,
             { cause },
@@ -127,21 +129,7 @@ const openLazyMultipartStream = (
           break;
         }
         if (cancelled) return;
-        const chunk = step.value;
-        if (!(chunk instanceof Uint8Array)) {
-          throw new HttpBodySourceError(
-            `External lazy-text blob stream yielded a non-Uint8Array chunk: ${blob.fileKey}`,
-          );
-        }
-        if (chunk.byteLength === 0) continue;
-        totalBytes += chunk.byteLength;
-        if (totalBytes > blob.rawByteLength) {
-          throw new HttpBodySourceError(
-            `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got more than ${blob.rawByteLength}`,
-          );
-        }
-        hash.update(chunk);
-        yield chunk;
+        yield step.value;
       }
     } finally {
       if (activeReader === reader) {
@@ -155,16 +143,6 @@ const openLazyMultipartStream = (
         }
         reader.releaseLock();
       }
-    }
-    if (cancelled) return;
-    if (totalBytes !== blob.rawByteLength) {
-      throw new HttpBodySourceError(
-        `External lazy-text blob size mismatch for ${blob.fileKey}: expected ${blob.rawByteLength}, got ${totalBytes}`,
-      );
-    }
-    const actualSha256 = encodeHex(hash.digest());
-    if (actualSha256 !== blob.sha256) {
-      throw new HttpBodySourceError(`External lazy-text blob hash mismatch for ${blob.fileKey}`);
     }
   };
 

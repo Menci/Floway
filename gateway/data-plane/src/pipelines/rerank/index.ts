@@ -1,13 +1,4 @@
 import {
-  renderRerankHostError,
-  rerankGatewayError,
-  rerankUnsupportedUpstreamError,
-  rerankWrapNonJsonError,
-} from './lib/errors.ts';
-import { createFilterRerankCandidatesStage } from './stages/filter-candidates.ts';
-import { createParseRerankHttpStage } from './stages/parse-http.ts';
-import { createTranslateRerankStage } from './stages/translate-response.ts';
-import {
   createDispatchUpstreamStage,
   createEncodeProtocolResponseStage,
   createRecordMeteringStage,
@@ -21,17 +12,24 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../common/index.ts';
+import {
+  renderRerankHostError,
+  rerankGatewayError,
+  rerankUnsupportedUpstreamError,
+  rerankWrapNonJsonError,
+} from './lib/errors.ts';
+import { createFilterRerankCandidatesStage } from './stages/filter-candidates.ts';
+import { createParseRerankHttpStage } from './stages/parse-http.ts';
+import { createTranslateRerankStage } from './stages/translate-response.ts';
 import type { UsageQuantities } from '@floway-dev/gateway-contracts';
 import {
   compose,
   defineSpace,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  parseDecimalString,
-  type RerankSourceProtocol,
-} from '@floway-dev/protocols/common';
-import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
+import { parseDecimalString } from '@floway-dev/pricing';
+import type { RerankSourceProtocol } from '@floway-dev/protocols/rerank';
+import type { CanonicalRerankRequest } from '@floway-dev/translate/rerank';
 import {
   protocolOpSpaces,
   type OperationOk,

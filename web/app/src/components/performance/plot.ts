@@ -1,5 +1,6 @@
 import type { ChartProps } from '@fluentui/react-charts';
 
+import type { ChartBucket } from '../monitoring/dashboard-time';
 import {
   performanceValue,
   resolvePerformanceGroup,
@@ -10,7 +11,6 @@ import {
   type PerformancePercentile,
   type PerformanceRange,
 } from './overview';
-import type { ChartBucket } from '../telemetry/dashboard-time';
 import { compareApiKeysByName } from '@floway-dev/gateway-contracts';
 import { hueForSeriesSlot, lineSeries, OTHER_SERIES_ID, type ChartSeries, type SeriesLegendEntry, withUniqueSeriesLegends } from '@floway-dev/web-charts';
 

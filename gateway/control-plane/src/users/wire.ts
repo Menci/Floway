@@ -1,5 +1,5 @@
+import type { UserPreferences } from '@floway-dev/gateway-contracts';
 import type { User } from '@floway-dev/gateway-repo';
-import type { UserPreferences } from '@floway-dev/protocols/common';
 
 export interface SessionCapabilities {
   canViewPermissions: boolean;

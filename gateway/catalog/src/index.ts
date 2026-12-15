@@ -15,7 +15,12 @@ export type {
   InternalModel,
 } from './upstreams/catalog.ts';
 export {
+  isModelsCacheDue,
+  MODEL_CATALOG_REVISION,
+} from './upstreams/models-cache-contract.ts';
+export {
   isModelsRefreshConfigurationError,
+  listDueModelsRefresh,
   modelsRefreshErrorMessage,
   refreshModels,
   refreshModelsExplicit,

@@ -1,11 +1,5 @@
 import type { Context } from 'hono';
 
-import { loadCachedModelsForDashboard, modelsCacheStatus } from './models-cache-projection.ts';
-import {
-  serializeUpstreamBlueprint,
-  serializeUpstreamFull,
-  serializeUpstreamRedacted,
-} from './serialize.ts';
 import { checkMany, loadSubjectAccessResolver } from '../access-control/check.ts';
 import {
   resolveUpstreamAccesses,
@@ -15,7 +9,13 @@ import {
 import type { reorderUpstreamsBody, updateUpstreamBody, upstreamOptionsQuery } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { appendUpstream, saveUpstream } from '../shared/save-upstreams.ts';
-import { getRepo, isDirectFallbackId, normalizeProxyFallbackList } from '@floway-dev/gateway-repo';
+import { loadCachedModelsForDashboard, modelsCacheStatus } from './models-cache-projection.ts';
+import {
+  serializeUpstreamBlueprint,
+  serializeUpstreamFull,
+  serializeUpstreamRedacted,
+} from './serialize.ts';
+import { getRepo } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamMeta, StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import {
   type AuthedContext,
@@ -27,8 +27,9 @@ import {
   shortId,
   userFromContext,
 } from '@floway-dev/gateway-runtime';
-import { normalizeModelPrefix, type ModelPrefixConfig } from '@floway-dev/protocols/common';
 import {
+  isDirectFallbackId,
+  normalizeProxyFallbackList,
   type ProxyFallbackEntry,
   type UpstreamKind,
   type UpstreamModelConfig,
@@ -46,6 +47,7 @@ import {
   type SerializedUpstreamRecordBase,
   type UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
+import { type ModelPrefixConfig, normalizeModelPrefix } from '@floway-dev/upstream-shared';
 
 interface UpstreamModelUseProjection {
   readonly allowed: boolean;
@@ -205,7 +207,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     knownProxyIds: ReadonlySet<string>,
     access: UpstreamAccess,
   ): Promise<UpstreamResponse> => {
-    const includeQuota = access.audit || access.edit === 'full';
+    const includeQuota = access.view || access.edit === 'full';
     if (access.edit === 'full') {
       return await serializeForResponse<FullResponse>(
         record,
@@ -283,7 +285,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     const visibleManualUpstreamIds = items
       .filter(item => {
         const access = accesses.get(item.id)!;
-        return (access.audit || access.edit !== 'off') && supportsManualModels(item.kind);
+        return (access.view || access.edit !== 'off') && supportsManualModels(item.kind);
       })
       .map(item => item.id);
     const manualModelsByUpstream = await repo.upstreamModels.listManualModelsByUpstreams(visibleManualUpstreamIds);
@@ -298,7 +300,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     }
     return c.json(await Promise.all(items.flatMap(record => {
       const access = accesses.get(record.id)!;
-      if (!access.audit && access.edit === 'off') return [];
+      if (!access.view && access.edit === 'off') return [];
       const manualModels = manualModelsByUpstream.get(record.id) ?? [];
       const modelCount = counts.get(record.id) ?? null;
       return [serializeForResponse<RedactedResponse>(
@@ -310,11 +312,11 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       ).then(serialized => ({
         ...(serialized as unknown as Record<string, unknown>),
         editLevel: access.edit,
-        audit: access.audit,
+        view: access.view,
         reorderGroup: reorderGroups.get(record.id)!,
       }) as RedactedResponse & {
         editLevel: UpstreamAccess['edit'];
-        audit: boolean;
+        view: boolean;
         reorderGroup: string | null;
       })];
     })));
@@ -327,7 +329,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     const accesses = await resolveUpstreamAccesses(userFromContext(c), items.map(item => item.id));
     const anchor = items.findIndex(item => item.id === expectedIds[0]);
     if (anchor < 0 || accesses.get(items[anchor]!.id)?.edit !== 'full') {
-      return c.json({ error: 'Upstreams changed or cross a Full-access boundary. Refresh before reordering.' }, 409);
+      return c.json({ error: 'Upstreams changed since last load. Refresh and try reordering again.' }, 409);
     }
 
     let start = anchor;
@@ -342,7 +344,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     const assignments = ids.map((id, index) => ({ id, sortOrder: segment[index]!.sortOrder }));
     const reordered = await repo.upstreams.reorder(items.map(item => item.id), assignments);
     return reordered === null
-      ? c.json({ error: 'Upstreams changed or cross a Full-access boundary. Refresh before reordering.' }, 409)
+      ? c.json({ error: 'Upstreams changed since last load. Refresh and try reordering again.' }, 409)
       : c.json({ ok: true });
   };
 
@@ -354,10 +356,10 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     if (view === 'all' && !subject.isAdmin) return c.json({ error: 'Admin privileges required' }, 403);
     let visibleIds = new Set(items.map(item => item.id));
     let modelUseProjection: Map<string, UpstreamModelUseProjection> | null = null;
-    if (!subject.isAdmin && view === 'audit') {
+    if (!subject.isAdmin && view === 'view') {
       const allowed = await checkMany(subject, items.map(item => ({
         target: { kind: 'upstream' as const, upstreamId: item.id },
-        requirement: { permission: 'Upstream.Audit' as const },
+        requirement: { permission: 'Upstream.View' as const },
       })));
       visibleIds = new Set(items.filter((_item, index) => allowed[index]).map(item => item.id));
     } else if (!subject.isAdmin && view === 'key') {
@@ -400,14 +402,14 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     const id = c.req.param('id');
     const subject = userFromContext(c);
     const access = (await resolveUpstreamAccesses(subject, [id])).get(id)!;
-    if (!access.audit && access.edit === 'off') return c.json({ error: 'upstream not found' }, 404);
+    if (!access.view && access.edit === 'off') return c.json({ error: 'Upstream not found' }, 404);
     const repo = getRepo();
     const [record, knownProxyIds, counts] = await Promise.all([
       repo.upstreams.getById(id),
       loadKnownProxyIds(),
       repo.upstreamModels.countActiveByUpstream([id]),
     ]);
-    if (!record) return c.json({ error: 'upstream not found' }, 404);
+    if (!record) return c.json({ error: 'Upstream not found' }, 404);
     const [manualModels, modelUse] = await Promise.all([
       supportsManualModels(record.kind) ? repo.upstreamModels.listManualModels(id) : Promise.resolve([]),
       inspectModelUse(c, subject, [record]).then(projection => projection === null || projection.get(record.id)!.allowed),
@@ -418,11 +420,11 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       ...(serialized as unknown as Record<string, unknown>),
       cachedModels,
       editLevel: access.edit,
-      audit: access.audit,
+      view: access.view,
     } as UpstreamResponse & {
       cachedModels: ListedUpstreamModel[] | null;
       editLevel: UpstreamAccess['edit'];
-      audit: boolean;
+      view: boolean;
     });
   };
 
@@ -512,10 +514,10 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       const allowedTopLevel = new Set(['disabled_public_model_ids', 'manual_models']);
       const blockedTopLevel = Object.keys(body).filter(key => !allowedTopLevel.has(key));
       if (blockedTopLevel.length > 0) {
-        return c.json({ error: `Upstream.Edit.Models cannot change: ${blockedTopLevel.join(', ')}` }, 403);
+        return c.json({ error: `Models-only edit access cannot change: ${blockedTopLevel.join(', ')}` }, 403);
       }
       if (body.manual_models !== undefined && !supportsManualModels(existing.kind)) {
-        return c.json({ error: `Upstream.Edit.Models cannot change ${existing.kind} manual_models` }, 403);
+        return c.json({ error: `Models-only edit access cannot change ${existing.kind} manual models` }, 403);
       }
     }
     if (body.kind !== undefined && body.kind !== existing.kind) {
@@ -608,10 +610,10 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     return c.json({
       ...(serialized as unknown as Record<string, unknown>),
       editLevel,
-      audit: access.audit,
+      view: access.view,
     } as UpstreamResponse & {
       editLevel: UpstreamAccess['edit'];
-      audit: boolean;
+      view: boolean;
     });
   };
 

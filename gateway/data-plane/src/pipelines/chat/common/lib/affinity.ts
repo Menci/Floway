@@ -1,25 +1,25 @@
 import { isEqual } from 'es-toolkit';
 
+import type { OpaqueBlobAffinity } from './opaque-blob-affinity.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
-import { serverSecretBytes, getRepo } from '@floway-dev/gateway-repo';
-import type { Repo } from '@floway-dev/gateway-repo';
+import type { AliasRules } from '@floway-dev/gateway-contracts';
+import { deriveServerSecretSubkey } from '@floway-dev/gateway-repo';
 import {
   appendOpaqueTrailer,
   concatBytes,
   decodeOpaqueValue,
   encodeOpaqueValue,
-  materializeOpaqueBlobCompatibilityIdentity,
   MAX_OPAQUE_TRAILER_BYTES,
   splitOpaqueTrailer,
   uint16be,
-  type AliasRules,
-  type OpaqueBlobAffinity,
-  type OpaqueBlobCompatibilityIdentity,
   type OpaqueValueOrigin,
-} from '@floway-dev/protocols/common';
-import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
-
-export type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/protocols/common';
+  type UpstreamModel,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
+import {
+  materializeOpaqueBlobCompatibilityIdentity,
+  type OpaqueBlobCompatibilityIdentity,
+} from '@floway-dev/upstream-shared';
 
 interface AffinityTarget {
   readonly upstreamId: string;
@@ -36,14 +36,7 @@ export interface AffinityEgressOptions {
   readonly affinity: AffinityIdentity;
 }
 
-interface AffinityDataV1 {
-  readonly version: 1;
-  readonly origin?: OpaqueValueOrigin;
-  readonly syntheticItem?: true;
-  readonly affinity: AffinityTarget;
-}
-
-interface AffinityDataV2 {
+interface AffinityData {
   readonly version: 2;
   readonly origin?: OpaqueValueOrigin;
   readonly syntheticItem?: true;
@@ -51,18 +44,11 @@ interface AffinityDataV2 {
   readonly opaqueBlobCompatibilityIdentity: OpaqueBlobCompatibilityIdentity;
 }
 
-type AffinityData = AffinityDataV1 | AffinityDataV2;
-
-type LegacyAffinityIdentityResolver = (
-  affinity: AffinityTarget,
-) => Promise<OpaqueBlobCompatibilityIdentity | undefined>;
-
 export type DecodedAffinityBlob =
   | { readonly kind: 'foreign'; readonly value: string }
   | ({
     readonly kind: 'owned';
     readonly value?: string;
-    readonly opaqueBlobCompatibilityIdentity: OpaqueBlobCompatibilityIdentity;
   } & AffinityData);
 
 interface AffinityCandidateAnalysis {
@@ -125,16 +111,15 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const hasOnlyKeys = (value: Record<string, unknown>, allowed: ReadonlySet<string>): boolean =>
   Object.keys(value).every(key => allowed.has(key));
 
-const AFFINITY_DATA_V1_KEYS = new Set(['version', 'origin', 'syntheticItem', 'affinity']);
-const AFFINITY_DATA_V2_KEYS = new Set([...AFFINITY_DATA_V1_KEYS, 'opaqueBlobCompatibilityIdentity']);
+const AFFINITY_DATA_KEYS = new Set(['version', 'origin', 'syntheticItem', 'affinity', 'opaqueBlobCompatibilityIdentity']);
 const AFFINITY_TARGET_KEYS = new Set(['upstreamId', 'modelId', 'rules']);
 const COMPATIBILITY_IDENTITY_KEYS = new Set(['upstreamId', 'key']);
 
 const parseAffinityData = (value: unknown): AffinityData | null => {
   if (
     !isRecord(value)
-    || (value.version !== 1 && value.version !== 2)
-    || !hasOnlyKeys(value, value.version === 1 ? AFFINITY_DATA_V1_KEYS : AFFINITY_DATA_V2_KEYS)
+    || value.version !== 2
+    || !hasOnlyKeys(value, AFFINITY_DATA_KEYS)
     || !isRecord(value.affinity)
     || !hasOnlyKeys(value.affinity, AFFINITY_TARGET_KEYS)
   ) return null;
@@ -153,62 +138,32 @@ const parseAffinityData = (value: unknown): AffinityData | null => {
     || (affinity.rules !== undefined && !isRecord(affinity.rules))
   ) return null;
 
-  const parsedAffinity: AffinityTarget = {
-    upstreamId: affinity.upstreamId,
-    modelId: affinity.modelId,
-    ...(affinity.rules !== undefined ? { rules: affinity.rules as AliasRules } : {}),
-  };
-  if (value.version === 2) {
-    const identity = value.opaqueBlobCompatibilityIdentity;
-    if (
-      !isRecord(identity)
-      || !hasOnlyKeys(identity, COMPATIBILITY_IDENTITY_KEYS)
-      || typeof identity.key !== 'string'
-      || identity.key.length === 0
-      || (identity.upstreamId !== undefined && typeof identity.upstreamId !== 'string')
-    ) return null;
-    return {
-      version: 2,
-      ...(origin !== undefined ? { origin } : {}),
-      ...(syntheticItem === true ? { syntheticItem: true } : {}),
-      affinity: parsedAffinity,
-      opaqueBlobCompatibilityIdentity: {
-        ...(identity.upstreamId !== undefined ? { upstreamId: identity.upstreamId } : {}),
-        key: identity.key,
-      },
-    };
-  }
+  const identity = value.opaqueBlobCompatibilityIdentity;
+  if (
+    !isRecord(identity)
+    || !hasOnlyKeys(identity, COMPATIBILITY_IDENTITY_KEYS)
+    || typeof identity.key !== 'string'
+    || identity.key.length === 0
+    || (identity.upstreamId !== undefined && typeof identity.upstreamId !== 'string')
+  ) return null;
+
   return {
-    version: 1,
+    version: 2,
     ...(origin !== undefined ? { origin } : {}),
     ...(syntheticItem === true ? { syntheticItem: true } : {}),
-    affinity: parsedAffinity,
+    affinity: {
+      upstreamId: affinity.upstreamId,
+      modelId: affinity.modelId,
+      ...(affinity.rules !== undefined ? { rules: affinity.rules as AliasRules } : {}),
+    },
+    opaqueBlobCompatibilityIdentity: {
+      ...(identity.upstreamId !== undefined ? { upstreamId: identity.upstreamId } : {}),
+      key: identity.key,
+    },
   };
 };
 
 const ownedBuffer = (bytes: Uint8Array): ArrayBuffer => new Uint8Array(bytes).buffer;
-
-const deriveAffinityKey = async (serverSecret: Uint8Array): Promise<CryptoKey> => {
-  const root = await crypto.subtle.importKey(
-    'raw',
-    ownedBuffer(serverSecret),
-    'HKDF',
-    false,
-    ['deriveKey'],
-  );
-  return await crypto.subtle.deriveKey(
-    {
-      name: 'HKDF',
-      hash: 'SHA-256',
-      salt: ownedBuffer(textEncoder.encode('Floway server secret v1')),
-      info: ownedBuffer(textEncoder.encode('client-carried affinity v1')),
-    },
-    root,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  );
-};
 
 const authenticatedCarrierData = (domain: string, original: Uint8Array): Uint8Array => {
   const domainBytes = textEncoder.encode(domain);
@@ -218,39 +173,17 @@ const authenticatedCarrierData = (domain: string, original: Uint8Array): Uint8Ar
   return concatBytes(uint16be(domainBytes.length), domainBytes, original);
 };
 
-export const createLegacyAffinityIdentityResolver = (
-  repo: Pick<Repo, 'upstreamModels'> = getRepo(),
-): LegacyAffinityIdentityResolver => async affinity => {
-  const model = await repo.upstreamModels.getByKey(affinity.upstreamId, affinity.modelId, 'chat');
-  if (model === null) return undefined;
-  return materializeOpaqueBlobCompatibilityIdentity(
-    model.opaqueBlobCompatibilityScope,
-    affinity.upstreamId,
-    model.upstreamModelId,
-  );
-};
-
 export class AffinityCodec {
   readonly #key: Promise<CryptoKey>;
-  readonly #resolveLegacyIdentity: LegacyAffinityIdentityResolver;
-  readonly #legacyIdentities = new Map<string, Promise<OpaqueBlobCompatibilityIdentity | undefined>>();
 
-  constructor(
-    serverSecret: string,
-    resolveLegacyIdentity: LegacyAffinityIdentityResolver = async () => undefined,
-  ) {
-    this.#key = deriveAffinityKey(serverSecretBytes(serverSecret));
-    this.#resolveLegacyIdentity = resolveLegacyIdentity;
-  }
-
-  #legacyIdentity(affinity: AffinityTarget): Promise<OpaqueBlobCompatibilityIdentity | undefined> {
-    const key = `${affinity.upstreamId}\0${affinity.modelId}`;
-    const existing = this.#legacyIdentities.get(key);
-    if (existing !== undefined) return existing;
-    const resolving = this.#resolveLegacyIdentity(affinity);
-    this.#legacyIdentities.set(key, resolving);
-    resolving.catch(() => this.#legacyIdentities.delete(key));
-    return resolving;
+  constructor(serverSecret: string) {
+    this.#key = crypto.subtle.importKey(
+      'raw',
+      deriveServerSecretSubkey(serverSecret, 'affinity'),
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
   }
 
   async wrap(
@@ -265,7 +198,7 @@ export class AffinityCodec {
     const original = value === undefined ? undefined : decodeOpaqueValue(value);
     const originalBytes = original?.bytes ?? new Uint8Array();
     const { opaqueBlobCompatibilityIdentity, ...affinity } = identity;
-    const data: AffinityDataV2 = {
+    const data: AffinityData = {
       version: 2,
       ...(original !== undefined ? { origin: original.origin } : {}),
       ...(options.syntheticItem === true ? { syntheticItem: true } : {}),
@@ -308,22 +241,15 @@ export class AffinityCodec {
     } catch {
       return { kind: 'foreign', value };
     }
-    const opaqueBlobCompatibilityIdentity = data.version === 2
-      ? data.opaqueBlobCompatibilityIdentity
-      : await this.#legacyIdentity(data.affinity) ?? {
-        upstreamId: data.affinity.upstreamId,
-        key: data.affinity.modelId,
-      };
     if (data.origin === undefined) {
       return original.length === 0
-        ? { kind: 'owned', ...data, opaqueBlobCompatibilityIdentity }
+        ? { kind: 'owned', ...data }
         : { kind: 'foreign', value };
     }
     return {
       kind: 'owned',
       value: encodeOpaqueValue(original, data.origin),
       ...data,
-      opaqueBlobCompatibilityIdentity,
     };
   }
 }

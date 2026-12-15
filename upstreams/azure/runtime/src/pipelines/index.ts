@@ -7,13 +7,14 @@ import {
 } from '../endpoint.ts';
 import { anthropicHeaders, openAIHeaders } from './lib/headers.ts';
 import { compose } from '@floway-dev/pipeline';
-import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
+import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
   fillEmptyNamespaceDescriptions,
   toCompactPayloadShape,
 } from '@floway-dev/protocols/openai-responses';
+import { serializeDecisionRequest } from '@floway-dev/translate/decision';
 import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
@@ -21,7 +22,6 @@ import {
   createDecodeProtocolResponseStage,
   createManageOpenAIResponsesSessionStage,
   joinBaseAndPath,
-  OPERATION_OPENAI_RESPONSES_RESPONSE,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
@@ -33,7 +33,6 @@ import {
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
-  type OpenAIResponsesSessionPolicy,
   type OutboundHttpRequest,
   type ProtocolOp,
   type UpstreamPipelineMap,
@@ -42,12 +41,6 @@ import {
 // Azure OpenAI retains stored Responses API data for 30 days by default.
 // https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/responses
 const AZURE_OPENAI_RESPONSES_RETENTION_SECONDS = 30 * 24 * 60 * 60;
-
-export const azureOpenAIResponsesSessionPolicy: OpenAIResponsesSessionPolicy = {
-  resolveRetentionSeconds: (_upstream, model) =>
-    model.options.openaiResponsesStore === 'force-false' ? 0 : AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
-  resolveScopeKey: upstream => azureOpenAiV1Url(parseAzureConfigFromSnapshot(upstream).endpoint, '/responses'),
-};
 
 // gpt-image-2 (released 2026-04-21) and the gpt-image-1 family are exposed
 // only under Azure's preview lifecycle today. We will drop the query suffix
@@ -106,11 +99,13 @@ export const azurePipelines = {
     name: `azure:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
-    response: OPERATION_OPENAI_RESPONSES_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createManageOpenAIResponsesSessionStage({
         name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
-        ...azureOpenAIResponsesSessionPolicy,
+        resolveRetentionSeconds: (_upstream, model) =>
+          model.options.openaiResponsesStore === 'force-false' ? 0 : AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
+        resolveScopeKey: upstream => azureOpenAiV1Url(parseAzureConfigFromSnapshot(upstream).endpoint, '/responses'),
       }),
       buildAzureHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
         const normalized = fillEmptyNamespaceDescriptions(payload);

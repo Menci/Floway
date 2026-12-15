@@ -1,6 +1,4 @@
-import { hashOpenAIResponsesJson } from './hash.ts';
 import type { StoredOpenAIResponsesItem, StoredOpenAIResponsesSnapshot } from '../types.ts';
-import type { PolyHashKey } from '@floway-dev/poly-hash';
 import { isLazyText, isRawNumber } from '@floway-dev/protocols/common';
 
 // Deep-clones JSON object/array structure while sharing immutable `LazyText`
@@ -34,18 +32,3 @@ export const compareOpenAIResponsesItemsByFreshness = (
   b: Pick<StoredOpenAIResponsesItem, 'id' | 'refreshedAt'>,
 ): number =>
   b.refreshedAt - a.refreshedAt || a.id.localeCompare(b.id);
-
-export const assertSameStoredOpenAIResponsesItem = (
-  expected: StoredOpenAIResponsesItem,
-  actual: StoredOpenAIResponsesItem,
-  polyHashKey: PolyHashKey,
-): void => {
-  if (
-    expected.id !== actual.id
-    || expected.apiKeyId !== actual.apiKeyId
-    || expected.itemHash !== actual.itemHash
-    || hashOpenAIResponsesJson(expected.payload, polyHashKey) !== hashOpenAIResponsesJson(actual.payload, polyHashKey)
-  ) {
-    throw new Error(`OpenAI Responses item id collision: ${expected.id}`);
-  }
-};

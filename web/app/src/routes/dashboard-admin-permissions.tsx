@@ -1,9 +1,9 @@
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
 
-import type { Route } from './+types/dashboard-admin-permissions';
-import { requireDashboardPermissions } from './guards';
 import { loadPermissionsData, unloadedPermissionsData } from '../components/access-control/data';
 import { PermissionsWorkspace } from '../components/access-control/workspace';
+import type { Route } from './+types/dashboard-admin-permissions';
+import { requireDashboardPermissions } from './guards';
 
 export async function clientLoader() {
   const user = await requireDashboardPermissions();

@@ -12,8 +12,8 @@ import type {
   UpstreamTranslator,
   UpstreamWebRecordBase,
 } from './types';
-import type { ModelKind } from '@floway-dev/protocols/common';
 import type {
+  ModelKind,
   UpstreamKind,
   UpstreamMetricDisplayOptions,
   UpstreamMetricDisplaySeries,
@@ -44,6 +44,7 @@ export interface UpstreamWebRegistration<
 > {
   readonly kind: Kind;
   readonly defaultName: string;
+  readonly defaultNameKey?: string;
   readonly displayName: string;
   readonly icon: UpstreamKindIconSpec;
   readonly isOAuth?: boolean;

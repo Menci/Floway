@@ -2,13 +2,13 @@
 //
 // The required `view` query parameter selects between two shapes: `self-by-key`
 // returns the actor's own keys, while `all-by-user` aggregates the user and
-// upstream cells visible through Audit grants.
+// upstream cells visible through View grants.
 
-import { aggregateUsageByUserForDisplay, aggregateUsageForDisplay } from './aggregate.ts';
 import type { tokenUsageQuery } from '../schemas.ts';
 import { buildKeyToUserMap } from '../shared/key-to-user.ts';
-import { loadTelemetryOverviewIdentity, telemetryIdentityMetadata, telemetryRecordVisible } from '../shared/telemetry-overview.ts';
+import { loadMonitoringOverviewIdentity, monitoringIdentityMetadata, monitoringRecordVisible } from '../shared/monitoring-overview.ts';
 import { resolveUsageView } from '../shared/usage-view.ts';
+import { aggregateUsageByUserForDisplay, aggregateUsageForDisplay } from './aggregate.ts';
 import { compareApiKeysByName, type TokenUsageByKeyResponse, type TokenUsageByUserResponse } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { CtxWithQuery } from '@floway-dev/gateway-runtime';
@@ -31,14 +31,14 @@ export const tokenUsage = async (c: CtxWithQuery<typeof tokenUsageQuery>) => {
     const [rawRecords, keys, identity] = await Promise.all([
       repo.usage.query({ start, end }),
       repo.apiKeys.listIncludingDeleted(),
-      loadTelemetryOverviewIdentity(c),
+      loadMonitoringOverviewIdentity(c),
     ]);
     const keyToUser = buildKeyToUserMap(keys);
-    const visibleRecords = rawRecords.filter(record => telemetryRecordVisible(identity, record.keyId, record.upstream, keyToUser));
+    const visibleRecords = rawRecords.filter(record => monitoringRecordVisible(identity, record.keyId, record.upstream, keyToUser));
     const records = aggregateUsageByUserForDisplay(visibleRecords, keyToUser);
 
     if (query.include_user_metadata !== '1') return c.json(records);
-    const userMetadata = telemetryIdentityMetadata(identity, records.map(record => record.userId)).users;
+    const userMetadata = monitoringIdentityMetadata(identity, records.map(record => record.userId)).users;
     return c.json({ view: 'all-by-user', records, users: userMetadata } satisfies TokenUsageByUserResponse);
   }
 
@@ -59,7 +59,7 @@ export const tokenUsage = async (c: CtxWithQuery<typeof tokenUsageQuery>) => {
   const records = aggregateUsageForDisplay(filtered);
   const withKeyMetadata = records.map(r => {
     const k = keyMap.get(r.keyId);
-    if (!k) throw new Error(`telemetry row references unknown key ${r.keyId} for user ${resolved.scopeUserId}`);
+    if (!k) throw new Error(`usage row references unknown key ${r.keyId} for user ${resolved.scopeUserId}`);
     return { ...r, keyName: k.name, keyCreatedAt: k.createdAt };
   });
   if (query.include_key_metadata !== '1') return c.json(withKeyMetadata);

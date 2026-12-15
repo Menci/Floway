@@ -19,8 +19,8 @@
 // A manual `models[]` entry wins over an auto-fetched row carrying the same
 // upstream id.
 
-import { kindForEndpoints } from '@floway-dev/protocols/common';
 import { createSnapshotConfigReader, modelsField, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { kindForEndpoints } from '@floway-dev/upstream-shared';
 
 export interface OllamaUpstreamConfig {
   baseUrl: string;

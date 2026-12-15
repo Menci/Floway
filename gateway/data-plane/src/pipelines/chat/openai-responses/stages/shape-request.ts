@@ -11,14 +11,10 @@ import {
   stripOpenAIResponsesPromptCacheKey,
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
-import { defineStep, optional, required } from '@floway-dev/pipeline';
+import { defineStep, required } from '@floway-dev/pipeline';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type {
-  OpenAIResponsesAction,
-  OpenAIResponsesUpstreamSessionMode,
-  UpstreamModel,
-} from '@floway-dev/upstream';
+import type { OpenAIResponsesAction, UpstreamModel } from '@floway-dev/upstream';
 
 // Target-side request shaping: stateless, infallible, and `services`-free
 // transforms driven by canonical input normalization, `model.options`,
@@ -35,7 +31,6 @@ export const shapeOpenAIResponsesRequestStage = defineStep({
       model: required<UpstreamModel>(),
       payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       action: required<OpenAIResponsesAction>(),
-      'openaiResponses.stateful.upstreamMode': optional<OpenAIResponsesUpstreamSessionMode>(),
     },
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
@@ -54,11 +49,7 @@ export const shapeOpenAIResponsesRequestStage = defineStep({
       payload = applyRulesToOpenAIResponses(payload, req.candidate.rules);
     }
     payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(payload, options);
-    payload = applyOpenAIResponsesRoleCompatibility(
-      payload,
-      options,
-      req['openaiResponses.stateful.upstreamMode']?.kind === 'direct',
-    );
+    payload = applyOpenAIResponsesRoleCompatibility(payload, options);
     payload = normalizeOpenAIResponsesVendorDeepSeek(payload, options);
     payload = normalizeOpenAIResponsesVendorQwen(payload, options);
     if (req.action === 'compact') {

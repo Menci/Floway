@@ -22,8 +22,7 @@
 import { CLAUDE_CODE_OAUTH_USER_AGENT, CLAUDE_CODE_USAGE_PROBE_URL } from './constants.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { recordUpstreamMetrics, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
-import { readClaudeCodeUpstreamState, type ClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code-shared';
-import { claudeCodeProbeMetrics } from '@floway-dev/upstream-claude-code-shared';
+import { readClaudeCodeUpstreamState, type ClaudeCodeUpstreamState, claudeCodeProbeMetrics } from '@floway-dev/upstream-claude-code-shared';
 
 export interface ClaudeCodeUsageProbeResult {
   // Stamped by the caller onto its persisted slot so the dashboard can show staleness.

@@ -2,13 +2,13 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { dashboardFixedBucketFrames } from '../../src/components/telemetry/dashboard-time';
+import { dashboardFixedBucketFrames } from '../../src/components/monitoring/dashboard-time';
 import { createUsageOverviewLoader } from '../../src/components/usage/data';
 import { i18n } from '../../src/i18n';
 import DashboardMonitorUsage, { clientLoader } from '../../src/routes/dashboard-monitor-usage';
 import { useAuthStore } from '../../src/stores/auth-store';
 import { primeDefaultSession } from '../test-session';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
@@ -50,7 +50,7 @@ const loaderData = {
     },
     dimensionValues: { models: ['gpt-5'], upstreams: ['upstream:up-1'], userIds: [2], keyIds: ['key-2'] },
     users: [{ id: 1, username: 'admin' }, { id: 2, username: 'Alice' }],
-    auditableUserIds: [1, 2],
+    visibleUserIds: [1, 2],
     upstreams: [{ id: 'up-1', name: 'Copilot seat', hue: 210 }],
     keys: [{ id: 'key-2', name: 'Alice key', createdAt: '2026-08-01T00:00:00.000Z' }],
   },
@@ -139,7 +139,7 @@ describe('usage dimension controls', () => {
           buckets: [],
           scope: { actorId: 1, ownedKeyIds: ['key-2'], visibility: 'all' },
           users: loaderData.usage.users,
-          metadataVisibility: { complete: true, userIds: loaderData.usage.auditableUserIds, upstreamIds: ['up-1'] },
+          metadataVisibility: { complete: true, userIds: loaderData.usage.visibleUserIds, upstreamIds: ['up-1'] },
           upstreams: loaderData.usage.upstreams,
           keys: loaderData.usage.keys,
         });
@@ -151,19 +151,19 @@ describe('usage dimension controls', () => {
 
     const chooseUpstream = () => {
       fireEvent.click(screen.getByRole('combobox', { name: 'Group by' }));
-      fireEvent.click(screen.getByRole('option', { name: 'By Upstream' }));
+      fireEvent.click(screen.getByRole('option', { name: 'By upstream' }));
     };
     chooseUpstream();
     await waitFor(() => expect(overviewRequests).toBe(1));
-    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Group by' }).value).toBe('By Model');
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Group by' }).value).toBe('By model');
 
-    fireEvent.click(screen.getByText('7 Days'));
+    fireEvent.click(screen.getByText('7 days'));
     await waitFor(() => expect(overviewRequests).toBe(2));
     expect(requestedGroups).toEqual(['upstream', 'model']);
 
     chooseUpstream();
     await waitFor(() => expect(overviewRequests).toBe(3));
     expect(requestedGroups).toEqual(['upstream', 'model', 'upstream']);
-    await waitFor(() => expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Group by' }).value).toBe('By Upstream'));
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Group by' }).value).toBe('By upstream'));
   });
 });

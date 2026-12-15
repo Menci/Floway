@@ -23,7 +23,7 @@ export const splitVertexModelId = (upstreamModelId: string): { publisher: string
 };
 
 const isValidParts = ({ publisher, model }: { publisher: string | undefined; model: string }): boolean =>
-  !((publisher !== undefined && publisher.trim() === '') || model.trim() === '' || model.includes('/'));
+  !(publisher?.trim() === '' || model.trim() === '' || model.includes('/'));
 
 export const isValidVertexModelId = (upstreamModelId: string): boolean =>
   isValidParts(splitVertexModelId(upstreamModelId));

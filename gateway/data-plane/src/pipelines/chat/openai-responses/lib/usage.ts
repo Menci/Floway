@@ -1,7 +1,8 @@
 import {
   foldsExclusiveCacheTokens,
   tokenUsageFromBillableUsage,
-} from '../../../../shared/telemetry/usage.ts';
+  type BillableUsage,
+} from '../../../../shared/metering/usage.ts';
 import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
@@ -9,11 +10,10 @@ import {
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
 import { readJsonNumber } from '../../common/lib/json-number.ts';
+import { billableServiceTier } from '@floway-dev/pricing';
 import {
-  billableServiceTier,
   isJsonObject,
   splitInclusiveInputTokens,
-  type BillableUsage,
 } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesErrorEvent,

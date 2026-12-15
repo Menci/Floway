@@ -1,3 +1,7 @@
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+
 import type {
   UpstreamModel,
   UpstreamOptionOverrides,
@@ -7,6 +11,12 @@ import type {
   UpstreamSnapshot,
 } from '../src/index.ts';
 import { directFetcher } from '@floway-dev/http';
+import type { ExternalBlobRef } from '@floway-dev/protocols/common';
+import type {
+  IncrementalByteHasher,
+  IncrementalHashCheckpoint,
+  IncrementalHashStream,
+} from '@floway-dev/protocols/openai-responses';
 
 export { OAuthRefreshTimeoutError } from '../src/oauth.ts';
 export type { UpstreamPipelineRequest } from '../src/pipeline/space.ts';
@@ -86,3 +96,58 @@ export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): Upstr
   options: STUB_UPSTREAM_OPTIONS,
   ...overrides,
 });
+
+const stubTextEncoder = new TextEncoder();
+
+const concatByteChunks = (chunks: readonly Uint8Array[]): Uint8Array => {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.byteLength;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+};
+
+export const stubIncrementalByteHasher = (
+  secret = 'test-secret',
+): IncrementalByteHasher => {
+  const secretBytes = stubTextEncoder.encode(secret);
+  const finalizeBytes = (bytes: Uint8Array): string =>
+    `v3:${bytesToHex(hmac(sha256, secretBytes, bytes))}`;
+
+  return {
+    create(initial?: IncrementalHashCheckpoint): IncrementalHashStream {
+      const chunks: Uint8Array[] = initial === undefined ? [] : [initial as unknown as Uint8Array];
+      return {
+        writeBytes(bytes: Uint8Array) {
+          if (bytes.byteLength > 0) chunks.push(bytes.slice());
+        },
+        writeUtf8(text: string) {
+          if (text.length > 0) chunks.push(stubTextEncoder.encode(text));
+        },
+        writeBlob(blob: ExternalBlobRef) {
+          if (blob.textHash === undefined) {
+            throw new Error(`ExternalBlobRef ${blob.fileKey} has no precomputed textHash`);
+          }
+          chunks.push(stubTextEncoder.encode(blob.textHash));
+        },
+        writeCheckpoint(checkpoint: IncrementalHashCheckpoint) {
+          const bytes = checkpoint as unknown as Uint8Array;
+          if (bytes.byteLength > 0) chunks.push(bytes);
+        },
+        checkpoint() {
+          return concatByteChunks(chunks) as unknown as IncrementalHashCheckpoint;
+        },
+        finalize() {
+          return finalizeBytes(concatByteChunks(chunks));
+        },
+      };
+    },
+    finalize(checkpoint: IncrementalHashCheckpoint) {
+      return finalizeBytes(checkpoint as unknown as Uint8Array);
+    },
+  };
+};

@@ -1,7 +1,8 @@
 import type { InferRequestType } from 'hono/client';
 
 import type { api } from '../../api/client';
-import type { AliasSelection, AliasTarget, AnnouncedMetadata, ModelAlias, ModelKind } from '@floway-dev/protocols/common';
+import type { AliasSelection, AliasTarget, AnnouncedMetadata, ModelAlias } from '@floway-dev/gateway-contracts';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 
 type AliasWriteBody = InferRequestType<typeof api.api.aliases.$post>['json'];
 

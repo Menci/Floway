@@ -5,7 +5,7 @@ import type { AccessRecord } from '../../../src/api/types';
 import { AccessRecordDialog } from '../../../src/components/access-control/record-dialog';
 import type { ScopeExpressionData } from '../../../src/components/access-control/scope-expression';
 import { i18n } from '../../../src/i18n';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
@@ -88,13 +88,13 @@ test('an administrator target keeps its permission fields and saves normally', a
 test('opening and switching scope renders final inherited permission fields immediately', async () => {
   const records: AccessRecord[] = [
     { ...record, id: 1, principal: { kind: 'group', id: 3 }, scope: { kind: 'upstreams' }, values: { 'Model.Use': true } },
-    { ...record, id: 2, principal: { kind: 'group', id: 3 }, scope: { kind: 'groups' }, values: { 'Permission.Audit': true } },
+    { ...record, id: 2, principal: { kind: 'group', id: 3 }, scope: { kind: 'groups' }, values: { 'Permission.View': true } },
     record,
   ];
   await renderDialog({ record, records });
 
   const fields = () => [...document.querySelectorAll('[data-permission-field]')].map(field => field.getAttribute('data-permission-field'));
-  expect(fields()).toEqual(['Model.Use', 'Upstream.Audit', 'Upstream.Edit']);
+  expect(fields()).toEqual(['Model.Use', 'Upstream.View', 'Upstream.Edit']);
   expect(document.querySelector('[data-inherited-value-icon="branch"]')).not.toBeNull();
 
   const snapshots: string[] = [];
@@ -107,9 +107,9 @@ test('opening and switching scope renders final inherited permission fields imme
   fireEvent.change(screen.getByRole('textbox', { name: 'JSON' }), { target: { value: JSON.stringify({ kind: 'groups' }) } });
   observer.disconnect();
 
-  expect(fields()).toEqual(['Permission.Audit']);
-  const audit = screen.getByRole('radiogroup', { name: i18n.t('permissions.permissions.Permission.Audit') });
-  expect(within(audit).getByRole<HTMLInputElement>('radio', { name: i18n.t('permissions.states.on') }).checked).toBe(true);
+  expect(fields()).toEqual(['Permission.View']);
+  const view = screen.getByRole('radiogroup', { name: i18n.t('permissions.permissions.Permission.View') });
+  expect(within(view).getByRole<HTMLInputElement>('radio', { name: i18n.t('permissions.states.on') }).checked).toBe(true);
   expect(snapshots.every(snapshot => snapshot.endsWith('|known'))).toBe(true);
 });
 

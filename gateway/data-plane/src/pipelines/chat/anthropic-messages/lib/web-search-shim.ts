@@ -23,7 +23,7 @@ import {
   type AnthropicMessagesClientTool,
   type AnthropicMessagesMessage,
   type AnthropicMessagesNativeWebSearchTool,
-  type AnthropicMessagesPayloadEx,
+  type AnthropicMessagesPayload,
   type AnthropicMessagesSearchResultBlock,
   type AnthropicMessagesStreamEventEx,
   type AnthropicMessagesTextCitation,
@@ -419,7 +419,7 @@ const prepareAnthropicMessagesWebSearchReplay = (
 };
 
 const validateNativeWebSearchToolDefinitions = (
-  payload: AnthropicMessagesPayloadEx<TextValue>,
+  payload: AnthropicMessagesPayload<TextValue>,
 ): { readonly type: 'ok'; readonly nativeTool?: AnthropicMessagesNativeWebSearchTool }
   | { readonly type: 'invalid-request'; readonly message: string } => {
   const nativeToolEntries = (payload.tools ?? []).flatMap((tool, index) =>
@@ -491,7 +491,7 @@ const buildAnthropicMessagesWebSearchShimState = (
 };
 
 export const prepareAnthropicMessagesWebSearchShimRequest = (
-  payload: AnthropicMessagesPayloadEx<TextValue>,
+  payload: AnthropicMessagesPayload<TextValue>,
 ) => {
   const validated = validateNativeWebSearchToolDefinitions(payload);
   if (validated.type !== 'ok') return validated;

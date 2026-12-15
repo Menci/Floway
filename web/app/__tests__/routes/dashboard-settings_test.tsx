@@ -5,8 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, setLanguage } from '../../src/i18n';
 import DashboardSettings from '../../src/routes/dashboard-settings';
 import { useAuthStore } from '../../src/stores/auth-store';
-import type { ClientSettingsOverrides } from '@floway-dev/gateway-contracts';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { type ClientSettingsOverrides, defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { __testing as mirrorTesting } from '@floway-dev/web-ui-text-editor/testing';
@@ -85,7 +84,7 @@ describe('preference form', () => {
     expect(headings).toEqual([
       i18n.t('settings.account.appearance'),
       i18n.t('settings.account.security'),
-      i18n.t('settings.client.title'),
+      i18n.t('settings.client.titles.user'),
       i18n.t('settings.account.developer'),
     ]);
   });

@@ -12,29 +12,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  build:
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        check:
-          - name: generated-assets
-            run: pnpm --filter @floway-dev/gateway-agent-setup run generate-assets --check
-          # `build.yaml` does not run on pull requests.
-          # The Vite build owns its output assertions, so every build path
-          # validates the emitted browser graph.
-          - name: build
-            run: pnpm run build:web
-    name: ${{ matrix.check.name }}
+    name: build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Set up workspace
         uses: ./.github/actions/setup-workspace
-      - name: ${{ matrix.check.name }}
-        run: ${{ matrix.check.run }}
+      - name: Check generated assets
+        run: pnpm --filter @floway-dev/gateway-agent-setup run generate-assets --check
+      # `build.yaml` does not run on pull requests.
+      # The Vite build owns its output assertions, so every build path
+      # validates the emitted browser graph.
+      - name: Build web
+        run: pnpm run build:web
 
   # Type checking resolves each package's dependencies from their `src` through
   # the workspace export maps — no tsconfig `references`, no build step — so a
@@ -43,9 +37,10 @@ jobs:
   # waiting on dependency barriers.
   #
   # Two complementary category-level jobs cover every workspace package without
-  # enumerating individual packages: `web/*` + `platforms/*` on one runner, and
-  # all remaining workspace packages (`!./web/*` & `!./platforms/*`) plus the
-  # root `tsconfig.scripts.json` on the other.
+  # enumerating individual packages: all web packages (`web/*` and
+  # `upstreams/*/web`) plus `platforms/*` on one runner (~181 worker-s), and all
+  # remaining workspace packages plus the root `tsconfig.scripts.json` on the
+  # other (~206 worker-s).
   typecheck:
     permissions:
       contents: read
@@ -55,9 +50,9 @@ jobs:
       matrix:
         include:
           - name: typecheck (web & platforms)
-            run: pnpm --filter './web/*' --filter './platforms/*' -r --no-sort run typecheck
-          - name: typecheck (libs, upstreams, gateway & tools)
-            run: pnpm --filter '!./web/*' --filter '!./platforms/*' -r --no-sort run typecheck && pnpm exec tsc --noEmit -p tsconfig.scripts.json
+            run: pnpm --filter './web/*' --filter './upstreams/*/web' --filter './platforms/*' -r --no-sort run typecheck
+          - name: typecheck (server, shared & tools)
+            run: pnpm --filter '!./web/*' --filter '!./upstreams/*/web' --filter '!./platforms/*' -r --no-sort run typecheck && pnpm exec tsc --noEmit -p tsconfig.scripts.json
     name: ${{ matrix.name }}
     steps:
       - name: Checkout
@@ -69,39 +64,23 @@ jobs:
       - name: ${{ matrix.name }}
         run: ${{ matrix.run }}
 
-  # Lint is type-aware: every file is parsed against its TypeScript project, so
-  # its cost scales with file count and loaded TS projects. It runs as three
-  # category-level jobs (`web` + `platforms`, `gateway` + `scripts` + `tools`,
-  # and `libs` + `upstreams`), covering every lintable file without enumerating
-  # individual packages.
+  # Lint runs Oxlint (native Rust rules, `oxlint-tsgolint` type-aware rules,
+  # and JS plugins for stylistic, import ordering/paths, and custom architecture
+  # rules) across the full repository in a single job after route typegen.
   lint:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: lint (web & platforms)
-            targets: web platforms
-            typegen: true
-          - name: lint (gateway & tooling)
-            targets: gateway scripts tools
-            typegen: false
-          - name: lint (libs & upstreams)
-            targets: libs upstreams
-            typegen: false
-    name: ${{ matrix.name }}
+    name: lint
     steps:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Set up workspace
         uses: ./.github/actions/setup-workspace
       - name: Generate route types
-        if: matrix.typegen
         run: pnpm run typegen
-      - name: ${{ matrix.name }}
-        run: pnpm exec cross-env NODE_OPTIONS="--max-old-space-size=12288" eslint --cache ${{ matrix.targets }}
+      - name: lint
+        run: pnpm exec oxlint
 
   # The suite splits into two shapes that cannot share one runner budget: the
   # installer integration project runs one file at a time (each case spawns a
@@ -136,14 +115,15 @@ jobs:
       - name: test-installers (${{ matrix.shard }}/2)
         run: CODEX_TEST_BIN="$GITHUB_WORKSPACE/data/codex-ci/node_modules/.bin/codex" pnpm exec cross-env NODE_OPTIONS="--max-old-space-size=8192" vitest run --project agent-setup-installers --shard=${{ matrix.shard }}/2
 
-  # Ten shards for all non-installer test suites. Per-file module transform and
-  # import dominate over test execution (~85% of Vitest CPU time), so shrinking
-  # case count left wall-clock governed by file count.
+  # Thirteen shards for all non-installer test suites. Per-file module transform
+  # and import dominate over test execution (~75% of Vitest CPU time), so
+  # wall-clock scales directly with file count per shard.
   #
-  # Keeping total Verify jobs at 19 (<= 19 so even a `main` push running
-  # alongside `build.yaml`'s single job stays within the 20-runner concurrency
-  # cap) avoids the 25–35 s runner-queue stall that 21 jobs hit on every run,
-  # while bringing the slowest test shard in line with `lint`'s ~90 s floor.
+  # Keeping total Verify jobs at 19 (1 build + 2 typecheck + 1 lint +
+  # 2 test-installers + 13 test <= 19 so even a `main` push running alongside
+  # `build.yaml`'s single job stays within the 20-runner concurrency cap) avoids
+  # the 25–35 s runner-queue stall that 21 jobs hit on every run, while bringing
+  # the slowest test shard in line with `test-installers` and `typecheck`.
   test:
     permissions:
       contents: read
@@ -151,12 +131,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    name: test (${{ matrix.shard }}/10)
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    name: test (${{ matrix.shard }}/13)
     steps:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Set up workspace
         uses: ./.github/actions/setup-workspace
-      - name: test (${{ matrix.shard }}/10)
-        run: pnpm exec cross-env NODE_OPTIONS="--max-old-space-size=8192" vitest run --project '!agent-setup-installers' --shard=${{ matrix.shard }}/10
+      - name: test (${{ matrix.shard }}/13)
+        run: pnpm exec cross-env NODE_OPTIONS="--max-old-space-size=8192" vitest run --project '!agent-setup-installers' --shard=${{ matrix.shard }}/13

@@ -1,12 +1,12 @@
 import { expect, test } from 'vitest';
 
-import { config, record } from './fixtures.ts';
 import {
   assertKimiCodeUpstreamRecord,
   kimiCodeStateSurvivesConfigChange,
   parseKimiCodeConfigFromSnapshot,
   parseKimiCodeUpstreamConfig,
 } from '../src/config.ts';
+import { config, record } from './fixtures.ts';
 import { toUpstreamSnapshot } from '@floway-dev/upstream';
 
 test('Kimi Code config chooses a coding region and requires a credential', () => {

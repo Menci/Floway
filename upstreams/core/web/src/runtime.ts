@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { hc } from 'hono/client';
 
-import type { QuotaDisplay } from '@floway-dev/protocols/common';
+import type { QuotaDisplay } from '@floway-dev/upstream-shared';
 
 export interface UpstreamWebRuntime {
   readonly fetch: typeof fetch;

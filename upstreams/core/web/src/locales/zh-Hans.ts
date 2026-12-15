@@ -3,20 +3,20 @@ export const upstreamWebZhHans = {
     plan: '{{plan}}：',
     percent: '{{percent, number}}%',
     until: '至 {{date}}',
-    remaining: '{{label}}：剩余{{percent, number}}%',
-    used: '{{label}}：已用{{percent, number}}%',
+    remaining: '{{label}}：剩余 {{percent, number}}%',
+    used: '{{label}}：已用 {{percent, number}}%',
     resets: '{{time}} 重置',
-    observed: '观测于 {{time}}',
+    observed: '更新于 {{time}}',
     rateLimited: '限流',
-    rateLimitedDetail: '该上游在 {{time}} 之前拒绝请求',
+    rateLimitedDetail: '已限流，{{time}} 后恢复。',
   },
   summary: {
     noAccount: '尚未连接账号',
   },
   editor: {
     readyToSave: {
-      title: '可以保存了',
-      description: '保存这个 {{kind}} 上游即可加载它的模型目录。',
+      title: '准备就绪',
+      description: '保存此 {{kind}} 上游以加载模型目录。',
     },
     actions: {
       showSecret: '显示 API 密钥',
@@ -26,8 +26,8 @@ export const upstreamWebZhHans = {
       baseUrl: 'Base URL',
       apiKey: 'API 密钥',
     },
-    quotaUsedPercent: '已用{{percent, number}}%',
-    quotaRemainingPercent: '剩余{{percent, number}}%',
+    quotaUsedPercent: '已用 {{percent, number}}%',
+    quotaRemainingPercent: '剩余 {{percent, number}}%',
     oauth: {
       refresh: '刷新凭据',
       reimport: '重新导入凭据',
@@ -37,7 +37,7 @@ export const upstreamWebZhHans = {
       preparing: '正在准备授权…',
       openAuthorize: '打开授权页面',
       copy: '复制授权链接',
-      callback: '重定向后的回调 URL 或代码',
+      callback: '回调 URL 或授权码',
       unrecognized: '无法识别该授权流程，请重新开始。',
     },
     validation: {

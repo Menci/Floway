@@ -1,7 +1,8 @@
-import { chunksToStream, createGunzipTransform, createGzipTransform } from './stream.ts';
+import { chunksToStream } from './stream.ts';
 import { encodeBodyForWire, encodeBodyStreamForWire } from './wire.ts';
 import { REDACTED_HEADER_VALUE, type DumpCapture } from '@floway-dev/gateway-contracts';
 import { isSecret, type HttpHeaders } from '@floway-dev/pipeline';
+import { createGunzipTransform, createGzipTransform } from '@floway-dev/platform';
 import type {
   HttpCapture,
   HttpCaptureRecorder,

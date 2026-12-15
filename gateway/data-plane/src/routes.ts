@@ -8,8 +8,8 @@ import { renderGeminiGenerateContentHostError } from './pipelines/chat/gemini-ge
 import type { CompiledGatewayHttpRoute, HostErrorRenderer } from './pipelines/common/index.ts';
 import { renderOpenAIHostError } from './pipelines/common/lib/openai-errors.ts';
 import { getCompiledDataPlane } from './pipelines/compiled.ts';
+import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/gateway-contracts';
 import type { AuthedContext, AuthVars } from '@floway-dev/gateway-runtime';
-import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/protocols/common';
 
 export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   const { httpRoutes, openaiResponsesWebSocket } = getCompiledDataPlane();

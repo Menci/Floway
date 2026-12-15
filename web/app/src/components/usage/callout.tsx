@@ -1,7 +1,7 @@
+import { useTranslation } from '../../i18n/translation';
 import { formatCompactDecimalCount, formatRatePercent } from './format';
 import { bucketKeyForCallout, summarizeCounters } from './plot';
 import type { CalloutPoint, CalloutRow, UsageChartModel } from './types';
-import { useTranslation } from '../../i18n/translation';
 import { ChartCalloutTable, formatCalloutTitle } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatUsd, formatCount } from '@floway-dev/web-lib';

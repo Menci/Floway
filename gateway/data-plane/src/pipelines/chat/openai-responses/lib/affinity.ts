@@ -1,15 +1,19 @@
-import { isOpenAIResponsesCompactShimItem } from './compact.ts';
 import {
   ACCEPT_ALL_AFFINITY_ANALYSIS,
   defineAffinityAnalysis,
+  hasOpaqueBlobAffinity,
   isIncompatibleAffinityProjection,
   projectOpaqueBlobForTarget,
   projectOptionalAffinityBlob,
+  readOpaqueBlobAffinitySlots,
+  stripOpaqueBlobAffinity,
   toOpaqueBlobAffinity,
+  withOpaqueBlobAffinity,
   type AffinityCodec,
   type AffinityEgressOptions,
   type AffinityUnwrapResult,
   type DecodedAffinityBlob,
+  type OpaqueBlobAffinity,
   type OpaqueBlobIngressAction,
 } from '../../common/index.ts';
 import {
@@ -19,6 +23,7 @@ import {
   type AffinityIdentity,
   type OptionalAffinityBlobProjection,
 } from '../../common/lib/affinity.ts';
+import { isOpenAIResponsesCompactShimItem } from './compact.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
   createStream,
@@ -27,13 +32,7 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import {
-  OPAQUE_BLOB_AFFINITY,
-  type OpaqueBlobAffinity,
-  type OpaqueBlobAffinitySlots,
-  type OpaqueBlobCompatibilityIdentity,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,
@@ -44,6 +43,7 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import type { OperationStreamError } from '@floway-dev/upstream';
+import type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/upstream-shared';
 
 interface OpenAIResponsesBlobLocation {
   readonly itemIndex: number;
@@ -70,10 +70,6 @@ interface OpenAIResponsesRequestAnalysis {
 }
 
 type ResponsesTopLevelSlot = 'encrypted_content' | 'fingerprint';
-
-type ResponsesItemWithAffinity = CanonicalOpenAIResponsesInputItem<TextValue> & {
-  readonly [OPAQUE_BLOB_AFFINITY]?: OpaqueBlobAffinitySlots<ResponsesTopLevelSlot>;
-};
 
 const canonicalItemType = (itemType: string): string =>
   itemType === 'compaction' || itemType === 'compaction_summary' || itemType === 'context_compaction'
@@ -266,21 +262,20 @@ export const unwrapOpenAIResponsesAffinity = async <
       }
     }
 
-    const nextItem: Record<string | symbol, unknown> = { ...item };
-    if (Object.keys(topLevelSlots).length > 0) {
-      nextItem[OPAQUE_BLOB_AFFINITY] = topLevelSlots;
+    let nextItem: CanonicalOpenAIResponsesInputItem<TextValue> = Object.keys(topLevelSlots).length > 0
+      ? withOpaqueBlobAffinity(item, topLevelSlots)
+      : item;
+    if (contentSlots.size > 0 && nextItem.type === 'agent_message' && Array.isArray(nextItem.content)) {
+      nextItem = {
+        ...nextItem,
+        content: nextItem.content.map((content, contentIndex) => {
+          const affinity = contentSlots.get(contentIndex);
+          if (affinity === undefined) return content;
+          return withOpaqueBlobAffinity(content, { encrypted_content: affinity });
+        }),
+      };
     }
-    if (contentSlots.size > 0 && item.type === 'agent_message' && Array.isArray(item.content)) {
-      nextItem.content = item.content.map((content, contentIndex) => {
-        const affinity = contentSlots.get(contentIndex);
-        if (affinity === undefined) return content;
-        return {
-          ...content,
-          [OPAQUE_BLOB_AFFINITY]: { encrypted_content: affinity },
-        };
-      });
-    }
-    return nextItem as unknown as CanonicalOpenAIResponsesInputItem<TextValue>;
+    return nextItem;
   });
 
   const requestAnalysis = analyzeOpenAIResponsesRequest(payload.input, locations);
@@ -294,9 +289,9 @@ export const unwrapOpenAIResponsesAffinity = async <
 };
 
 const hasResponsesItemAffinityAnnotation = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean => {
-  if (OPAQUE_BLOB_AFFINITY in item) return true;
+  if (hasOpaqueBlobAffinity(item)) return true;
   if (item.type !== 'agent_message' || !Array.isArray(item.content)) return false;
-  return item.content.some(content => OPAQUE_BLOB_AFFINITY in content);
+  return item.content.some(hasOpaqueBlobAffinity);
 };
 
 export const projectOpenAIResponsesAffinityIngress = <
@@ -310,12 +305,12 @@ export const projectOpenAIResponsesAffinityIngress = <
   const input = payload.input.flatMap((item): CanonicalOpenAIResponsesInputItem<TextValue>[] => {
     if (!hasResponsesItemAffinityAnnotation(item)) return [item];
 
-    const itemSlots = (item as ResponsesItemWithAffinity)[OPAQUE_BLOB_AFFINITY];
+    const itemSlots = readOpaqueBlobAffinitySlots(item);
     const contentAffinities = new Map<number, OpaqueBlobAffinity>();
     if (item.type === 'agent_message' && Array.isArray(item.content)) {
       for (const [contentIndex, content] of item.content.entries()) {
         if (content.type !== 'encrypted_content') continue;
-        const affinity = content[OPAQUE_BLOB_AFFINITY]?.encrypted_content;
+        const affinity = readOpaqueBlobAffinitySlots(content)?.encrypted_content;
         if (affinity !== undefined) contentAffinities.set(contentIndex, affinity);
       }
     }
@@ -345,7 +340,7 @@ export const projectOpenAIResponsesAffinityIngress = <
       return [];
     }
 
-    const { [OPAQUE_BLOB_AFFINITY]: _affinity, ...cleanItem } = item as ResponsesItemWithAffinity;
+    const cleanItem = stripOpaqueBlobAffinity(item);
     const replacement = { ...cleanItem } as CanonicalOpenAIResponsesInputItem<TextValue> & Record<string, unknown>;
     for (const slot of ['encrypted_content', 'fingerprint'] as const) {
       const action = topLevelActions[slot];
@@ -361,8 +356,8 @@ export const projectOpenAIResponsesAffinityIngress = <
         if (affinity === undefined) return [content];
         const action = projectOpaqueBlobForTarget(affinity, target);
         if (action.kind === 'remove') return [];
-        const { [OPAQUE_BLOB_AFFINITY]: _contentAffinity, ...cleanContent } = content as Extract<typeof content, { type: 'encrypted_content' }>;
-        return [{ ...cleanContent, encrypted_content: action.value }];
+        const cleanContent = stripOpaqueBlobAffinity(content);
+        return [{ ...cleanContent, encrypted_content: action.value } as typeof content];
       });
     }
 

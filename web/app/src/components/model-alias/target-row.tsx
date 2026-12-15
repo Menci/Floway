@@ -1,19 +1,19 @@
 import { ChevronDownRegular, DeleteRegular, WarningRegular } from '@fluentui/react-icons';
 import { useId, useMemo, useState, type CSSProperties } from 'react';
 
+import { useTranslation } from '../../i18n/translation';
+import type { CatalogIndex } from '../models/catalog-index';
+import { filterModelOptions } from '../models/model-query';
 import {
   computeModelWarning,
   computeRuleWarnings,
   modelAliasWarningText,
   type RuleWarningField,
 } from './warnings';
-import { useTranslation } from '../../i18n/translation';
-import type { CatalogIndex } from '../models/catalog-index';
-import { filterModelOptions } from '../models/model-query';
-import type { AliasTarget, ModelKind } from '@floway-dev/protocols/common';
+import type { AliasTarget } from '@floway-dev/gateway-contracts';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
-import { useDangerTextClass, Combobox, Dropdown, Input, TWO_COLUMN_FORM_CLASS, TooltipIconButton } from '@floway-dev/web-ui';
-import { ReorderHandle, type ReorderHandleProps } from '@floway-dev/web-ui';
+import { useDangerTextClass, Combobox, Dropdown, Input, TWO_COLUMN_FORM_CLASS, TooltipIconButton, ReorderHandle, type ReorderHandleProps } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Button, Field, Option, Text, Tooltip, mergeClasses } = fluentComponents;

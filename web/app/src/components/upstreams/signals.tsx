@@ -8,7 +8,7 @@ import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { useUserPreferences } from '../../stores/use-preferences';
 import { upstreamWebRegistry } from '../../upstreams';
-import type { QuotaDisplay } from '@floway-dev/protocols/common';
+import type { QuotaDisplay } from '@floway-dev/upstream-shared';
 import {
   quotaRingTone,
   upstreamKindLabel,

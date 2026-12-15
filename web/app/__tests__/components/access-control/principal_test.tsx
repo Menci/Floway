@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 import { PrincipalPicker } from '../../../src/components/access-control/principal';
 import type { ScopeExpressionData } from '../../../src/components/access-control/scope-expression';
 import type { AccessPrincipal } from '@floway-dev/gateway-access-control';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const data: ScopeExpressionData = {

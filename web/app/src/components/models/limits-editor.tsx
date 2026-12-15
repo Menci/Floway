@@ -1,7 +1,6 @@
-import type { ModelLimitKey } from './limits';
-import { limitKeysForKind } from './limits';
 import type { TFunction } from '../../i18n/translation';
-import type { PublicModelLimits, ModelKind } from '@floway-dev/protocols/common';
+import { limitKeysForKind, type ModelLimitKey } from './limits';
+import type { ModelKind, ModelLimits } from '@floway-dev/upstream-shared';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Field, Input } = fluentComponents;
@@ -15,10 +14,10 @@ const LIMIT_LABELS: Readonly<Record<ModelLimitKey, string>> = {
   max_output_tokens: 'models.limits.output',
 };
 
-const LIMIT_PLACEHOLDERS: Readonly<Record<ModelLimitKey, string>> = {
-  max_context_window_tokens: 'e.g. 1050000',
-  max_prompt_tokens: 'e.g. 922000',
-  max_output_tokens: 'e.g. 128000',
+const LIMIT_EXAMPLES: Readonly<Record<ModelLimitKey, string>> = {
+  max_context_window_tokens: '1050000',
+  max_prompt_tokens: '922000',
+  max_output_tokens: '128000',
 };
 
 // Stateless by design: each editor owns how it stores a limit (an upstream row
@@ -34,7 +33,7 @@ export function ModelLimitsFields({
   errorFor,
 }: {
   columnGapClass: string;
-  limits: PublicModelLimits | undefined;
+  limits: ModelLimits | undefined;
   onChange: (key: ModelLimitKey, raw: string) => void;
   readOnly: boolean;
   t: TFunction;
@@ -55,7 +54,7 @@ export function ModelLimitsFields({
         <Input
           className="!w-full"
           min={0}
-          placeholder={LIMIT_PLACEHOLDERS[key]}
+          placeholder={t('models.limits.example', { value: LIMIT_EXAMPLES[key] })}
           readOnly={readOnly}
           type="number"
           value={limits?.[key] === undefined ? '' : String(limits[key])}

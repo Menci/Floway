@@ -12,16 +12,17 @@ import {
 } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentContent,
-  GeminiGenerateContentPayloadEx,
+  GeminiGenerateContentPayload,
 } from '@floway-dev/protocols/gemini-generate-content';
 
 const isGeminiContents = (value: unknown): value is GeminiGenerateContentContent[] =>
   Array.isArray(value);
 
-// `:countTokens` can carry either `contents` directly or a nested
-// `generateContentRequest` envelope (Google's SDK shape). Strip any nested
-// `model` so the internal payload stays model-free.
-const extractCountTokensPayload = (body: Record<string, unknown>): GeminiGenerateContentPayloadEx => {
+// `:countTokens` accepts either a nested `generateContentRequest` envelope
+// (Gemini Developer API SDK shape) or top-level `contents` + `tools` /
+// `systemInstruction` / `generationConfig` (Vertex AI `CountTokensRequest`).
+// Strip any `model` field so the internal payload stays model-free.
+const extractCountTokensPayload = (body: Record<string, unknown>): GeminiGenerateContentPayload => {
   if (isJsonObject(body.generateContentRequest)) {
     const { model: _ignoredModel, ...requestRest } = body.generateContentRequest;
     return {
@@ -29,8 +30,10 @@ const extractCountTokensPayload = (body: Record<string, unknown>): GeminiGenerat
       contents: isGeminiContents(requestRest.contents) ? requestRest.contents : [],
     };
   }
+  const { model: _ignoredModel, ...bodyRest } = body;
   return {
-    contents: isGeminiContents(body.contents) ? body.contents : [],
+    ...bodyRest,
+    contents: isGeminiContents(bodyRest.contents) ? bodyRest.contents : [],
   };
 };
 
@@ -43,7 +46,7 @@ export const parseGeminiGenerateContentCountTokensHttpStage = defineStep({
     },
     consumes: ['inbound.http.body'],
     provides: {
-      payload: required<GeminiGenerateContentPayloadEx>(),
+      payload: required<GeminiGenerateContentPayload>(),
     },
   },
   shortCircuit: {

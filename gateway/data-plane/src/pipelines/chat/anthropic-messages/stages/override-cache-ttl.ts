@@ -1,7 +1,7 @@
 import type { GatewayServices } from '../../../common/index.ts';
 import { overrideAnthropicMessagesCacheTtl } from '../lib/cache-ttl.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { TextValue } from '@floway-dev/protocols/common';
 
 export const overrideAnthropicMessagesCacheTtlStage = defineStep({
@@ -9,11 +9,11 @@ export const overrideAnthropicMessagesCacheTtlStage = defineStep({
   services: service<GatewayServices>(),
   request: {
     needs: {
-      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
       anthropicBeta: required<readonly string[]>(),
     },
     provides: {
-      payload: required<AnthropicMessagesPayloadEx<TextValue>>(),
+      payload: required<AnthropicMessagesPayload<TextValue>>(),
       anthropicBeta: required<readonly string[]>(),
     },
   },

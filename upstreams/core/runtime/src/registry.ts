@@ -1,7 +1,5 @@
-import type { CodexModelMetadata } from './codex.ts';
 import type { UpstreamPipelineMap } from './pipeline/space.ts';
 import type { UpstreamRuntimeRepo } from './repo.ts';
-import type { OpenAIResponsesSessionPolicy } from './responses-session.ts';
 import type { UpstreamScheduledOptions } from './scheduled.ts';
 import type { Fetcher } from '@floway-dev/http';
 import type { UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamOptionDefaults, UpstreamRecord } from '@floway-dev/upstream-shared';
@@ -20,7 +18,7 @@ export type UpstreamCatalogMode = 'remote' | 'local-manual' | 'hybrid';
 
 // Complete upstream registration for one `UpstreamKind`: static pipeline map
 // for data-plane dispatch plus management hooks (`defaultOptions`, `catalogMode`,
-// `getModels`, optional `runScheduledTask` / `codexModelMetadata`).
+// `getModels`, optional `runScheduledTask`).
 export interface UpstreamRegistration {
   readonly kind: UpstreamKind;
   readonly defaultOptions: UpstreamOptionDefaults;
@@ -31,8 +29,6 @@ export interface UpstreamRegistration {
   readonly getModels: (record: UpstreamRecord, options: UpstreamGetModelsOptions) => Promise<readonly UpstreamModel[]>;
   readonly projectManualModels?: (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]) => readonly UpstreamModel[];
   readonly runScheduledTask?: (record: UpstreamRecord, options: UpstreamScheduledOptions) => Promise<void>;
-  readonly codexModelMetadata?: (model: UpstreamModel) => CodexModelMetadata | undefined;
-  readonly openaiResponsesSessionPolicy?: OpenAIResponsesSessionPolicy;
 }
 
 export interface UpstreamRegistry {

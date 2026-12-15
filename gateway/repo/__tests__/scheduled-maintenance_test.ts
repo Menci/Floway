@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { createSqliteTestDb } from './test-sqlite.ts';
 import { SqlRepo } from '../src/sql.ts';
+import { createSqliteTestDb } from './test-sqlite.ts';
 
 test('scheduled maintenance lease renews and protects a newer claimant', async () => {
   const db = await createSqliteTestDb();

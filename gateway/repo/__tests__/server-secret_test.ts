@@ -1,6 +1,13 @@
-import { test } from 'vitest';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { expect, test } from 'vitest';
 
-import { parseServerSecret } from '../src/server-secret.ts';
+import {
+  deriveServerSecretSubkey,
+  parseServerSecret,
+  type ServerSecretDomain,
+} from '../src/server-secret.ts';
+import { decodeHex } from '@floway-dev/protocols/common';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 test('parseServerSecret accepts only the canonical serialized form', () => {
@@ -12,4 +19,26 @@ test('parseServerSecret accepts only the canonical serialized form', () => {
       Error,
     );
   }
+});
+
+test('deriveServerSecretSubkey derives domain-separated 256-bit HKDF-SHA256 subkeys and rejects invalid secrets', () => {
+  const secret = '11'.repeat(32);
+  const domains: readonly ServerSecretDomain[] = ['affinity', 'responses-content', 'sidecar'];
+  const encoder = new TextEncoder();
+
+  for (const domain of domains) {
+    const subkey = deriveServerSecretSubkey(secret, domain);
+    expect(subkey.buffer).toBeInstanceOf(ArrayBuffer);
+
+    const expected = hkdf(
+      sha256,
+      decodeHex(secret),
+      encoder.encode('floway:server-secret:v1'),
+      encoder.encode(`floway:server-secret:subkey:v1:${domain}`),
+      32,
+    );
+    expect(subkey).toEqual(expected);
+  }
+
+  expect(() => deriveServerSecretSubkey('not-hex', 'affinity')).toThrow(TypeError);
 });

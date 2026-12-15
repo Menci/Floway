@@ -1,18 +1,15 @@
 import type { ExecutionContext } from 'hono';
 import { expect, onTestFinished, test, vi } from 'vitest';
 
-import { hashOpenAIResponsesItem } from '../../../../../src/pipelines/chat/openai-responses/lib/items.ts';
 import { KEEP_ALIVE_EVENT_TYPE } from '../../../../../src/pipelines/chat/openai-responses/websocket/lib/protocol.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/pipelines/common/index.ts';
 import { app, buildMockUpstreamRecord, mockModelsResponse, setupAppTest, sseResponse, sseOpenAIResponsesResponse, warmModelsForTest } from '../../../../test-utils/app.ts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
-import { serverSecretBytes } from '@floway-dev/gateway-repo';
+import { createOpenAIResponsesContentHasher } from '@floway-dev/gateway-repo';
 import { initBackgroundSchedulerResolver } from '@floway-dev/gateway-runtime';
-import { FakeTime, trackBackground } from '@floway-dev/gateway-runtime/testing';
-import { installWorkerWebSocketRuntime, type TestWorkerWebSocket } from '@floway-dev/gateway-runtime/testing';
+import { FakeTime, trackBackground, installWorkerWebSocketRuntime, type TestWorkerWebSocket } from '@floway-dev/gateway-runtime/testing';
 import { assert, assertEquals, assertExists, assertStringIncludes, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import { deriveUpstreamResponsesPrefixHashKey } from '@floway-dev/upstream';
 
 const waitForMessages = async (
   socket: TestWorkerWebSocket,
@@ -734,9 +731,9 @@ test('OpenAI Responses WebSocket store:false keeps session snapshots without dur
         && (message as { item?: { type?: unknown } }).item?.type === 'message') as { item?: { id?: string } } | undefined;
       assertExists(firstOutput?.item?.id);
       assertEquals(await repo.openaiResponsesItems.lookupMany(apiKey.id, [firstOutput.item.id], 0), []);
-      const polyHashKey = deriveUpstreamResponsesPrefixHashKey(serverSecretBytes(apiKey.serverSecret));
+      const contentHasher = createOpenAIResponsesContentHasher(apiKey.serverSecret);
       assertEquals(
-        await repo.openaiResponsesItems.lookupManyByItemHash(apiKey.id, [hashOpenAIResponsesItem({ type: 'message', role: 'user', content: 'first question' }, polyHashKey)], 0),
+        await repo.openaiResponsesItems.lookupManyByItemHash(apiKey.id, [contentHasher.hashValue({ type: 'message', role: 'user', content: 'first question' })], 0),
         [],
       );
 
@@ -1367,8 +1364,7 @@ test('OpenAI Responses WebSocket dispatches each Codex turn with the metadata bl
     }),
   );
 });
-
-test('OpenAI Responses WebSocket supports direct upstream-link happy path, store:false durable continuation, and local survival past durable retention', async () => {
+test('OpenAI Responses WebSocket echoes durable store state, chains upstream prefixes, and survives past durable retention in local memory', async () => {
   const DAY_MS = 24 * 60 * 60 * 1000;
   const startMs = Date.UTC(2026, 4, 1, 12, 0, 0);
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -1389,26 +1385,24 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, store
   await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 7 * 86400 });
 
   const upstreamBodies: Record<string, unknown>[] = [];
-  const lookupManySpy = vi.spyOn(repo.openaiResponsesItems, 'lookupMany');
-  const lookupPrefixSpy = vi.spyOn(repo.upstreamResponsesState, 'lookupLongestPrefix');
 
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
       if (url.pathname === '/models') {
-        return jsonResponse(mockModelsResponse([{ id: 'gpt-ws-linked', endpoints: { openaiResponses: {} } }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-ws-stateful', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         const body = JSON.parse(await request.text()) as Record<string, unknown>;
         upstreamBodies.push(body);
         const n = upstreamBodies.length;
         return sseOpenAIResponsesResponse({
-          id: `resp_ws_link_${n}`,
+          id: `resp_ws_prefix_${n}`,
           object: 'response',
-          model: 'gpt-ws-linked',
+          model: 'gpt-ws-stateful',
           status: 'completed',
           output: [{
-            id: `msg_ws_link_${n}`,
+            id: `msg_ws_prefix_${n}`,
             type: 'message',
             role: 'assistant',
             status: 'completed',
@@ -1419,43 +1413,33 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, store
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => await withWorkerWebSocketRuntime(async () => {
-      // Connection 1: Turn 1 (store:true) -> Turn 2 (store:true, direct upstream-link happy path).
+      // Connection 1: Turn 1 (store:true) -> Turn 2 (store:true) chains via upstream prefix hash.
       const socket1 = await connectOpenAIResponsesWebSocket(apiKey.key);
       const t1Done = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-linked', store: true, input: 'WS turn 1' },
+        response: { model: 'gpt-ws-stateful', store: true, input: 'WS turn 1' },
       }));
       const t1Messages = await t1Done;
       const t1Id = terminalResponseId(t1Messages);
       expect((t1Messages.at(-1) as { response?: { store?: unknown } }).response?.store).toBe(true);
-      expect((await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t1Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_link_1');
-
-      const t1Snapshot = (await repo.openaiResponsesSnapshots.lookup(apiKey.id, t1Id, 0))!;
-      const t1ItemIds = new Set(t1Snapshot.itemIds);
-      lookupManySpy.mockClear();
-      lookupPrefixSpy.mockClear();
 
       const t2Done = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-linked', store: true, previous_response_id: t1Id, input: 'WS turn 2' },
+        response: { model: 'gpt-ws-stateful', store: true, previous_response_id: t1Id, input: 'WS turn 2' },
       }));
       const t2Id = terminalResponseId(await t2Done);
-      for (const [, queriedIds] of lookupManySpy.mock.calls) {
-        for (const id of queriedIds) expect(t1ItemIds.has(id)).toBe(false);
-      }
-      expect(lookupPrefixSpy).toHaveBeenCalledTimes(0);
-      expect(upstreamBodies[1]!.previous_response_id).toBe('resp_ws_link_1');
+      expect(upstreamBodies[1]!.previous_response_id).toBe('resp_ws_prefix_1');
       expect(upstreamBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'WS turn 2' }]);
-      expect((await repo.openaiResponsesUpstreamLinks.lookup(apiKey.id, t2Id, Date.now()))?.upstreamResponseId).toBe('resp_ws_link_2');
 
-      // Connection 2: WS `store: false` continuing durable Turn 1 hydrates local memory so Turn 3 succeeds.
+      // Connection 2: WS `store: false` continuing durable Turn 1 echoes `store: false`
+      // and hydrates local memory so Turn 3 succeeds.
       const socket2 = await connectOpenAIResponsesWebSocket(apiKey.key);
       const ns2Done = waitForMessages(socket2, messages => messages.some(isTerminalResponseEvent));
       socket2.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-linked', store: false, previous_response_id: t1Id, input: 'WS no-store turn 2' },
+        response: { model: 'gpt-ws-stateful', store: false, previous_response_id: t1Id, input: 'WS no-store turn 2' },
       }));
       const ns2Messages = await ns2Done;
       const ns2Id = terminalResponseId(ns2Messages);
@@ -1464,7 +1448,7 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, store
       const ns3Done = waitForMessages(socket2, messages => messages.some(isTerminalResponseEvent));
       socket2.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-linked', store: false, previous_response_id: ns2Id, input: 'WS no-store turn 3' },
+        response: { model: 'gpt-ws-stateful', store: false, previous_response_id: ns2Id, input: 'WS no-store turn 3' },
       }));
       const ns3Messages = await ns3Done;
       expect(ns3Messages.at(-1)?.type).toBe('response.completed');
@@ -1476,20 +1460,19 @@ test('OpenAI Responses WebSocket supports direct upstream-link happy path, store
       const zeroRetentionDone = waitForMessages(socket2, messages => messages.some(isTerminalResponseEvent));
       socket2.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-linked', store: true, input: 'WS retention 0' },
+        response: { model: 'gpt-ws-stateful', store: true, input: 'WS retention 0' },
       }));
       const zeroRetentionMessages = await zeroRetentionDone;
       expect((zeroRetentionMessages.at(-1) as { response?: { store?: unknown } }).response?.store).toBe(false);
       await repo.clientSettings.save('key', apiKey.id, { openaiResponsesRetentionSeconds: 7 * 86400 });
 
-      // Connection 1 on Day 10 (past 7-day durable retention while local state and
-      // the 30-day upstream link remain live): falls back from deferral and
-      // re-commits into durable storage.
+      // Connection 1 on Day 10 (past 7-day durable retention while local state stays live):
+      // hydrates from connection memory and re-commits into durable storage.
       vi.setSystemTime(startMs + 10 * DAY_MS);
       const afterExpiryDone = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-linked', store: true, previous_response_id: t2Id, input: 'WS turn after durable expiry' },
+        response: { model: 'gpt-ws-stateful', store: true, previous_response_id: t2Id, input: 'WS turn after durable expiry' },
       }));
       const afterExpiryMessages = await afterExpiryDone;
       expect(afterExpiryMessages.at(-1)?.type).toBe('response.completed');

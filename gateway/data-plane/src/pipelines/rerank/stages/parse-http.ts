@@ -7,13 +7,13 @@ import { rerankProtocolErrorBody } from '../lib/errors.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import type {
   HttpRequestBody,
-  RerankSourceProtocol,
 } from '@floway-dev/protocols/common';
+import type { RerankSourceProtocol } from '@floway-dev/protocols/rerank';
 import {
   parseRerankRequest,
   type CanonicalRerankRequest,
   type ParsedRerankRequest,
-} from '@floway-dev/protocols/rerank';
+} from '@floway-dev/translate/rerank';
 
 export const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
   defineStep({

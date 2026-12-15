@@ -1,6 +1,11 @@
 import { ToolError } from './errors.ts';
-import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
-import { canonicalPricingSelectorKey, type ModelPricing, type PriceVector, validateModelPricing } from '@floway-dev/protocols/common';
+import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
+import {
+  canonicalPricingSelectorKey,
+  type ModelPricing,
+  type PriceVector,
+  validateModelPricing,
+} from '@floway-dev/pricing';
 import { assertUpstreamKind, isRecord, pricingField, publicModelId, type UpstreamModelConfig, type UpstreamKind } from '@floway-dev/upstream';
 import { pricingForChatGPTPublicModelId } from '@floway-dev/upstream-chatgpt';
 import { pricingForClaudeCodePublicModelId } from '@floway-dev/upstream-claude-code';

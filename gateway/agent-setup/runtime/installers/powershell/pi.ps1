@@ -94,8 +94,8 @@ function Install-SetupPi {
 function Write-PiVersion {
   $timeoutSeconds = Get-SetupTimeoutSeconds 30
   foreach ($attempt in @('initial', 'upgraded')) {
-    $result = Invoke-SetupProcess -Exe $global:PiBin -Arguments @('--version') -TimeoutSeconds $timeoutSeconds -TimeoutMessage '`pi --version` timed out.'
-    if ($result.ExitCode -ne 0) { Stop-Setup ('`pi --version` failed. ' + $result.Output) }
+    $result = Invoke-SetupProcess -Exe $global:PiBin -Arguments @('--version') -TimeoutSeconds $timeoutSeconds -TimeoutMessage 'pi --version timed out.'
+    if ($result.ExitCode -ne 0) { Stop-Setup ('pi --version failed. ' + $result.Output) }
     $version = ($result.Output -join "`n").Trim()
     Write-SetupInfo "Pi version: $version"
     if ($version -notmatch '^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$') { Stop-Setup 'Pi returned an invalid version.' }
@@ -104,8 +104,8 @@ function Write-PiVersion {
     Write-SetupInfo 'Updating Pi for the Floway provider extension'
     # Self-update preserves the owning package manager or managed installation.
     # https://github.com/earendil-works/pi/blob/ce950d78f424dcaf9f5d6a03ce80ab141130eb1d/packages/coding-agent/src/package-manager-cli.ts#L1048-L1106
-    $help = Invoke-SetupProcess -Exe $global:PiBin -Arguments @('update', '--help') -TimeoutSeconds $timeoutSeconds -TimeoutMessage '`pi update --help` timed out.'
-    if ($help.ExitCode -ne 0) { Stop-Setup ('`pi update --help` failed. ' + $help.Output) }
+    $help = Invoke-SetupProcess -Exe $global:PiBin -Arguments @('update', '--help') -TimeoutSeconds $timeoutSeconds -TimeoutMessage 'pi update --help timed out.'
+    if ($help.ExitCode -ne 0) { Stop-Setup ('pi update --help failed. ' + $help.Output) }
     if ($help.Output.Contains('--self')) {
       Invoke-SetupLiveProcess -Exe $global:PiBin -Arguments @('update', '--self') -TimeoutSeconds (Get-SetupTimeoutSeconds 120)
       $global:PiBin = Get-SetupPiCli
@@ -213,7 +213,7 @@ function Fetch-SetupPiExtension {
   Protect-SetupFile $script:PiExtensionStage
   $resp = Invoke-WebRequest -Uri $extensionUrl -UseBasicParsing -TimeoutSec 60
   $body = [string]$resp.Content
-  if (-not $body.StartsWith("// Managed by Floway Agent Setup.`n")) { Stop-Setup 'the Pi extension download has an invalid ownership marker' }
+  if (-not $body.StartsWith("// Managed by Floway Agent Setup.`n")) { Stop-Setup 'The gateway did not return a Floway extension.' }
   $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
   [System.IO.File]::WriteAllText($script:PiExtensionStage, $body, $utf8NoBom)
   $script:PiConnectionsStage = "$($script:PiConnectionsPath).floway-stage.$PID"
@@ -399,17 +399,17 @@ function Set-SetupAgent {
     try {
       Apply-SetupPiStaged
     } catch {
-      Write-SetupWarn 'Pi applying changes failed; rolling back configuration.'
+      Write-SetupWarn 'Failed to apply Pi changes; rolling back configuration.'
       Restore-SetupPiFiles
       throw
     }
 
     Remove-SetupPiBackups
 
-    Write-SetupInfo ('Written to `' + $script:PiExtensionPath + '`.')
-    Write-SetupInfo ('Written to `' + $script:PiAuthPath + '`.' )
+    Write-SetupInfo ('Written to ' + $script:PiExtensionPath + '.')
+    Write-SetupInfo ('Written to ' + $script:PiAuthPath + '.')
     if (Test-Path -LiteralPath $script:PiSettingsPath) {
-      Write-SetupInfo ('Written to `' + $script:PiSettingsPath + '`.')
+      Write-SetupInfo ('Written to ' + $script:PiSettingsPath + '.')
     }
     Write-SetupInfo 'The Floway extension refreshes available models when Pi starts and when the model picker opens.'
     Write-SetupAgentNotice 'Completed Agent Setup' 'Pi'

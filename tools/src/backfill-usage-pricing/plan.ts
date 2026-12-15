@@ -5,13 +5,13 @@ import { inputError, safetyError, ToolError, verificationError } from './errors.
 import { ratesForStoredSelector, resolveUsagePricing, type PricingResolution, type StoredUpstream } from './pricing.ts';
 import {
   BILLING_METRICS,
+  type BillingMetric,
+  type DecimalString,
   multiplyDecimalStrings,
   parseBillingMetric,
   parseNonNegativeDecimalString,
   parsePricingSelectorKey,
-  type BillingMetric,
-  type DecimalString,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/pricing';
 import { modelsField, type UpstreamModelConfig } from '@floway-dev/upstream';
 
 export const PLAN_SCHEMA_VERSION = 1;

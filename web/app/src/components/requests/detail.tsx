@@ -1,13 +1,13 @@
 import { ArrowDownloadRegular, EyeOffRegular, EyeRegular, FlashRegular, InfoRegular, TimerRegular, WarningRegular } from '@fluentui/react-icons';
 import { lazy, Suspense, useMemo, useState } from 'react';
 
+import { useTranslation } from '../../i18n/translation';
 import { contentTypeOf, renderBody } from './body-render';
 import { EventList } from './events';
 import { downloadRecords } from './export';
 import { errorLabel, requestSeverity } from './format';
 import { isSensitiveHeader, REDACTED_HEADER_VALUE, redactHeaderPairs, redactHeaderValue } from './header-redact';
 import { collectKindFromTargetApi, detectCollectKind, type CollectedStream } from './stream-render';
-import { useTranslation } from '../../i18n/translation';
 import type { DumpRecord, DumpResponseBody } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration } from '@floway-dev/web-lib';
@@ -114,7 +114,7 @@ function RecordDetail({ record, collected, upstreamCollected }: { record: DumpRe
   };
   const toolbar = <div className="flex items-center gap-2 min-w-0">
     {upstream && exchanges.length > 1 && <Dropdown size="small" aria-label={t('requests.upstreamCall')} selectedOptions={[String(index)]} value={`${index + 1} / ${exchanges.length}`} onOptionSelect={(_, data) => { setIndex(Number(data.optionValue)); setView('collected'); }}>
-      {exchanges.map((item, i) => <Option key={i} value={String(i)} text={String(i + 1)}>{t('requests.callNumber', { number: String(i + 1), count: String(exchanges.length) })}. {item.request.method} {item.response?.status ?? '—'}</Option>)}
+      {exchanges.map((item, i) => <Option key={i} value={String(i)} text={String(i + 1)}>{t('requests.callOption', { number: String(i + 1), count: String(exchanges.length), method: item.request.method, status: item.response?.status === undefined ? '—' : String(item.response.status) })}</Option>)}
     </Dropdown>}
     {(body.type === 'stream' || raw) ? <Dropdown size="small" aria-label={t('requests.streamView')} selectedOptions={[view]} value={viewLabels[view]} onOptionSelect={(_, data) => { if (data.optionValue) setView(data.optionValue); }}>
       <Option value="collected">{viewLabels.collected}</Option>

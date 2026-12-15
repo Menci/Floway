@@ -1,4 +1,4 @@
-import type { TelemetryOverviewScope, TelemetryOverviewSnapshot, TelemetryKeyMetadata, TelemetryUserMetadata } from './telemetry-overview-types.ts';
+import type { MonitoringOverviewScope, MonitoringOverviewSnapshot, MonitoringKeyMetadata, MonitoringUserMetadata } from './monitoring-overview-types.ts';
 import type { WebSearchBackendName } from './web-search.ts';
 import {
   addDecimalStrings,
@@ -10,7 +10,21 @@ import {
   type DecimalString,
   type PriceVector,
   type PricingSelector,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/pricing';
+
+export const usageUpstreamDimensionPrefix = 'upstream:';
+export const usageWithoutUpstreamDimensionValue = 'none';
+
+export const tokenUsageUnattributedUserId = 0;
+
+export const usageUpstreamDimensionValue = (upstream: string | null): string =>
+  upstream === null ? usageWithoutUpstreamDimensionValue : `${usageUpstreamDimensionPrefix}${upstream}`;
+
+export const usageUpstreamFromDimensionValue = (value: string): string | null => {
+  if (value === usageWithoutUpstreamDimensionValue) return null;
+  if (!value.startsWith(usageUpstreamDimensionPrefix)) throw new TypeError(`Invalid Usage upstream dimension value: ${value}`);
+  return value.slice(usageUpstreamDimensionPrefix.length);
+};
 
 export interface UsageMetricRecord {
   metric: BillingMetric;
@@ -124,9 +138,9 @@ export interface DisplayWebSearchUsageByUserRecord {
   requests: number;
 }
 
-export type UsageKeyMetadata = TelemetryKeyMetadata;
-export type UsageUserMetadata = TelemetryUserMetadata;
-export type TokenUsageOverviewScope = TelemetryOverviewScope;
+export type UsageKeyMetadata = MonitoringKeyMetadata;
+export type UsageUserMetadata = MonitoringUserMetadata;
+export type TokenUsageOverviewScope = MonitoringOverviewScope;
 
 export interface TokenUsageByKeyResponse {
   view: 'self-by-key';
@@ -149,7 +163,7 @@ export interface TokenUsageOverviewBucket extends Omit<UsageOverviewResult, 'fir
   end: string;
 }
 
-export type TokenUsageOverviewResponse = TelemetryOverviewSnapshot<TokenUsageOverviewBucket>;
+export type TokenUsageOverviewResponse = MonitoringOverviewSnapshot<TokenUsageOverviewBucket>;
 
 export interface SearchUsageByKeyResponse {
   view: 'self-by-key';

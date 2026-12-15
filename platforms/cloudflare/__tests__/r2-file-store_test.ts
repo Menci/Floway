@@ -91,7 +91,7 @@ class FakeR2Bucket implements R2BucketLike {
 
     return {
       uploadPart: async (partNumber, value): Promise<R2UploadedPartLike> => {
-        if (this.failUploadPartAt !== null && this.failUploadPartAt.partNumber === partNumber) {
+        if (this.failUploadPartAt?.partNumber === partNumber) {
           throw this.failUploadPartAt.error;
         }
         const bytes = await toUint8Array(value);

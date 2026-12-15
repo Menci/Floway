@@ -54,7 +54,7 @@ it('switches upstream attempts without showing the last attempt’s payload', as
   fireEvent.click(screen.getByRole('combobox', { name: 'Request details' }));
   fireEvent.click(screen.getByRole('option', { name: 'Upstream request' }));
   expect((await screen.findByTestId('body-content')).textContent).toContain('second attempt');
-  fireEvent.click(screen.getByRole('combobox', { name: 'Upstream calls' }));
+  fireEvent.click(screen.getByRole('combobox', { name: 'Upstream call' }));
   fireEvent.click(screen.getAllByRole('option')[0]!);
   expect((await screen.findByTestId('body-content')).textContent).toContain('first attempt');
 });

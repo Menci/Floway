@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
-import { InMemoryRepo } from './memory.ts';
-import { createSqliteTestDb } from './test-sqlite.ts';
 import { SqlRepo } from '../src/sql.ts';
 import type { Repo, User } from '../src/types.ts';
+import { InMemoryRepo } from './memory.ts';
+import { createSqliteTestDb } from './test-sqlite.ts';
 
 const sampleUser = (over: Partial<User> = {}): User => ({
   id: 0,
