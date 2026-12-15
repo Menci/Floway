@@ -89,6 +89,9 @@ export interface WebSearchPreviewResult {
 
 export interface WebSearchFetchPageRequest {
   urls: string[];
+  // Per-page UTF-8 byte cap applied to fetched content. Defaults to
+  // `MAX_FETCH_PAGE_BYTES` (10 KiB) when omitted.
+  maxBytes?: number | undefined;
   // See WebSearchBackendRequest.signal — same semantics: providers
   // must thread this into their underlying fetch / sleep so a
   // disconnected client cancels in-flight upstream work.

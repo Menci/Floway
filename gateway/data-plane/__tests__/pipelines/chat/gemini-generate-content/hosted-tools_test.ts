@@ -330,7 +330,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       }),
     ]);
 
-    const fetchedUrls: string[][] = [];
+    const fetchedRequests: WebSearchFetchPageRequest[] = [];
     const services: GatewayServices = {
       ...env.services,
       localWebSearch: makeLocalWebSearchStub({
@@ -339,7 +339,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           results: [{ source: 'https://docs.example.com/guide', title: 'Guide', content: [{ type: 'text', text: 'Overview' }] }],
         }),
         fetchPage: async req => {
-          fetchedUrls.push(req.urls);
+          fetchedRequests.push(req);
           return {
             type: 'ok',
             pages: [{ url: 'https://docs.example.com/guide', title: 'Guide', content: 'Full page details.', truncated: false, fullContentBytes: 18 }],
@@ -432,7 +432,8 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       });
 
       expect(res.status).toBe(200);
-      expect(fetchedUrls).toEqual([['https://docs.example.com/guide', 'https://bad.example.com/404']]);
+      expect(fetchedRequests.map(r => r.urls)).toEqual([['https://docs.example.com/guide', 'https://bad.example.com/404']]);
+      expect(fetchedRequests[0]?.maxBytes).toBe(65_536);
       const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
       const candidate = body.candidates?.[0];
       const parts = candidate?.content?.parts ?? [];

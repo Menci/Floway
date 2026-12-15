@@ -160,3 +160,21 @@ test('Tavily fetchPage batches multiple URLs into one extract call', async () =>
     },
   );
 });
+
+test('Tavily fetchPage honors caller-supplied maxBytes above default 10 KiB cap', async () => {
+  const longBody = 'x'.repeat(20_000);
+  await withMockedFetch(
+    () => jsonResponse({
+      results: [{ url: 'https://long.example.com', raw_content: longBody }],
+      failed_results: [],
+    }),
+    async () => {
+      const provider = createTavilyWebSearchBackend('tvly-test');
+      const result = await provider.fetchPage({ urls: ['https://long.example.com'], maxBytes: 15_000 });
+      if (result.type !== 'ok') throw new Error('expected ok');
+      assertEquals(result.pages[0]!.content.length, 15_000);
+      assertEquals(result.pages[0]!.truncated, true);
+      assertEquals(result.pages[0]!.fullContentBytes, 20_000);
+    },
+  );
+});

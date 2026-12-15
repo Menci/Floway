@@ -36,6 +36,7 @@ const SHIM_TOOL_NAME = 'url_context';
 // Official Gemini URL context limit: at most 20 URLs per request.
 // https://ai.google.dev/gemini-api/docs/url-context
 const MAX_URL_CONTEXT_URLS = 20;
+const MAX_URL_CONTEXT_PAGE_BYTES = 65_536;
 
 const URL_RETRIEVAL_STATUS_SUCCESS = 'URL_RETRIEVAL_STATUS_SUCCESS';
 const URL_RETRIEVAL_STATUS_ERROR = 'URL_RETRIEVAL_STATUS_ERROR';
@@ -351,7 +352,7 @@ export const urlContextHostedTool: GeminiHostedToolRegistration = async ({ paylo
                       backend: configured.impl,
                       backendName: configured.backend,
                       keyId: apiKeyId,
-                      request: { urls: urlsToFetch, signal },
+                      request: { urls: urlsToFetch, maxBytes: MAX_URL_CONTEXT_PAGE_BYTES, signal },
                     });
                     if (signal.aborted) return abortedHostedToolReturn(signal);
 

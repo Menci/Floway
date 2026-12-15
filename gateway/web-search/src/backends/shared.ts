@@ -1,4 +1,4 @@
-import type { WebSearchBackendErrorCode, WebSearchBackendResult } from '../types.ts';
+import { MAX_FETCH_PAGE_BYTES, type WebSearchBackendErrorCode, type WebSearchBackendResult } from '../types.ts';
 import { sleep } from '@floway-dev/platform';
 import { isJsonObject } from '@floway-dev/protocols/common';
 
@@ -100,6 +100,11 @@ export const extractPrimaryIso639_1 = (language: string | undefined): string | u
   const primary = language.trim().split(/[-_]/)[0]?.toLowerCase();
   return primary && /^[a-z]{2}$/.test(primary) ? primary : undefined;
 };
+
+export const resolveFetchPageMaxBytes = (maxBytes: number | undefined): number =>
+  (typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes > 0
+    ? Math.floor(maxBytes)
+    : MAX_FETCH_PAGE_BYTES);
 
 // Cap the diagnostic body read at 8 KiB so a hostile or runaway
 // provider can't pin arbitrary memory before we slice it down. Streaming

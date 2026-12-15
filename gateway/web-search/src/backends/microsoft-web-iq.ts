@@ -1,7 +1,6 @@
 import { normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  MAX_FETCH_PAGE_BYTES,
   type WebSearchFetchPageRequest,
   type WebSearchFetchPageResult,
   type WebSearchBackend,
@@ -17,6 +16,7 @@ import {
   fetchWithRetry,
   httpStatusToErrorCode,
   parseIsoDateMs,
+  resolveFetchPageMaxBytes,
   toIsoUtcWholeSeconds,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
@@ -35,6 +35,8 @@ const MICROSOFT_WEB_IQ_IMAGE_MAX_RESULTS = 30;
 // (~30) and the model's parallel call count (≤4 in practice).
 // https://webiq.microsoft.ai/documentation/quick-start/
 const MICROSOFT_WEB_IQ_BROWSE_URL = 'https://api.microsoft.ai/v3/browse';
+const MICROSOFT_WEB_IQ_BROWSE_DEFAULT_MAX_LENGTH = 50_000;
+const MICROSOFT_WEB_IQ_BROWSE_MAX_LENGTH = 500_000;
 
 const toMicrosoftQuery = (request: WebSearchBackendRequest, query: string) => {
   const allowedSites = normalizeDomainList(request.allowedDomains).map(domain => `site:${domain}`);
@@ -140,7 +142,13 @@ type BrowseOutcome =
   | { kind: 'cold'; url: string }
   | { kind: 'fail'; url: string; httpStatus: number; message: string };
 
-const browseOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, signal?: AbortSignal): Promise<BrowseOutcome> => {
+const browseOneUrl = async (
+  httpFetch: typeof fetch,
+  apiKey: string,
+  url: string,
+  maxLength: number,
+  signal?: AbortSignal,
+): Promise<BrowseOutcome> => {
   try {
     const response = await fetchWithRetry(() => httpFetch(MICROSOFT_WEB_IQ_BROWSE_URL, {
       method: 'POST',
@@ -150,7 +158,7 @@ const browseOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string
       },
       body: JSON.stringify({
         url,
-        maxLength: 50_000,
+        maxLength,
         liveCrawl: 'fallback',
         contentFormat: 'markdown',
         renderDynamicPages: true,
@@ -373,7 +381,14 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       return { type: 'ok', pages: [], failures: [] };
     }
 
-    const outcomes = await Promise.all(request.urls.map(url => browseOneUrl(httpFetch, apiKey, url, request.signal)));
+    const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
+    const browseMaxLength = Math.min(
+      MICROSOFT_WEB_IQ_BROWSE_MAX_LENGTH,
+      Math.max(MICROSOFT_WEB_IQ_BROWSE_DEFAULT_MAX_LENGTH, maxBytes),
+    );
+    const outcomes = await Promise.all(
+      request.urls.map(url => browseOneUrl(httpFetch, apiKey, url, browseMaxLength, request.signal)),
+    );
 
     // Whole-batch failure (every URL transport-failed or 5xx) collapses
     // into one {type:'error'} envelope; 4xx/202 stay per-URL so one bad
@@ -389,7 +404,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
 
     for (const outcome of outcomes) {
       if (outcome.kind === 'ok') {
-        const truncated = truncateUtf8(outcome.data.content ?? '', MAX_FETCH_PAGE_BYTES);
+        const truncated = truncateUtf8(outcome.data.content ?? '', maxBytes);
         pages.push({
           url: outcome.data.url,
           ...(outcome.data.title !== undefined ? { title: outcome.data.title } : {}),

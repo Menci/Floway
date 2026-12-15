@@ -1,7 +1,6 @@
 import { normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  MAX_FETCH_PAGE_BYTES,
   type WebSearchFetchPageRequest,
   type WebSearchFetchPageResult,
   type WebSearchBackend,
@@ -15,6 +14,7 @@ import {
   extractWebSearchBackendErrorMessage,
   httpStatusToErrorCode,
   parseIsoDateMs,
+  resolveFetchPageMaxBytes,
   toIsoDateYmd,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
@@ -316,8 +316,9 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
         ? (payload.failed_results as unknown[]).filter((entry): entry is TavilyExtractFailedEntry => isJsonObject(entry) && typeof entry.url === 'string')
         : [];
 
+      const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
       const pages = rawResults.map(entry => {
-        const truncated = truncateUtf8(typeof entry.raw_content === 'string' ? entry.raw_content : '', MAX_FETCH_PAGE_BYTES);
+        const truncated = truncateUtf8(typeof entry.raw_content === 'string' ? entry.raw_content : '', maxBytes);
         return {
           url: entry.url,
           ...(typeof entry.title === 'string' && entry.title.length > 0 ? { title: entry.title } : {}),
