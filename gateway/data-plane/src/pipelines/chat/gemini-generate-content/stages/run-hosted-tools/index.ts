@@ -19,7 +19,6 @@ import {
   ok,
   required,
   service,
-  type CompiledPipeline,
   type Err,
   type Result,
   type Scope,
@@ -55,23 +54,6 @@ import {
   type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
-
-interface HostedToolSubRequestHandle<O> {
-  readonly response: O;
-  readonly release: () => void;
-}
-
-export interface GeminiHostedToolProducerContext {
-  readonly producer: StageScope<GatewayServices>;
-  readonly openSubRequest: <I, O>(
-    entry: CompiledPipeline<I, O, GatewayServices>,
-    req: I,
-  ) => Promise<HostedToolSubRequestHandle<O>>;
-  readonly runSubRequest: <I, O>(
-    entry: CompiledPipeline<I, O, GatewayServices>,
-    req: I,
-  ) => Promise<O>;
-}
 
 export interface GeminiHostedToolLoopState {
   iterationCount: number;
@@ -122,7 +104,7 @@ export interface GeminiHostedToolDispatchSpec {
   readonly dispatcher: (args: {
     readonly call: GeminiGenerateContentFunctionCall;
     readonly loopState: GeminiHostedToolLoopState;
-    readonly producerCtx: GeminiHostedToolProducerContext;
+    readonly producer: StageScope<GatewayServices>;
   }) => GeminiHostedToolSlot;
 }
 
@@ -571,9 +553,9 @@ const consumeTurnStreaming = async function* (args: {
   readonly reader: StreamReader<GeminiGenerateContentStreamEvent, OperationStreamError>;
   readonly dispatchers: ReadonlyMap<string, GeminiHostedToolDispatchSpec['dispatcher']>;
   readonly loopState: GeminiHostedToolLoopState;
-  readonly producerCtx: GeminiHostedToolProducerContext;
+  readonly producer: StageScope<GatewayServices>;
 }): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>, TurnSummary> {
-  const { reader, dispatchers, loopState, producerCtx } = args;
+  const { reader, dispatchers, loopState, producer } = args;
   const rawModelParts: GeminiGenerateContentPart[] = [];
   const dispatchedSlots: DispatchedSlot[] = [];
   const pendingClientCalls: GeminiGenerateContentPart[] = [];
@@ -649,7 +631,7 @@ const consumeTurnStreaming = async function* (args: {
             const slot = dispatcher({
               call: part.functionCall,
               loopState,
-              producerCtx,
+              producer,
             });
             dispatchedSlots.push({
               toolName: part.functionCall.name,
@@ -693,8 +675,8 @@ const consumeTurnStreaming = async function* (args: {
     }
   }
 
-  if (producerCtx.producer.signal.aborted && errorEvent === undefined && !isGeminiGenerateContentTerminalFinishReason(terminalCandidate?.finishReason)) {
-    const signal = producerCtx.producer.signal;
+  if (producer.signal.aborted && errorEvent === undefined && !isGeminiGenerateContentTerminalFinishReason(terminalCandidate?.finishReason)) {
+    const signal = producer.signal;
     return {
       rawModelParts,
       dispatchedSlots,
@@ -918,50 +900,12 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
 
     const wrappedStream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>> {
-        const turn1Reader = producer.open(firstStream);
-        const activeReaders = new Set<StreamReader<GeminiGenerateContentStreamEvent, OperationStreamError>>([turn1Reader]);
-        const activeCalls = new Set<Promise<unknown>>();
-
-        const trackCall = <T>(call: Promise<T>): Promise<T> => {
-          activeCalls.add(call);
-          return call;
-        };
-
-        const releaseCall = (call: Promise<unknown>): void => {
-          if (!activeCalls.delete(call)) return;
-          producer.cancel(call);
-        };
-
-        const openSubRequest = async <I, O>(
-          entry: CompiledPipeline<I, O, GatewayServices>,
-          subReq: I,
-        ): Promise<HostedToolSubRequestHandle<O>> => {
-          const call = trackCall(
-            producer.run(entry, subReq, producer.services.subRequestServices()),
-          );
-          try {
-            const response = await call;
-            return {
-              response,
-              release: () => releaseCall(call),
-            };
-          } catch (error) {
-            releaseCall(call);
-            throw error;
-          }
-        };
-
-        const producerCtx: GeminiHostedToolProducerContext = {
-          producer,
-          openSubRequest,
-          runSubRequest: async <I, O>(entry: CompiledPipeline<I, O, GatewayServices>, subReq: I): Promise<O> => {
-            const opened = await openSubRequest(entry, subReq);
-            try {
-              return opened.response;
-            } finally {
-              opened.release();
-            }
-          },
+        let currentReader: StreamReader<GeminiGenerateContentStreamEvent, OperationStreamError> | null = producer.open(firstStream);
+        let currentNextCall: Promise<unknown> | null = null;
+        const cancelNextCall = (): void => {
+          if (currentNextCall === null) return;
+          producer.cancel(currentNextCall);
+          currentNextCall = null;
         };
 
         const collectors: GeminiHostedToolCandidateCollector[] = [];
@@ -975,8 +919,6 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
         const loopState: GeminiHostedToolLoopState = { iterationCount: 1 };
         let accumulatedUsage: GeminiGenerateContentUsageMetadata | undefined;
         let currentPayload = turn1Payload;
-        let currentReader: StreamReader<GeminiGenerateContentStreamEvent, OperationStreamError> | null = turn1Reader;
-        let currentNextCall: Promise<unknown> | null = null;
         let lastResponseId: string | undefined;
         let lastModelVersion: string | undefined;
 
@@ -1010,15 +952,11 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
                 reader: activeTurnReader,
                 dispatchers,
                 loopState,
-                producerCtx,
+                producer,
               });
             } finally {
-              if (currentNextCall !== null) {
-                releaseCall(currentNextCall);
-                currentNextCall = null;
-              }
+              cancelNextCall();
               activeTurnReader.discard();
-              activeReaders.delete(activeTurnReader);
               currentReader = null;
             }
 
@@ -1188,28 +1126,19 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
               return;
             }
 
-            const nextCall = trackCall(producer.next({ ...turn1Req, payload: nextPayload }));
+            const nextCall = producer.next({ ...turn1Req, payload: nextPayload });
             currentNextCall = nextCall;
-            let nextRes: Awaited<typeof nextCall>;
-            try {
-              nextRes = await nextCall;
-            } catch (panic) {
-              releaseCall(nextCall);
-              currentNextCall = null;
-              throw panic;
-            }
+            const nextRes = await nextCall;
 
             if (producer.signal.aborted) {
-              releaseCall(nextCall);
-              currentNextCall = null;
+              cancelNextCall();
               yield err(abortedStreamErrorFromSignal(producer.signal));
               return;
             }
 
             if (!nextRes.response.ok) {
               const nextError = nextRes.response.error;
-              releaseCall(nextCall);
-              currentNextCall = null;
+              cancelNextCall();
               if (nextError.kind === 'aborted') {
                 yield err(nextError);
                 return;
@@ -1221,21 +1150,16 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
               return;
             }
 
-            const nextReader = producer.open(nextRes.response.value.body);
-            activeReaders.add(nextReader);
-            currentReader = nextReader;
+            currentReader = producer.open(nextRes.response.value.body);
           }
         } finally {
-          // Cancel active calls before discarding stream readers so upstream
-          // I/O observes `signal.aborted` before teardown drains.
-          for (const call of activeCalls) {
-            producer.cancel(call);
+          // Cancel the active downstream call before discarding the stream reader
+          // so upstream I/O observes `signal.aborted` before teardown drains.
+          cancelNextCall();
+          if (currentReader !== null) {
+            currentReader.discard();
+            currentReader = null;
           }
-          activeCalls.clear();
-          for (const reader of activeReaders) {
-            reader.discard();
-          }
-          activeReaders.clear();
         }
       })(), { moveResources: [firstStream] });
 
