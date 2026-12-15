@@ -16,12 +16,14 @@ import {
   renderOpenAIHostError,
 } from '../../../common/lib/openai-errors.ts';
 import { createEncodeOpenAIImagesResponseStage } from '../stages/encode-protocol-response.ts';
-import { routeOpenAIImagesEditsTargetStage } from '../stages/route-target.ts';
+import {
+  openaiImagesEditsTargetPicker,
+  routeOpenAIImagesEditsTargetStage,
+} from '../stages/route-target.ts';
 import { openaiImagesEditsTarget } from '../target.ts';
 import { parseOpenAIImagesEditsHttpStage } from './stages/parse-http.ts';
 import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
-import { modelSupportsImageOutput } from '@floway-dev/upstream-shared';
 
 const openaiImagesEditsCore = compose({
   name: 'gateway:openai-images-edits:core',
@@ -31,10 +33,7 @@ const openaiImagesEditsCore = compose({
   stages: [
     createResolveCandidatesStage({
       kind: ['image', 'chat'],
-      supports: candidate =>
-        candidate.model.endpoints.openaiImagesEdits !== undefined
-        || (candidate.model.endpoints.geminiGenerateContent !== undefined
-          && modelSupportsImageOutput(candidate.model)),
+      supports: candidate => openaiImagesEditsTargetPicker.canServe(candidate.model),
       missingModelError: modelId =>
         localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
       unsupportedModelError: modelId =>

@@ -16,12 +16,14 @@ import {
   renderOpenAIHostError,
 } from '../../../common/lib/openai-errors.ts';
 import { createEncodeOpenAIImagesResponseStage } from '../stages/encode-protocol-response.ts';
-import { routeOpenAIImagesGenerationsTargetStage } from '../stages/route-target.ts';
+import {
+  openaiImagesGenerationsTargetPicker,
+  routeOpenAIImagesGenerationsTargetStage,
+} from '../stages/route-target.ts';
 import { openaiImagesGenerationsTarget } from '../target.ts';
 import { parseOpenAIImagesGenerationsHttpStage } from './stages/parse-http.ts';
 import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
-import { modelSupportsImageOutput } from '@floway-dev/upstream-shared';
 
 const openaiImagesGenerationsCore = compose({
   name: 'gateway:openai-images-generations:core',
@@ -31,10 +33,7 @@ const openaiImagesGenerationsCore = compose({
   stages: [
     createResolveCandidatesStage({
       kind: ['image', 'chat'],
-      supports: candidate =>
-        candidate.model.endpoints.openaiImagesGenerations !== undefined
-        || (candidate.model.endpoints.geminiGenerateContent !== undefined
-          && modelSupportsImageOutput(candidate.model)),
+      supports: candidate => openaiImagesGenerationsTargetPicker.canServe(candidate.model),
       missingModelError: modelId =>
         localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
       unsupportedModelError: modelId =>

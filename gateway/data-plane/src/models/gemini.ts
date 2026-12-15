@@ -3,6 +3,7 @@ import type { User } from '@floway-dev/gateway-repo';
 import { type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext, gatewayRuntimeBindingsFromContext } from '@floway-dev/gateway-runtime';
 import type { ModelPricing } from '@floway-dev/pricing';
 import { geminiGenerateContentStatusForHttpStatus } from '@floway-dev/protocols/gemini-generate-content';
+import { modelHasImageEndpoint } from '@floway-dev/upstream-shared';
 
 type GeminiGenerationMethod = 'generateContent' | 'streamGenerateContent' | 'countTokens';
 
@@ -54,10 +55,7 @@ const geminiModelLoadError = (error: unknown): Response =>
 
 const isGeminiListedModel = (model: Pick<InternalModel, 'kind' | 'endpoints'>): boolean =>
   model.kind === 'chat'
-  || (model.kind === 'image' && (
-    model.endpoints.openaiImagesGenerations !== undefined
-    || model.endpoints.openaiImagesEdits !== undefined
-  ));
+  || (model.kind === 'image' && modelHasImageEndpoint(model.endpoints));
 
 // Chat models plus image-generation models reachable through GenerateContent
 // (both real models and alias entries); collision and dedupe ride on the

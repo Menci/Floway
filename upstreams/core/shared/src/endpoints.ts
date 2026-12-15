@@ -56,6 +56,14 @@ export interface ModelEndpoints {
 // addressed by identity rather than as a presence map.
 export type ModelEndpointKey = keyof ModelEndpoints;
 
+export const IMAGE_ENDPOINT_KEYS = [
+  'openaiImagesGenerations',
+  'openaiImagesEdits',
+] as const satisfies readonly ModelEndpointKey[];
+
+export const modelHasImageEndpoint = (endpoints: ModelEndpoints): boolean =>
+  IMAGE_ENDPOINT_KEYS.some(key => endpoints[key] !== undefined);
+
 // Derive the high-level model kind from the supported endpoints.
 // `openaiEmbeddings` implies embedding,
 // `openaiImagesGenerations`/`openaiImagesEdits` implies image, `rerank`
@@ -65,7 +73,7 @@ export type ModelEndpointKey = keyof ModelEndpoints;
 // continues to narrow on each endpoint's presence.
 export const kindForEndpoints = (endpoints: ModelEndpoints): ModelKind => {
   if (endpoints.openaiEmbeddings) return 'embedding';
-  if (endpoints.openaiImagesGenerations || endpoints.openaiImagesEdits) return 'image';
+  if (modelHasImageEndpoint(endpoints)) return 'image';
   if (endpoints.rerank) return 'rerank';
   if (endpoints.openaiAudioTranscriptions) return 'transcription';
   if (endpoints.decision) return 'decision';

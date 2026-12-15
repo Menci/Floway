@@ -23,7 +23,7 @@ import {
   type UploadedFile,
 } from '@floway-dev/protocols/common';
 import type { OpenAIImagesEditsSource } from '@floway-dev/protocols/openai-images';
-import type { GeminiInlineImagePart } from '@floway-dev/translate/images';
+import type { CanonicalInlineImage } from '@floway-dev/translate/images';
 
 type EditMime = 'image/png' | 'image/jpeg' | 'image/webp';
 
@@ -209,8 +209,8 @@ const prepareEagerUploadedImage = async (
   };
 };
 
-export const prepareUploadedImageFromGeminiInline = async (
-  raw: GeminiInlineImagePart,
+export const prepareUploadedImageFromInline = async (
+  raw: CanonicalInlineImage,
   index: number,
   services: Pick<GatewayServices, 'fileStore' | 'imageProcessor'>,
 ): Promise<UploadedFile> => {
@@ -242,7 +242,7 @@ export const prepareUploadedImageFromGeminiInline = async (
   return await prepareEagerUploadedImage(raw.mimeType, raw.data, index, services.imageProcessor);
 };
 
-export const resolveGeminiPromptSegments = async (
+export const resolvePromptSegments = async (
   segments: readonly TextValue[],
   fileStore: LazyTextBlobStore,
 ): Promise<string> => {
@@ -257,15 +257,15 @@ export const resolveGeminiPromptSegments = async (
   return resolved.join('\n\n').trim();
 };
 
-export type ResolvedEditImagesResult =
-  | { readonly ok: true; readonly images: readonly GeminiInlineImagePart[] }
+export type ResolvedInlineImagesResult =
+  | { readonly ok: true; readonly images: readonly CanonicalInlineImage[] }
   | { readonly ok: false; readonly message: string };
 
 const resolveInlineDataUrlSource = async (
   imageUrl: TextValue,
   index: number,
   fileStore: LazyTextBlobStore,
-): Promise<{ readonly ok: true; readonly image: GeminiInlineImagePart } | { readonly ok: false; readonly message: string }> => {
+): Promise<{ readonly ok: true; readonly image: CanonicalInlineImage } | { readonly ok: false; readonly message: string }> => {
   if (isLazyText(imageUrl)) {
     const matched = matchInlineDataUrlPrefix(imageUrl);
     if (matched !== null) {
@@ -289,13 +289,13 @@ const resolveInlineDataUrlSource = async (
   return { ok: true, image: { mimeType: parsed.mimeType, data: parsed.base64 } };
 };
 
-export const resolveOpenAIImagesEditsSourcesToGemini = async (
+export const resolveOpenAIImagesEditsSourcesToInline = async (
   sources: readonly OpenAIImagesEditsSource[],
   services: Pick<GatewayServices, 'fileStore'>,
   signal: AbortSignal,
-): Promise<ResolvedEditImagesResult> => {
+): Promise<ResolvedInlineImagesResult> => {
   const fetcher = createExternalImageFetcher();
-  const images: GeminiInlineImagePart[] = [];
+  const images: CanonicalInlineImage[] = [];
 
   for (const [index, source] of sources.entries()) {
     if (source.type === 'upload') {
@@ -342,7 +342,7 @@ export const resolveOpenAIImagesEditsSourcesToGemini = async (
     if (source.reference.file_id !== undefined) {
       return {
         ok: false,
-        message: "Gemini image targets do not support 'file_id' image references.",
+        message: "Translated image targets do not support 'file_id' image references.",
       };
     }
 

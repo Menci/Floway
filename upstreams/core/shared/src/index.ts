@@ -1,6 +1,8 @@
 export {
+  IMAGE_ENDPOINT_KEYS,
   kindForEndpoints,
   MODEL_KINDS,
+  modelHasImageEndpoint,
   parseModelKind,
   type ModelEndpointKey,
   type ModelEndpoints,

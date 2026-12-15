@@ -11,6 +11,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
+import { createFilterImageModalityCandidatesStage } from '../../image/common/index.ts';
 import {
   openaiImagesEditsTarget,
   openaiImagesGenerationsTarget,
@@ -30,19 +31,23 @@ import {
   unwrapGeminiGenerateContentAffinity,
 } from './lib/affinity.ts';
 import {
-  operationErrorToGeminiGenerateContentErrorEvent,
-  renderGeminiGenerateContentHostError,
+  geminiGenerateContentGatewayError,
   geminiGenerateContentMissingModelError,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentUnsupportedModelError,
+  operationErrorToGeminiGenerateContentErrorEvent,
+  renderGeminiGenerateContentHostError,
 } from './lib/errors.ts';
 import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
 import { collectGeminiGenerateContentStreamStage } from './stages/collect-stream.ts';
 import { encodeGeminiGenerateContentResponseStage } from './stages/encode-protocol-response.ts';
-import { filterGeminiGenerateContentModalityCandidatesStage } from './stages/filter-modality-candidates.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
-import { routeGeminiGenerateContentModalityStage } from './stages/route-modality.ts';
+import {
+  geminiImageEditTargetPicker,
+  geminiImageGenerationTargetPicker,
+  routeGeminiGenerateContentModalityStage,
+} from './stages/route-modality.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
 import { runGeminiGenerateContentHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
@@ -51,7 +56,12 @@ import { geminiGenerateContentTarget } from './target.ts';
 import { compose, optional, required } from '@floway-dev/pipeline';
 import { encodeBase64url } from '@floway-dev/protocols/common';
 import { isGeminiGenerateContentErrorEvent } from '@floway-dev/protocols/gemini-generate-content';
+import {
+  hasGeminiInlineInputImages,
+  wantsGeminiImageOutput,
+} from '@floway-dev/translate/images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
+import { modelHasImageEndpoint } from '@floway-dev/upstream-shared';
 
 const geminiGenerateContentChatDispatch = compose({
   name: 'gateway:gemini-generate-content:chat-dispatch',
@@ -99,13 +109,27 @@ const geminiGenerateContentGeneratePipeline = compose({
     createResolveCandidatesStage({
       kind: ['chat', 'image'],
       supports: candidate => candidate.model.kind === 'image'
-        ? (candidate.model.endpoints.openaiImagesGenerations !== undefined
-          || candidate.model.endpoints.openaiImagesEdits !== undefined)
+        ? modelHasImageEndpoint(candidate.model.endpoints)
         : geminiGenerateContentGenerateTargetPicker.canServe(candidate.model.endpoints),
       missingModelError: geminiGenerateContentMissingModelError,
       unsupportedModelError: geminiGenerateContentUnsupportedModelError('generate'),
     }),
-    filterGeminiGenerateContentModalityCandidatesStage,
+    createFilterImageModalityCandidatesStage('geminiGenerateContent', {
+      wantsImageOutput: wantsGeminiImageOutput,
+      hasInputImages: hasGeminiInlineInputImages,
+      generationPicker: geminiImageGenerationTargetPicker,
+      editPicker: geminiImageEditTargetPicker,
+      imageOnlyModelError: modelId => geminiGenerateContentGatewayError(
+        400,
+        `Model ${modelId} is an image generation model; set generationConfig.responseModalities to include "IMAGE".`,
+      ),
+      unsupportedImageModalityError: (modelId, needsEdit) => geminiGenerateContentGatewayError(
+        400,
+        needsEdit
+          ? `Model ${modelId} does not support image editing via the Gemini generateContent endpoint.`
+          : `Model ${modelId} does not support image generation via the Gemini generateContent endpoint.`,
+      ),
+    }),
     createUnwrapAffinityStage('geminiGenerateContent', {
       unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services.auth)),
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
