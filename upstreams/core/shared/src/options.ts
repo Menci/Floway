@@ -158,6 +158,11 @@ export const UPSTREAM_OPTION_SPECS = {
     values: ['native', 'shim'] as const,
     group: 'geminiGenerateContent',
   },
+  geminiGenerateContentUrlContext: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'geminiGenerateContent',
+  },
 } as const satisfies Record<string, UpstreamOptionSpec>;
 
 export type UpstreamOptionId = keyof typeof UPSTREAM_OPTION_SPECS;

@@ -233,3 +233,23 @@ test('Microsoft Web IQ fetchPage treats HTTP 202 as a per-URL failure (cold cach
     },
   );
 });
+
+test('Microsoft Web IQ fetchPage scales browse maxLength and honors custom maxBytes', async () => {
+  let capturedBody: Record<string, unknown> | undefined;
+  const longBody = 'z'.repeat(70_000);
+  await withMockedFetch(
+    async incoming => {
+      capturedBody = JSON.parse(await incoming.text());
+      return jsonResponse({ url: 'https://long.example.com', title: 'Long', content: longBody });
+    },
+    async () => {
+      const provider = createMicrosoftWebIqWebSearchBackend('ms-test');
+      const result = await provider.fetchPage({ urls: ['https://long.example.com'], maxBytes: 65_536 });
+      assertEquals(capturedBody?.maxLength, 65_536);
+      if (result.type !== 'ok') throw new Error('expected ok');
+      assertEquals(result.pages[0]!.content.length, 65_536);
+      assertEquals(result.pages[0]!.truncated, true);
+      assertEquals(result.pages[0]!.fullContentBytes, 70_000);
+    },
+  );
+});

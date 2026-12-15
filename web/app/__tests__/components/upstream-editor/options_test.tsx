@@ -37,6 +37,7 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'shim',
+  geminiGenerateContentUrlContext: 'shim',
 };
 
 function StatefulOptionsEditor({

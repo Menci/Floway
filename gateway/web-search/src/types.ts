@@ -5,11 +5,10 @@ export type { WebSearchConfig, WebSearchBackendName } from '@floway-dev/gateway-
 
 export const DEFAULT_WEB_SEARCH_RESULT_COUNT = 10;
 
-// Hard cap (UTF-8 bytes) on a single page returned by `fetchPage`. The shim's
-// downstream function_call_output strings carry this content, so the cap keeps
-// model-visible tool output bounded regardless of upstream page size. Same cap
-// for every provider so the shim's truncation handling is provider-agnostic.
-export const MAX_FETCH_PAGE_BYTES = 10_240;
+// Default per-page UTF-8 byte cap for `fetchPage` when `maxBytes` is omitted.
+// Applied uniformly across backends to keep model-visible page output bounded
+// regardless of upstream page size.
+export const DEFAULT_FETCH_PAGE_MAX_BYTES = 10_240;
 
 export type WebSearchBackendErrorCode = Exclude<AnthropicMessagesWebSearchErrorCode, 'max_uses_exceeded'>;
 
@@ -93,6 +92,8 @@ export interface WebSearchPreviewResult {
 
 export interface WebSearchFetchPageRequest {
   urls: string[];
+  // Per-page UTF-8 byte cap; defaults to `DEFAULT_FETCH_PAGE_MAX_BYTES` when omitted.
+  maxBytes?: number | undefined;
   // See WebSearchBackendRequest.signal — same semantics: providers
   // must thread this into their underlying fetch / sleep so a
   // disconnected client cancels in-flight upstream work.

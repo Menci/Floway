@@ -34,6 +34,7 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'shim',
+  geminiGenerateContentUrlContext: 'shim',
 };
 
 // True when the model id names a Claude release Copilot can serve an inline

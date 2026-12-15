@@ -160,3 +160,18 @@ test('Jina fetchPage fans out one POST per URL and parses the envelope', async (
     },
   );
 });
+
+test('Jina fetchPage honors caller-supplied maxBytes above default 10 KiB cap', async () => {
+  const longBody = 'y'.repeat(18_000);
+  await withMockedFetch(
+    () => okEnvelope({ url: 'https://long.example.com', title: 'Long', content: longBody }),
+    async () => {
+      const provider = createJinaWebSearchBackend('jina-test');
+      const result = await provider.fetchPage({ urls: ['https://long.example.com'], maxBytes: 16_000 });
+      if (result.type !== 'ok') throw new Error('expected ok');
+      assertEquals(result.pages[0]!.content.length, 16_000);
+      assertEquals(result.pages[0]!.truncated, true);
+      assertEquals(result.pages[0]!.fullContentBytes, 18_000);
+    },
+  );
+});

@@ -314,6 +314,174 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     });
   });
 
+  it('shims urlContext and combines googleSearch + urlContext in one request with urlContextMetadata and groundingChunks', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
+      makeTestUpstreamModel({
+        id: 'gemini-url-native',
+        endpoints: { geminiGenerateContent: {} },
+        options: stubUpstreamOptions({ geminiGenerateContentUrlContext: 'native' }),
+      }),
+    ]);
+
+    const fetchedRequests: WebSearchFetchPageRequest[] = [];
+    const services: GatewayServices = {
+      ...env.services,
+      localWebSearch: makeLocalWebSearchStub({
+        search: async () => ({
+          type: 'ok',
+          results: [{ source: 'https://docs.example.com/guide', title: 'Guide', content: [{ type: 'text', text: 'Overview' }] }],
+        }),
+        fetchPage: async req => {
+          fetchedRequests.push(req);
+          return {
+            type: 'ok',
+            pages: [{ url: 'https://docs.example.com/guide', title: 'Guide', content: 'Full page details.', truncated: false, fullContentBytes: 18 }],
+            failures: [{ url: 'https://bad.example.com/404', errorCode: 'unavailable', message: '404' }],
+          };
+        },
+      }),
+    };
+
+    let turn = 0;
+    const observedChatMessages: unknown[] = [];
+    const observedNativeTools: unknown[] = [];
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (req, scope) => {
+          turn += 1;
+          const currentTurn = turn;
+          observedChatMessages.push(req.payload.messages);
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            if (currentTurn === 1) {
+              yield ok({
+                id: 'c_1',
+                object: 'chat.completion.chunk' as const,
+                created: 1,
+                model: 'deepseek-v4.1-flash',
+                choices: [{
+                  index: 0,
+                  delta: {
+                    role: 'assistant',
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: 'call_s',
+                        type: 'function',
+                        function: { name: 'google_search', arguments: JSON.stringify({ queries: ['example guide'] }) },
+                      },
+                      {
+                        index: 1,
+                        id: 'call_u',
+                        type: 'function',
+                        function: {
+                          name: 'google_browse',
+                          arguments: JSON.stringify({
+                            urls: ['https://docs.example.com/guide#s1', 'https://docs.example.com/guide#s2', 'https://bad.example.com/404'],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                  finish_reason: null,
+                }],
+              });
+              yield ok({
+                id: 'c_1',
+                object: 'chat.completion.chunk' as const,
+                created: 1,
+                model: 'deepseek-v4.1-flash',
+                choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
+              });
+              return;
+            }
+            yield ok({
+              id: 'c_2',
+              object: 'chat.completion.chunk' as const,
+              created: 2,
+              model: 'deepseek-v4.1-flash',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'Guide says: Full page details.' }, finish_reason: 'stop' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+        geminiGenerateContent: async (req, scope) => {
+          observedNativeTools.push(req.payload.tools);
+          const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'native urlContext ok' }] }, finishReason: 'STOP' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runGeminiHttpEntry(services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Summarize https://docs.example.com/guide' }] }],
+          tools: [{ googleSearch: {} }, { urlContext: {} }],
+          toolConfig: { includeServerSideToolInvocations: true },
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(fetchedRequests.map(r => r.urls)).toEqual([[
+        'https://docs.example.com/guide#s1',
+        'https://docs.example.com/guide#s2',
+        'https://bad.example.com/404',
+      ]]);
+      expect(fetchedRequests[0]?.maxBytes).toBe(65_536);
+      const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
+      const candidate = body.candidates?.[0];
+      const parts = candidate?.content?.parts ?? [];
+      expect(parts.slice(0, 4).map(p => (p.toolCall ? `call:${p.toolCall.toolType}` : `resp:${p.toolResponse?.toolType}`))).toEqual([
+        'call:GOOGLE_SEARCH_WEB',
+        'call:URL_CONTEXT',
+        'resp:GOOGLE_SEARCH_WEB',
+        'resp:URL_CONTEXT',
+      ]);
+      const expectedUrlMetadata = [
+        { retrievedUrl: 'https://docs.example.com/guide#s1', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+        { retrievedUrl: 'https://docs.example.com/guide#s2', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+        { retrievedUrl: 'https://bad.example.com/404', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_ERROR' },
+      ];
+      expect(parts[3]?.toolResponse?.response).toEqual({ urlMetadata: expectedUrlMetadata });
+      expect(parts[4]?.text).toBe('Guide says: Full page details.');
+      expect(candidate?.groundingMetadata?.groundingChunks).toEqual([
+        { web: { uri: 'https://docs.example.com/guide', title: 'Guide', domain: 'docs.example.com' } },
+      ]);
+      expect(candidate?.urlContextMetadata).toEqual({ urlMetadata: expectedUrlMetadata });
+
+      const replayRes = await runGeminiHttpEntry(services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [
+            { role: 'user', parts: [{ text: 'Summarize https://docs.example.com/guide' }] },
+            candidate!.content,
+            { role: 'user', parts: [{ text: 'Quote the details' }] },
+          ],
+          tools: [{ googleSearch: {} }, { urlContext: {} }],
+          toolConfig: { includeServerSideToolInvocations: true },
+        }),
+      });
+      expect(replayRes.status).toBe(200);
+      const replayedMsgs = observedChatMessages[2] as Array<{ role: string; content?: string }>;
+      expect(replayedMsgs.some(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('SearchResults(results=[PerQueryResult(index=\\"1.1\\"') && m.content.includes('Full page details.'))).toBe(true);
+
+      const nativeRes = await runGeminiHttpEntry(services, {
+        url: 'http://localhost/v1beta/models/gemini-url-native:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Read https://example.com' }] }],
+          tools: [{ urlContext: {} }],
+        }),
+      });
+      expect(nativeRes.status).toBe(200);
+      expect(observedNativeTools[0]).toEqual([{ urlContext: {} }]);
+    });
+  });
+
   it('allocates collision-free helper names, honors includeServerSideToolInvocations replay, and keeps client calls intact', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [

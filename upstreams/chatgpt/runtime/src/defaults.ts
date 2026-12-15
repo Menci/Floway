@@ -26,4 +26,5 @@ export const CHATGPT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'native',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'native',
+  geminiGenerateContentUrlContext: 'native',
 };

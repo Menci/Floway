@@ -23,4 +23,5 @@ export const VERTEX_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'native',
+  geminiGenerateContentUrlContext: 'native',
 };

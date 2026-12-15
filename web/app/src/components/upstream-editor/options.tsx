@@ -12,6 +12,7 @@ import {
   ImageSparkle24Regular,
   KeyReset24Regular,
   LightbulbFilament24Regular,
+  Link24Regular,
   PeopleTeam24Regular,
   PersonSwap24Regular,
   PlugConnectedSettings24Regular,
@@ -335,6 +336,7 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   anthropicMessagesWebSearch: GlobeSearch24Regular,
   anthropicMessagesStripBillingAttribution: Receipt24Regular,
   geminiGenerateContentWebSearch: GlobeSearch24Regular,
+  geminiGenerateContentUrlContext: Link24Regular,
 };
 
 const OPTIONS_BY_GROUP: Record<UpstreamOptionGroupId, readonly UpstreamOptionId[]> = {

@@ -1,4 +1,4 @@
-import type { WebSearchBackendErrorCode } from '../types.ts';
+import { DEFAULT_FETCH_PAGE_MAX_BYTES, type WebSearchBackendErrorCode } from '../types.ts';
 import { sleep } from '@floway-dev/platform';
 import { isJsonObject } from '@floway-dev/protocols/common';
 
@@ -116,6 +116,15 @@ export const resolveWebSearchDateFilter = (request: {
     return { kind: 'relative', range };
   }
   return undefined;
+};
+
+export const resolveFetchPageMaxBytes = (maxBytes: number | undefined): number => {
+  if (maxBytes === undefined) return DEFAULT_FETCH_PAGE_MAX_BYTES;
+  const floored = Math.floor(maxBytes);
+  if (!Number.isFinite(maxBytes) || floored <= 0) {
+    throw new RangeError(`maxBytes must be a positive finite number: ${String(maxBytes)}.`);
+  }
+  return floored;
 };
 
 // Cap the diagnostic body read at 8 KiB so a hostile or runaway

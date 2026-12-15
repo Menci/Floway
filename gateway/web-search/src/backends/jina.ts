@@ -1,7 +1,6 @@
 import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  MAX_FETCH_PAGE_BYTES,
   type WebSearchFetchPageRequest,
   type WebSearchFetchPageResult,
   type WebSearchBackend,
@@ -14,6 +13,7 @@ import {
   extractWebSearchBackendErrorMessage,
   fetchWithRetry,
   httpStatusToErrorCode,
+  resolveFetchPageMaxBytes,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
   type WebSearchBackendErrorResult,
@@ -337,12 +337,13 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
       return { type: 'error', errorCode: 'unavailable', message: first.message };
     }
 
+    const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
     const pages: Extract<WebSearchFetchPageResult, { type: 'ok' }>['pages'] = [];
     const failures: Extract<WebSearchFetchPageResult, { type: 'ok' }>['failures'] = [];
 
     for (const outcome of outcomes) {
       if (outcome.kind === 'ok') {
-        const truncated = truncateUtf8(outcome.content, MAX_FETCH_PAGE_BYTES);
+        const truncated = truncateUtf8(outcome.content, maxBytes);
         pages.push({
           url: outcome.url,
           ...(outcome.title !== undefined ? { title: outcome.title } : {}),

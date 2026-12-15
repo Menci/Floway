@@ -384,6 +384,15 @@ const en = {
                 shim: 'Floway handled',
               },
             },
+            geminiGenerateContentUrlContext: {
+              label: 'URL context',
+              description: 'Forward `urlContext` tools to the upstream or fetch pages in Floway',
+              details: '**Native** forwards Gemini `urlContext` tool declarations directly to the upstream.\n**Floway handled** lowers `urlContext` into a function tool backed by Floway’s configured page-fetch backend and attaches standard `urlContextMetadata` to the response. Target endpoints other than Gemini GenerateContent always use **Floway handled**.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
+            },
           },
         },
         usageRefresh: {

@@ -9,6 +9,7 @@ import {
 } from '../../lib/errors.ts';
 import { sumGeminiGenerateContentUsage } from '../../lib/usage.ts';
 import { googleSearchHostedTool } from './google-search.ts';
+import { urlContextHostedTool } from './url-context.ts';
 import {
   createStream,
   defineStep,
@@ -687,6 +688,7 @@ const consumeTurnStreaming = async function* (args: {
 
 const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
   googleSearchHostedTool,
+  urlContextHostedTool,
 ];
 
 const prepareHostedToolsRequest = async (
