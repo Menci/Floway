@@ -14,6 +14,8 @@ import type {
   GeminiGenerateContentPayload,
 } from '@floway-dev/protocols/gemini-generate-content';
 
+export const HOSTED_TOOL_ITERATION_CAP = 30;
+
 const abortedHostedToolReturn = (signal: AbortSignal): HostedToolExecutionReturn => ({
   aborted: true,
   ...(signal.reason === undefined ? {} : { reason: signal.reason }),
@@ -96,20 +98,25 @@ export const buildHostedToolExecutionResult = (args: {
 
 export interface PerQueryResultEntry {
   readonly index: string;
+  readonly publicationTime?: string;
   readonly snippet: string;
   readonly sourceTitle: string;
   readonly url: string;
 }
 
-// Matches Gemini's native built-in output representation observed on Vertex AI
-// for both `google:search` and `google:browse`:
+// Matches Gemini's native `SearchResults` / `PerQueryResult` output format used by
+// both `google:search` and `google:browse`:
 //   [SearchResults(query="...", results=[PerQueryResult(index="1.1.1", snippet="...", source_title="...", url="...")])]
+// https://github.com/elder-plinius/CL4R1T4S/blob/93a584765460c2fb0ad58380bba476f2149df138/GOOGLE/Gemini-2.5-Pro-04-18-2025.md#L156-L175
+// https://github.com/asgeirtj/system_prompts_leaks/blob/a0abff29b629311822fc2b2cfd47cb3434ed2096/Google/gemini-3.1-pro-api.md#L64
 export const formatSearchResults = (
   groups: readonly { readonly query?: string; readonly results: readonly PerQueryResultEntry[] }[],
 ): string => {
   const rendered = groups.map(group => {
-    const items = group.results.map(entry =>
-      `PerQueryResult(index=${JSON.stringify(entry.index)}, snippet=${JSON.stringify(entry.snippet)}, source_title=${JSON.stringify(entry.sourceTitle)}, url=${JSON.stringify(entry.url)})`);
+    const items = group.results.map(entry => {
+      const pubTime = entry.publicationTime === undefined ? '' : `publication_time=${JSON.stringify(entry.publicationTime)}, `;
+      return `PerQueryResult(index=${JSON.stringify(entry.index)}, ${pubTime}snippet=${JSON.stringify(entry.snippet)}, source_title=${JSON.stringify(entry.sourceTitle)}, url=${JSON.stringify(entry.url)})`;
+    });
     const queryField = group.query === undefined ? '' : `query=${JSON.stringify(group.query)}, `;
     return `SearchResults(${queryField}results=[${items.join(', ')}])`;
   });
@@ -156,7 +163,8 @@ export const hasServerToolInvocationHistory = (
   toolTypes: readonly string[],
 ): boolean =>
   (payload.contents ?? []).some(content =>
-    (content.parts ?? []).some(part =>
+    content.role === 'model'
+    && (content.parts ?? []).some(part =>
       (part.toolCall !== undefined && toolTypes.includes(part.toolCall.toolType))
       || (part.toolResponse !== undefined && toolTypes.includes(part.toolResponse.toolType))));
 

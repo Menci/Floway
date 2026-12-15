@@ -5,6 +5,7 @@ import {
   createHostedToolHistoryExpander,
   formatSearchResults,
   hasServerToolInvocationHistory,
+  HOSTED_TOOL_ITERATION_CAP,
   mergeGroundingMetadata,
   settleHostedToolExecution,
   type PerQueryResultEntry,
@@ -20,12 +21,15 @@ import type {
 
 // Cross-protocol safe spelling for Gemini's native `google:browse` built-in tool
 // (OpenAI and Anthropic reject `:` in bare function names).
+// https://github.com/asgeirtj/system_prompts_leaks/blob/a0abff29b629311822fc2b2cfd47cb3434ed2096/Google/gemini-3.1-pro-api.md#L39-L61
 const SHIM_TOOL_NAME = 'google_browse';
 // Gemini per-request URL context limit.
 // https://ai.google.dev/gemini-api/docs/url-context
 const MAX_URL_CONTEXT_URLS = 20;
 const MAX_URL_CONTEXT_PAGE_BYTES = 65_536;
 
+// https://github.com/googleapis/googleapis/blob/f7faad9042530b8788756b632ac678aa3c394301/google/cloud/aiplatform/v1beta1/content.proto#L720-L738
+// https://github.com/googleapis/js-genai/blob/904d7ab12c42df6fd841e3b44f8ad0c63e828449/src/types.ts#L755-L777
 const URL_RETRIEVAL_STATUS_SUCCESS = 'URL_RETRIEVAL_STATUS_SUCCESS';
 const URL_RETRIEVAL_STATUS_ERROR = 'URL_RETRIEVAL_STATUS_ERROR';
 
@@ -33,7 +37,9 @@ const URL_CONTEXT_HOSTED_TOOL_KEYS = [
   'urlContext',
 ] as const satisfies readonly (keyof GeminiGenerateContentToolGroup)[];
 
-const URL_CONTEXT_TOOL_TYPES: readonly string[] = ['URL_CONTEXT'];
+// https://github.com/googleapis/js-genai/blob/904d7ab12c42df6fd841e3b44f8ad0c63e828449/src/types.ts#L63-L66
+const URL_CONTEXT_TOOL_TYPE = 'URL_CONTEXT';
+const URL_CONTEXT_TOOL_TYPES: readonly string[] = [URL_CONTEXT_TOOL_TYPE];
 
 interface UrlContextMetadataEntry {
   readonly retrievedUrl: string;
@@ -81,6 +87,7 @@ const validateUrlContextDeclarations = (
   return null;
 };
 
+// https://github.com/asgeirtj/system_prompts_leaks/blob/a0abff29b629311822fc2b2cfd47cb3434ed2096/Google/gemini-3.1-pro-api.md#L39-L61
 const buildUrlContextFunctionDeclaration = (
   toolName: string,
 ): GeminiGenerateContentFunctionDeclaration => ({
@@ -91,7 +98,7 @@ const buildUrlContextFunctionDeclaration = (
     properties: {
       urls: {
         type: 'ARRAY',
-        description: 'The list of URLs to extract content from.',
+        description: 'The list of URLs to extract content from',
         items: { type: 'STRING' },
       },
     },
@@ -124,10 +131,11 @@ const extractUrls = (
   if (!isJsonObject(args)) {
     return { ok: false, message: 'Arguments must be a JSON object with a non-empty `urls` array of HTTP(S) URLs.' };
   }
-  const rawList = Array.isArray(args.urls)
-    ? args.urls
-    : typeof args.url === 'string'
-      ? [args.url]
+  const raw = args.urls ?? args.url;
+  const rawList = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? [raw]
       : null;
   if (rawList === null) {
     return { ok: false, message: 'Missing required `urls` array of HTTP(S) URLs.' };
@@ -156,19 +164,21 @@ const expandUrlContextHistoryInvocation = createHostedToolHistoryExpander({
 export const urlContextHostedTool: HostedToolRegistration = ({ payload, model }) => {
   const targetApi = geminiGenerateContentGenerateTargetPicker.pick(model.endpoints);
   if (targetApi === 'geminiGenerateContent' && model.options.geminiGenerateContentUrlContext !== 'shim') {
-    return { type: 'inactive' };
+    return { type: 'ok', tools: [] };
   }
 
   const tools = payload.tools;
   const hasDeclared = Array.isArray(tools) && tools.some(group => group.urlContext !== undefined);
   if (!hasDeclared) {
     if (!hasServerToolInvocationHistory(payload, URL_CONTEXT_TOOL_TYPES)) {
-      return { type: 'inactive' };
+      return { type: 'ok', tools: [] };
     }
     return {
-      type: 'active',
-      baseToolName: SHIM_TOOL_NAME,
-      expandHistoryInvocation: expandUrlContextHistoryInvocation,
+      type: 'ok',
+      tools: [{
+        baseToolName: SHIM_TOOL_NAME,
+        expandHistoryInvocation: expandUrlContextHistoryInvocation,
+      }],
     };
   }
 
@@ -181,163 +191,182 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model })
   let fetchedUrlCount = 0;
 
   return {
-    type: 'active',
-    baseToolName: SHIM_TOOL_NAME,
-    expandHistoryInvocation: expandUrlContextHistoryInvocation,
-    hosted: {
-      toolKeys: URL_CONTEXT_HOSTED_TOOL_KEYS,
-      buildFunctionDeclaration: buildUrlContextFunctionDeclaration,
-      applyToCandidate: collector.applyToCandidate,
-      dispatcher: ({ call, loopState, producer }) => {
-        const { signal } = producer;
-        const turnIndex = loopState.iterationCount;
-        const slotId = call.id ?? `uc_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    type: 'ok',
+    tools: [{
+      baseToolName: SHIM_TOOL_NAME,
+      expandHistoryInvocation: expandUrlContextHistoryInvocation,
+      hosted: {
+        toolKeys: URL_CONTEXT_HOSTED_TOOL_KEYS,
+        buildFunctionDeclaration: buildUrlContextFunctionDeclaration,
+        applyToCandidate: collector.applyToCandidate,
+        dispatcher: ({ call, loopState, producer }) => {
+          const { signal } = producer;
+          const turnIndex = loopState.iterationCount;
+          const slotId = call.id ?? `uc_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+          const fallbackToolCallArgs = isJsonObject(call.args) ? call.args : {};
 
-        const parsed = extractUrls(call.args);
-        if (!parsed.ok) {
-          const invalidPayload = { error: parsed.message };
-          return {
-            id: slotId,
-            run: async () => buildHostedToolExecutionResult({
-              toolType: 'URL_CONTEXT',
-              toolCallArgs: isJsonObject(call.args) ? call.args : {},
-              response: invalidPayload,
-              toolResponse: invalidPayload,
-            }),
+          if (turnIndex > HOSTED_TOOL_ITERATION_CAP) {
+            const limitPayload = {
+              error: `URL context iteration limit (${HOSTED_TOOL_ITERATION_CAP}) reached. Answer using the pages already retrieved.`,
+            };
+            return {
+              id: slotId,
+              run: async () => buildHostedToolExecutionResult({
+                toolType: URL_CONTEXT_TOOL_TYPE,
+                toolCallArgs: fallbackToolCallArgs,
+                response: limitPayload,
+                toolResponse: limitPayload,
+              }),
+            };
+          }
+
+          const parsed = extractUrls(call.args);
+          if (!parsed.ok) {
+            const invalidPayload = { error: parsed.message };
+            return {
+              id: slotId,
+              run: async () => buildHostedToolExecutionResult({
+                toolType: URL_CONTEXT_TOOL_TYPE,
+                toolCallArgs: fallbackToolCallArgs,
+                response: invalidPayload,
+                toolResponse: invalidPayload,
+              }),
+            };
+          }
+
+          const remaining = MAX_URL_CONTEXT_URLS - fetchedUrlCount;
+          if (remaining <= 0) {
+            const limitPayload = {
+              error: `URL context limit (${MAX_URL_CONTEXT_URLS} URLs per request) reached. Answer using the pages already retrieved.`,
+            };
+            return {
+              id: slotId,
+              run: async () => buildHostedToolExecutionResult({
+                toolType: URL_CONTEXT_TOOL_TYPE,
+                toolCallArgs: { urls: parsed.urls },
+                response: limitPayload,
+                toolResponse: limitPayload,
+              }),
+            };
+          }
+
+          const urlsToFetch = parsed.urls.slice(0, remaining);
+          const skippedCount = parsed.urls.length - urlsToFetch.length;
+          fetchedUrlCount += urlsToFetch.length;
+
+          const buildBatchErrorResult = (message: string) => {
+            const errorPayload = { error: message };
+            const urlMetadata = urlsToFetch.map(retrievedUrl => ({
+              retrievedUrl,
+              urlRetrievalStatus: URL_RETRIEVAL_STATUS_ERROR,
+            }));
+            return buildHostedToolExecutionResult({
+              toolType: URL_CONTEXT_TOOL_TYPE,
+              toolCallArgs: { urls: urlsToFetch },
+              response: errorPayload,
+              toolResponse: errorPayload,
+              commitMetadata: () => collector.record({ urlMetadata }),
+            });
           };
-        }
 
-        const remaining = MAX_URL_CONTEXT_URLS - fetchedUrlCount;
-        if (remaining <= 0) {
-          const limitPayload = {
-            error: `URL context limit (${MAX_URL_CONTEXT_URLS} URLs per request) reached. Answer using the pages already retrieved.`,
-          };
-          return {
-            id: slotId,
-            run: async () => buildHostedToolExecutionResult({
-              toolType: 'URL_CONTEXT',
-              toolCallArgs: { urls: parsed.urls },
-              response: limitPayload,
-              toolResponse: limitPayload,
-            }),
-          };
-        }
+          const run = settleHostedToolExecution(
+            async () => {
+              const configured = await producer.services.localWebSearch.resolveBackend();
+              if (configured.type === 'enabled') {
+                const fetched = await producer.services.localWebSearch.fetchPage({
+                  backend: configured.impl,
+                  backendName: configured.backend,
+                  keyId: producer.services.auth.apiKey.id,
+                  request: { urls: urlsToFetch, maxBytes: MAX_URL_CONTEXT_PAGE_BYTES, signal },
+                });
 
-        const urlsToFetch = parsed.urls.slice(0, remaining);
-        const skippedCount = parsed.urls.length - urlsToFetch.length;
-        fetchedUrlCount += urlsToFetch.length;
+                if (fetched.type === 'error') {
+                  return buildBatchErrorResult(fetched.message ?? `URL retrieval failed (${fetched.errorCode}).`);
+                }
 
-        const buildBatchErrorResult = (message: string) => {
-          const errorPayload = { error: message };
-          const urlMetadata = urlsToFetch.map(retrievedUrl => ({
-            retrievedUrl,
-            urlRetrievalStatus: URL_RETRIEVAL_STATUS_ERROR,
-          }));
-          return buildHostedToolExecutionResult({
-            toolType: 'URL_CONTEXT',
-            toolCallArgs: { urls: urlsToFetch },
-            response: errorPayload,
-            toolResponse: errorPayload,
-            commitMetadata: () => collector.record({ urlMetadata }),
-          });
-        };
+                // Fetch backends may return a canonicalized or post-redirect `page.url` that differs from the requested URL.
+                const exactPageByUrl = new Map(fetched.pages.map(page => [page.url, page]));
+                const canonicalPageByUrl = new Map(fetched.pages.map(page => [canonicalUrlWithoutFragment(page.url), page]));
+                const failureByUrl = new Map(fetched.failures.map(f => [f.url, f]));
 
-        const run = settleHostedToolExecution(
-          async () => {
-            const configured = await producer.services.localWebSearch.resolveBackend();
-            if (configured.type === 'enabled') {
-              const fetched = await producer.services.localWebSearch.fetchPage({
-                backend: configured.impl,
-                backendName: configured.backend,
-                keyId: producer.services.auth.apiKey.id,
-                request: { urls: urlsToFetch, maxBytes: MAX_URL_CONTEXT_PAGE_BYTES, signal },
-              });
+                const results: PerQueryResultEntry[] = [];
+                const urlMetadata: UrlContextMetadataEntry[] = [];
+                const groundingChunks: GeminiGenerateContentGroundingChunk[] = [];
 
-              if (fetched.type === 'error') {
-                return buildBatchErrorResult(fetched.message ?? `URL retrieval failed (${fetched.errorCode}).`);
+                for (const [idx, url] of urlsToFetch.entries()) {
+                  let page = exactPageByUrl.get(url) ?? canonicalPageByUrl.get(canonicalUrlWithoutFragment(url));
+                  if (page === undefined && urlsToFetch.length === 1 && fetched.pages.length === 1) {
+                    page = fetched.pages[0];
+                  }
+                  const entryIndex = `${turnIndex}.${idx + 1}`;
+                  if (page !== undefined) {
+                    const snippet = page.truncated
+                      ? `${page.content}\n\n[Content truncated at ${MAX_URL_CONTEXT_PAGE_BYTES} bytes.]`
+                      : page.content;
+                    results.push({
+                      index: entryIndex,
+                      snippet,
+                      sourceTitle: page.title !== undefined && page.title !== '' ? page.title : page.url,
+                      url: page.url,
+                    });
+                    urlMetadata.push({
+                      retrievedUrl: url,
+                      urlRetrievalStatus: URL_RETRIEVAL_STATUS_SUCCESS,
+                    });
+                    const domain = extractUrlHostname(page.url);
+                    groundingChunks.push({
+                      web: {
+                        uri: page.url,
+                        ...(page.title ? { title: page.title } : {}),
+                        ...(domain !== undefined ? { domain } : {}),
+                      },
+                    });
+                  } else {
+                    const failure = failureByUrl.get(url);
+                    const reason = failure?.message ?? failure?.errorCode ?? 'unavailable';
+                    // Follows Vertex AI's `google:browse` refusal prefix while surfacing the backend failure reason.
+                    results.push({
+                      index: entryIndex,
+                      snippet: `I'm sorry. I'm not able to access the website(s) you've provided (${reason}).`,
+                      sourceTitle: url,
+                      url,
+                    });
+                    urlMetadata.push({
+                      retrievedUrl: url,
+                      urlRetrievalStatus: URL_RETRIEVAL_STATUS_ERROR,
+                    });
+                  }
+                }
+
+                const responsePayload: Record<string, unknown> = {
+                  result: formatSearchResults([{ results }]),
+                  ...(skippedCount > 0
+                    ? { warning: `Skipped ${skippedCount} URL(s) due to the ${MAX_URL_CONTEXT_URLS}-URL per-request limit.` }
+                    : {}),
+                };
+                return buildHostedToolExecutionResult({
+                  toolType: URL_CONTEXT_TOOL_TYPE,
+                  toolCallArgs: { urls: urlsToFetch },
+                  response: responsePayload,
+                  toolResponse: { urlMetadata },
+                  commitMetadata: () => collector.record({
+                    urlMetadata,
+                    ...(groundingChunks.length > 0 ? { groundingChunks } : {}),
+                  }),
+                });
               }
 
-              // Fetch backends may return a canonicalized or post-redirect `page.url` that differs from the requested URL.
-              const exactPageByUrl = new Map(fetched.pages.map(page => [page.url, page]));
-              const canonicalPageByUrl = new Map(fetched.pages.map(page => [canonicalUrlWithoutFragment(page.url), page]));
-              const failureByUrl = new Map(fetched.failures.map(f => [f.url, f]));
+              const message = configured.type === 'disabled'
+                ? 'URL context retrieval requires an enabled web search backend in Floway search settings.'
+                : `Configured web search backend '${configured.backend}' is missing its API credential.`;
+              return buildBatchErrorResult(message);
+            },
+            signal,
+          );
 
-              const results: PerQueryResultEntry[] = [];
-              const urlMetadata: UrlContextMetadataEntry[] = [];
-              const groundingChunks: GeminiGenerateContentGroundingChunk[] = [];
-
-              for (const [idx, url] of urlsToFetch.entries()) {
-                let page = exactPageByUrl.get(url) ?? canonicalPageByUrl.get(canonicalUrlWithoutFragment(url));
-                if (page === undefined && urlsToFetch.length === 1 && fetched.pages.length === 1) {
-                  page = fetched.pages[0];
-                }
-                const entryIndex = `${turnIndex}.${idx + 1}`;
-                if (page !== undefined) {
-                  const snippet = page.truncated
-                    ? `${page.content}\n\n[Content truncated at ${MAX_URL_CONTEXT_PAGE_BYTES} bytes.]`
-                    : page.content;
-                  results.push({
-                    index: entryIndex,
-                    snippet,
-                    sourceTitle: page.title !== undefined && page.title !== '' ? page.title : page.url,
-                    url: page.url,
-                  });
-                  urlMetadata.push({
-                    retrievedUrl: url,
-                    urlRetrievalStatus: URL_RETRIEVAL_STATUS_SUCCESS,
-                  });
-                  const domain = extractUrlHostname(page.url);
-                  groundingChunks.push({
-                    web: {
-                      uri: page.url,
-                      ...(page.title ? { title: page.title } : {}),
-                      ...(domain !== undefined ? { domain } : {}),
-                    },
-                  });
-                } else {
-                  const failure = failureByUrl.get(url);
-                  const reason = failure?.message ?? failure?.errorCode ?? 'unavailable';
-                  results.push({
-                    index: entryIndex,
-                    snippet: `I'm sorry. I'm not able to access the website(s) you've provided (${reason}).`,
-                    sourceTitle: url,
-                    url,
-                  });
-                  urlMetadata.push({
-                    retrievedUrl: url,
-                    urlRetrievalStatus: URL_RETRIEVAL_STATUS_ERROR,
-                  });
-                }
-              }
-
-              const responsePayload: Record<string, unknown> = {
-                result: formatSearchResults([{ results }]),
-                ...(skippedCount > 0
-                  ? { warning: `Skipped ${skippedCount} URL(s) due to the ${MAX_URL_CONTEXT_URLS}-URL per-request limit.` }
-                  : {}),
-              };
-              return buildHostedToolExecutionResult({
-                toolType: 'URL_CONTEXT',
-                toolCallArgs: { urls: urlsToFetch },
-                response: responsePayload,
-                toolResponse: { urlMetadata },
-                commitMetadata: () => collector.record({
-                  urlMetadata,
-                  ...(groundingChunks.length > 0 ? { groundingChunks } : {}),
-                }),
-              });
-            }
-
-            const message = configured.type === 'disabled'
-              ? 'URL context retrieval requires an enabled web search backend in Floway search settings.'
-              : `Configured web search backend '${configured.backend}' is missing its API credential.`;
-            return buildBatchErrorResult(message);
-          },
-          signal,
-        );
-
-        return { id: slotId, run };
+          return { id: slotId, run };
+        },
       },
-    },
+    }],
   };
 };
