@@ -29,4 +29,5 @@ export const CUSTOM_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // does not pollute the upstream's prompt-cache key.
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'shim',
+  geminiGenerateContentUrlContext: 'shim',
 };

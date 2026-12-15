@@ -299,6 +299,163 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     });
   });
 
+  it('shims urlContext and combines googleSearch + urlContext in one request with urlContextMetadata and groundingChunks', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
+      makeTestUpstreamModel({ id: 'claude-count', endpoints: { anthropicMessages: {} } }),
+      makeTestUpstreamModel({
+        id: 'gemini-url-native',
+        endpoints: { geminiGenerateContent: {} },
+        options: stubUpstreamOptions({ geminiGenerateContentUrlContext: 'native' }),
+      }),
+    ]);
+
+    const fetchedUrls: string[][] = [];
+    const services: GatewayServices = {
+      ...env.services,
+      localWebSearch: makeLocalWebSearchStub({
+        search: async () => ({
+          type: 'ok',
+          results: [{ source: 'https://docs.example.com/guide', title: 'Guide', content: [{ type: 'text', text: 'Overview' }] }],
+        }),
+        fetchPage: async req => {
+          fetchedUrls.push(req.urls);
+          return {
+            type: 'ok',
+            pages: [{ url: 'https://docs.example.com/guide', title: 'Guide', content: 'Full page details.', truncated: false, fullContentBytes: 18 }],
+            failures: [{ url: 'https://bad.example.com/404', errorCode: 'unavailable', message: '404' }],
+          };
+        },
+      }),
+    };
+
+    let turn = 0;
+    const observedCountToolNames: string[][] = [];
+    const observedNativeTools: unknown[] = [];
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          turn += 1;
+          const currentTurn = turn;
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            if (currentTurn === 1) {
+              yield ok({
+                id: 'c_1',
+                object: 'chat.completion.chunk' as const,
+                created: 1,
+                model: 'deepseek-v4.1-flash',
+                choices: [{
+                  index: 0,
+                  delta: {
+                    role: 'assistant',
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: 'call_s',
+                        type: 'function',
+                        function: { name: 'google_search', arguments: JSON.stringify({ queries: ['example guide'] }) },
+                      },
+                      {
+                        index: 1,
+                        id: 'call_u',
+                        type: 'function',
+                        function: { name: 'url_context', arguments: JSON.stringify({ urls: ['https://docs.example.com/guide', 'https://bad.example.com/404'] }) },
+                      },
+                    ],
+                  },
+                  finish_reason: null,
+                }],
+              });
+              yield ok({
+                id: 'c_1',
+                object: 'chat.completion.chunk' as const,
+                created: 1,
+                model: 'deepseek-v4.1-flash',
+                choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
+              });
+              return;
+            }
+            yield ok({
+              id: 'c_2',
+              object: 'chat.completion.chunk' as const,
+              created: 2,
+              model: 'deepseek-v4.1-flash',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'Guide says: Full page details.' }, finish_reason: 'stop' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+        anthropicMessagesCountTokens: async req => {
+          observedCountToolNames.push((req.payload.tools ?? []).map(t => ('name' in t ? t.name : '')));
+          return { response: operationOk({ status: 200, headers: [] }, { total_tokens: 55 }) };
+        },
+        geminiGenerateContent: async (req, scope) => {
+          observedNativeTools.push(req.payload.tools);
+          const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'native urlContext ok' }] }, finishReason: 'STOP' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Summarize https://docs.example.com/guide' }] }],
+          tools: [{ googleSearch: {} }, { urlContext: {} }],
+          toolConfig: { includeServerSideToolInvocations: true },
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(fetchedUrls).toEqual([['https://docs.example.com/guide', 'https://bad.example.com/404']]);
+      const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
+      const candidate = body.candidates?.[0];
+      const parts = candidate?.content?.parts ?? [];
+      expect(parts.slice(0, 4).map(p => (p.toolCall ? `call:${p.toolCall.toolType}` : `resp:${p.toolResponse?.toolType}`))).toEqual([
+        'call:GOOGLE_SEARCH_WEB',
+        'call:URL_CONTEXT',
+        'resp:GOOGLE_SEARCH_WEB',
+        'resp:URL_CONTEXT',
+      ]);
+      expect(parts[4]?.text).toBe('Guide says: Full page details.');
+      expect(candidate?.groundingMetadata?.groundingChunks).toEqual([
+        { web: { uri: 'https://docs.example.com/guide', title: 'Guide', domain: 'docs.example.com' } },
+      ]);
+      expect(candidate?.urlContextMetadata).toEqual({
+        urlMetadata: [
+          { retrievedUrl: 'https://docs.example.com/guide', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+          { retrievedUrl: 'https://bad.example.com/404', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_ERROR' },
+        ],
+      });
+
+      // Native Gemini target passes urlContext verbatim when option is 'native'.
+      const nativeRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/gemini-url-native:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Read https://example.com' }] }],
+          tools: [{ urlContext: {} }],
+        }),
+      });
+      expect(nativeRes.status).toBe(200);
+      expect(observedNativeTools[0]).toEqual([{ urlContext: {} }]);
+
+      // Translated :countTokens rewrites both googleSearch and urlContext.
+      const countRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/claude-count:countTokens',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Count me' }] }],
+          tools: [{ googleSearch: {} }, { urlContext: {} }],
+        }),
+      });
+      expect(countRes.status).toBe(200);
+      expect(observedCountToolNames[0]).toEqual(['google_search', 'url_context']);
+    });
+  });
+
   it('allocates collision-free helper names, honors includeServerSideToolInvocations replay, and keeps client calls intact', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [

@@ -11,6 +11,7 @@ const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'native',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  geminiGenerateContentUrlContext: 'native',
   geminiGenerateContentWebSearch: 'native',
   inlineSystem: 'keep',
   instructionRole: 'preserve',

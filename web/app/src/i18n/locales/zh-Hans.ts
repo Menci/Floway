@@ -380,6 +380,15 @@ const zhHansCN = {
                 shim: 'Floway 实现',
               },
             },
+            geminiGenerateContentUrlContext: {
+              label: 'URL 网页上下文',
+              description: '由上游原生执行 `urlContext` 工具，或交由 Floway 抓取页面实现',
+              details: '**上游原生** 直接将 Gemini 的 `urlContext` 工具转发给上游执行。\n**Floway 实现** 将其降级为函数工具，由 Floway 配置的页面抓取后端拉取网页并在响应中附带标准 `urlContextMetadata`。路由到非 Gemini GenerateContent 目标端点时，始终使用 **Floway 实现** 。',
+              values: {
+                native: '上游原生',
+                shim: 'Floway 实现',
+              },
+            },
           },
         },
         usageRefresh: {

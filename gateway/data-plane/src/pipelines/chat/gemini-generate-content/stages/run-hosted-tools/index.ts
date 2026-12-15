@@ -12,6 +12,7 @@ import {
 } from '../../lib/errors.ts';
 import { sumGeminiGenerateContentUsage } from '../../lib/usage.ts';
 import { googleSearchHostedTool } from './google-search.ts';
+import { urlContextHostedTool } from './url-context.ts';
 import {
   createStream,
   defineStep,
@@ -81,6 +82,7 @@ export interface GeminiHostedToolLoopState {
 export interface GeminiHostedToolCandidateMetadata {
   readonly webSearchQueries?: readonly string[];
   readonly groundingChunks?: readonly GeminiGenerateContentGroundingChunk[];
+  readonly urlMetadata?: readonly { readonly retrievedUrl: string; readonly urlRetrievalStatus: string }[];
 }
 
 export interface GeminiHostedToolExecutionResult {
@@ -173,12 +175,14 @@ interface CollectedMetadata {
   readonly webSearchQueries: string[];
   readonly groundingChunks: GeminiGenerateContentGroundingChunk[];
   readonly groundingChunkIndexByUri: Map<string, number>;
+  readonly urlMetadata: Array<{ readonly retrievedUrl: string; readonly urlRetrievalStatus: string }>;
 }
 
 const createCollectedMetadata = (): CollectedMetadata => ({
   webSearchQueries: [],
   groundingChunks: [],
   groundingChunkIndexByUri: new Map(),
+  urlMetadata: [],
 });
 
 const appendGroundingChunk = (
@@ -227,6 +231,9 @@ const addCollectedMetadata = (
       appendGroundingChunk(target.groundingChunks, target.groundingChunkIndexByUri, chunk);
     }
   }
+  if (incoming.urlMetadata !== undefined) {
+    target.urlMetadata.push(...incoming.urlMetadata);
+  }
 };
 
 const mergeGroundingMetadata = (
@@ -267,6 +274,19 @@ const mergeGroundingMetadata = (
     ...(webSearchQueries.length > 0 ? { webSearchQueries } : {}),
     ...(chunks.length > 0 ? { groundingChunks: chunks } : {}),
     ...(groundingSupports !== undefined ? { groundingSupports } : {}),
+  };
+};
+
+const mergeUrlContextMetadata = (
+  collected: CollectedMetadata,
+  upstream: GeminiGenerateContentCandidate['urlContextMetadata'],
+): GeminiGenerateContentCandidate['urlContextMetadata'] => {
+  if (collected.urlMetadata.length === 0) return upstream;
+  return {
+    urlMetadata: [
+      ...collected.urlMetadata,
+      ...(upstream?.urlMetadata ?? []),
+    ],
   };
 };
 
@@ -750,6 +770,7 @@ const abortedStreamErrorFromSignal = (signal: AbortSignal): OperationStreamError
 
 const HOSTED_TOOL_REGISTRATIONS: readonly GeminiHostedToolRegistration[] = [
   googleSearchHostedTool,
+  urlContextHostedTool,
 ];
 
 const prepareHostedToolsRequest = async (
@@ -959,12 +980,14 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
           promptFeedback?: GeminiGenerateContentResult['promptFeedback'],
         ): Result<GeminiGenerateContentStreamEvent, OperationStreamError> => {
           const groundingMetadata = mergeGroundingMetadata(collected, candidate?.groundingMetadata);
+          const urlContextMetadata = mergeUrlContextMetadata(collected, candidate?.urlContextMetadata);
           const mergedCandidate: GeminiGenerateContentCandidate | undefined = candidate === undefined
             ? undefined
             : {
                 ...candidate,
                 index: candidate.index ?? 0,
                 ...(groundingMetadata !== undefined ? { groundingMetadata } : {}),
+                ...(urlContextMetadata !== undefined ? { urlContextMetadata } : {}),
               };
           return ok({
             ...(lastResponseId !== undefined ? { responseId: lastResponseId } : {}),

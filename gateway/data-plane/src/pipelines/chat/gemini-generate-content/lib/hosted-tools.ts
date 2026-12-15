@@ -10,9 +10,17 @@ export const GOOGLE_SEARCH_HOSTED_TOOL_KEYS = [
   'googleSearchRetrieval',
 ] as const satisfies readonly (keyof GeminiGenerateContentToolGroup)[];
 
+export const URL_CONTEXT_HOSTED_TOOL_KEYS = [
+  'urlContext',
+] as const satisfies readonly (keyof GeminiGenerateContentToolGroup)[];
+
 export const GOOGLE_SEARCH_TOOL_TYPES = [
   'GOOGLE_SEARCH_WEB',
   'GOOGLE_SEARCH_IMAGE',
+] as const;
+
+export const URL_CONTEXT_TOOL_TYPES = [
+  'URL_CONTEXT',
 ] as const;
 
 export const googleSearchHostedToolEnabled = (
@@ -20,10 +28,20 @@ export const googleSearchHostedToolEnabled = (
   options: UpstreamOptionValues,
 ): boolean => targetApi !== 'geminiGenerateContent' || options.geminiGenerateContentWebSearch === 'shim';
 
+export const urlContextHostedToolEnabled = (
+  targetApi: string,
+  options: UpstreamOptionValues,
+): boolean => targetApi !== 'geminiGenerateContent' || options.geminiGenerateContentUrlContext === 'shim';
+
 export const hasGoogleSearchDeclaration = (
   payload: GeminiGenerateContentPayload<TextValue>,
 ): boolean =>
   (payload.tools ?? []).some(group => group.googleSearch !== undefined || group.googleSearchRetrieval !== undefined);
+
+export const hasUrlContextDeclaration = (
+  payload: GeminiGenerateContentPayload<TextValue>,
+): boolean =>
+  (payload.tools ?? []).some(group => group.urlContext !== undefined);
 
 export const hasServerToolInvocationHistory = (
   payload: GeminiGenerateContentPayload<TextValue>,
