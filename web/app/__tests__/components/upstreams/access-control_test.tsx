@@ -36,28 +36,9 @@ describe('upstream access selection', () => {
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('lets a saved limit be edited immediately without opening the disclosure or toggling the switch', async () => {
-    renderInApp(<Control initialIds={['up_a']} />);
-    const disclosure = screen.getByRole('button', { name: i18n.t('apiKeys.upstreamAccess.title') });
-    const alpha = screen.getByRole('checkbox', { name: 'Enabled: Alpha' }) as HTMLInputElement;
-    const beta = screen.getByRole('checkbox', { name: 'Enabled: Beta' }) as HTMLInputElement;
-    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
-    expect(alpha.closest('[inert]')).toBeNull();
-    await click(beta);
-    expect(beta.checked).toBe(true);
-    await click(alpha);
-    expect(alpha.checked).toBe(false);
-
-    await click(disclosure);
-    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
-    expect(beta.closest('[inert]')).not.toBeNull();
-    await click(disclosure);
-    expect(beta.closest('[inert]')).toBeNull();
-    expect(beta.checked).toBe(true);
-  });
-
   it('allows deselecting the last upstream and preserves selections across the limit switch', async () => {
     renderInApp(<Control initialIds={['up_a']} />);
+    await click(screen.getByRole('button', { name: i18n.t('apiKeys.upstreamAccess.title') }));
     expect(screen.getByText(i18n.t('apiKeys.upstreamAccess.modelCount', { count: 5 }))).toBeTruthy();
     expect(screen.getByText(i18n.t('apiKeys.upstreamAccess.modelCountUnknown'))).toBeTruthy();
     const checkbox = screen.getByRole('checkbox', { name: 'Enabled: Alpha' }) as HTMLInputElement;
@@ -75,6 +56,7 @@ describe('upstream access selection', () => {
 
   it('keeps a saved cap visible and removable when it is no longer selectable', async () => {
     const { rerender } = renderInApp(<Control initialIds={['up_gone']} />);
+    await click(screen.getByRole('button', { name: i18n.t('apiKeys.upstreamAccess.title') }));
     const checkbox = screen.getByRole('checkbox', { name: 'Enabled: up_gone' }) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
     await click(checkbox);
