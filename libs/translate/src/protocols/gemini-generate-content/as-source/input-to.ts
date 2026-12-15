@@ -191,7 +191,13 @@ const geminiGenerateContentSystemToIR = (content: GeminiGenerateContentContent<T
 // GenerateContent's allowedFunctionNames becomes an IR allowed_tools choice while retaining all declarations.
 // https://github.com/googleapis/googleapis/blob/bc7e3baa28fbb223fa93782e130260fab8205bfc/google/ai/generativelanguage/v1beta/content.proto
 const toolsToIR = (payload: GeminiGenerateContentPayload<TextValue>): Pick<IRInputRequestHeader, 'tools' | 'tool_choice'> => {
-  const declarations = payload.tools?.flatMap(group => group.functionDeclarations ?? []) ?? [];
+  const declarations = (payload.tools ?? []).flatMap(group => {
+    for (const [key, value] of Object.entries(group)) {
+      if (value === undefined || key === 'functionDeclarations') continue;
+      throw new TranslateInputException(`Cannot translate Gemini GenerateContent tool '${key}'.`);
+    }
+    return group.functionDeclarations ?? [];
+  });
   const config = payload.toolConfig?.functionCallingConfig;
   const allowedNames = config?.allowedFunctionNames ?? undefined;
   const restrictable = config?.mode === 'ANY' || config?.mode === 'VALIDATED';

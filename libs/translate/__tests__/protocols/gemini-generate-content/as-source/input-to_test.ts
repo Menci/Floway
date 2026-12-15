@@ -1,6 +1,7 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { readGeminiGenerateContentRequest } from '../../../../src/protocols/gemini-generate-content/as-source/input-to.ts';
+import { TranslateInputException } from '../../../../src/shared/input-error.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 test.each([
@@ -44,4 +45,18 @@ test('serviceTier maps standard to IR service_tier default', () => {
     serviceTier: 'standard',
   });
   assertEquals(reading.request.settings.service_tier, 'default');
+});
+
+test.each([
+  ['codeExecution', { codeExecution: {} }],
+  ['googleSearch', { googleSearch: {} }],
+  ['urlContext', { urlContext: {} }],
+  ['googleMaps', { googleMaps: {} }],
+  ['computerUse', { computerUse: { environment: 'ENVIRONMENT_BROWSER' } }],
+  ['fileSearch', { fileSearch: { fileSearchStoreNames: ['stores/1'] } }],
+] as const)('rejects untranslatable Gemini tool %s', (name, group) => {
+  expect(() => readGeminiGenerateContentRequest({
+    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+    tools: [group as never],
+  })).toThrow(new TranslateInputException(`Cannot translate Gemini GenerateContent tool '${name}'.`));
 });
