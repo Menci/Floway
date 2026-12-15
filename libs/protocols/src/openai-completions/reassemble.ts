@@ -49,11 +49,9 @@ export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<Op
     if (isOpenAICompletionsErrorEvent(chunk)) {
       throw new Error(`Upstream OpenAI Completions SSE error: ${openaiCompletionsErrorPayloadMessage(chunk)}`);
     }
-    if (!id && chunk.id) {
-      id = chunk.id;
-      model = chunk.model;
-      created = chunk.created;
-    }
+    if (!id && chunk.id) id = chunk.id;
+    if (!model && chunk.model) model = chunk.model;
+    if (!created && chunk.created) created = chunk.created;
     if (systemFingerprint === undefined && chunk.system_fingerprint !== undefined) {
       systemFingerprint = chunk.system_fingerprint;
     }

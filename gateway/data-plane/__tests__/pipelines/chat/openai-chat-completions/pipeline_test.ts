@@ -452,4 +452,81 @@ describe('chat/openai-chat-completions pipeline', () => {
     expect(usage).toHaveLength(1);
     expect(tokenCountsFromUsage(usage[0]!)).toEqual({ input: 9, output: 3 });
   });
+
+  it('stamps a single Floway chatcmpl- response id across SSE chunks and non-streaming JSON while keeping in-band error events untouched', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'gpt-5', endpoints: { openaiChatCompletions: {} } }),
+    ]);
+
+    let mode: 'normal' | 'error' = 'normal';
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            if (mode === 'error') {
+              yield ok({ error: { message: 'upstream failed' } });
+              return;
+            }
+            // Simulate Azure's leading prompt-filter chunk with empty id/model/created followed by varying upstream ids.
+            yield ok({
+              id: '',
+              object: 'chat.completion.chunk' as const,
+              created: 0,
+              model: '',
+              choices: [],
+            });
+            yield ok({
+              id: 'upstream-id-1',
+              object: 'chat.completion.chunk' as const,
+              created: 1700000,
+              model: 'gpt-5',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: null }],
+            });
+            yield ok({
+              id: 'upstream-id-2',
+              object: 'chat.completion.chunk' as const,
+              created: 1700000,
+              model: 'gpt-5',
+              choices: [{ index: 0, delta: { content: '!' }, finish_reason: 'stop' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env.services, {
+        body: jsonBody({ model: 'gpt-5', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(sseRes.status).toBe(200);
+      const sseIds = sseRes.bodyText
+        .split('\n\n')
+        .filter(block => block.startsWith('data: ') && block !== 'data: [DONE]')
+        .map(block => (JSON.parse(block.slice('data: '.length)) as { id: string }).id);
+      expect(sseIds.length).toBeGreaterThanOrEqual(2);
+      expect(sseIds[0]).toMatch(/^chatcmpl-[0-9a-f]{32}$/);
+      expect(new Set(sseIds).size).toBe(1);
+
+      const jsonRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env.services, {
+        body: jsonBody({ model: 'gpt-5', messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(jsonRes.status).toBe(200);
+      const parsed = JSON.parse(jsonRes.bodyText) as { id: string; model: string; created: number; choices: Array<{ message: { content: string } }> };
+      expect(parsed.id).toMatch(/^chatcmpl-[0-9a-f]{32}$/);
+      expect(parsed.id).not.toBe(sseIds[0]);
+      expect(parsed.model).toBe('gpt-5');
+      expect(parsed.created).toBe(1700000);
+      expect(parsed.choices[0]?.message.content).toBe('hi!');
+
+      mode = 'error';
+      const errRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env.services, {
+        body: jsonBody({ model: 'gpt-5', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(errRes.status).toBe(200);
+      const errFrame = errRes.bodyText
+        .split('\n\n')
+        .find(block => block.startsWith('data: '));
+      expect(JSON.parse(errFrame!.slice('data: '.length))).toEqual({ error: { message: 'upstream failed' } });
+    });
+  });
 });

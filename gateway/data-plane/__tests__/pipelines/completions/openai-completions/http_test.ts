@@ -98,7 +98,14 @@ test.each(['read error', 'premature EOF', 'native error'] as const)('/v1/complet
       assertEquals(response.status, 200);
       const reader = response.body!.getReader();
       const decode = new TextDecoder();
-      assertEquals(decode.decode((await reader.read()).value), partial);
+      const firstChunk = decode.decode((await reader.read()).value);
+      assertEquals(firstChunk.startsWith('data: ') && firstChunk.endsWith('\n\n'), true);
+      const parsedPartial = JSON.parse(firstChunk.slice('data: '.length)) as {
+        id: string;
+        choices: Array<{ index: number; text: string }>;
+      };
+      assertEquals(/^cmpl-[0-9a-f]{32}$/.test(parsedPartial.id), true);
+      assertEquals(parsedPartial.choices, [{ index: 0, text: 'partial' }]);
       const message = 'upstream completion read failed';
       const native = `data: ${JSON.stringify({ error: { code: 'vendor_failure', message } })}\n\n`;
       if (mode === 'read error') upstream.error(new Error(message));
@@ -121,6 +128,7 @@ test('/v1/completions non-streaming records usage row, performance neutral row (
   await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
   await registerOpenAICompletionsUpstream(repo);
   const dumpStubs = installDumpStubs(initDumpStore, initDumpBroker);
+  let stampedId = '';
 
   await withMockedFetch(
     () => Promise.resolve(jsonResponse({
@@ -138,7 +146,10 @@ test('/v1/completions non-streaming records usage row, performance neutral row (
         body: JSON.stringify({ model: 'davinci-002', prompt: 'hello' }),
       });
       assertEquals(response.status, 200);
-      await response.json();
+      const body = await response.json() as { id: string };
+      assertEquals(/^cmpl-[0-9a-f]{32}$/.test(body.id), true);
+      assertEquals(body.id !== 'cmpl_x', true);
+      stampedId = body.id;
     },
   );
 
@@ -165,6 +176,10 @@ test('/v1/completions non-streaming records usage row, performance neutral row (
   // Non-streaming: the upstream sent a one-shot JSON, so the dump
   // captures the bytes (not a frame log).
   assertEquals(dump.response.body.type, 'bytes');
+  if (dump.response.body.type === 'bytes') {
+    const dumped = JSON.parse(new TextDecoder().decode(dump.response.body.body)) as { id: string };
+    assertEquals(dumped.id, stampedId);
+  }
 });
 
 test('/v1/completions streaming strips the unrequested usage chunk yet records usage and a frame-log dump', async () => {
@@ -172,6 +187,7 @@ test('/v1/completions streaming strips the unrequested usage chunk yet records u
   await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
   await registerOpenAICompletionsUpstream(repo);
   const dumpStubs = installDumpStubs(initDumpStore, initDumpBroker);
+  let streamStampedId = '';
 
   await withMockedFetch(
     () => Promise.resolve(completionStream()),
@@ -186,6 +202,15 @@ test('/v1/completions streaming strips the unrequested usage chunk yet records u
       assertEquals(text.includes('"usage"'), false);
       assertEquals(text.includes('world'), true);
       assertEquals(text.includes('[DONE]'), true);
+      const chunkIds = text
+        .split('\n\n')
+        .filter(block => block.startsWith('data: ') && block !== 'data: [DONE]')
+        .map(block => (JSON.parse(block.slice('data: '.length)) as { id: string }).id);
+      assertEquals(chunkIds.length, 2);
+      assertEquals(/^cmpl-[0-9a-f]{32}$/.test(chunkIds[0]!), true);
+      assertEquals(chunkIds[0] !== 'cmpl_X', true);
+      assertEquals(new Set(chunkIds).size, 1);
+      streamStampedId = chunkIds[0]!;
     },
   );
 
@@ -219,8 +244,9 @@ test('/v1/completions streaming strips the unrequested usage chunk yet records u
     // stripped from the client-facing stream.
     const usageFrame = frames[2];
     if (usageFrame?.type === 'event') {
-      const event = usageFrame.event as { choices: unknown[]; usage: { prompt_tokens: number } };
+      const event = usageFrame.event as { id: string; choices: unknown[]; usage: { prompt_tokens: number } };
       assertEquals(event.usage.prompt_tokens, 4);
+      assertEquals(event.id, streamStampedId);
     } else throw new Error('expected the usage event frame');
   }
 });

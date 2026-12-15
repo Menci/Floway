@@ -205,3 +205,14 @@ test('ignores empty-string finish_reason chunks and rejects string-valued SSE er
     'rate limit',
   );
 });
+
+test('fills model and created from later chunks even when an initial filter chunk already carries a stamped id', async () => {
+  const result = await reassembleOpenAIChatCompletionsEvents(makeEvents([
+    { data: { id: 'chatcmpl-stamped', object: '', created: 0, model: '', choices: [], prompt_filter_results: [] } },
+    { data: { id: 'chatcmpl-stamped', object: 'chat.completion.chunk', created: 1700000, model: 'gpt-4o', choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] } },
+  ]));
+  assertEquals(result.id, 'chatcmpl-stamped');
+  assertEquals(result.model, 'gpt-4o');
+  assertEquals(result.created, 1700000);
+  assertEquals(result.choices[0].message.content, 'ok');
+});

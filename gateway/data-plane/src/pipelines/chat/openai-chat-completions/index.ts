@@ -1,6 +1,7 @@
 import {
   createInboundEarlyStreamStage,
   createResolveCandidatesStage,
+  createStampResponseIdStage,
   defineHttpRoute,
   encodeHttpStage,
   gatewaySpace,
@@ -39,6 +40,8 @@ import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts'
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { openaiChatCompletionsTarget } from './target.ts';
 import { compose, defineSpace } from '@floway-dev/pipeline';
+import { encodeHex } from '@floway-dev/protocols/common';
+import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 // Protocol-private request metadata for `stream_options.include_usage`.
@@ -63,6 +66,10 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
         toErrorEvent: operationErrorToOpenAIErrorEvent,
       }),
       collectOpenAIChatCompletionsStreamStage,
+      createStampResponseIdStage('openaiChatCompletions', {
+        generateId: () => `chatcmpl-${encodeHex(crypto.getRandomValues(new Uint8Array(16)))}`,
+        stampEvent: (event, id) => (isOpenAIChatCompletionsErrorEvent(event) ? event : { ...event, id }),
+      }),
       createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => openaiChatCompletionsTargetPicker.canServe(candidate.model.endpoints),

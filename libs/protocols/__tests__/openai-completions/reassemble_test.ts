@@ -97,3 +97,14 @@ test('preserves collected arrays across empty, null, and omitted logprob fields'
 
   assertEquals(result.choices[0]?.logprobs, tokenLogprobs('x', 0));
 });
+
+test('fills model and created from later chunks even when an initial chunk already carries a stamped id', async () => {
+  const result = await reassembleOpenAICompletionsEvents(fromArray([
+    { id: 'cmpl-stamped', object: 'text_completion', created: 0, model: '', choices: [] },
+    { id: 'cmpl-stamped', object: 'text_completion', created: 1700000, model: 'davinci-002', choices: [{ index: 0, text: 'ok', finish_reason: 'stop' }] },
+  ]));
+  assertEquals(result.id, 'cmpl-stamped');
+  assertEquals(result.model, 'davinci-002');
+  assertEquals(result.created, 1700000);
+  assertEquals(result.choices[0]?.text, 'ok');
+});

@@ -679,4 +679,69 @@ describe('chat/gemini-generate-content pipeline', () => {
       expect(parts[0]!.thoughtSignature!.length).toBeGreaterThan(0);
     });
   });
+
+  it('stamps a single Floway base64url responseId across streaming frames and non-streaming JSON while leaving error frames untouched', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_gem_resp_id' }), [
+      makeTestUpstreamModel({ id: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {} } }),
+    ]);
+
+    let mode: 'normal' | 'error' = 'normal';
+    await withUpstreamHandlers({
+      custom: {
+        geminiGenerateContent: async (_req, scope) => {
+          const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
+            if (mode === 'error') {
+              yield ok({ error: { code: 500, message: 'upstream gemini err', status: 'INTERNAL' } });
+              return;
+            }
+            yield ok({
+              responseId: 'upstream-gem-1',
+              candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hello ' }] } }],
+            });
+            yield ok({
+              responseId: 'upstream-gem-2',
+              candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'world' }] }, finishReason: 'STOP' }],
+              usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2, totalTokenCount: 7 },
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
+        body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      });
+      expect(sseRes.status).toBe(200);
+      const sseIds = sseRes.bodyText
+        .split('\n\n')
+        .filter(block => block.startsWith('data: '))
+        .map(block => (JSON.parse(block.slice('data: '.length)) as { responseId: string }).responseId);
+      expect(sseIds).toHaveLength(2);
+      expect(sseIds[0]).toMatch(/^[A-Za-z0-9_-]{22}$/);
+      expect(sseIds[0]).not.toBe('upstream-gem-1');
+      expect(new Set(sseIds).size).toBe(1);
+
+      const jsonRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
+        body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      });
+      expect(jsonRes.status).toBe(200);
+      const parsedJson = JSON.parse(jsonRes.bodyText) as { responseId: string };
+      expect(parsedJson.responseId).toMatch(/^[A-Za-z0-9_-]{22}$/);
+      expect(parsedJson.responseId).not.toBe('upstream-gem-2');
+      expect(parsedJson.responseId).not.toBe(sseIds[0]);
+
+      mode = 'error';
+      const errRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
+        body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      });
+      expect(errRes.status).toBe(200);
+      expect(JSON.parse(errRes.bodyText)).toEqual({
+        error: { code: 500, message: 'upstream gemini err', status: 'INTERNAL' },
+      });
+    });
+  });
 });
