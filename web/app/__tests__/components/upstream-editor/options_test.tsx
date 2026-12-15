@@ -69,7 +69,7 @@ function StatefulOptionsEditor({
 }
 
 describe('UpstreamOptionsEditor', () => {
-  it('renders all 5 section headings and all 20 option controls with icons and default inherited labels', () => {
+  it('renders all section headings and option controls with icons and default inherited labels', () => {
     const { container } = renderInApp(<StatefulOptionsEditor />);
 
     for (const groupId of UPSTREAM_OPTION_GROUPS) {

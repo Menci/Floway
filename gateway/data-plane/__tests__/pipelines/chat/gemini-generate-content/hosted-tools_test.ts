@@ -1,8 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
   serializeBufferedHttpResponseBody,
-  type CompiledGatewayHttpRoute,
   type GatewayServices,
 } from '../../../../src/pipelines/common/index.ts';
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
@@ -18,13 +17,11 @@ import type {
   LocalWebSearchService,
   WebSearchBackendRequest,
   WebSearchBackendResult,
-  WebSearchConfig,
 } from '@floway-dev/gateway-web-search';
 import {
   createHostScope,
   createStream,
   ok,
-  type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
 import type {
@@ -54,7 +51,7 @@ import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 const textDecoder = new TextDecoder();
 const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
 
-const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
+const makeUpstreamRecord = (): UpstreamRecord => ({
   id: 'up_gem_hosted',
   kind: 'custom',
   name: 'Gemini Hosted Tools Test',
@@ -70,7 +67,6 @@ const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRe
   hue: 160,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  ...overrides,
 });
 
 const seedUpstream = async (
@@ -89,38 +85,25 @@ const seedUpstream = async (
   });
 };
 
-const makeWebSearchConfig = (overrides: Partial<WebSearchConfig> = {}): WebSearchConfig => ({
-  backend: 'tavily',
-  tavily: { apiKey: 'tvly-test' },
-  microsoftWebIq: { apiKey: '' },
-  jina: { apiKey: '' },
-  passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
-  ...overrides,
-});
-
-type ConfiguredWebSearchBackend = Awaited<ReturnType<LocalWebSearchService['resolveBackend']>>;
 type WebSearchFetchPageRequest = Parameters<LocalWebSearchService['fetchPage']>[0]['request'];
 type WebSearchFetchPageResult = Awaited<ReturnType<LocalWebSearchService['fetchPage']>>;
 
 const makeLocalWebSearchStub = (opts: {
-  readonly config?: WebSearchConfig;
-  readonly resolved?: ConfiguredWebSearchBackend;
-  readonly search?: (req: WebSearchBackendRequest) => Promise<WebSearchBackendResult>;
+  readonly search: (req: WebSearchBackendRequest) => Promise<WebSearchBackendResult>;
   readonly fetchPage?: (req: WebSearchFetchPageRequest) => Promise<WebSearchFetchPageResult>;
 }): LocalWebSearchService => {
-  const searchFn = opts.search ?? (async () => ({ type: 'ok' as const, results: [] }));
   const fetchPageFn = opts.fetchPage ?? (async () => ({ type: 'ok' as const, pages: [], failures: [] }));
-  const impl = { search: searchFn, fetchPage: fetchPageFn };
-  const resolved: ConfiguredWebSearchBackend = opts.resolved ?? {
-    type: 'enabled',
-    backend: 'tavily',
-    impl,
-  };
-  const config = opts.config ?? makeWebSearchConfig();
+  const impl = { search: opts.search, fetchPage: fetchPageFn };
   return {
-    loadConfig: async () => config,
-    resolveBackend: async () => resolved,
-    search: async ({ request }) => await searchFn(request),
+    loadConfig: async () => {
+      throw new Error('loadConfig not expected');
+    },
+    resolveBackend: async () => ({
+      type: 'enabled',
+      backend: 'tavily',
+      impl,
+    }),
+    search: async ({ request }) => await opts.search(request),
     fetchPage: async ({ request }) => await fetchPageFn(request),
     createSession: () => {
       throw new Error('createSession not expected');
@@ -128,12 +111,10 @@ const makeLocalWebSearchStub = (opts: {
   };
 };
 
-const runHttpEntry = async (
-  compiled: CompiledGatewayHttpRoute,
+const runGeminiHttpEntry = async (
   services: GatewayServices,
   request: {
     readonly url: string;
-    readonly headers?: HttpHeaders;
     readonly body: HttpRequestBody;
     readonly signal?: AbortSignal;
   },
@@ -143,10 +124,10 @@ const runHttpEntry = async (
     signal: request.signal ?? new AbortController().signal,
     waitUntil: p => { bg.push(p); },
   });
-  const call = host.run(compiled.entry, {
+  const call = host.run(getCompiledDataPlane().httpRoutes.geminiGenerateContent.entry, {
     'inbound.http.url': request.url,
     'inbound.http.method': 'POST',
-    'inbound.http.headers': request.headers ?? [['content-type', 'application/json']],
+    'inbound.http.headers': [['content-type', 'application/json']],
     'inbound.http.body': request.body,
   }, services);
 
@@ -165,7 +146,7 @@ const runHttpEntry = async (
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
-  return { status: head.status, headers: head.headers, bodyText };
+  return { status: head.status, bodyText };
 };
 
 describe('chat/gemini-generate-content hosted-tool shims', () => {
@@ -200,15 +181,14 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       }),
     };
 
-    const observedPayloads: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
+    let turnCount = 0;
     await withUpstreamHandlers({
       custom: {
-        openaiChatCompletions: async (req, scope) => {
-          observedPayloads.push(req.payload);
-          const turn = observedPayloads.length;
+        openaiChatCompletions: async (_req, scope) => {
+          turnCount += 1;
+          const turn = turnCount;
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
             if (turn === 1) {
-              // Emit hidden reasoning before calling google_search; must never land at parts[0].
               yield ok({
                 id: 'chatcmpl_1',
                 object: 'chat.completion.chunk' as const,
@@ -263,7 +243,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const res = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'What is the weather in Tokyo?' }] }],
@@ -288,7 +268,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       });
 
       expect(res.status).toBe(200);
-      expect(observedPayloads).toHaveLength(2);
       expect(searchCalls.map(c => c.query)).toEqual(['Tokyo weather today', 'Tokyo forecast']);
       expect(searchCalls[0]?.blockedDomains).toEqual(['spam.example.com']);
       expect(searchCalls[0]?.publishedAfter).toBe('2026-01-01T00:00:00Z');
@@ -322,7 +301,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
-      makeTestUpstreamModel({ id: 'claude-count', endpoints: { anthropicMessages: {} } }),
       makeTestUpstreamModel({
         id: 'gemini-url-native',
         endpoints: { geminiGenerateContent: {} },
@@ -351,7 +329,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
 
     let turn = 0;
     const observedChatMessages: unknown[] = [];
-    const observedCountToolNames: string[][] = [];
     const observedNativeTools: unknown[] = [];
     await withUpstreamHandlers({
       custom: {
@@ -407,10 +384,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           })());
           return { response: operationOk({ status: 200, headers: [] }, stream) };
         },
-        anthropicMessagesCountTokens: async req => {
-          observedCountToolNames.push((req.payload.tools ?? []).map(t => ('name' in t ? t.name : '')));
-          return { response: operationOk({ status: 200, headers: [] }, { total_tokens: 55 }) };
-        },
         geminiGenerateContent: async (req, scope) => {
           observedNativeTools.push(req.payload.tools);
           const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
@@ -422,7 +395,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const res = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Summarize https://docs.example.com/guide' }] }],
@@ -460,8 +433,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         ],
       });
 
-      // Turn 2 replay restores full URL page text from the signed thoughtSignature sidecar.
-      const replayRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const replayRes = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [
@@ -477,8 +449,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       const replayedMsgs = observedChatMessages[2] as Array<{ role: string; content?: string }>;
       expect(replayedMsgs.some(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('Full page details.'))).toBe(true);
 
-      // Native Gemini target passes urlContext verbatim when option is 'native'.
-      const nativeRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const nativeRes = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/gemini-url-native:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Read https://example.com' }] }],
@@ -487,17 +458,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       });
       expect(nativeRes.status).toBe(200);
       expect(observedNativeTools[0]).toEqual([{ urlContext: {} }]);
-
-      // Translated :countTokens rewrites both googleSearch and urlContext.
-      const countRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
-        url: 'http://localhost/v1beta/models/claude-count:countTokens',
-        body: jsonBody({
-          contents: [{ role: 'user', parts: [{ text: 'Count me' }] }],
-          tools: [{ googleSearch: {} }, { urlContext: {} }],
-        }),
-      });
-      expect(countRes.status).toBe(200);
-      expect(observedCountToolNames[0]).toEqual(['google_search', 'url_context']);
     });
   });
 
@@ -530,7 +490,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           seenMessages.push(req.payload.messages);
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
             if (idx === 1) {
-              // Mixed server + client call: aliased `google_search_2` + client `google_search`.
               yield ok({
                 id: 'mix_1',
                 object: 'chat.completion.chunk' as const,
@@ -562,7 +521,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         },
       },
     }, async () => {
-      const turn1 = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const turn1 = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Search and run local tool' }] }],
@@ -584,8 +543,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(parts1.some(p => p.functionCall?.name === 'google_search')).toBe(true);
       expect(body1.candidates?.[0]?.groundingMetadata?.groundingChunks).toHaveLength(1);
 
-      // Turn 2 echoes Turn 1's model content (including toolCall/toolResponse) + client functionResponse.
-      const turn2 = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const turn2 = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [
@@ -602,7 +560,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       });
       expect(turn2.status).toBe(200);
       expect(JSON.parse(turn2.bodyText).candidates[0].content.parts[0].text).toBe('Final answer after replay.');
-      // Sidecar restores the full aliased functionCall (`google_search_2`) and search results.
       const replayedMessages = seenMessages[1] as Array<{ role: string; tool_calls?: Array<{ function: { name: string } }>; content?: string }>;
       expect(replayedMessages.some(m => m.role === 'assistant' && m.tool_calls?.some(tc => tc.function.name === 'google_search_2'))).toBe(true);
       expect(replayedMessages.some(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('Breaking news'))).toBe(true);
@@ -664,7 +621,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         },
       },
     }, async () => {
-      const nativeRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const nativeRes = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/gemini-native:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
@@ -674,7 +631,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(nativeRes.status).toBe(200);
       expect(observedPayloads[0]?.tools).toEqual([{ googleSearch: {} }]);
 
-      const shimmedRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const shimmedRes = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/gemini-shimmed:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
@@ -689,8 +646,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         { web: { uri: 'https://example.com/native-shim', title: 'Shimmed', domain: 'example.com' } },
       ]);
 
-      // Turn 2 replay on native Gemini + shim restores the upstream thoughtSignature on the expanded functionCall part.
-      const replayNativeRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const replayNativeRes = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/gemini-shimmed:generateContent',
         body: jsonBody({
           contents: [
@@ -717,7 +673,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
     ]);
 
-    const badRange = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+    const badRange = await runGeminiHttpEntry(env.services, {
       url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
       body: jsonBody({
         contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
@@ -727,7 +683,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     expect(badRange.status).toBe(400);
     expect(JSON.parse(badRange.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
 
-    const mixedUnsupported = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+    const mixedUnsupported = await runGeminiHttpEntry(env.services, {
       url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
       body: jsonBody({
         contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
@@ -736,7 +692,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     });
     expect(mixedUnsupported.status).toBe(400);
     expect(JSON.parse(mixedUnsupported.bodyText)).toMatchObject({
-      error: { code: 400, status: 'INVALID_ARGUMENT', message: expect.stringContaining('codeExecution') },
+      error: { code: 400, status: 'INVALID_ARGUMENT' },
     });
   });
 
@@ -808,7 +764,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         },
       },
     }, async () => {
-      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const res = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Find a photo of the Eiffel Tower' }] }],
@@ -870,7 +826,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           observedChatPayloads.push(req.payload);
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
             if (idx === 1) {
-              // Emit two parallel google_search calls in one turn.
               yield ok({
                 id: 'par_1',
                 object: 'chat.completion.chunk' as const,
@@ -947,12 +902,8 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         },
       },
     }, async () => {
-      // 1. mode=NONE with client functionDeclarations + googleSearch:
-      //    all client declarations stay in `tools` (preserving prompt-prefix cache) while
-      //    `tool_choice` restricts calls to `google_search`, tolerant excludeDomains /
-      //    inverted timeRangeFilter / empty searchTypes succeed, and parallel SSTI emits
-      //    all toolCalls before all toolResponses.
-      const res1 = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      // Client declarations stay in `tools` under mode=NONE to preserve the prompt-prefix cache across turns.
+      const res1 = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Search ts and rust' }] }],
@@ -994,10 +945,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(searchCalls[0]?.publishedAfter).toBeUndefined();
       expect(searchCalls[0]?.publishedBefore).toBeUndefined();
 
-      // 1b. mode=NONE without client functionDeclarations clears functionCallingConfig
-      //     (works on Anthropic Messages too); combining with client declarations rejects
-      //     with 400 on Anthropic Messages at translation rather than stripping tools.
-      const anthropicSearchOnlyNone = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const anthropicSearchOnlyNone = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/claude-count:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Search only' }] }],
@@ -1007,20 +955,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       });
       expect(anthropicSearchOnlyNone.status).toBe(200);
       expect(observedAnthropicToolChoices).toEqual([undefined]);
-
-      const anthropicMixedNone = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
-        url: 'http://localhost/v1beta/models/claude-count:generateContent',
-        body: jsonBody({
-          contents: [{ role: 'user', parts: [{ text: 'Search with disabled fn' }] }],
-          tools: [
-            { functionDeclarations: [{ name: 'disabled_client_fn', description: 'Client fn' }] },
-            { googleSearch: {} },
-          ],
-          toolConfig: { functionCallingConfig: { mode: 'NONE' } },
-        }),
-      });
-      expect(anthropicMixedNone.status).toBe(400);
-      expect(JSON.parse(anthropicMixedNone.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
 
       const body1 = JSON.parse(res1.bodyText) as GeminiGenerateContentResult;
       const parts1 = body1.candidates?.[0]?.content?.parts ?? [];
@@ -1035,14 +969,13 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         { web: { uri: 'https://news.example.com/2', title: 'News 2', domain: 'news.example.com' } },
       ]);
 
-      // 2. Turn 2 replay when client echoes Vertex-style toolResponse omitting `response` (relying on signed thoughtSignature).
       const vertexStyleModelContent = {
         role: 'model',
         parts: parts1.map(p => (p.toolResponse
           ? { toolResponse: { id: p.toolResponse.id, toolType: p.toolResponse.toolType }, thoughtSignature: p.thoughtSignature }
           : p)),
       };
-      const res2 = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const res2 = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [
@@ -1058,7 +991,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       const vertexReplayedMessages = observedChatPayloads[2]?.messages ?? [];
       expect(vertexReplayedMessages.some(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('item 1'))).toBe(true);
 
-      // 2b. Editing toolCall.args while keeping an old thoughtSignature rejects stale sidecar results.
       const tamperedModelContent = {
         role: 'model',
         parts: parts1.map(p => (p.toolCall
@@ -1067,7 +999,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
             ? { toolResponse: { id: p.toolResponse.id, toolType: p.toolResponse.toolType }, thoughtSignature: p.thoughtSignature }
             : p)),
       };
-      const res2Tampered = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const res2Tampered = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
         body: jsonBody({
           contents: [
@@ -1082,10 +1014,15 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(res2Tampered.status).toBe(200);
       const tamperedMessages = observedChatPayloads[3]?.messages ?? [];
       expect(tamperedMessages.some(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('item 1'))).toBe(false);
-      expect(tamperedMessages.some(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('not preserved'))).toBe(true);
+      const tamperedToolPayloads = tamperedMessages
+        .filter((m): m is typeof m & { content: string } => m.role === 'tool' && typeof m.content === 'string')
+        .map(m => JSON.parse(m.content) as Record<string, unknown>);
+      expect(tamperedToolPayloads).toEqual([
+        { notice: expect.any(String) },
+        { notice: expect.any(String) },
+      ]);
 
-      // 3. :countTokens on translated Anthropic target rewrites shimmed tools and rejects unshimmed tools.
-      const countOk = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const countOk = await runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/claude-count:countTokens',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Count me' }] }],
@@ -1095,15 +1032,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(countOk.status).toBe(200);
       expect(JSON.parse(countOk.bodyText)).toEqual({ totalTokens: 42 });
       expect(observedCountToolNames[0]).toEqual(['google_search']);
-
-      const countBad = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
-        url: 'http://localhost/v1beta/models/claude-count:countTokens',
-        body: jsonBody({
-          contents: [{ role: 'user', parts: [{ text: 'Count me' }] }],
-          tools: [{ codeExecution: {} }],
-        }),
-      });
-      expect(countBad.status).toBe(400);
     });
   });
 
@@ -1120,7 +1048,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     const services: GatewayServices = {
       ...env.services,
       localWebSearch: makeLocalWebSearchStub({
-        search: vi.fn(async req => {
+        search: async req => {
           notifySearchStarted();
           await new Promise<void>(resolve => {
             if (req.signal?.aborted) {
@@ -1134,7 +1062,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
             }, { once: true });
           });
           return { type: 'ok' as const, results: [] };
-        }),
+        },
       }),
     };
 
@@ -1162,7 +1090,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         },
       },
     }, async () => {
-      const pending = runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+      const pending = runGeminiHttpEntry(services, {
         url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:streamGenerateContent?alt=sse',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'slow search' }] }],

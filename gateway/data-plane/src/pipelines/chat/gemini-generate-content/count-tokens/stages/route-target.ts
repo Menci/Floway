@@ -10,7 +10,7 @@ import {
   geminiGenerateContentInputError,
   geminiGenerateContentRpcErrorPayload,
 } from '../../lib/errors.ts';
-import { rewriteGeminiHostedToolsPayload } from '../../stages/run-hosted-tools/index.ts';
+import { rewriteGeminiGenerateContentHostedToolsPayload } from '../../stages/run-hosted-tools/index.ts';
 import {
   defineBranch,
   required,
@@ -62,13 +62,13 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
       return await scope.to.self(req);
     }
 
-    const rewritten = await rewriteGeminiHostedToolsPayload(req.payload, req.model, scope);
+    const rewritten = await rewriteGeminiGenerateContentHostedToolsPayload(req.payload, req.model, scope.services);
     if (!rewritten.ok) {
-      return { response: rewritten.error };
+      return { response: rewritten };
     }
 
     const trip = await routeGeminiGenerateContentViaAnthropicMessages(
-      rewritten.payload,
+      rewritten.value,
       {
         sidecarCodec: sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.TranslatedAssistantTurn),
         fallbackModel: req.model.id,

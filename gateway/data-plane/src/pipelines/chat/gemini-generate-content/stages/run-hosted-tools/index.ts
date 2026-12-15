@@ -22,7 +22,6 @@ import {
   service,
   type Err,
   type Result,
-  type Scope,
   type StageScope,
   type StreamReader,
 } from '@floway-dev/pipeline';
@@ -56,88 +55,81 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-export interface GeminiHostedToolLoopState {
+interface HostedToolLoopState {
   iterationCount: number;
 }
 
-export interface GeminiHostedToolCandidateCollector {
-  readonly record: (metadata: unknown) => void;
-  readonly applyToCandidate: (candidate: GeminiGenerateContentCandidate) => GeminiGenerateContentCandidate;
-}
-
-export interface GeminiHostedToolExecutionResult {
+export interface HostedToolExecutionResult {
   readonly response: Record<string, unknown>;
   readonly toolType: string;
   readonly toolCallArgs: Record<string, unknown>;
-  readonly toolResponse?: Record<string, unknown>;
-  readonly metadata?: unknown;
-  readonly replayData?: unknown;
+  readonly toolResponse: Record<string, unknown>;
+  readonly replayData: unknown;
+  readonly commitMetadata?: () => void;
 }
 
-export type GeminiHostedToolExecutionReturn =
-  | GeminiHostedToolExecutionResult
+export type HostedToolExecutionReturn =
+  | HostedToolExecutionResult
   | { readonly aborted: true; readonly reason?: unknown };
 
-export interface GeminiHostedToolSlot {
+interface HostedToolSlot {
   readonly id: string;
-  readonly run: () => Promise<GeminiHostedToolExecutionReturn>;
+  readonly run: () => Promise<HostedToolExecutionReturn>;
 }
 
-export interface GeminiHostedToolHistoryInvocation {
+export interface HostedToolHistoryInvocation {
   readonly toolType: string;
   readonly id?: string;
   readonly args?: Record<string, unknown>;
   readonly response?: Record<string, unknown>;
 }
 
-export type GeminiHostedToolHistoryExpansion = (
+export type HostedToolHistoryExpansion = (
   | { readonly callSource: 'replay' }
   | { readonly callSource: 'synthesized'; readonly synthesizedCall: { readonly id?: string; readonly args: Record<string, unknown> } }
 ) & {
   readonly response: Record<string, unknown>;
 };
 
-export interface GeminiHostedToolDispatchSpec {
+interface HostedToolDispatchSpec {
   readonly toolKeys: readonly (keyof GeminiGenerateContentToolGroup)[];
-  readonly toolTypes: readonly string[];
   buildFunctionDeclaration(toolName: string): GeminiGenerateContentFunctionDeclaration;
-  readonly createCollector?: () => GeminiHostedToolCandidateCollector;
+  readonly applyToCandidate: (candidate: GeminiGenerateContentCandidate) => GeminiGenerateContentCandidate;
   readonly dispatcher: (args: {
     readonly call: GeminiGenerateContentFunctionCall;
-    readonly loopState: GeminiHostedToolLoopState;
+    readonly loopState: HostedToolLoopState;
     readonly producer: StageScope<GatewayServices>;
-  }) => GeminiHostedToolSlot;
+  }) => HostedToolSlot;
 }
 
-type GeminiHostedToolPrepareResult =
+type HostedToolPrepareResult =
   | { readonly type: 'inactive' }
   | { readonly type: 'invalid-request'; readonly message: string }
   | {
     readonly type: 'active';
     readonly baseToolName: string;
     readonly consumedToolConfigKeys?: readonly (keyof GeminiGenerateContentToolConfig)[];
-    readonly expandHistoryInvocation?: (
-      invocation: GeminiHostedToolHistoryInvocation,
+    readonly expandHistoryInvocation: (
+      invocation: HostedToolHistoryInvocation,
       replay?: { readonly data: unknown },
-    ) => GeminiHostedToolHistoryExpansion | undefined;
-    readonly hosted?: GeminiHostedToolDispatchSpec;
+    ) => HostedToolHistoryExpansion | undefined;
+    readonly hosted?: HostedToolDispatchSpec;
   };
 
-interface GeminiHostedToolPrepareContext {
+interface HostedToolPrepareContext {
   readonly payload: GeminiGenerateContentPayload<TextValue>;
   readonly model: UpstreamModel;
-  readonly scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices };
 }
 
-export type GeminiHostedToolRegistration = (
-  context: GeminiHostedToolPrepareContext,
-) => GeminiHostedToolPrepareResult | Promise<GeminiHostedToolPrepareResult>;
+export type HostedToolRegistration = (
+  context: HostedToolPrepareContext,
+) => HostedToolPrepareResult;
 
-type ActiveHostedTool = Extract<GeminiHostedToolPrepareResult, { readonly type: 'active' }> & {
+type ActiveHostedTool = Extract<HostedToolPrepareResult, { readonly type: 'active' }> & {
   readonly toolName: string;
 };
 
-interface GeminiHostedToolReplayPayload {
+interface HostedToolReplayPayload {
   readonly v: 1;
   readonly toolType: string;
   readonly functionCall: GeminiGenerateContentFunctionCall;
@@ -147,7 +139,7 @@ interface GeminiHostedToolReplayPayload {
 
 const SERVER_TOOL_REPLAY_VERSION = 1;
 
-const isHostedToolReplayPayload = (value: unknown): value is GeminiHostedToolReplayPayload =>
+const isHostedToolReplayPayload = (value: unknown): value is HostedToolReplayPayload =>
   isJsonObject(value)
   && value.v === SERVER_TOOL_REPLAY_VERSION
   && typeof value.toolType === 'string'
@@ -156,11 +148,23 @@ const isHostedToolReplayPayload = (value: unknown): value is GeminiHostedToolRep
   && (value.upstreamThoughtSignature === undefined || typeof value.upstreamThoughtSignature === 'string');
 
 interface DispatchedSlot {
-  readonly toolName: string;
   readonly call: GeminiGenerateContentFunctionCall;
   readonly upstreamThoughtSignature?: string;
-  readonly slot: GeminiHostedToolSlot;
+  readonly slot: HostedToolSlot;
 }
+
+const abortedStreamError = (reason?: unknown): OperationStreamError =>
+  (reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
+
+const buildModelPartsFrame = (
+  parts: readonly GeminiGenerateContentPart[],
+  responseId: string | undefined,
+  modelVersion: string | undefined,
+): Result<GeminiGenerateContentStreamEvent, OperationStreamError> => ok({
+  ...(responseId !== undefined ? { responseId } : {}),
+  ...(modelVersion !== undefined ? { modelVersion } : {}),
+  candidates: [{ index: 0, content: { role: 'model', parts: [...parts] } }],
+});
 
 const resolveServerToolName = (
   baseName: string,
@@ -192,10 +196,7 @@ const resolveServerToolName = (
 const rewriteToolsAndConfig = (
   payload: GeminiGenerateContentPayload<TextValue>,
   active: readonly ActiveHostedTool[],
-): {
-  readonly payload: GeminiGenerateContentPayload<TextValue>;
-  readonly demoteForcedModeAfterFirstTurn: boolean;
-} => {
+): GeminiGenerateContentPayload<TextValue> => {
   const keysToStrip = new Set<string>();
   const helperDeclarations: GeminiGenerateContentFunctionDeclaration[] = [];
   const helperNames: string[] = [];
@@ -238,12 +239,13 @@ const rewriteToolsAndConfig = (
   }
 
   if (helperDeclarations.length > 0) {
-    const insertAt = firstReplacedGroupIndex === -1 ? rewrittenGroups.length : firstReplacedGroupIndex;
-    rewrittenGroups.splice(insertAt, 0, { functionDeclarations: helperDeclarations });
+    if (firstReplacedGroupIndex === -1) {
+      throw new Error('Hosted server-tool registration did not match any request tool');
+    }
+    rewrittenGroups.splice(firstReplacedGroupIndex, 0, { functionDeclarations: helperDeclarations });
   }
 
   let nextToolConfig = payload.toolConfig;
-  let demoteForcedModeAfterFirstTurn = false;
   if (nextToolConfig !== undefined) {
     const {
       functionCallingConfig: rawFcConfig,
@@ -254,26 +256,19 @@ const rewriteToolsAndConfig = (
     if (nextFcConfig !== undefined && helperNames.length > 0) {
       if (nextFcConfig.mode === 'NONE') {
         // `FunctionCallingConfig.Mode.NONE` suppresses client `functionDeclarations` while
-        // keeping server-side built-in tools callable. Retain all client declarations in
-        // `tools` so prompt-prefix caching stays intact, and restrict callable functions to
-        // shimmed server helpers via `VALIDATED` + `allowedFunctionNames` when client
-        // declarations are present.
-        // Reference: https://github.com/googleapis/googleapis/blob/bc7e3baa28fbb223fa93782e130260fab8205bfc/google/ai/generativelanguage/v1beta/content.proto#L481-L483
+        // keeping server-side built-in tools callable. Retain client declarations in `tools`
+        // for prompt-prefix caching and restrict callable functions to the shimmed helpers.
+        // https://github.com/googleapis/googleapis/blob/bc7e3baa28fbb223fa93782e130260fab8205bfc/google/ai/generativelanguage/v1beta/content.proto#L481-L483
         nextFcConfig = hasClientFunctionDeclarations
           ? { ...nextFcConfig, mode: 'VALIDATED', allowedFunctionNames: [...helperNames] }
           : undefined;
       } else if (nextFcConfig.mode === 'ANY' && !hasClientFunctionDeclarations) {
         nextFcConfig = undefined;
-      } else {
-        if (nextFcConfig.mode === 'ANY') {
-          demoteForcedModeAfterFirstTurn = true;
-        }
-        if (nextFcConfig.allowedFunctionNames !== undefined && nextFcConfig.allowedFunctionNames.length > 0) {
-          nextFcConfig = {
-            ...nextFcConfig,
-            allowedFunctionNames: [...new Set([...nextFcConfig.allowedFunctionNames, ...helperNames])],
-          };
-        }
+      } else if (nextFcConfig.allowedFunctionNames !== undefined && nextFcConfig.allowedFunctionNames.length > 0) {
+        nextFcConfig = {
+          ...nextFcConfig,
+          allowedFunctionNames: [...new Set([...nextFcConfig.allowedFunctionNames, ...helperNames])],
+        };
       }
     }
 
@@ -292,18 +287,12 @@ const rewriteToolsAndConfig = (
 
   const { tools: _prevTools, toolConfig: _prevToolConfig, ...restPayload } = payload;
   return {
-    payload: {
-      ...restPayload,
-      ...(rewrittenGroups.length > 0 ? { tools: rewrittenGroups } : {}),
-      ...(nextToolConfig !== undefined ? { toolConfig: nextToolConfig } : {}),
-    },
-    demoteForcedModeAfterFirstTurn,
+    ...restPayload,
+    ...(rewrittenGroups.length > 0 ? { tools: rewrittenGroups } : {}),
+    ...(nextToolConfig !== undefined ? { toolConfig: nextToolConfig } : {}),
   };
 };
 
-// Expands client-echoed `toolCall` / `toolResponse` server-tool invocation
-// parts (emitted when `toolConfig.includeServerSideToolInvocations === true`)
-// into standard `model` `functionCall` + `user` `functionResponse` turns.
 const expandServerToolHistory = async (
   contents: readonly GeminiGenerateContentContent<TextValue>[],
   active: readonly ActiveHostedTool[],
@@ -328,7 +317,7 @@ const expandServerToolHistory = async (
       continue;
     }
 
-    const decodedByPartIndex = new Map<number, GeminiHostedToolReplayPayload>();
+    const decodedByPartIndex = new Map<number, HostedToolReplayPayload>();
     await Promise.all(content.parts.map(async (part, index) => {
       if (typeof part.thoughtSignature !== 'string' || part.thoughtSignature === '') return;
       const decoded = await codec.decode(part.thoughtSignature);
@@ -339,9 +328,9 @@ const expandServerToolHistory = async (
       decodedByPartIndex.set(index, decoded);
     }));
 
-    const replayById = new Map<string, GeminiHostedToolReplayPayload>();
+    const replayById = new Map<string, HostedToolReplayPayload>();
     const wireResponseById = new Map<string, Record<string, unknown>>();
-    const unkeyedReplays: Array<{ readonly payload: GeminiHostedToolReplayPayload; used: boolean }> = [];
+    const unkeyedReplays: Array<{ readonly payload: HostedToolReplayPayload; used: boolean }> = [];
     for (const [index, part] of content.parts.entries()) {
       const decoded = decodedByPartIndex.get(index);
       const partId = part.toolResponse?.id ?? part.toolCall?.id;
@@ -360,7 +349,7 @@ const expandServerToolHistory = async (
       partIndex: number,
       id: string | undefined,
       toolType: string,
-    ): GeminiHostedToolReplayPayload | undefined => {
+    ): HostedToolReplayPayload | undefined => {
       const direct = decodedByPartIndex.get(partIndex);
       if (direct?.toolType === toolType) return direct;
       if (id !== undefined) {
@@ -376,8 +365,8 @@ const expandServerToolHistory = async (
     };
 
     const resolveExpansion = (
-      invocation: GeminiHostedToolHistoryInvocation,
-      replay: GeminiHostedToolReplayPayload | undefined,
+      invocation: HostedToolHistoryInvocation,
+      replay: HostedToolReplayPayload | undefined,
     ): {
       readonly functionCall: GeminiGenerateContentFunctionCall;
       readonly upstreamThoughtSignature?: string;
@@ -385,7 +374,7 @@ const expandServerToolHistory = async (
     } | undefined => {
       const toolReplay = replay === undefined ? undefined : { data: replay.data };
       for (const entry of active) {
-        const expansion = entry.expandHistoryInvocation?.(invocation, toolReplay);
+        const expansion = entry.expandHistoryInvocation(invocation, toolReplay);
         if (expansion === undefined) continue;
         if (expansion.callSource === 'replay') {
           if (replay === undefined) {
@@ -514,9 +503,7 @@ const expandServerToolHistory = async (
         continue;
       }
 
-      if (pendingResponses.length > 0) {
-        flushResponses();
-      }
+      flushResponses();
       pendingModelParts.push(part);
     }
 
@@ -532,17 +519,14 @@ interface TurnSummary {
   readonly dispatchedSlots: DispatchedSlot[];
   readonly pendingClientCalls: GeminiGenerateContentPart[];
   readonly pendingSignatureOnlyParts: GeminiGenerateContentPart[];
-  readonly sawServerToolCall: boolean;
-  readonly sawClientToolCall: boolean;
   readonly turnUsage: GeminiGenerateContentUsageMetadata | undefined;
   readonly lastResponseId: string | undefined;
   readonly lastModelVersion: string | undefined;
   readonly terminalCandidate: GeminiGenerateContentCandidate | undefined;
-  readonly promptFeedback: GeminiGenerateContentResult['promptFeedback'];
   readonly terminalStatus:
     | { readonly kind: 'finished' }
-    | { readonly kind: 'blocked' }
-    | { readonly kind: 'error'; readonly event: GeminiGenerateContentErrorResponse }
+    | { readonly kind: 'blocked'; readonly promptFeedback: NonNullable<GeminiGenerateContentResult['promptFeedback']> }
+    | { readonly kind: 'error' }
     | { readonly kind: 'stream-error'; readonly error: OperationStreamError }
     | { readonly kind: 'incomplete-stream' };
 }
@@ -552,8 +536,8 @@ const isSignatureOnlyPart = (part: GeminiGenerateContentPart): boolean =>
 
 const consumeTurnStreaming = async function* (args: {
   readonly reader: StreamReader<GeminiGenerateContentStreamEvent, OperationStreamError>;
-  readonly dispatchers: ReadonlyMap<string, GeminiHostedToolDispatchSpec['dispatcher']>;
-  readonly loopState: GeminiHostedToolLoopState;
+  readonly dispatchers: ReadonlyMap<string, HostedToolDispatchSpec['dispatcher']>;
+  readonly loopState: HostedToolLoopState;
   readonly producer: StageScope<GatewayServices>;
 }): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>, TurnSummary> {
   const { reader, dispatchers, loopState, producer } = args;
@@ -561,36 +545,32 @@ const consumeTurnStreaming = async function* (args: {
   const dispatchedSlots: DispatchedSlot[] = [];
   const pendingClientCalls: GeminiGenerateContentPart[] = [];
   const pendingSignatureOnlyParts: GeminiGenerateContentPart[] = [];
-  let sawServerToolCall = false;
-  let sawClientToolCall = false;
   let turnUsage: GeminiGenerateContentUsageMetadata | undefined;
   let lastResponseId: string | undefined;
   let lastModelVersion: string | undefined;
   let terminalCandidate: GeminiGenerateContentCandidate | undefined;
-  let promptFeedback: GeminiGenerateContentResult['promptFeedback'];
-  let errorEvent: GeminiGenerateContentErrorResponse | undefined;
+  let sawErrorEvent = false;
+
+  const finish = (terminalStatus: TurnSummary['terminalStatus']): TurnSummary => ({
+    rawModelParts,
+    dispatchedSlots,
+    pendingClientCalls,
+    pendingSignatureOnlyParts,
+    turnUsage,
+    lastResponseId,
+    lastModelVersion,
+    terminalCandidate,
+    terminalStatus,
+  });
 
   for await (const item of reader) {
     if (!item.ok) {
-      return {
-        rawModelParts,
-        dispatchedSlots,
-        pendingClientCalls,
-        pendingSignatureOnlyParts,
-        sawServerToolCall,
-        sawClientToolCall,
-        turnUsage,
-        lastResponseId,
-        lastModelVersion,
-        terminalCandidate,
-        promptFeedback,
-        terminalStatus: { kind: 'stream-error', error: item.error },
-      };
+      return finish({ kind: 'stream-error', error: item.error });
     }
 
     const event = item.value;
     if (isGeminiGenerateContentErrorEvent(event)) {
-      errorEvent = event;
+      sawErrorEvent = true;
       yield item;
       continue;
     }
@@ -598,23 +578,9 @@ const consumeTurnStreaming = async function* (args: {
     if (event.responseId !== undefined) lastResponseId = event.responseId;
     if (event.modelVersion !== undefined) lastModelVersion = event.modelVersion;
     if (event.usageMetadata !== undefined) turnUsage = event.usageMetadata;
-    if (event.promptFeedback !== undefined) promptFeedback = event.promptFeedback;
 
     if (event.promptFeedback !== undefined && isGeminiGenerateContentPromptBlockReason(event.promptFeedback.blockReason)) {
-      return {
-        rawModelParts,
-        dispatchedSlots,
-        pendingClientCalls,
-        pendingSignatureOnlyParts,
-        sawServerToolCall,
-        sawClientToolCall,
-        turnUsage,
-        lastResponseId,
-        lastModelVersion,
-        terminalCandidate,
-        promptFeedback,
-        terminalStatus: { kind: 'blocked' },
-      };
+      return finish({ kind: 'blocked', promptFeedback: event.promptFeedback });
     }
 
     const emitParts: GeminiGenerateContentPart[] = [];
@@ -628,14 +594,12 @@ const consumeTurnStreaming = async function* (args: {
         if (part.functionCall !== undefined) {
           const dispatcher = dispatchers.get(part.functionCall.name);
           if (dispatcher !== undefined) {
-            sawServerToolCall = true;
             const slot = dispatcher({
               call: part.functionCall,
               loopState,
               producer,
             });
             dispatchedSlots.push({
-              toolName: part.functionCall.name,
               call: part.functionCall,
               ...(typeof part.thoughtSignature === 'string' && part.thoughtSignature.length > 0
                 ? { upstreamThoughtSignature: part.thoughtSignature }
@@ -643,7 +607,6 @@ const consumeTurnStreaming = async function* (args: {
               slot,
             });
           } else {
-            sawClientToolCall = true;
             pendingClientCalls.push(part);
           }
           continue;
@@ -660,7 +623,7 @@ const consumeTurnStreaming = async function* (args: {
       const { content: _content, ...candidateMeta } = candidate;
       if (Object.keys(candidateMeta).length > 0) {
         terminalCandidate = {
-          ...(terminalCandidate ?? { index: 0 }),
+          ...terminalCandidate,
           ...candidateMeta,
           index: 0,
         };
@@ -668,89 +631,22 @@ const consumeTurnStreaming = async function* (args: {
     }
 
     if (emitParts.length > 0) {
-      yield ok({
-        ...(lastResponseId !== undefined ? { responseId: lastResponseId } : {}),
-        ...(lastModelVersion !== undefined ? { modelVersion: lastModelVersion } : {}),
-        candidates: [{ index: 0, content: { role: 'model', parts: emitParts } }],
-      });
+      yield buildModelPartsFrame(emitParts, lastResponseId, lastModelVersion);
     }
   }
 
-  if (producer.signal.aborted && errorEvent === undefined && !isGeminiGenerateContentTerminalFinishReason(terminalCandidate?.finishReason)) {
-    const signal = producer.signal;
-    return {
-      rawModelParts,
-      dispatchedSlots,
-      pendingClientCalls,
-      pendingSignatureOnlyParts,
-      sawServerToolCall,
-      sawClientToolCall,
-      turnUsage,
-      lastResponseId,
-      lastModelVersion,
-      terminalCandidate,
-      promptFeedback,
-      terminalStatus: {
-        kind: 'stream-error',
-        error: signal.reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason: signal.reason },
-      },
-    };
-  }
-
-  if (errorEvent !== undefined) {
-    return {
-      rawModelParts,
-      dispatchedSlots,
-      pendingClientCalls,
-      pendingSignatureOnlyParts,
-      sawServerToolCall,
-      sawClientToolCall,
-      turnUsage,
-      lastResponseId,
-      lastModelVersion,
-      terminalCandidate,
-      promptFeedback,
-      terminalStatus: { kind: 'error', event: errorEvent },
-    };
+  if (sawErrorEvent) {
+    return finish({ kind: 'error' });
   }
 
   if (!isGeminiGenerateContentTerminalFinishReason(terminalCandidate?.finishReason)) {
-    return {
-      rawModelParts,
-      dispatchedSlots,
-      pendingClientCalls,
-      pendingSignatureOnlyParts,
-      sawServerToolCall,
-      sawClientToolCall,
-      turnUsage,
-      lastResponseId,
-      lastModelVersion,
-      terminalCandidate,
-      promptFeedback,
-      terminalStatus: { kind: 'incomplete-stream' },
-    };
+    return finish({ kind: 'incomplete-stream' });
   }
 
-  return {
-    rawModelParts,
-    dispatchedSlots,
-    pendingClientCalls,
-    pendingSignatureOnlyParts,
-    sawServerToolCall,
-    sawClientToolCall,
-    turnUsage,
-    lastResponseId,
-    lastModelVersion,
-    terminalCandidate,
-    promptFeedback,
-    terminalStatus: { kind: 'finished' },
-  };
+  return finish({ kind: 'finished' });
 };
 
-const abortedStreamErrorFromSignal = (signal: AbortSignal): OperationStreamError =>
-  (signal.reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason: signal.reason });
-
-const HOSTED_TOOL_REGISTRATIONS: readonly GeminiHostedToolRegistration[] = [
+const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
   googleSearchHostedTool,
   urlContextHostedTool,
 ];
@@ -758,7 +654,7 @@ const HOSTED_TOOL_REGISTRATIONS: readonly GeminiHostedToolRegistration[] = [
 const prepareHostedToolsRequest = async (
   payload: GeminiGenerateContentPayload<TextValue>,
   model: UpstreamModel,
-  scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
+  services: GatewayServices,
 ): Promise<
   | { readonly kind: 'inactive' }
   | { readonly kind: 'error'; readonly error: Err<OperationError<GeminiGenerateContentErrorResponse>> }
@@ -767,14 +663,13 @@ const prepareHostedToolsRequest = async (
     readonly active: readonly ActiveHostedTool[];
     readonly replayCodec: SidecarCodec;
     readonly payload: GeminiGenerateContentPayload<TextValue>;
-    readonly demoteForcedModeAfterFirstTurn: boolean;
     readonly includeServerSideToolInvocations: boolean;
   }
 > => {
-  const preparedTools: Array<Extract<GeminiHostedToolPrepareResult, { readonly type: 'active' }>> = [];
+  const preparedTools: Array<Extract<HostedToolPrepareResult, { readonly type: 'active' }>> = [];
 
   for (const register of HOSTED_TOOL_REGISTRATIONS) {
-    const result = await register({ payload, model, scope });
+    const result = register({ payload, model });
     if (result.type === 'inactive') continue;
     if (result.type === 'invalid-request') {
       return {
@@ -796,8 +691,8 @@ const prepareHostedToolsRequest = async (
   }
 
   const includeServerSideToolInvocations = payload.toolConfig?.includeServerSideToolInvocations === true;
-  const { payload: rewrittenPayload, demoteForcedModeAfterFirstTurn } = rewriteToolsAndConfig(payload, active);
-  const replayCodec = sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.GeminiGenerateContentHostedToolCall);
+  const rewrittenPayload = rewriteToolsAndConfig(payload, active);
+  const replayCodec = sidecarCodecFactoryFor(services.auth).codecFor(SidecarDomain.GeminiGenerateContentHostedToolCall);
   const expandedContents = await expandServerToolHistory(rewrittenPayload.contents ?? [], active, replayCodec);
 
   return {
@@ -805,23 +700,19 @@ const prepareHostedToolsRequest = async (
     active,
     replayCodec,
     payload: { ...rewrittenPayload, contents: expandedContents },
-    demoteForcedModeAfterFirstTurn,
     includeServerSideToolInvocations,
   };
 };
 
-export const rewriteGeminiHostedToolsPayload = async (
+export const rewriteGeminiGenerateContentHostedToolsPayload = async (
   payload: GeminiGenerateContentPayload<TextValue>,
   model: UpstreamModel,
-  scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
-): Promise<
-  | { readonly ok: true; readonly payload: GeminiGenerateContentPayload<TextValue> }
-  | { readonly ok: false; readonly error: Err<OperationError<GeminiGenerateContentErrorResponse>> }
-> => {
-  const prepared = await prepareHostedToolsRequest(payload, model, scope);
-  if (prepared.kind === 'inactive') return { ok: true, payload };
-  if (prepared.kind === 'error') return { ok: false, error: prepared.error };
-  return { ok: true, payload: prepared.payload };
+  services: GatewayServices,
+): Promise<Result<GeminiGenerateContentPayload<TextValue>, OperationError<GeminiGenerateContentErrorResponse>>> => {
+  const prepared = await prepareHostedToolsRequest(payload, model, services);
+  if (prepared.kind === 'inactive') return ok(payload);
+  if (prepared.kind === 'error') return prepared.error;
+  return ok(prepared.payload);
 };
 
 const demoteForcedToolConfig = (
@@ -865,9 +756,7 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
     response: required<ProtocolOperationResult<'geminiGenerateContent'>>(),
   },
   execute: async (req, scope) => {
-    if (req.model.kind !== 'chat') return await scope.next(req);
-
-    const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope);
+    const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope.services);
     if (prepared.kind === 'inactive') return await scope.next(req);
     if (prepared.kind === 'error') {
       return { response: prepared.error };
@@ -877,22 +766,24 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
       active,
       replayCodec,
       payload: turn1Payload,
-      demoteForcedModeAfterFirstTurn,
       includeServerSideToolInvocations,
     } = prepared;
-    const turn1Req = { ...req, payload: turn1Payload };
+    const { payload: _origPayload, ...nextReqBase } = req;
+    const turn1Req = { ...nextReqBase, payload: turn1Payload };
 
     const hostedActive = active.filter(
-      (entry): entry is ActiveHostedTool & { readonly hosted: GeminiHostedToolDispatchSpec } =>
+      (entry): entry is ActiveHostedTool & { readonly hosted: HostedToolDispatchSpec } =>
         entry.hosted !== undefined,
     );
     if (hostedActive.length === 0) {
       return await scope.next(turn1Req);
     }
 
-    const dispatchers = new Map<string, GeminiHostedToolDispatchSpec['dispatcher']>();
+    const dispatchers = new Map<string, HostedToolDispatchSpec['dispatcher']>();
+    const candidateAppliers: Array<HostedToolDispatchSpec['applyToCandidate']> = [];
     for (const entry of hostedActive) {
       dispatchers.set(entry.toolName, entry.hosted.dispatcher);
+      candidateAppliers.push(entry.hosted.applyToCandidate);
     }
 
     const firstRes = await scope.next(turn1Req);
@@ -902,7 +793,7 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
 
     const wrappedStream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>> {
-        let currentReader: StreamReader<GeminiGenerateContentStreamEvent, OperationStreamError> | null = producer.open(firstStream);
+        let activeTurnReader = producer.open(firstStream);
         let currentNextCall: Promise<unknown> | null = null;
         const cancelNextCall = (): void => {
           if (currentNextCall === null) return;
@@ -910,30 +801,20 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
           currentNextCall = null;
         };
 
-        const collectors: GeminiHostedToolCandidateCollector[] = [];
-        const collectorByToolName = new Map<string, GeminiHostedToolCandidateCollector>();
-        for (const entry of hostedActive) {
-          const collector = entry.hosted.createCollector?.();
-          if (collector === undefined) continue;
-          collectors.push(collector);
-          collectorByToolName.set(entry.toolName, collector);
-        }
-        const loopState: GeminiHostedToolLoopState = { iterationCount: 1 };
+        const loopState: HostedToolLoopState = { iterationCount: 1 };
         let accumulatedUsage: GeminiGenerateContentUsageMetadata | undefined;
         let currentPayload = turn1Payload;
         let lastResponseId: string | undefined;
         let lastModelVersion: string | undefined;
 
-        const emitTerminalFrame = (
+        const buildTerminalFrame = (
           candidate: GeminiGenerateContentCandidate | undefined,
           promptFeedback?: GeminiGenerateContentResult['promptFeedback'],
         ): Result<GeminiGenerateContentStreamEvent, OperationStreamError> => {
-          let mergedCandidate: GeminiGenerateContentCandidate | undefined = candidate === undefined
-            ? undefined
-            : { ...candidate, index: candidate.index ?? 0 };
+          let mergedCandidate = candidate;
           if (mergedCandidate !== undefined) {
-            for (const collector of collectors) {
-              mergedCandidate = collector.applyToCandidate(mergedCandidate);
+            for (const applyToCandidate of candidateAppliers) {
+              mergedCandidate = applyToCandidate(mergedCandidate);
             }
           }
           return ok({
@@ -947,7 +828,6 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
 
         try {
           while (true) {
-            const activeTurnReader = currentReader!;
             let turn: TurnSummary;
             try {
               turn = yield* consumeTurnStreaming({
@@ -957,9 +837,10 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
                 producer,
               });
             } finally {
+              // Cancel the active downstream call before discarding the stream reader
+              // so upstream I/O observes `signal.aborted` before teardown drains.
               cancelNextCall();
               activeTurnReader.discard();
-              currentReader = null;
             }
 
             if (turn.lastResponseId !== undefined) lastResponseId = turn.lastResponseId;
@@ -969,7 +850,7 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
             if (turn.terminalStatus.kind === 'stream-error') {
               const streamErr = turn.terminalStatus.error;
               if (isAbortedOperationStreamError(streamErr) || producer.signal.aborted) {
-                yield err(streamErr);
+                yield err(isAbortedOperationStreamError(streamErr) ? streamErr : abortedStreamError(producer.signal.reason));
                 return;
               }
               yield ok(
@@ -982,7 +863,7 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
             }
 
             if (producer.signal.aborted) {
-              yield err(abortedStreamErrorFromSignal(producer.signal));
+              yield err(abortedStreamError(producer.signal.reason));
               return;
             }
 
@@ -991,7 +872,7 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
             }
 
             if (turn.terminalStatus.kind === 'blocked') {
-              yield emitTerminalFrame(undefined, turn.promptFeedback);
+              yield buildTerminalFrame(undefined, turn.terminalStatus.promptFeedback);
               return;
             }
 
@@ -1005,40 +886,17 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
               return;
             }
 
-            if (!turn.sawServerToolCall) {
-              if (turn.pendingClientCalls.length > 0 || turn.pendingSignatureOnlyParts.length > 0) {
-                yield ok({
-                  ...(lastResponseId !== undefined ? { responseId: lastResponseId } : {}),
-                  ...(lastModelVersion !== undefined ? { modelVersion: lastModelVersion } : {}),
-                  candidates: [{
-                    index: 0,
-                    content: {
-                      role: 'model',
-                      parts: [...turn.pendingClientCalls, ...turn.pendingSignatureOnlyParts],
-                    },
-                  }],
-                });
-              }
-              yield emitTerminalFrame(turn.terminalCandidate);
-              return;
-            }
-
             const functionResponseParts: GeminiGenerateContentPart<TextValue>[] = [];
             const serverToolCallParts: GeminiGenerateContentPart[] = [];
             const serverToolResponseParts: GeminiGenerateContentPart[] = [];
 
-            for (const { toolName, call, upstreamThoughtSignature, slot } of turn.dispatchedSlots) {
+            for (const { call, upstreamThoughtSignature, slot } of turn.dispatchedSlots) {
               const outcome = await slot.run();
               if ('aborted' in outcome) {
-                const abortedErr: OperationStreamError = outcome.reason === undefined
-                  ? { kind: 'aborted' }
-                  : { kind: 'aborted', reason: outcome.reason };
-                yield err(abortedErr);
+                yield err(abortedStreamError(outcome.reason));
                 return;
               }
-              if (outcome.metadata !== undefined) {
-                collectorByToolName.get(toolName)?.record(outcome.metadata);
-              }
+              outcome.commitMetadata?.();
               functionResponseParts.push({
                 functionResponse: {
                   name: call.name,
@@ -1053,7 +911,7 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
                   toolType: outcome.toolType,
                   functionCall: call,
                   ...(upstreamThoughtSignature !== undefined ? { upstreamThoughtSignature } : {}),
-                  ...(outcome.replayData !== undefined ? { data: outcome.replayData } : {}),
+                  data: outcome.replayData,
                 });
                 serverToolCallParts.push({
                   toolCall: {
@@ -1066,7 +924,7 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
                   toolResponse: {
                     toolType: outcome.toolType,
                     id: slot.id,
-                    ...(outcome.toolResponse !== undefined ? { response: outcome.toolResponse } : {}),
+                    response: outcome.toolResponse,
                   },
                   thoughtSignature: encodedReplay,
                 });
@@ -1076,45 +934,26 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
             // Emit all server `toolCall` parts before their `toolResponse`
             // parts in separate frames, matching Gemini's streaming wire order.
             if (serverToolCallParts.length > 0) {
-              yield ok({
-                ...(lastResponseId !== undefined ? { responseId: lastResponseId } : {}),
-                ...(lastModelVersion !== undefined ? { modelVersion: lastModelVersion } : {}),
-                candidates: [{ index: 0, content: { role: 'model', parts: serverToolCallParts } }],
-              });
+              yield buildModelPartsFrame(serverToolCallParts, lastResponseId, lastModelVersion);
             }
             if (serverToolResponseParts.length > 0) {
-              yield ok({
-                ...(lastResponseId !== undefined ? { responseId: lastResponseId } : {}),
-                ...(lastModelVersion !== undefined ? { modelVersion: lastModelVersion } : {}),
-                candidates: [{ index: 0, content: { role: 'model', parts: serverToolResponseParts } }],
-              });
+              yield buildModelPartsFrame(serverToolResponseParts, lastResponseId, lastModelVersion);
             }
 
-            if (turn.sawClientToolCall) {
-              if (turn.pendingClientCalls.length > 0 || turn.pendingSignatureOnlyParts.length > 0) {
-                yield ok({
-                  ...(lastResponseId !== undefined ? { responseId: lastResponseId } : {}),
-                  ...(lastModelVersion !== undefined ? { modelVersion: lastModelVersion } : {}),
-                  candidates: [{
-                    index: 0,
-                    content: {
-                      role: 'model',
-                      parts: [...turn.pendingClientCalls, ...turn.pendingSignatureOnlyParts],
-                    },
-                  }],
-                });
+            if (turn.dispatchedSlots.length === 0 || turn.pendingClientCalls.length > 0) {
+              const trailingParts = [...turn.pendingClientCalls, ...turn.pendingSignatureOnlyParts];
+              if (trailingParts.length > 0) {
+                yield buildModelPartsFrame(trailingParts, lastResponseId, lastModelVersion);
               }
-              yield emitTerminalFrame(turn.terminalCandidate);
+              yield buildTerminalFrame(turn.terminalCandidate);
               return;
             }
 
-            const basePayload = demoteForcedModeAfterFirstTurn
-              ? demoteForcedToolConfig(currentPayload)
-              : currentPayload;
+            const basePayload = demoteForcedToolConfig(currentPayload);
             const nextPayload: GeminiGenerateContentPayload<TextValue> = {
               ...basePayload,
               contents: [
-                ...(basePayload.contents ?? []),
+                ...basePayload.contents,
                 { role: 'model', parts: turn.rawModelParts as GeminiGenerateContentPart<TextValue>[] },
                 { role: 'user', parts: functionResponseParts },
               ],
@@ -1124,17 +963,17 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
             loopState.iterationCount += 1;
 
             if (producer.signal.aborted) {
-              yield err(abortedStreamErrorFromSignal(producer.signal));
+              yield err(abortedStreamError(producer.signal.reason));
               return;
             }
 
-            const nextCall = producer.next({ ...turn1Req, payload: nextPayload });
+            const nextCall = producer.next({ ...nextReqBase, payload: nextPayload });
             currentNextCall = nextCall;
             const nextRes = await nextCall;
 
             if (producer.signal.aborted) {
               cancelNextCall();
-              yield err(abortedStreamErrorFromSignal(producer.signal));
+              yield err(abortedStreamError(producer.signal.reason));
               return;
             }
 
@@ -1152,16 +991,10 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
               return;
             }
 
-            currentReader = producer.open(nextRes.response.value.body);
+            activeTurnReader = producer.open(nextRes.response.value.body);
           }
         } finally {
-          // Cancel the active downstream call before discarding the stream reader
-          // so upstream I/O observes `signal.aborted` before teardown drains.
           cancelNextCall();
-          if (currentReader !== null) {
-            currentReader.discard();
-            currentReader = null;
-          }
         }
       })(), { moveResources: [firstStream] });
 

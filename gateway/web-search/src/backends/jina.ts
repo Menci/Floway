@@ -1,4 +1,4 @@
-import { normalizeDomainList } from '../domain-normalize.ts';
+import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
   type WebSearchFetchPageRequest,
@@ -9,7 +9,6 @@ import {
   type WebSearchImageResult,
 } from '../types.ts';
 import {
-  extractUrlHostname,
   extractWebSearchBackendErrorMessage,
   fetchWithRetry,
   httpStatusToErrorCode,
@@ -38,9 +37,9 @@ const JINA_SEARCH_MAX_TOKENS_PER_RESULT = 500;
 // Hard cap on Jina's `count` query param (validated server-side as 0..20).
 const JINA_SEARCH_MAX_COUNT = 20;
 
-// Exact language codes accepted by Jina's `hl` validator.
+// Non-novelty language codes accepted by Jina's exact-match `hl` validator (omitting the 5 `xx-*` entries).
 // https://github.com/jina-ai/reader/blob/a9c8d46c1e4f8a2f4a4fe19e0f154c115d2aa974/src/3rd-party/serper-search.ts#L7
-// https://github.com/jina-ai/reader/blob/a9c8d46c1e4f8a2f4a4fe19e0f154c115d2aa974/src/api/searcher.ts#L120
+// https://github.com/jina-ai/reader/blob/a9c8d46c1e4f8a2f4a4fe19e0f154c115d2aa974/src/api/searcher.ts#L121
 const JINA_WORLD_LANGUAGES: ReadonlySet<string> = new Set([
   'af', 'ak', 'sq', 'am', 'ar', 'hy', 'az', 'eu', 'be', 'bem', 'bn', 'bh', 'bs', 'br', 'bg', 'km',
   'ca', 'chr', 'ny', 'zh-cn', 'zh-tw', 'co', 'hr', 'cs', 'da', 'nl', 'en', 'eo', 'et', 'ee', 'fo',
@@ -55,9 +54,8 @@ const JINA_WORLD_LANGUAGES: ReadonlySet<string> = new Set([
 ]);
 
 const toJinaLanguage = (language: string | undefined): string | undefined => {
-  if (typeof language !== 'string') return undefined;
+  if (language === undefined) return undefined;
   const normalized = language.trim().replace(/_/g, '-').toLowerCase();
-  if (normalized.length === 0) return undefined;
   if (normalized === 'sr-me') return 'sr-ME';
   if (normalized === 'zh' || normalized === 'zh-hans' || normalized.startsWith('zh-hans-') || normalized === 'zh-cn' || normalized === 'zh-sg') {
     return 'zh-cn';
@@ -68,7 +66,7 @@ const toJinaLanguage = (language: string | undefined): string | undefined => {
   if (normalized === 'he' || normalized.startsWith('he-')) return 'iw';
   if (JINA_WORLD_LANGUAGES.has(normalized)) return normalized;
   const primary = normalized.split('-')[0];
-  return primary && JINA_WORLD_LANGUAGES.has(primary) ? primary : undefined;
+  return JINA_WORLD_LANGUAGES.has(primary) ? primary : undefined;
 };
 
 const normalizeImageSearchResult = (value: unknown): WebSearchImageResult | null => {
@@ -208,11 +206,11 @@ const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, 
 export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: typeof fetch }): WebSearchBackend => {
   const httpFetch = deps?.fetch ?? fetch;
 
-  const runJinaVariant = async (
+  const runSearch = async (
     query: string,
     request: WebSearchBackendRequest,
     limit: number,
-    variant: 'web' | 'images',
+    searchType: 'web' | 'images',
   ): Promise<
     | { readonly type: 'ok'; readonly data: unknown[] }
     | Extract<WebSearchBackendResult, { readonly type: 'error' }>
@@ -225,7 +223,7 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
       q: query,
       count: String(limit),
     });
-    if (variant === 'images') {
+    if (searchType === 'images') {
       params.set('type', 'images');
     }
     const country = request.userLocation?.country?.trim();
@@ -295,14 +293,11 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
 
     const wantWeb = request.searchTypes?.web ?? true;
     const wantImages = request.searchTypes?.images ?? false;
-    if (!wantWeb && !wantImages) {
-      return { type: 'ok', results: [] };
-    }
 
     const limit = Math.min(request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT, JINA_SEARCH_MAX_COUNT);
     const [webOutcome, imageOutcome] = await Promise.all([
-      wantWeb ? runJinaVariant(validatedQuery.query, request, limit, 'web') : undefined,
-      wantImages ? runJinaVariant(validatedQuery.query, request, limit, 'images') : undefined,
+      wantWeb ? runSearch(validatedQuery.query, request, limit, 'web') : undefined,
+      wantImages ? runSearch(validatedQuery.query, request, limit, 'images') : undefined,
     ]);
 
     if (webOutcome?.type === 'error') return webOutcome;

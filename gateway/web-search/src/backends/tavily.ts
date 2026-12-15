@@ -1,4 +1,4 @@
-import { normalizeDomainList } from '../domain-normalize.ts';
+import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
   type WebSearchFetchPageRequest,
@@ -10,12 +10,10 @@ import {
   type WebSearchImageResult,
 } from '../types.ts';
 import {
-  extractUrlHostname,
   extractWebSearchBackendErrorMessage,
   httpStatusToErrorCode,
-  parseIsoDateMs,
   resolveFetchPageMaxBytes,
-  toIsoDateYmd,
+  resolveWebSearchDateFilter,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
 } from './shared.ts';
@@ -52,7 +50,8 @@ const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type
 
 // https://docs.tavily.com/documentation/api-reference/endpoint/search
 const collectTavilyImages = (
-  payload: Record<string, unknown>,
+  results: readonly unknown[],
+  rawImages: unknown,
   limit: number,
 ): WebSearchImageResult[] => {
   const images: WebSearchImageResult[] = [];
@@ -93,24 +92,22 @@ const collectTavilyImages = (
   };
 
   // Prefer per-result images first because they carry the hosting page URL and title.
-  if (Array.isArray(payload.results)) {
-    for (const rawResult of payload.results) {
-      if (!isJsonObject(rawResult) || !Array.isArray(rawResult.images)) continue;
-      const sourceUrl = typeof rawResult.url === 'string' ? rawResult.url : undefined;
-      const title = typeof rawResult.title === 'string' && rawResult.title.trim().length > 0
-        ? rawResult.title.trim()
-        : undefined;
-      for (const entry of rawResult.images) {
-        readImageEntry(entry, {
-          ...(sourceUrl !== undefined ? { sourceUrl } : {}),
-          ...(title !== undefined ? { title } : {}),
-        });
-      }
+  for (const rawResult of results) {
+    if (!isJsonObject(rawResult) || !Array.isArray(rawResult.images)) continue;
+    const sourceUrl = typeof rawResult.url === 'string' ? rawResult.url : undefined;
+    const title = typeof rawResult.title === 'string' && rawResult.title.trim().length > 0
+      ? rawResult.title.trim()
+      : undefined;
+    for (const entry of rawResult.images) {
+      readImageEntry(entry, {
+        ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+        ...(title !== undefined ? { title } : {}),
+      });
     }
   }
 
-  if (Array.isArray(payload.images)) {
-    for (const entry of payload.images) {
+  if (Array.isArray(rawImages)) {
+    for (const entry of rawImages) {
       readImageEntry(entry);
     }
   }
@@ -165,27 +162,14 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       body.include_image_descriptions = true;
     }
 
-    // Tavily supports either exact `start_date`/`end_date` (`YYYY-MM-DD`) or
-    // relative `time_range` (`day`/`week`/`month`/`year`), not both at once.
-    // `language` and `userLocation.coordinates` have no Tavily counterpart and are omitted.
+    // Tavily accepts either `start_date`/`end_date` or `time_range`, not both at once.
     // https://docs.tavily.com/documentation/api-reference/endpoint/search
-    const afterMs = parseIsoDateMs(request.publishedAfter);
-    const beforeMs = parseIsoDateMs(request.publishedBefore);
-    const hasExactRange = (afterMs !== undefined || beforeMs !== undefined)
-      && (afterMs === undefined || beforeMs === undefined || afterMs <= beforeMs);
-    if (hasExactRange) {
-      const startDate = toIsoDateYmd(request.publishedAfter);
-      const endDate = toIsoDateYmd(request.publishedBefore);
-      if (startDate !== undefined) body.start_date = startDate;
-      if (endDate !== undefined) body.end_date = endDate;
-    } else if (request.recencyDays !== undefined) {
-      body.time_range = request.recencyDays <= 1
-        ? 'day'
-        : request.recencyDays <= 7
-          ? 'week'
-          : request.recencyDays <= 30
-            ? 'month'
-            : 'year';
+    const dateFilter = resolveWebSearchDateFilter(request);
+    if (dateFilter?.kind === 'range') {
+      if (dateFilter.afterMs !== undefined) body.start_date = new Date(dateFilter.afterMs).toISOString().slice(0, 10);
+      if (dateFilter.beforeMs !== undefined) body.end_date = new Date(dateFilter.beforeMs).toISOString().slice(0, 10);
+    } else if (dateFilter?.kind === 'relative') {
+      body.time_range = dateFilter.range;
     }
 
     try {
@@ -245,7 +229,7 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       const results = wantWeb
         ? payload.results.map(normalizeResult).filter((entry): entry is NonNullable<typeof entry> => entry !== null).slice(0, limit)
         : [];
-      const images = wantImages ? collectTavilyImages(payload, limit) : undefined;
+      const images = wantImages ? collectTavilyImages(payload.results, payload.images, limit) : undefined;
 
       return {
         type: 'ok',
