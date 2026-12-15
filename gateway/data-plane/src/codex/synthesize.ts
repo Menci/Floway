@@ -138,13 +138,16 @@ const applyReasoning = (
   // From 0.151.0 Codex honors model-specific mappings and resolves Persistent.
   // https://github.com/openai/codex/blob/rust-v0.150.0/codex-rs/core/src/client.rs#L179-L184
   // https://github.com/openai/codex/blob/rust-v0.151.0/codex-rs/core/src/client.rs#L182-L215
-  const supportsModelEfforts = clientVersion !== undefined && meetsCodexMinimum(clientVersion, '0.151.0');
-  const ultraFallback = supportsModelEfforts ? thinking.at(-1)?.effort : thinking.find(level => level.effort === 'max')?.effort;
-  const ultra = ultraFallback === undefined ? undefined : ultraReasoningLevel;
+  const legacy = clientVersion !== undefined && !meetsCodexMinimum(clientVersion, '0.151.0');
+  const ultraFallback = legacy ? thinking.find(level => level.effort === 'max')?.effort : thinking.at(-1)?.effort;
+  // A standalone catalog entry carries its own preset. For a versioned
+  // request only the exact client snapshot can establish Ultra support.
+  const ultraPreset = ultraReasoningLevel ?? (clientVersion === undefined ? levels.find(level => level.effort === 'ultra') : undefined);
+  const ultra = ultraFallback === undefined ? undefined : ultraPreset;
 
   // Persistent needs a native Responses route accepting "disabled" on every reachable target.
   // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
-  const persistent = supportsModelEfforts && compatible && model.endpoints.openaiResponses !== undefined
+  const persistent = clientVersion !== undefined && !legacy && compatible && model.endpoints.openaiResponses !== undefined
     && !model.aliasedFrom?.targets.some(target => target.rules.reasoning?.effort !== undefined)
     && upstreams.length > 0 && upstreams.every(upstream => upstream.endpoints.openaiResponses !== undefined
       && upstream.supportsDisabledReasoning === true);
@@ -167,7 +170,7 @@ const applyReasoning = (
     const mapped = entry.multi_agent_reasoning_effort === null
       ? (wire.find(level => level.effort === 'max') ?? supported.findLast(level => level.effort !== 'ultra'))?.effort
       : entry.multi_agent_reasoning_effort;
-    if (!supportsModelEfforts || !thinking.some(level => level.effort === mapped)) entry.multi_agent_reasoning_effort = ultraFallback;
+    if (legacy || !thinking.some(level => level.effort === mapped)) entry.multi_agent_reasoning_effort = ultraFallback;
   }
 
   if (registry !== undefined) entry.default_reasoning_level = registry.default;

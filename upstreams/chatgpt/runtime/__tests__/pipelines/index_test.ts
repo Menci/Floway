@@ -237,25 +237,15 @@ const errorJson = (status: number, body: unknown, extraHeaders: Record<string, s
   new Response(JSON.stringify(body), { status, headers: new Headers({ 'content-type': 'application/json', ...extraHeaders }) });
 
 describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', () => {
-  test.each(['ultra', 'persistent'])('rejects raw Codex %s before dispatch', async effort => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());
+  test.each(['ultra', 'persistent'])('leaves validation of an explicit %s effort to ChatGPT', async effort => {
+    const error = { error: { type: 'invalid_request_error', message: `Unsupported effort ${effort}` } };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(400, error));
     const { response } = await runOp('openaiResponses', {
       model, action: 'generate', payload: { input: [], reasoning: { effort } },
     });
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(response.response).toMatchObject({
-      ok: false, error: { kind: 'protocol', head: { status: 400 }, error: { error: { type: 'invalid_request_error' } } },
-    });
-  });
-
-  test('rejects unresolved effort updates on compact without dialing', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(compactJsonResponse());
-    const { response } = await runOp('openaiResponses', {
-      model, action: 'compact',
-      payload: { input: [{ type: 'configuration_update', reasoning: { effort: 'persistent' } }] },
-    });
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(response.response).toMatchObject({ ok: false, error: { kind: 'protocol', head: { status: 400 } } });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(await readJsonRequest(fetchSpy.mock.calls[0]![1] as RequestInit)).toMatchObject({ reasoning: { effort } });
+    expect(response.response).toMatchObject({ ok: false, error: { head: { status: 400 }, error } });
   });
 
   test('passes through Codex persistent wire settings and developer instructions', async () => {

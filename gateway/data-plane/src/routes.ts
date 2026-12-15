@@ -1,6 +1,5 @@
 import type { Hono } from 'hono';
 
-import type { DisabledReasoningReaders } from './codex/models.ts';
 import { createDataPlaneAuthMiddleware, servePipelineHttp } from './hosts/http.ts';
 import { servePipelineWebSocket } from './hosts/websocket.ts';
 import { serveGeminiModelInfo } from './models/gemini.ts';
@@ -12,7 +11,7 @@ import { getCompiledDataPlane } from './pipelines/compiled.ts';
 import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/gateway-contracts';
 import type { AuthedContext, AuthVars } from '@floway-dev/gateway-runtime';
 
-export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>, disabledReasoningReaders: DisabledReasoningReaders = {}) => {
+export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   const { httpRoutes, openaiResponsesWebSocket } = getCompiledDataPlane();
 
   const mountRoute = (
@@ -36,7 +35,6 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>, disabledReaso
   const geminiHostError = () => renderGeminiGenerateContentHostError;
   const modelsHostError = (c: AuthedContext): HostErrorRenderer =>
     isGeminiClient(c.req.raw.headers) ? renderGeminiGenerateContentHostError : renderOpenAIHostError;
-  const models = (c: AuthedContext) => serveModels(c, disabledReasoningReaders);
 
   const openaiResponsesWebSocketHandler = (c: AuthedContext) => servePipelineWebSocket(c, {
     entry: openaiResponsesWebSocket,
@@ -70,9 +68,9 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>, disabledReaso
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponsesWebSocket, openaiHostError, openaiResponsesWebSocketHandler);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesGenerations, httpRoutes.openaiImagesGenerations);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesEdits, httpRoutes.openaiImagesEdits);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexModels, openaiHostError, models);
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexModels, openaiHostError, serveModels);
 
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.models, modelsHostError, models);
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.models, modelsHostError, serveModels);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, geminiHostError, serveGeminiModelInfo);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings, httpRoutes.openaiEmbeddings);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiCompletions, httpRoutes.openaiCompletions);

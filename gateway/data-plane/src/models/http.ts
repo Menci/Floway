@@ -5,7 +5,7 @@
 // Floway's public OpenAI/Anthropic superset.
 
 import { isCodexUserAgent } from '../codex/catalog.ts';
-import { loadCodexCatalog, type DisabledReasoningReaders } from '../codex/models.ts';
+import { loadCodexCatalog } from '../codex/models.ts';
 import { toInternalDebugError } from '../shared/internal-error.ts';
 import { serveGeminiModels } from './gemini.ts';
 import { isOmpUserAgent, toOmpCatalog } from './omp-catalog.ts';
@@ -111,7 +111,7 @@ const GEMINI_CLIENT_PATTERN = /(?:^|\s)(?:google-genai-sdk|genai-js|genai-py)\//
 export const isGeminiClient = (headers: Headers): boolean =>
   GEMINI_CLIENT_PATTERN.test(`${headers.get('user-agent') ?? ''} ${headers.get('x-goog-api-client') ?? ''}`);
 
-export const serveModels = async (c: AuthedContext, disabledReasoningReaders: DisabledReasoningReaders): Promise<Response> => {
+export const serveModels = async (c: AuthedContext): Promise<Response> => {
   // Gemini SDKs parse `{ models: [{ name: 'models/…' }] }` and nothing else,
   // so they get the Gemini projection of the same catalog every other caller
   // reads through this route. The handler owns its own error envelopes, so it
@@ -137,7 +137,6 @@ export const serveModels = async (c: AuthedContext, disabledReasoningReaders: Di
         upstreamIds,
         repo,
         clientSettingsFromContext(c).codexAutoApprovalModels.value,
-        disabledReasoningReaders,
       ));
     }
 

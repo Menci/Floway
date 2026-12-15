@@ -8,7 +8,6 @@ import {
   CHATGPT_MODELS_PATH,
   CHATGPT_ORIGINATOR,
   CHATGPT_USER_AGENT,
-  isCodexClientEffort,
 } from './constants.ts';
 import { CHATGPT_DEFAULT_OPTIONS } from './defaults.ts';
 import { GPT_IMAGE_2_PRICING, pricingForChatGPTPublicModelId } from './pricing.ts';
@@ -147,24 +146,19 @@ const assertRawModel = (value: unknown): ChatGPTRawModel => {
   return raw;
 };
 
-const readModelFlag = (model: UpstreamModel, key: keyof ChatGPTUpstreamData): boolean | undefined => {
+export const chatgptModelUsesResponsesLite = (model: UpstreamModel): boolean => {
   const upstreamData = model.upstreamData;
-  if (upstreamData === undefined) return undefined;
+  if (upstreamData === undefined) return false;
   if (!isPlainRecord(upstreamData)) {
     throw new TypeError(`ChatGPT model ${model.id} upstreamData is not an object`);
   }
-  const value = upstreamData[key];
-  if (value !== undefined && typeof value !== 'boolean') {
-    throw new TypeError(`ChatGPT model ${model.id} upstreamData.${key} is not a boolean`);
+  const value = upstreamData.useResponsesLite;
+  if (value === undefined) return false;
+  if (typeof value !== 'boolean') {
+    throw new TypeError(`ChatGPT model ${model.id} upstreamData.useResponsesLite is not a boolean`);
   }
   return value;
 };
-
-export const chatgptModelUsesResponsesLite = (model: UpstreamModel): boolean =>
-  readModelFlag(model, 'useResponsesLite') ?? false;
-
-export const chatgptModelSupportsDisabledReasoning = (model: UpstreamModel): boolean | undefined =>
-  readModelFlag(model, 'supportsDisabledReasoning');
 
 // Every entry returned by the remote ChatGPT catalog is an OpenAI Responses chat model.
 // Pricing is looked up from the per-slug table in pricing.ts so the dashboard
@@ -202,7 +196,10 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
   if (efforts.length > 0 && requestedDefault !== undefined && !efforts.includes(requestedDefault)) {
     throw new Error(`ChatGPT model ${raw.id}: default_reasoning_level not in supported_reasoning_levels`);
   }
-  const supported = efforts.filter(effort => !isCodexClientEffort(effort));
+  // Codex resolves Ultra and Persistent locally. Only list efforts that
+  // other clients can select directly in a Responses request.
+  // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
+  const supported = efforts.filter(effort => effort !== 'ultra' && effort !== 'persistent');
   if (supported.length > 0) {
     const effortDefault = requestedDefault !== undefined && supported.includes(requestedDefault)
       ? requestedDefault

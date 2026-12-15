@@ -22,7 +22,6 @@ export {
   type ChatGPTAccountIdentity,
   type ChatGPTUpstreamConfig,
 } from './config.ts';
-export { chatgptModelSupportsDisabledReasoning } from './models.ts';
 export { pricingForChatGPTPublicModelId } from './pricing.ts';
 export {
   clearChatGPTQuota,

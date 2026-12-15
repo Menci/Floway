@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import bundled from '../../src/codex/catalog/bundled.json' with { type: 'json' };
 import { app as codexApp, buildMockUpstreamRecord, requestApp, setupAppTest, warmModelsForTest } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
@@ -37,62 +36,6 @@ const requestCodexModels = async (apiKey: string): Promise<Response> => {
 };
 
 describe('Codex model-provider routes', () => {
-  it('uses bundled Astra messages without inferring Persistent from another provider', async () => {
-    const { apiKey, repo } = await setupAppTest({ upstream: buildMockUpstreamRecord({ id: 'up_astra' }) });
-    await repo.modelAliases.deleteAll();
-    const id = 'gpt-6.3-astra';
-    const supported = ['low', 'medium', 'high', 'xhigh', 'max'];
-    const registration = createMockUpstreamRegistration({
-      kind: 'custom',
-      catalogMode: 'remote',
-      getModels: async () => [stubUpstreamModel({
-        id, upstreamModelId: id, endpoints: { openaiResponses: {} },
-        chat: { reasoning: { effort: { supported, default: 'medium' } } },
-        upstreamData: { supportsDisabledReasoning: true },
-      })],
-    });
-    const fetched: string[] = [];
-    await withMockUpstreamRegistrations([registration], async () => await withMockedFetch(request => {
-      fetched.push(request.url);
-      if (!request.url.includes('/rust-v0.177.0/')) return new Response(null, { status: 404 });
-      return jsonResponse({ models: bundled.models.filter(model => model.slug !== id) });
-    }, async () => {
-      await warmModelsForTest();
-      const authorization = `Bearer ${apiKey.key}`;
-      const plain = await requestApp('/v1/models', { headers: { authorization } });
-      expect(plain.status).toBe(200);
-      const catalog = await plain.json() as { data: { id: string }[] };
-      expect(catalog).toMatchObject({ data: [{ id, chat: { reasoning: { effort: { supported, default: 'medium' } } } }] });
-      expect(catalog.data[0]).not.toHaveProperty('upstreamData');
-      const response = await requestApp('/v1/models?client_version=0.177.0', {
-        headers: { authorization, 'user-agent': 'codex_cli_rs/0.177.0' },
-      });
-      expect(response.status).toBe(200);
-      expect(fetched).toEqual([expect.stringContaining('/rust-v0.177.0/')]);
-      const [astra] = (await response.json() as CodexModelsResponse).models;
-      expect(astra.slug).toBe(id);
-      expect(astra.supported_reasoning_levels?.map(level => level.effort)).toEqual([...supported, 'ultra']);
-      const source = bundled.models.find(model => model.slug === id)!;
-      expect(source.model_messages.persistent_instructions).toBeTruthy();
-      expect(source.model_messages.persistent_turn_budget).toBeDefined();
-      expect(astra).toMatchObject({ multi_agent_reasoning_effort: 'xhigh', model_messages: source.model_messages });
-      const old = await requestApp('/v1/models', { headers: { authorization, 'user-agent': 'codex_cli_rs/0.144.1' } });
-      expect(old.status).toBe(200);
-      const [legacy] = (await old.json() as CodexModelsResponse).models;
-      expect(legacy.slug).toBe(id);
-      expect(legacy).not.toHaveProperty('model_messages.persistent_turn_budget');
-      expect(legacy.supported_reasoning_levels?.map(level => level.effort)).toEqual(supported);
-      for (const agent of ['pi/1.0', 'omp/1.0']) {
-        const output = await requestApp('/v1/models', { headers: { authorization, 'user-agent': agent } });
-        expect(output.status).toBe(200);
-        const data = await output.json() as { models: { id: string; thinkingLevelMap?: Record<string, string | null>; thinking?: { efforts: string[] } }[] };
-        const [model] = data.models;
-        expect(model.id).toBe(id);
-        expect(model.thinking?.efforts ?? Object.values(model.thinkingLevelMap!).filter(Boolean)).toEqual(supported);
-      }
-    }));
-  });
-
   it('synthesizes Codex catalog entries from standard model metadata across both model routes', async () => {
     const { apiKey, repo } = await setupAppTest({
       upstream: buildMockUpstreamRecord({ id: 'up_codex' }),

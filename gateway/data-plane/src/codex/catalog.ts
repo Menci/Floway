@@ -58,6 +58,7 @@ export interface CodexCatalogCapabilities {
 }
 
 export interface CodexCatalogResolution {
+  clientVersion?: string;
   catalog: CodexCatalog;
   capabilities: CodexCatalogCapabilities;
 }
@@ -125,10 +126,11 @@ export const resolveCodexCatalog = async (userAgent: string | undefined): Promis
   if (cached !== undefined) return cached;
 
   const fetched = await fetchCodexCatalog(version).catch(() => null);
-  const resolved = fetched === null
-    ? bundledFallback()
-    : { catalog: fetched, capabilities: capabilitiesFromExactCatalog(fetched) };
-  resolved.capabilities.clientVersion = version;
+  const resolved: CodexCatalogResolution = {
+    clientVersion: version,
+    catalog: fetched ?? bundled,
+    capabilities: fetched === null ? {} : capabilitiesFromExactCatalog(fetched),
+  };
   // Older releases reject the whole catalog on an unknown InputModality.
   // https://github.com/openai/codex/compare/rust-v0.144.0...rust-v0.145.0
   if (meetsCodexMinimum(version, '0.145.0')

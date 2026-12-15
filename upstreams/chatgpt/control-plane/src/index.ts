@@ -23,7 +23,6 @@ import {
   type DashboardUpstreamRecordBase,
 } from '@floway-dev/upstream-control-plane';
 
-export { chatgptModelSupportsDisabledReasoning } from '@floway-dev/upstream-chatgpt';
 export type {
   ChatGPTQuotaSnapshot,
   ChatGPTQuotaSnapshotMap,
