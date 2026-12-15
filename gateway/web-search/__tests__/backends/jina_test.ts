@@ -92,6 +92,50 @@ test('createJinaWebSearchBackend normalizes AssertionFailureError "no search res
   );
 });
 
+test('createJinaWebSearchBackend maps language to hl and supports image search via type=images', async () => {
+  const capturedUrls: URL[] = [];
+  await withMockedFetch(
+    incoming => {
+      const url = new URL(incoming.url);
+      capturedUrls.push(url);
+      return okEnvelope([
+        {
+          title: 'Tokyo Tower',
+          url: 'https://travel.example.com/tokyo',
+          imageUrl: 'https://img.example.com/tokyo.jpg',
+          description: 'Red lattice tower',
+        },
+      ]);
+    },
+    async () => {
+      const provider = createJinaWebSearchBackend('jina-test');
+      const result = await provider.search({
+        query: 'Tokyo Tower',
+        language: 'zh-Hans-CN',
+        publishedAfter: '2025-01-01T00:00:00Z',
+        userLocation: { country: 'JP', coordinates: { latitude: 35.6586, longitude: 139.7454 } },
+        searchTypes: { web: false, images: true },
+      });
+
+      assertEquals(capturedUrls.length, 1);
+      assertEquals(capturedUrls[0]!.searchParams.get('type'), 'images');
+      assertEquals(capturedUrls[0]!.searchParams.get('hl'), 'zh-cn');
+      assertEquals(capturedUrls[0]!.searchParams.get('gl'), 'jp');
+      if (result.type !== 'ok') throw new Error('expected ok');
+      assertEquals(result.results, []);
+      assertEquals(result.images, [
+        {
+          imageUrl: 'https://img.example.com/tokyo.jpg',
+          sourceUrl: 'https://travel.example.com/tokyo',
+          title: 'Tokyo Tower',
+          domain: 'travel.example.com',
+          description: 'Red lattice tower',
+        },
+      ]);
+    },
+  );
+});
+
 test('Jina fetchPage fans out one POST per URL and parses the envelope', async () => {
   const captured: Request[] = [];
   await withMockedFetch(

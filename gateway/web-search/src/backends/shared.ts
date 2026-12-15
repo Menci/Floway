@@ -68,6 +68,39 @@ export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery =
 export const toWebSearchTextBlocks = (content: unknown): Array<{ type: 'text'; text: string }> =>
   typeof content === 'string' && content.trim().length > 0 ? [{ type: 'text', text: content.trim() }] : [];
 
+export const extractUrlHostname = (url: string): string | undefined => {
+  try {
+    const hostname = new URL(url).hostname;
+    return hostname === '' ? undefined : hostname;
+  } catch {
+    return undefined;
+  }
+};
+
+export const parseIsoDateMs = (value: string | undefined): number | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : undefined;
+};
+
+export const toIsoDateYmd = (value: string | undefined): string | undefined => {
+  const ms = parseIsoDateMs(value);
+  return ms === undefined ? undefined : new Date(ms).toISOString().slice(0, 10);
+};
+
+export const toIsoUtcWholeSeconds = (value: string | undefined): string | undefined => {
+  const ms = parseIsoDateMs(value);
+  return ms === undefined ? undefined : new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+};
+
+export const extractPrimaryIso639_1 = (language: string | undefined): string | undefined => {
+  if (typeof language !== 'string') return undefined;
+  const primary = language.trim().split(/[-_]/)[0]?.toLowerCase();
+  return primary && /^[a-z]{2}$/.test(primary) ? primary : undefined;
+};
+
 // Cap the diagnostic body read at 8 KiB so a hostile or runaway
 // provider can't pin arbitrary memory before we slice it down. Streaming
 // from `response.body` stops the read at the cap regardless of

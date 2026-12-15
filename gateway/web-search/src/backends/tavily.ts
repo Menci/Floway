@@ -8,8 +8,17 @@ import {
   type WebSearchBackendErrorCode,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchImageResult,
 } from '../types.ts';
-import { extractWebSearchBackendErrorMessage, httpStatusToErrorCode, toWebSearchTextBlocks, validateWebSearchQuery } from './shared.ts';
+import {
+  extractUrlHostname,
+  extractWebSearchBackendErrorMessage,
+  httpStatusToErrorCode,
+  parseIsoDateMs,
+  toIsoDateYmd,
+  toWebSearchTextBlocks,
+  validateWebSearchQuery,
+} from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 
@@ -41,6 +50,74 @@ const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type
   };
 };
 
+// https://docs.tavily.com/documentation/api-reference/endpoint/search
+const collectTavilyImages = (
+  payload: Record<string, unknown>,
+  limit: number,
+): WebSearchImageResult[] => {
+  const images: WebSearchImageResult[] = [];
+  const seen = new Set<string>();
+  const pushImage = (
+    imageUrl: string,
+    opts?: { readonly sourceUrl?: string; readonly title?: string; readonly description?: string },
+  ): void => {
+    const trimmed = imageUrl.trim();
+    if (trimmed.length === 0 || seen.has(trimmed) || images.length >= limit) return;
+    seen.add(trimmed);
+    const domain = extractUrlHostname(opts?.sourceUrl ?? trimmed);
+    images.push({
+      imageUrl: trimmed,
+      ...(opts?.sourceUrl ? { sourceUrl: opts.sourceUrl } : {}),
+      ...(opts?.title ? { title: opts.title } : {}),
+      ...(domain !== undefined ? { domain } : {}),
+      ...(opts?.description ? { description: opts.description } : {}),
+    });
+  };
+
+  const readImageEntry = (
+    entry: unknown,
+    sourceMeta?: { readonly sourceUrl?: string; readonly title?: string },
+  ): void => {
+    if (typeof entry === 'string') {
+      pushImage(entry, sourceMeta);
+      return;
+    }
+    if (!isJsonObject(entry) || typeof entry.url !== 'string') return;
+    const description = typeof entry.description === 'string' && entry.description.trim().length > 0
+      ? entry.description.trim()
+      : undefined;
+    pushImage(entry.url, {
+      ...sourceMeta,
+      ...(description !== undefined ? { description } : {}),
+    });
+  };
+
+  // Prefer per-result images first because they carry the hosting page URL and title.
+  if (Array.isArray(payload.results)) {
+    for (const rawResult of payload.results) {
+      if (!isJsonObject(rawResult) || !Array.isArray(rawResult.images)) continue;
+      const sourceUrl = typeof rawResult.url === 'string' ? rawResult.url : undefined;
+      const title = typeof rawResult.title === 'string' && rawResult.title.trim().length > 0
+        ? rawResult.title.trim()
+        : undefined;
+      for (const entry of rawResult.images) {
+        readImageEntry(entry, {
+          ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+          ...(title !== undefined ? { title } : {}),
+        });
+      }
+    }
+  }
+
+  if (Array.isArray(payload.images)) {
+    for (const entry of payload.images) {
+      readImageEntry(entry);
+    }
+  }
+
+  return images;
+};
+
 interface TavilyExtractResultEntry {
   url: string;
   raw_content?: string;
@@ -61,11 +138,18 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       return validatedQuery.result;
     }
 
+    const wantWeb = request.searchTypes?.web ?? true;
+    const wantImages = request.searchTypes?.images ?? false;
+    if (!wantWeb && !wantImages) {
+      return { type: 'ok', results: [] };
+    }
+
+    const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
     const includeDomains = tavilyDomainList(request.allowedDomains);
     const excludeDomains = tavilyDomainList(request.blockedDomains);
     const body: Record<string, unknown> = {
       query: validatedQuery.query,
-      max_results: request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT,
+      max_results: limit,
     };
     if (typeof request.userLocation?.country === 'string' && request.userLocation.country.trim().length > 0) {
       body.country = request.userLocation.country.trim();
@@ -76,10 +160,25 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
     if (excludeDomains) {
       body.exclude_domains = excludeDomains;
     }
-    if (request.recencyDays !== undefined) {
-      // Tavily exposes only fixed publish-date windows. Round up to the
-      // smallest window that contains the requested day count.
-      // https://docs.tavily.com/documentation/api-reference/endpoint/search
+    if (wantImages) {
+      body.include_images = true;
+      body.include_image_descriptions = true;
+    }
+
+    // Tavily supports either exact `start_date`/`end_date` (`YYYY-MM-DD`) or
+    // relative `time_range` (`day`/`week`/`month`/`year`), not both at once.
+    // `language` and `userLocation.coordinates` have no Tavily counterpart and are omitted.
+    // https://docs.tavily.com/documentation/api-reference/endpoint/search
+    const afterMs = parseIsoDateMs(request.publishedAfter);
+    const beforeMs = parseIsoDateMs(request.publishedBefore);
+    const hasExactRange = (afterMs !== undefined || beforeMs !== undefined)
+      && (afterMs === undefined || beforeMs === undefined || afterMs <= beforeMs);
+    if (hasExactRange) {
+      const startDate = toIsoDateYmd(request.publishedAfter);
+      const endDate = toIsoDateYmd(request.publishedBefore);
+      if (startDate !== undefined) body.start_date = startDate;
+      if (endDate !== undefined) body.end_date = endDate;
+    } else if (request.recencyDays !== undefined) {
       body.time_range = request.recencyDays <= 1
         ? 'day'
         : request.recencyDays <= 7
@@ -134,7 +233,6 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       }
 
       const payload = await response.json();
-      const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
       // Unexpected payload shape is a backend contract violation;
       // returning empty results would mask a real Tavily outage.
       if (!isJsonObject(payload) || !Array.isArray(payload.results)) {
@@ -144,11 +242,15 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
           message: 'Tavily returned an unexpected payload shape; check provider status.',
         };
       }
-      const results = payload.results.map(normalizeResult).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+      const results = wantWeb
+        ? payload.results.map(normalizeResult).filter((entry): entry is NonNullable<typeof entry> => entry !== null).slice(0, limit)
+        : [];
+      const images = wantImages ? collectTavilyImages(payload, limit) : undefined;
 
       return {
         type: 'ok',
-        results: results.slice(0, limit),
+        results,
+        ...(images !== undefined ? { images } : {}),
       };
     } catch (error) {
       return {

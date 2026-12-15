@@ -63,6 +63,64 @@ test('createTavilyWebSearchBackend maps recencyDays to a publish-date window', a
   }
 });
 
+test('createTavilyWebSearchBackend maps publishedAfter/publishedBefore and searchTypes.images', async () => {
+  let request: Request | undefined;
+  await withMockedFetch(
+    incoming => {
+      request = incoming;
+      return jsonResponse({
+        results: [
+          {
+            title: 'Eiffel Tower',
+            url: 'https://paris.example.com/eiffel',
+            content: 'Iron lattice tower.',
+            images: [{ url: 'https://cdn.example.com/eiffel-1.jpg', description: 'Night view' }],
+          },
+        ],
+        images: [
+          { url: 'https://cdn.example.com/eiffel-1.jpg', description: 'Duplicate' },
+          { url: 'https://cdn.example.com/eiffel-2.jpg', description: 'Day view' },
+        ],
+      });
+    },
+    async () => {
+      const provider = createTavilyWebSearchBackend('tvly-test');
+      const result = await provider.search({
+        query: 'Eiffel Tower',
+        publishedAfter: '2025-01-01T00:00:00Z',
+        publishedBefore: '2025-12-31T23:59:59Z',
+        recencyDays: 7,
+        language: 'fr-FR',
+        userLocation: { coordinates: { latitude: 48.8584, longitude: 2.2945 } },
+        searchTypes: { web: false, images: true },
+      });
+
+      const body = JSON.parse(await request!.text());
+      assertEquals(body.start_date, '2025-01-01');
+      assertEquals(body.end_date, '2025-12-31');
+      assertEquals(body.time_range, undefined);
+      assertEquals(body.include_images, true);
+      assertEquals(body.include_image_descriptions, true);
+      if (result.type !== 'ok') throw new Error('expected ok');
+      assertEquals(result.results, []);
+      assertEquals(result.images, [
+        {
+          imageUrl: 'https://cdn.example.com/eiffel-1.jpg',
+          sourceUrl: 'https://paris.example.com/eiffel',
+          title: 'Eiffel Tower',
+          domain: 'paris.example.com',
+          description: 'Night view',
+        },
+        {
+          imageUrl: 'https://cdn.example.com/eiffel-2.jpg',
+          domain: 'cdn.example.com',
+          description: 'Day view',
+        },
+      ]);
+    },
+  );
+});
+
 test('Tavily fetchPage batches multiple URLs into one extract call', async () => {
   let capturedRequest: Request | undefined;
 

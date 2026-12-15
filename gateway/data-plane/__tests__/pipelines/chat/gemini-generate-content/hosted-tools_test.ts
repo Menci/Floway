@@ -271,9 +271,19 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           tools: [{
             googleSearch: {
               excludeDomains: ['spam.example.com'],
+              timeRangeFilter: {
+                startTime: '2026-01-01T00:00:00Z',
+                endTime: '2026-12-31T23:59:59Z',
+              },
               enhancedContent: { imageSearch: { maxResultCount: 5 } },
             },
           }],
+          toolConfig: {
+            retrievalConfig: {
+              languageCode: 'ja-JP',
+              latLng: { latitude: 35.6762, longitude: 139.6503 },
+            },
+          },
         }),
       });
 
@@ -281,6 +291,12 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(observedPayloads).toHaveLength(2);
       expect(searchCalls.map(c => c.query)).toEqual(['Tokyo weather today', 'Tokyo forecast']);
       expect(searchCalls[0]?.blockedDomains).toEqual(['spam.example.com']);
+      expect(searchCalls[0]?.publishedAfter).toBe('2026-01-01T00:00:00Z');
+      expect(searchCalls[0]?.publishedBefore).toBe('2026-12-31T23:59:59Z');
+      expect(searchCalls[0]?.language).toBe('ja-JP');
+      expect(searchCalls[0]?.userLocation).toEqual({
+        coordinates: { latitude: 35.6762, longitude: 139.6503 },
+      });
 
       const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
       const candidate = body.candidates?.[0];
@@ -721,17 +737,101 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     expect(JSON.parse(mixedUnsupported.bodyText)).toMatchObject({
       error: { code: 400, status: 'INVALID_ARGUMENT', message: expect.stringContaining('codeExecution') },
     });
+  });
 
-    const imageSearchOnly = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
-      url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
-      body: jsonBody({
-        contents: [{ role: 'user', parts: [{ text: 'find a photo' }] }],
-        tools: [{ googleSearch: { searchTypes: { imageSearch: {} } } }],
+  it('supports googleSearch imageSearch searchTypes and populates imageSearchQueries and image groundingChunks', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
+    ]);
+
+    const searchCalls: WebSearchBackendRequest[] = [];
+    const services: GatewayServices = {
+      ...env.services,
+      localWebSearch: makeLocalWebSearchStub({
+        search: async req => {
+          searchCalls.push(req);
+          return {
+            type: 'ok',
+            results: [],
+            images: [{
+              imageUrl: 'https://cdn.example.com/eiffel.jpg',
+              sourceUrl: 'https://paris.example.com/eiffel',
+              title: 'Eiffel Tower',
+              domain: 'paris.example.com',
+              description: 'Eiffel Tower at dusk',
+            }],
+          };
+        },
       }),
-    });
-    expect(imageSearchOnly.status).toBe(400);
-    expect(JSON.parse(imageSearchOnly.bodyText)).toMatchObject({
-      error: { code: 400, status: 'INVALID_ARGUMENT', message: expect.stringContaining('imageSearch') },
+    };
+
+    let turn = 0;
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          turn += 1;
+          const idx = turn;
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            if (idx === 1) {
+              yield ok({
+                id: 'img_1',
+                object: 'chat.completion.chunk' as const,
+                created: 1,
+                model: 'deepseek-v4.1-flash',
+                choices: [{
+                  index: 0,
+                  delta: {
+                    role: 'assistant',
+                    tool_calls: [{
+                      index: 0,
+                      id: 'call_img_1',
+                      type: 'function',
+                      function: { name: 'google_search', arguments: JSON.stringify({ image_queries: ['Eiffel Tower night'] }) },
+                    }],
+                  },
+                  finish_reason: 'tool_calls',
+                }],
+              });
+              return;
+            }
+            yield ok({
+              id: 'img_2',
+              object: 'chat.completion.chunk' as const,
+              created: 2,
+              model: 'deepseek-v4.1-flash',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'Here is an Eiffel Tower photo.' }, finish_reason: 'stop' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Find a photo of the Eiffel Tower' }] }],
+          tools: [{ googleSearch: { searchTypes: { imageSearch: {} } } }],
+        }),
+      });
+      expect(res.status).toBe(200);
+      expect(searchCalls).toHaveLength(1);
+      expect(searchCalls[0]).toMatchObject({
+        query: 'Eiffel Tower night',
+        searchTypes: { web: false, images: true },
+      });
+      const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
+      expect(body.candidates?.[0]?.groundingMetadata).toEqual({
+        imageSearchQueries: ['Eiffel Tower night'],
+        groundingChunks: [{
+          image: {
+            imageUri: 'https://cdn.example.com/eiffel.jpg',
+            sourceUri: 'https://paris.example.com/eiffel',
+            domain: 'paris.example.com',
+            title: 'Eiffel Tower',
+          },
+        }],
+      });
     });
   });
 
@@ -890,7 +990,8 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         'google_search',
       ]);
       expect(searchCalls[0]?.blockedDomains).toEqual(['spam.example.com']);
-      expect(searchCalls[0]?.recencyDays).toBeUndefined();
+      expect(searchCalls[0]?.publishedAfter).toBeUndefined();
+      expect(searchCalls[0]?.publishedBefore).toBeUndefined();
 
       // 1b. mode=NONE without client functionDeclarations clears functionCallingConfig
       //     (works on Anthropic Messages too); combining with client declarations rejects
