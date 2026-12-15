@@ -20,16 +20,16 @@ test('a personal grant overrides a group denial at the same scope', () => {
 test('same-scope group assignments union their values while all contributions stay active', () => {
   const records = [row(1, group, upstream, { 'Model.Use': false, 'Upstream.Edit': 'models' }), row(2, { kind: 'group', id: 4 }, upstream, { 'Model.Use': true, 'Upstream.Edit': 'full' })];
   const result = resolve(records);
-  expect(result.values).toEqual({ 'Model.Use': true, 'Upstream.Audit': false, 'Upstream.Edit': 'full' });
+  expect(result.values).toEqual({ 'Model.Use': true, 'Upstream.View': false, 'Upstream.Edit': 'full' });
   expect(result.decisions.every(row => row.permissions['Model.Use']?.kind === 'effective' && row.permissions['Upstream.Edit']?.kind === 'effective')).toBe(true);
 });
 
 test('a deeper group assignment beats a personal ancestor and each permission resolves independently', () => {
-  const records = [row(1, user, { kind: 'upstreams' }, { 'Model.Use': true, 'Upstream.Audit': true }), row(2, group, upstream, { 'Model.Use': false })];
+  const records = [row(1, user, { kind: 'upstreams' }, { 'Model.Use': true, 'Upstream.View': true }), row(2, group, upstream, { 'Model.Use': false })];
   const result = resolve(records);
-  expect(result.values).toEqual({ 'Model.Use': false, 'Upstream.Audit': true, 'Upstream.Edit': 'off' });
+  expect(result.values).toEqual({ 'Model.Use': false, 'Upstream.View': true, 'Upstream.Edit': 'off' });
   expect(result.decisions[0]!.permissions['Model.Use']).toEqual({ kind: 'overridden', by: records[1] });
-  expect(result.decisions[0]!.permissions['Upstream.Audit']).toEqual({ kind: 'effective' });
+  expect(result.decisions[0]!.permissions['Upstream.View']).toEqual({ kind: 'effective' });
 });
 
 test('current and ancestor scopes are included but descendant scopes are excluded', () => {
@@ -52,6 +52,6 @@ test('model regex inheritance does not claim arbitrary overlaps with other regex
 });
 
 test('a concrete user scope outranks membership scopes independent of sort order', () => {
-  const records = [row(1, user, { kind: 'group', groupId: 7 }, { 'User.Audit': true }, 0), row(2, group, { kind: 'user', userId: 9 }, { 'User.Audit': false }, 100)];
-  expect(resolveAssignments(records, { kind: 'user', userId: 9 }, { targetGroups: new Set([7]) }).values['User.Audit']).toBe(false);
+  const records = [row(1, user, { kind: 'group', groupId: 7 }, { 'User.ViewStats': true }, 0), row(2, group, { kind: 'user', userId: 9 }, { 'User.ViewStats': false }, 100)];
+  expect(resolveAssignments(records, { kind: 'user', userId: 9 }, { targetGroups: new Set([7]) }).values['User.ViewStats']).toBe(false);
 });

@@ -12,7 +12,7 @@ const record = (
 ): ListedUpstreamRecord => ({
   ...upstreamRecord(id, { kind: 'custom', config: { baseUrl: id, apiKey: '', endpoints: {}, ingressHeadersRules: [], modelsFetch: { enabled: false, authStyle: 'bearer' }, openaiResponsesRetentionSeconds: 0 }, manual_models: [], state: null }),
   sort_order: sortOrder,
-  audit: true,
+  view: true,
   editLevel,
   reorderGroup,
 } as ListedUpstreamRecord);

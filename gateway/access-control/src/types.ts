@@ -27,32 +27,32 @@ export interface AccessEvaluation {
 
 export const ACCESS_PERMISSIONS = [
   'Model.Use',
-  'Upstream.Audit',
+  'Upstream.View',
   'Upstream.Edit',
-  'User.Audit',
-  'Permission.Audit',
+  'User.ViewStats',
+  'Permission.View',
 ] as const;
 
 export type AccessPermission = (typeof ACCESS_PERMISSIONS)[number];
 export type UpstreamEditLevel = 'off' | 'models' | 'full';
 export const upstreamEditLevelRank: Record<UpstreamEditLevel, number> = { off: 0, models: 1, full: 2 };
 
-// Membership scopes describe their members as users; only user-audit follows
-// that relation. Permission-audit on a group audits the group itself.
+// Membership scopes describe their members as users; only user stats visibility
+// follows that relation. Permission visibility on a group targets the group itself.
 export const groupRuleAppliesToMembers: Record<AccessPermission, boolean> = {
   'Model.Use': false,
-  'Upstream.Audit': false,
+  'Upstream.View': false,
   'Upstream.Edit': false,
-  'User.Audit': true,
-  'Permission.Audit': false,
+  'User.ViewStats': true,
+  'Permission.View': false,
 };
 
 export interface AccessValues {
   'Model.Use'?: boolean;
-  'Upstream.Audit'?: boolean;
+  'Upstream.View'?: boolean;
   'Upstream.Edit'?: UpstreamEditLevel;
-  'User.Audit'?: boolean;
-  'Permission.Audit'?: boolean;
+  'User.ViewStats'?: boolean;
+  'Permission.View'?: boolean;
 }
 
 export interface AccessRecord {
@@ -153,14 +153,14 @@ export const accessScopeOrderGroup = (scope: AccessScope): string => {
 
 export const permissionsForScope = (scope: AccessScope): readonly AccessPermission[] => {
   switch (scope.kind) {
-  case 'self': return ['Permission.Audit'];
+  case 'self': return ['Permission.View'];
   case 'upstreams':
-  case 'upstream': return ['Model.Use', 'Upstream.Audit', 'Upstream.Edit'];
+  case 'upstream': return ['Model.Use', 'Upstream.View', 'Upstream.Edit'];
   case 'upstreamModel': return ['Model.Use'];
   case 'users':
   case 'user':
-  case 'group': return ['User.Audit', 'Permission.Audit'];
-  case 'groups': return ['Permission.Audit'];
+  case 'group': return ['User.ViewStats', 'Permission.View'];
+  case 'groups': return ['Permission.View'];
   }
 };
 

@@ -71,7 +71,7 @@ export const usageOverviewForDisplay = (data: TokenUsageOverviewResponse, groupB
     },
     dimensionValues,
     users,
-    auditableUserIds: users.map(user => user.id),
+    visibleUserIds: users.map(user => user.id),
     upstreams: data.upstreams.filter(upstream => upstreamIds.has(upstream.id)).sort((left, right) => left.id.localeCompare(right.id)),
     keys,
   };

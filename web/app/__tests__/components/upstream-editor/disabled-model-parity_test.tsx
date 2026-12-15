@@ -94,7 +94,7 @@ const rowSwitch = (name: string) =>
 const isReadOnly = (control: Element) => control.getAttribute('aria-readonly') === 'true';
 
 describe('disabled model editing parity between the sidebar and the model list', () => {
-  it('leaves both surfaces read-only for an audit-only editor', () => {
+  it('leaves both surfaces read-only for a view-only editor', () => {
     renderInApp(<Harness discovered={[]} editLevel="off" record={customRecord} />);
 
     const toggle = rowSwitch('model-a');

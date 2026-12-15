@@ -132,9 +132,9 @@ test('PATCH /api/users/me/preferences merges a partial update and clears languag
     foldSmallSeries: false,
   });
 
-  const telemetry = await patchPreferences(adminSession, { mergeModelVariants: true, foldSmallSeries: true });
-  assertEquals(telemetry.status, 200);
-  expect(await telemetry.json()).toEqual({
+  const monitoring = await patchPreferences(adminSession, { mergeModelVariants: true, foldSmallSeries: true });
+  assertEquals(monitoring.status, 200);
+  expect(await monitoring.json()).toEqual({
     preferences: {
       quotaDisplay: 'remaining',
       language: 'zh-Hans',

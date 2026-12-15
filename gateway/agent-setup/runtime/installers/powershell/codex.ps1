@@ -248,8 +248,8 @@ function Write-SetupCodexToken {
 function Write-SetupCodexVersion {
   param([string]$Exe)
   $timeoutSeconds = Get-SetupTimeoutSeconds 30
-  $version = Invoke-SetupProcess -Exe $Exe -Arguments @('--version') -TimeoutSeconds $timeoutSeconds -TimeoutMessage '``codex --version`` timed out.'
-  if ($version.ExitCode -ne 0) { Stop-Setup "``codex --version`` failed." }
+  $version = Invoke-SetupProcess -Exe $Exe -Arguments @('--version') -TimeoutSeconds $timeoutSeconds -TimeoutMessage 'codex --version timed out.'
+  if ($version.ExitCode -ne 0) { Stop-Setup 'codex --version failed.' }
   Write-SetupInfo "Codex version: $($version.Output.Trim())"
 }
 
@@ -303,8 +303,8 @@ function Set-SetupAgent {
     Restore-SetupCodexFiles
     throw
   }
-  Write-SetupInfo ('Written to `' + $writtenConfigPath + '`.')
-  Write-SetupInfo ('Written to `' + $script:CodexTokenPath + '`.')
+  Write-SetupInfo ('Written to ' + $writtenConfigPath + '.')
+  Write-SetupInfo ('Written to ' + $script:CodexTokenPath + '.')
   Write-SetupAgentNotice 'Completed Agent Setup' 'Codex'
 }
 

@@ -143,7 +143,7 @@ export const COMPILE_ALLOWLIST: ReadonlySet<string> = new Set([
  * ============================================================================
  *
  * `'outbound.http.dialStartedAt'` exists strictly for TTFT and upstream-dial
- * latency telemetry. It MUST NEVER be read to infer error origin, retry
+ * latency metering. It MUST NEVER be read to infer error origin, retry
  * eligibility, failover decisions, or any other control-flow branching.
  *
  * Only the HTTP dial producer (`send-http`), the space declarations,
@@ -735,11 +735,11 @@ const dialStartedAtAllowlistRule = {
   meta: {
     type: 'problem' as const,
     docs: {
-      description: 'Restrict references to the outbound.http.dialStartedAt telemetry slot key to its allowlisted producer, space declarations, and metering consumer.',
+      description: 'Restrict references to the outbound.http.dialStartedAt metering slot key to its allowlisted producer, space declarations, and metering consumer.',
     },
     schema: [],
     messages: {
-      dialStartedAtNotAllowlisted: '\'outbound.http.dialStartedAt\' is strictly for TTFT/dial latency telemetry and is forbidden in "{{file}}". Never inspect it for error origin, retry eligibility, or control-flow branching; see the STOP! allowlist in tools/src/eslint-pipeline.ts.',
+      dialStartedAtNotAllowlisted: '\'outbound.http.dialStartedAt\' is strictly for TTFT/dial latency metering and is forbidden in "{{file}}". Never inspect it for error origin, retry eligibility, or control-flow branching; see the STOP! allowlist in tools/src/eslint-pipeline.ts.',
     },
   },
   create(context: RuleContext) {

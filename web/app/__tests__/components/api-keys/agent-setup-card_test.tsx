@@ -76,12 +76,12 @@ const Host = ({ models = [], piModel = null }: { models?: ControlPlaneModel[]; p
 };
 
 const shownSettings = () => ({
-  effort: screen.getByRole('combobox', { name: 'Reasoning effort' }).textContent,
-  modelDiscovery: screen.getByRole<HTMLInputElement>('switch', { name: 'Gateway model discovery' }).checked,
-  attributionOptOut: screen.getByRole<HTMLInputElement>('switch', { name: 'Opt out of Claude Code AI attribution' }).checked,
-  autoMemoryOptOut: screen.getByRole<HTMLInputElement>('switch', { name: 'Disable auto memory' }).checked,
-  agentViewOptOut: screen.getByRole<HTMLInputElement>('switch', { name: 'Disable agent view' }).checked,
-  artifactOptOut: screen.getByRole<HTMLInputElement>('switch', { name: 'Disable Artifacts' }).checked,
+  effort: screen.getByRole('combobox', { name: i18n.t('apiKeys.agentSetup.reasoningEffort') }).textContent,
+  modelDiscovery: screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('apiKeys.agentSetup.modelDiscovery') }).checked,
+  attributionOptOut: screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('apiKeys.agentSetup.optOutAiAttribution') }).checked,
+  autoMemoryOptOut: screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('apiKeys.agentSetup.disableAutoMemory') }).checked,
+  agentViewOptOut: screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('apiKeys.agentSetup.disableAgentView') }).checked,
+  artifactOptOut: screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('apiKeys.agentSetup.disableArtifact') }).checked,
 });
 
 // One store answers for the whole session, so the fields show the lease's

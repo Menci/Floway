@@ -15,7 +15,7 @@ import { parseImportData, type ImportedUpstream, type SerializedProxy } from './
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
 import type {
   UpstreamMetricRecord,
-  PerformanceTelemetryRecord,
+  PerformanceMetricsRecord,
   UsageRecord,
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
@@ -46,7 +46,7 @@ interface ExportPayload<SerializedUpstream> {
     usage: UsageRecord[];
     searchUsage: WebSearchUsageRecord[];
     upstreamMetrics: UpstreamMetricRecord[];
-    performance?: PerformanceTelemetryRecord[];
+    performance?: PerformanceMetricsRecord[];
     performanceIncluded: boolean;
     searchConfig: WebSearchConfig;
     siteSettings: SiteSettings;

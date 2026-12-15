@@ -17,7 +17,7 @@ test.skipIf(!hasPowerShell)('PowerShell OMP restores plugin credentials when rol
     writeFileSync(lockPath, '{"settings":{"@floway-dev/omp":{"connections":[{"apiKey":"new-key"}]}}}');
     writeFileSync(backupPath, original, { mode: 0o600 });
     const body = SETUP_SCRIPT_BODIES.omp.ps1;
-    const fragment = body.slice(0, body.lastIndexOf("$global:LASTEXITCODE = Main 'oh-my-pi'"));
+    const fragment = body.slice(0, body.lastIndexOf("$global:LASTEXITCODE = Main 'OMP'"));
     const scriptPath = join(directory, 'rollback.ps1');
     writeFileSync(scriptPath, `$ErrorActionPreference = 'Stop'\n${fragment}\n
 $script:OmpPluginSettingsStage = $null

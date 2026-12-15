@@ -22,7 +22,7 @@ for (const platform of ['bash', 'powershell'] as const) {
         const script = platform === 'bash'
           ? [
               'JQ=jq; set -u; out_error() { printf "%s\\n" "$*" >&2; };',
-              body.slice(0, body.lastIndexOf("main 'oh-my-pi'")),
+              body.slice(0, body.lastIndexOf("main 'OMP'")),
               `OMP_CONFIG_PATH=${shellQuote(configPath)}; SETUP_OMP_PROVIDER=work; SETUP_OMP_MODEL=${shellQuote(model)};`,
               `SETUP_OMP_RETRY_ENABLED=${shellQuote(enabled)}; SETUP_OMP_MAX_RETRIES=${shellQuote(maxRetries)};`,
               'omp_stage_config || exit $?;',
@@ -30,7 +30,7 @@ for (const platform of ['bash', 'powershell'] as const) {
             ].join('\n')
           : [
               "$ErrorActionPreference='Stop'; function Stop-Setup { param([string]$Message) throw $Message }; function Protect-SetupFile { param([string]$Path) };",
-              body.slice(0, body.lastIndexOf("$global:LASTEXITCODE = Main 'oh-my-pi'")),
+              body.slice(0, body.lastIndexOf("$global:LASTEXITCODE = Main 'OMP'")),
               `$script:OmpConfigPath=${psQuote(configPath)}; $SetupOmpProvider='work'; $SetupOmpModel=${psQuote(model)};`,
               `$SetupOmpRetryEnabled=${enabled === '' ? '$null' : enabled === 'true' ? '$true' : '$false'}; $SetupOmpMaxRetries=${psQuote(maxRetries)};`,
               'Stage-SetupOmpConfig;',

@@ -1,6 +1,6 @@
 import type { ChartProps } from '@fluentui/react-charts';
 
-import type { ChartBucket } from '../telemetry/dashboard-time';
+import type { ChartBucket } from '../monitoring/dashboard-time';
 import {
   performanceValue,
   resolvePerformanceGroup,

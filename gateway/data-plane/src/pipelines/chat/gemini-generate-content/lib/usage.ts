@@ -1,4 +1,4 @@
-import { tokenUsageFromBillableUsage, type BillableUsage } from '../../../../shared/telemetry/usage.ts';
+import { tokenUsageFromBillableUsage, type BillableUsage } from '../../../../shared/metering/usage.ts';
 import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,

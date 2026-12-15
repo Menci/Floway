@@ -40,7 +40,7 @@ export {
   type OverviewBucket,
   overviewBucketId,
   overviewBucketKey,
-} from './telemetry/telemetry-bucket-sql.ts';
+} from './monitoring/bucket-sql.ts';
 export type {
   ApiKey,
   BackoffRow,

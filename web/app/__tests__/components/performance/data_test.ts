@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { dashboardChartBuckets } from '../../../src/components/monitoring/dashboard-time';
 import {
   buildPerformanceChartData,
   buildPerformanceQuery,
@@ -11,7 +12,6 @@ import {
   type PerformanceQuery,
 } from '../../../src/components/performance/data';
 import type { PerformanceLabels } from '../../../src/components/performance/overview';
-import { dashboardChartBuckets } from '../../../src/components/telemetry/dashboard-time';
 import {
   percentileFromBuckets,
   type PerformanceSlice,

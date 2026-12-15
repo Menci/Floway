@@ -1,7 +1,7 @@
 import {
   requestOnlyUsageMeasurement,
   type UsageMeasurement,
-} from '../../../../shared/telemetry/usage.ts';
+} from '../../../../shared/metering/usage.ts';
 import {
   requestOnlyUsageEntry,
   type MeteringUsageOptions,

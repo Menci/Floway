@@ -21,7 +21,7 @@ const prefixInput = (agent: ScriptAgent, configuration: AgentSetupConfiguration)
 export const shellLiteral = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 const powerShellLiteral = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
-const AGENT_NAMES: Record<ScriptAgent, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', omp: 'oh-my-pi' };
+const AGENT_NAMES: Record<ScriptAgent, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', omp: 'OMP' };
 export const shellEntry = (agent: ScriptAgent): string => `main '${AGENT_NAMES[agent]}' "$@"`;
 const powerShellEntry = (agent: ScriptAgent): string => `$global:LASTEXITCODE = Main '${AGENT_NAMES[agent]}'`;
 export const shellBody = (agent: ScriptAgent): string => SETUP_SCRIPT_BODIES[agent].sh;

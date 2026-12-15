@@ -14,7 +14,7 @@ export interface UserPreferences {
   uiTextEditor: boolean;
   /** Charts and tables grouped by model merge variants differing only by prefix or case. */
   mergeModelVariants: boolean;
-  /** Telemetry charts fold minor series of the active metric into Other. */
+  /** Monitoring charts fold minor series of the active metric into Other. */
   foldSmallSeries: boolean;
 }
 

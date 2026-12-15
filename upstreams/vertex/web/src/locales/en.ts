@@ -5,7 +5,7 @@ export const vertexWebEn = {
   },
   editor: {
     projectId: 'Project ID',
-    projectIdHint: 'Google Cloud project addressed by Vertex requests, and fallback quota project when user credentials omit `quota_project_id`. Leave it blank to use the project named in the credentials.',
+    projectIdHint: 'Google Cloud project used for Vertex requests, and fallback quota project when user credentials omit `quota_project_id`. Leave blank to use the project in the credentials.',
     location: 'Location',
     locationHint: '`global`, the `us` or `eu` multi-region, or a region such as `us-east5`.',
     credentials: 'Application Default Credentials',

@@ -165,7 +165,7 @@ test('/api/performance/overview merges calendar bucket histograms before calcula
   }
 });
 
-test('telemetry overviews reject invalid or reversed custom timestamps', async () => {
+test('monitoring overviews reject invalid or reversed custom timestamps', async () => {
   const { apiKey } = await setupAppTest();
   for (const endpoint of ['performance', 'token-usage']) {
     for (const query of [

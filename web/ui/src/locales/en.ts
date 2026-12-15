@@ -48,6 +48,6 @@ export const uiEn = {
       day_one: 'day',
       day_other: 'days',
     },
-    invalid: 'Enter a valid retention window.',
+    invalid: 'Enter a valid retention duration.',
   },
 } as const;

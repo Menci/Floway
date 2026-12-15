@@ -1,16 +1,16 @@
-import type { TelemetryOverviewSnapshot } from './telemetry-overview-types.ts';
-import type { PerformanceTelemetryContext } from './telemetry.ts';
+import type { PerformanceMetricsContext } from './metrics.ts';
+import type { MonitoringOverviewSnapshot } from './monitoring-overview-types.ts';
 
 // `ttft_ms` is time to first token in milliseconds; `tpot_us` is time per
 // output token in microseconds.
 export type PerformanceMetric = 'ttft_ms' | 'tpot_us';
 
-// A performance-summary row is a `PerformanceTelemetryContext` (the gateway
+// A performance-summary row is a `PerformanceMetricsContext` (the gateway
 // metering identity the recorder threads through the request) plus the
 // aggregation bucket. Keeping the shape a strict extension guarantees a
 // context can be spread into a dimensions object without repeating field
 // names or drifting them out of sync.
-export interface PerformanceDimensions extends PerformanceTelemetryContext {
+export interface PerformanceDimensions extends PerformanceMetricsContext {
   hour: string;              // 'YYYY-MM-DDTHH'
 }
 
@@ -43,7 +43,7 @@ export interface PerformanceBucketRow {
 // aggregation time:
 //   ttftSamples = ttftSamplesOk + errorsWithOutput
 //   errors      = errorsWithOutput + errorsNoOutput
-export interface PerformanceTelemetryRecord extends PerformanceDimensions {
+export interface PerformanceMetricsRecord extends PerformanceDimensions {
   requests: number;
   ttftSamplesOk: number;      // successful streams with a TTFT stamp
   errorsWithOutput: number;   // failures that streamed at least one token (carry a TTFT sample)
@@ -123,7 +123,7 @@ export interface PerformanceSlice {
   dimensionValues: PerformanceOverviewResult['dimensionValues'];
 }
 
-export interface PerformanceSlicesResponse extends TelemetryOverviewSnapshot<PerformanceSlice> {
+export interface PerformanceSlicesResponse extends MonitoringOverviewSnapshot<PerformanceSlice> {
   edges: Record<PerformanceMetric, [lower: number, upper: number | null][]>;
   globalSummary?: PerformanceDisplayRecord | null;
 }

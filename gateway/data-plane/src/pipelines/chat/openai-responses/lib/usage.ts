@@ -2,7 +2,7 @@ import {
   foldsExclusiveCacheTokens,
   tokenUsageFromBillableUsage,
   type BillableUsage,
-} from '../../../../shared/telemetry/usage.ts';
+} from '../../../../shared/metering/usage.ts';
 import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,

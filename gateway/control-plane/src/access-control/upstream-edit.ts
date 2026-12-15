@@ -4,7 +4,7 @@ import { getRepo } from '@floway-dev/gateway-repo';
 import type { User } from '@floway-dev/gateway-repo';
 
 export interface UpstreamAccess {
-  audit: boolean;
+  view: boolean;
   edit: UpstreamEditLevel;
 }
 
@@ -12,14 +12,14 @@ export const resolveUpstreamAccesses = async (
   subject: User,
   upstreamIds: readonly string[],
 ): Promise<Map<string, UpstreamAccess>> => {
-  if (subject.isAdmin) return new Map(upstreamIds.map(upstreamId => [upstreamId, { audit: true, edit: 'full' }]));
+  if (subject.isAdmin) return new Map(upstreamIds.map(upstreamId => [upstreamId, { view: true, edit: 'full' }]));
   const allowed = await checkMany(subject, upstreamIds.flatMap(upstreamId => [
-    { target: { kind: 'upstream' as const, upstreamId }, requirement: { permission: 'Upstream.Audit' as const } },
+    { target: { kind: 'upstream' as const, upstreamId }, requirement: { permission: 'Upstream.View' as const } },
     { target: { kind: 'upstream' as const, upstreamId }, requirement: { permission: 'Upstream.Edit' as const, level: 'models' as const } },
     { target: { kind: 'upstream' as const, upstreamId }, requirement: { permission: 'Upstream.Edit' as const, level: 'full' as const } },
   ]));
   return new Map(upstreamIds.map((upstreamId, index) => [upstreamId, {
-    audit: allowed[index * 3]!,
+    view: allowed[index * 3]!,
     edit: allowed[index * 3 + 2] ? 'full' : allowed[index * 3 + 1] ? 'models' : 'off',
   }]));
 };
@@ -28,7 +28,7 @@ export const canViewUpstreams = async (subject: User): Promise<boolean> => {
   if (subject.isAdmin) return true;
   const upstreamIds = await getRepo().upstreams.listIds();
   const accesses = await resolveUpstreamAccesses(subject, upstreamIds);
-  return [...accesses.values()].some(access => access.audit || access.edit !== 'off');
+  return [...accesses.values()].some(access => access.view || access.edit !== 'off');
 };
 
 export const resolveUpstreamEditLevel = async (subject: User, upstreamId: string): Promise<UpstreamEditLevel> =>

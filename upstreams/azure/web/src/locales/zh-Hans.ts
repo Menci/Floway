@@ -4,10 +4,10 @@ export const azureWebZhHans = {
     description: 'Azure OpenAI 或 Foundry',
   },
   editor: {
-    endpoint: 'Endpoint',
+    endpoint: '端点',
   },
   modelsEditor: {
-    deployment: 'Deployment',
-    deploymentPlaceholder: 'Azure Deployment 名称',
+    deployment: '部署',
+    deploymentPlaceholder: 'Azure 部署名称',
   },
 } as const;

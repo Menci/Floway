@@ -73,7 +73,7 @@ export function ClientSettingsSectionHeader({ scope }: { scope: ClientSettingsOv
   return (
     <div className={SETTINGS_SECTION_HEADER_CLASS}>
       <div className={styles.headingRow}>
-        <SectionHeader level={4} title={t('settings.client.title')} />
+        <SectionHeader level={4} title={t(`settings.client.titles.${scope}`)} />
         <Tooltip
           content={{
             // WinUI ToolTipMaxWidth is 320px (.fui-Tooltip__content.fui-Tooltip__content),

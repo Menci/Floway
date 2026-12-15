@@ -63,7 +63,7 @@ const pressTest = async (respond: () => Response) => {
   ], { initialEntries: ['/'] });
 
   await act(async () => { renderInApp(<RouterProvider router={router} />); });
-  await act(async () => { screen.getByRole('button', { name: 'Test Search' }).click(); });
+  await act(async () => { screen.getByRole('button', { name: 'Test search' }).click(); });
 };
 
 describe('what a failed search test says', () => {

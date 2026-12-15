@@ -24,11 +24,11 @@ const records: UpstreamRecord[] = ['First', 'Second'].map((name, index) => upstr
 }));
 const toListed = (
   record: UpstreamRecord,
-  access: { audit: boolean; edit: ListedUpstreamRecord['editLevel'] } = { audit: true, edit: 'full' },
+  access: { view: boolean; edit: ListedUpstreamRecord['editLevel'] } = { view: true, edit: 'full' },
   overrides: Partial<ListedUpstreamRecord> = {},
 ): ListedUpstreamRecord => ({
   ...record,
-  audit: access.audit,
+  view: access.view,
   editLevel: access.edit,
   reorderGroup: access.edit === 'full' ? 'default-full-segment' : null,
   ...overrides,
@@ -38,9 +38,9 @@ const loaderData = {
   upstreams: listedRecords(records),
   loadError: null,
 };
-const withAccess = (audit: boolean, edit: 'off' | 'models' | 'full'): typeof loaderData => ({
+const withAccess = (view: boolean, edit: 'off' | 'models' | 'full'): typeof loaderData => ({
   ...loaderData,
-  upstreams: loaderData.upstreams.map((record, index) => index === 0 ? toListed(record, { audit, edit }) : record),
+  upstreams: loaderData.upstreams.map((record, index) => index === 0 ? toListed(record, { view, edit }) : record),
 });
 const renderPage = (displayUser = user, pageData: typeof loaderData = loaderData) => renderInApp(<RouterProvider router={createMemoryRouter([
   {
@@ -113,10 +113,10 @@ it('blocks the surface until both readings load, then opens a single row with Us
   expect(screen.getAllByRole('combobox')).toHaveLength(3);
   expect(screen.queryByRole('combobox', { name: 'Upstream' })).toBeNull();
   fireEvent.click(screen.getByRole('combobox', { name: 'Group by' }));
-  expect(screen.queryByRole('option', { name: 'By Upstream' })).toBeNull();
+  expect(screen.queryByRole('option', { name: 'By upstream' })).toBeNull();
 });
 
-it('opens telemetry and the read-only editor for an audit-only row while keeping mutations unavailable', async () => {
+it('opens metrics and the read-only editor for a view-only row while keeping mutations unavailable', async () => {
   const pageData = {
     ...withAccess(true, 'off'),
     upstreams: withAccess(true, 'off').upstreams.map((record, index) => index === 0 ? { ...record, modelsCache: { ...record.modelsCache, modelCount: 7 } } : record),
@@ -143,7 +143,7 @@ it('opens telemetry and the read-only editor for an audit-only row while keeping
 
 it('lets only a contiguous full segment move and leaves its locked neighbours in place', async () => {
   const segmented = ['Locked', 'Full A', 'Full B', 'Tail'].map((name, index) => toListed(records[index % 2]!, {
-    audit: true,
+    view: true,
     edit: index === 1 || index === 2 ? 'full' : 'off',
   }, { id: name.toLowerCase().replaceAll(' ', '-'), name, sort_order: index }));
   const reorders: Array<{ expectedIds: string[]; ids: string[] }> = [];

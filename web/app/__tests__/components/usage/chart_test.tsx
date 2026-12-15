@@ -1,7 +1,7 @@
 import { waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import type { ChartBucket } from '../../../src/components/telemetry/dashboard-time';
+import type { ChartBucket } from '../../../src/components/monitoring/dashboard-time';
 import { UsageChart } from '../../../src/components/usage/chart';
 import { buildTokenChart } from '../../../src/components/usage/plot';
 import { renderInApp } from '@floway-dev/web-winui/testing';

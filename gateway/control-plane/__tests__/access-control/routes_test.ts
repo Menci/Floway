@@ -15,7 +15,7 @@ const modelUseRecord = (principalId: number, upstreamId: string, sortOrder = 0) 
   values: { 'Model.Use': true },
 });
 
-test('permission reads require Permission.Audit while writes still require admin', async () => {
+test('permission reads require Permission.View while writes still require admin', async () => {
   const { apiKey, repo } = await setupAppTest();
   const list = await requestApp('/api/access-records', { headers: { 'x-api-key': apiKey.key } });
   const create = await requestApp('/api/access-records', {
@@ -29,12 +29,12 @@ test('permission reads require Permission.Audit while writes still require admin
     principal: { kind: 'user', id: apiKey.userId },
     scope: { kind: 'self' },
     sortOrder: 0,
-    values: { 'Permission.Audit': true },
+    values: { 'Permission.View': true },
   });
   assertEquals((await requestApp('/api/access-records', { headers: { 'x-api-key': apiKey.key } })).status, 200);
 });
 
-test('auditing a user makes their membership groups auditable and visible in the principal picker', async () => {
+test('viewing a user makes their membership groups visible in the principal picker', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.users.save({ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
   await repo.users.save({ id: 4, username: 'hidden-member', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
@@ -42,10 +42,10 @@ test('auditing a user makes their membership groups auditable and visible in the
   const second = await repo.groups.create('Second', 180);
   await repo.groups.replaceMembers(first.id, [3, 4]);
   await repo.groups.replaceMembers(second.id, [3]);
-  await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'user', userId: 3 }, sortOrder: 0, values: { 'Permission.Audit': true } });
+  await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'user', userId: 3 }, sortOrder: 0, values: { 'Permission.View': true } });
   await repo.accessRecords.save({ principal: { kind: 'user', id: 3 }, scope: { kind: 'upstreams' }, sortOrder: 0, values: { 'Model.Use': true } });
   await repo.accessRecords.save({ principal: { kind: 'group', id: first.id }, scope: { kind: 'upstreams' }, sortOrder: 0, values: { 'Model.Use': true } });
-  await repo.accessRecords.save({ principal: { kind: 'group', id: second.id }, scope: { kind: 'upstreams' }, sortOrder: 0, values: { 'Upstream.Audit': true } });
+  await repo.accessRecords.save({ principal: { kind: 'group', id: second.id }, scope: { kind: 'upstreams' }, sortOrder: 0, values: { 'Upstream.View': true } });
 
   const response = await requestApp('/api/permissions', { headers: { 'x-api-key': apiKey.key } });
   const body = await response.json();
@@ -70,12 +70,12 @@ test('auditing a user makes their membership groups auditable and visible in the
   ]);
 });
 
-test('auditing a group exposes that group without its members or their personal rules', async () => {
+test('viewing a group exposes that group without its members or their personal rules', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.users.save({ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
   const group = await repo.groups.create('Reviewed', 120);
   await repo.groups.replaceMembers(group.id, [3]);
-  await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'group', groupId: group.id }, sortOrder: 0, values: { 'Permission.Audit': true } });
+  await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'group', groupId: group.id }, sortOrder: 0, values: { 'Permission.View': true } });
   await repo.accessRecords.save({ principal: { kind: 'group', id: group.id }, scope: { kind: 'upstreams' }, sortOrder: 0, values: { 'Model.Use': true } });
   await repo.accessRecords.save({ principal: { kind: 'user', id: 3 }, scope: { kind: 'upstreams' }, sortOrder: 0, values: { 'Model.Use': false } });
 
@@ -93,9 +93,9 @@ test('resolving another user\'s scope does not expand that user\'s membership gr
   await repo.users.save({ id: 4, username: 'other', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
   const group = await repo.groups.create('Shared', 120);
   await repo.groups.replaceMembers(group.id, [3, 4]);
-  await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'user', userId: 3 }, sortOrder: 0, values: { 'Permission.Audit': true } });
-  await repo.accessRecords.save({ principal: { kind: 'group', id: group.id }, scope: { kind: 'user', userId: 4 }, sortOrder: 0, values: { 'User.Audit': true } });
-  await repo.accessRecords.save({ principal: { kind: 'group', id: group.id }, scope: { kind: 'group', groupId: group.id }, sortOrder: 0, values: { 'User.Audit': true } });
+  await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'user', userId: 3 }, sortOrder: 0, values: { 'Permission.View': true } });
+  await repo.accessRecords.save({ principal: { kind: 'group', id: group.id }, scope: { kind: 'user', userId: 4 }, sortOrder: 0, values: { 'User.ViewStats': true } });
+  await repo.accessRecords.save({ principal: { kind: 'group', id: group.id }, scope: { kind: 'group', groupId: group.id }, sortOrder: 0, values: { 'User.ViewStats': true } });
 
   const response = await requestApp('/api/access-resolve', {
     method: 'POST',
@@ -105,17 +105,17 @@ test('resolving another user\'s scope does not expand that user\'s membership gr
   assertEquals(response.status, 200);
   const body = await response.json();
   expect(body.records.map((record: { scope: { kind: string } }) => record.scope.kind)).toEqual(['user']);
-  expect(body.values['User.Audit']).toBe(true);
+  expect(body.values['User.ViewStats']).toBe(true);
 });
 
-test('a group auditor cannot probe membership through its own /Groups rule', async () => {
+test('a group viewer cannot probe membership through its own /Groups rule', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.users.save({ id: 3, username: 'member', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
   await repo.users.save({ id: 4, username: 'outsider', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
-  const group = await repo.groups.create('Audited', 120);
+  const group = await repo.groups.create('Reviewed', 120);
   await repo.groups.replaceMembers(group.id, [3]);
-  await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'group', groupId: group.id }, sortOrder: 0, values: { 'Permission.Audit': true } });
-  await repo.accessRecords.save({ principal: { kind: 'group', id: group.id }, scope: { kind: 'group', groupId: group.id }, sortOrder: 0, values: { 'User.Audit': true } });
+  await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'group', groupId: group.id }, sortOrder: 0, values: { 'Permission.View': true } });
+  await repo.accessRecords.save({ principal: { kind: 'group', id: group.id }, scope: { kind: 'group', groupId: group.id }, sortOrder: 0, values: { 'User.ViewStats': true } });
 
   const resolve = (userId: number) => requestApp('/api/access-resolve', {
     method: 'POST',
@@ -124,8 +124,8 @@ test('a group auditor cannot probe membership through its own /Groups rule', asy
   });
   const member = await (await resolve(3)).json();
   const outsider = await (await resolve(4)).json();
-  expect(member.values['User.Audit']).toBe(false);
-  expect(outsider.values['User.Audit']).toBe(false);
+  expect(member.values['User.ViewStats']).toBe(false);
+  expect(outsider.values['User.ViewStats']).toBe(false);
   expect(member.records).toEqual([]);
   expect(outsider.records).toEqual([]);
 });
@@ -135,7 +135,7 @@ test('non-admin access resolve accepts only projected user and group principals'
   await repo.users.save({ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
   const group = await repo.groups.create('Operators', 120);
   await repo.groups.replaceMembers(group.id, [3]);
-  await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'user', userId: 3 }, sortOrder: 0, values: { 'Permission.Audit': true } });
+  await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'user', userId: 3 }, sortOrder: 0, values: { 'Permission.View': true } });
   const call = (principal: { kind: 'user' | 'group'; id: number }) => requestApp('/api/access-resolve', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
@@ -198,23 +198,23 @@ test('access-record writes reject unknown principals, invalid scope permissions,
 
   const validSelf = await request('/access-records', adminSession, {
     method: 'POST',
-    body: JSON.stringify({ principal: { kind: 'user', id: 2 }, scope: { kind: 'self' }, sortOrder: 0, values: { 'Permission.Audit': true } }),
+    body: JSON.stringify({ principal: { kind: 'user', id: 2 }, scope: { kind: 'self' }, sortOrder: 0, values: { 'Permission.View': true } }),
   });
   assertEquals(validSelf.status, 201);
   const invalidSelf = await request('/access-records', adminSession, {
     method: 'POST',
-    body: JSON.stringify({ principal: { kind: 'user', id: 2 }, scope: { kind: 'self' }, sortOrder: 0, values: { 'User.Audit': true } }),
+    body: JSON.stringify({ principal: { kind: 'user', id: 2 }, scope: { kind: 'self' }, sortOrder: 0, values: { 'User.ViewStats': true } }),
   });
   assertEquals(invalidSelf.status, 400);
-  const invalidGroupsUserAudit = await request('/access-records', adminSession, {
+  const invalidGroupsUserViewStats = await request('/access-records', adminSession, {
     method: 'POST',
-    body: JSON.stringify({ principal: { kind: 'user', id: 2 }, scope: { kind: 'groups' }, sortOrder: 0, values: { 'User.Audit': true } }),
+    body: JSON.stringify({ principal: { kind: 'user', id: 2 }, scope: { kind: 'groups' }, sortOrder: 0, values: { 'User.ViewStats': true } }),
   });
-  assertEquals(invalidGroupsUserAudit.status, 400);
+  assertEquals(invalidGroupsUserViewStats.status, 400);
   const group = await (await request('/groups', adminSession, { method: 'POST', body: JSON.stringify({ name: 'Self Group', hue: 100, memberIds: [] }) })).json();
   const groupSelf = await request('/access-records', adminSession, {
     method: 'POST',
-    body: JSON.stringify({ principal: { kind: 'group', id: group.id }, scope: { kind: 'self' }, sortOrder: 0, values: { 'Permission.Audit': true } }),
+    body: JSON.stringify({ principal: { kind: 'group', id: group.id }, scope: { kind: 'self' }, sortOrder: 0, values: { 'Permission.View': true } }),
   });
   assertEquals(groupSelf.status, 201);
 

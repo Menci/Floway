@@ -39,14 +39,14 @@ export const createGroup = async (c: CtxWithJson<typeof createGroupBody>) => {
 
 export const updateGroup = async (c: CtxWithJson<typeof updateGroupBody>) => {
   const id = parseGroupId(c.req.param('id')!);
-  if (id === null) return c.json({ error: 'invalid group id' }, 400);
+  if (id === null) return c.json({ error: 'Invalid group ID' }, 400);
   const repo = getRepo();
   const existing = await repo.groups.getById(id);
-  if (!existing) return c.json({ error: 'group not found' }, 404);
+  if (!existing) return c.json({ error: 'Group not found' }, 404);
   const body = c.req.valid('json');
   if (body.name !== undefined && body.name !== existing.name) {
     const duplicate = await repo.groups.findByName(body.name);
-    if (duplicate && duplicate.id !== id) return c.json({ error: 'group name taken' }, 400);
+    if (duplicate && duplicate.id !== id) return c.json({ error: 'That group name is already taken (names are case-insensitive).' }, 400);
   }
   if (body.memberIds !== undefined) {
     const memberError = await unknownMembersError(body.memberIds);
@@ -60,9 +60,9 @@ export const updateGroup = async (c: CtxWithJson<typeof updateGroupBody>) => {
 
 export const deleteGroup = async (c: AuthedContext) => {
   const id = parseGroupId(c.req.param('id')!);
-  if (id === null) return c.json({ error: 'invalid group id' }, 400);
+  if (id === null) return c.json({ error: 'Invalid group ID' }, 400);
   const repo = getRepo();
-  if (!await repo.groups.getById(id)) return c.json({ error: 'group not found' }, 404);
+  if (!await repo.groups.getById(id)) return c.json({ error: 'Group not found' }, 404);
   await repo.accessRecords.deleteByPrincipal({ kind: 'group', id });
   await repo.groups.softDelete(id);
   return c.json({ ok: true });
@@ -71,10 +71,10 @@ export const deleteGroup = async (c: AuthedContext) => {
 export const setGroupMember = (included: boolean) => async (c: AuthedContext) => {
   const id = parseGroupId(c.req.param('id')!);
   const userId = parseGroupId(c.req.param('userId')!);
-  if (id === null || userId === null) return c.json({ error: 'invalid group or user id' }, 400);
+  if (id === null || userId === null) return c.json({ error: 'Invalid group or user ID' }, 400);
   const repo = getRepo();
-  if (!await repo.groups.getById(id)) return c.json({ error: 'group not found' }, 404);
-  if (!await repo.users.getById(userId)) return c.json({ error: 'user not found' }, 404);
+  if (!await repo.groups.getById(id)) return c.json({ error: 'Group not found' }, 404);
+  if (!await repo.users.getById(userId)) return c.json({ error: 'User not found' }, 404);
   await repo.groups.setMember(id, userId, included);
   return c.json({ ok: true });
 };

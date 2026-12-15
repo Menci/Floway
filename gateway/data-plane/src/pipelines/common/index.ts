@@ -31,10 +31,10 @@ export {
 } from './lib/keepalive.ts';
 export {
   emitUsageEntries,
-  performanceTelemetry,
+  performanceMetricsContext,
   recordScalarMetering,
   requestOnlyUsageEntry,
-  telemetryIdentity,
+  meteredIdentity,
   usageEntryFromTokenUsage,
   wrapMeteredStream,
   type MeteringUsageContext,

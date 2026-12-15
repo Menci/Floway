@@ -338,9 +338,9 @@ codex_write_version() {
   else
     _cv_version_status=$?
     if [ "$_cv_version_status" -eq 124 ]; then
-      out_error '`codex --version` timed out.'
+      out_error 'codex --version timed out.'
     else
-      out_error '`codex --version` failed.'
+      out_error 'codex --version failed.'
     fi
     return 1
   fi
@@ -360,7 +360,7 @@ configure_agent() {
 
   out_agent_notice 'Configuring' 'Codex'
   if ! ensure_jq; then
-    out_error 'jq is required to configure Codex but is unavailable and could not be provisioned for this platform. Install jq and re-run.'
+    out_error 'jq is required to configure Codex but could not be installed automatically on this platform. Install jq and run setup again.'
     return 1
   fi
   CODEX_HOME_DIR="${CODEX_HOME:-$HOME/.codex}"
@@ -388,8 +388,8 @@ configure_agent() {
     codex_rollback
     return 1
   fi
-  out_info "Written to \`$CODEX_WRITTEN_CONFIG_PATH\`."
-  out_info "Written to \`$CODEX_TOKEN_PATH\`."
+  out_info "Written to $CODEX_WRITTEN_CONFIG_PATH."
+  out_info "Written to $CODEX_TOKEN_PATH."
   out_agent_notice 'Completed Agent Setup' 'Codex'
 }
 
