@@ -248,6 +248,16 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
     });
   });
 
+  test('rejects unresolved effort updates on compact without dialing', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(compactJsonResponse());
+    const { response } = await runOp('openaiResponses', {
+      model, action: 'compact',
+      payload: { input: [{ type: 'configuration_update', reasoning: { effort: 'persistent' } }] },
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(response.response).toMatchObject({ ok: false, error: { kind: 'protocol', head: { status: 400 } } });
+  });
+
   test('passes through Codex persistent wire settings and developer instructions', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
     const reasoning = { effort: 'disabled', context: 'all_turns' };

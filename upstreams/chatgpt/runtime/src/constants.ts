@@ -2,11 +2,6 @@
 // to the official Codex CLI shape. Do not add Floway/operator attribution as a
 // product token or trailing User-Agent suffix.
 
-// Codex resolves these locally before sending a Responses request.
-// https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
-export const isCodexClientEffort = (effort: string | null | undefined): boolean =>
-  effort === 'ultra' || effort === 'persistent';
-
 // codex-cli's OAuth client id. Used at auth.openai.com for both authorize and
 // token-exchange. Same value across the canonical Codex CLI source and every
 // independent reimplementation surveyed on GitHub:

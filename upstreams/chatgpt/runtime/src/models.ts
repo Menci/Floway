@@ -8,7 +8,6 @@ import {
   CHATGPT_MODELS_PATH,
   CHATGPT_ORIGINATOR,
   CHATGPT_USER_AGENT,
-  isCodexClientEffort,
 } from './constants.ts';
 import { CHATGPT_DEFAULT_OPTIONS } from './defaults.ts';
 import { GPT_IMAGE_2_PRICING, pricingForChatGPTPublicModelId } from './pricing.ts';
@@ -18,6 +17,7 @@ import {
   persistChatGPTTerminalState,
 } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
+import { CODEX_PERSISTENT_WIRE_EFFORT, isCodexClientEffort } from '@floway-dev/protocols/codex-models';
 import {
   resolveEffectiveOptions,
   UpstreamModelsUnavailableError,
@@ -196,7 +196,6 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
   if (efforts.length > 0 && requestedDefault !== undefined && !efforts.includes(requestedDefault)) {
     throw new Error(`ChatGPT model ${raw.id}: default_reasoning_level not in supported_reasoning_levels`);
   }
-  const codexReasoningLevels = efforts.filter(isCodexClientEffort);
   const supported = efforts.filter(effort => !isCodexClientEffort(effort));
   if (supported.length > 0) {
     const effortDefault = requestedDefault !== undefined && supported.includes(requestedDefault)
@@ -205,7 +204,12 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     chat.reasoning = { effort: { supported, default: effortDefault } };
   }
   return {
-    ...(codexReasoningLevels.length > 0 ? { codexReasoningLevels } : {}),
+    // Only Persistent adds a separate wire effort. Ultra reuses a listed
+    // effort, so a catalog containing only Ultra has no usable fallback.
+    // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L36-L37
+    ...(supported.length < efforts.length ? {
+      unlistedReasoningEfforts: efforts.includes('persistent') ? [CODEX_PERSISTENT_WIRE_EFFORT] : [],
+    } : {}),
     id: raw.id,
     upstreamModelId: raw.id,
     display_name: raw.display_name,

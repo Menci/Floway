@@ -48,25 +48,27 @@ describe('Codex model-provider routes', () => {
       getModels: async () => [stubUpstreamModel({
         id, upstreamModelId: id, endpoints: { openaiResponses: {} },
         chat: { reasoning: { effort: { supported, default: 'medium' } } },
-        codexReasoningLevels: ['ultra', 'persistent'],
+        unlistedReasoningEfforts: ['disabled'],
       })],
     });
-    let fetched = false;
+    const fetched: string[] = [];
     await withMockUpstreamRegistrations([registration], async () => await withMockedFetch(request => {
-      expect(request.url).toContain('/rust-v0.177.0/');
-      fetched = true;
+      fetched.push(request.url);
+      if (!request.url.includes('/rust-v0.177.0/')) return new Response(null, { status: 404 });
       return jsonResponse({ models: bundled.models.filter(model => model.slug !== id) });
     }, async () => {
       await warmModelsForTest();
       const authorization = `Bearer ${apiKey.key}`;
       const plain = await requestApp('/v1/models', { headers: { authorization } });
       expect(plain.status).toBe(200);
-      expect(await plain.json()).toMatchObject({ data: [{ id, chat: { reasoning: { effort: { supported, default: 'medium' } } } }] });
+      const catalog = await plain.json() as { data: { id: string }[] };
+      expect(catalog).toMatchObject({ data: [{ id, chat: { reasoning: { effort: { supported, default: 'medium' } } } }] });
+      expect(catalog.data[0]).not.toHaveProperty('unlistedReasoningEfforts');
       const response = await requestApp('/v1/models?client_version=0.177.0', {
         headers: { authorization, 'user-agent': 'codex_cli_rs/0.177.0' },
       });
       expect(response.status).toBe(200);
-      expect(fetched).toBe(true);
+      expect(fetched).toEqual([expect.stringContaining('/rust-v0.177.0/')]);
       const [astra] = (await response.json() as CodexModelsResponse).models;
       expect(astra.slug).toBe(id);
       expect(astra.supported_reasoning_levels?.map(level => level.effort)).toEqual([...supported, 'ultra', 'persistent']);
@@ -74,6 +76,60 @@ describe('Codex model-provider routes', () => {
       expect(source.model_messages.persistent_instructions).toBeTruthy();
       expect(source.model_messages.persistent_turn_budget).toBeDefined();
       expect(astra).toMatchObject({ multi_agent_reasoning_effort: 'xhigh', model_messages: source.model_messages });
+      const old = await requestApp('/v1/models', { headers: { authorization, 'user-agent': 'codex_cli_rs/0.144.1' } });
+      expect(old.status).toBe(200);
+      const [legacy] = (await old.json() as CodexModelsResponse).models;
+      expect(legacy.slug).toBe(id);
+      expect(legacy).not.toHaveProperty('model_messages.persistent_turn_budget');
+      expect(legacy.supported_reasoning_levels?.map(level => level.effort)).toEqual(supported);
+      for (const agent of ['pi/1.0', 'omp/1.0']) {
+        const output = await requestApp('/v1/models', { headers: { authorization, 'user-agent': agent } });
+        expect(output.status).toBe(200);
+        const data = await output.json() as { models: { id: string; thinkingLevelMap?: Record<string, string | null>; thinking?: { efforts: string[] } }[] };
+        const [model] = data.models;
+        expect(model.id).toBe(id);
+        expect(model.thinking?.efforts ?? Object.values(model.thinkingLevelMap!).filter(Boolean)).toEqual(supported);
+      }
+    }));
+  });
+
+  it('requires every reachable alias target to accept the persistent wire request without an effort override', async () => {
+    const { apiKey, repo } = await setupAppTest({ upstream: buildMockUpstreamRecord({ id: 'up_alias' }) });
+    await repo.modelAliases.deleteAll();
+    const id = 'gpt-6.3-astra';
+    const registration = createMockUpstreamRegistration({
+      kind: 'custom',
+      catalogMode: 'remote',
+      getModels: async () => [id, 'other'].map(slug => stubUpstreamModel({
+        id: slug, upstreamModelId: slug, endpoints: { openaiResponses: {} },
+        chat: { reasoning: { effort: { supported: ['high'], default: 'high' } } },
+        ...(slug === id ? { unlistedReasoningEfforts: ['disabled'] } : {}),
+      })),
+    });
+    const native = { target_model_id: id, rules: {} };
+    const other = { target_model_id: 'other', rules: {} };
+    for (const [name, targets] of Object.entries({
+      native: [native],
+      mixed: [native, other],
+      pinned: [{ ...native, rules: { reasoning: { effort: 'high' } } }],
+      [`other/${id}`]: [other],
+    })) {
+      await repo.modelAliases.insert({
+        id: `alias_${name}`, name, kind: 'chat', selection: 'first-available', targets,
+        displayName: null, visibleInModelsList: true, announcedMetadata: null,
+        sortOrder: 0, createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z',
+      });
+    }
+    await withMockUpstreamRegistrations([registration], async () => await withMockedFetch(() => jsonResponse(bundled), async () => {
+      await warmModelsForTest();
+      const response = await requestApp('/v1/models', {
+        headers: { authorization: `Bearer ${apiKey.key}`, 'user-agent': 'codex_cli_rs/0.177.3' },
+      });
+      expect(response.status).toBe(200);
+      const { models } = await response.json() as CodexModelsResponse;
+      expect(models.map(model => model.slug).sort()).toEqual([id, 'other', 'native', 'mixed', 'pinned', `other/${id}`].sort());
+      expect(models.filter(model => model.supported_reasoning_levels?.some(level => level.effort === 'persistent'))
+        .map(model => model.slug).sort()).toEqual([id, 'native']);
     }));
   });
 

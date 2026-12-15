@@ -2,9 +2,10 @@
 // opaque fields. Floway's catalog model metadata controls identity, priced
 // service tiers, modalities, reasoning presets, and context limits.
 
-import type { CatalogModel, CodexCatalogCapabilities, CodexReasoningLevel, CodexServiceTier } from './catalog.ts';
+import { meetsCodexMinimum, type CatalogModel, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizedBaseInstructions } from './synthesized-base-instructions.ts';
 import type { InternalModel } from '@floway-dev/gateway-catalog';
+import { CODEX_PERSISTENT_WIRE_EFFORT, isCodexClientEffort, type CodexReasoningLevel } from '@floway-dev/protocols/codex-models';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Keep the established 128K compaction policy for synthesized models whose
@@ -24,6 +25,9 @@ const BASELINE = {
   web_search_tool_type: 'text',
   supports_parallel_tool_calls: true,
   supported_reasoning_levels: [],
+  // Codex selects local agent tools from the advertised version.
+  // https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/core/src/session/mod.rs#L5046-L5057
+  multi_agent_version: 'v2',
   shell_type: 'shell_command',
   // Synthesized models match modern Codex flagships in `code_mode_only` so
   // `synthesizedBaseInstructions`'s `functions.exec` / `ALL_TOOLS` guidance
@@ -98,59 +102,91 @@ const deriveServiceTiers = (
   return [...ids].map(id => modelTierById.get(id) ?? catalogTierById.get(id) ?? { id, name: id, description: '' });
 };
 
+// Only effort presets fit Codex's catalog. Floway translates them into
+// upstream-specific budgets or adaptive thinking at request time.
+// https://github.com/openai/codex/blob/f66d793a2d78287c8c28a5f41f39c58ac49bcc25/codex-rs/protocol/src/openai_models.rs#L356-L357
+const applyReasoning = (
+  entry: CatalogModel,
+  model: InternalModel,
+  upstreams: readonly UpstreamModel[],
+  ultraPreset: CodexReasoningLevel | undefined,
+  clientSupportsPersistent: boolean,
+): void => {
+  const registry = model.chat?.reasoning?.effort;
+  // Alias metadata already accounts for fixed efforts and target intersections.
+  // A slug match cannot restore a choice that the alias or upstream omitted.
+  const inheritLevels = model.aliasedFrom === undefined && !upstreams.some(upstream => upstream.unlistedReasoningEfforts !== undefined);
+  const levels = registry !== undefined
+    ? registry.supported.map(effort => ({ effort, description: '' }))
+    : inheritLevels ? entry.supported_reasoning_levels ?? [] : [];
+  const wire = levels.filter(level => !isCodexClientEffort(level.effort));
+  const thinking = wire.filter(level => level.effort !== 'none' && level.effort !== CODEX_PERSISTENT_WIRE_EFFORT);
+  const highest = thinking.at(-1)?.effort;
+
+  // Ultra resolves to an ordinary thinking effort. Persistent needs a native
+  // Responses route accepting "disabled" on every reachable target.
+  // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
+  const ultra = highest === undefined ? undefined : ultraPreset;
+  const persistent = clientSupportsPersistent && model.endpoints.openaiResponses !== undefined
+    && !model.aliasedFrom?.targets.some(target => target.rules.reasoning?.effort !== undefined)
+    && upstreams.length > 0 && upstreams.every(upstream => upstream.endpoints.openaiResponses !== undefined
+      && upstream.unlistedReasoningEfforts?.includes(CODEX_PERSISTENT_WIRE_EFFORT));
+  const supported = levels.filter(level => {
+    if (level.effort === 'ultra') return ultra !== undefined;
+    if (level.effort === 'persistent') return persistent;
+    return true;
+  });
+  if (ultra && !supported.some(level => level.effort === 'ultra')) supported.push(ultra);
+  if (persistent && !supported.some(level => level.effort === 'persistent')) {
+    const preset = entry.supported_reasoning_levels?.find(level => level.effort === 'persistent');
+    supported.push(preset ?? { effort: 'persistent', description: '' });
+  }
+  entry.supported_reasoning_levels = supported;
+
+  if (ultra !== undefined && highest !== undefined) {
+    if (entry.multi_agent_version === undefined) entry.multi_agent_version = 'v2';
+    // Explicit null asks Codex to try Max, then the last non-Ultra preset.
+    // Keep that fallback only when it would yield an enabled wire effort.
+    const mapped = entry.multi_agent_reasoning_effort === null
+      ? (wire.find(level => level.effort === 'max') ?? supported.findLast(level => level.effort !== 'ultra'))?.effort
+      : entry.multi_agent_reasoning_effort;
+    if (!thinking.some(level => level.effort === mapped)) entry.multi_agent_reasoning_effort = highest;
+  }
+
+  if (registry !== undefined) entry.default_reasoning_level = registry.default;
+  const preferred = entry.default_reasoning_level;
+  if (typeof preferred === 'string' && !(supported.length === 0 && preferred === 'none')
+    && !supported.some(level => level.effort === preferred)) {
+    entry.default_reasoning_level = wire[0]?.effort ?? null;
+  }
+};
+
 export const synthesizeCatalogEntry = (
   model: InternalModel,
-  base?: CatalogModel,
+  candidate?: CatalogModel,
   capabilities: CodexCatalogCapabilities = {},
   catalogServiceTiers: ReadonlyMap<string, CodexServiceTier> = EMPTY_SERVICE_TIERS,
-  chatUpstreamModels?: readonly UpstreamModel[],
+  chatUpstreamModels: readonly UpstreamModel[] = [],
 ): CatalogModel & { input_modalities: string[] } => {
+  const { clientVersion } = capabilities;
+  const compatible = candidate?.minimal_client_version == null
+    || (clientVersion !== undefined && meetsCodexMinimum(clientVersion, candidate.minimal_client_version));
+  const base = compatible ? candidate : undefined;
   // Codex 0.147.0+ reads `model_messages.instructions_template` directly and
   // ignores top-level `base_instructions`; strip it from matched entries too.
   // https://github.com/openai/codex/blob/df72fdb415ee7d21b19aaf3d0e8f30101273273d/codex-rs/protocol/src/openai_models.rs#L633-L685
   const { base_instructions: _sourceBaseInstructions, ...source }: CatalogModel = base ?? BASELINE;
 
+  // Aliases own their announced modalities and original-detail setting.
+  const directModels = model.aliasedFrom === undefined ? chatUpstreamModels : undefined;
   const supportsAudio = capabilities.audioInput && model.endpoints.openaiResponses !== undefined && model.chat?.modalities?.input.includes('audio')
-    && (chatUpstreamModels?.every(upstreamModel => upstreamModel.endpoints.openaiResponses !== undefined && upstreamModel.chat?.modalities?.input.includes('audio')) ?? true);
+    && (directModels?.every(upstreamModel => upstreamModel.endpoints.openaiResponses !== undefined && upstreamModel.chat?.modalities?.input.includes('audio')) ?? true);
   const inputModalities = (model.chat?.modalities?.input ?? source.input_modalities ?? BASELINE.input_modalities)
     .filter(m => m !== 'audio' || supportsAudio);
   const hasImage = inputModalities.includes('image');
-  const imageDetailOriginal = chatUpstreamModels?.length
-    ? chatUpstreamModels.every(upstreamModel => upstreamModel.chat?.image_detail_original === true)
+  const imageDetailOriginal = directModels?.length
+    ? directModels.every(upstreamModel => upstreamModel.chat?.image_detail_original === true)
     : model.chat?.image_detail_original === true;
-
-  // Lossy projection: Codex CLI's catalog wire can only model effort-tiered
-  // reasoning (`supported_reasoning_levels: [{effort, description}]` +
-  // `default_reasoning_level`), mirroring the ModelInfo fields
-  // `supported_reasoning_levels: Vec<ReasoningEffortPreset>` and
-  // `default_reasoning_level: Option<ReasoningEffort>`
-  // (https://github.com/openai/codex/blob/f66d793a2d78287c8c28a5f41f39c58ac49bcc25/codex-rs/protocol/src/openai_models.rs#L356-L357).
-  // Floway's `chat.reasoning` is richer: `budget_tokens`, `adaptive`, and
-  // `mandatory` don't fit the Codex wire and are silently dropped here. The
-  // omission is benign at request-time: Codex CLI sends `reasoning.effort`
-  // from the global default, and Floway's translation layer maps that
-  // effort value into the appropriate upstream representation (e.g.
-  // Anthropic `thinking.budget_tokens`).
-  const registryEffort = model.chat?.reasoning?.effort;
-  const supportedReasoning: CodexReasoningLevel[] = registryEffort !== undefined
-    ? registryEffort.supported.map(effort => ({ effort, description: '' }))
-    : (source.supported_reasoning_levels ?? BASELINE.supported_reasoning_levels);
-  // Codex resolves local presets before dispatch. Only wire efforts can back Ultra.
-  // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
-  const isLocal = (effort: string): boolean => effort === 'ultra' || effort === 'persistent';
-  const highestThinkingEffort = supportedReasoning.findLast(level => level.effort !== 'none' && !isLocal(level.effort))?.effort;
-  if (registryEffort !== undefined) {
-    const localLevels = chatUpstreamModels?.length
-      ? chatUpstreamModels[0].codexReasoningLevels ?? []
-      : source.supported_reasoning_levels?.map(level => level.effort).filter(isLocal) ?? [];
-    for (const effort of localLevels) {
-      if (supportedReasoning.some(level => level.effort === effort)) continue;
-      const preset = source.supported_reasoning_levels?.find(level => level.effort === effort);
-      supportedReasoning.push((effort === 'ultra' ? capabilities.ultraReasoningLevel : undefined) ?? preset ?? { effort, description: '' });
-    }
-  }
-  const hasUltra = supportedReasoning.some(level => level.effort === 'ultra');
-  const ultraToAppend = highestThinkingEffort !== undefined && !hasUltra ? capabilities.ultraReasoningLevel : undefined;
 
   const upstreamLimits = [model.limits.max_context_window_tokens, model.limits.max_prompt_tokens]
     .filter((limit): limit is number => limit !== undefined);
@@ -166,36 +202,15 @@ export const synthesizeCatalogEntry = (
     input_modalities: [...inputModalities],
     supports_image_detail_original: imageDetailOriginal,
     web_search_tool_type: hasImage ? 'text_and_image' : 'text',
-    supported_reasoning_levels: ultraToAppend === undefined ? supportedReasoning : [...supportedReasoning, ultraToAppend],
     service_tiers: serviceTiers,
     additional_speed_tiers: serviceTiers.some(tier => tier.id === 'priority') ? ['fast'] : [],
     context_window: contextWindow,
     max_context_window: contextWindow,
   };
 
-  // Codex uses the advertised version to select the local agent tools for a new thread.
-  // https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/core/src/session/mod.rs#L5046-L5057
-  if ((base === undefined || ultraToAppend !== undefined) && entry.multi_agent_version === undefined) {
-    entry.multi_agent_version = 'v2';
-  }
-
-  // Codex resolves Ultra through this field before sending the wire effort.
-  // Keep a valid client-catalog mapping (including explicit `null`), falling
-  // back to the last enabled thinking preset.
-  // https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L35
-  if ((hasUltra || ultraToAppend !== undefined) && highestThinkingEffort !== undefined && entry.multi_agent_reasoning_effort !== null
-    && !supportedReasoning.some(level => !isLocal(level.effort) && level.effort === entry.multi_agent_reasoning_effort)) {
-    entry.multi_agent_reasoning_effort = highestThinkingEffort;
-  }
-
-  // Registry defaults are validated against wire efforts during discovery.
-  // A client snapshot can also carry a default absent from its own presets.
-  if (registryEffort !== undefined) {
-    entry.default_reasoning_level = registryEffort.default;
-  } else if (typeof entry.default_reasoning_level === 'string'
-    && !supportedReasoning.some(level => level.effort === entry.default_reasoning_level)) {
-    entry.default_reasoning_level = supportedReasoning[0]?.effort ?? null;
-  }
+  // https://github.com/openai/codex/blob/rust-v0.151.0/codex-rs/core/src/client.rs#L186-L215
+  const clientSupportsPersistent = compatible && clientVersion !== undefined && meetsCodexMinimum(clientVersion, '0.151.0');
+  applyReasoning(entry, model, chatUpstreamModels, capabilities.ultraReasoningLevel, clientSupportsPersistent);
 
   if (base === undefined) {
     entry.model_messages = { instructions_template: synthesizedBaseInstructions(model.id, model.display_name ?? model.id) };

@@ -18,6 +18,10 @@ test('isModelsCacheDue uses the fixed 10 minute automatic interval for networked
   expect(isModelsCacheDue({ revision: MODEL_CATALOG_REVISION, fetchedAt: null, lastError: null }, dueAt - 1, true)).toBe(true);
 });
 
+test('refreshes revision 37 catalogs containing client presets even when just fetched', () => {
+  expect(isModelsCacheDue({ revision: 37, fetchedAt: 1_000, lastError: null }, 1_001, true)).toBe(true);
+});
+
 test('isModelsCacheDue never expires local-only upstreams by TTL once projected at current revision', () => {
   const cache = { revision: MODEL_CATALOG_REVISION, fetchedAt: 1_000, lastError: null };
   const wayLater = 1_000 + 365 * 24 * 60 * 60_000;

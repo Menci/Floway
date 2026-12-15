@@ -21,6 +21,7 @@
 // `instructions_template` in the refreshed snapshot.
 
 import bundledCatalog from './catalog/bundled.json' with { type: 'json' };
+import type { CodexReasoningLevel } from '@floway-dev/protocols/codex-models';
 
 export interface CatalogModel {
   slug: string;
@@ -28,6 +29,7 @@ export interface CatalogModel {
   context_window?: number | null;
   input_modalities?: string[];
   max_context_window?: number | null;
+  minimal_client_version?: string | null;
   model_messages?: { instructions_template?: string | null; [key: string]: unknown } | null;
   multi_agent_version?: string | null;
   supported_reasoning_levels?: CodexReasoningLevel[];
@@ -41,16 +43,12 @@ export interface CodexServiceTier {
   description: string;
 }
 
-export interface CodexReasoningLevel {
-  effort: string;
-  description: string;
-}
-
 export interface CodexCatalog {
   models: CatalogModel[];
 }
 
 export interface CodexCatalogCapabilities {
+  clientVersion?: string;
   audioInput?: true;
   ultraReasoningLevel?: CodexReasoningLevel;
 }
@@ -75,6 +73,16 @@ const bundled = bundledCatalog as unknown as CodexCatalog;
 // A released client catalog can predate a model offered by the upstream.
 // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/models-manager/models.json
 export const bundledModelBySlug: ReadonlyMap<string, CatalogModel> = new Map(bundled.models.map(model => [model.slug.toLowerCase(), model]));
+
+// Catalog minimums name stable releases. A prerelease of the same version
+// precedes the stable release, but satisfies earlier minimums.
+export const meetsCodexMinimum = (version: string, minimum: string): boolean => {
+  const [major, minor, patch] = version.split(/[.-]/, 3).map(Number);
+  const [minMajor, minMinor, minPatch] = minimum.split('.').map(Number);
+  if (major !== minMajor) return major > minMajor;
+  if (minor !== minMinor) return minor > minMinor;
+  return patch > minPatch || (patch === minPatch && !version.includes('-'));
+};
 
 // The exact client-version catalog establishes support for v2 Ultra semantics.
 // The bundled catalog is shared across client versions and leaves this capability unset.
@@ -116,10 +124,10 @@ export const resolveCodexCatalog = async (userAgent: string | undefined): Promis
   const resolved = fetched === null
     ? bundledFallback()
     : { catalog: fetched, capabilities: capabilitiesFromExactCatalog(fetched) };
+  resolved.capabilities.clientVersion = version;
   // Older releases reject the whole catalog on an unknown InputModality.
   // https://github.com/openai/codex/compare/rust-v0.144.0...rust-v0.145.0
-  const [major, minor, patch] = version.split(/[.-]/, 3).map(Number);
-  if (major > 0 || minor > 145 || (minor === 145 && (patch > 0 || !version.includes('-')))
+  if (meetsCodexMinimum(version, '0.145.0')
     || fetched?.models.some(model => model.input_modalities?.includes('audio'))) resolved.capabilities.audioInput = true;
   inMemoryCache.set(version, resolved);
   return resolved;

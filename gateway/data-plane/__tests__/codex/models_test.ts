@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
+import snapshot from '../../src/codex/catalog/bundled.json' with { type: 'json' };
 import { assembleCodexCatalog } from '../../src/codex/models.ts';
 import type { AddressableIdEntry, InternalModel } from '@floway-dev/gateway-catalog';
 
@@ -31,6 +32,24 @@ const entry = (model: InternalModel, unlisted?: true): AddressableIdEntry => ({
 const entries = (...models: InternalModel[]): AddressableIdEntry[] => models.map(m => entry(m));
 
 describe('assembleCodexCatalog', () => {
+  test('uses a compatible bundled leaf for a client catalog miss, without granting persistent support by slug', () => {
+    const models = entries(chat('provider/gpt-6.3-astra:variant'), chat('gpt-6-luna'));
+    const modern = assembleCodexCatalog({ models: [] }, models, { clientVersion: '0.177.0' });
+    for (const [i, slug] of ['gpt-6.3-astra', 'gpt-6-luna'].entries()) {
+      expect(modern.models[i].model_messages).toEqual(snapshot.models.find(m => m.slug === slug)!.model_messages);
+      expect(modern.models[i].supported_reasoning_levels?.map(level => level.effort)).not.toContain('persistent');
+    }
+    const old = assembleCodexCatalog({ models: [] }, models, { clientVersion: '0.177.0-alpha.1' });
+    expect(old.models[0].model_messages).not.toHaveProperty('persistent_instructions');
+    expect(old.models[1].model_messages).toHaveProperty('persistent_instructions');
+  });
+
+  test('a version-specific match retains its own messages ahead of the bundled snapshot', () => {
+    const model = { slug: 'gpt-6.3-astra', model_messages: { instructions_template: 'version specific', extra: 1 } };
+    const result = assembleCodexCatalog({ models: [model] }, entries(chat(model.slug)), { clientVersion: '0.177.0' });
+    expect(result.models[0].model_messages).toEqual(model.model_messages);
+  });
+
   test('leaves auto_review_model_override null by default and matches custom rules against exact public slugs', () => {
     const approvalModel = chat('codex-auto-review');
     const catalog = {

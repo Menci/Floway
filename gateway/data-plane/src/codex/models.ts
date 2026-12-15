@@ -8,8 +8,8 @@
 //
 // Pipeline: codex publishes a versioned catalog per release (see catalog.ts);
 // for each listed chat-kind addressable model, we call `synthesizeCatalogEntry`
-// with the segment-matched client catalog entry as `base` (falling back to
-// `BASELINE` and synthesized instructions on miss), service-tier display
+// with the segment-matched client catalog entry as `base` (then a compatible
+// bundled entry, then synthesized instructions on miss), service-tier display
 // metadata indexed across the client catalog, Floway's catalog/upstream model
 // metadata, and resolved client capabilities (see synthesize.ts).
 
@@ -54,7 +54,7 @@ export const assembleCodexCatalog = (
   const matchCatalog = (publicId: string): CatalogModel | undefined => {
     const segments = publicId.toLowerCase().split(/[/:]/);
     for (let i = segments.length - 1; i >= 0; i--) {
-      const hit = catalogBySlug.get(segments[i]);
+      const hit = catalogBySlug.get(segments[i]) ?? bundledModelBySlug.get(segments[i]);
       if (hit !== undefined) return hit;
     }
     return undefined;
@@ -70,11 +70,11 @@ export const assembleCodexCatalog = (
     const chatUpstreamModels = entry.contributions
       .filter(contribution => contribution.model.kind === 'chat')
       .map(contribution => contribution.model);
-    // The first contributor owns the registry reasoning metadata. A newer
-    // Codex model can be missing from the client's release snapshot.
-    const primary = chatUpstreamModels[0];
-    const base = matchCatalog(entry.model.id) ?? (primary?.codexReasoningLevels !== undefined
-      ? bundledModelBySlug.get(primary.upstreamModelId.toLowerCase())
+    // A prefix or rename can hide the catalog slug. Only use an underlying
+    // model ID when every candidate points to the same model.
+    const underlying = chatUpstreamModels[0]?.upstreamModelId;
+    const base = matchCatalog(entry.model.id) ?? (underlying && chatUpstreamModels.every(model => model.upstreamModelId === underlying)
+      ? matchCatalog(underlying)
       : undefined);
     const model = synthesizeCatalogEntry(
       entry.model,
@@ -111,15 +111,16 @@ export const loadCodexCatalog = async (
     aliases: listing.aliases,
     narrowTargets: true,
   });
-  const listedRealById = new Map(listing.callerAddressable
-    .filter(entry => entry.unlisted === undefined)
-    .map(entry => [entry.model.id, entry] as const));
+  const byId = new Map(listing.callerAddressable.map(entry => [entry.id, entry]));
   const addressable = merged.map((model): AddressableIdEntry => {
     if (model.aliasedFrom !== undefined) {
-      return { id: model.id, model, unlisted: undefined, upstreams: [], contributions: [] };
+      // Targets are already narrowed to this caller. Prefix-only targets can
+      // back an alias even though they have no picker row of their own.
+      const contributions = model.aliasedFrom.targets.flatMap(target => byId.get(target.target_model_id)?.contributions ?? []);
+      return { id: model.id, model, unlisted: undefined, upstreams: [], contributions };
     }
-    const entry = listedRealById.get(model.id);
-    if (entry === undefined) throw new Error(`Codex catalog model ${model.id} has no listed addressable entry`);
+    const entry = byId.get(model.id);
+    if (entry === undefined || entry.unlisted !== undefined) throw new Error(`Codex catalog model ${model.id} has no listed addressable entry`);
     return entry;
   });
   return assembleCodexCatalog(resolution.catalog, addressable, resolution.capabilities, autoApprovalModels);

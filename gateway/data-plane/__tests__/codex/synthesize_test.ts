@@ -37,22 +37,106 @@ const bundledBase: CatalogModel = {
 const ultraCapabilities: CodexCatalogCapabilities = {
   ultraReasoningLevel: { effort: 'ultra', description: 'Maximum reasoning with automatic task delegation' },
 };
+const modern = { ...ultraCapabilities, clientVersion: '0.177.0' };
+
+const astra = {
+  ...bundledBase,
+  slug: 'gpt-6.3-astra',
+  supported_reasoning_levels: ['low', 'ultra', 'persistent'].map(effort => ({ effort, description: effort })),
+  multi_agent_reasoning_effort: 'xhigh',
+};
+const capable = stubUpstreamModel({ endpoints: { openaiResponses: {} }, unlistedReasoningEfforts: ['disabled'] });
+const thinking = { ...base, endpoints: capable.endpoints, chat: { reasoning: { effort: { supported: ['high'], default: 'high' } } } };
 
 describe('synthesizeCatalogEntry', () => {
+  test('local presets require client capabilities even on a matching model', () => {
+    const entry = synthesizeCatalogEntry(thinking, astra, {}, undefined, [capable]);
+    expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high']);
+  });
+
+  test.each([
+    ['0.150.0', ['high']],
+    ['0.151.0-alpha.1', ['high']],
+    ['0.151.0', ['high', 'persistent']],
+    ['0.177.0', ['high', 'persistent']],
+  ] as const)('gates Persistent separately from exact-catalog Ultra for %s', (clientVersion, expected) => {
+    const entry = synthesizeCatalogEntry(thinking, astra, { clientVersion }, undefined, [capable]);
+    expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(expected);
+  });
+
+  test('uses an explicit Ultra mapping when the client would resolve null to Persistent', () => {
+    const source = { ...astra, multi_agent_reasoning_effort: null };
+    const entry = synthesizeCatalogEntry(thinking, source, modern, undefined, [capable]);
+    expect(entry.multi_agent_reasoning_effort).toBe('high');
+    const withMax = { ...thinking, chat: { reasoning: { effort: { supported: ['high', 'max'], default: 'high' } } } };
+    expect(synthesizeCatalogEntry(withMax, source, modern, undefined, [capable]).multi_agent_reasoning_effort).toBeNull();
+  });
+
+  test('an alias slug alone cannot opt in to either local mode', () => {
+    const alias = { ...thinking, id: astra.slug, aliasedFrom: { selection: 'first-available' as const, targets: [] } };
+    const noThinking = synthesizeCatalogEntry({ ...alias, chat: {} }, astra, modern, undefined, []);
+    expect(noThinking.supported_reasoning_levels).toEqual([]);
+    const unknownClient = synthesizeCatalogEntry(alias, astra, {}, undefined, []);
+    expect(unknownClient.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high']);
+    const capableClient = synthesizeCatalogEntry(alias, astra, modern, undefined, []);
+    expect(capableClient.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'ultra']);
+  });
+
+  test('keeps a newer model on generic instructions without Persistent until its minimum client version', () => {
+    const entry = synthesizeCatalogEntry(thinking, { ...astra, minimal_client_version: '0.177.0' },
+      { ...modern, clientVersion: '0.176.0' }, undefined, [capable]);
+    expect(entry.model_messages).not.toEqual(astra.model_messages);
+    expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'ultra']);
+  });
+
+  test('Ultra always resolves to an enabled thinking level', () => {
+    const model = { ...thinking, chat: { reasoning: { effort: { supported: ['high', 'none'], default: 'high' } } } };
+    for (const multi_agent_reasoning_effort of ['none', null]) {
+      const entry = synthesizeCatalogEntry(model, { ...astra, multi_agent_reasoning_effort }, modern);
+      expect(entry.multi_agent_reasoning_effort).toBe('high');
+    }
+  });
+
+  test('requires persistent support across every fallback in either order', () => {
+    const other = stubUpstreamModel({ endpoints: { openaiResponses: {} } });
+    for (const providers of [[capable, other], [other, capable]]) {
+      const entry = synthesizeCatalogEntry(thinking, astra, modern, undefined, providers);
+      expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'ultra']);
+    }
+  });
+
+  test('does not invent wire efforts or Ultra for a none-only registry or an upstream with only local presets', () => {
+    const none = { ...thinking, chat: { reasoning: { effort: { supported: ['none'], default: 'none' } } } };
+    const entry = synthesizeCatalogEntry(none, astra, ultraCapabilities, undefined, [capable]);
+    expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(['none']);
+    const only = synthesizeCatalogEntry({ ...thinking, chat: {} }, astra, modern, undefined, [capable]);
+    expect(only.supported_reasoning_levels?.map(level => level.effort)).toEqual(['persistent']);
+    expect(only.default_reasoning_level).toBeNull();
+    const ultraOnly = synthesizeCatalogEntry({ ...thinking, chat: {} }, astra, modern, undefined, [{ ...capable, unlistedReasoningEfforts: [] }]);
+    expect(ultraOnly.supported_reasoning_levels).toEqual([]);
+    expect(ultraOnly.default_reasoning_level).toBeNull();
+  });
+
+  test('preserves an empty catalog with an explicit none default and never picks a local preset as a fallback', () => {
+    const empty = synthesizeCatalogEntry(base, { ...bundledBase, supported_reasoning_levels: [], default_reasoning_level: 'none' });
+    expect(empty.default_reasoning_level).toBe('none');
+    const entry = synthesizeCatalogEntry(base, {
+      ...bundledBase,
+      supported_reasoning_levels: ['persistent', 'ultra', 'high'].map(effort => ({ effort, description: '' })),
+    }, ultraCapabilities);
+    expect(entry.default_reasoning_level).toBe('high');
+  });
+
   test('keeps Codex presets and messages without mapping Ultra to Persistent', () => {
     const model_messages = { instructions_template: 'Base', persistent_instructions: 'Keep working', persistent_turn_budget: 42, extra: {} };
-    const entry = synthesizeCatalogEntry({
-      ...base,
-      chat: { reasoning: { effort: { supported: ['high'], default: 'high' } } },
-    }, {
-      ...bundledBase,
+    const entry = synthesizeCatalogEntry(thinking, {
+      ...astra,
       model_messages,
-      supported_reasoning_levels: ['low', 'ultra', 'persistent'].map(effort => ({ effort, description: effort })),
-      multi_agent_reasoning_effort: 'xhigh',
-    });
+    }, modern, undefined, [capable, capable]);
     expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'ultra', 'persistent']);
     expect(entry.default_reasoning_level).toBe('high');
     expect(entry.multi_agent_reasoning_effort).toBe('high');
+    expect(entry.multi_agent_version).toBe('v2');
     expect(entry.model_messages).toEqual(model_messages);
   });
 
@@ -206,7 +290,7 @@ describe('synthesizeCatalogEntry', () => {
         ],
         multi_agent_version: multiAgentVersion,
         multi_agent_reasoning_effort: 'xhigh',
-      });
+      }, ultraCapabilities);
       expect(entry.supported_reasoning_levels).toEqual([
         { effort: 'xhigh', description: 'Extra high' },
         { effort: 'max', description: 'Maximum' },
@@ -223,7 +307,7 @@ describe('synthesizeCatalogEntry', () => {
         supported_reasoning_levels: supportedReasoning,
         default_reasoning_level: 'none',
         multi_agent_version: 'v2',
-      });
+      }, ultraCapabilities);
       expect(entry.default_reasoning_level).toBe('high');
       expect(entry.multi_agent_reasoning_effort).toBe('vendor-specific');
       expect(entry.supported_reasoning_levels).toEqual(supportedReasoning);
