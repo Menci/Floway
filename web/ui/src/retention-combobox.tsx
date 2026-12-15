@@ -98,7 +98,11 @@ type RetentionComboboxProps = {
 export function RetentionCombobox({
   align = 'end',
   ariaDescribedBy,
-  className = '!w-auto flex-none',
+  // 240 is what a settings row gives its action, the width the site name and
+  // API key name rows state outright. A freeform value has no natural length,
+  // so the character count below sizes the row only up to that budget. Longer
+  // text scrolls inside the control and the header keeps its line.
+  className = '!w-auto max-w-[240px] flex-none',
   defaultUnit,
   disabled,
   inheritLabel,
