@@ -1,9 +1,11 @@
 import {
+  applyTranslationDumpStage,
   createInboundEarlyStreamStage,
   createResolveCandidatesStage,
   createStampResponseIdStage,
   defineHttpRoute,
   encodeHttpStage,
+  GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -12,12 +14,11 @@ import {
 import {
   openaiImagesEditsTarget,
   openaiImagesGenerationsTarget,
-} from '../../image/openai-images/index.ts';
+} from '../../image/openai-images/target.ts';
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
-  applyChatTranslationDumpStage,
-  chatTranslationSpace,
+  CHAT_TARGET_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
 } from '../common/index.ts';
@@ -41,19 +42,41 @@ import { encodeGeminiGenerateContentResponseStage } from './stages/encode-protoc
 import { filterGeminiGenerateContentModalityCandidatesStage } from './stages/filter-modality-candidates.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
+import { routeGeminiGenerateContentModalityStage } from './stages/route-modality.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
 import { runGeminiGenerateContentHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
-import { compose, required } from '@floway-dev/pipeline';
+import { compose, optional, required } from '@floway-dev/pipeline';
 import { encodeBase64url } from '@floway-dev/protocols/common';
 import { isGeminiGenerateContentErrorEvent } from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
+const geminiGenerateContentChatDispatch = compose({
+  name: 'gateway:gemini-generate-content:chat-dispatch',
+  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
+  request: CHAT_TARGET_REQUEST,
+  response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
+  stages: [
+    createProjectAffinityIngressStage('geminiGenerateContent', {
+      project: projectGeminiGenerateContentAffinityIngress,
+    }),
+    stampGeminiGenerateContentAffinityEgressStage,
+    runGeminiGenerateContentHostedToolsStage,
+    suppressGeminiGenerateContentThoughtsStage,
+    routeGeminiGenerateContentTargetStage.to({
+      self: geminiGenerateContentTarget,
+      openaiChatCompletions: openaiChatCompletionsTarget,
+      anthropicMessages: anthropicMessagesTarget,
+      openaiResponses: openaiResponsesTarget,
+    }),
+  ],
+});
+
 const geminiGenerateContentGeneratePipeline = compose({
   name: 'gateway:gemini-generate-content',
-  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent, chatTranslationSpace],
+  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
   request: {
     'inbound.http.headers': required,
     'inbound.http.body': required,
@@ -87,19 +110,10 @@ const geminiGenerateContentGeneratePipeline = compose({
       unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services.auth)),
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
     }),
-    applyChatTranslationDumpStage,
+    applyTranslationDumpStage,
     runFailoverStage,
-    createProjectAffinityIngressStage('geminiGenerateContent', {
-      project: projectGeminiGenerateContentAffinityIngress,
-    }),
-    stampGeminiGenerateContentAffinityEgressStage,
-    runGeminiGenerateContentHostedToolsStage,
-    suppressGeminiGenerateContentThoughtsStage,
-    routeGeminiGenerateContentTargetStage.to({
-      self: geminiGenerateContentTarget,
-      openaiChatCompletions: openaiChatCompletionsTarget,
-      anthropicMessages: anthropicMessagesTarget,
-      openaiResponses: openaiResponsesTarget,
+    routeGeminiGenerateContentModalityStage.to({
+      chat: geminiGenerateContentChatDispatch,
       openaiImagesGenerations: openaiImagesGenerationsTarget,
       openaiImagesEdits: openaiImagesEditsTarget,
     }),

@@ -1,4 +1,5 @@
 import {
+  applyTranslationDumpStage,
   createEncodeProtocolResponseStage,
   createResolveCandidatesStage,
   encodeHttpStage,
@@ -9,8 +10,6 @@ import {
 import { anthropicMessagesCountTokensTarget } from '../../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
-  applyChatTranslationDumpStage,
-  chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
 } from '../../common/index.ts';
@@ -43,7 +42,7 @@ const encodeGeminiGenerateContentCountTokensResponseStage = createEncodeProtocol
 
 export const geminiGenerateContentCountTokensPipeline = compose({
   name: 'gateway:gemini-generate-content-count-tokens',
-  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens, chatTranslationSpace],
+  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
   request: {
     'inbound.http.headers': required,
     'inbound.http.body': required,
@@ -64,7 +63,7 @@ export const geminiGenerateContentCountTokensPipeline = compose({
       unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services.auth)),
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
     }),
-    applyChatTranslationDumpStage,
+    applyTranslationDumpStage,
     runFailoverStage,
     createProjectAffinityIngressStage('geminiGenerateContentCountTokens', {
       project: projectGeminiGenerateContentAffinityIngress,

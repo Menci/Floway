@@ -1,4 +1,5 @@
 import {
+  applyTranslationDumpStage,
   createInboundEarlyStreamStage,
   createResolveCandidatesStage,
   createStampResponseIdStage,
@@ -16,8 +17,6 @@ import {
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
-  applyChatTranslationDumpStage,
-  chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
 } from '../common/index.ts';
@@ -53,7 +52,6 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
     spaces: [
       gatewaySpace,
       protocolOpSpaces.openaiChatCompletions,
-      chatTranslationSpace,
       openaiStreamUsageSpace,
     ],
     request: INBOUND_HTTP_REQUEST,
@@ -80,7 +78,7 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
         unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, affinityCodecFor(scope.services.auth)),
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
       }),
-      applyChatTranslationDumpStage,
+      applyTranslationDumpStage,
       runFailoverStage,
       createProjectAffinityIngressStage('openaiChatCompletions', {
         project: projectOpenAIChatCompletionsAffinityIngress,

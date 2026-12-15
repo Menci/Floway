@@ -1,5 +1,7 @@
-import { protocolError } from '../../../common/index.ts';
-import type { UpstreamTranslationMeta } from '../target.ts';
+import {
+  protocolError,
+  type UpstreamTranslationMeta,
+} from '../../../common/index.ts';
 import { translateUpstreamError } from './translate.ts';
 import type { Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesCountTokensResultEx } from '@floway-dev/protocols/anthropic-messages';

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { computeAnnouncedMetadata } from '../../../src/components/model-alias/announced-metadata';
-import { computeAliasWarnings, computeRuleWarnings } from '../../../src/components/model-alias/warnings';
+import { computeAliasWarnings, computeModelWarning, computeRuleWarnings } from '../../../src/components/model-alias/warnings';
 import { indexCatalog } from '../../../src/components/models/catalog-index';
 import { catalogModel } from '../../api/model-fixture';
 import type { AliasTarget } from '@floway-dev/gateway-contracts';
@@ -55,5 +55,23 @@ describe('announced metadata', () => {
       catalogModel('b', { chat: { modalities: { input: ['text', 'image'], output: ['text'] } } }),
     ]));
     expect(silent.chat?.image_detail_original).toBeUndefined();
+  });
+
+  it('accepts image-output chat targets on image aliases without leaking chat metadata', () => {
+    const geminiImage = catalogModel('gemini-3.1-flash-image', {
+      kind: 'chat',
+      chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+    });
+    const plainChat = catalogModel('gpt-4o', {
+      kind: 'chat',
+      chat: { modalities: { input: ['text'], output: ['text'] } },
+    });
+    const catalog = indexCatalog([geminiImage, plainChat]);
+
+    expect(computeModelWarning('gemini-3.1-flash-image', geminiImage, 'image')).toBeNull();
+    expect(computeModelWarning('gpt-4o', plainChat, 'image')).toMatchObject({ key: 'wrongKind' });
+
+    const announced = computeAnnouncedMetadata([target('gemini-3.1-flash-image')], 'image', catalog);
+    expect(announced.chat).toBeUndefined();
   });
 });

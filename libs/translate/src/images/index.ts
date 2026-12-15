@@ -1,0 +1,26 @@
+export {
+  buildOpenAIImagesEditsFromExtracted,
+  buildOpenAIImagesGenerationsFromExtracted,
+  extractGeminiImageRequest,
+  geminiResponseFromOpenAIImagesResult,
+  geminiUsageFromOpenAIImagesUsage,
+  hasGeminiInlineInputImages,
+  outputFormatToMime,
+  wantsGeminiImageOutput,
+  type ExtractedGeminiImageRequest,
+  type GeminiInlineImagePart,
+  type ImageTranslationResult,
+} from './gemini-to-openai.ts';
+export {
+  buildGeminiPayloadFromOpenAIImagesEdits,
+  mapOpenAIImageSizeToAspectRatio,
+  mimeToOpenAIOutputFormat,
+  openAIImagesCompletedItemFromResult,
+  openAIImagesResultFromGeminiResponse,
+  openAIImagesUsageFromGeminiUsage,
+  translateOpenAIImagesGenerationsToGemini,
+  validateOpenAIImagesEditsForGemini,
+  type OpenAIImageResponseEchoMetadata,
+  type TranslatedOpenAIImageToGemini,
+  type ValidatedOpenAIImageOptions,
+} from './openai-to-gemini.ts';

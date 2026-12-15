@@ -20,6 +20,10 @@ import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
   isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
+import {
+  hasGeminiInlineInputImages,
+  wantsGeminiImageOutput,
+} from '@floway-dev/translate/images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const geminiGenerateContentTarget = compose({
@@ -29,7 +33,11 @@ export const geminiGenerateContentTarget = compose({
   response: GATEWAY_CORE_RESPONSE,
   stages: [
     createRecordMeteringStage('geminiGenerateContent', {
-      operation: 'chat',
+      operation: req => {
+        if (!wantsGeminiImageOutput(req.payload)) return 'chat';
+        return hasGeminiInlineInputImages(req.payload) ? 'image_edit' : 'image_generation';
+      },
+      measureStreamingTiming: req => !wantsGeminiImageOutput(req.payload),
       isFirstOutputToken: isGeminiGenerateContentFirstOutputToken,
       isInBandError: isGeminiGenerateContentErrorEvent,
       usage: geminiGenerateContentUsageOptions,

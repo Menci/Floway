@@ -54,11 +54,13 @@ export const createRecordMeteringStage = <
   op: Op,
   options: {
     readonly name?: string;
-    readonly operation: PerformanceOperation;
+    readonly operation:
+      | PerformanceOperation
+      | ((request: PickTypedSpec<RecordMeteringBaseNeeds<Op> & ExtraNeeds>) => PerformanceOperation);
     readonly needs?: ExtraNeeds;
     readonly measureStreamingTiming?: [ProtocolStreamEvent<Op>] extends [never]
       ? never
-      : (request: PickTypedSpec<ExtraNeeds>) => boolean;
+      : (request: PickTypedSpec<RecordMeteringBaseNeeds<Op> & ExtraNeeds>) => boolean;
     readonly isFirstOutputToken?: [ProtocolStreamEvent<Op>] extends [never]
       ? never
       : (event: ProtocolStreamEvent<Op>) => boolean;
@@ -101,10 +103,14 @@ export const createRecordMeteringStage = <
       const { 'outbound.http.dialStartedAt': dialStartedAt, ...rest } = res;
       const response = rest.response;
 
+      const typedReq = req as unknown as PickTypedSpec<RecordMeteringBaseNeeds<Op> & ExtraNeeds>;
+      const operation = typeof options.operation === 'function'
+        ? options.operation(typedReq)
+        : options.operation;
       const metrics = performanceMetricsContext(
         upstream,
         model,
-        options.operation,
+        operation,
         scope.services,
       );
 
@@ -167,10 +173,10 @@ export const createRecordMeteringStage = <
       };
       const stream = body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
       const measureStreamingTiming = options.measureStreamingTiming as
-        | ((request: PickTypedSpec<ExtraNeeds>) => boolean)
+        | ((request: PickTypedSpec<RecordMeteringBaseNeeds<Op> & ExtraNeeds>) => boolean)
         | undefined;
       const recordTiming = measureStreamingTiming === undefined
-        || measureStreamingTiming(req as unknown as PickTypedSpec<ExtraNeeds>);
+        || measureStreamingTiming(typedReq);
       const isFirstOutputToken = options.isFirstOutputToken as
         | ((event: ProtocolStreamEvent<Op>) => boolean)
         | undefined;

@@ -44,6 +44,8 @@ export {
 } from './model-config.ts';
 export {
   materializeOpaqueBlobCompatibilityIdentity,
+  modelMatchesAliasKind,
+  modelSupportsImageOutput,
   requireDecisionTarget,
   requireRerankTarget,
   type ChatModelInfo,

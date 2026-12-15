@@ -57,6 +57,7 @@ export {
   INBOUND_HTTP_RESPONSE,
   INBOUND_WS_REQUEST,
   INBOUND_WS_RESPONSE,
+  translatedResponseEdge,
   type GatewayAuth,
   type GatewayCoreOutput,
   type GatewayRequest,
@@ -69,9 +70,11 @@ export {
   type InboundWebSocketRequest,
   type InboundWebSocketResponse,
   type InboundWebSocketResponseValue,
+  type UpstreamTranslationMeta,
   type UsageEntry,
   type WebSocketMessage,
 } from './space.ts';
+export { applyTranslationDumpStage } from './stages/apply-translation-dump.ts';
 export {
   collectOperationStreamResponse,
   createCollectStreamStage,

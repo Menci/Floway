@@ -3,11 +3,9 @@ import {
   serializeBufferedHttpResponseBody,
   type GatewayCoreOutput,
   type GatewayServices,
+  type UpstreamTranslationMeta,
 } from '../../../common/index.ts';
-import type {
-  ChatTargetApi,
-  UpstreamTranslationMeta,
-} from '../target.ts';
+import type { ChatTargetApi } from '../target.ts';
 import { sidecarCodecFactoryFor } from './codecs.ts';
 import { SidecarDomain } from './sidecar-codec.ts';
 import type { DumpTargetApi } from '@floway-dev/gateway-contracts';
@@ -116,7 +114,7 @@ export const translateUpstreamError = <TSourceError>(
 // Adapts `@floway-dev/translate`'s ProtocolFrame streaming trip across a
 // cross-space branch boundary. Per-attempt translation metadata (`targetApi`
 // and verbatim target-protocol error envelopes) returns through Space as
-// `upstreamTranslation` so `applyChatTranslationDumpStage` above
+// `upstreamTranslation` so `applyTranslationDumpStage` above
 // `runFailoverStage` stamps the dump collector solely for the winning
 // candidate; lazy `upstreamFrame()` recording runs only when the winning
 // stream is opened.

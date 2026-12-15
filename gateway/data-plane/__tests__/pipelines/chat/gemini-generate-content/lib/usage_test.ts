@@ -46,3 +46,38 @@ test('reads usage off stream chunks and ignores error events', () => {
   assertEquals(collectUsage({ error: { code: 500, message: 'x', status: 'INTERNAL' } }), []);
   assertEquals(collectUsage({ candidates: [] }), []);
 });
+
+test('splits IMAGE modality details into disjoint input_image and output_image buckets alongside thoughts and cache', () => {
+  assertEquals(
+    collectUsage({
+      candidates: [],
+      usageMetadata: {
+        promptTokenCount: 1131,
+        cachedContentTokenCount: 120,
+        candidatesTokenCount: 747,
+        thoughtsTokenCount: 50,
+        totalTokenCount: 1928,
+        promptTokensDetails: [
+          { modality: 'TEXT', tokenCount: 11 },
+          { modality: 'IMAGE', tokenCount: 1120 },
+        ],
+        cacheTokensDetails: [
+          { modality: 'IMAGE', tokenCount: 120 },
+        ],
+        candidatesTokensDetails: [
+          { modality: 'IMAGE', tokenCount: 747 },
+        ],
+      },
+    }),
+    [{
+      identity,
+      quantities: {
+        input_tokens: '11',
+        input_image_tokens: '1000',
+        input_cache_read_tokens: '120',
+        output_tokens: '50',
+        output_image_tokens: '747',
+      },
+    }],
+  );
+});

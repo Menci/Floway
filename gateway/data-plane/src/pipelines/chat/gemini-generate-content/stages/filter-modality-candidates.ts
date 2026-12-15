@@ -1,9 +1,5 @@
 import type { GatewayServices } from '../../../common/index.ts';
 import { geminiGenerateContentGatewayError } from '../lib/errors.ts';
-import {
-  hasGeminiInlineInputImages,
-  wantsGeminiImageOutput,
-} from '../lib/image-generation.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
   defineStep,
@@ -12,6 +8,10 @@ import {
 } from '@floway-dev/pipeline';
 import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import {
+  hasGeminiInlineInputImages,
+  wantsGeminiImageOutput,
+} from '@floway-dev/translate/images';
 import type { ProtocolOperationResult } from '@floway-dev/upstream';
 
 // Narrows resolved `[chat, image]` candidates to match the request's requested

@@ -14,7 +14,7 @@ import { type ModelValidationField, modelValidationIssues } from './model-valida
 import { UpstreamOptionsEditor } from './options';
 import { PricingEditor } from './pricing-editor';
 import { RerankTargetEditor } from './rerank-target-editor';
-import type { ChatModelInfo, UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import { modelSupportsImageOutput, type ChatModelInfo, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { EditorSection } from '@floway-dev/upstream-web';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import {
@@ -258,6 +258,7 @@ export function ModelDetail({
           <PricingEditor
             readOnly={fieldsReadOnly}
             kind={row.config.kind}
+            supportsImageOutput={modelSupportsImageOutput(row.config)}
             onChange={pricing => patch({ pricing })}
             value={row.config.pricing}
           />

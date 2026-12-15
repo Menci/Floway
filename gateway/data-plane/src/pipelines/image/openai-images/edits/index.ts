@@ -1,12 +1,11 @@
+import { geminiGenerateContentTarget } from '../../../chat/gemini-generate-content/target.ts';
 import {
-  createDispatchUpstreamStage,
-  createRecordMeteringStage,
+  applyTranslationDumpStage,
   createResolveCandidatesStage,
   defineHttpRoute,
   encodeHttpStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  GATEWAY_TARGET_REQUEST,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -15,34 +14,14 @@ import {
 import {
   localApiError,
   renderOpenAIHostError,
-  openaiUnsupportedUpstreamError,
 } from '../../../common/lib/openai-errors.ts';
-import { openaiImagesUsageOptions } from '../lib/usage.ts';
 import { createEncodeOpenAIImagesResponseStage } from '../stages/encode-protocol-response.ts';
+import { routeOpenAIImagesEditsTargetStage } from '../stages/route-target.ts';
+import { openaiImagesEditsTarget } from '../target.ts';
 import { parseOpenAIImagesEditsHttpStage } from './stages/parse-http.ts';
-import { compose, optional } from '@floway-dev/pipeline';
-import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
+import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
-
-export const openaiImagesEditsTarget = compose({
-  name: 'gateway:openai-images-edits:target',
-  spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],
-  request: {
-    ...GATEWAY_TARGET_REQUEST,
-    candidate: optional,
-  },
-  response: GATEWAY_CORE_RESPONSE,
-  stages: [
-    createRecordMeteringStage('openaiImagesEdits', {
-      operation: 'image_edit',
-      isInBandError: item => isOpenAIImagesErrorEvent(item.event),
-      usage: openaiImagesUsageOptions,
-    }),
-    createDispatchUpstreamStage('openaiImagesEdits', {
-      unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiImagesEdits'),
-    }),
-  ],
-});
+import { modelSupportsImageOutput } from '@floway-dev/upstream-shared';
 
 const openaiImagesEditsCore = compose({
   name: 'gateway:openai-images-edits:core',
@@ -51,15 +30,22 @@ const openaiImagesEditsCore = compose({
   response: GATEWAY_CORE_RESPONSE,
   stages: [
     createResolveCandidatesStage({
-      kind: 'image',
-      supports: candidate => candidate.model.endpoints.openaiImagesEdits !== undefined,
+      kind: ['image', 'chat'],
+      supports: candidate =>
+        candidate.model.endpoints.openaiImagesEdits !== undefined
+        || (candidate.model.endpoints.geminiGenerateContent !== undefined
+          && modelSupportsImageOutput(candidate.model)),
       missingModelError: modelId =>
         localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
       unsupportedModelError: modelId =>
         localApiError(400, `Model ${modelId} does not support the /images/edits endpoint.`, { code: 'model_not_supported' }),
     }),
+    applyTranslationDumpStage,
     runFailoverStage,
-    openaiImagesEditsTarget,
+    routeOpenAIImagesEditsTargetStage.to({
+      self: openaiImagesEditsTarget,
+      geminiGenerateContent: geminiGenerateContentTarget,
+    }),
   ],
 });
 

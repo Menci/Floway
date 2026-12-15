@@ -31,7 +31,9 @@ const toGeminiModel = (model: InternalModel): GeminiModel => {
     name: `models/${model.id}`,
     baseModelId: model.id,
     displayName: model.display_name ?? model.id,
-    supportedGenerationMethods: ['generateContent', 'streamGenerateContent', 'countTokens'],
+    supportedGenerationMethods: model.kind === 'image'
+      ? ['generateContent', 'streamGenerateContent']
+      : ['generateContent', 'streamGenerateContent', 'countTokens'],
     ...(inputTokenLimit !== undefined ? { inputTokenLimit } : {}),
     ...(outputTokenLimit !== undefined ? { outputTokenLimit } : {}),
     temperature: 1,
@@ -50,23 +52,28 @@ const geminiError = (status: number, message: string): Response =>
 const geminiModelLoadError = (error: unknown): Response =>
   geminiError(502, error instanceof Error ? error.message : String(error));
 
-// Real chat models plus chat-kind alias entries; collision and dedupe ride
-// on the shared `mergeAliasesIntoModels` helper so the Gemini listing stays in
-// step with the OpenAI listing and the dashboard's /api/models.
+const isGeminiListedModel = (model: Pick<InternalModel, 'kind' | 'endpoints'>): boolean =>
+  model.kind === 'chat'
+  || (model.kind === 'image' && (
+    model.endpoints.openaiImagesGenerations !== undefined
+    || model.endpoints.openaiImagesEdits !== undefined
+  ));
+
+// Chat models plus image-generation models reachable through GenerateContent
+// (both real models and alias entries); collision and dedupe ride on the
+// shared `mergeAliasesIntoModels` helper so the Gemini listing stays in step
+// with the OpenAI listing and the dashboard's /api/models.
 const loadGeminiModels = async (
   subject: User,
   upstreamFilter: readonly string[] | null,
   repo: ModelListingRepo,
 ): Promise<GeminiModel[]> => {
   const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(subject, upstreamFilter, repo);
-  // Gemini surfaces chat-kind models only; filter both the real catalog and
-  // the synthesized alias entries before the merge so the alias collision
-  // step only ever weighs chat-on-chat.
   const merged = mergeAliasesIntoModels({
-    realModels: realModels.filter(model => model.kind === 'chat'),
-    gatewayAddressableModelIds: gatewayAddressable.filter(entry => entry.model.kind === 'chat'),
-    callerAddressableModelIds: callerAddressable.filter(entry => entry.model.kind === 'chat'),
-    aliases: aliases.filter(alias => alias.kind === 'chat'),
+    realModels: realModels.filter(isGeminiListedModel),
+    gatewayAddressableModelIds: gatewayAddressable.filter(entry => isGeminiListedModel(entry.model)),
+    callerAddressableModelIds: callerAddressable.filter(entry => isGeminiListedModel(entry.model)),
+    aliases: aliases.filter(alias => alias.kind === 'chat' || alias.kind === 'image'),
     narrowTargets: true,
   });
   return merged.map(toGeminiModel);

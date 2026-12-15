@@ -65,13 +65,15 @@ export interface GeminiGenerateContentSchema {
   minItems?: string; maxItems?: string; minLength?: string; maxLength?: string; minProperties?: string; maxProperties?: string;
 }
 export interface GeminiGenerateContentVoiceConfig { voice?: string; prebuiltVoiceConfig?: { voiceName?: string } }
+export interface GeminiGenerateContentImageOutputOptions { mimeType?: string; compressionQuality?: number }
+export interface GeminiGenerateContentImageConfig { aspectRatio?: string; imageSize?: string; background?: string; imageOutputOptions?: GeminiGenerateContentImageOutputOptions }
 export interface GeminiGenerateContentGenerationConfig {
   temperature?: number; topP?: number; topK?: number; maxOutputTokens?: number; stopSequences?: string[]; candidateCount?: number;
   presencePenalty?: number; frequencyPenalty?: number; seed?: number;
   responseMimeType?: string; responseSchema?: GeminiGenerateContentSchema; responseJsonSchema?: unknown;
   responseModalities?: string[]; responseLogprobs?: boolean; logprobs?: number; mediaResolution?: string;
   thinkingConfig?: GeminiGenerateContentThinkingConfig;
-  imageConfig?: { aspectRatio?: string; imageSize?: string; background?: string; imageOutputOptions?: { mimeType?: string; compressionQuality?: number } };
+  imageConfig?: GeminiGenerateContentImageConfig;
   speechConfig?: { languageCode?: string; voiceConfig?: GeminiGenerateContentVoiceConfig; multiSpeakerVoiceConfig?: { speakerVoiceConfigs: { speaker: string; voiceConfig: GeminiGenerateContentVoiceConfig }[] } };
   enableAffectiveDialog?: boolean; enableEnhancedCivicAnswers?: boolean;
   translationConfig?: { targetLanguageCode: string; echoTargetLanguage?: boolean };

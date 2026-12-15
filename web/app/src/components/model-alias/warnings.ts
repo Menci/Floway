@@ -2,11 +2,14 @@ import type { ControlPlaneModel } from '../../api/types';
 import type { TFunction } from '../../i18n/translation';
 import type { CatalogIndex } from '../models/catalog-index';
 import type { AliasTarget, ChatAliasRules } from '@floway-dev/gateway-contracts';
-import type { ModelKind } from '@floway-dev/upstream-shared';
+import {
+  modelMatchesAliasKind,
+  type ModelKind,
+} from '@floway-dev/upstream-shared';
 
 export const realModelIdsOfKind = (models: readonly ControlPlaneModel[] | null | undefined, kind: ModelKind) => {
   return (models ?? [])
-    .filter(model => model.aliasedFrom === undefined && model.kind === kind)
+    .filter(model => model.aliasedFrom === undefined && modelMatchesAliasKind(model, kind))
     .map(model => model.id);
 };
 
@@ -58,7 +61,7 @@ export const computeModelWarning = (
 ): ModelWarning | null => {
   if (!id) return null;
   if (!model) return { key: 'unknownTarget', values: { id } };
-  if (model.kind !== kind) return { key: 'wrongKind', values: { id, actual: model.kind, expected: kind } };
+  if (!modelMatchesAliasKind(model, kind)) return { key: 'wrongKind', values: { id, actual: model.kind, expected: kind } };
   return null;
 };
 

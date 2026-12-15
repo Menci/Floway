@@ -1,5 +1,4 @@
-import type { GatewayServices } from '../../../common/index.ts';
-import type { UpstreamTranslationMeta } from '../target.ts';
+import type { GatewayServices, UpstreamTranslationMeta } from '../space.ts';
 import {
   defineStep,
   optional,
@@ -8,8 +7,8 @@ import {
 
 // Sits above `runFailoverStage` so only the winning attempt's translation
 // metadata and pre-translation error envelope are stamped onto the request dump.
-export const applyChatTranslationDumpStage = defineStep({
-  name: 'gateway:chat:apply-translation-dump',
+export const applyTranslationDumpStage = defineStep({
+  name: 'gateway:apply-translation-dump',
   services: service<GatewayServices>(),
   response: {
     needs: {

@@ -1,14 +1,5 @@
 import { GATEWAY_TARGET_REQUEST } from '../../common/index.ts';
-import type { DumpTargetApi } from '@floway-dev/gateway-contracts';
-import {
-  defineSpace,
-  optional,
-  required,
-} from '@floway-dev/pipeline';
-import type {
-  ProtocolOp,
-  ProtocolOperationResult,
-} from '@floway-dev/upstream';
+import { required } from '@floway-dev/pipeline';
 import type { ModelEndpoints } from '@floway-dev/upstream-shared';
 
 export type ChatTargetApi =
@@ -16,19 +7,6 @@ export type ChatTargetApi =
   | 'geminiGenerateContent'
   | 'openaiResponses'
   | 'openaiChatCompletions';
-
-export interface UpstreamTranslationMeta {
-  readonly targetApi: DumpTargetApi;
-  readonly errorEnvelope?: {
-    readonly status: number;
-    readonly headers: ReadonlyArray<readonly [string, string]>;
-    readonly body: Uint8Array | null;
-  };
-}
-
-// Chat-private response metadata emitted by cross-protocol translation routes
-// and consumed by `applyChatTranslationDumpStage` above `runFailoverStage`.
-export const chatTranslationSpace = defineSpace<Record<never, never>, { upstreamTranslation: UpstreamTranslationMeta }>();
 
 // Build a picker from an ordered preference list of chat-target keys.
 // `canServe` filters candidates whose upstream wire cannot satisfy any
@@ -69,14 +47,3 @@ export const CHAT_OPENAI_RESPONSES_TARGET_REQUEST = {
   ...CHAT_TARGET_REQUEST,
   action: required,
 } as const;
-
-export const chatTranslatedResponseEdge = <
-  SourceOp extends ProtocolOp,
-  TargetOp extends ProtocolOp,
->() => ({
-  needs: { response: required<ProtocolOperationResult<TargetOp>>() },
-  provides: {
-    response: required<ProtocolOperationResult<SourceOp>>(),
-    upstreamTranslation: optional<UpstreamTranslationMeta>(),
-  },
-});

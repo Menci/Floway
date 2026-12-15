@@ -48,7 +48,6 @@ export { SidecarDomain } from './lib/sidecar-codec.ts';
 export { shouldSerializeStreamItems } from './lib/stream-compatibility.ts';
 export { executePairwiseTranslation } from './lib/translate.ts';
 export { reshapeTranslatedCountTokens } from './lib/translated-count-tokens.ts';
-export { applyChatTranslationDumpStage } from './stages/apply-translation-dump.ts';
 export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,
@@ -61,7 +60,4 @@ export {
   CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   CHAT_TARGET_REQUEST,
   chatTargetPicker,
-  chatTranslatedResponseEdge,
-  chatTranslationSpace,
-  type UpstreamTranslationMeta,
 } from './target.ts';

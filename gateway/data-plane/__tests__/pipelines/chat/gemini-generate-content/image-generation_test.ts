@@ -8,10 +8,12 @@ import {
 import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
+  makeTestApiKey,
   makeTestUpstreamModel,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
+import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import {
@@ -176,6 +178,9 @@ describe('chat/gemini-generate-content image generation routing', () => {
       }]);
 
       const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
+      expect(typeof body.responseId).toBe('string');
+      expect(body.responseId?.length).toBeGreaterThan(0);
+      expect(body.responseId?.startsWith('resp_img_')).toBe(false);
       expect(body.candidates?.[0]?.finishReason).toBe('STOP');
       expect(body.candidates?.[0]?.content?.parts?.[0]?.inlineData).toEqual({
         mimeType: 'image/png',
@@ -380,7 +385,20 @@ describe('chat/gemini-generate-content image generation routing', () => {
         },
       },
     }, async () => {
-      const errRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+      const dump = new DumpAccumulator(
+        makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+        {
+          method: 'POST',
+          path: '/v1beta/models/gpt-image-2.5-flare:generateContent',
+          headers: [['content-type', 'application/json']],
+          bodyByteLength: 2,
+          streamError: null,
+        },
+        new Uint8Array([123, 125]),
+        Date.now(),
+        { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
+      );
+      const errRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, { ...env.services, dump }, {
         url: 'http://localhost/v1beta/models/gpt-image-2.5-flare:generateContent',
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'blocked' }] }],
@@ -391,6 +409,17 @@ describe('chat/gemini-generate-content image generation routing', () => {
       expect(JSON.parse(errRes.bodyText)).toEqual({
         error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Safety policy rejected prompt.' },
       });
+      await dump.writeCaptured({
+        status: 400,
+        headers: [['content-type', 'application/json']],
+        rawCaptured: true,
+        streamed: false,
+        bytes: new Uint8Array(),
+        payloadBytes: 0,
+        streamError: null,
+      });
+      expect(env.dumpStubs.stored[0]?.record.meta.targetApi).toBe('openaiImagesGenerations');
+      expect(env.dumpStubs.stored[0]?.record.response.upstream?.status).toBe(400);
 
       fail = false;
       const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
@@ -407,12 +436,13 @@ describe('chat/gemini-generate-content image generation routing', () => {
     });
   });
 
-  it('passes native Gemini image generation requests straight through untouched', async () => {
+  it('passes native Gemini image generation requests untouched and meters image operation and modality tokens', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({
         id: 'gemini-3.1-flash-image',
         kind: 'chat',
+        chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
         endpoints: { geminiGenerateContent: {} },
       }),
     ]);
@@ -429,16 +459,35 @@ describe('chat/gemini-generate-content image generation routing', () => {
                 content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: PNG_B64 } }] },
                 finishReason: 'STOP',
               }],
+              usageMetadata: {
+                promptTokenCount: 1131,
+                candidatesTokenCount: 747,
+                totalTokenCount: 1878,
+                promptTokensDetails: [
+                  { modality: 'TEXT', tokenCount: 11 },
+                  { modality: 'IMAGE', tokenCount: 1120 },
+                ],
+                candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 747 }],
+              },
             });
           })());
-          return { response: operationOk({ status: 200, headers: [] }, stream) };
+          return {
+            'outbound.http.dialStartedAt': performance.now(),
+            response: operationOk({ status: 200, headers: [] }, stream),
+          };
         },
       },
     }, async () => {
       const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
         url: 'http://localhost/v1beta/models/gemini-3.1-flash-image:generateContent',
         body: jsonBody({
-          contents: [{ role: 'user', parts: [{ text: 'Draw a tree' }] }],
+          contents: [{
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType: 'image/png', data: PNG_B64 } },
+              { text: 'Draw a tree' },
+            ],
+          }],
           generationConfig: { responseModalities: ['image'] },
         }),
       });
@@ -446,6 +495,15 @@ describe('chat/gemini-generate-content image generation routing', () => {
       expect(observedModalities).toEqual(['image']);
       const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
       expect(body.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data).toBe(PNG_B64);
+
+      const [usage] = await env.repo.usage.listAll();
+      expect(tokenCountsFromUsage(usage!)).toMatchObject({
+        input: 11,
+        input_image: 1120,
+        output_image: 747,
+      });
+      const [perf] = await env.repo.performance.listAll();
+      expect(perf).toMatchObject({ operation: 'image_edit', requests: 1, errorsNoOutput: 0 });
     });
   });
 
