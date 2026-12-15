@@ -1,6 +1,5 @@
 import { isEqual } from 'es-toolkit';
 
-import { getCompiledDataPlane } from '../../../../compiled.ts';
 import {
   GOOGLE_SEARCH_HOSTED_TOOL_KEYS,
   GOOGLE_SEARCH_TOOL_TYPES,
@@ -14,14 +13,12 @@ import type {
   GeminiHostedToolExecutionReturn,
   GeminiHostedToolHistoryExpansion,
   GeminiHostedToolHistoryInvocation,
-  GeminiHostedToolProducerContext,
   GeminiHostedToolRegistration,
 } from './index.ts';
 import {
   abortedHostedToolReturn,
   errorMessage,
   extractHostname,
-  formatSubRequestOperationError,
   mergeGroundingMetadata,
   settleHostedToolExecution,
 } from './shared.ts';
@@ -347,22 +344,6 @@ const extractSearchQueries = (
   return { ok: true, webQueries, imageQueries };
 };
 
-const MARKDOWN_LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
-
-const extractMarkdownLinksToChunks = (text: string): GeminiGenerateContentGroundingChunk[] => {
-  const chunks: GeminiGenerateContentGroundingChunk[] = [];
-  const seen = new Set<string>();
-  for (const match of text.matchAll(MARKDOWN_LINK_RE)) {
-    const title = match[1]?.trim();
-    const uri = match[2]?.trim();
-    if (!uri || seen.has(uri)) continue;
-    seen.add(uri);
-    const domain = extractHostname(uri);
-    chunks.push({ web: { uri, ...(title ? { title } : {}), ...(domain !== undefined ? { domain } : {}) } });
-  }
-  return chunks;
-};
-
 const buildToolCallArgs = (
   webQueries: readonly string[],
   imageQueries: readonly string[],
@@ -380,67 +361,6 @@ const buildQueryMetadata = (
   ...(imageQueries.length > 0 ? { imageSearchQueries: imageQueries } : {}),
   ...(groundingChunks !== undefined && groundingChunks.length > 0 ? { groundingChunks } : {}),
 });
-
-const executeAlphaSearchFallback = async (args: {
-  readonly producerCtx: GeminiHostedToolProducerContext;
-  readonly sessionId: string;
-  readonly webQueries: readonly string[];
-  readonly imageQueries: readonly string[];
-}): Promise<GeminiHostedToolExecutionReturn> => {
-  const { producerCtx, sessionId, webQueries, imageQueries } = args;
-  const { signal } = producerCtx.producer;
-  if (signal.aborted) return abortedHostedToolReturn(signal);
-
-  const toolCallArgs = buildToolCallArgs(webQueries, imageQueries);
-  const res = await producerCtx.runSubRequest(getCompiledDataPlane().subRequests.alphaSearch, {
-    'inbound.http.headers': [],
-    payload: {
-      id: sessionId,
-      input: [],
-      commands: {
-        ...(webQueries.length > 0 ? { search_query: webQueries.map(q => ({ q })) } : {}),
-        ...(imageQueries.length > 0 ? { image_query: imageQueries.map(q => ({ q })) } : {}),
-      },
-      settings: {},
-    },
-  });
-
-  if (!res.response.ok) {
-    const error = res.response.error;
-    if (error.kind === 'aborted') {
-      return { aborted: true, ...(error.reason === undefined ? {} : { reason: error.reason }) };
-    }
-    if (signal.aborted) return abortedHostedToolReturn(signal);
-    const payload = { error: `Web search failed: ${formatSubRequestOperationError(error)}` };
-    return buildGoogleSearchExecutionResult({
-      toolCallArgs,
-      response: payload,
-      toolResponse: payload,
-      metadata: buildQueryMetadata(webQueries, imageQueries),
-    });
-  }
-
-  if (signal.aborted) return abortedHostedToolReturn(signal);
-  const body = res.response.value.body;
-  if (body.kind !== 'json' || !isJsonObject(body.value) || typeof body.value.output !== 'string') {
-    const payload = { error: 'Search backend returned an unexpected response shape.' };
-    return buildGoogleSearchExecutionResult({
-      toolCallArgs,
-      response: payload,
-      toolResponse: payload,
-      metadata: buildQueryMetadata(webQueries, imageQueries),
-    });
-  }
-
-  const output = body.value.output;
-  const groundingChunks = extractMarkdownLinksToChunks(output);
-  return buildGoogleSearchExecutionResult({
-    toolCallArgs,
-    response: { output },
-    toolResponse: toolCallArgs,
-    metadata: buildQueryMetadata(webQueries, imageQueries, groundingChunks),
-  });
-};
 
 const renderLocalQueryResult = (
   query: string,
@@ -574,10 +494,7 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
   }
 
   const config = validated.config;
-  const webSearchConfig = await scope.services.localWebSearch.loadConfig();
-  const passthroughAlpha = webSearchConfig.passthroughOpenAiSearch.enabled;
   const apiKeyId = scope.services.auth.apiKey.id;
-  const sessionId = crypto.randomUUID();
 
   return {
     type: 'active',
@@ -591,8 +508,8 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
             toolTypes: GOOGLE_SEARCH_TOOL_TYPES,
             buildFunctionDeclaration: toolName => buildGoogleSearchFunctionDeclaration(toolName, config),
             createCollector: createGoogleSearchCollector,
-            dispatcher: ({ call, loopState, producerCtx }) => {
-              const { signal } = producerCtx.producer;
+            dispatcher: ({ call, loopState, producer }) => {
+              const { signal } = producer;
               const slotId = call.id ?? `gs_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
               if (loopState.iterationCount > ITERATION_CAP) {
@@ -634,13 +551,13 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
               };
               const run = settleHostedToolExecution(
                 async () => {
-                  const configured = await producerCtx.producer.services.localWebSearch.resolveBackend();
+                  const configured = await producer.services.localWebSearch.resolveBackend();
                   if (configured.type === 'enabled') {
                     const [webResults, imageResults] = await Promise.all([
                       Promise.all(
                         webQueries.map(async query => ({
                           query,
-                          result: await producerCtx.producer.services.localWebSearch.search({
+                          result: await producer.services.localWebSearch.search({
                             backend: configured.impl,
                             backendName: configured.backend,
                             keyId: apiKeyId,
@@ -655,7 +572,7 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
                       Promise.all(
                         imageQueries.map(async query => ({
                           query,
-                          result: await producerCtx.producer.services.localWebSearch.search({
+                          result: await producer.services.localWebSearch.search({
                             backend: configured.impl,
                             backendName: configured.backend,
                             keyId: apiKeyId,
@@ -686,10 +603,6 @@ export const googleSearchHostedTool: GeminiHostedToolRegistration = async ({ pay
                       toolResponse: toolCallArgs,
                       metadata: buildQueryMetadata(webQueries, imageQueries, groundingChunks),
                     });
-                  }
-
-                  if (passthroughAlpha) {
-                    return await executeAlphaSearchFallback({ producerCtx, sessionId, webQueries, imageQueries });
                   }
 
                   const message = configured.type === 'disabled'

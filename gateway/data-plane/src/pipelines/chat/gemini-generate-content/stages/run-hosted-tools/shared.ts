@@ -1,10 +1,8 @@
 import type { GeminiHostedToolExecutionReturn } from './index.ts';
-import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentGroundingChunk,
   GeminiGenerateContentGroundingMetadata,
 } from '@floway-dev/protocols/gemini-generate-content';
-import { formatBufferedBodySnippet, type OperationError } from '@floway-dev/upstream';
 
 export const errorMessage = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error));
@@ -22,16 +20,6 @@ export const abortedHostedToolReturn = (signal: AbortSignal): GeminiHostedToolEx
   aborted: true,
   ...(signal.reason === undefined ? {} : { reason: signal.reason }),
 });
-
-export const formatSubRequestOperationError = (
-  error: Exclude<OperationError<OpenAIErrorBodyEx>, { readonly kind: 'aborted' }>,
-): string => {
-  if (error.kind === 'transport') return errorMessage(error.error);
-  if (error.kind === 'protocol') return error.error.error.message;
-  if (error.body.kind === 'text') return error.body.text;
-  if (error.body.kind === 'json') return JSON.stringify(error.body.value);
-  return formatBufferedBodySnippet(error.body);
-};
 
 // Starts hosted-tool I/O eagerly on dispatch so parallel server calls run
 // concurrently while preserving abort propagation and converting unexpected
