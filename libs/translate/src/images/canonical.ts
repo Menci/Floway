@@ -1,11 +1,10 @@
+import type { IRErrorPayload } from '../ir/output/error.ts';
+import { TranslateInputException } from '../shared/input-error.ts';
+import type { ApiErrorTranslator, TranslateInputError } from '../types.ts';
 import {
   mediaTypeEssence,
   type TextValue,
 } from '@floway-dev/protocols/common';
-
-export type ImageTranslationResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly message: string };
 
 export type ImageOperation = 'generate' | 'edit';
 export type ImageBackground = 'auto' | 'transparent' | 'opaque';
@@ -31,7 +30,7 @@ export interface CanonicalImageAspectRatio extends CanonicalImageDimensions {
 // Protocol-agnostic image generation/edit options shared across pure image APIs
 // and multimodal chat APIs. Source-specific content carriers (such as Gemini
 // LazyText prompt segments or OpenAI response-echo fields) stay on each
-// protocol's parsed request wrapper rather than polluting the canonical IR.
+// protocol's parsed request wrapper.
 export interface CanonicalImageRequest {
   readonly operation: ImageOperation;
   readonly hasMask?: boolean;
@@ -59,10 +58,33 @@ export interface CanonicalGeneratedImage {
   readonly b64Json: string;
 }
 
-export interface CanonicalImageResponse {
-  readonly images: readonly [CanonicalGeneratedImage, ...CanonicalGeneratedImage[]];
-  readonly usage?: CanonicalImageUsage;
-}
+// Streaming IR records carried between image target readers and source writers.
+// Unifies partial previews, final generated images, usage accounting, policy
+// refusals, empty-response contract errors, and in-band protocol error frames.
+export type ImageIRRecord =
+  | { readonly type: 'partial-image'; readonly index: number; readonly image: CanonicalGeneratedImage }
+  | { readonly type: 'image'; readonly image: CanonicalGeneratedImage }
+  | { readonly type: 'usage'; readonly usage: CanonicalImageUsage }
+  | { readonly type: 'error'; readonly error: IRErrorPayload; readonly status?: number };
+
+export const captureImageInputError = <T>(
+  fn: () => T,
+): { readonly type: 'ok'; readonly value: T } | TranslateInputError => {
+  try {
+    return { type: 'ok', value: fn() };
+  } catch (error) {
+    if (error instanceof TranslateInputException) return error.failure;
+    throw error;
+  }
+};
+
+export const composeImageErrorTranslator = (
+  readError: (body: unknown) => IRErrorPayload | undefined,
+  writeError: (error: IRErrorPayload, status: number) => { readonly status: number; readonly body: unknown },
+): ApiErrorTranslator => (status, body) => {
+  const ir = readError(body);
+  return ir === undefined ? undefined : writeError(ir, status);
+};
 
 export const outputFormatToMime = (format: string | undefined): string => {
   switch (format?.toLowerCase()) {

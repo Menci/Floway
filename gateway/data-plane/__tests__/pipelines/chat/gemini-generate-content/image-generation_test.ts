@@ -36,6 +36,7 @@ import type {
 import type {
   OpenAIImagesEditsRequest,
   OpenAIImagesGenerationsPayload,
+  OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
 import {
   operationOk,
@@ -671,6 +672,122 @@ describe('chat/gemini-generate-content image generation routing', () => {
       });
       expect(imageRes.status).toBe(200);
       expect(seenTargets).toEqual(['geminiGenerateContent', 'geminiGenerateContent']);
+    });
+  });
+
+  it('handles empty scalar failover, streaming OpenAI in-band errors, and verbatim raw JSON errors', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_img_a', sortOrder: 0 }), [
+      makeTestUpstreamModel({
+        id: 'gpt-image-failover',
+        kind: 'image',
+        endpoints: { openaiImagesGenerations: {} },
+      }),
+    ]);
+    await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_img_b', sortOrder: 1 }), [
+      makeTestUpstreamModel({
+        id: 'gpt-image-failover',
+        kind: 'image',
+        endpoints: { openaiImagesGenerations: {} },
+      }),
+    ]);
+
+    let scenario: 'empty-scalar-failover' | 'sse-policy-error' | 'raw-json-422' = 'empty-scalar-failover';
+    const dialed: string[] = [];
+    await withUpstreamHandlers({
+      custom: {
+        openaiImagesGenerations: async (req, scope) => {
+          dialed.push(req.upstream.id);
+          if (scenario === 'empty-scalar-failover') {
+            if (req.upstream.id === 'up_img_a') {
+              return {
+                response: operationOk({ status: 200, headers: [] }, {
+                  created: 1_700_000_000,
+                  data: [],
+                }),
+              };
+            }
+            return {
+              response: operationOk({ status: 200, headers: [] }, {
+                created: 1_700_000_000,
+                output_format: 'png',
+                data: [{ b64_json: PNG_B64 }],
+              }),
+            };
+          }
+          if (scenario === 'sse-policy-error') {
+            const event = {
+              type: 'error' as const,
+              error: {
+                type: 'invalid_request_error',
+                code: 'content_policy_violation',
+                message: 'Blocked during streaming generation.',
+              },
+            };
+            const stream = createStream<Result<OpenAIImagesStreamItem, OperationStreamError>>(scope, () => (async function* () {
+              yield ok({
+                event,
+                frame: { type: 'sse', event: 'error', data: JSON.stringify(event) },
+              });
+            })());
+            return {
+              response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
+            };
+          }
+          return {
+            response: err({
+              kind: 'raw',
+              head: { status: 422, headers: [['content-type', 'application/json'], ['x-upstream-err', 'yes']] },
+              body: { kind: 'json', value: { detail: 'unprocessable payload', reason: 'custom_validation' } },
+            }),
+          };
+        },
+      },
+    }, async () => {
+      // 1. Scalar empty data: [] fails synchronously with 502 and triggers failover to the second candidate.
+      const failoverRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gpt-image-failover:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Draw a cloud' }] }],
+          generationConfig: { responseModalities: ['IMAGE'] },
+        }),
+      });
+      expect(failoverRes.status).toBe(200);
+      expect(dialed).toEqual(['up_img_a', 'up_img_b']);
+
+      // 2. OpenAI streaming in-band content_policy_violation translates to Gemini 400 INVALID_ARGUMENT.
+      scenario = 'sse-policy-error';
+      const ssePolicyRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gpt-image-failover:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'blocked' }] }],
+          generationConfig: { responseModalities: ['IMAGE'] },
+        }),
+      });
+      expect(ssePolicyRes.status).toBe(400);
+      expect(JSON.parse(ssePolicyRes.bodyText)).toMatchObject({
+        error: {
+          code: 400,
+          status: 'INVALID_ARGUMENT',
+          message: 'Blocked during streaming generation.',
+        },
+      });
+
+      // 3. Non-standard raw JSON upstream error preserves original HTTP status, headers, and JSON body verbatim.
+      scenario = 'raw-json-422';
+      const raw422Res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gpt-image-failover:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'custom error' }] }],
+          generationConfig: { responseModalities: ['IMAGE'] },
+        }),
+      });
+      expect(raw422Res.status).toBe(422);
+      expect(raw422Res.headers.some(([name, value]) => name.toLowerCase() === 'x-upstream-err' && value === 'yes')).toBe(true);
+      expect(JSON.parse(raw422Res.bodyText)).toEqual({
+        detail: 'unprocessable payload',
+        reason: 'custom_validation',
+      });
     });
   });
 });

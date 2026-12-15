@@ -364,7 +364,7 @@ describe('pipelines/image/openai-images', () => {
 
     const app = mountImagesApp(env, bg);
     const seenPayloads: GeminiGenerateContentPayload<TextValue>[] = [];
-    let mode: 'ok' | 'transparent-400' | 'text-refusal' = 'ok';
+    let mode: 'ok' | 'transparent-400' | 'safety-refusal' | 'text-refusal' | 'in-band-429' = 'ok';
 
     await withUpstreamHandlers({
       custom: {
@@ -387,13 +387,29 @@ describe('pipelines/image/openai-images', () => {
             };
           }
           const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
-            if (mode === 'text-refusal') {
+            if (mode === 'safety-refusal') {
               yield ok({
                 candidates: [{
                   index: 0,
                   content: { role: 'model', parts: [{ text: 'Cannot render that prompt.' }] },
                   finishReason: 'SAFETY',
                 }],
+              });
+              return;
+            }
+            if (mode === 'text-refusal') {
+              yield ok({
+                candidates: [{
+                  index: 0,
+                  content: { role: 'model', parts: [{ text: 'Try describing a different scene.' }] },
+                  finishReason: 'STOP',
+                }],
+              });
+              return;
+            }
+            if (mode === 'in-band-429') {
+              yield ok({
+                error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded' },
               });
               return;
             }
@@ -493,6 +509,7 @@ describe('pipelines/image/openai-images', () => {
         body: JSON.stringify({ model: 'gemini-3.1-flash-image', prompt: 'A tree', n: 2 }),
       });
       expect(multiNRes.status).toBe(400);
+      expect(await multiNRes.json()).toMatchObject({ error: { type: 'invalid_request_error', param: 'n' } });
 
       const urlFmtRes = await app.request('http://localhost/v1/images/generations', {
         method: 'POST',
@@ -500,6 +517,7 @@ describe('pipelines/image/openai-images', () => {
         body: JSON.stringify({ model: 'gemini-3.1-flash-image', prompt: 'A tree', response_format: 'url' }),
       });
       expect(urlFmtRes.status).toBe(400);
+      expect(await urlFmtRes.json()).toMatchObject({ error: { type: 'invalid_request_error', param: 'response_format' } });
 
       // 4. Passthrough background: 'transparent' surfaces Gemini's model-level 400 verbatim in OpenAI envelope + dump.
       mode = 'transparent-400';
@@ -520,15 +538,38 @@ describe('pipelines/image/openai-images', () => {
         },
       });
 
-      // 5. Text-only refusal without image fails loudly with 502 instead of returning empty data.
-      mode = 'text-refusal';
-      const refusalRes = await app.request('http://localhost/v1/images/generations', {
+      // 5. Safety refusal maps to 400 content_policy_violation; plain-text refusal maps to 502 server_error;
+      // in-band Gemini RPC error preserves its HTTP status (429).
+      mode = 'safety-refusal';
+      const safetyRes = await app.request('http://localhost/v1/images/generations', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ model: 'gemini-3.1-flash-image', prompt: 'blocked' }),
       });
+      expect(safetyRes.status).toBe(400);
+      expect(await safetyRes.json()).toMatchObject({
+        error: { type: 'invalid_request_error', code: 'content_policy_violation' },
+      });
+
+      mode = 'text-refusal';
+      const refusalRes = await app.request('http://localhost/v1/images/generations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'gemini-3.1-flash-image', prompt: 'no image' }),
+      });
       expect(refusalRes.status).toBe(502);
       expect(await refusalRes.json()).toMatchObject({ error: { type: 'server_error' } });
+
+      mode = 'in-band-429';
+      const inBand429Res = await app.request('http://localhost/v1/images/generations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'gemini-3.1-flash-image', prompt: 'quota' }),
+      });
+      expect(inBand429Res.status).toBe(429);
+      expect(await inBand429Res.json()).toMatchObject({
+        error: { type: 'rate_limit_error', message: 'Quota exceeded' },
+      });
 
       // 6. Sub-request pipeline (used by Responses image_generation hosted tool) routes to Gemini image model.
       mode = 'ok';
@@ -558,8 +599,14 @@ describe('pipelines/image/openai-images', () => {
         output_image: 2241,
       });
       const [perf] = await env.repo.performance.listAll();
-      expect(perf).toMatchObject({ operation: 'image_generation', requests: 5 });
-      expect(env.dumpStubs.stored.some(item => item.record.meta.targetApi === 'geminiGenerateContent')).toBe(true);
+      expect(perf).toMatchObject({ operation: 'image_generation', requests: 7 });
+      const translatedOkDump = env.dumpStubs.stored.find(
+        item => item.record.meta.targetApi === 'geminiGenerateContent' && item.record.response.status === 200,
+      );
+      expect(translatedOkDump?.record.response.upstream?.body.type).toBe('stream');
+      if (translatedOkDump?.record.response.upstream?.body.type === 'stream') {
+        expect(translatedOkDump.record.response.upstream.body.events.at(-1)?.frame.type).toBe('done');
+      }
       expect(env.dumpStubs.stored.some(item => item.record.response.upstream?.status === 400)).toBe(true);
     });
   });
@@ -689,7 +736,7 @@ describe('pipelines/image/openai-images', () => {
       expect(sseText).toContain('event: image_edit.completed\n');
       expect(sseText).toContain(`"b64_json":"${pngB64}"`);
 
-      // 3. Rejects edit mask and file_id reference with 400.
+      // 3. Rejects edit mask, file_id reference, and unreachable external image URL with 400 + param/code.
       const maskedRes = await app.request('http://localhost/v1/images/edits', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -701,6 +748,7 @@ describe('pipelines/image/openai-images', () => {
         }),
       });
       expect(maskedRes.status).toBe(400);
+      expect(await maskedRes.json()).toMatchObject({ error: { type: 'invalid_request_error', param: 'mask' } });
 
       const fileIdRes = await app.request('http://localhost/v1/images/edits', {
         method: 'POST',
@@ -712,6 +760,23 @@ describe('pipelines/image/openai-images', () => {
         }),
       });
       expect(fileIdRes.status).toBe(400);
+      expect(await fileIdRes.json()).toMatchObject({
+        error: { type: 'invalid_request_error', param: 'images[0].file_id' },
+      });
+
+      const missingUrlRes = await app.request('http://localhost/v1/images/edits', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'gemini-3.1-flash-image',
+          prompt: 'Replace background',
+          images: [{ image_url: 'https://cdn.example.com/missing.png' }],
+        }),
+      });
+      expect(missingUrlRes.status).toBe(400);
+      expect(await missingUrlRes.json()).toMatchObject({
+        error: { type: 'invalid_request_error', param: 'url', code: 'invalid_value' },
+      });
 
       // 4. Mixed image alias fails over from gpt-image-2 (503) to gemini-3.1-flash-image (200).
       dialed.length = 0;

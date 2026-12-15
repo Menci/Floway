@@ -6,34 +6,70 @@ import {
 import {
   isOpenAIImagesCompletedEvent,
   isOpenAIImagesErrorEvent,
+  type OpenAIImage,
   type OpenAIImagesResultEx,
   type OpenAIImagesStreamEvent,
   type OpenAIImagesUsageEx,
 } from './index.ts';
 
+export interface OpenAIImagesEventAccumulator {
+  readonly accept: (event: OpenAIImagesStreamEvent) => void;
+  readonly result: () => OpenAIImagesResultEx | null;
+}
+
+export const createOpenAIImagesEventAccumulator = (): OpenAIImagesEventAccumulator => {
+  let sawCompleted = false;
+  let created = 0;
+  const data: OpenAIImage[] = [];
+  let background: string | undefined;
+  let outputFormat: string | undefined;
+  let size: string | undefined;
+  let quality: string | undefined;
+  let usage: OpenAIImagesUsageEx | undefined;
+
+  return {
+    accept: event => {
+      if (!isOpenAIImagesCompletedEvent(event)) return;
+      sawCompleted = true;
+      if (typeof event.created_at === 'number') created = event.created_at;
+      if (typeof event.b64_json === 'string' && event.b64_json.length > 0) {
+        data.push({ b64_json: event.b64_json });
+      }
+      if (typeof event.background === 'string') background = event.background;
+      if (typeof event.output_format === 'string') outputFormat = event.output_format;
+      if (typeof event.size === 'string') size = event.size;
+      if (typeof event.quality === 'string') quality = event.quality;
+      if (isJsonObject(event.usage)) usage = event.usage as OpenAIImagesUsageEx;
+    },
+    result: () => {
+      if (!sawCompleted) return null;
+      return {
+        created,
+        data,
+        ...(background !== undefined ? { background } : {}),
+        ...(outputFormat !== undefined ? { output_format: outputFormat } : {}),
+        ...(size !== undefined ? { size } : {}),
+        ...(quality !== undefined ? { quality } : {}),
+        ...(usage !== undefined ? { usage } : {}),
+      };
+    },
+  };
+};
+
 export const collectOpenAIImagesProtocolEventsToResult = async (
   frames: AsyncIterable<ProtocolFrame<OpenAIImagesStreamEvent>>,
 ): Promise<OpenAIImagesResultEx> => {
-  let completed: OpenAIImagesStreamEvent | null = null;
+  const accumulator = createOpenAIImagesEventAccumulator();
   for await (const frame of frames) {
     if (frame.type === 'done') continue;
     if (isOpenAIImagesErrorEvent(frame.event)) {
       throw new Error(openaiErrorPayloadMessage(frame.event) ?? 'Image stream reported an error.');
     }
-    if (isOpenAIImagesCompletedEvent(frame.event)) {
-      completed = frame.event;
-    }
+    accumulator.accept(frame.event);
   }
-  if (completed === null) {
+  const collected = accumulator.result();
+  if (collected === null) {
     throw new Error('Image stream ended without a completed event.');
   }
-  return {
-    created: typeof completed.created_at === 'number' ? completed.created_at : 0,
-    data: typeof completed.b64_json === 'string' ? [{ b64_json: completed.b64_json }] : [],
-    ...(typeof completed.background === 'string' ? { background: completed.background } : {}),
-    ...(typeof completed.output_format === 'string' ? { output_format: completed.output_format } : {}),
-    ...(typeof completed.size === 'string' ? { size: completed.size } : {}),
-    ...(typeof completed.quality === 'string' ? { quality: completed.quality } : {}),
-    ...(isJsonObject(completed.usage) ? { usage: completed.usage as OpenAIImagesUsageEx } : {}),
-  };
+  return collected;
 };

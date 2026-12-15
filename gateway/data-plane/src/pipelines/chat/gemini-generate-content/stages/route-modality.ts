@@ -1,17 +1,18 @@
 import {
+  protocolError,
   translatedResponseEdge,
   type GatewayServices,
 } from '../../../common/index.ts';
 import {
-  adaptImageTargetToStream,
+  executeImageStreamTranslation,
   IMAGE_EDIT_TARGET_PREFERENCE,
   IMAGE_GENERATION_TARGET_PREFERENCE,
   imageTargetPicker,
 } from '../../../image/common/index.ts';
 import { prepareOpenAIImagesEditsUploadFromInline } from '../../../image/openai-images/lib/edit-images.ts';
-import { createOpenAIImagesStreamCollector } from '../../../image/openai-images/lib/image-collector.ts';
 import {
   geminiGenerateContentGatewayError,
+  geminiGenerateContentInputError,
   geminiGenerateContentRpcErrorPayload,
 } from '../lib/errors.ts';
 import {
@@ -29,21 +30,25 @@ import {
 import {
   geminiGenerateContentWantsImageOutput,
   hasGeminiGenerateContentInlineInputImages,
+  type GeminiGenerateContentErrorResponse,
   type GeminiGenerateContentPayload,
+  type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type {
   OpenAIImagesEditsRequest,
   OpenAIImagesGenerationsPayload,
+  OpenAIImagesResultEx,
+  OpenAIImagesStreamEvent,
+  OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
 import {
-  canonicalImageRequestFromGeminiGenerateContent,
-  canonicalImageResponseFromOpenAIImages,
-  geminiGenerateContentResultFromCanonicalImage,
-  openAIImagesEditsRequestFromCanonicalImage,
-  openAIImagesGenerationsPayloadFromCanonicalImage,
-  translateOpenAIImagesErrorToGeminiGenerateContent,
+  openAIImagesResultToProtocolFrames,
+  parseGeminiGenerateContentImageRequest,
+  routeCanonicalImageViaOpenAIImagesEdits,
+  routeCanonicalImageViaOpenAIImagesGenerations,
 } from '@floway-dev/translate/images';
 import type {
+  HttpResponseHead,
   ProtocolOperationResult,
   UpstreamModel,
 } from '@floway-dev/upstream';
@@ -72,6 +77,13 @@ const resolvePromptSegments = async (
   }
   return resolved.join('\n\n').trim();
 };
+
+const emptyScalarImageError = (head: HttpResponseHead) =>
+  protocolError(
+    502,
+    geminiGenerateContentRpcErrorPayload(502, 'Image upstream response did not contain inline image data.'),
+    head.headers,
+  );
 
 // Routes Gemini GenerateContent candidates directly below `runFailoverStage`
 // using the image target pickers so chat-only stages (affinity projection,
@@ -118,9 +130,9 @@ export const routeGeminiGenerateContentModalityStage = defineBranch({
       return await scope.to.chat(req);
     }
 
-    const parsed = canonicalImageRequestFromGeminiGenerateContent(req.payload);
-    if (!parsed.ok) {
-      return { response: geminiGenerateContentGatewayError(400, parsed.message) };
+    const parsed = parseGeminiGenerateContentImageRequest(req.payload);
+    if (parsed.type === 'input-error') {
+      return { response: geminiGenerateContentInputError(parsed) };
     }
 
     const prompt = await resolvePromptSegments(parsed.value.promptSegments, scope.services.fileStore);
@@ -129,24 +141,37 @@ export const routeGeminiGenerateContentModalityStage = defineBranch({
     }
 
     const modelVersion = req.model.id;
-    const adaptOpenAIImagesResult = (
+    const adaptOpenAIImagesTrip = <TTargetRes extends {
+      readonly response: ProtocolOperationResult<'openaiImagesGenerations'> | ProtocolOperationResult<'openaiImagesEdits'>;
+    }>(
       api: 'openaiImagesGenerations' | 'openaiImagesEdits',
-      targetResponse: ProtocolOperationResult<'openaiImagesGenerations'> | ProtocolOperationResult<'openaiImagesEdits'>,
-    ) => adaptImageTargetToStream(scope, {
-      targetApi: api,
-      targetResponse,
-      decodeScalar: canonicalImageResponseFromOpenAIImages,
-      createCollector: createOpenAIImagesStreamCollector,
-      dumpFrameEvent: item => item.event,
-      encodeStreamItem: response => geminiGenerateContentResultFromCanonicalImage(response, modelVersion),
-      translateError: translateOpenAIImagesErrorToGeminiGenerateContent,
-      renderStreamError: (status, message) => geminiGenerateContentRpcErrorPayload(status, message),
+      operation: 'generate' | 'edit',
+      trip: ReturnType<typeof routeCanonicalImageViaOpenAIImagesGenerations> | ReturnType<typeof routeCanonicalImageViaOpenAIImagesEdits>,
+      targetRes: TTargetRes,
+    ) => ({
+      ...targetRes,
+      ...executeImageStreamTranslation<
+        OpenAIImagesResultEx,
+        OpenAIImagesStreamItem,
+        OpenAIImagesStreamEvent,
+        GeminiGenerateContentStreamEvent,
+        GeminiGenerateContentStreamEvent,
+        GeminiGenerateContentErrorResponse
+      >(scope, {
+        targetApi: api,
+        trip,
+        targetResponse: targetRes.response,
+        scalarToFrames: scalar => openAIImagesResultToProtocolFrames(scalar, operation),
+        renderEmptyScalarError: emptyScalarImageError,
+        unwrapTargetEvent: item => item.event,
+        wrapSourceEvent: event => event,
+      }),
     });
 
     if (targetApi === 'openaiImagesGenerations') {
-      const targetPayload = openAIImagesGenerationsPayloadFromCanonicalImage(parsed.value.request, prompt);
-      const targetRes = await scope.to.openaiImagesGenerations({ ...req, payload: targetPayload });
-      return { ...targetRes, ...adaptOpenAIImagesResult(targetApi, targetRes.response) };
+      const trip = routeCanonicalImageViaOpenAIImagesGenerations(parsed.value.request, prompt, { modelVersion });
+      const targetRes = await scope.to.openaiImagesGenerations({ ...req, payload: trip.target });
+      return adaptOpenAIImagesTrip(targetApi, 'generate', trip, targetRes);
     }
 
     const prepared = await Promise.all(
@@ -161,8 +186,8 @@ export const routeGeminiGenerateContentModalityStage = defineBranch({
       uploadedImages.push(item.file);
     }
 
-    const targetPayload = openAIImagesEditsRequestFromCanonicalImage(parsed.value.request, prompt, uploadedImages);
-    const targetRes = await scope.to.openaiImagesEdits({ ...req, payload: targetPayload });
-    return { ...targetRes, ...adaptOpenAIImagesResult(targetApi, targetRes.response) };
+    const trip = routeCanonicalImageViaOpenAIImagesEdits(parsed.value.request, prompt, uploadedImages, { modelVersion });
+    const targetRes = await scope.to.openaiImagesEdits({ ...req, payload: trip.target });
+    return adaptOpenAIImagesTrip(targetApi, 'edit', trip, targetRes);
   },
 });

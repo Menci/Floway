@@ -1,5 +1,10 @@
+import type { IRErrorPayload } from '../../ir/output/error.ts';
 import { geminiGenerateContentErrorFromIR } from '../../protocols/gemini-generate-content/as-source/error.ts';
-import { readOpenAIChatCompletionsErrorBody } from '../../protocols/openai-chat-completions/as-target/error.ts';
+import {
+  geminiGenerateContentErrorFromEvent,
+  readGeminiGenerateContentErrorBody,
+} from '../../protocols/gemini-generate-content/as-target/error.ts';
+import { TranslateInputException } from '../../shared/input-error.ts';
 import {
   mimeToOutputFormat,
   outputFormatToMime,
@@ -8,22 +13,26 @@ import {
   type CanonicalGeneratedImage,
   type CanonicalImageAspectRatio,
   type CanonicalImageRequest,
-  type CanonicalImageResponse,
   type CanonicalImageSize,
   type CanonicalImageUsage,
   type CanonicalInlineImage,
   type ImageBackground,
+  type ImageIRRecord,
   type ImageOutputFormat,
-  type ImageTranslationResult,
 } from '../canonical.ts';
 import {
+  doneFrame,
+  eventFrame,
   isImageMediaType,
-  isTextValue,
   mediaTypeEssence,
+  type ProtocolFrame,
   type TextValue,
 } from '@floway-dev/protocols/common';
 import {
+  createGeminiGenerateContentEventAccumulator,
   geminiGenerateContentPartKind,
+  googleRpcHttpStatusCode,
+  isGeminiGenerateContentErrorEvent,
   type GeminiGenerateContentCandidate,
   type GeminiGenerateContentErrorResponse,
   type GeminiGenerateContentImageConfig,
@@ -31,7 +40,7 @@ import {
   type GeminiGenerateContentModalityTokenCount,
   type GeminiGenerateContentPart,
   type GeminiGenerateContentPayload,
-  type GeminiGenerateContentResult,
+  type GeminiGenerateContentStreamEvent,
   type GeminiGenerateContentUsageMetadata,
 } from '@floway-dev/protocols/gemini-generate-content';
 
@@ -106,26 +115,41 @@ const GEMINI_NAMED_ASPECT_RATIOS: Readonly<Record<string, string>> = {
   ASPECT_RATIO_FOUR_BY_ONE: '4:1',
 };
 
-const normalizeGeminiAspectRatio = (
-  aspectRatio: string,
-): ImageTranslationResult<CanonicalImageAspectRatio | undefined> => {
+// Finish reasons that indicate Gemini refused generation due to content policy
+// rather than an upstream outage or malformed response.
+// https://ai.google.dev/api/generate-content#FinishReason
+const GEMINI_POLICY_REFUSAL_FINISH_REASONS = new Set([
+  'SAFETY',
+  'RECITATION',
+  'BLOCKLIST',
+  'PROHIBITED_CONTENT',
+  'SPII',
+  'IMAGE_SAFETY',
+  'IMAGE_PROHIBITED_CONTENT',
+  'IMAGE_RECITATION',
+]);
+
+const normalizeGeminiAspectRatio = (aspectRatio: string): CanonicalImageAspectRatio | undefined => {
   const trimmed = aspectRatio.trim();
   const upper = trimmed.toUpperCase();
-  if (upper === 'ASPECT_RATIO_UNSPECIFIED') return { ok: true, value: undefined };
+  if (upper === 'ASPECT_RATIO_UNSPECIFIED') return undefined;
   const label = GEMINI_NAMED_ASPECT_RATIOS[upper] ?? trimmed.replace(/^ASPECT_RATIO_/i, '').replace('_', ':');
   const dims = parseAspectRatio(label);
   if (dims === null) {
-    return { ok: false, message: `Unsupported generationConfig.imageConfig.aspectRatio '${aspectRatio}'.` };
+    throw new TranslateInputException(
+      `Unsupported generationConfig.imageConfig.aspectRatio '${aspectRatio}'.`,
+      { param: 'generationConfig.imageConfig.aspectRatio' },
+    );
   }
-  return { ok: true, value: { label, ...dims } };
+  return { label, ...dims };
 };
 
 const parseGeminiImageSizing = (
   payload: GeminiGenerateContentPayload<TextValue>,
-): ImageTranslationResult<{
+): {
   readonly size?: CanonicalImageSize;
   readonly aspectRatio?: CanonicalImageAspectRatio;
-}> => {
+} => {
   const imageConfig = payload.generationConfig?.imageConfig;
   const responseFormatImage = payload.generationConfig?.responseFormat?.image;
   let size: CanonicalImageSize | undefined;
@@ -139,7 +163,10 @@ const parseGeminiImageSizing = (
       if (dims !== null) {
         size = { raw: trimmed, ...dims };
       } else if (!GEMINI_SYMBOLIC_IMAGE_SIZES.has(trimmed.toUpperCase())) {
-        return { ok: false, message: `Unsupported generationConfig.imageConfig.imageSize '${imageSize}'.` };
+        throw new TranslateInputException(
+          `Unsupported generationConfig.imageConfig.imageSize '${imageSize}'.`,
+          { param: 'generationConfig.imageConfig.imageSize' },
+        );
       }
     }
   }
@@ -147,36 +174,32 @@ const parseGeminiImageSizing = (
   let aspectRatio: CanonicalImageAspectRatio | undefined;
   const rawRatio = imageConfig?.aspectRatio ?? responseFormatImage?.aspectRatio;
   if (rawRatio !== undefined && rawRatio.trim() !== '') {
-    const normalized = normalizeGeminiAspectRatio(rawRatio);
-    if (!normalized.ok) return normalized;
-    aspectRatio = normalized.value;
+    aspectRatio = normalizeGeminiAspectRatio(rawRatio);
   }
 
   return {
-    ok: true,
-    value: {
-      ...(size !== undefined ? { size } : {}),
-      ...(aspectRatio !== undefined ? { aspectRatio } : {}),
-    },
+    ...(size !== undefined ? { size } : {}),
+    ...(aspectRatio !== undefined ? { aspectRatio } : {}),
   };
 };
 
 // Maps Gemini `ImageConfig.background` enum values to canonical background values.
 // https://github.com/googleapis/js-genai/blob/6637766b46492c185db94cbf760124cd921a780c/src/types.ts#L1464-L1481
-const parseGeminiBackground = (
-  raw: string | undefined,
-): ImageTranslationResult<ImageBackground | undefined> => {
-  if (raw === undefined) return { ok: true, value: undefined };
+const parseGeminiBackground = (raw: string | undefined): ImageBackground | undefined => {
+  if (raw === undefined) return undefined;
   switch (raw.toUpperCase()) {
   case 'BACKGROUND_UNSPECIFIED':
   case 'AUTO':
-    return { ok: true, value: 'auto' };
+    return 'auto';
   case 'TRANSPARENT':
-    return { ok: true, value: 'transparent' };
+    return 'transparent';
   case 'OPAQUE':
-    return { ok: true, value: 'opaque' };
+    return 'opaque';
   default:
-    return { ok: false, message: `Unsupported generationConfig.imageConfig.background '${raw}'.` };
+    throw new TranslateInputException(
+      `Unsupported generationConfig.imageConfig.background '${raw}'.`,
+      { param: 'generationConfig.imageConfig.background' },
+    );
   }
 };
 
@@ -190,10 +213,10 @@ const toGeminiBackground = (background: ImageBackground): 'AUTO' | 'TRANSPARENT'
 
 const parseGeminiOutputFormat = (
   payload: GeminiGenerateContentPayload<TextValue>,
-): ImageTranslationResult<{
+): {
   readonly outputFormat?: ImageOutputFormat;
   readonly outputCompression?: number;
-}> => {
+} => {
   const imageOutputOptions = payload.generationConfig?.imageConfig?.imageOutputOptions;
   const raw = imageOutputOptions?.mimeType ?? payload.generationConfig?.responseFormat?.image?.mimeType;
   let outputFormat: ImageOutputFormat | undefined;
@@ -211,7 +234,10 @@ const parseGeminiOutputFormat = (
         outputFormat = 'webp';
         break;
       default:
-        return { ok: false, message: `Unsupported Gemini image output mimeType '${raw}'.` };
+        throw new TranslateInputException(
+          `Unsupported Gemini image output mimeType '${raw}'.`,
+          { param: 'generationConfig.imageConfig.imageOutputOptions.mimeType' },
+        );
       }
     }
   }
@@ -220,21 +246,32 @@ const parseGeminiOutputFormat = (
   let outputCompression: number | undefined;
   if (compression !== undefined) {
     if (!Number.isInteger(compression) || compression < 0 || compression > 100) {
-      return {
-        ok: false,
-        message: 'generationConfig.imageConfig.imageOutputOptions.compressionQuality must be an integer between 0 and 100.',
-      };
+      throw new TranslateInputException(
+        'generationConfig.imageConfig.imageOutputOptions.compressionQuality must be an integer between 0 and 100.',
+        { param: 'generationConfig.imageConfig.imageOutputOptions.compressionQuality' },
+      );
     }
     outputCompression = compression;
   }
 
   return {
-    ok: true,
-    value: {
-      ...(outputFormat !== undefined ? { outputFormat } : {}),
-      ...(outputCompression !== undefined ? { outputCompression } : {}),
-    },
+    ...(outputFormat !== undefined ? { outputFormat } : {}),
+    ...(outputCompression !== undefined ? { outputCompression } : {}),
   };
+};
+
+const readPartKindOrThrow = (
+  part: GeminiGenerateContentPart<TextValue>,
+  param: string,
+): ReturnType<typeof geminiGenerateContentPartKind> => {
+  try {
+    return geminiGenerateContentPartKind(part);
+  } catch (error) {
+    throw new TranslateInputException(
+      error instanceof Error ? error.message : String(error),
+      { param },
+    );
+  }
 };
 
 export interface ParsedGeminiGenerateContentImageRequest {
@@ -243,118 +280,129 @@ export interface ParsedGeminiGenerateContentImageRequest {
   readonly inputImages: readonly CanonicalInlineImage[];
 }
 
-export const canonicalImageRequestFromGeminiGenerateContent = (
+export const readGeminiGenerateContentImageRequest = (
   payload: GeminiGenerateContentPayload<TextValue>,
-): ImageTranslationResult<ParsedGeminiGenerateContentImageRequest> => {
+): ParsedGeminiGenerateContentImageRequest => {
   if ((payload.tools?.length ?? 0) > 0) {
-    return { ok: false, message: 'Image generation targets do not support Gemini tools.' };
+    throw new TranslateInputException(
+      'Image generation targets do not support Gemini tools.',
+      { param: 'tools' },
+    );
   }
 
   const sizing = parseGeminiImageSizing(payload);
-  if (!sizing.ok) return sizing;
-
   const background = parseGeminiBackground(payload.generationConfig?.imageConfig?.background);
-  if (!background.ok) return background;
-
   const format = parseGeminiOutputFormat(payload);
-  if (!format.ok) return format;
 
   const candidateCount = payload.generationConfig?.candidateCount;
   if (candidateCount !== undefined && (!Number.isInteger(candidateCount) || candidateCount < 1)) {
-    return { ok: false, message: 'generationConfig.candidateCount must be a positive integer.' };
+    throw new TranslateInputException(
+      'generationConfig.candidateCount must be a positive integer.',
+      { param: 'generationConfig.candidateCount' },
+    );
   }
 
   const promptSegments: TextValue[] = [];
   const inputImages: CanonicalInlineImage[] = [];
 
-  if (payload.systemInstruction?.parts !== undefined) {
-    for (const part of payload.systemInstruction.parts) {
-      if (part.thought === true) continue;
-      if (isTextValue(part.text)) promptSegments.push(part.text);
+  for (const part of payload.systemInstruction?.parts ?? []) {
+    const kind = readPartKindOrThrow(part, 'systemInstruction');
+    if (kind === null || part.thought === true) continue;
+    if (kind === 'text') {
+      promptSegments.push(part.text!);
+      continue;
     }
+    throw new TranslateInputException(
+      `Image generation targets do not support '${kind}' parts in systemInstruction.`,
+      { param: 'systemInstruction' },
+    );
   }
 
+  // Multi-turn conversations targeting stateless image APIs keep `user` text
+  // for the prompt while excluding prior `model` prose, and retain non-thought
+  // images across all roles so follow-up turns can edit previously generated
+  // images.
   for (const content of payload.contents ?? []) {
+    const isModelTurn = content.role === 'model';
     for (const part of content.parts ?? []) {
-      let kind: ReturnType<typeof geminiGenerateContentPartKind>;
-      try {
-        kind = geminiGenerateContentPartKind(part);
-      } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : String(error) };
-      }
-      if (kind === null) continue;
-      if (part.thought === true) continue;
+      const kind = readPartKindOrThrow(part, 'contents');
+      if (kind === null || part.thought === true) continue;
       if (kind === 'text') {
-        promptSegments.push(part.text!);
+        if (!isModelTurn) promptSegments.push(part.text!);
         continue;
       }
       if (kind === 'inline_data') {
         const inlineData = part.inlineData!;
         const essence = mediaTypeEssence(inlineData.mimeType);
         if (essence === null || !isImageMediaType(essence)) {
-          return {
-            ok: false,
-            message: `Unsupported non-image inlineData MIME type '${inlineData.mimeType}' for image generation.`,
-          };
+          throw new TranslateInputException(
+            `Unsupported non-image inlineData MIME type '${inlineData.mimeType}' for image generation.`,
+            { param: 'contents' },
+          );
         }
         inputImages.push({ mimeType: essence, data: inlineData.data });
         continue;
       }
-      return { ok: false, message: `Image generation targets do not support '${kind}' parts.` };
+      throw new TranslateInputException(
+        `Image generation targets do not support '${kind}' parts.`,
+        { param: 'contents' },
+      );
     }
   }
 
   return {
-    ok: true,
-    value: {
-      request: {
-        operation: inputImages.length > 0 ? 'edit' : 'generate',
-        n: candidateCount ?? 1,
-        ...(sizing.value.size !== undefined ? { size: sizing.value.size } : {}),
-        ...(sizing.value.aspectRatio !== undefined ? { aspectRatio: sizing.value.aspectRatio } : {}),
-        ...(background.value !== undefined ? { background: background.value } : {}),
-        ...(format.value.outputFormat !== undefined ? { outputFormat: format.value.outputFormat } : {}),
-        ...(format.value.outputCompression !== undefined ? { outputCompression: format.value.outputCompression } : {}),
-      },
-      promptSegments,
-      inputImages,
+    request: {
+      operation: inputImages.length > 0 ? 'edit' : 'generate',
+      n: candidateCount ?? 1,
+      ...(sizing.size !== undefined ? { size: sizing.size } : {}),
+      ...(sizing.aspectRatio !== undefined ? { aspectRatio: sizing.aspectRatio } : {}),
+      ...(background !== undefined ? { background } : {}),
+      ...(format.outputFormat !== undefined ? { outputFormat: format.outputFormat } : {}),
+      ...(format.outputCompression !== undefined ? { outputCompression: format.outputCompression } : {}),
     },
+    promptSegments,
+    inputImages,
   };
 };
 
 // Target-side static constraints independent of resolved reference images, so
 // callers can reject incompatible edit requests before performing image I/O.
-export const geminiGenerateContentImageRequestIncompatibility = (
+export const assertGeminiGenerateContentImageRequestCompatible = (
   request: CanonicalImageRequest,
-): string | null => {
+): void => {
   if (request.hasMask === true) {
-    return 'Gemini image targets do not support image edit masks.';
+    throw new TranslateInputException(
+      'Gemini image targets do not support image edit masks.',
+      { param: 'mask' },
+    );
   }
   // Gemini image models reject `candidateCount > 1` at the API boundary.
   if (request.n > 1) {
-    return `Gemini image targets support n = 1 only; received n = ${request.n}.`;
+    throw new TranslateInputException(
+      `Gemini image targets support n = 1 only; received n = ${request.n}.`,
+      { param: 'n' },
+    );
   }
   if (request.responseFormat === 'url') {
-    return "Gemini image targets do not support response_format 'url'; use 'b64_json'.";
+    throw new TranslateInputException(
+      "Gemini image targets do not support response_format 'url'; use 'b64_json'.",
+      { param: 'response_format' },
+    );
   }
-  return null;
 };
 
-export const geminiGenerateContentPayloadFromCanonicalImage = (
+export const writeGeminiGenerateContentImagePayload = (
   request: CanonicalImageRequest,
   prompt: string,
   resolvedImages: readonly CanonicalInlineImage[],
-): ImageTranslationResult<GeminiGenerateContentPayload<TextValue>> => {
-  const incompatibility = geminiGenerateContentImageRequestIncompatibility(request);
-  if (incompatibility !== null) {
-    return { ok: false, message: incompatibility };
-  }
+): GeminiGenerateContentPayload<TextValue> => {
+  assertGeminiGenerateContentImageRequestCompatible(request);
   const trimmedPrompt = prompt.trim();
   if (trimmedPrompt.length === 0) {
-    return { ok: false, message: 'prompt must be a non-empty string.' };
+    throw new TranslateInputException('prompt must be a non-empty string.', { param: 'prompt' });
   }
   if (request.operation === 'edit' && resolvedImages.length === 0) {
-    return { ok: false, message: 'Image edits require at least one input image.' };
+    throw new TranslateInputException('Image edits require at least one input image.', { param: 'image' });
   }
 
   const aspectRatio = request.aspectRatio?.label
@@ -383,13 +431,10 @@ export const geminiGenerateContentPayloadFromCanonicalImage = (
   ];
 
   return {
-    ok: true,
-    value: {
-      contents: [{ role: 'user', parts }],
-      generationConfig: {
-        responseModalities: ['IMAGE'],
-        ...(Object.keys(imageConfig).length > 0 ? { imageConfig } : {}),
-      },
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      responseModalities: ['IMAGE'],
+      ...(Object.keys(imageConfig).length > 0 ? { imageConfig } : {}),
     },
   };
 };
@@ -440,9 +485,24 @@ const canonicalUsageFromGemini = (
   };
 };
 
-export const canonicalImageResponseFromGeminiGenerateContent = (
-  response: GeminiGenerateContentResult,
-): ImageTranslationResult<CanonicalImageResponse> => {
+export const readGeminiGenerateContentImageEvents = async function* (
+  frames: AsyncIterable<ProtocolFrame<GeminiGenerateContentStreamEvent>>,
+): AsyncGenerator<ImageIRRecord> {
+  const accumulator = createGeminiGenerateContentEventAccumulator();
+  for await (const frame of frames) {
+    if (frame.type === 'done') break;
+    if (isGeminiGenerateContentErrorEvent(frame.event)) {
+      yield {
+        type: 'error',
+        error: geminiGenerateContentErrorFromEvent(frame.event),
+        status: googleRpcHttpStatusCode(frame.event.error.code),
+      };
+      return;
+    }
+    accumulator.accept(frame.event);
+  }
+
+  const response = accumulator.result();
   const images: CanonicalGeneratedImage[] = [];
   const textParts: string[] = [];
   const finishReasons: string[] = [];
@@ -471,30 +531,41 @@ export const canonicalImageResponseFromGeminiGenerateContent = (
     }
   }
 
-  const [first, ...rest] = images;
-  if (first === undefined) {
+  if (images.length === 0) {
+    const blockReason = typeof response.promptFeedback?.blockReason === 'string' && response.promptFeedback.blockReason.length > 0
+      ? response.promptFeedback.blockReason
+      : undefined;
     const details: string[] = [];
-    if (typeof response.promptFeedback?.blockReason === 'string' && response.promptFeedback.blockReason.length > 0) {
-      details.push(`blockReason=${response.promptFeedback.blockReason}`);
-    }
-    if (finishReasons.length > 0) {
-      details.push(`finishReason=${finishReasons.join(',')}`);
-    }
-    if (textParts.length > 0) {
-      details.push(`text=${JSON.stringify(textParts.join(' ').slice(0, 200))}`);
-    }
+    if (blockReason !== undefined) details.push(`blockReason=${blockReason}`);
+    if (finishReasons.length > 0) details.push(`finishReason=${finishReasons.join(',')}`);
+    if (textParts.length > 0) details.push(`text=${JSON.stringify(textParts.join(' ').slice(0, 200))}`);
     const suffix = details.length > 0 ? ` (${details.join('; ')})` : '';
-    return { ok: false, message: `Gemini upstream did not return an image${suffix}.` };
+    const isPolicyRefusal = blockReason !== undefined
+      || finishReasons.some(reason => GEMINI_POLICY_REFUSAL_FINISH_REASONS.has(reason));
+    yield {
+      type: 'error',
+      status: isPolicyRefusal ? 400 : 502,
+      error: isPolicyRefusal
+        ? {
+            message: `Gemini upstream refused image generation due to content policy${suffix}.`,
+            type: 'invalid_request_error',
+            code: 'content_policy_violation',
+          }
+        : {
+            message: `Gemini upstream did not return an image${suffix}.`,
+            type: 'server_error',
+          },
+    };
+    return;
   }
 
+  for (const image of images) {
+    yield { type: 'image', image };
+  }
   const usage = canonicalUsageFromGemini(response.usageMetadata);
-  return {
-    ok: true,
-    value: {
-      images: [first, ...rest],
-      ...(usage !== undefined ? { usage } : {}),
-    },
-  };
+  if (usage !== undefined) {
+    yield { type: 'usage', usage };
+  }
 };
 
 const modalityDetailsFromCanonical = (
@@ -527,11 +598,44 @@ const geminiUsageFromCanonical = (
   return Object.keys(out).length > 0 ? out : undefined;
 };
 
-export const geminiGenerateContentResultFromCanonicalImage = (
-  response: CanonicalImageResponse,
-  modelVersion: string,
-): GeminiGenerateContentResult => {
-  const candidates: GeminiGenerateContentCandidate[] = response.images.map((image, index) => ({
+export const writeGeminiGenerateContentImageEvents = async function* (
+  records: AsyncIterable<ImageIRRecord>,
+  options: { readonly modelVersion: string },
+): AsyncGenerator<ProtocolFrame<GeminiGenerateContentStreamEvent>> {
+  const images: CanonicalGeneratedImage[] = [];
+  let usage: CanonicalImageUsage | undefined;
+
+  for await (const record of records) {
+    switch (record.type) {
+    case 'partial-image':
+      break;
+    case 'image':
+      images.push(record.image);
+      break;
+    case 'usage':
+      usage = record.usage;
+      break;
+    case 'error':
+      yield eventFrame<GeminiGenerateContentStreamEvent>({
+        error: geminiGenerateContentErrorFromIR(record.error, record.status),
+      });
+      yield doneFrame();
+      return;
+    }
+  }
+
+  if (images.length === 0) {
+    yield eventFrame<GeminiGenerateContentStreamEvent>({
+      error: geminiGenerateContentErrorFromIR(
+        { message: 'Image upstream response did not contain inline image data.', type: 'server_error' },
+        502,
+      ),
+    });
+    yield doneFrame();
+    return;
+  }
+
+  const candidates: GeminiGenerateContentCandidate[] = images.map((image, index) => ({
     index,
     content: {
       role: 'model',
@@ -539,20 +643,22 @@ export const geminiGenerateContentResultFromCanonicalImage = (
     },
     finishReason: 'STOP',
   }));
-  const usageMetadata = geminiUsageFromCanonical(response.usage);
-  return {
-    modelVersion,
+  const usageMetadata = geminiUsageFromCanonical(usage);
+  yield eventFrame<GeminiGenerateContentStreamEvent>({
+    modelVersion: options.modelVersion,
     candidates,
     ...(usageMetadata !== undefined ? { usageMetadata } : {}),
-  };
+  });
+  yield doneFrame();
 };
 
-export const translateOpenAIImagesErrorToGeminiGenerateContent = (
+export const readGeminiGenerateContentImageError = (body: unknown): IRErrorPayload | undefined =>
+  readGeminiGenerateContentErrorBody(body);
+
+export const writeGeminiGenerateContentImageError = (
+  error: IRErrorPayload,
   status: number,
-  body: unknown,
-): { readonly status: number; readonly body: GeminiGenerateContentErrorResponse } | undefined => {
-  const ir = readOpenAIChatCompletionsErrorBody(body);
-  if (ir === undefined) return undefined;
-  const restated = geminiGenerateContentErrorFromIR(ir, status);
+): { readonly status: number; readonly body: GeminiGenerateContentErrorResponse } => {
+  const restated = geminiGenerateContentErrorFromIR(error, status);
   return { status: restated.code, body: { error: restated } };
 };

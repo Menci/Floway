@@ -26,6 +26,7 @@ import {
   type UploadedFile,
 } from '@floway-dev/protocols/common';
 import type { OpenAIImagesEditsSource } from '@floway-dev/protocols/openai-images';
+import type { TranslateInputError } from '@floway-dev/translate';
 import type { CanonicalInlineImage } from '@floway-dev/translate/images';
 
 type PreparedUploadResult =
@@ -126,46 +127,65 @@ export const prepareOpenAIImagesEditsUploadFromInline = async (
   return await prepareEagerUploadedImage(raw.mimeType, raw.data, index, services.imageProcessor);
 };
 
+const inputError = (
+  message: string,
+  options?: Omit<TranslateInputError, 'type' | 'message'>,
+): TranslateInputError => ({ type: 'input-error', message, ...options });
+
 const resolveInlineDataUrlSource = async (
   imageUrl: TextValue,
   index: number,
   fileStore: LazyTextBlobStore,
-): Promise<{ readonly ok: true; readonly image: CanonicalInlineImage } | { readonly ok: false; readonly message: string }> => {
+): Promise<{ readonly type: 'ok'; readonly image: CanonicalInlineImage } | TranslateInputError> => {
+  const param = `images[${index}].image_url`;
   if (isLazyText(imageUrl)) {
     const matched = matchInlineDataUrlPrefix(imageUrl);
     if (matched !== null) {
       const essence = mediaTypeEssence(matched.mimeType);
       if (essence === null || !isImageMediaType(essence)) {
-        return { ok: false, message: `images[${index}] has unsupported non-image MIME type '${matched.mimeType}'.` };
+        return inputError(
+          `images[${index}] has unsupported non-image MIME type '${matched.mimeType}'.`,
+          { param, code: 'invalid_value' },
+        );
       }
-      return { ok: true, image: { mimeType: essence, data: matched.rest } };
+      return { type: 'ok', image: { mimeType: essence, data: matched.rest } };
     }
     const text = await unspillLazyText(imageUrl, fileStore);
     const parsed = parseBase64ImageDataUrl(text);
     if (parsed === null) {
-      return { ok: false, message: `images[${index}] image_url is not a valid base64 image data URL.` };
+      return inputError(
+        `images[${index}] image_url is not a valid base64 image data URL.`,
+        { param, code: 'invalid_value' },
+      );
     }
-    return { ok: true, image: { mimeType: parsed.mimeType, data: parsed.base64 } };
+    return { type: 'ok', image: { mimeType: parsed.mimeType, data: parsed.base64 } };
   }
   const parsed = parseBase64ImageDataUrl(imageUrl);
   if (parsed === null) {
-    return { ok: false, message: `images[${index}] image_url is not a valid base64 image data URL.` };
+    return inputError(
+      `images[${index}] image_url is not a valid base64 image data URL.`,
+      { param, code: 'invalid_value' },
+    );
   }
-  return { ok: true, image: { mimeType: parsed.mimeType, data: parsed.base64 } };
+  return { type: 'ok', image: { mimeType: parsed.mimeType, data: parsed.base64 } };
 };
+
+export type ResolveEditSourcesResult =
+  | { readonly type: 'ok'; readonly images: readonly CanonicalInlineImage[] }
+  | { readonly type: 'aborted' }
+  | TranslateInputError;
 
 export const resolveOpenAIImagesEditsSourcesToInline = async (
   sources: readonly OpenAIImagesEditsSource[],
   services: Pick<GatewayServices, 'fileStore' | 'externalResourceFetcher'>,
   signal: AbortSignal,
-): Promise<
-  | { readonly ok: true; readonly images: readonly CanonicalInlineImage[] }
-  | { readonly ok: false; readonly message: string }
-> => {
+): Promise<ResolveEditSourcesResult> => {
   const fetcher = createExternalImageFetcher(services.externalResourceFetcher);
   const images: CanonicalInlineImage[] = [];
 
   for (const [index, source] of sources.entries()) {
+    if (signal.aborted) return { type: 'aborted' };
+
     if (source.type === 'upload') {
       if (isLazyUploadedFile(source.file)) {
         const declared = mediaTypeEssence(source.file.mediaType);
@@ -179,10 +199,10 @@ export const resolveOpenAIImagesEditsSourcesToInline = async (
           mimeType = sniffImageMimeFromPrefix(prefix);
         }
         if (mimeType === null) {
-          return {
-            ok: false,
-            message: `images[${index}] has unsupported image MIME type '${source.file.mediaType}'.`,
-          };
+          return inputError(
+            `images[${index}] has unsupported image MIME type '${source.file.mediaType}'.`,
+            { param: `images[${index}]`, code: 'invalid_value' },
+          );
         }
         images.push({ mimeType, data: source.file.lazyBase64 });
         continue;
@@ -191,10 +211,10 @@ export const resolveOpenAIImagesEditsSourcesToInline = async (
       const declared = mediaTypeEssence(source.file.mediaType);
       const mimeType = sniffed ?? (declared !== null && isImageMediaType(declared) ? declared : null);
       if (mimeType === null) {
-        return {
-          ok: false,
-          message: `images[${index}] has unsupported image MIME type '${source.file.mediaType}'.`,
-        };
+        return inputError(
+          `images[${index}] has unsupported image MIME type '${source.file.mediaType}'.`,
+          { param: `images[${index}]`, code: 'invalid_value' },
+        );
       }
       images.push({ mimeType, data: encodeBase64(source.file.bytes) });
       continue;
@@ -202,16 +222,25 @@ export const resolveOpenAIImagesEditsSourcesToInline = async (
 
     if (source.type === 'inline') {
       const resolved = await resolveInlineDataUrlSource(source.reference.image_url, index, services.fileStore);
-      if (!resolved.ok) return resolved;
+      if (resolved.type === 'input-error') return resolved;
       images.push(resolved.image);
       continue;
     }
 
     if (source.reference.file_id !== undefined) {
-      return {
-        ok: false,
-        message: "Translated image targets do not support 'file_id' image references.",
-      };
+      return inputError(
+        "Translated image targets do not support 'file_id' image references.",
+        { param: `images[${index}].file_id`, code: 'invalid_value' },
+      );
+    }
+
+    // Keep large `data:` URLs passed on `reference` sources zero-copy before
+    // falling back to unspilling remote HTTP(S) URLs.
+    if (isLazyText(source.reference.image_url) && matchInlineDataUrlPrefix(source.reference.image_url) !== null) {
+      const resolved = await resolveInlineDataUrlSource(source.reference.image_url, index, services.fileStore);
+      if (resolved.type === 'input-error') return resolved;
+      images.push(resolved.image);
+      continue;
     }
 
     const rawUrl = isLazyText(source.reference.image_url)
@@ -223,8 +252,15 @@ export const resolveOpenAIImagesEditsSourcesToInline = async (
       continue;
     }
 
-    const fetched = await fetcher(rawUrl, signal);
+    let fetched: Awaited<ReturnType<typeof fetcher>>;
+    try {
+      fetched = await fetcher(rawUrl, signal);
+    } catch (error) {
+      if (signal.aborted) return { type: 'aborted' };
+      throw error;
+    }
     if (fetched.type !== 'success') {
+      if (signal.aborted) return { type: 'aborted' };
       const detail = fetched.type === 'http-error'
         ? `HTTP ${fetched.status}`
         : fetched.type === 'too-large'
@@ -232,23 +268,23 @@ export const resolveOpenAIImagesEditsSourcesToInline = async (
           : fetched.type === 'transport-error'
             ? (fetched.error instanceof Error ? fetched.error.message : String(fetched.error))
             : fetched.type;
-      return {
-        ok: false,
-        message: `Failed to fetch images[${index}] reference URL: ${detail}.`,
-      };
+      return inputError(
+        `Failed to fetch images[${index}] reference URL: ${detail}.`,
+        { param: 'url', code: 'invalid_value' },
+      );
     }
 
     const sniffed = sniffImageMimeFromPrefix(fetched.data);
     const declared = fetched.mediaType !== null ? mediaTypeEssence(fetched.mediaType) : null;
     const mimeType = sniffed ?? (declared !== null && isImageMediaType(declared) ? declared : null);
     if (mimeType === null) {
-      return {
-        ok: false,
-        message: `Fetched images[${index}] reference URL did not contain a supported image.`,
-      };
+      return inputError(
+        `Fetched images[${index}] reference URL did not contain a supported image.`,
+        { param: 'url', code: 'invalid_value' },
+      );
     }
     images.push({ mimeType, data: encodeBase64(fetched.data) });
   }
 
-  return { ok: true, images };
+  return { type: 'ok', images };
 };

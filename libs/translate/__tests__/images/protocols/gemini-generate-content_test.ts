@@ -1,25 +1,59 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  canonicalImageRequestFromGeminiGenerateContent,
-  canonicalImageResponseFromGeminiGenerateContent,
-  geminiGenerateContentImageRequestIncompatibility,
-  geminiGenerateContentPayloadFromCanonicalImage,
-  geminiGenerateContentResultFromCanonicalImage,
-  translateOpenAIImagesErrorToGeminiGenerateContent,
+  parseGeminiGenerateContentImageRequest,
+  preflightOpenAIImagesEditsForGeminiGenerateContent,
+  routeOpenAIImagesEditsViaGeminiGenerateContent,
+  routeOpenAIImagesGenerationsViaGeminiGenerateContent,
 } from '../../../src/images/index.ts';
+import {
+  doneFrame,
+  eventFrame,
+  type ProtocolFrame,
+} from '@floway-dev/protocols/common';
+import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
+import type { OpenAIImagesStreamEvent } from '@floway-dev/protocols/openai-images';
+
+const collectFrames = async <T>(
+  frames: AsyncIterable<ProtocolFrame<T>>,
+): Promise<ProtocolFrame<T>[]> => {
+  const out: ProtocolFrame<T>[] = [];
+  for await (const frame of frames) out.push(frame);
+  return out;
+};
+
+const streamOf = async function* <T>(
+  frames: readonly ProtocolFrame<T>[],
+): AsyncGenerator<ProtocolFrame<T>> {
+  for (const frame of frames) yield frame;
+};
 
 describe('translate/images protocols/gemini-generate-content', () => {
-  it('normalizes Gemini GenerateContent image requests and rejects unsupported or malformed parts cleanly', () => {
-    const parsed = canonicalImageRequestFromGeminiGenerateContent({
+  it('normalizes multi-turn Gemini requests (keeping user text and all non-thought images) and rejects invalid parts with param', () => {
+    const parsed = parseGeminiGenerateContentImageRequest({
       systemInstruction: { parts: [{ text: 'Studio lighting.' }, { text: 'internal', thought: true }] },
-      contents: [{
-        role: 'user',
-        parts: [
-          { text: 'Draw a ceramic teapot.' },
-          { inlineData: { mimeType: 'image/png', data: 'AQID' } },
-        ],
-      }],
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: 'Draw a ceramic teapot.' },
+            { inlineData: { mimeType: 'image/png', data: 'AQID' } },
+          ],
+        },
+        {
+          role: 'model',
+          parts: [
+            { text: 'Here is your ceramic teapot!' },
+            { text: 'internal reasoning', thought: true },
+            { inlineData: { mimeType: 'image/png', data: 'THOUGHT' }, thought: true },
+            { inlineData: { mimeType: 'image/jpeg', data: 'BAUG' } },
+          ],
+        },
+        {
+          role: 'user',
+          parts: [{ text: 'Make the glaze cobalt blue.' }],
+        },
+      ],
       generationConfig: {
         responseModalities: ['IMAGE'],
         candidateCount: 2,
@@ -32,7 +66,7 @@ describe('translate/images protocols/gemini-generate-content', () => {
       },
     });
     expect(parsed).toEqual({
-      ok: true,
+      type: 'ok',
       value: {
         request: {
           operation: 'edit',
@@ -42,51 +76,80 @@ describe('translate/images protocols/gemini-generate-content', () => {
           outputFormat: 'webp',
           outputCompression: 80,
         },
-        promptSegments: ['Studio lighting.', 'Draw a ceramic teapot.'],
-        inputImages: [{ mimeType: 'image/png', data: 'AQID' }],
+        promptSegments: ['Studio lighting.', 'Draw a ceramic teapot.', 'Make the glaze cobalt blue.'],
+        inputImages: [
+          { mimeType: 'image/png', data: 'AQID' },
+          { mimeType: 'image/jpeg', data: 'BAUG' },
+        ],
       },
     });
 
-    expect(canonicalImageRequestFromGeminiGenerateContent({
+    expect(parseGeminiGenerateContentImageRequest({
       tools: [{ googleSearch: {} }],
       contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-    }).ok).toBe(false);
-    expect(canonicalImageRequestFromGeminiGenerateContent({
+    })).toMatchObject({ type: 'input-error', param: 'tools' });
+
+    expect(parseGeminiGenerateContentImageRequest({
+      systemInstruction: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] },
+      contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+    })).toMatchObject({ type: 'input-error', param: 'systemInstruction' });
+
+    expect(parseGeminiGenerateContentImageRequest({
       contents: [{ role: 'user', parts: [{ functionCall: { name: 'foo', args: {} } }] }],
-    }).ok).toBe(false);
-    expect(canonicalImageRequestFromGeminiGenerateContent({
+    })).toMatchObject({ type: 'input-error', param: 'contents' });
+
+    expect(parseGeminiGenerateContentImageRequest({
       contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'application/pdf', data: 'AQID' } }] }],
-    }).ok).toBe(false);
-    expect(canonicalImageRequestFromGeminiGenerateContent({
+    })).toMatchObject({ type: 'input-error', param: 'contents' });
+
+    expect(parseGeminiGenerateContentImageRequest({
       contents: [{ role: 'user', parts: [{ text: 'hi', inlineData: { mimeType: 'image/png', data: 'AQID' } } as never] }],
-    }).ok).toBe(false);
-    expect(canonicalImageRequestFromGeminiGenerateContent({
+    })).toMatchObject({ type: 'input-error', param: 'contents' });
+
+    expect(parseGeminiGenerateContentImageRequest({
       contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
       generationConfig: { imageConfig: { imageSize: '99K' } },
-    }).ok).toBe(false);
-    expect(canonicalImageRequestFromGeminiGenerateContent({
+    })).toMatchObject({ type: 'input-error', param: 'generationConfig.imageConfig.imageSize' });
+
+    expect(parseGeminiGenerateContentImageRequest({
       contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
       generationConfig: { imageConfig: { imageOutputOptions: { mimeType: 'image/jpeg', compressionQuality: 101 } } },
-    }).ok).toBe(false);
+    })).toMatchObject({
+      type: 'input-error',
+      param: 'generationConfig.imageConfig.imageOutputOptions.compressionQuality',
+    });
   });
 
-  it('validates target incompatibilities and encodes CanonicalImageRequest to Gemini payload', () => {
-    const encoded = geminiGenerateContentPayloadFromCanonicalImage(
-      {
-        operation: 'edit',
-        n: 1,
-        size: { raw: '1536x1024', width: 1536, height: 1024 },
-        background: 'transparent',
-        outputFormat: 'jpeg',
-        outputCompression: 85,
-      },
-      'Make sky violet',
-      [{ mimeType: 'image/png', data: 'AQID' }],
-    );
+  it('preflights edit incompatibilities and routes OpenAI Images requests to Gemini payloads', () => {
+    const validEdit = {
+      images: [{ type: 'inline' as const, reference: { image_url: 'data:image/png;base64,AQID' } }],
+      parameters: { prompt: 'Make sky violet', size: '1536x1024', background: 'transparent', output_format: 'jpeg', output_compression: '85' },
+    };
+    expect(preflightOpenAIImagesEditsForGeminiGenerateContent(validEdit)).toBeNull();
 
-    expect(encoded).toEqual({
-      ok: true,
-      value: {
+    expect(preflightOpenAIImagesEditsForGeminiGenerateContent({
+      ...validEdit,
+      mask: { type: 'inline', reference: { image_url: 'data:image/png;base64,AQID' } },
+    })).toMatchObject({ type: 'input-error', param: 'mask' });
+
+    expect(preflightOpenAIImagesEditsForGeminiGenerateContent({
+      ...validEdit,
+      parameters: { prompt: 'Make sky violet', n: '2' },
+    })).toMatchObject({ type: 'input-error', param: 'n' });
+
+    expect(preflightOpenAIImagesEditsForGeminiGenerateContent({
+      ...validEdit,
+      parameters: { prompt: 'Make sky violet', response_format: 'url' },
+    })).toMatchObject({ type: 'input-error', param: 'response_format' });
+
+    const editTrip = routeOpenAIImagesEditsViaGeminiGenerateContent(
+      validEdit,
+      [{ mimeType: 'image/png', data: 'AQID' }],
+      { created: 1_700_000_000 },
+    );
+    expect(editTrip.type).toBe('trip');
+    if (editTrip.type === 'trip') {
+      expect(editTrip.target).toEqual({
         contents: [{
           role: 'user',
           parts: [
@@ -102,93 +165,179 @@ describe('translate/images protocols/gemini-generate-content', () => {
             imageOutputOptions: { mimeType: 'image/jpeg', compressionQuality: 85 },
           },
         },
-      },
-    });
-
-    expect(geminiGenerateContentImageRequestIncompatibility({ operation: 'generate', n: 1 })).toBeNull();
-    expect(geminiGenerateContentImageRequestIncompatibility({ operation: 'edit', n: 1, hasMask: true })).toContain('mask');
-    expect(geminiGenerateContentImageRequestIncompatibility({ operation: 'generate', n: 2 })).toContain('n = 1');
-    expect(geminiGenerateContentImageRequestIncompatibility({ operation: 'generate', n: 1, responseFormat: 'url' })).toContain('url');
-
-    expect(geminiGenerateContentPayloadFromCanonicalImage({ operation: 'generate', n: 2 }, 'hi', []).ok).toBe(false);
-  });
-
-  it('round-trips Gemini responses through CanonicalImageResponse without fabricating responseId and fails on refusal', () => {
-    const canonical = canonicalImageResponseFromGeminiGenerateContent({
-      candidates: [{
-        index: 0,
-        content: {
-          role: 'model',
-          parts: [
-            { text: 'internal thoughts', thought: true },
-            { inlineData: { mimeType: 'image/jpeg', data: 'QUJD' }, thoughtSignature: 'sig_1' },
-          ],
-        },
-        finishReason: 'STOP',
-      }],
-      usageMetadata: {
-        promptTokenCount: 1131,
-        candidatesTokenCount: 747,
-        thoughtsTokenCount: 50,
-        totalTokenCount: 1928,
-        promptTokensDetails: [
-          { modality: 'TEXT', tokenCount: 11 },
-          { modality: 'IMAGE', tokenCount: 1120 },
-        ],
-        candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 747 }],
-      },
-    });
-
-    expect(canonical).toEqual({
-      ok: true,
-      value: {
-        images: [{ mimeType: 'image/jpeg', b64Json: 'QUJD' }],
-        usage: {
-          inputTokens: 1131,
-          outputTokens: 797,
-          totalTokens: 1928,
-          inputTextTokens: 11,
-          inputImageTokens: 1120,
-          outputTextTokens: 50,
-          outputImageTokens: 747,
-        },
-      },
-    });
-
-    if (canonical.ok) {
-      const gemini = geminiGenerateContentResultFromCanonicalImage(canonical.value, 'gemini-3.1-flash-image');
-      expect('responseId' in gemini).toBe(false);
-      expect(gemini.candidates?.[0]?.content?.parts?.[0]?.inlineData).toEqual({
-        mimeType: 'image/jpeg',
-        data: 'QUJD',
       });
     }
 
-    const refusal = canonicalImageResponseFromGeminiGenerateContent({
-      candidates: [{
-        index: 0,
-        content: { role: 'model', parts: [{ text: 'I cannot generate that image.' }] },
-        finishReason: 'SAFETY',
-      }],
-    });
-    expect(refusal.ok).toBe(false);
-    if (!refusal.ok) {
-      expect(refusal.message).toContain('SAFETY');
-      expect(refusal.message).toContain('I cannot generate that image.');
-    }
+    expect(routeOpenAIImagesGenerationsViaGeminiGenerateContent({ prompt: 'hi', n: 2 }))
+      .toMatchObject({ type: 'input-error', param: 'n' });
   });
 
-  it('translates OpenAI Images error envelopes to Gemini RPC error responses', () => {
-    const translated = translateOpenAIImagesErrorToGeminiGenerateContent(400, {
-      error: { message: 'Safety policy rejected prompt', type: 'invalid_request_error', code: 'moderation_blocked' },
+  it('streams multi-image Gemini outputs into OpenAI completed frames and distinguishes policy refusal vs empty vs in-band error', async () => {
+    const trip = routeOpenAIImagesGenerationsViaGeminiGenerateContent(
+      {
+        prompt: 'A ceramic teapot',
+        size: '1536x1024',
+        background: 'opaque',
+        quality: 'high',
+      },
+      { created: 1_700_000_000 },
+    );
+    expect(trip.type).toBe('trip');
+    if (trip.type !== 'trip') return;
+
+    // Multi-image Gemini output skips thought parts and emits one .completed frame per image, usage on last, ending with doneFrame.
+    const multiFrames = await collectFrames<OpenAIImagesStreamEvent>(trip.events(streamOf<GeminiGenerateContentStreamEvent>([
+      eventFrame({
+        candidates: [{
+          index: 0,
+          content: {
+            role: 'model',
+            parts: [
+              { text: 'internal thoughts', thought: true },
+              { inlineData: { mimeType: 'image/jpeg', data: 'QUJD' }, thoughtSignature: 'sig_1' },
+              { inlineData: { mimeType: 'image/png', data: 'REVG' } },
+            ],
+          },
+          finishReason: 'STOP',
+        }],
+        usageMetadata: {
+          promptTokenCount: 1131,
+          candidatesTokenCount: 747,
+          thoughtsTokenCount: 50,
+          totalTokenCount: 1928,
+          promptTokensDetails: [
+            { modality: 'TEXT', tokenCount: 11 },
+            { modality: 'IMAGE', tokenCount: 1120 },
+          ],
+          candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 747 }],
+        },
+      }),
+      doneFrame(),
+    ])));
+
+    expect(multiFrames).toHaveLength(3);
+    expect(multiFrames[0]).toEqual(eventFrame({
+      type: 'image_generation.completed',
+      b64_json: 'QUJD',
+      created_at: 1_700_000_000,
+      background: 'opaque',
+      output_format: 'jpeg',
+      size: '1536x1024',
+      quality: 'high',
+    }));
+    expect(multiFrames[1]).toEqual(eventFrame({
+      type: 'image_generation.completed',
+      b64_json: 'REVG',
+      created_at: 1_700_000_000,
+      background: 'opaque',
+      output_format: 'png',
+      size: '1536x1024',
+      quality: 'high',
+      usage: {
+        input_tokens: 1131,
+        output_tokens: 797,
+        total_tokens: 1928,
+        input_tokens_details: { text_tokens: 11, image_tokens: 1120 },
+        output_tokens_details: { text_tokens: 50, image_tokens: 747 },
+      },
+    }));
+    expect(multiFrames[2]).toEqual(doneFrame());
+
+    // Policy refusal (`SAFETY` or `promptFeedback.blockReason`) maps to content_policy_violation (400).
+    const safetyFrames = await collectFrames<OpenAIImagesStreamEvent>(trip.events(streamOf<GeminiGenerateContentStreamEvent>([
+      eventFrame({
+        candidates: [{
+          index: 0,
+          content: { role: 'model', parts: [{ text: 'I cannot generate that image.' }] },
+          finishReason: 'SAFETY',
+        }],
+      }),
+      doneFrame(),
+    ])));
+    expect(safetyFrames[0]).toMatchObject({
+      type: 'event',
+      event: {
+        type: 'error',
+        error: {
+          type: 'invalid_request_error',
+          code: 'content_policy_violation',
+        },
+      },
     });
-    expect(translated).toMatchObject({
-      status: 400,
+    if (safetyFrames[0]?.type === 'event' && safetyFrames[0].event.type === 'error') {
+      const msg = (safetyFrames[0].event.error as { message?: string }).message ?? '';
+      expect(msg).toContain('SAFETY');
+      expect(msg).toContain('I cannot generate that image.');
+    }
+    expect(safetyFrames[1]).toEqual(doneFrame());
+
+    const blockedPromptFrames = await collectFrames<OpenAIImagesStreamEvent>(trip.events(streamOf<GeminiGenerateContentStreamEvent>([
+      eventFrame({
+        promptFeedback: { blockReason: 'PROHIBITED_CONTENT' },
+      }),
+      doneFrame(),
+    ])));
+    expect(blockedPromptFrames[0]).toMatchObject({
+      type: 'event',
+      event: {
+        type: 'error',
+        error: {
+          type: 'invalid_request_error',
+          code: 'content_policy_violation',
+        },
+      },
+    });
+
+    // Plain-text / NO_IMAGE without safety block maps to server_error (502).
+    const emptyFrames = await collectFrames<OpenAIImagesStreamEvent>(trip.events(streamOf<GeminiGenerateContentStreamEvent>([
+      eventFrame({
+        candidates: [{
+          index: 0,
+          content: { role: 'model', parts: [{ text: 'Try rephrasing.' }] },
+          finishReason: 'NO_IMAGE',
+        }],
+      }),
+      doneFrame(),
+    ])));
+    expect(emptyFrames[0]).toMatchObject({
+      type: 'event',
+      event: {
+        type: 'error',
+        error: {
+          type: 'server_error',
+        },
+      },
+    });
+    expect(emptyFrames[1]).toEqual(doneFrame());
+
+    // In-band Gemini RPC error frame maps through IR preserving code + rate_limit_error type.
+    const inBandErrorFrames = await collectFrames<OpenAIImagesStreamEvent>(trip.events(streamOf<GeminiGenerateContentStreamEvent>([
+      eventFrame({
+        error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded' },
+      }),
+    ])));
+    expect(inBandErrorFrames[0]).toMatchObject({
+      type: 'event',
+      event: {
+        type: 'error',
+        error: {
+          message: 'Quota exceeded',
+          type: 'rate_limit_error',
+          provider_specific_fields: { code: 429, status: 'RESOURCE_EXHAUSTED' },
+        },
+      },
+    });
+    expect(inBandErrorFrames[1]).toEqual(doneFrame());
+
+    // HTTP error translator handles streaming array envelope.
+    expect(trip.error(429, [{
+      error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded' },
+    }])).toMatchObject({
+      status: 429,
       body: {
         error: {
-          code: 400,
-          status: 'INVALID_ARGUMENT',
-          message: 'Safety policy rejected prompt',
+          message: 'Quota exceeded',
+          type: 'rate_limit_error',
         },
       },
     });

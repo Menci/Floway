@@ -15,6 +15,7 @@ import {
   localApiError,
   renderOpenAIHostError,
 } from '../../../common/lib/openai-errors.ts';
+import { createCollectOpenAIImagesStreamStage } from '../stages/collect-stream.ts';
 import { createEncodeOpenAIImagesResponseStage } from '../stages/encode-protocol-response.ts';
 import {
   openaiImagesGenerationsTargetPicker,
@@ -31,6 +32,7 @@ const openaiImagesGenerationsCore = compose({
   request: GATEWAY_CORE_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
+    createCollectOpenAIImagesStreamStage('openaiImagesGenerations', payload => payload.stream === true),
     createResolveCandidatesStage({
       kind: ['image', 'chat'],
       supports: candidate => openaiImagesGenerationsTargetPicker.canServe(candidate.model),

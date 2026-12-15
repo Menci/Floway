@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeSSEFrames, doneFrame, eventFrame } from '../../src/common/index.ts';
 import {
   collectOpenAIImagesProtocolEventsToResult,
+  createOpenAIImagesEventAccumulator,
   decodeOpenAIImagesStream,
   isOpenAIImagesCompletedEvent,
   isOpenAIImagesErrorEvent,
@@ -127,13 +128,30 @@ describe('openaiImagesProtocolFrameToSSEFrame and collectOpenAIImagesProtocolEve
         b64_json: 'AAA=',
       });
       yield eventFrame(completedEvent);
+      yield eventFrame<OpenAIImagesStreamEvent>({
+        type: 'image_generation.completed',
+        created_at: 1_700_000_000,
+        b64_json: 'CCC=',
+        output_format: 'png',
+        size: '1024x1024',
+        usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 },
+      });
       yield doneFrame();
     })());
     expect(collected).toEqual({
       created: 1_700_000_000,
-      data: [{ b64_json: 'BBB=' }],
+      data: [{ b64_json: 'BBB=' }, { b64_json: 'CCC=' }],
       output_format: 'png',
       size: '1024x1024',
+      usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 },
     });
+
+    const emptyAccumulator = createOpenAIImagesEventAccumulator();
+    emptyAccumulator.accept({
+      type: 'image_generation.partial_image',
+      partial_image_index: 0,
+      b64_json: 'AAA=',
+    });
+    expect(emptyAccumulator.result()).toBeNull();
   });
 });

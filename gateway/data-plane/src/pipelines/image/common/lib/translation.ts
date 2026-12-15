@@ -1,7 +1,4 @@
 import {
-  abortedOperationStreamReason,
-  isAbortedOperationStreamError,
-  operationStreamErrorToError,
   translateUpstreamError,
   type GatewayServices,
   type UpstreamTranslationMeta,
@@ -10,268 +7,167 @@ import type { DumpTargetApi } from '@floway-dev/gateway-contracts';
 import {
   createStream,
   err,
-  headersToPlainEntries,
   isStream,
   ok,
   type Err,
-  type HttpHeaders,
   type Result,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
-  encodeJsonBody,
+  doneFrame,
   eventFrame,
+  type ProtocolFrame,
 } from '@floway-dev/protocols/common';
-import type {
-  CanonicalImageResponse,
-  ImageTranslationResult,
-} from '@floway-dev/translate/images';
+import type { TranslateTrip } from '@floway-dev/translate';
 import {
   operationOk,
+  type HttpResponseHead,
   type OperationError,
   type OperationOk,
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
-interface ImageStreamInBandError {
-  readonly status: number;
-  readonly message: string;
-  readonly rawPayload?: unknown;
-}
-
-export type ImageStreamCollectorOutcome =
-  | { readonly kind: 'ok'; readonly response: CanonicalImageResponse }
-  | { readonly kind: 'in-band-error'; readonly error: ImageStreamInBandError }
-  | { readonly kind: 'empty'; readonly message: string };
-
-export interface ImageStreamCollector<TTargetEvent> {
-  readonly accept: (event: TTargetEvent) => void;
-  readonly finish: () => ImageStreamCollectorOutcome;
-}
-
-const collectImageTargetStreamToEvent = <TTargetEvent, TSourceItem, TSourceStreamError>(
-  scope: StageScope<GatewayServices>,
-  targetStream: Stream<TTargetEvent, OperationStreamError>,
-  options: {
-    readonly createCollector: () => ImageStreamCollector<TTargetEvent>;
-    readonly dumpFrameEvent?: (event: TTargetEvent) => unknown;
-    readonly encodeStreamItem: (canonical: CanonicalImageResponse) => TSourceItem;
-    readonly renderStreamError: (status: number, message: string) => TSourceStreamError;
-  },
-): Stream<TSourceItem | TSourceStreamError, OperationStreamError> =>
-  createStream(
-    scope,
-    producer => (async function* (): AsyncGenerator<Result<TSourceItem | TSourceStreamError, OperationStreamError>> {
-      const reader = producer.open(targetStream);
-      const collector = options.createCollector();
-      try {
-        for await (const item of reader) {
-          if (!item.ok) {
-            yield item;
-            return;
-          }
-          const framePayload = options.dumpFrameEvent !== undefined ? options.dumpFrameEvent(item.value) : item.value;
-          producer.services.dump?.upstreamFrame(eventFrame(framePayload));
-          collector.accept(item.value);
-        }
-      } finally {
-        reader.discard();
-      }
-
-      if (producer.signal.aborted) return;
-      const outcome = collector.finish();
-      if (outcome.kind === 'in-band-error') {
-        yield ok(options.renderStreamError(outcome.error.status, outcome.error.message));
-        return;
-      }
-      if (outcome.kind === 'empty') {
-        yield ok(options.renderStreamError(502, outcome.message));
-        return;
-      }
-      yield ok(options.encodeStreamItem(outcome.response));
-    })(),
-    { moveResources: [targetStream] },
-  );
-
-// Adapts a streaming image target (such as a multimodal chat target) to a
-// scalar JSON response. Drains the target stream, captures pre-translation
-// upstream frames and error envelopes, and translates errors via the shared IR
-// error path.
-export const adaptImageStreamTargetToScalar = async <
-  TSourceScalar,
-  TSourceError,
-  TTargetEvent,
->(
-  scope: StageScope<GatewayServices>,
-  options: {
-    readonly targetApi: DumpTargetApi;
-    readonly targetResponse: Result<
-      OperationOk<Stream<TTargetEvent, OperationStreamError>>,
-      OperationError<unknown>
-    >;
-    readonly createCollector: () => ImageStreamCollector<TTargetEvent>;
-    readonly encodeScalar: (canonical: CanonicalImageResponse) => TSourceScalar;
-    readonly translateError: (status: number, body: unknown) => { readonly status: number; readonly body: TSourceError } | undefined;
-    readonly renderProtocolError: (
-      status: number,
-      message: string,
-      headers?: HttpHeaders,
-    ) => Err<OperationError<TSourceError>>;
-  },
-): Promise<{
-  readonly response: Result<OperationOk<TSourceScalar>, OperationError<TSourceError>>;
-  readonly upstreamTranslation: UpstreamTranslationMeta;
-}> => {
-  const {
-    targetApi,
-    targetResponse,
-    createCollector,
-    encodeScalar,
-    translateError,
-    renderProtocolError,
-  } = options;
-
-  if (!targetResponse.ok) {
-    return translateUpstreamError<TSourceError>(targetResponse.error, { targetApi, translateError });
-  }
-
-  const { head, body: targetStream } = targetResponse.value;
-  const baseTranslation: UpstreamTranslationMeta = { targetApi };
-  const reader = scope.open(targetStream);
-  const collector = createCollector();
-  try {
-    for await (const item of reader) {
-      if (!item.ok) {
-        if (isAbortedOperationStreamError(item.error)) {
-          const reason = abortedOperationStreamReason(item.error);
-          return {
-            response: err({
-              kind: 'aborted',
-              ...(reason === undefined ? {} : { reason }),
-            }),
-            upstreamTranslation: baseTranslation,
-          };
-        }
-        const cause = operationStreamErrorToError(item.error);
-        return {
-          response: renderProtocolError(502, cause.message),
-          upstreamTranslation: baseTranslation,
-        };
-      }
-      scope.services.dump?.upstreamFrame(eventFrame(item.value));
-      collector.accept(item.value);
-    }
-  } finally {
-    reader.discard();
-  }
-
-  const outcome = collector.finish();
-  if (outcome.kind === 'in-band-error') {
-    return {
-      response: renderProtocolError(outcome.error.status, outcome.error.message, head.headers),
-      upstreamTranslation: {
-        targetApi,
-        ...(outcome.error.rawPayload !== undefined
-          ? {
-              errorEnvelope: {
-                status: outcome.error.status,
-                headers: headersToPlainEntries(head.headers),
-                body: encodeJsonBody(outcome.error.rawPayload),
-              },
-            }
-          : {}),
-      },
-    };
-  }
-  if (outcome.kind === 'empty') {
-    return {
-      response: renderProtocolError(502, outcome.message, head.headers),
-      upstreamTranslation: baseTranslation,
-    };
-  }
-  return {
-    response: operationOk(head, encodeScalar(outcome.response)),
-    upstreamTranslation: baseTranslation,
-  };
-};
-
-// Adapts a scalar-or-streaming image target response to a streaming source
-// protocol (OpenAI Images SSE, Gemini GenerateContent, or any future streaming
-// multimodal chat protocol).
-export const adaptImageTargetToStream = <
+// Adapts a `@floway-dev/translate/images` ProtocolFrame streaming trip across a
+// cross-protocol image branch, mirroring `executePairwiseTranslation` in
+// `pipelines/chat/common/lib/translate.ts`. Records `upstreamFrame` + `doneFrame`
+// only when the winning stream is opened above `runFailoverStage`.
+export const executeImageStreamTranslation = <
   TTargetScalar,
+  TTargetItem,
   TTargetEvent,
+  TSourceEvent,
   TSourceItem,
-  TSourceStreamError,
   TSourceError,
 >(
   scope: StageScope<GatewayServices>,
   options: {
     readonly targetApi: DumpTargetApi;
+    readonly trip: TranslateTrip<unknown, TSourceEvent, TTargetEvent>;
     readonly targetResponse: Result<
-      OperationOk<TTargetScalar | Stream<TTargetEvent, OperationStreamError>>,
+      OperationOk<TTargetScalar | Stream<TTargetItem, OperationStreamError>>,
       OperationError<unknown>
     >;
-    readonly decodeScalar?: (scalar: TTargetScalar) => ImageTranslationResult<CanonicalImageResponse>;
-    readonly createCollector: () => ImageStreamCollector<TTargetEvent>;
-    readonly dumpFrameEvent?: (event: TTargetEvent) => unknown;
-    readonly encodeStreamItem: (canonical: CanonicalImageResponse) => TSourceItem;
-    readonly translateError: (status: number, body: unknown) => { readonly status: number; readonly body: TSourceError } | undefined;
-    readonly renderStreamError: (status: number, message: string) => TSourceStreamError;
+    readonly scalarToFrames?: (scalar: TTargetScalar) => readonly ProtocolFrame<TTargetEvent>[] | null;
+    readonly renderEmptyScalarError?: (head: HttpResponseHead) => Err<OperationError<TSourceError>>;
+    readonly unwrapTargetEvent: (item: TTargetItem) => TTargetEvent;
+    readonly wrapSourceEvent: (event: TSourceEvent) => TSourceItem;
   },
 ): {
   readonly response: Result<
-    OperationOk<Stream<TSourceItem | TSourceStreamError, OperationStreamError>>,
+    OperationOk<Stream<TSourceItem, OperationStreamError>>,
     OperationError<TSourceError>
   >;
   readonly upstreamTranslation: UpstreamTranslationMeta;
 } => {
   const {
     targetApi,
+    trip,
     targetResponse,
-    decodeScalar,
-    createCollector,
-    dumpFrameEvent,
-    encodeStreamItem,
-    translateError,
-    renderStreamError,
+    scalarToFrames,
+    renderEmptyScalarError,
+    unwrapTargetEvent,
+    wrapSourceEvent,
   } = options;
 
   if (!targetResponse.ok) {
-    return translateUpstreamError<TSourceError>(targetResponse.error, { targetApi, translateError });
+    return translateUpstreamError<TSourceError>(targetResponse.error, {
+      targetApi,
+      translateError: trip.error,
+    });
   }
 
   const { head, body } = targetResponse.value;
   if (!isStream(body)) {
-    if (decodeScalar === undefined) {
-      throw new Error(`adaptImageTargetToStream(${targetApi}): received scalar target response without decodeScalar`);
+    if (scalarToFrames === undefined || renderEmptyScalarError === undefined) {
+      throw new Error(`executeImageStreamTranslation(${targetApi}): received scalar target response without scalarToFrames`);
     }
-    const decoded = decodeScalar(body);
-    const event = decoded.ok
-      ? encodeStreamItem(decoded.value)
-      : renderStreamError(502, decoded.message);
+    const frames = scalarToFrames(body);
+    if (frames === null) {
+      return {
+        response: renderEmptyScalarError(head),
+        upstreamTranslation: { targetApi },
+      };
+    }
+    const translatedStream = createStream(
+      scope,
+      producer => (async function* (): AsyncGenerator<Result<TSourceItem, OperationStreamError>> {
+        const inputFrames = (async function* (): AsyncGenerator<ProtocolFrame<TTargetEvent>> {
+          for (const frame of frames) {
+            if (producer.signal.aborted) return;
+            yield frame;
+          }
+        })();
+        for await (const frame of trip.events(inputFrames)) {
+          if (producer.signal.aborted) return;
+          if (frame.type === 'done') break;
+          yield ok(wrapSourceEvent(frame.event));
+        }
+      })(),
+    );
     return {
-      response: operationOk(
-        head,
-        createStream(scope, () => (async function* (): AsyncGenerator<Result<TSourceItem | TSourceStreamError, OperationStreamError>> {
-          yield ok(event);
-        })()),
-      ),
+      response: operationOk(head, translatedStream),
       upstreamTranslation: { targetApi },
     };
   }
 
+  const translatedStream = createStream(
+    scope,
+    producer => (async function* (): AsyncGenerator<Result<TSourceItem, OperationStreamError>> {
+      const reader = producer.open(body);
+      let sourceErr: OperationStreamError | null = null;
+      let targetDrained = false;
+      const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<TTargetEvent>> {
+        for await (const item of reader) {
+          if (!item.ok) {
+            sourceErr = item.error;
+            return;
+          }
+          if (producer.signal.aborted) return;
+          const frame = eventFrame(unwrapTargetEvent(item.value));
+          producer.services.dump?.upstreamFrame(frame);
+          yield frame;
+        }
+        targetDrained = true;
+        if (producer.signal.aborted) return;
+        const done = doneFrame();
+        producer.services.dump?.upstreamFrame(done);
+        yield done;
+      })();
+
+      try {
+        for await (const frame of trip.events(targetFrames)) {
+          if (sourceErr !== null) break;
+          if (producer.signal.aborted) return;
+          if (frame.type === 'done') break;
+          yield ok(wrapSourceEvent(frame.event));
+        }
+        if (sourceErr !== null) {
+          yield err(sourceErr);
+          return;
+        }
+        if (producer.signal.aborted) return;
+        // Drain any trailing frames to native EOF so target metering settles
+        // cleanly before host teardown aborts the call scope.
+        while (!targetDrained && !producer.signal.aborted && !(await reader.next()).done) {
+          // Drain remaining tail to native EOF.
+        }
+      } catch (error) {
+        if (sourceErr !== null) {
+          yield err(sourceErr);
+          return;
+        }
+        if (producer.signal.aborted) return;
+        throw error;
+      } finally {
+        reader.discard();
+      }
+    })(),
+    { moveResources: [body] },
+  );
+
   return {
-    response: operationOk(
-      head,
-      collectImageTargetStreamToEvent(scope, body, {
-        createCollector,
-        ...(dumpFrameEvent !== undefined ? { dumpFrameEvent } : {}),
-        encodeStreamItem,
-        renderStreamError,
-      }),
-    ),
+    response: operationOk(head, translatedStream),
     upstreamTranslation: { targetApi },
   };
 };
