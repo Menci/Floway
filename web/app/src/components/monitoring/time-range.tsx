@@ -53,22 +53,30 @@ export function MonitoringTimeRange({ addressOf, ariaLabel, loadedAt, onChange, 
     if (!sameDashboardRange(range, next)) onChange(next);
   };
   useEffect(() => {
-    const outside = (event: PointerEvent) => {
+    if (!editing) return;
+    // WebKit can blur a calendar button before click without focusing another
+    // element. Dismiss only when a press or focus actually lands outside.
+    const outside = (event: PointerEvent | FocusEvent) => {
       if (!owns(event.target)) close();
     };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || (event.target !== document.body && !owns(event.target))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    };
     document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
-  }, [close, owns]);
-  const blur = (target: EventTarget | null) => {
-    if (owns(target)) return;
-    queueMicrotask(() => { if (document.hasFocus() && !owns(document.activeElement)) close(); });
-  };
+    document.addEventListener('focusin', outside, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [close, editing, owns]);
   const showCaption = typeof range !== 'string';
   const formatEndpoint = (date: string) => numericDate(parseCalendarDate(date), true);
-  return <div className="floway-monitoring-range" ref={groupRef} onBlurCapture={event => blur(event.relatedTarget)} onKeyDown={event => {
-    if (event.key !== 'Escape' || !editingRef.current) return;
-    event.preventDefault(); event.stopPropagation(); close();
-  }}>
+  return <div className="floway-monitoring-range" ref={groupRef}>
     <div className="floway-monitoring-range-caption">
       {typeof range !== 'string' && <button aria-label={t('monitoring.controls.range.choose')} className="floway-monitoring-range-caption-button winui-focus-rect" onClick={begin} type="button">
         {formatEndpoint(range.start)}{' - '}{formatEndpoint(range.end)}
@@ -88,7 +96,7 @@ export function MonitoringTimeRange({ addressOf, ariaLabel, loadedAt, onChange, 
       if (event.type === 'keydown' && 'key' in event && event.key === 'Escape') close();
       else if (!owns(event.target)) close();
     }} positioning={{ ...(anchor === null ? {} : { target: anchor }), position: 'below', align: 'end', fallbackPositions: ['above'] }}>
-      <PopoverSurface aria-label={t('monitoring.controls.range.choose')} className="floway-date-range-surface" id={popupId} onBlurCapture={event => blur(event.relatedTarget)} ref={surfaceRef}>
+      <PopoverSurface aria-label={t('monitoring.controls.range.choose')} className="floway-date-range-surface" id={popupId} ref={surfaceRef}>
         <CalendarRange autoFocus displayDate={session.date} key={session.serial} onChange={select} value={draft} />
       </PopoverSurface>
     </Popover>

@@ -48,3 +48,49 @@ test('only Custom opens a day range and the second date closes and applies once'
   await waitFor(() => expect(change.mock.calls).toEqual([[{ start: '2026-10-06', end: '2026-10-16' }]]));
   expect(screen.queryByRole('button', { name: 'Choose date range' })).toBeNull();
 });
+
+test('month buttons keep the draft open when a pointer press clears focus before click', async () => {
+  const { change, editing } = renderEditor();
+  open();
+  const previous = screen.getByRole('button', { name: 'Previous month' });
+  previous.focus();
+  fireEvent.pointerDown(previous);
+  fireEvent.mouseDown(previous);
+  // WebKit blurs the focused button without focusing the pressed button.
+  await act(async () => previous.blur());
+  expect(document.activeElement).toBe(document.body);
+  expect(editing.mock.calls).toEqual([[true]]);
+  fireEvent.click(previous);
+  fireEvent.click(screen.getByRole('gridcell', { name: 'September 28, 2026' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+  expect(change).not.toHaveBeenCalled();
+  day(3);
+  expect(change.mock.calls).toEqual([[{ start: '2026-09-28', end: '2026-10-03' }]]);
+  expect(editing.mock.calls).toEqual([[true], [false]]);
+  expect(screen.queryByRole('grid')).toBeNull();
+});
+
+test('moving focus or pressing outside dismisses an unfinished range', async () => {
+  const { change } = renderEditor();
+  open(); day(6);
+  outside();
+  await waitFor(() => expect(screen.queryByRole('grid')).toBeNull());
+  open(); day(8);
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole('grid')).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+});
+
+test('Escape cancels after a month button leaves focus on the page body', () => {
+  const { change } = renderEditor();
+  open(); day(6);
+  const next = screen.getByRole('button', { name: 'Next month' });
+  next.focus();
+  next.blur();
+  fireEvent.click(next);
+  expect(screen.getByRole('grid', { name: 'November 2026' })).toBeTruthy();
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(screen.queryByRole('grid')).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+});
