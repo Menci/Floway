@@ -5,7 +5,7 @@
 import { meetsCodexMinimum, type CatalogModel, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizedBaseInstructions } from './synthesized-base-instructions.ts';
 import type { InternalModel } from '@floway-dev/gateway-catalog';
-import { CODEX_PERSISTENT_WIRE_EFFORT, isCodexClientEffort, type CodexReasoningLevel } from '@floway-dev/protocols/codex-models';
+import { CODEX_PERSISTENT_WIRE_EFFORT, isCodexClientEffort } from '@floway-dev/protocols/codex-models';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Keep the established 128K compaction policy for synthesized models whose
@@ -109,8 +109,8 @@ const applyReasoning = (
   entry: CatalogModel,
   model: InternalModel,
   upstreams: readonly UpstreamModel[],
-  ultraPreset: CodexReasoningLevel | undefined,
-  clientSupportsPersistent: boolean,
+  { clientVersion, ultraReasoningLevel }: CodexCatalogCapabilities,
+  compatible: boolean,
 ): void => {
   const registry = model.chat?.reasoning?.effort;
   // Alias metadata already accounts for fixed efforts and target intersections.
@@ -120,14 +120,23 @@ const applyReasoning = (
     ? registry.supported.map(effort => ({ effort, description: '' }))
     : inheritLevels ? entry.supported_reasoning_levels ?? [] : [];
   const wire = levels.filter(level => !isCodexClientEffort(level.effort));
-  const thinking = wire.filter(level => level.effort !== 'none' && level.effort !== CODEX_PERSISTENT_WIRE_EFFORT);
-  const highest = thinking.at(-1)?.effort;
+  // The public list can come from the first provider. Codex resolves Ultra
+  // before routing, so its wire effort must also work on declared fallbacks.
+  const thinking = wire.filter(({ effort }) => effort !== 'none' && effort !== CODEX_PERSISTENT_WIRE_EFFORT
+    && upstreams.every(upstream => upstream.chat?.reasoning?.effort?.supported.includes(effort)
+      ?? upstream.unlistedReasoningEfforts === undefined));
 
-  // Ultra resolves to an ordinary thinking effort. Persistent needs a native
-  // Responses route accepting "disabled" on every reachable target.
+  // Older v2 clients always send Max for Ultra, even with an explicit mapping.
+  // From 0.151.0 Codex honors model-specific mappings and resolves Persistent.
+  // https://github.com/openai/codex/blob/rust-v0.150.0/codex-rs/core/src/client.rs#L179-L184
+  // https://github.com/openai/codex/blob/rust-v0.151.0/codex-rs/core/src/client.rs#L182-L215
+  const supportsModelEfforts = clientVersion !== undefined && meetsCodexMinimum(clientVersion, '0.151.0');
+  const ultraFallback = supportsModelEfforts ? thinking.at(-1)?.effort : thinking.find(level => level.effort === 'max')?.effort;
+  const ultra = ultraFallback === undefined ? undefined : ultraReasoningLevel;
+
+  // Persistent needs a native Responses route accepting "disabled" on every reachable target.
   // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
-  const ultra = highest === undefined ? undefined : ultraPreset;
-  const persistent = clientSupportsPersistent && model.endpoints.openaiResponses !== undefined
+  const persistent = supportsModelEfforts && compatible && model.endpoints.openaiResponses !== undefined
     && !model.aliasedFrom?.targets.some(target => target.rules.reasoning?.effort !== undefined)
     && upstreams.length > 0 && upstreams.every(upstream => upstream.endpoints.openaiResponses !== undefined
       && upstream.unlistedReasoningEfforts?.includes(CODEX_PERSISTENT_WIRE_EFFORT));
@@ -143,14 +152,14 @@ const applyReasoning = (
   }
   entry.supported_reasoning_levels = supported;
 
-  if (ultra !== undefined && highest !== undefined) {
+  if (ultra !== undefined && ultraFallback !== undefined) {
     if (entry.multi_agent_version === undefined) entry.multi_agent_version = 'v2';
     // Explicit null asks Codex to try Max, then the last non-Ultra preset.
     // Keep that fallback only when it would yield an enabled wire effort.
     const mapped = entry.multi_agent_reasoning_effort === null
       ? (wire.find(level => level.effort === 'max') ?? supported.findLast(level => level.effort !== 'ultra'))?.effort
       : entry.multi_agent_reasoning_effort;
-    if (!thinking.some(level => level.effort === mapped)) entry.multi_agent_reasoning_effort = highest;
+    if (!supportsModelEfforts || !thinking.some(level => level.effort === mapped)) entry.multi_agent_reasoning_effort = ultraFallback;
   }
 
   if (registry !== undefined) entry.default_reasoning_level = registry.default;
@@ -208,9 +217,7 @@ export const synthesizeCatalogEntry = (
     max_context_window: contextWindow,
   };
 
-  // https://github.com/openai/codex/blob/rust-v0.151.0/codex-rs/core/src/client.rs#L186-L215
-  const clientSupportsPersistent = compatible && clientVersion !== undefined && meetsCodexMinimum(clientVersion, '0.151.0');
-  applyReasoning(entry, model, chatUpstreamModels, capabilities.ultraReasoningLevel, clientSupportsPersistent);
+  applyReasoning(entry, model, chatUpstreamModels, capabilities, compatible);
 
   if (base === undefined) {
     entry.model_messages = { instructions_template: synthesizedBaseInstructions(model.id, model.display_name ?? model.id) };

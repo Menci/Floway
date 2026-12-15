@@ -35,6 +35,7 @@ const bundledBase: CatalogModel = {
 };
 
 const ultraCapabilities: CodexCatalogCapabilities = {
+  clientVersion: '0.151.0',
   ultraReasoningLevel: { effort: 'ultra', description: 'Maximum reasoning with automatic task delegation' },
 };
 const modern = { ...ultraCapabilities, clientVersion: '0.177.0' };
@@ -45,7 +46,11 @@ const astra = {
   supported_reasoning_levels: ['low', 'ultra', 'persistent'].map(effort => ({ effort, description: effort })),
   multi_agent_reasoning_effort: 'xhigh',
 };
-const capable = stubUpstreamModel({ endpoints: { openaiResponses: {} }, unlistedReasoningEfforts: ['disabled'] });
+const capable = stubUpstreamModel({
+  endpoints: { openaiResponses: {} },
+  chat: { reasoning: { effort: { supported: ['high', 'max'], default: 'high' } } },
+  unlistedReasoningEfforts: ['disabled'],
+});
 const thinking = { ...base, endpoints: capable.endpoints, chat: { reasoning: { effort: { supported: ['high'], default: 'high' } } } };
 
 describe('synthesizeCatalogEntry', () => {
@@ -62,6 +67,53 @@ describe('synthesizeCatalogEntry', () => {
   ] as const)('gates Persistent separately from exact-catalog Ultra for %s', (clientVersion, expected) => {
     const entry = synthesizeCatalogEntry(thinking, astra, { clientVersion }, undefined, [capable]);
     expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(expected);
+  });
+
+  test.each(['0.144.0', '0.150.0', '0.151.0-alpha.1'])('requires Max for Ultra on Codex %s even with v2 support', clientVersion => {
+    const client = { ...ultraCapabilities, clientVersion };
+    const entry = synthesizeCatalogEntry(thinking, undefined, client);
+    expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high']);
+    expect(entry.multi_agent_reasoning_effort).toBeUndefined();
+
+    const snapshot = {
+      ...bundledBase,
+      supported_reasoning_levels: ['high', 'ultra'].map(effort => ({ effort, description: '' })),
+      default_reasoning_level: 'ultra',
+      multi_agent_reasoning_effort: 'high',
+    };
+    const inherited = synthesizeCatalogEntry(base, snapshot, client);
+    expect(inherited.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high']);
+    expect(inherited.default_reasoning_level).toBe('high');
+
+    const withMax = { ...thinking, chat: { reasoning: { effort: { supported: ['high', 'max'], default: 'high' } } } };
+    const allowed = synthesizeCatalogEntry(withMax, snapshot, client);
+    expect(allowed.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'max', 'ultra']);
+    expect(allowed.multi_agent_reasoning_effort).toBe('max');
+    expect(allowed.default_reasoning_level).toBe('high');
+  });
+
+  test('Codex 0.151.0 can map Ultra to a thinking effort without Max', () => {
+    const entry = synthesizeCatalogEntry(thinking, undefined, ultraCapabilities);
+    expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'ultra']);
+    expect(entry.multi_agent_reasoning_effort).toBe('high');
+  });
+
+  test('Ultra resolves only to efforts shared by all fallbacks that declare their choices', () => {
+    const chat = { reasoning: { effort: { supported: ['high', 'max'], default: 'high' } } };
+    const model = { ...thinking, chat };
+    const both = stubUpstreamModel({ chat });
+    const high = stubUpstreamModel({ chat: thinking.chat });
+    const snapshot = { ...bundledBase, multi_agent_reasoning_effort: 'max' };
+    for (const providers of [[both, high], [high, both]]) {
+      const legacy = synthesizeCatalogEntry(model, snapshot, { ...ultraCapabilities, clientVersion: '0.150.0' }, undefined, providers);
+      expect(legacy.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'max']);
+      const current = synthesizeCatalogEntry(model, snapshot, modern, undefined, providers);
+      expect(current.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'max', 'ultra']);
+      expect(current.multi_agent_reasoning_effort).toBe('high');
+    }
+    const localOnly = stubUpstreamModel({ chat: {}, unlistedReasoningEfforts: ['disabled'] });
+    const noCommonEffort = synthesizeCatalogEntry(model, snapshot, modern, undefined, [both, localOnly]);
+    expect(noCommonEffort.supported_reasoning_levels?.map(level => level.effort)).toEqual(['high', 'max']);
   });
 
   test('uses an explicit Ultra mapping when the client would resolve null to Persistent', () => {
@@ -107,12 +159,13 @@ describe('synthesizeCatalogEntry', () => {
 
   test('does not invent wire efforts or Ultra for a none-only registry or an upstream with only local presets', () => {
     const none = { ...thinking, chat: { reasoning: { effort: { supported: ['none'], default: 'none' } } } };
-    const entry = synthesizeCatalogEntry(none, astra, ultraCapabilities, undefined, [capable]);
+    const entry = synthesizeCatalogEntry(none, astra, ultraCapabilities, undefined, [{ ...capable, chat: none.chat, unlistedReasoningEfforts: [] }]);
     expect(entry.supported_reasoning_levels?.map(level => level.effort)).toEqual(['none']);
-    const only = synthesizeCatalogEntry({ ...thinking, chat: {} }, astra, modern, undefined, [capable]);
+    const localOnly = { ...capable, chat: {} };
+    const only = synthesizeCatalogEntry({ ...thinking, chat: {} }, astra, modern, undefined, [localOnly]);
     expect(only.supported_reasoning_levels?.map(level => level.effort)).toEqual(['persistent']);
     expect(only.default_reasoning_level).toBeNull();
-    const ultraOnly = synthesizeCatalogEntry({ ...thinking, chat: {} }, astra, modern, undefined, [{ ...capable, unlistedReasoningEfforts: [] }]);
+    const ultraOnly = synthesizeCatalogEntry({ ...thinking, chat: {} }, astra, modern, undefined, [{ ...localOnly, unlistedReasoningEfforts: [] }]);
     expect(ultraOnly.supported_reasoning_levels).toEqual([]);
     expect(ultraOnly.default_reasoning_level).toBeNull();
   });
