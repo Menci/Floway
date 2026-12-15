@@ -5,12 +5,12 @@ import {
   toOwnedBytes,
 } from '../../../../common/index.ts';
 import { getCompiledDataPlane } from '../../../../compiled.ts';
-import { openaiResponsesStreamErrorMessage } from '../../lib/errors.ts';
 import {
   createExternalImageFetcher,
   type ExternalImageFetcher,
   type ExternalImageFetchResult,
-} from '../../lib/external-image-fetcher.ts';
+} from '../../../common/index.ts';
+import { openaiResponsesStreamErrorMessage } from '../../lib/errors.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import type {
   HostedToolHistoryExpansion,

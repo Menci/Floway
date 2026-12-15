@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { createExternalImageFetcher } from '../../../../../src/pipelines/chat/openai-responses/lib/external-image-fetcher.ts';
+import { createExternalImageFetcher } from '../../../../../src/pipelines/chat/common/lib/external-image-fetcher.ts';
 import { initExternalResourceFetcher } from '@floway-dev/platform';
 import { assert, assertEquals, assertRejects } from '@floway-dev/test-utils';
 
@@ -59,6 +59,13 @@ test('external image fetcher cancels a streamed body beyond the byte limit', asy
   assertEquals(await createExternalImageFetcher()('https://example.com/large.png'), {
     type: 'too-large',
     limitBytes: 50 * 1024 * 1024,
+  });
+  assertEquals(cancelled, true);
+
+  cancelled = false;
+  assertEquals(await createExternalImageFetcher(undefined, { maxBytes: 512 * 1024 })('https://example.com/large.png'), {
+    type: 'too-large',
+    limitBytes: 512 * 1024,
   });
   assertEquals(cancelled, true);
 });

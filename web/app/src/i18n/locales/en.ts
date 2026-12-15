@@ -207,6 +207,7 @@ const en = {
             openaiChatCompletions: 'OpenAI Chat Completions',
             openaiResponses: 'OpenAI Responses',
             anthropicMessages: 'Anthropic Messages',
+            geminiGenerateContent: 'Gemini GenerateContent',
           },
           entries: {
             vendorDialect: {
@@ -373,6 +374,15 @@ const en = {
               label: 'Remove Claude Code billing attribution',
               description: 'Strip Claude Code billing headers and beta flag from Anthropic requests',
               details: 'Claude Code adds `x-anthropic-billing-header` lines and `cch=<hex>` markers to `system`, plus the `claude-code-20250219` `anthropic-beta` flag, so Anthropic bills requests against a Claude Code subscription.\nKeep this **on** for every upstream other than a Claude Code subscription (including Anthropic API keys): elsewhere these markers break prompt caching, and on Anthropic API-key accounts they cause “credit balance is too low” errors because Max/Team monthly API credits do not cover Claude Code billing.\nKeep this **off** for Claude Code subscription upstreams so requests count against the subscription quota.',
+            },
+            geminiGenerateContentWebSearch: {
+              label: 'Google Search grounding',
+              description: 'Forward `googleSearch` / `googleSearchRetrieval` tools to the upstream or execute them in Floway',
+              details: '**Native** forwards Gemini `googleSearch` and `googleSearchRetrieval` tool declarations directly to the upstream.\n**Floway handled** lowers search grounding into a function tool executed by Floway’s configured search backend and returns standard `groundingMetadata` on the response. Target endpoints other than Gemini GenerateContent always use **Floway handled**.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
             },
           },
         },

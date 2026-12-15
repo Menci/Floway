@@ -1,4 +1,4 @@
-import type { WebSearchBackendErrorCode, WebSearchBackendResult } from '../types.ts';
+import type { WebSearchBackendErrorCode } from '../types.ts';
 import { sleep } from '@floway-dev/platform';
 import { isJsonObject } from '@floway-dev/protocols/common';
 
@@ -36,7 +36,13 @@ export const httpStatusToErrorCode = (status: number): WebSearchBackendErrorCode
   return 'unavailable';
 };
 
-export type ValidatedWebSearchQuery = { type: 'ok'; query: string } | { type: 'error'; result: WebSearchBackendResult };
+export interface WebSearchBackendErrorResult {
+  type: 'error';
+  errorCode: WebSearchBackendErrorCode;
+  message?: string;
+}
+
+export type ValidatedWebSearchQuery = { type: 'ok'; query: string } | { type: 'error'; result: WebSearchBackendErrorResult };
 
 export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery => {
   const normalized = query.trim();
@@ -67,6 +73,50 @@ export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery =
 
 export const toWebSearchTextBlocks = (content: unknown): Array<{ type: 'text'; text: string }> =>
   typeof content === 'string' && content.trim().length > 0 ? [{ type: 'text', text: content.trim() }] : [];
+
+const parseIsoDateMs = (value: string | undefined, field: 'publishedAfter' | 'publishedBefore'): number | undefined => {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  const ms = trimmed.length > 0 ? Date.parse(trimmed) : Number.NaN;
+  if (!Number.isFinite(ms)) {
+    throw new RangeError(`${field} must be a valid ISO 8601 date-time string: '${value}'.`);
+  }
+  return ms;
+};
+
+export type ResolvedWebSearchDateFilter =
+  | { readonly kind: 'range'; readonly afterMs?: number; readonly beforeMs?: number }
+  | { readonly kind: 'relative'; readonly range: 'day' | 'week' | 'month' | 'year' };
+
+export const resolveWebSearchDateFilter = (request: {
+  readonly publishedAfter?: string | undefined;
+  readonly publishedBefore?: string | undefined;
+  readonly recencyDays?: number | undefined;
+}): ResolvedWebSearchDateFilter | undefined => {
+  const afterMs = parseIsoDateMs(request.publishedAfter, 'publishedAfter');
+  const beforeMs = parseIsoDateMs(request.publishedBefore, 'publishedBefore');
+  if (afterMs !== undefined && beforeMs !== undefined && afterMs > beforeMs) {
+    throw new RangeError('publishedAfter must not be later than publishedBefore.');
+  }
+  if (afterMs !== undefined || beforeMs !== undefined) {
+    return {
+      kind: 'range',
+      ...(afterMs !== undefined ? { afterMs } : {}),
+      ...(beforeMs !== undefined ? { beforeMs } : {}),
+    };
+  }
+  if (request.recencyDays !== undefined) {
+    const range = request.recencyDays <= 1
+      ? 'day'
+      : request.recencyDays <= 7
+        ? 'week'
+        : request.recencyDays <= 30
+          ? 'month'
+          : 'year';
+    return { kind: 'relative', range };
+  }
+  return undefined;
+};
 
 // Cap the diagnostic body read at 8 KiB so a hostile or runaway
 // provider can't pin arbitrary memory before we slice it down. Streaming

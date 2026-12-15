@@ -203,6 +203,7 @@ const zhHansCN = {
             openaiChatCompletions: 'OpenAI Chat Completions',
             openaiResponses: 'OpenAI Responses',
             anthropicMessages: 'Anthropic Messages',
+            geminiGenerateContent: 'Gemini GenerateContent',
           },
           entries: {
             vendorDialect: {
@@ -369,6 +370,15 @@ const zhHansCN = {
               label: '移除 Claude Code 计费标记',
               description: '从 Anthropic 请求中移除 Claude Code 计费头与 beta 标记',
               details: 'Claude Code 会在 `system` 中添加 `x-anthropic-billing-header` 行和 `cch=<hex>` 标记，并附带 `claude-code-20250219` beta 标记，用于让 Anthropic 按 Claude Code 订阅计费。\n除 **Claude Code 订阅** 以外的所有上游（包括使用 API 密钥的 Anthropic API）都应保持 **开启** ：在其他上游中这些标记会破坏前缀缓存；在 Anthropic API 密钥账号上还会导致请求报“credit balance is too low”（因为 Max / Team 附带的每月 API 额度不覆盖 Claude Code 计费）。\n**Claude Code 订阅** 上游必须保持 **关闭** ，否则请求不会计入订阅额度。',
+            },
+            geminiGenerateContentWebSearch: {
+              label: 'Google 搜索联网',
+              description: '由上游原生执行 `googleSearch` / `googleSearchRetrieval` 工具，或交由 Floway 搜索后端执行',
+              details: '**上游原生** 直接将 Gemini 的 `googleSearch` 与 `googleSearchRetrieval` 工具转发给上游执行。\n**Floway 实现** 将其降级为函数工具，由 Floway 配置的搜索后端执行并在响应中附带标准 `groundingMetadata`。路由到非 Gemini GenerateContent 目标端点时，始终使用 **Floway 实现** 。',
+              values: {
+                native: '上游原生',
+                shim: 'Floway 实现',
+              },
             },
           },
         },

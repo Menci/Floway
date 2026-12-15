@@ -11,6 +11,7 @@ beforeEach(() => { initRepo(new InMemoryRepo()); });
 const sessionFor = (result: WebSearchFetchPageResult): WebSearchExecutionSession => {
   const backend: WebSearchBackend = {
     search: () => Promise.reject(new Error('search should not be called')),
+    searchImages: () => Promise.reject(new Error('searchImages should not be called')),
     fetchPage: () => Promise.resolve(result),
   };
   return {
@@ -78,6 +79,7 @@ test('web-search rethrows backend errors only when session.signal is aborted', a
       backend: 'microsoft-web-iq',
       impl: {
         search: () => Promise.reject(strayAbort),
+        searchImages: () => Promise.reject(strayAbort),
         fetchPage: () => Promise.reject(strayAbort),
       },
     }),

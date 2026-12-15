@@ -1,6 +1,7 @@
 import type { TextValue } from '../common/lazy-text.ts';
 
-// Developer REST wire types; SDK-only and Vertex-only configuration stay outside this contract.
+// Gemini Developer REST wire types plus shared Vertex AI GenerateContent extensions
+// (such as `labels`, `googleSearch.excludeDomains`, and `groundingChunks[].web.domain`).
 // https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
 // https://github.com/googleapis/js-genai/blob/ca5690c0999f499f69bb69ea6187ef29d26ddfef/src/types.ts
 
@@ -33,7 +34,7 @@ export interface GeminiGenerateContentPartMetadata {
 }
 export interface GeminiGenerateContentFunctionCall { name: string; args?: Record<string, unknown>; id?: string }
 export interface GeminiGenerateContentFunctionResponse<TText extends TextValue = string> { name: string; response: Record<string, unknown>; id?: string; parts?: GeminiGenerateContentFunctionResponsePart<TText>[]; willContinue?: boolean; scheduling?: string }
-export interface GeminiGenerateContentFunctionResponseBlob<TText extends TextValue = string> { mimeType: string; data: TText }
+export interface GeminiGenerateContentFunctionResponseBlob<TText extends TextValue = string> { mimeType: string; data: TText; displayName?: string }
 export interface GeminiGenerateContentFunctionResponsePart<TText extends TextValue = string> { inlineData: GeminiGenerateContentFunctionResponseBlob<TText> }
 export interface GeminiGenerateContentBlob<TText extends TextValue = string> { mimeType: string; data: TText; displayName?: string }
 export interface GeminiGenerateContentToolCall { toolType: string; id?: string; toolName?: string; args?: Record<string, unknown> }
@@ -82,7 +83,7 @@ export interface GeminiGenerateContentFunctionCallingConfig { mode?: 'MODE_UNSPE
 export interface GeminiGenerateContentToolConfig { functionCallingConfig?: GeminiGenerateContentFunctionCallingConfig; retrievalConfig?: { latLng?: { latitude?: number; longitude?: number }; languageCode?: string }; includeServerSideToolInvocations?: boolean }
 export interface GeminiGenerateContentToolGroup {
   functionDeclarations?: GeminiGenerateContentFunctionDeclaration[];
-  googleSearch?: { timeRangeFilter?: { startTime?: string; endTime?: string }; searchTypes?: { imageSearch?: Record<string, never>; webSearch?: Record<string, never> } };
+  googleSearch?: { timeRangeFilter?: { startTime?: string; endTime?: string }; searchTypes?: { imageSearch?: Record<string, never>; webSearch?: Record<string, never> }; excludeDomains?: string[] };
   googleSearchRetrieval?: { dynamicRetrievalConfig?: { mode?: string; dynamicThreshold?: number } };
   codeExecution?: Record<string, never>;
   computerUse?: { environment: string; excludedPredefinedFunctions?: string[]; disabledSafetyPolicies?: string[]; enablePromptInjectionDetection?: boolean };
@@ -97,7 +98,7 @@ export interface GeminiGenerateContentSafetyRating { category: string; probabili
 export interface GeminiGenerateContentCitationMetadata { citationSources?: { startIndex?: number; endIndex?: number; uri?: string; license?: string }[] }
 export interface GeminiGenerateContentLogprobCandidate { token?: string; tokenId?: number; logProbability?: number }
 export interface GeminiGenerateContentGroundingChunk {
-  web?: { uri?: string; title?: string };
+  web?: { uri?: string; title?: string; domain?: string };
   retrievedContext?: { uri?: string; title?: string; text?: string; fileSearchStore?: string; mediaId?: string; pageNumber?: number; customMetadata?: { key?: string; stringValue?: string; numericValue?: number; stringListValue?: { values?: string[] } }[] };
   maps?: { uri?: string; title?: string; text?: string; placeId?: string; placeAnswerSources?: { reviewSnippets?: { reviewId?: string; title?: string; googleMapsUri?: string }[] } };
   image?: { imageUri?: string; sourceUri?: string; domain?: string; title?: string };

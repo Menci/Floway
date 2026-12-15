@@ -288,6 +288,7 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
           type: 'ok',
           results: [{ source: 'https://example.com', title: 'Ex', content: [{ type: 'text', text: 'hello' }] }],
         }),
+        searchImages: async () => ({ type: 'ok', images: [] }),
         fetchPage: async () => ({ type: 'ok', pages: [], failures: [] }),
       },
       backendName: 'tavily',

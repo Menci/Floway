@@ -15,6 +15,7 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'shim',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  geminiGenerateContentWebSearch: 'shim',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
   openaiChatCompletionsCustomTools: 'native',

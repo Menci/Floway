@@ -1,4 +1,4 @@
-import { normalizeDomainList } from '../domain-normalize.ts';
+import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
   MAX_FETCH_PAGE_BYTES,
@@ -7,8 +7,17 @@ import {
   type WebSearchBackend,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchImageBackendResult,
+  type WebSearchImageResult,
 } from '../types.ts';
-import { extractWebSearchBackendErrorMessage, fetchWithRetry, httpStatusToErrorCode, toWebSearchTextBlocks, validateWebSearchQuery } from './shared.ts';
+import {
+  extractWebSearchBackendErrorMessage,
+  fetchWithRetry,
+  httpStatusToErrorCode,
+  toWebSearchTextBlocks,
+  validateWebSearchQuery,
+  type WebSearchBackendErrorResult,
+} from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 
@@ -29,6 +38,58 @@ const JINA_SEARCH_MAX_TOKENS_PER_RESULT = 500;
 
 // Hard cap on Jina's `count` query param (validated server-side as 0..20).
 const JINA_SEARCH_MAX_COUNT = 20;
+
+// Non-novelty language codes accepted by Jina's exact-match `hl` validator (omitting the 5 `xx-*` entries).
+// https://github.com/jina-ai/reader/blob/a9c8d46c1e4f8a2f4a4fe19e0f154c115d2aa974/src/3rd-party/serper-search.ts#L7
+// https://github.com/jina-ai/reader/blob/a9c8d46c1e4f8a2f4a4fe19e0f154c115d2aa974/src/api/searcher.ts#L121
+const JINA_WORLD_LANGUAGES: ReadonlySet<string> = new Set([
+  'af', 'ak', 'sq', 'am', 'ar', 'hy', 'az', 'eu', 'be', 'bem', 'bn', 'bh', 'bs', 'br', 'bg', 'km',
+  'ca', 'chr', 'ny', 'zh-cn', 'zh-tw', 'co', 'hr', 'cs', 'da', 'nl', 'en', 'eo', 'et', 'ee', 'fo',
+  'tl', 'fi', 'fr', 'fy', 'gaa', 'gl', 'ka', 'de', 'el', 'gn', 'gu', 'ht', 'ha', 'haw', 'iw', 'hi',
+  'hu', 'is', 'ig', 'id', 'ia', 'ga', 'it', 'ja', 'jw', 'kn', 'kk', 'rw', 'rn', 'kg', 'ko', 'kri',
+  'ku', 'ckb', 'ky', 'lo', 'la', 'lv', 'ln', 'lt', 'loz', 'lg', 'ach', 'mk', 'mg', 'ms', 'ml', 'mt',
+  'mi', 'mr', 'mfe', 'mo', 'mn', 'sr-ME', 'ne', 'pcm', 'nso', 'no', 'nn', 'oc', 'or', 'om', 'ps',
+  'fa', 'pl', 'pt', 'pt-br', 'pt-pt', 'pa', 'qu', 'ro', 'rm', 'nyn', 'ru', 'gd', 'sr', 'sh', 'st',
+  'tn', 'crs', 'sn', 'sd', 'si', 'sk', 'sl', 'so', 'es', 'es-419', 'su', 'sw', 'sv', 'tg', 'ta',
+  'tt', 'te', 'th', 'ti', 'to', 'lua', 'tum', 'tr', 'tk', 'tw', 'ug', 'uk', 'ur', 'uz', 'vi', 'cy',
+  'wo', 'xh', 'yi', 'yo', 'zu',
+]);
+
+const toJinaLanguage = (language: string | undefined): string | undefined => {
+  if (language === undefined) return undefined;
+  const normalized = language.trim().replace(/_/g, '-').toLowerCase();
+  if (normalized === 'sr-me') return 'sr-ME';
+  if (normalized === 'zh' || normalized === 'zh-hans' || normalized.startsWith('zh-hans-') || normalized === 'zh-cn' || normalized === 'zh-sg') {
+    return 'zh-cn';
+  }
+  if (normalized === 'zh-hant' || normalized.startsWith('zh-hant-') || normalized === 'zh-tw' || normalized === 'zh-hk' || normalized === 'zh-mo') {
+    return 'zh-tw';
+  }
+  if (normalized === 'he' || normalized.startsWith('he-')) return 'iw';
+  if (JINA_WORLD_LANGUAGES.has(normalized)) return normalized;
+  const primary = normalized.split('-')[0];
+  return JINA_WORLD_LANGUAGES.has(primary) ? primary : undefined;
+};
+
+const normalizeImageSearchResult = (value: unknown): WebSearchImageResult | null => {
+  if (!isJsonObject(value) || typeof value.imageUrl !== 'string' || value.imageUrl.trim().length === 0) {
+    return null;
+  }
+  const imageUrl = value.imageUrl.trim();
+  const sourceUrl = typeof value.url === 'string' && value.url.trim().length > 0 ? value.url.trim() : undefined;
+  const title = typeof value.title === 'string' && value.title.trim().length > 0 ? value.title.trim() : undefined;
+  const description = typeof value.description === 'string' && value.description.trim().length > 0
+    ? value.description.trim()
+    : undefined;
+  const domain = extractUrlHostname(sourceUrl ?? imageUrl);
+  return {
+    imageUrl,
+    ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(domain !== undefined ? { domain } : {}),
+    ...(description !== undefined ? { description } : {}),
+  };
+};
 
 interface JinaEnvelope {
   code: number;
@@ -147,30 +208,33 @@ const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, 
 export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: typeof fetch }): WebSearchBackend => {
   const httpFetch = deps?.fetch ?? fetch;
 
-  const search = async (request: WebSearchBackendRequest): Promise<WebSearchBackendResult> => {
-    const validatedQuery = validateWebSearchQuery(request.query);
-    if (validatedQuery.type === 'error') {
-      return validatedQuery.result;
-    }
-
-    const limit = Math.min(request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT, JINA_SEARCH_MAX_COUNT);
-    // Jina's search endpoint has no publish-date parameter. `recencyDays` is
-    // deliberately dropped: failing the search or deterministically filtering
-    // to an empty set would be worse than returning slightly less relevant
-    // results. Query-level `domains` flow through the existing `X-Site`
-    // allow-list above.
-    // https://jina.ai/reader/#search
+  const runSearch = async (
+    query: string,
+    request: WebSearchBackendRequest,
+    limit: number,
+    searchType: 'web' | 'images',
+  ): Promise<
+    | { readonly type: 'ok'; readonly data: unknown[] }
+    | WebSearchBackendErrorResult
+  > => {
+    // Jina's `SearcherHost.search` exposes `gl` and `hl` (plus `type=images`),
+    // while date filters (`publishedAfter`/`publishedBefore`/`recencyDays`),
+    // `blockedDomains`, and coordinates have no Jina counterpart and are omitted.
+    // https://github.com/jina-ai/reader/blob/a9c8d46c1e4f8a2f4a4fe19e0f154c115d2aa974/src/api/searcher.ts#L112-L125
     const params = new URLSearchParams({
-      q: validatedQuery.query,
+      q: query,
       count: String(limit),
     });
-    // Jina takes Google's `gl` (geographic location) as a lowercase
-    // ISO-3166-1 alpha-2 code. There is no equivalent `X-Country` header
-    // despite the name suggesting one — confirmed by grepping the
-    // open-source jina-ai/reader codebase.
+    if (searchType === 'images') {
+      params.set('type', 'images');
+    }
     const country = request.userLocation?.country?.trim();
     if (country && /^[a-z]{2}$/i.test(country)) {
       params.set('gl', country.toLowerCase());
+    }
+    const hl = toJinaLanguage(request.language);
+    if (hl !== undefined) {
+      params.set('hl', hl);
     }
 
     const headers: Record<string, string> = {
@@ -182,11 +246,6 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
     if (siteHeader !== undefined) {
       headers['x-site'] = siteHeader;
     }
-    // Jina has no exclude-domains operator (no `-site:` builder, no
-    // counterpart to Tavily's `exclude_domains`). Silently drop
-    // `blockedDomains` rather than reject the search — giving the agent
-    // more results, even ones it might filter post-hoc, beats failing a
-    // call it could have used.
 
     try {
       const response = await httpFetch(`${JINA_SEARCH_URL}?${params.toString()}`, {
@@ -199,12 +258,9 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
       const envelope = parseEnvelope(payload);
 
       if (!response.ok) {
-        // Jina returns "no results" as an HTTP 4xx with
-        // `AssertionFailureError`. Surface that as an empty result list
-        // instead of a hard error, matching how Tavily and Microsoft Web IQ
-        // hand back an empty `results` array on no hits.
+        // Jina returns "no results" as an HTTP 4xx with `AssertionFailureError`.
         if (envelope !== null && isAssertionEmptyResults(envelope)) {
-          return { type: 'ok', results: [] };
+          return { type: 'ok', data: [] };
         }
         return {
           type: 'error',
@@ -221,12 +277,7 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
         };
       }
 
-      const results = envelope.data
-        .map(normalizeSearchResult)
-        .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-        .slice(0, limit);
-
-      return { type: 'ok', results };
+      return { type: 'ok', data: envelope.data };
     } catch (error) {
       return {
         type: 'error',
@@ -234,6 +285,40 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
         message: error instanceof Error ? error.message : 'Jina search failed.',
       };
     }
+  };
+
+  const search = async (request: WebSearchBackendRequest): Promise<WebSearchBackendResult> => {
+    const validatedQuery = validateWebSearchQuery(request.query);
+    if (validatedQuery.type === 'error') {
+      return validatedQuery.result;
+    }
+
+    const limit = Math.min(request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT, JINA_SEARCH_MAX_COUNT);
+    const outcome = await runSearch(validatedQuery.query, request, limit, 'web');
+    if (outcome.type === 'error') return outcome;
+
+    const results = outcome.data
+      .map(normalizeSearchResult)
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      .slice(0, limit);
+    return { type: 'ok', results };
+  };
+
+  const searchImages = async (request: WebSearchBackendRequest): Promise<WebSearchImageBackendResult> => {
+    const validatedQuery = validateWebSearchQuery(request.query);
+    if (validatedQuery.type === 'error') {
+      return validatedQuery.result;
+    }
+
+    const limit = Math.min(request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT, JINA_SEARCH_MAX_COUNT);
+    const outcome = await runSearch(validatedQuery.query, request, limit, 'images');
+    if (outcome.type === 'error') return outcome;
+
+    const images = outcome.data
+      .map(normalizeImageSearchResult)
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      .slice(0, limit);
+    return { type: 'ok', images };
   };
 
   const fetchPage = async (request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult> => {
@@ -278,5 +363,5 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
     return { type: 'ok', pages, failures };
   };
 
-  return { search, fetchPage };
+  return { search, searchImages, fetchPage };
 };

@@ -1,4 +1,4 @@
-import { normalizeDomainList } from '../domain-normalize.ts';
+import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
   MAX_FETCH_PAGE_BYTES,
@@ -8,8 +8,17 @@ import {
   type WebSearchBackendErrorCode,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchImageBackendResult,
+  type WebSearchImageResult,
 } from '../types.ts';
-import { extractWebSearchBackendErrorMessage, httpStatusToErrorCode, toWebSearchTextBlocks, validateWebSearchQuery } from './shared.ts';
+import {
+  extractWebSearchBackendErrorMessage,
+  httpStatusToErrorCode,
+  resolveWebSearchDateFilter,
+  toWebSearchTextBlocks,
+  validateWebSearchQuery,
+  type WebSearchBackendErrorResult,
+} from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 
@@ -28,6 +37,21 @@ const tavilyDomainList = (domains?: string[]): string[] | undefined => {
   return normalized.length > 0 ? normalized : undefined;
 };
 
+// Tavily accepts ISO 639-1 codes (including `zh-cn` / `zh-tw`).
+// https://docs.tavily.com/documentation/api-reference/endpoint/search
+const toTavilyLanguage = (language: string | undefined): string | undefined => {
+  if (language === undefined) return undefined;
+  const normalized = language.trim().replace(/_/g, '-').toLowerCase();
+  if (normalized === 'zh' || normalized === 'zh-hans' || normalized.startsWith('zh-hans-') || normalized === 'zh-cn' || normalized === 'zh-sg') {
+    return 'zh-cn';
+  }
+  if (normalized === 'zh-hant' || normalized.startsWith('zh-hant-') || normalized === 'zh-tw' || normalized === 'zh-hk' || normalized === 'zh-mo') {
+    return 'zh-tw';
+  }
+  const primary = normalized.split('-')[0];
+  return /^[a-z]{2}$/.test(primary) ? primary : undefined;
+};
+
 const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type: 'ok' }>['results'][number] | null => {
   if (!isJsonObject(value) || typeof value.title !== 'string' || typeof value.url !== 'string') {
     return null;
@@ -39,6 +63,75 @@ const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type
     ...(typeof value.published_date === 'string' && value.published_date.trim().length > 0 ? { pageAge: value.published_date } : {}),
     content: toWebSearchTextBlocks(value.content),
   };
+};
+
+// https://docs.tavily.com/documentation/api-reference/endpoint/search
+const collectTavilyImages = (
+  results: readonly unknown[],
+  rawImages: unknown,
+  limit: number,
+): WebSearchImageResult[] => {
+  const images: WebSearchImageResult[] = [];
+  const seen = new Set<string>();
+  const pushImage = (
+    imageUrl: string,
+    opts?: { readonly sourceUrl?: string; readonly title?: string; readonly description?: string },
+  ): void => {
+    const trimmed = imageUrl.trim();
+    if (trimmed.length === 0 || seen.has(trimmed) || images.length >= limit) return;
+    seen.add(trimmed);
+    const domain = extractUrlHostname(opts?.sourceUrl ?? trimmed);
+    images.push({
+      imageUrl: trimmed,
+      ...(opts?.sourceUrl ? { sourceUrl: opts.sourceUrl } : {}),
+      ...(opts?.title ? { title: opts.title } : {}),
+      ...(domain !== undefined ? { domain } : {}),
+      ...(opts?.description ? { description: opts.description } : {}),
+    });
+  };
+
+  const readImageEntry = (
+    entry: unknown,
+    sourceMeta?: { readonly sourceUrl?: string; readonly title?: string },
+  ): void => {
+    if (typeof entry === 'string') {
+      pushImage(entry, sourceMeta);
+      return;
+    }
+    if (!isJsonObject(entry) || typeof entry.url !== 'string') return;
+    const description = typeof entry.description === 'string' && entry.description.trim().length > 0
+      ? entry.description.trim()
+      : undefined;
+    pushImage(entry.url, {
+      ...sourceMeta,
+      ...(description !== undefined ? { description } : {}),
+    });
+  };
+
+  // Prefer per-result images first because they carry the hosting page URL and title.
+  for (const rawResult of results) {
+    if (!isJsonObject(rawResult) || !Array.isArray(rawResult.images)) continue;
+    const sourceUrl = typeof rawResult.url === 'string' && rawResult.url.trim().length > 0
+      ? rawResult.url.trim()
+      : undefined;
+    const title = typeof rawResult.title === 'string' && rawResult.title.trim().length > 0
+      ? rawResult.title.trim()
+      : undefined;
+    for (const entry of rawResult.images) {
+      readImageEntry(entry, {
+        ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+        ...(title !== undefined ? { title } : {}),
+      });
+    }
+  }
+
+  if (Array.isArray(rawImages)) {
+    for (const entry of rawImages) {
+      readImageEntry(entry);
+    }
+  }
+
+  return images;
 };
 
 interface TavilyExtractResultEntry {
@@ -55,20 +148,31 @@ interface TavilyExtractFailedEntry {
 export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: typeof fetch }): WebSearchBackend => {
   const httpFetch = deps?.fetch ?? fetch;
 
-  const search = async (request: WebSearchBackendRequest): Promise<WebSearchBackendResult> => {
+  const executeTavilySearch = async (
+    request: WebSearchBackendRequest,
+    includeImages: boolean,
+  ): Promise<
+    | { readonly type: 'ok'; readonly results: unknown[]; readonly images: unknown; readonly limit: number }
+    | WebSearchBackendErrorResult
+  > => {
     const validatedQuery = validateWebSearchQuery(request.query);
     if (validatedQuery.type === 'error') {
       return validatedQuery.result;
     }
 
+    const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
     const includeDomains = tavilyDomainList(request.allowedDomains);
     const excludeDomains = tavilyDomainList(request.blockedDomains);
+    const language = toTavilyLanguage(request.language);
     const body: Record<string, unknown> = {
       query: validatedQuery.query,
-      max_results: request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT,
+      max_results: limit,
     };
     if (typeof request.userLocation?.country === 'string' && request.userLocation.country.trim().length > 0) {
       body.country = request.userLocation.country.trim();
+    }
+    if (language !== undefined) {
+      body.language = language;
     }
     if (includeDomains) {
       body.include_domains = includeDomains;
@@ -76,17 +180,19 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
     if (excludeDomains) {
       body.exclude_domains = excludeDomains;
     }
-    if (request.recencyDays !== undefined) {
-      // Tavily exposes only fixed publish-date windows. Round up to the
-      // smallest window that contains the requested day count.
-      // https://docs.tavily.com/documentation/api-reference/endpoint/search
-      body.time_range = request.recencyDays <= 1
-        ? 'day'
-        : request.recencyDays <= 7
-          ? 'week'
-          : request.recencyDays <= 30
-            ? 'month'
-            : 'year';
+    if (includeImages) {
+      body.include_images = true;
+      body.include_image_descriptions = true;
+    }
+
+    // Tavily accepts either `start_date`/`end_date` or `time_range`, not both at once.
+    // https://docs.tavily.com/documentation/api-reference/endpoint/search
+    const dateFilter = resolveWebSearchDateFilter(request);
+    if (dateFilter?.kind === 'range') {
+      if (dateFilter.afterMs !== undefined) body.start_date = new Date(dateFilter.afterMs).toISOString().slice(0, 10);
+      if (dateFilter.beforeMs !== undefined) body.end_date = new Date(dateFilter.beforeMs).toISOString().slice(0, 10);
+    } else if (dateFilter?.kind === 'relative') {
+      body.time_range = dateFilter.range;
     }
 
     try {
@@ -134,7 +240,6 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       }
 
       const payload = await response.json();
-      const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
       // Unexpected payload shape is a backend contract violation;
       // returning empty results would mask a real Tavily outage.
       if (!isJsonObject(payload) || !Array.isArray(payload.results)) {
@@ -144,11 +249,12 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
           message: 'Tavily returned an unexpected payload shape; check provider status.',
         };
       }
-      const results = payload.results.map(normalizeResult).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
       return {
         type: 'ok',
-        results: results.slice(0, limit),
+        results: payload.results,
+        images: payload.images,
+        limit,
       };
     } catch (error) {
       return {
@@ -157,6 +263,25 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
         message: error instanceof Error ? error.message : 'Tavily search failed.',
       };
     }
+  };
+
+  const search = async (request: WebSearchBackendRequest): Promise<WebSearchBackendResult> => {
+    const outcome = await executeTavilySearch(request, false);
+    if (outcome.type === 'error') return outcome;
+    const results = outcome.results
+      .map(normalizeResult)
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      .slice(0, outcome.limit);
+    return { type: 'ok', results };
+  };
+
+  const searchImages = async (request: WebSearchBackendRequest): Promise<WebSearchImageBackendResult> => {
+    const outcome = await executeTavilySearch(request, true);
+    if (outcome.type === 'error') return outcome;
+    return {
+      type: 'ok',
+      images: collectTavilyImages(outcome.results, outcome.images, outcome.limit),
+    };
   };
 
   const fetchPage = async (request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult> => {
@@ -241,5 +366,5 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
     }
   };
 
-  return { search, fetchPage };
+  return { search, searchImages, fetchPage };
 };

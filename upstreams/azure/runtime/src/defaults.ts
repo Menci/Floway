@@ -21,4 +21,5 @@ export const AZURE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesStore: 'preserve',
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentWebSearch: 'shim',
 };

@@ -11,6 +11,7 @@ const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'native',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  geminiGenerateContentWebSearch: 'native',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
   openaiChatCompletionsCustomTools: 'native',

@@ -37,6 +37,7 @@ import { encodeGeminiGenerateContentResponseStage } from './stages/encode-protoc
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
+import { runGeminiGenerateContentHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
@@ -83,6 +84,7 @@ const geminiGenerateContentGeneratePipeline = compose({
       project: projectGeminiGenerateContentAffinityIngress,
     }),
     stampGeminiGenerateContentAffinityEgressStage,
+    runGeminiGenerateContentHostedToolsStage,
     suppressGeminiGenerateContentThoughtsStage,
     routeGeminiGenerateContentTargetStage.to({
       self: geminiGenerateContentTarget,
