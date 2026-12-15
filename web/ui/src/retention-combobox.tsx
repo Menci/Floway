@@ -1,5 +1,6 @@
 import type InputMask from 'imask/esm/controls/input';
 import IMask from 'imask/esm/imask';
+import type { CSSProperties } from 'react';
 import { useCallback, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 
 import { Combobox, LISTBOX_POSITIONING } from './fluent-form-controls';
@@ -49,14 +50,6 @@ export type RetentionComboboxValue = number | 'off' | 'inherit' | 'invalid';
 type RetentionInputMask = InputMask<{ mask: MaskedRetention }>;
 type Choice = 'inherit' | 'off' | 'custom' | `seconds:${number}`;
 
-interface EditorState {
-  choice: Choice;
-  custom: string;
-  externalValue: RetentionComboboxValue;
-  publishedValue: RetentionComboboxValue | null;
-  value: RetentionComboboxValue;
-}
-
 const choiceFor = (value: RetentionComboboxValue, presets: readonly RetentionPreset[]): Choice => {
   if (value === 'invalid') return 'custom';
   if (value === 'inherit') return 'inherit';
@@ -64,17 +57,18 @@ const choiceFor = (value: RetentionComboboxValue, presets: readonly RetentionPre
   return presets.some(preset => preset.seconds === value) ? `seconds:${value}` : 'custom';
 };
 
-const editorStateFor = (
-  value: RetentionComboboxValue,
-  presets: readonly RetentionPreset[],
-  displayValue: string,
-): EditorState => ({
-  value,
-  choice: choiceFor(value, presets),
-  custom: displayValue,
-  externalValue: value,
-  publishedValue: null,
-});
+// The row's selects take their measure from this floor -- ./settings-card.tsx
+// states it on every action -- and this control holds the same one, so a column
+// of rows lines up whatever the value says. A freeform value has no natural
+// length: text past the measure scrolls inside the control.
+const ROW_MEASURE_CLASS = '!w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))]';
+
+// The inherited label is the value the row resolves to rather than a hint, so
+// it takes the fill the field gives its own text. The seam is the select
+// faceplate's, which keeps WinUI's pressed and disabled placeholder steps.
+const INHERITED_LABEL_STYLE = {
+  '--floway-select-placeholder': 'var(--winui-text-fill-primary)',
+} as CSSProperties;
 
 type RetentionComboboxProps = {
   align?: 'start' | 'end' | undefined;
@@ -85,7 +79,7 @@ type RetentionComboboxProps = {
   invalid: boolean;
   label: string;
   offLabel: string;
-  onChange: (value: RetentionComboboxValue) => RetentionComboboxValue;
+  onChange: (value: RetentionComboboxValue) => void;
   presets: readonly RetentionPreset[];
   value: RetentionComboboxValue;
 } & (
@@ -98,11 +92,7 @@ type RetentionComboboxProps = {
 export function RetentionCombobox({
   align = 'end',
   ariaDescribedBy,
-  // 240 is what a settings row gives its action, the width the site name and
-  // API key name rows state outright. A freeform value has no natural length,
-  // so the character count below sizes the row only up to that budget. Longer
-  // text scrolls inside the control and the header keeps its line.
-  className = '!w-auto max-w-[240px] flex-none',
+  className = ROW_MEASURE_CLASS,
   defaultUnit,
   disabled,
   inheritLabel,
@@ -120,49 +110,30 @@ export function RetentionCombobox({
     [t],
   );
   const formatSeconds = useFormatRetentionSeconds();
-  const valueDisplay = value === 'off' ? offLabel : typeof value === 'number' ? formatSeconds(value) : '';
-  const [editor, setEditor] = useState(() => editorStateFor(value, presets, valueDisplay));
   const [input, setInput] = useState<HTMLInputElement | null>(null);
   const [open, setOpen] = useState(false);
   const inputMask = useRef<RetentionInputMask | null>(null);
   const synchronizingMask = useRef(false);
 
-  if (editor.externalValue !== value) {
-    setEditor(editor.publishedValue === value
-      ? { ...editor, externalValue: value, publishedValue: null }
-      : editorStateFor(value, presets, valueDisplay));
-  }
-
-  const publishMask = (mask: RetentionInputMask, notify: boolean) => {
-    const parsed: RetentionComboboxValue = mask.typedValue
-      ?? (inheritLabel !== undefined && mask.displayValue === '' ? 'inherit' : 'invalid');
-    const next = notify ? onChange(parsed) : value;
-    setEditor(current => ({
-      ...current,
-      value: next,
-      choice: choiceFor(next, presets),
-      custom: mask.displayValue,
-      publishedValue: notify ? next : current.publishedValue,
-    }));
-  };
-
-  const acceptMaskedValue = useEffectEvent((mask: RetentionInputMask) => {
+  const publishMask = useEffectEvent((mask: RetentionInputMask) => {
     setOpen(false);
-    if (!synchronizingMask.current) publishMask(mask, true);
+    onChange(mask.typedValue ?? (inheritLabel !== undefined && mask.displayValue === '' ? 'inherit' : 'invalid'));
   });
-  const publishExternalMask = useEffectEvent((mask: RetentionInputMask) => publishMask(mask, false));
 
-  useLayoutEffect(() => {
-    if (input === null) return;
-    const model = new MaskedRetention({ defaultUnit, formatDuration, offLabel });
-    const mask = IMask(input, { mask: model });
-    const accept = () => acceptMaskedValue(mask);
+  // One instance for the input's lifetime: a rebuilt one would read the DOM
+  // text back and parse it afresh, where updateOptions keeps the state behind
+  // the text.
+  const attachMask = useEffectEvent((element: HTMLInputElement) => {
+    const mask = IMask(element, { mask: new MaskedRetention({ defaultUnit, formatDuration, offLabel }) });
+    const accept = () => {
+      if (!synchronizingMask.current) publishMask(mask);
+    };
     const prepareInsertion = (event: InputEvent) => {
       if (!event.inputType.startsWith('insert')) return;
-      const start = input.selectionStart ?? 0;
-      const end = input.selectionEnd ?? start;
+      const start = element.selectionStart ?? 0;
+      const end = element.selectionEnd ?? start;
       if (!mask.masked.isSelectionEditable(start, end)) {
-        input.setSelectionRange(0, input.value.length);
+        element.setSelectionRange(0, element.value.length);
       }
       // Paste and composition can reach beforeinput without a keydown, so the
       // normalized selection must become IMask's diff baseline here as well.
@@ -170,46 +141,50 @@ export function RetentionCombobox({
     };
     const closeAfterInput = () => setOpen(false);
     inputMask.current = mask;
-    input.addEventListener('beforeinput', prepareInsertion, true);
-    input.addEventListener('input', closeAfterInput);
+    element.addEventListener('beforeinput', prepareInsertion, true);
+    element.addEventListener('input', closeAfterInput);
     mask.on('accept', accept);
     return () => {
-      input.removeEventListener('beforeinput', prepareInsertion, true);
-      input.removeEventListener('input', closeAfterInput);
+      element.removeEventListener('beforeinput', prepareInsertion, true);
+      element.removeEventListener('input', closeAfterInput);
       mask.off('accept', accept);
       mask.destroy();
       if (inputMask.current === mask) inputMask.current = null;
     };
-  }, [defaultUnit, formatDuration, input, offLabel]);
+  });
 
   useLayoutEffect(() => {
+    if (input === null) return;
+    return attachMask(input);
+  }, [input]);
+
+  // The mask holds the text, so it is where a value arriving from outside has
+  // to land. Option changes go through updateOptions, which keeps the state
+  // behind the text, and a value the mask does not already show is written
+  // into it. A publish hands the parent the mask's own value, so the echo
+  // comes back matching and nothing is rewritten under the operator. An
+  // invalid value is text they are still typing, and stays where they left it.
+  useLayoutEffect(() => {
     const mask = inputMask.current;
-    if (mask === null || editor.publishedValue !== null) return;
+    if (mask === null) return;
     synchronizingMask.current = true;
     try {
       mask.updateOptions({ defaultUnit, formatDuration, offLabel } satisfies Partial<MaskedRetentionOptions>);
-      if (value === 'invalid') {
-        if (mask.displayValue !== editor.custom) {
-          mask.value = editor.custom;
-          mask.history.clear();
-          mask.updateControl();
-        }
-      } else if (value === 'inherit') {
+      if (value === 'inherit') {
         if (mask.displayValue !== '') {
           mask.value = '';
           mask.history.clear();
           mask.updateControl();
         }
-      } else if (mask.typedValue !== value) {
+      } else if (value !== 'invalid' && mask.typedValue !== value) {
         mask.typedValue = value;
         mask.history.clear();
         mask.updateControl();
       }
-      publishExternalMask(mask);
     } finally {
       synchronizingMask.current = false;
     }
-  }, [defaultUnit, editor.custom, editor.publishedValue, formatDuration, input, offLabel, value]);
+  }, [defaultUnit, formatDuration, input, offLabel, value]);
 
   const selectChoice = (choice: Exclude<Choice, 'custom'>) => {
     const mask = inputMask.current;
@@ -222,8 +197,7 @@ export function RetentionCombobox({
     mask.typedValue = choice === 'off' ? 'off' : Number(choice.slice('seconds:'.length));
   };
 
-  const effectivePlaceholder = inheritLabel ?? placeholder;
-  const visibleChars = Math.max(editor.custom.length, effectivePlaceholder.length);
+  const choice = choiceFor(value, presets);
 
   return <Combobox
     aria-describedby={ariaDescribedBy}
@@ -232,21 +206,22 @@ export function RetentionCombobox({
     className={className}
     disabled={disabled}
     freeform
-    // An input has no intrinsic content width, so the character count sizes the
-    // row. Fluent's input slot removes its controlled value before IMask takes
-    // ownership of DOM value, selection diff, composition and undo history.
+    // Fluent's input slot takes a controlled value from the combobox by
+    // default; the slot's own undefined withdraws it, since React writes a
+    // controlled value back over the DOM value, selection diff and undo
+    // history IMask owns.
     // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-combobox/library/src/components/Combobox/useCombobox.tsx#L43-L74
     // https://github.com/uNmAnNeR/imaskjs/blob/a02a14b642f70b335e24789e8a187857473a21a5/packages/imask/src/controls/input.ts#L322-L360
-    input={{ size: visibleChars + 1, value: undefined }}
+    input={{ value: undefined }}
     listWidth="content"
     onOpenChange={(_, data) => setOpen(data.open)}
     onOptionSelect={(_, data) => data.optionValue !== undefined && selectChoice(data.optionValue as Exclude<Choice, 'custom'>)}
     open={open}
-    placeholder={effectivePlaceholder}
+    placeholder={inheritLabel ?? placeholder}
     positioning={{ ...LISTBOX_POSITIONING, align }}
-    selectedOptions={editor.choice === 'custom' ? [] : [editor.choice]}
+    selectedOptions={choice === 'custom' ? [] : [choice]}
+    style={inheritLabel !== undefined ? INHERITED_LABEL_STYLE : undefined}
     ref={setInput}
-    value={editor.custom}
   >
     {inheritLabel !== undefined && <Option value="inherit">{inheritLabel}</Option>}
     <Option value="off">{offLabel}</Option>

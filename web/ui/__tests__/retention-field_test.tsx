@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -16,15 +16,19 @@ const DUMP_PRESETS = [
   { seconds: 7 * 86400 },
 ] as const;
 
+const ROW_MEASURE_CLASS = '!w-[var(--floway-select-min-width,var(--winui-combo-box-min-width))]';
+
 type FieldProps = Parameters<typeof RetentionField>[0];
 
 // The field is controlled, so the harness plays the form the dialog wires it
 // into: what the field emits is what it is handed back on the next render.
 const renderField = (props: Partial<FieldProps> & { value: RetentionValue }) => {
   const onChange = vi.fn<(value: RetentionValue) => void>();
+  let setHeld: (value: RetentionValue) => void = () => {};
 
   function Host() {
     const [value, setValue] = useState<RetentionValue>(props.value);
+    setHeld = setValue;
     return (
       <RetentionField
         description="How long captured requests are kept"
@@ -44,7 +48,11 @@ const renderField = (props: Partial<FieldProps> & { value: RetentionValue }) => 
   }
 
   renderInApp(<Host />);
-  return { input: screen.getByRole('combobox') as HTMLInputElement, onChange };
+  return {
+    input: screen.getByRole('combobox') as HTMLInputElement,
+    onChange,
+    hold: (value: RetentionValue) => act(() => { setHeld(value); }),
+  };
 };
 
 const type = (input: HTMLInputElement, text: string) => {
@@ -108,14 +116,37 @@ describe('retention field', () => {
     }
   });
 
-  // The row sizes itself from the character count, and a freeform value has no
-  // natural length. Without a bound the action grows with every keystroke until
-  // it squeezes the row's header onto a second line.
-  it('bounds the row action at the 240px a settings row gives it', () => {
+  // The row's measure comes from the select floor beside it and never from the
+  // text: a freeform value has no natural length, and a control that sized
+  // itself from one grew with every keystroke until it squeezed the row's
+  // header onto a second line.
+  it('holds the row measure whatever the value says', () => {
     const { input } = renderField({ value: null });
 
     type(input, '9'.repeat(282));
 
-    expect(input.closest('.fui-Combobox')?.classList.contains('max-w-[240px]')).toBe(true);
+    expect(input.hasAttribute('size')).toBe(false);
+    expect(input.closest('.fui-Combobox')?.classList.contains(ROW_MEASURE_CLASS)).toBe(true);
+  });
+
+  // The placeholder here is a hint, so the faceplate's own placeholder fill
+  // stands. An inherited value states the fill instead; see the client
+  // settings cards.
+  it('leaves a hint placeholder on the faceplate fill', () => {
+    const { input } = renderField({ value: null });
+
+    expect((input.closest('.fui-Combobox') as HTMLElement).style.getPropertyValue('--floway-select-placeholder')).toBe('');
+  });
+
+  // The text lives in the mask, so a value the parent holds on its own -- a
+  // reset, a loaded record -- reaches the operator by being written there.
+  it('shows a value the parent changes on its own', () => {
+    const { input, hold } = renderField({ value: null });
+
+    type(input, '2');
+    expect(input.value).toBe('2 hours');
+
+    hold(3 * SECONDS_PER_DAY);
+    expect(input.value).toBe('3 days');
   });
 });

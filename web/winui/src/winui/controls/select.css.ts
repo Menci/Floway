@@ -79,9 +79,13 @@ export const selectCss = `
    rule outweighs Fluent's own pressed value and its disabled atom.
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L48
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L49
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L52 */
+   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L52
+
+   The rest fill is a seam for a surface whose placeholder carries a value
+   rather than a hint -- the retention combobox's inherited label -- and the
+   two steps below keep WinUI's own fills whatever that surface states. */
 .fui-Combobox__input.fui-Combobox__input::placeholder {
-  color: var(--winui-text-fill-secondary);
+  color: var(--floway-select-placeholder, var(--winui-text-fill-secondary));
 }
 
 /* https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L50 */

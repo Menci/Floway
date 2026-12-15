@@ -99,11 +99,7 @@ function OverridableOpenAIResponsesRetentionCard({
           invalid={invalid}
           label={t('settings.client.openaiResponsesRetention.title')}
           offLabel={t('settings.client.openaiResponsesRetention.offPersist')}
-          onChange={raw => {
-            const next = parseRetentionInput(raw);
-            onChange(next);
-            return comboboxValueForRetention(next);
-          }}
+          onChange={raw => onChange(parseRetentionInput(raw))}
           presets={OPENAI_RESPONSES_RETENTION_PRESETS}
           value={comboboxValueForRetention(value)}
         />}
