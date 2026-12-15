@@ -630,4 +630,38 @@ describe('chat/gemini-generate-content pipeline', () => {
       expect(observedPayloads[2]?.generationConfig?.thinkingConfig).toEqual({ thinkingBudget: 0 });
     });
   });
+
+  it('coalesces multi-chunk text and trailing thoughtSignature into a single part[0] on non-streaming :generateContent', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_gem_coalesce' }), [
+      makeTestUpstreamModel({ id: 'gpt-4o-coalesce', endpoints: { openaiChatCompletions: {} } }),
+    ]);
+
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({ id: 'chatcmpl_c', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o-coalesce', choices: [{ index: 0, delta: { role: 'assistant', content: 'The exact title ' }, finish_reason: null }] });
+            yield ok({ id: 'chatcmpl_c', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o-coalesce', choices: [{ index: 0, delta: { content: 'is Example ' }, finish_reason: null }] });
+            yield ok({ id: 'chatcmpl_c', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o-coalesce', choices: [{ index: 0, delta: { content: 'Domain.' }, finish_reason: 'stop' }] });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/gpt-4o-coalesce:generateContent',
+        body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      });
+      expect(res.status).toBe(200);
+      const body = JSON.parse(res.bodyText) as {
+        candidates: Array<{ content: { parts: Array<{ text?: string; thoughtSignature?: string }> } }>;
+      };
+      const parts = body.candidates[0]?.content.parts ?? [];
+      expect(parts).toHaveLength(1);
+      expect(parts[0]?.text).toBe('The exact title is Example Domain.');
+      expect(typeof parts[0]?.thoughtSignature).toBe('string');
+      expect(parts[0]!.thoughtSignature!.length).toBeGreaterThan(0);
+    });
+  });
 });

@@ -13,10 +13,61 @@ import {
   googleRpcHttpStatusCode,
   isGeminiGenerateContentErrorEvent,
   type GeminiGenerateContentErrorResponse,
+  type GeminiGenerateContentPart,
   type GeminiGenerateContentResult,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { HttpResponseHead } from '@floway-dev/upstream';
+
+const isUnsignedPlainTextPart = (part: GeminiGenerateContentPart): boolean =>
+  typeof part.text === 'string'
+  && Object.keys(part).every(key => key === 'text' || (key === 'thought' && part.thought === false));
+
+const isClosingSignedPlainTextPart = (part: GeminiGenerateContentPart): boolean =>
+  typeof part.text === 'string'
+  && part.text.length > 0
+  && typeof part.thoughtSignature === 'string'
+  && Object.keys(part).every(
+    key => key === 'text' || key === 'thoughtSignature' || (key === 'thought' && part.thought === false),
+  );
+
+// `stampGeminiGenerateContentAffinityEgressStage` folds trailing signature-only
+// parts onto the immediately preceding streamed text chunk (1-event window),
+// and native Gemini streams likewise attach `thoughtSignature` to the closing
+// text delta. Merge that closing signed chunk back into its open unsigned text
+// part when materializing a single buffered `:generateContent` response so
+// clients reading `parts[0].text` (e.g. Antigravity CLI's web-search reader)
+// receive the complete answer in one Part.
+const coalesceClosingSignedTextParts = (result: GeminiGenerateContentResult): GeminiGenerateContentResult => {
+  if (result.candidates === undefined) return result;
+  let changed = false;
+  const candidates = result.candidates.map(candidate => {
+    const parts = candidate.content?.parts;
+    if (parts === undefined || parts.length < 2) return candidate;
+    const merged: GeminiGenerateContentPart[] = [];
+    let candidateChanged = false;
+    for (const part of parts) {
+      const previous = merged.at(-1);
+      if (previous !== undefined && isUnsignedPlainTextPart(previous) && isClosingSignedPlainTextPart(part)) {
+        merged[merged.length - 1] = {
+          text: `${previous.text}${part.text}`,
+          ...(previous.thought === false ? { thought: false } : {}),
+          thoughtSignature: part.thoughtSignature!,
+        };
+        candidateChanged = true;
+      } else {
+        merged.push(part);
+      }
+    }
+    if (!candidateChanged) return candidate;
+    changed = true;
+    return {
+      ...candidate,
+      content: { ...candidate.content!, parts: merged },
+    };
+  });
+  return changed ? { ...result, candidates } : result;
+};
 
 const createGeminiGenerateContentCollector = (
   head: HttpResponseHead,
@@ -45,7 +96,7 @@ const createGeminiGenerateContentCollector = (
           head.headers,
         );
       }
-      return ok(accumulator.result());
+      return ok(coalesceClosingSignedTextParts(accumulator.result()));
     },
   };
 };
