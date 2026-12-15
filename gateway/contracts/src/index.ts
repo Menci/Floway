@@ -3,6 +3,7 @@ export {
   composeAliasDisplayName,
   formatAliasRuleBadges,
   formatAliasRulesInline,
+  modelMatchesAliasKind,
   type AliasRuleBadge,
   type AliasRuleBadgeField,
   type AliasRules,

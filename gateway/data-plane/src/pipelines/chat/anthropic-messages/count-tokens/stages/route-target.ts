@@ -1,7 +1,9 @@
-import type { GatewayServices } from '../../../../common/index.ts';
+import {
+  translatedResponseEdge,
+  type GatewayServices,
+} from '../../../../common/index.ts';
 import {
   chatTargetPicker,
-  chatTranslatedResponseEdge,
   reshapeTranslatedCountTokens,
   sidecarCodecFactoryFor,
   SidecarDomain,
@@ -48,7 +50,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
       request: {
         provides: { payload: required<GeminiGenerateContentPayload<TextValue>>() },
       },
-      response: chatTranslatedResponseEdge<'anthropicMessagesCountTokens', 'geminiGenerateContentCountTokens'>(),
+      response: translatedResponseEdge<'anthropicMessagesCountTokens', 'geminiGenerateContentCountTokens'>(),
     },
   },
   execute: async (req, scope) => {

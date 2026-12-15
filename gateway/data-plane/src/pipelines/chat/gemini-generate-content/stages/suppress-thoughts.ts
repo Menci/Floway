@@ -89,7 +89,6 @@ export const suppressGeminiGenerateContentThoughtsStage = defineStep({
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
-    if (req.model.kind !== 'chat') return res;
 
     const targetApi = geminiGenerateContentGenerateTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'geminiGenerateContent') return res;

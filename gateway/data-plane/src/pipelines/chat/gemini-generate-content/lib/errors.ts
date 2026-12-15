@@ -20,24 +20,8 @@ import {
 import type { TranslateInputError } from '@floway-dev/translate';
 import type { OperationError } from '@floway-dev/upstream';
 
-const gatewayErrorStatus = (status: number): string => {
-  switch (status) {
-  case 400:
-  case 401:
-  case 403:
-  case 404:
-  case 429:
-  case 500:
-  case 502:
-  case 503:
-    return geminiGenerateContentStatusForHttpStatus(status)!;
-  default:
-    return 'INTERNAL';
-  }
-};
-
-const gatewayRpcStatus = (status: number): number =>
-  gatewayErrorStatus(status) === 'INTERNAL' ? 500 : status;
+const gatewayErrorStatus = (status: number): string =>
+  geminiGenerateContentStatusForHttpStatus(status) ?? 'INTERNAL';
 
 export const geminiGenerateContentRpcErrorPayload = (
   status: number,
@@ -144,7 +128,7 @@ const renderGeminiGenerateContentHttpErrorBody = (
       body: error.error as GeminiGenerateContentErrorResponse,
     };
   }
-  const status = gatewayRpcStatus(error.head.status);
+  const status = googleRpcHttpStatusCode(error.head.status);
   const snippet = bufferedBodyText(error.body).trim();
   return {
     status,
@@ -165,6 +149,13 @@ export const renderGeminiGenerateContentError = (
     return {
       head: { status: 499, headers: [] },
       body: { kind: 'none' },
+    };
+  }
+
+  if (error.kind === 'raw' && error.body.kind === 'json') {
+    return {
+      head: error.head,
+      body: error.body,
     };
   }
 

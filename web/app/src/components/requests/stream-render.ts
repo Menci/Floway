@@ -1,13 +1,20 @@
-import type { DumpStreamEvent } from '@floway-dev/gateway-contracts';
+import type { DumpStreamEvent, DumpTargetApi } from '@floway-dev/gateway-contracts';
 import { collectAnthropicMessagesProtocolEventsToResult, anthropicMessagesProtocolFrameToSSEFrame } from '@floway-dev/protocols/anthropic-messages';
 import { type ProtocolFrame, type SseFrame, type SseRawFrame } from '@floway-dev/protocols/common';
 import { collectGeminiGenerateContentProtocolEventsToResult, geminiGenerateContentProtocolFrameToSSEFrame, type GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 import { openaiChatCompletionsProtocolFrameToSSEFrame, collectOpenAIChatCompletionsProtocolEventsToResult } from '@floway-dev/protocols/openai-chat-completions';
 import { openaiCompletionsProtocolFrameToSSEFrame, reassembleOpenAICompletionsEvents, type OpenAICompletionsStreamEvent } from '@floway-dev/protocols/openai-completions';
+import { collectOpenAIImagesProtocolEventsToResult, openaiImagesProtocolFrameToSSEFrame, type OpenAIImagesStreamEvent } from '@floway-dev/protocols/openai-images';
 import { collectOpenAIResponsesProtocolEventsToResult, openaiResponsesProtocolFrameToSSEFrame } from '@floway-dev/protocols/openai-responses';
 import { errorMessage } from '@floway-dev/web-lib';
 
-export type CollectKind = 'openai-completions' | 'openai-chat-completions' | 'anthropic-messages' | 'openai-responses' | 'gemini-generate-content';
+export type CollectKind =
+  | 'openai-completions'
+  | 'openai-chat-completions'
+  | 'anthropic-messages'
+  | 'openai-responses'
+  | 'gemini-generate-content'
+  | 'openai-images';
 
 export interface CollectedStream {
   result: unknown | null;
@@ -27,6 +34,7 @@ export const detectCollectKind = (path: string): CollectKind | null => {
   if (path.includes('/responses')) return 'openai-responses';
   if (path.includes('/chat/completions')) return 'openai-chat-completions';
   if (path.includes('/completions')) return 'openai-completions';
+  if (path.includes('/images/generations') || path.includes('/images/edits')) return 'openai-images';
   // A Gemini turn carries its action in the model path segment
   // (`…:generateContent`), optionally followed by `?alt=sse`. The listing
   // paths end at `/models`, so the action name discriminates regardless of
@@ -36,12 +44,19 @@ export const detectCollectKind = (path: string): CollectKind | null => {
 };
 
 // The upstream view uses meta.targetApi, stamped by captureFromDump, because meta.path identifies the client protocol.
-export const collectKindFromTargetApi = (api: string | null | undefined): CollectKind | null => {
-  if (api === 'anthropicMessages') return 'anthropic-messages';
-  if (api === 'geminiGenerateContent') return 'gemini-generate-content';
-  if (api === 'openaiResponses') return 'openai-responses';
-  if (api === 'openaiChatCompletions') return 'openai-chat-completions';
-  return null;
+export const collectKindFromTargetApi = (api: DumpTargetApi | null | undefined): CollectKind | null => {
+  if (api == null) return null;
+  switch (api) {
+  case 'anthropicMessages': return 'anthropic-messages';
+  case 'geminiGenerateContent': return 'gemini-generate-content';
+  case 'openaiResponses': return 'openai-responses';
+  case 'openaiChatCompletions': return 'openai-chat-completions';
+  case 'openaiImagesGenerations':
+  case 'openaiImagesEdits':
+    return 'openai-images';
+  }
+  const exhaustive: never = api;
+  return exhaustive;
 };
 
 export const streamEndedCleanly = (events: DumpStreamEvent[]): boolean =>
@@ -61,6 +76,8 @@ export const collectStream = async (kind: CollectKind, events: DumpStreamEvent[]
       return complete(await collectOpenAIResponsesProtocolEventsToResult(frames(events) as never), events);
     case 'gemini-generate-content':
       return complete(await collectGeminiGenerateContentProtocolEventsToResult(frames(events) as AsyncIterable<ProtocolFrame<GeminiGenerateContentStreamEvent>>), events);
+    case 'openai-images':
+      return complete(await collectOpenAIImagesProtocolEventsToResult(frames(events) as AsyncIterable<ProtocolFrame<OpenAIImagesStreamEvent>>), events);
     case 'openai-completions': {
       const stream = (async function* () {
         for (const { frame } of events) {
@@ -111,6 +128,7 @@ const frameToSse = (kind: CollectKind | null, frame: ProtocolFrame<unknown>): Ss
     case 'anthropic-messages': return anthropicMessagesProtocolFrameToSSEFrame(frame as never);
     case 'openai-responses': return openaiResponsesProtocolFrameToSSEFrame(frame as never);
     case 'gemini-generate-content': return geminiGenerateContentProtocolFrameToSSEFrame(frame as never);
+    case 'openai-images': return openaiImagesProtocolFrameToSSEFrame(frame as never);
     default: return null;
     }
   } catch (error) {

@@ -4,7 +4,13 @@
 // request payload. Resolution runs above prefix routing and never re-enters
 // itself, which makes recursive aliasing impossible by construction.
 
-import type { ChatModelInfo, ModelKind, ModelLimits } from '@floway-dev/upstream-shared';
+import {
+  modelSupportsImageOutput,
+  type ChatModelInfo,
+  type ModelKind,
+  type ModelLimits,
+  type ModelMetadata,
+} from '@floway-dev/upstream-shared';
 
 // Walk order over the alias's configured targets. Nothing is filtered out
 // up front: the resolver takes the raw target list in this order, resolves
@@ -170,3 +176,13 @@ export const composeAliasDisplayName = (targetModelId: string, rules: AliasRules
   const inline = formatAliasRulesInline(rules);
   return inline === '' ? targetModelId : `${targetModelId} (${inline})`;
 };
+
+// An `image` alias accepts both dedicated `image` models and `chat` models
+// advertising `image` output capability; every other alias kind matches exact
+// model kind.
+export const modelMatchesAliasKind = (
+  model: Pick<ModelMetadata, 'kind' | 'chat'>,
+  aliasKind: ModelKind,
+): boolean =>
+  model.kind === aliasKind
+  || (aliasKind === 'image' && modelSupportsImageOutput(model));

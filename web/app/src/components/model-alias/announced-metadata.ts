@@ -1,7 +1,11 @@
 import type { ControlPlaneModel } from '../../api/types';
 import type { CatalogIndex } from '../models/catalog-index';
-import type { AliasTarget, AnnouncedMetadata, ChatAliasRules } from '@floway-dev/gateway-contracts';
-import type { ChatModelInfo, ModelKind, ModelLimits } from '@floway-dev/upstream-shared';
+import { modelMatchesAliasKind, type AliasTarget, type AnnouncedMetadata, type ChatAliasRules } from '@floway-dev/gateway-contracts';
+import type {
+  ChatModelInfo,
+  ModelKind,
+  ModelLimits,
+} from '@floway-dev/upstream-shared';
 
 const intersectArrays = <T>(arrays: readonly (readonly T[])[]) => {
   if (!arrays.length) return [];
@@ -60,9 +64,12 @@ export const computeAnnouncedMetadata = (
   kind: ModelKind,
   catalog: CatalogIndex,
 ): AnnouncedMetadata => {
+  // Image aliases announce neither token limits nor chat capabilities.
+  if (kind === 'image') return {};
   const available = targets
     .map(target => ({ target, model: catalog.get(target.target_model_id) }))
-    .filter((entry): entry is { target: AliasTarget; model: ControlPlaneModel } => entry.model?.kind === kind);
+    .filter((entry): entry is { target: AliasTarget; model: ControlPlaneModel } =>
+      entry.model !== undefined && modelMatchesAliasKind(entry.model, kind));
   if (!available.length) return {};
   const limits: ModelLimits = {};
   for (const key of ['max_context_window_tokens', 'max_prompt_tokens', 'max_output_tokens'] as const) {
@@ -71,10 +78,12 @@ export const computeAnnouncedMetadata = (
   }
   const out: AnnouncedMetadata = {};
   if (Object.keys(limits).length) out.limits = limits;
-  const chats = available.map(({ target, model }) => effectiveChat(model.chat, target.rules));
-  if (chats.every((chat): chat is ChatModelInfo => chat !== undefined)) {
-    const chat = intersectChat(chats);
-    if (chat !== undefined) out.chat = chat;
+  if (kind === 'chat') {
+    const chats = available.map(({ target, model }) => effectiveChat(model.chat, target.rules));
+    if (chats.every((chat): chat is ChatModelInfo => chat !== undefined)) {
+      const chat = intersectChat(chats);
+      if (chat !== undefined) out.chat = chat;
+    }
   }
   return out;
 };

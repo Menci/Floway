@@ -118,6 +118,7 @@ interface TestPipelineEnvBaseOptions {
   readonly dump?: DumpAccumulator | null;
   readonly runtimeLocation?: string;
   readonly fileStore?: FileStore;
+  readonly externalResourceFetcher?: GatewayRuntimeBindings['externalResourceFetcher'];
 }
 
 export function createTestPipelineEnv<TRepo extends Repo>(options: TestPipelineEnvBaseOptions & { readonly repo: TRepo }): TestPipelineEnv<TRepo>;
@@ -132,7 +133,7 @@ export function createTestPipelineEnv(options: TestPipelineEnvBaseOptions & { re
     repo,
     fileStore,
     imageProcessor: createInMemoryImageProcessor(),
-    externalResourceFetcher: async () => new Response(null, { status: 404 }),
+    externalResourceFetcher: options.externalResourceFetcher ?? (async () => new Response(null, { status: 404 })),
     dumpStore: dumpStubs.store,
     dumpBroker: dumpStubs.broker,
   };

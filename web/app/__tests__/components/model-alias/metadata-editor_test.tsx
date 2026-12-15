@@ -78,6 +78,18 @@ describe('model alias metadata editor', () => {
     expect(audio.checked && audio.disabled).toBe(true);
   });
 
+  it('can select image output alone and cannot deselect the last output modality', () => {
+    renderInApp(<DetailHarness initial={{}} />);
+    const textOutput = screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('models.editor.textOutput') });
+    const imageOutput = screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('models.editor.imageOutput') });
+    expect(textOutput.checked && textOutput.disabled).toBe(true);
+    fireEvent.click(imageOutput);
+    expect(textOutput.disabled).toBe(false);
+    fireEvent.click(textOutput);
+    expect(textOutput.checked).toBe(false);
+    expect(imageOutput.checked && imageOutput.disabled).toBe(true);
+  });
+
   it('round-trips a false detail claim rather than collapsing it to absent', () => {
     // `false` is the upstream stating it rejects detail 'original', not the
     // absence of a statement, so switching the claim off stores `false` rather

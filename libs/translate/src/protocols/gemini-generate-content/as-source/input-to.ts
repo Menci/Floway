@@ -28,7 +28,10 @@ import {
   isTextValueNonEmpty,
   type TextValue,
 } from '@floway-dev/protocols/common';
-import { geminiGenerateContentPartKind } from '@floway-dev/protocols/gemini-generate-content';
+import {
+  geminiGenerateContentPartKind,
+  geminiGenerateContentWantsImageOutput,
+} from '@floway-dev/protocols/gemini-generate-content';
 import type { GeminiGenerateContentThinkingConfig, GeminiGenerateContentContent, GeminiGenerateContentPart, GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 
 // Translate Google's named thinking levels to target effort names; the default
@@ -280,6 +283,9 @@ export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentP
 
 const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload<TextValue>): IRInputSettings => {
   const config = payload.generationConfig ?? undefined;
+  if (geminiGenerateContentWantsImageOutput(payload)) {
+    throw new TranslateInputException("Cannot translate Gemini GenerateContent responseModalities requiring 'IMAGE' to a chat target.");
+  }
   const thinkingConfig = config?.thinkingConfig ?? undefined;
   const budget = thinkingConfig?.thinkingBudget ?? undefined;
   // A level is what the caller stated, including an empty one: it is an open

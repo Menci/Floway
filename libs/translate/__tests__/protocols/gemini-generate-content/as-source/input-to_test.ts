@@ -99,3 +99,13 @@ test.each([
     tools: [group as never],
   })).toThrow(new TranslateInputException(`Cannot translate Gemini GenerateContent tool '${name}'.`));
 });
+
+test.each([
+  [['image']],
+  [['TEXT', 'IMAGE']],
+] as const)('rejects IMAGE responseModalities %j on chat translation', responseModalities => {
+  expect(() => readGeminiGenerateContentRequest({
+    contents: [{ role: 'user', parts: [{ text: 'draw a cat' }] }],
+    generationConfig: { responseModalities: [...responseModalities] },
+  })).toThrow(TranslateInputException);
+});

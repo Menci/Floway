@@ -1,12 +1,14 @@
-import type {
-  ModelEndpoints,
-  ModelPrefixConfig,
-  ProxyFallbackEntry,
-  QuotaDisplay,
-  UpstreamKind,
-  UpstreamModelConfig,
-  UpstreamOptionDefaults,
-  UpstreamOptionOverrides,
+import {
+  CHAT_ENDPOINT_KEYS,
+  type ChatEndpointKey,
+  type ImageEndpointKey,
+  type ModelPrefixConfig,
+  type ProxyFallbackEntry,
+  type QuotaDisplay,
+  type UpstreamKind,
+  type UpstreamModelConfig,
+  type UpstreamOptionDefaults,
+  type UpstreamOptionOverrides,
 } from '@floway-dev/upstream-shared';
 
 export interface ModelsCacheStatus {
@@ -103,21 +105,8 @@ export interface ModelValidationIssue {
   message: string;
 }
 
-export const CHAT_ENDPOINT_KEYS = [
-  'openaiCompletions',
-  'openaiChatCompletions',
-  'openaiResponses',
-  'anthropicMessages',
-  'geminiGenerateContent',
-] as const satisfies readonly (keyof ModelEndpoints)[];
-
-export const IMAGE_ENDPOINT_KEYS = [
-  'openaiImagesGenerations',
-  'openaiImagesEdits',
-] as const satisfies readonly (keyof ModelEndpoints)[];
-
-export type ChatEndpointKey = (typeof CHAT_ENDPOINT_KEYS)[number];
-export type SelectableEndpointKey = ChatEndpointKey | (typeof IMAGE_ENDPOINT_KEYS)[number];
+export { CHAT_ENDPOINT_KEYS, type ChatEndpointKey };
+export type SelectableEndpointKey = ChatEndpointKey | ImageEndpointKey;
 
 const ENDPOINT_LABELS = {
   openaiCompletions: 'OpenAI Completions',

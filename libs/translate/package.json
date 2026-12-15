@@ -12,6 +12,10 @@
       "import": "./src/decision/index.ts",
       "types": "./src/decision/index.ts"
     },
+    "./images": {
+      "import": "./src/images/index.ts",
+      "types": "./src/images/index.ts"
+    },
     "./lowering": {
       "import": "./src/lowering/index.ts",
       "types": "./src/lowering/index.ts"

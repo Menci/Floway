@@ -14,6 +14,15 @@ export const dumpUpstreamRefSchema = z.object({
   hue: z.number(),
 }).strict();
 
+export const dumpTargetApiSchema = z.enum([
+  'anthropicMessages',
+  'geminiGenerateContent',
+  'openaiResponses',
+  'openaiChatCompletions',
+  'openaiImagesGenerations',
+  'openaiImagesEdits',
+]);
+
 export const dumpMetadataSchema = z.object({
   id: z.string(),
   startedAt: z.number(),
@@ -36,7 +45,7 @@ export const dumpMetadataSchema = z.object({
   // The target protocol a translated turn spoke to its upstream. Null on
   // native turns (no translation) and on records written before this field.
   // `.nullish()` so old `meta_json` rows missing the key still parse.
-  targetApi: z.enum(['anthropicMessages', 'geminiGenerateContent', 'openaiResponses', 'openaiChatCompletions']).nullish(),
+  targetApi: dumpTargetApiSchema.nullish(),
 }).strict();
 
 export const persistedDumpMetadataSchema = dumpMetadataSchema.omit({ upstream: true });

@@ -27,6 +27,12 @@ test('/v1beta/models lists chat LLM models in Gemini model shape', async () => {
             },
           },
           {
+            id: 'gpt-image-2',
+            display_name: 'GPT Image 2',
+            kind: 'image',
+            endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+          },
+          {
             id: 'embedding-only',
             kind: 'embedding',
             endpoints: { openaiEmbeddings: {} },
@@ -44,6 +50,15 @@ test('/v1beta/models lists chat LLM models in Gemini model shape', async () => {
       assertEquals(response.status, 200);
       const body = await response.json();
       assertEquals(body.models, [
+        {
+          name: 'models/gpt-image-2',
+          baseModelId: 'gpt-image-2',
+          displayName: 'GPT Image 2',
+          supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
+          temperature: 1,
+          topP: 0.95,
+          topK: 40,
+        },
         {
           name: 'models/gpt-gemini-list',
           baseModelId: 'gpt-gemini-list',

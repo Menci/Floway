@@ -1,4 +1,5 @@
 import {
+  applyTranslationDumpStage,
   createResolveCandidatesStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -7,9 +8,7 @@ import {
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
-  applyChatTranslationDumpStage,
   CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
-  chatTranslationSpace,
   createProjectAffinityIngressStage,
   createSerializeStreamItemsStage,
   createUnwrapAffinityStage,
@@ -49,7 +48,7 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
     unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services.auth)),
     routingUnavailableError: openaiResponsesRoutingUnavailableError,
   }),
-  applyChatTranslationDumpStage,
+  applyTranslationDumpStage,
   runFailoverStage,
   createProjectAffinityIngressStage('openaiResponses', {
     ...(namePrefix !== undefined ? { name: `${namePrefix}:project-affinity-ingress` } : {}),
@@ -60,7 +59,7 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
 
 export const openaiResponsesDispatchTail = compose({
   name: 'gateway:openai-responses:dispatch',
-  spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
+  spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
   request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
   stages: [

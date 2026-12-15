@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { createExternalImageFetcher } from '../../../../../src/pipelines/chat/common/lib/external-image-fetcher.ts';
+import { createExternalImageFetcher } from '../../../../src/pipelines/common/lib/external-image-fetcher.ts';
 import { initExternalResourceFetcher } from '@floway-dev/platform';
 import { assert, assertEquals, assertRejects } from '@floway-dev/test-utils';
 

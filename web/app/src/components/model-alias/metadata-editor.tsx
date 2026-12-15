@@ -1,9 +1,9 @@
 import { useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
-import { ModelInputFields } from '../models/input-modalities';
 import type { ModelLimitKey } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
+import { ModelModalitiesFields } from '../models/modalities-editor';
 import type { AnnouncedMetadataField, AnnouncedMetadataIssues } from './validation';
 import type { AnnouncedMetadata } from '@floway-dev/gateway-contracts';
 import type { ModelKind } from '@floway-dev/upstream-shared';
@@ -63,7 +63,7 @@ export function MetadataEditor({ disabled, issues, kind, onChange, readOnly, val
         />
       </section>}
       {kind === 'chat' && <>
-        <ModelInputFields chat={value.chat} disabled={disabled} readOnly={readOnly} onChange={patchChat} />
+        <ModelModalitiesFields chat={value.chat} disabled={disabled} readOnly={readOnly} onChange={patchChat} />
         <section className={SECTION_STACK_CLASS}>
           <SectionHeader level={4} title={t('models.aliases.metadata.reasoning')} />
           <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>

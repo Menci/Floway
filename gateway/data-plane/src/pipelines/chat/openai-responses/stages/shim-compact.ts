@@ -1,4 +1,4 @@
-import type { UpstreamTranslationMeta } from '../../common/index.ts';
+import type { UpstreamTranslationMeta } from '../../../common/index.ts';
 import {
   collectOpenAIResponsesStreamToResult,
   containsCompactionTrigger,

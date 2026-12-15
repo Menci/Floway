@@ -1,7 +1,12 @@
 export {
+  CHAT_ENDPOINT_KEYS,
+  hasImageEndpoint,
+  IMAGE_ENDPOINT_KEYS,
   kindForEndpoints,
   MODEL_KINDS,
   parseModelKind,
+  type ChatEndpointKey,
+  type ImageEndpointKey,
   type ModelEndpointKey,
   type ModelEndpoints,
   type ModelKind,
@@ -44,6 +49,7 @@ export {
 } from './model-config.ts';
 export {
   materializeOpaqueBlobCompatibilityIdentity,
+  modelSupportsImageOutput,
   requireDecisionTarget,
   requireRerankTarget,
   type ChatModelInfo,

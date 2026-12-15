@@ -36,14 +36,20 @@
 
 import type { InternalAliasedFrom, InternalModel } from '../upstreams/catalog.ts';
 import type { AddressableIdEntry } from './addressable.ts';
-import { type AliasTarget, type AnnouncedMetadata, composeAliasDisplayName } from '@floway-dev/gateway-contracts';
+import {
+  composeAliasDisplayName,
+  modelMatchesAliasKind,
+  type AliasTarget,
+  type AnnouncedMetadata,
+} from '@floway-dev/gateway-contracts';
 import type { ModelAliasRecord } from '@floway-dev/gateway-repo';
-import type {
-  ChatModelInfo,
-  ModelEndpointKey,
-  ModelEndpoints,
-  ModelLimits,
-  OpaqueBlobCompatibilityScope,
+import {
+  type ChatModelInfo,
+  type ModelEndpointKey,
+  type ModelEndpoints,
+  type ModelKind,
+  type ModelLimits,
+  type OpaqueBlobCompatibilityScope,
 } from '@floway-dev/upstream-shared';
 
 // Merge N endpoint maps. Repeated keys shallow-spread prior and incoming
@@ -254,8 +260,13 @@ const buildAliasedFrom = (
 // the result directly or overlay it under an operator override.
 const computeAutomaticMetadata = (
   availableTargets: readonly { target: AliasTarget; real: InternalModel }[],
+  aliasKind: ModelKind,
 ): { limits: ModelLimits; chat: ChatModelInfo | undefined } => {
+  // Image aliases announce neither token limits nor chat capabilities, even
+  // when targeting a multimodal chat model with token limits of its own.
+  if (aliasKind === 'image') return { limits: {}, chat: undefined };
   const limits = intersectLimits(availableTargets.map(({ real }) => real.limits));
+  if (aliasKind !== 'chat') return { limits, chat: undefined };
 
   const effectiveChats = availableTargets
     .map(({ target, real }) => effectiveChatForIntersection(real.chat, target))
@@ -301,7 +312,8 @@ const synthesizeOne = (
   // counts.
   const gatewayAvailable = alias.targets
     .map(target => ({ target, real: gatewayById.get(target.target_model_id) }))
-    .filter((entry): entry is { target: AliasTarget; real: InternalModel } => entry.real !== undefined && entry.real.kind === alias.kind);
+    .filter((entry): entry is { target: AliasTarget; real: InternalModel } =>
+      entry.real !== undefined && modelMatchesAliasKind(entry.real, alias.kind));
   if (gatewayAvailable.length === 0) return null;
 
   // Caller-scope visibility: the alias appears only if at least one
@@ -322,7 +334,7 @@ const synthesizeOne = (
   // caller sees the same numbers for the same alias, so a non-admin
   // restricted to a subset of upstreams never sees a more permissive
   // limit than the admin who knows the alias's true safe-lower-bound.
-  const computed = computeAutomaticMetadata(gatewayAvailable);
+  const computed = computeAutomaticMetadata(gatewayAvailable, alias.kind);
   const { limits, chat } = alias.announcedMetadata !== null
     ? mergeWithOverride(computed, alias.announcedMetadata)
     : computed;

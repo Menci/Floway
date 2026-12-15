@@ -7,7 +7,6 @@ import {
   INBOUND_HTTP_RESPONSE,
 } from '../../common/index.ts';
 import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
-import { chatTranslationSpace } from '../common/index.ts';
 import {
   openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
@@ -35,7 +34,6 @@ export const openaiResponsesRoute = defineHttpRoute(
     spaces: [
       gatewaySpace,
       protocolOpSpaces.openaiResponses,
-      chatTranslationSpace,
     ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
@@ -63,7 +61,6 @@ export const openaiResponsesCompactRoute = defineHttpRoute(
     spaces: [
       gatewaySpace,
       protocolOpSpaces.openaiResponses,
-      chatTranslationSpace,
     ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,

@@ -12,10 +12,16 @@ export const geminiGenerateContentErrorFromIR = (error: IRErrorPayload, httpStat
   // Preserve unmodeled diagnostic fields in a chosen Struct Any inside details.
   // https://protobuf.dev/reference/protobuf/google.protobuf/#struct
   const extension = details === undefined ? {} : { details: [{ '@type': 'type.googleapis.com/google.protobuf.Struct', value: details }] };
-  const kind = error.code ?? error.type;
   const code = httpStatus !== undefined && !isContextExceededError(error) ? httpStatus
-    : kind === 'rate_limit_exceeded' || kind === 'rate_limit_error' ? 429
-      : kind === 'invalid_prompt' || kind === 'invalid_request_error' || isContextExceededError(error) ? 400
-        : kind === 'overloaded_error' ? 503 : 500;
+    : error.code === 'rate_limit_exceeded' || error.type === 'rate_limit_error' ? 429
+      : error.code === 'invalid_prompt'
+        || error.code === 'content_policy_violation'
+        || error.code === 'moderation_blocked'
+        || error.type === 'invalid_request_error'
+        || isContextExceededError(error) ? 400
+        : error.type === 'authentication_error' ? 401
+          : error.type === 'permission_error' ? 403
+            : error.type === 'not_found_error' ? 404
+              : error.type === 'overloaded_error' ? 503 : 500;
   return { code, status: geminiGenerateContentStatusForHttpStatus(code) ?? 'UNKNOWN', message: error.message, ...extension };
 };

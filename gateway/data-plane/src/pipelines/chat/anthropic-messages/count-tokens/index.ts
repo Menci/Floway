@@ -1,4 +1,5 @@
 import {
+  applyTranslationDumpStage,
   createEncodeProtocolResponseStage,
   createResolveCandidatesStage,
   defineHttpRoute,
@@ -10,8 +11,6 @@ import {
 } from '../../../common/index.ts';
 import {
   affinityCodecFor,
-  applyChatTranslationDumpStage,
-  chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
 } from '../../common/index.ts';
@@ -87,7 +86,7 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
 export const anthropicMessagesCountTokensRoute = defineHttpRoute(
   compose({
     name: 'gateway:anthropic-messages-count-tokens',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens, chatTranslationSpace],
+    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -104,7 +103,7 @@ export const anthropicMessagesCountTokensRoute = defineHttpRoute(
         unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services.auth)),
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
-      applyChatTranslationDumpStage,
+      applyTranslationDumpStage,
       runFailoverStage,
       createProjectAffinityIngressStage('anthropicMessagesCountTokens', {
         project: projectAnthropicMessagesAffinityIngress,
