@@ -1,6 +1,7 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { readGeminiGenerateContentRequest } from '../../../../src/protocols/gemini-generate-content/as-source/input-to.ts';
+import { TranslateInputException } from '../../../../src/shared/input-error.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 test.each([
@@ -44,4 +45,41 @@ test('serviceTier maps standard to IR service_tier default', () => {
     serviceTier: 'standard',
   });
   assertEquals(reading.request.settings.service_tier, 'default');
+});
+
+test.each(['model', 'function'] as const)('partitions dedicated functionResponse contents under role %s as client tool_result turns', role => {
+  const reading = readGeminiGenerateContentRequest({
+    contents: [
+      { role: 'user', parts: [{ text: 'read hello.txt' }] },
+      { role: 'model', parts: [{ functionCall: { id: 'call_1', name: 'read_file', args: { path: 'hello.txt' } } }] },
+      { role: role as never, parts: [{ functionResponse: { id: 'call_1', name: 'read_file', response: { output: 'hi' } } }] },
+    ],
+  });
+  expect(reading.turns).toHaveLength(3);
+  assertEquals(reading.turns[1].toIRInputTurns(), [{
+    kind: 'assistant',
+    items: [{ type: 'function_call', call_id: 'call_1', name: 'read_file', arguments: '{"path":"hello.txt"}' }],
+  }]);
+  assertEquals(reading.turns[2].toIRInputTurns(), [{
+    kind: 'client',
+    items: [{ type: 'tool_result', call_id: 'call_1', name: 'read_file', output: '{"output":"hi"}' }],
+  }]);
+});
+
+test('still rejects mixed model content with functionResponse and non-functionResponse function role', () => {
+  const mixed = readGeminiGenerateContentRequest({
+    contents: [{
+      role: 'model',
+      parts: [
+        { functionCall: { id: 'call_1', name: 'read_file', args: {} } },
+        { functionResponse: { id: 'call_1', name: 'read_file', response: { output: 'hi' } } },
+      ],
+    }],
+  });
+  expect(() => mixed.turns[0].toIRInputTurns()).toThrow(TranslateInputException);
+
+  const badFunctionRole = readGeminiGenerateContentRequest({
+    contents: [{ role: 'function' as never, parts: [{ text: 'not a function response' }] }],
+  });
+  expect(() => badFunctionRole.turns[0].toIRInputTurns()).toThrow(TranslateInputException);
 });
