@@ -124,4 +124,64 @@ describe('synthesizeListedAliases', () => {
     expect(entry.chat?.modalities).toEqual({ input: ['text', 'image'], output: ['text'] });
     expect(entry.endpoints).toEqual({ openaiChatCompletions: {}, anthropicMessages: {}, openaiResponses: {} });
   });
+
+  test('image alias includes image-output chat targets, omits chat metadata and token limits, and skips text-only chat targets', () => {
+    const geminiImage = realModel({
+      id: 'gemini-3.1-flash-image',
+      kind: 'chat',
+      limits: { max_context_window_tokens: 1_000_000, max_output_tokens: 8192 },
+      endpoints: { geminiGenerateContent: {} },
+      chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+    });
+    const plainChat = realModel({
+      id: 'gpt-4o',
+      kind: 'chat',
+      endpoints: { openaiChatCompletions: {} },
+      chat: { modalities: { input: ['text', 'image'], output: ['text'] } },
+    });
+    const gptImage = realModel({
+      id: 'gpt-image-2',
+      kind: 'image',
+      endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
+    });
+
+    const aliases = [
+      aliasFixture({
+        name: 'image-mix',
+        kind: 'image',
+        targets: [
+          { target_model_id: 'gpt-4o', rules: {} },
+          { target_model_id: 'gemini-3.1-flash-image', rules: {} },
+          { target_model_id: 'gpt-image-2', rules: {} },
+        ],
+      }),
+      aliasFixture({
+        name: 'image-gemini-only',
+        kind: 'image',
+        targets: [{ target_model_id: 'gemini-3.1-flash-image', rules: {} }],
+      }),
+    ];
+    const surface = listed([geminiImage, plainChat, gptImage]);
+    const entries = synthesizeListedAliases({
+      aliases,
+      gatewayAddressableModelIds: surface,
+      callerAddressableModelIds: surface,
+      narrowTargets: false,
+    });
+
+    const mixed = entries.find(entry => entry.id === 'image-mix')!;
+    expect(mixed.kind).toBe('image');
+    expect(mixed.chat).toBeUndefined();
+    expect(mixed.endpoints).toEqual({
+      geminiGenerateContent: {},
+      openaiImagesGenerations: {},
+      openaiImagesEdits: {},
+    });
+
+    const geminiOnly = entries.find(entry => entry.id === 'image-gemini-only')!;
+    expect(geminiOnly.kind).toBe('image');
+    expect(geminiOnly.limits).toEqual({});
+    expect(geminiOnly.chat).toBeUndefined();
+    expect(geminiOnly.endpoints).toEqual({ geminiGenerateContent: {} });
+  });
 });

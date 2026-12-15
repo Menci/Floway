@@ -1,8 +1,8 @@
-import type { GatewayServices } from '../../../../common/index.ts';
 import {
   createExternalImageFetcher,
   type ExternalImageFetcher,
-} from '../../../common/index.ts';
+  type GatewayServices,
+} from '../../../../common/index.ts';
 import { geminiGenerateContentGenerateTargetPicker } from '../../lib/shape.ts';
 import type {
   HostedToolDispatchSpec,

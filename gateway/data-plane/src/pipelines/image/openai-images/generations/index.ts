@@ -1,6 +1,6 @@
+import { geminiGenerateContentTarget } from '../../../chat/gemini-generate-content/target.ts';
 import {
-  createDispatchUpstreamStage,
-  createRecordMeteringStage,
+  applyTranslationDumpStage,
   createResolveCandidatesStage,
   defineHttpRoute,
   encodeHttpStage,
@@ -14,13 +14,16 @@ import {
 import {
   localApiError,
   renderOpenAIHostError,
-  openaiUnsupportedUpstreamError,
 } from '../../../common/lib/openai-errors.ts';
-import { openaiImagesUsageOptions } from '../lib/usage.ts';
+import { createCollectOpenAIImagesStreamStage } from '../stages/collect-stream.ts';
 import { createEncodeOpenAIImagesResponseStage } from '../stages/encode-protocol-response.ts';
+import {
+  openaiImagesGenerationsTargetPicker,
+  routeOpenAIImagesGenerationsTargetStage,
+} from '../stages/route-target.ts';
+import { openaiImagesGenerationsTarget } from '../target.ts';
 import { parseOpenAIImagesGenerationsHttpStage } from './stages/parse-http.ts';
 import { compose } from '@floway-dev/pipeline';
-import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const openaiImagesGenerationsCore = compose({
@@ -29,22 +32,20 @@ const openaiImagesGenerationsCore = compose({
   request: GATEWAY_CORE_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
+    createCollectOpenAIImagesStreamStage('openaiImagesGenerations', payload => payload.stream === true),
     createResolveCandidatesStage({
-      kind: 'image',
-      supports: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
+      kind: ['image', 'chat'],
+      supports: candidate => openaiImagesGenerationsTargetPicker.canServe(candidate.model),
       missingModelError: modelId =>
         localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
       unsupportedModelError: modelId =>
         localApiError(400, `Model ${modelId} does not support the /images/generations endpoint.`, { code: 'model_not_supported' }),
     }),
+    applyTranslationDumpStage,
     runFailoverStage,
-    createRecordMeteringStage('openaiImagesGenerations', {
-      operation: 'image_generation',
-      isInBandError: item => isOpenAIImagesErrorEvent(item.event),
-      usage: openaiImagesUsageOptions,
-    }),
-    createDispatchUpstreamStage('openaiImagesGenerations', {
-      unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiImagesGenerations'),
+    routeOpenAIImagesGenerationsTargetStage.to({
+      self: openaiImagesGenerationsTarget,
+      geminiGenerateContent: geminiGenerateContentTarget,
     }),
   ],
 });

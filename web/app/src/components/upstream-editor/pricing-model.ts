@@ -88,8 +88,15 @@ export const baseEntryOf = (drafts: readonly PricingEntryDraft[]): PricingEntryD
 
 // An upstream may bill on a metric this kind does not declare; hiding that field would
 // silently drop the rate on the next write.
-export const visiblePricingFields = (drafts: readonly PricingEntryDraft[], kind: ModelKind): readonly PricingField[] => {
+export const visiblePricingFields = (
+  drafts: readonly PricingEntryDraft[],
+  kind: ModelKind,
+  options?: { readonly supportsImageOutput?: boolean },
+): readonly PricingField[] => {
   const fields = new Map(PRICING_FIELDS_BY_KIND[kind].map(field => [field.metric, field]));
+  if (kind === 'chat' && options?.supportsImageOutput === true) {
+    fields.set('output_image_tokens', PRICING_FIELD_BY_METRIC.output_image_tokens);
+  }
   for (const metric of BILLING_METRICS) {
     if (drafts.some(draft => draft.rates[metric] !== undefined)) fields.set(metric, PRICING_FIELD_BY_METRIC[metric]);
   }

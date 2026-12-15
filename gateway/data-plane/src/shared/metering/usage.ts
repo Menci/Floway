@@ -224,19 +224,23 @@ export const recordUsage = async (
 // one protocol happens to report its totals.
 export interface BillableUsage {
   input: number;
+  inputImage?: number;
   cacheRead: number;
   cacheWrite: number;
   cacheWrite1h: number;
   output: number;
+  outputImage?: number;
   tier?: string;
 }
 
 export const tokenUsageFromBillableUsage = (billable: BillableUsage | undefined): TokenUsage | null =>
   billable === undefined ? null : tokenUsage({
     input: billable.input,
+    ...(billable.inputImage !== undefined ? { input_image: billable.inputImage } : {}),
     input_cache_read: billable.cacheRead,
     input_cache_write: billable.cacheWrite,
     input_cache_write_1h: billable.cacheWrite1h,
     output: billable.output,
+    ...(billable.outputImage !== undefined ? { output_image: billable.outputImage } : {}),
     ...(billable.tier !== undefined ? { tier: billable.tier } : {}),
   });

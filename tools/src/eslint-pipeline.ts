@@ -25,7 +25,7 @@ interface RuleContext {
 
 interface DefineSpaceAllowlistEntry {
   readonly allowExport: boolean;
-  readonly category: 'domain-infrastructure' | 'chat-translation' | 'vendor-private' | 'route-local';
+  readonly category: 'domain-infrastructure' | 'vendor-private' | 'route-local';
 }
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..');
@@ -77,12 +77,6 @@ export const DEFINE_SPACE_ALLOWLIST: Readonly<Record<string, DefineSpaceAllowlis
   'upstreams/core/runtime/src/pipeline/space.ts': {
     allowExport: true,
     category: 'domain-infrastructure',
-  },
-
-  // Scoped cross-protocol translation response metadata
-  'gateway/data-plane/src/pipelines/chat/common/target.ts': {
-    allowExport: true,
-    category: 'chat-translation',
   },
 
   // Vendor-private provider spaces

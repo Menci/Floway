@@ -16,11 +16,12 @@ import type {
   dumpErrorSchema,
   dumpMetadataSchema,
   dumpStreamEventSchema,
+  dumpTargetApiSchema,
   dumpUpstreamRefSchema,
 } from './dump-schemas.ts';
 
 export type DumpRecordId = string;
-export type DumpTargetApi = 'anthropicMessages' | 'geminiGenerateContent' | 'openaiResponses' | 'openaiChatCompletions';
+export type DumpTargetApi = z.infer<typeof dumpTargetApiSchema>;
 export type DumpCapture = z.infer<typeof dumpCaptureSchema>;
 
 export type DumpUpstreamRef = z.infer<typeof dumpUpstreamRefSchema>;

@@ -1,7 +1,7 @@
 import { isEqual, uniqWith } from 'es-toolkit';
 
 import { createAccessResolver } from '@floway-dev/gateway-access-control';
-import type { AliasRules } from '@floway-dev/gateway-contracts';
+import { modelMatchesAliasKind, type AliasRules } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { ModelAliasRecord, Repo, ResolvedUpstreamModelMatch, StoredUpstreamRecord, User } from '@floway-dev/gateway-repo';
 import { toUpstreamSnapshot, type UpstreamModel, type UpstreamSnapshot } from '@floway-dev/upstream';
@@ -11,6 +11,9 @@ export interface GatewayModelCandidate {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly rules?: AliasRules;
+  // Set when this candidate was resolved through a model alias, preserving the
+  // alias's declared kind even when an `image` alias points at a `chat` model.
+  readonly aliasKind?: ModelKind;
 }
 
 export interface EnumerateModelCandidatesInput {
@@ -19,7 +22,7 @@ export interface EnumerateModelCandidatesInput {
   readonly upstreamIds: readonly string[] | null;
   readonly randomizeUpstreams: boolean;
   readonly model: string;
-  readonly kind: ModelKind;
+  readonly kind: ModelKind | readonly ModelKind[];
   readonly repo?: Repo;
 }
 
@@ -46,7 +49,7 @@ const orderAliasTargets = (alias: ModelAliasRecord): readonly ModelAliasRecord['
 // (unprefixed + prefixed on the same upstream) together when randomizing.
 const buildTargetCandidates = (
   matches: readonly ResolvedUpstreamModelMatch[],
-  kind: ModelKind,
+  matchesKind: (model: UpstreamModel) => boolean,
   randomizeUpstreams: boolean,
   snapshotFor: (upstream: StoredUpstreamRecord) => UpstreamSnapshot,
 ): { readonly candidates: readonly GatewayModelCandidate[]; readonly sawModel: boolean } => {
@@ -58,7 +61,7 @@ const buildTargetCandidates = (
 
   for (const match of matches) {
     sawModel = true;
-    if (match.model.kind !== kind) continue;
+    if (!matchesKind(match.model)) continue;
     const upstream = snapshotFor(match.upstream);
     const candidate: GatewayModelCandidate = {
       upstream,
@@ -160,8 +163,20 @@ export const enumerateModelCandidates = async ({
     return snapshot;
   };
 
-  if (orderedTargets === null) {
-    return buildTargetCandidates(permittedMatches, kind, randomizeUpstreams, snapshotFor);
+  const allowedKinds: readonly ModelKind[] = typeof kind === 'string' ? [kind] : kind;
+
+  if (alias === null || orderedTargets === null) {
+    return buildTargetCandidates(
+      permittedMatches,
+      candidateModel => allowedKinds.includes(candidateModel.kind),
+      randomizeUpstreams,
+      snapshotFor,
+    );
+  }
+
+  const aliasKind = alias.kind;
+  if (!allowedKinds.includes(aliasKind)) {
+    return { candidates: [], sawModel: true };
   }
 
   const matchesByInputId = new Map<string, ResolvedUpstreamModelMatch[]>();
@@ -178,10 +193,15 @@ export const enumerateModelCandidates = async ({
   const flat: GatewayModelCandidate[] = [];
   for (const target of orderedTargets) {
     const targetMatches = matchesByInputId.get(target.target_model_id) ?? [];
-    const result = buildTargetCandidates(targetMatches, kind, randomizeUpstreams, snapshotFor);
+    const result = buildTargetCandidates(
+      targetMatches,
+      candidateModel => modelMatchesAliasKind(candidateModel, aliasKind),
+      randomizeUpstreams,
+      snapshotFor,
+    );
     if (result.sawModel) sawModel = true;
     for (const candidate of result.candidates) {
-      flat.push({ ...candidate, rules: target.rules });
+      flat.push({ ...candidate, rules: target.rules, aliasKind });
     }
   }
   const deduped = uniqWith(flat, (candidate, existing) =>

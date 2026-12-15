@@ -31,7 +31,6 @@ export {
 export {
   CHAT_ENDPOINT_KEYS,
   endpointOptionsFor,
-  IMAGE_ENDPOINT_KEYS,
   type ChatEndpointKey,
   type EndpointOption,
   type ModelValidationField,

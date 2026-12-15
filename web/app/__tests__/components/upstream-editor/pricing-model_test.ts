@@ -6,6 +6,7 @@ import {
   pricingFieldRate,
   pricingFromDrafts,
   pricingIsValid,
+  visiblePricingFields,
   withRate,
   withThresholdCoordinate,
 } from '../../../src/components/upstream-editor/pricing-model';
@@ -72,5 +73,18 @@ describe('pricing editor model', () => {
       ],
     });
     expect(pricingIsValid(next, undefined)).toBe(true);
+  });
+
+  it('exposes output_image_tokens pricing on chat models with image output capability without forcing input_image_tokens', () => {
+    const [draft] = pricingEntryDraftsFor(baseOnly({}));
+    expect(visiblePricingFields([draft!], 'chat').map(field => field.metric)).not.toContain('output_image_tokens');
+    expect(visiblePricingFields([draft!], 'chat', { supportsImageOutput: true }).map(field => field.metric)).toEqual([
+      'input_tokens',
+      'input_cache_read_tokens',
+      'input_cache_write_tokens',
+      'input_cache_write_1h_tokens',
+      'output_tokens',
+      'output_image_tokens',
+    ]);
   });
 });

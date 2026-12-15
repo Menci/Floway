@@ -196,4 +196,64 @@ describe('enumerateModelCandidates alias walk (flat + dedup)', () => {
       },
     );
   });
+
+  test('image alias resolves pure image and image-output chat targets, skips text-only chat, and stays excluded from chat-only lookups', async () => {
+    const { repo } = await setupAppTest({ upstream: null });
+    await seedUpstreams(repo);
+    await repo.modelAliases.insert({
+      id: 'alias_art',
+      name: 'art-model',
+      kind: 'image',
+      selection: 'first-available',
+      targets: [
+        { target_model_id: 'gpt-4o', rules: {} },
+        { target_model_id: 'gpt-image-2', rules: {} },
+        { target_model_id: 'gemini-3.1-flash-image', rules: {} },
+      ],
+      ...aliasCommon,
+    });
+
+    await withMockedFetch(
+      request => {
+        const url = new URL(request.url);
+        if (url.hostname === 'a.example.com' && url.pathname === '/models') {
+          return jsonResponse(mockModelsResponse([
+            { id: 'gpt-4o', kind: 'chat', chat: { modalities: { input: ['text'], output: ['text'] } }, endpoints: { openaiChatCompletions: {} } },
+            { id: 'gpt-image-2', kind: 'image', endpoints: { openaiImagesGenerations: {} } },
+          ]));
+        }
+        if (url.hostname === 'b.example.com' && url.pathname === '/models') {
+          return jsonResponse(mockModelsResponse([
+            { id: 'gemini-3.1-flash-image', kind: 'chat', chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } }, endpoints: { geminiGenerateContent: {} } },
+          ]));
+        }
+        throw new Error(`Unhandled fetch ${request.url}`);
+      },
+      async () => {
+        const forImage = await enumerateModelCandidates({
+          upstreamIds: null,
+          randomizeUpstreams: false,
+          model: 'art-model',
+          kind: ['image', 'chat'],
+        });
+        expect(forImage.candidates.map(candidate => candidate.model.id)).toEqual([
+          'gpt-image-2',
+          'gemini-3.1-flash-image',
+        ]);
+        expect(forImage.candidates.map(candidate => candidate.aliasKind)).toEqual([
+          'image',
+          'image',
+        ]);
+
+        const forChatOnly = await enumerateModelCandidates({
+          upstreamIds: null,
+          randomizeUpstreams: false,
+          model: 'art-model',
+          kind: 'chat',
+        });
+        expect(forChatOnly.candidates).toEqual([]);
+        expect(forChatOnly.sawModel).toBe(true);
+      },
+    );
+  });
 });

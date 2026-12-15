@@ -18,6 +18,8 @@ import { shapeGeminiGenerateContentRequestStage } from './stages/shape-request.t
 import { compose } from '@floway-dev/pipeline';
 import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
+  geminiGenerateContentWantsImageOutput,
+  hasGeminiGenerateContentInlineInputImages,
   isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
@@ -29,7 +31,11 @@ export const geminiGenerateContentTarget = compose({
   response: GATEWAY_CORE_RESPONSE,
   stages: [
     createRecordMeteringStage('geminiGenerateContent', {
-      operation: 'chat',
+      operation: req => {
+        if (!geminiGenerateContentWantsImageOutput(req.payload)) return 'chat';
+        return hasGeminiGenerateContentInlineInputImages(req.payload) ? 'image_edit' : 'image_generation';
+      },
+      measureStreamingTiming: req => !geminiGenerateContentWantsImageOutput(req.payload),
       isFirstOutputToken: isGeminiGenerateContentFirstOutputToken,
       isInBandError: isGeminiGenerateContentErrorEvent,
       usage: geminiGenerateContentUsageOptions,

@@ -10,7 +10,6 @@ import {
   type WebSocketSessionContext,
 } from '../../../../common/index.ts';
 import { getCompiledDataPlane } from '../../../../compiled.ts';
-import { chatTranslationSpace } from '../../../common/index.ts';
 import {
   openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
@@ -50,7 +49,7 @@ import {
 
 export const openaiResponsesWebSocketTurnPipeline = compose({
   name: 'gateway:openai-responses-websocket:turn',
-  spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
+  spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
   request: { ...GATEWAY_CORE_REQUEST, action: required },
   response: GATEWAY_CORE_RESPONSE,
   stages: [

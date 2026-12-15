@@ -1,20 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  applyChatTranslationDumpStage,
   CHAT_ANTHROPIC_TARGET_REQUEST,
   CHAT_TARGET_REQUEST,
-  chatTranslatedResponseEdge,
-  chatTranslationSpace,
   executePairwiseTranslation,
-  type UpstreamTranslationMeta,
 } from '../../../../../src/pipelines/chat/common/index.ts';
 import {
+  applyTranslationDumpStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   protocolError,
   runFailoverStage,
+  translatedResponseEdge,
   type GatewayServices,
+  type UpstreamTranslationMeta,
 } from '../../../../../src/pipelines/common/index.ts';
 import {
   createTestPipelineEnv,
@@ -116,7 +115,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
       const sourceBody = compose({
         name: 'source:chat-dispatch',
-        spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, chatTranslationSpace],
+        spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
         request: CHAT_TARGET_REQUEST,
         response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
         stages: [defineBranch({
@@ -134,7 +133,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
                   payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
                 },
               },
-              response: chatTranslatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),
+              response: translatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),
             },
           },
           execute: async (req, scope) => await executePairwiseTranslation({
@@ -311,7 +310,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const sourceBody = compose({
       name: 'source:chat-dispose',
-      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, chatTranslationSpace],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: CHAT_TARGET_REQUEST,
       response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
       stages: [defineBranch({
@@ -329,7 +328,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
                 payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
               },
             },
-            response: chatTranslatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),
+            response: translatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),
           },
         },
         execute: async (req, scope) => await executePairwiseTranslation({
@@ -463,7 +462,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const anthropicSource = compose({
       name: 'source:anthropic',
-      spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatTranslationSpace],
+      spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
       request: CHAT_ANTHROPIC_TARGET_REQUEST,
       response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
       stages: [defineBranch({
@@ -481,7 +480,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
                 payload: required<GeminiGenerateContentPayload<TextValue>>(),
               },
             },
-            response: chatTranslatedResponseEdge<'anthropicMessages', 'geminiGenerateContent'>(),
+            response: translatedResponseEdge<'anthropicMessages', 'geminiGenerateContent'>(),
           },
         },
         execute: async (req, scope) => await executePairwiseTranslation({
@@ -554,7 +553,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const chatToAnthropic = compose({
       name: 'source:chat-to-anthropic',
-      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, chatTranslationSpace],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: CHAT_TARGET_REQUEST,
       response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
       stages: [defineBranch({
@@ -573,7 +572,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
                 anthropicBeta: required<readonly string[]>(),
               },
             },
-            response: chatTranslatedResponseEdge<'openaiChatCompletions', 'anthropicMessages'>(),
+            response: translatedResponseEdge<'openaiChatCompletions', 'anthropicMessages'>(),
           },
         },
         execute: async (req, scope) => await executePairwiseTranslation({
@@ -620,7 +619,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     expect(receivedBeta).toEqual([]);
   });
 
-  it('stamps winning attempt translation metadata and error envelope onto dump via applyChatTranslationDumpStage above runFailoverStage', async () => {
+  it('stamps winning attempt translation metadata and error envelope onto dump via applyTranslationDumpStage above runFailoverStage', async () => {
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
@@ -635,11 +634,11 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const pipeline = compile(compose({
       name: 'test:apply-translation-dump',
-      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, chatTranslationSpace],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: { 'inbound.http.headers': required, candidates: required, payload: required },
       response: GATEWAY_CORE_RESPONSE,
       stages: [
-        applyChatTranslationDumpStage,
+        applyTranslationDumpStage,
         runFailoverStage,
         defineTerminal({
           name: 'test:translated-attempts',

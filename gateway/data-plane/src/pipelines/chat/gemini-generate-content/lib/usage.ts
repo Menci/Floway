@@ -92,23 +92,47 @@ export const sumGeminiGenerateContentUsage = (
   return merged as GeminiGenerateContentUsageMetadata;
 };
 
+const sumImageModalityTokens = (
+  details: readonly GeminiGenerateContentModalityTokenCount[] | undefined,
+): number => {
+  if (details === undefined) return 0;
+  let total = 0;
+  for (const entry of details) {
+    if (entry.modality?.toUpperCase() === 'IMAGE' && typeof entry.tokenCount === 'number' && entry.tokenCount > 0) {
+      total += entry.tokenCount;
+    }
+  }
+  return total;
+};
+
 // Gemini's usage buckets add up as
 //   totalTokenCount = promptTokenCount + candidatesTokenCount + toolUsePromptTokenCount + thoughtsTokenCount
 // with `promptTokenCount` already including the cached prefix, and
 // `candidatesTokenCount` excluding thoughts. Tool-execution results are billed
 // as ordinary input, so the billable input is prompt + tool-use prompt.
+// Gemini bills text and image input tokens at one unified `input_tokens` rate
+// across both chat and image-output models, while generated image output tokens
+// carry a distinct rate; therefore only `candidatesTokensDetails` `IMAGE`
+// tokens are carved into `outputImage` (`output_image_tokens`).
 // https://ai.google.dev/api/generate-content#UsageMetadata
+// https://ai.google.dev/gemini-api/docs/pricing
 const billableUsageFromGeminiGenerateContentUsage = (
   usage: GeminiGenerateContentUsageMetadata,
 ): BillableUsage | null => {
   if (usage.promptTokenCount === undefined && usage.candidatesTokenCount === undefined) return null;
   const prompt = usage.promptTokenCount ?? 0;
   const toolUsePrompt = usage.toolUsePromptTokenCount ?? 0;
-  const { input, cacheRead } = splitInclusiveInputTokens(prompt + toolUsePrompt, usage.cachedContentTokenCount, undefined);
-  // Thoughts are billed at the output rate, so the billable output is the sum
-  // of both buckets — the same inclusive convention the other protocols use
-  // for their reasoning tokens.
-  const output = (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0);
+  const { input, cacheRead } = splitInclusiveInputTokens(
+    prompt + toolUsePrompt,
+    usage.cachedContentTokenCount,
+    undefined,
+  );
+  const candidates = usage.candidatesTokenCount ?? 0;
+  const outputImage = Math.min(candidates, sumImageModalityTokens(usage.candidatesTokensDetails));
+  // Thoughts are billed at the text output rate, so the non-image billable
+  // output is the non-image candidate tokens plus thoughts — the same
+  // inclusive convention the other protocols use for reasoning tokens.
+  const output = (candidates - outputImage) + (usage.thoughtsTokenCount ?? 0);
   const tier = billableServiceTier(usage.serviceTier);
   return {
     input,
@@ -118,6 +142,7 @@ const billableUsageFromGeminiGenerateContentUsage = (
     cacheWrite: 0,
     cacheWrite1h: 0,
     output,
+    ...(outputImage > 0 ? { outputImage } : {}),
     ...(tier !== null ? { tier } : {}),
   };
 };

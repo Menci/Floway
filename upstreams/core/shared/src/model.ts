@@ -153,3 +153,9 @@ export const requireRerankTarget = (model: UpstreamModel): RerankTarget => {
   }
   return model.rerankTarget;
 };
+
+export const modelSupportsImageOutput = (
+  model: Pick<ModelMetadata, 'kind' | 'chat'>,
+): boolean =>
+  model.kind === 'image'
+  || (model.kind === 'chat' && (model.chat?.modalities?.output.includes('image') ?? false));
