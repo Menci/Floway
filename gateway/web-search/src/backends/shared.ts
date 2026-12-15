@@ -1,4 +1,4 @@
-import type { WebSearchBackendErrorCode, WebSearchBackendResult } from '../types.ts';
+import type { WebSearchBackendErrorCode } from '../types.ts';
 import { sleep } from '@floway-dev/platform';
 import { isJsonObject } from '@floway-dev/protocols/common';
 
@@ -36,7 +36,13 @@ export const httpStatusToErrorCode = (status: number): WebSearchBackendErrorCode
   return 'unavailable';
 };
 
-export type ValidatedWebSearchQuery = { type: 'ok'; query: string } | { type: 'error'; result: WebSearchBackendResult };
+export interface WebSearchBackendErrorResult {
+  type: 'error';
+  errorCode: WebSearchBackendErrorCode;
+  message?: string;
+}
+
+export type ValidatedWebSearchQuery = { type: 'ok'; query: string } | { type: 'error'; result: WebSearchBackendErrorResult };
 
 export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery => {
   const normalized = query.trim();
@@ -68,12 +74,14 @@ export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery =
 export const toWebSearchTextBlocks = (content: unknown): Array<{ type: 'text'; text: string }> =>
   typeof content === 'string' && content.trim().length > 0 ? [{ type: 'text', text: content.trim() }] : [];
 
-const parseIsoDateMs = (value: string | undefined): number | undefined => {
-  if (typeof value !== 'string') return undefined;
+const parseIsoDateMs = (value: string | undefined, field: 'publishedAfter' | 'publishedBefore'): number | undefined => {
+  if (value === undefined) return undefined;
   const trimmed = value.trim();
-  if (trimmed.length === 0) return undefined;
-  const ms = Date.parse(trimmed);
-  return Number.isFinite(ms) ? ms : undefined;
+  const ms = trimmed.length > 0 ? Date.parse(trimmed) : Number.NaN;
+  if (!Number.isFinite(ms)) {
+    throw new RangeError(`${field} must be a valid ISO 8601 date-time string: '${value}'.`);
+  }
+  return ms;
 };
 
 export type ResolvedWebSearchDateFilter =
@@ -85,12 +93,12 @@ export const resolveWebSearchDateFilter = (request: {
   readonly publishedBefore?: string | undefined;
   readonly recencyDays?: number | undefined;
 }): ResolvedWebSearchDateFilter | undefined => {
-  const afterMs = parseIsoDateMs(request.publishedAfter);
-  const beforeMs = parseIsoDateMs(request.publishedBefore);
-  if (
-    (afterMs !== undefined || beforeMs !== undefined)
-    && (afterMs === undefined || beforeMs === undefined || afterMs <= beforeMs)
-  ) {
+  const afterMs = parseIsoDateMs(request.publishedAfter, 'publishedAfter');
+  const beforeMs = parseIsoDateMs(request.publishedBefore, 'publishedBefore');
+  if (afterMs !== undefined && beforeMs !== undefined && afterMs > beforeMs) {
+    throw new RangeError('publishedAfter must not be later than publishedBefore.');
+  }
+  if (afterMs !== undefined || beforeMs !== undefined) {
     return {
       kind: 'range',
       ...(afterMs !== undefined ? { afterMs } : {}),

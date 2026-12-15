@@ -92,7 +92,7 @@ test('createJinaWebSearchBackend normalizes AssertionFailureError "no search res
   );
 });
 
-test('createJinaWebSearchBackend maps language to hl and supports image search via type=images', async () => {
+test('createJinaWebSearchBackend maps language to hl and supports searchImages via type=images', async () => {
   const capturedUrls: URL[] = [];
   await withMockedFetch(
     incoming => {
@@ -109,17 +109,15 @@ test('createJinaWebSearchBackend maps language to hl and supports image search v
     },
     async () => {
       const provider = createJinaWebSearchBackend('jina-test');
-      const result = await provider.search({
+      const result = await provider.searchImages({
         query: 'Tokyo Tower',
         language: 'zh-Hans-CN',
-        searchTypes: { web: false, images: true },
       });
 
       assertEquals(capturedUrls.length, 1);
       assertEquals(capturedUrls[0]!.searchParams.get('type'), 'images');
       assertEquals(capturedUrls[0]!.searchParams.get('hl'), 'zh-cn');
       if (result.type !== 'ok') throw new Error('expected ok');
-      assertEquals(result.results, []);
       assertEquals(result.images, [
         {
           imageUrl: 'https://img.example.com/tokyo.jpg',

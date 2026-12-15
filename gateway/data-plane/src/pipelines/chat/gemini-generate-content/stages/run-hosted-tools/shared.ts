@@ -13,31 +13,38 @@ import type {
   GeminiGenerateContentPayload,
 } from '@floway-dev/protocols/gemini-generate-content';
 
-export const errorMessage = (error: unknown): string =>
-  (error instanceof Error ? error.message : String(error));
-
 const abortedHostedToolReturn = (signal: AbortSignal): HostedToolExecutionReturn => ({
   aborted: true,
   ...(signal.reason === undefined ? {} : { reason: signal.reason }),
 });
 
+type SettledExecution =
+  | { readonly ok: true; readonly value: HostedToolExecutionReturn }
+  | { readonly ok: false; readonly error: unknown };
+
 // Starts hosted-tool I/O eagerly on dispatch so parallel server calls run concurrently.
 export const settleHostedToolExecution = (
   run: () => Promise<HostedToolExecutionReturn>,
-  onError: (error: unknown) => HostedToolExecutionReturn,
   signal: AbortSignal,
 ): (() => Promise<HostedToolExecutionReturn>) => {
   if (signal.aborted) {
     const aborted = Promise.resolve(abortedHostedToolReturn(signal));
     return () => aborted;
   }
-  const handleError = (error: unknown): HostedToolExecutionReturn =>
-    (signal.aborted ? abortedHostedToolReturn(signal) : onError(error));
-  const promise = run().then(
-    outcome => (signal.aborted && !('aborted' in outcome) ? abortedHostedToolReturn(signal) : outcome),
-    handleError,
+  const promise: Promise<SettledExecution> = run().then(
+    outcome => ({
+      ok: true,
+      value: signal.aborted && !('aborted' in outcome) ? abortedHostedToolReturn(signal) : outcome,
+    }),
+    error => (signal.aborted
+      ? { ok: true, value: abortedHostedToolReturn(signal) }
+      : { ok: false, error }),
   );
-  return () => promise;
+  return async () => {
+    const settled = await promise;
+    if (!settled.ok) throw settled.error;
+    return settled.value;
+  };
 };
 
 interface HostedToolReplayData {
@@ -183,8 +190,8 @@ const appendGroundingChunk = (
   chunks.push(chunk);
 };
 
-// Preserves existing chunk order before appending deduplicated incoming chunks
-// so distinct upstream `groundingSupports[].groundingChunkIndices` remain valid.
+// Preserves existing chunk order and indices verbatim so upstream
+// `groundingSupports[].groundingChunkIndices` remain valid.
 export const mergeGroundingMetadata = (
   existing: GeminiGenerateContentGroundingMetadata | undefined,
   incoming: {
@@ -202,7 +209,16 @@ export const mergeGroundingMetadata = (
   const webByUri = new Map<string, IndexedWebChunk>();
   const imageByUri = new Map<string, IndexedImageChunk>();
   for (const chunk of existing?.groundingChunks ?? []) {
-    appendGroundingChunk(chunks, webByUri, imageByUri, chunk);
+    const index = chunks.length;
+    chunks.push(chunk);
+    const web = chunk.web;
+    if (web !== undefined && typeof web.uri === 'string' && web.uri.length > 0 && !webByUri.has(web.uri)) {
+      webByUri.set(web.uri, { index, web });
+    }
+    const image = chunk.image;
+    if (image !== undefined && typeof image.imageUri === 'string' && image.imageUri.length > 0 && !imageByUri.has(image.imageUri)) {
+      imageByUri.set(image.imageUri, { index, image });
+    }
   }
   for (const chunk of incoming.groundingChunks) {
     appendGroundingChunk(chunks, webByUri, imageByUri, chunk);

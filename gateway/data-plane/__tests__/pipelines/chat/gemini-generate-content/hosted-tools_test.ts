@@ -17,10 +17,12 @@ import type {
   LocalWebSearchService,
   WebSearchBackendRequest,
   WebSearchBackendResult,
+  WebSearchImageBackendResult,
 } from '@floway-dev/gateway-web-search';
 import {
   createHostScope,
   createStream,
+  err,
   ok,
   type Result,
 } from '@floway-dev/pipeline';
@@ -28,6 +30,7 @@ import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
+  parseJSONWithRawNumbers,
   serializeSseFrame,
   type HttpRequestBody,
   type TextValue,
@@ -90,10 +93,12 @@ type WebSearchFetchPageResult = Awaited<ReturnType<LocalWebSearchService['fetchP
 
 const makeLocalWebSearchStub = (opts: {
   readonly search: (req: WebSearchBackendRequest) => Promise<WebSearchBackendResult>;
+  readonly searchImages?: (req: WebSearchBackendRequest) => Promise<WebSearchImageBackendResult>;
   readonly fetchPage?: (req: WebSearchFetchPageRequest) => Promise<WebSearchFetchPageResult>;
 }): LocalWebSearchService => {
+  const searchImagesFn = opts.searchImages ?? (async () => ({ type: 'ok' as const, images: [] }));
   const fetchPageFn = opts.fetchPage ?? (async () => ({ type: 'ok' as const, pages: [], failures: [] }));
-  const impl = { search: opts.search, fetchPage: fetchPageFn };
+  const impl = { search: opts.search, searchImages: searchImagesFn, fetchPage: fetchPageFn };
   return {
     loadConfig: async () => {
       throw new Error('loadConfig not expected');
@@ -104,6 +109,7 @@ const makeLocalWebSearchStub = (opts: {
       impl,
     }),
     search: async ({ request }) => await opts.search(request),
+    searchImages: async ({ request }) => await searchImagesFn(request),
     fetchPage: async ({ request }) => await fetchPageFn(request),
     createSession: () => {
       throw new Error('createSession not expected');
@@ -261,7 +267,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           toolConfig: {
             retrievalConfig: {
               languageCode: 'ja-JP',
-              latLng: { latitude: 35.6762, longitude: 139.6503 },
+              latLng: parseJSONWithRawNumbers('{"latitude":35.0,"longitude":139.6503}'),
             },
           },
         }),
@@ -274,7 +280,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(searchCalls[0]?.publishedBefore).toBe('2026-12-31T23:59:59Z');
       expect(searchCalls[0]?.language).toBe('ja-JP');
       expect(searchCalls[0]?.userLocation).toEqual({
-        coordinates: { latitude: 35.6762, longitude: 139.6503 },
+        coordinates: { latitude: 35, longitude: 139.6503 },
       });
 
       const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
@@ -538,15 +544,17 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
     ]);
 
-    const searchCalls: WebSearchBackendRequest[] = [];
+    const imageSearchCalls: WebSearchBackendRequest[] = [];
     const services: GatewayServices = {
       ...env.services,
       localWebSearch: makeLocalWebSearchStub({
-        search: async req => {
-          searchCalls.push(req);
+        search: async () => {
+          throw new Error('web search should not be called for imageSearch-only request');
+        },
+        searchImages: async req => {
+          imageSearchCalls.push(req);
           return {
             type: 'ok',
-            results: [],
             images: [{
               imageUrl: 'https://cdn.example.com/eiffel.jpg',
               sourceUrl: 'https://paris.example.com/eiffel',
@@ -608,10 +616,9 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         }),
       });
       expect(res.status).toBe(200);
-      expect(searchCalls).toHaveLength(1);
-      expect(searchCalls[0]).toMatchObject({
+      expect(imageSearchCalls).toHaveLength(1);
+      expect(imageSearchCalls[0]).toMatchObject({
         query: 'Eiffel Tower night',
-        searchTypes: { web: false, images: true },
       });
       const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
       expect(body.candidates?.[0]?.groundingMetadata).toEqual({
@@ -939,6 +946,76 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       controller.abort('client_disconnected');
       await pending;
       expect(searchAborted).toBe(true);
+    });
+  });
+
+  it('propagates unexpected backend resolution failures and incomplete upstream streams', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
+    ]);
+
+    const brokenServices: GatewayServices = {
+      ...env.services,
+      localWebSearch: {
+        ...makeLocalWebSearchStub({ search: async () => ({ type: 'ok', results: [] }) }),
+        resolveBackend: async () => {
+          throw new Error('corrupt search config in database');
+        },
+      },
+    };
+
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              id: 'err_1',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'deepseek-v4.1-flash',
+              choices: [{
+                index: 0,
+                delta: {
+                  role: 'assistant',
+                  tool_calls: [{ index: 0, id: 'call_e', type: 'function', function: { name: 'google_search', arguments: '{"queries":["boom"]}' } }],
+                },
+                finish_reason: 'tool_calls',
+              }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      await expect(runGeminiHttpEntry(brokenServices, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Search' }] }],
+          tools: [{ googleSearch: {} }],
+        }),
+      })).rejects.toThrow('corrupt search config in database');
+    });
+
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield err({ kind: 'parse', message: 'malformed upstream chunk' });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runGeminiHttpEntry(env.services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Search' }] }],
+          tools: [{ googleSearch: {} }],
+        }),
+      });
+      expect(res.status).toBe(502);
+      expect(res.bodyText).toContain('malformed upstream chunk');
     });
   });
 });

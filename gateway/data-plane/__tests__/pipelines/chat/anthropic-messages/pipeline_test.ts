@@ -404,6 +404,7 @@ describe('chat/anthropic-messages pipeline', () => {
           backend: 'tavily' as const,
           impl: {
             search: async () => ({ type: 'ok' as const, results: [] }),
+            searchImages: async () => ({ type: 'ok' as const, images: [] }),
             fetchPage: async () => ({ type: 'error' as const, errorCode: 'unavailable' as const }),
           },
         }),

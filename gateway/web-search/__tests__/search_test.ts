@@ -8,6 +8,7 @@ import { assertEquals } from '@floway-dev/test-utils';
 
 const stubUpstream = (search: WebSearchBackend['search']): WebSearchBackend => ({
   search,
+  searchImages: () => Promise.reject(new Error('searchImages should not be called from search test')),
   fetchPage: () => Promise.reject(new Error('fetchPage should not be called from search test')),
 });
 

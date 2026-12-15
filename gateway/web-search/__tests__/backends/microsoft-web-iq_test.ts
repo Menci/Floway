@@ -80,7 +80,7 @@ test('createMicrosoftWebIqWebSearchBackend forwards language, coordinates, fresh
     },
     async () => {
       const provider = createMicrosoftWebIqWebSearchBackend('ms-test');
-      const result = await provider.search({
+      const sharedRequest = {
         query: 'Mount Fuji',
         language: 'ja-JP',
         publishedAfter: '2025-01-01T00:00:00.000Z',
@@ -89,8 +89,11 @@ test('createMicrosoftWebIqWebSearchBackend forwards language, coordinates, fresh
           country: 'JP',
           coordinates: { latitude: 35.3606, longitude: 138.7274 },
         },
-        searchTypes: { web: true, images: true },
-      });
+      };
+      const [webResult, imageResult] = await Promise.all([
+        provider.search(sharedRequest),
+        provider.searchImages(sharedRequest),
+      ]);
 
       const webCall = captured.find(c => c.url === 'https://api.microsoft.ai/v3/search/web');
       const imgCall = captured.find(c => c.url === 'https://api.microsoft.ai/v3/search/images');
@@ -100,9 +103,10 @@ test('createMicrosoftWebIqWebSearchBackend forwards language, coordinates, fresh
       assertEquals(imgCall?.body.language, 'ja');
       assertEquals(imgCall?.body.region, 'JP');
       assertEquals(imgCall?.body.maxResults, 10);
-      if (result.type !== 'ok') throw new Error('expected ok');
-      assertEquals(result.results.length, 1);
-      assertEquals(result.images, [
+      if (webResult.type !== 'ok') throw new Error('expected web ok');
+      if (imageResult.type !== 'ok') throw new Error('expected image ok');
+      assertEquals(webResult.results.length, 1);
+      assertEquals(imageResult.images, [
         {
           imageUrl: 'https://cdn.example.com/fuji.jpg',
           sourceUrl: 'https://japan.example.com/fuji',

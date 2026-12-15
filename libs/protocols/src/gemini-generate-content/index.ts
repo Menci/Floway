@@ -1,6 +1,7 @@
 import type { TextValue } from '../common/lazy-text.ts';
 
-// Developer REST wire types; SDK-only and Vertex-only configuration stay outside this contract.
+// Gemini Developer REST wire types plus shared Vertex AI GenerateContent extensions
+// (such as `labels`, `googleSearch.excludeDomains`, and `groundingChunks[].web.domain`).
 // https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
 // https://github.com/googleapis/js-genai/blob/ca5690c0999f499f69bb69ea6187ef29d26ddfef/src/types.ts
 

@@ -3,7 +3,6 @@ import type { HostedToolRegistration } from './index.ts';
 import {
   buildHostedToolExecutionResult,
   createHostedToolHistoryExpander,
-  errorMessage,
   hasServerToolInvocationHistory,
   mergeGroundingMetadata,
   settleHostedToolExecution,
@@ -13,8 +12,9 @@ import {
   normalizeDomainEntry,
   truncatePreservingCodePoints,
   type WebSearchBackendResult,
+  type WebSearchImageBackendResult,
 } from '@floway-dev/gateway-web-search';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject, readFiniteJsonNumber } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentCandidate,
   GeminiGenerateContentFunctionDeclaration,
@@ -187,11 +187,10 @@ const validateAndExtractGoogleSearchConfig = (
   const language = typeof retrievalConfig?.languageCode === 'string' && retrievalConfig.languageCode.trim().length > 0
     ? retrievalConfig.languageCode.trim()
     : undefined;
-  const coordinates = typeof retrievalConfig?.latLng?.latitude === 'number'
-    && typeof retrievalConfig?.latLng?.longitude === 'number'
-    && Number.isFinite(retrievalConfig.latLng.latitude)
-    && Number.isFinite(retrievalConfig.latLng.longitude)
-    ? { latitude: retrievalConfig.latLng.latitude, longitude: retrievalConfig.latLng.longitude }
+  const latitude = readFiniteJsonNumber(retrievalConfig?.latLng?.latitude);
+  const longitude = readFiniteJsonNumber(retrievalConfig?.latLng?.longitude);
+  const coordinates = latitude !== undefined && longitude !== undefined
+    ? { latitude, longitude }
     : undefined;
 
   return {
@@ -362,7 +361,7 @@ const renderWebQueryResult = (
 
 const renderImageQueryResult = (
   query: string,
-  result: WebSearchBackendResult,
+  result: WebSearchImageBackendResult,
 ): {
   readonly entry: Record<string, unknown>;
   readonly chunks: GeminiGenerateContentGroundingChunk[];
@@ -377,13 +376,12 @@ const renderImageQueryResult = (
     };
   }
   const chunks: GeminiGenerateContentGroundingChunk[] = [];
-  const images = (result.images ?? []).map(item => {
-    const domain = item.domain ?? extractUrlHostname(item.sourceUrl ?? item.imageUrl);
+  const images = result.images.map(item => {
     chunks.push({
       image: {
         imageUri: item.imageUrl,
         ...(item.sourceUrl !== undefined ? { sourceUri: item.sourceUrl } : {}),
-        ...(domain !== undefined ? { domain } : {}),
+        ...(item.domain !== undefined ? { domain: item.domain } : {}),
         ...(item.title !== undefined ? { title: item.title } : {}),
       },
     });
@@ -448,6 +446,8 @@ export const googleSearchHostedTool: HostedToolRegistration = ({ payload, model 
         const { signal } = producer;
         const slotId = call.id ?? `gs_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
+        const fallbackToolCallArgs = isJsonObject(call.args) ? call.args : {};
+
         if (loopState.iterationCount > ITERATION_CAP) {
           const limitPayload = {
             error: `Web search iteration limit (${ITERATION_CAP}) reached. Summarize what you have already found and answer the user directly.`,
@@ -456,7 +456,7 @@ export const googleSearchHostedTool: HostedToolRegistration = ({ payload, model 
             id: slotId,
             run: async () => buildHostedToolExecutionResult({
               toolType: 'GOOGLE_SEARCH_WEB',
-              toolCallArgs: call.args ?? {},
+              toolCallArgs: fallbackToolCallArgs,
               response: limitPayload,
               toolResponse: limitPayload,
             }),
@@ -470,7 +470,7 @@ export const googleSearchHostedTool: HostedToolRegistration = ({ payload, model 
             id: slotId,
             run: async () => buildHostedToolExecutionResult({
               toolType: 'GOOGLE_SEARCH_WEB',
-              toolCallArgs: call.args ?? {},
+              toolCallArgs: fallbackToolCallArgs,
               response: invalidPayload,
               toolResponse: invalidPayload,
             }),
@@ -502,28 +502,29 @@ export const googleSearchHostedTool: HostedToolRegistration = ({ payload, model 
             const configured = await producer.services.localWebSearch.resolveBackend();
             if (configured.type === 'enabled') {
               const apiKeyId = producer.services.auth.apiKey.id;
-              const runQueries = (
-                queries: readonly string[],
-                searchTypes: { readonly web: boolean; readonly images: boolean },
-              ) => Promise.all(
-                queries.map(async query => ({
-                  query,
-                  result: await producer.services.localWebSearch.search({
-                    backend: configured.impl,
-                    backendName: configured.backend,
-                    keyId: apiKeyId,
-                    request: {
-                      query,
-                      ...sharedRequestOptions,
-                      searchTypes,
-                    },
-                  }),
-                })),
-              );
-
               const [webResults, imageResults] = await Promise.all([
-                runQueries(webQueries, { web: true, images: false }),
-                runQueries(imageQueries, { web: false, images: true }),
+                Promise.all(
+                  webQueries.map(async query => ({
+                    query,
+                    result: await producer.services.localWebSearch.search({
+                      backend: configured.impl,
+                      backendName: configured.backend,
+                      keyId: apiKeyId,
+                      request: { query, ...sharedRequestOptions },
+                    }),
+                  })),
+                ),
+                Promise.all(
+                  imageQueries.map(async query => ({
+                    query,
+                    result: await producer.services.localWebSearch.searchImages({
+                      backend: configured.impl,
+                      backendName: configured.backend,
+                      keyId: apiKeyId,
+                      request: { query, ...sharedRequestOptions },
+                    }),
+                  })),
+                ),
               ]);
 
               const renderedWeb = webResults.map(({ query, result }) => renderWebQueryResult(query, result));
@@ -549,16 +550,6 @@ export const googleSearchHostedTool: HostedToolRegistration = ({ payload, model 
               ? 'Web search is not enabled in Floway search settings.'
               : `Configured web search backend '${configured.backend}' is missing its API credential.`;
             const errorPayload = { error: message };
-            return buildHostedToolExecutionResult({
-              toolType: 'GOOGLE_SEARCH_WEB',
-              toolCallArgs,
-              response: errorPayload,
-              toolResponse: errorPayload,
-              commitMetadata: recordMetadata(),
-            });
-          },
-          error => {
-            const errorPayload = { error: `Web search failed: ${errorMessage(error)}` };
             return buildHostedToolExecutionResult({
               toolType: 'GOOGLE_SEARCH_WEB',
               toolCallArgs,
