@@ -137,6 +137,25 @@ describe('SettingsExpander', () => {
     expect(scrollBySpy).not.toHaveBeenCalled();
   });
 
+  it('keeps the track minimum at zero so collapsed content cannot prop the expander open', () => {
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <SettingsExpander header="Options">
+          <input aria-label="Option" />
+        </SettingsExpander>
+      </FluentProvider>,
+    );
+    const disclosure = screen.getByRole('button', { name: 'Options' });
+    const frame = screen.getByLabelText('Option').closest<HTMLElement>('[inert]')!;
+    expect(getComputedStyle(frame).gridTemplateRows).toBe('minmax(0, 0fr)');
+    fireEvent.click(disclosure);
+    expect(frame.hasAttribute('inert')).toBe(false);
+    expect(getComputedStyle(frame).gridTemplateRows).toBe('minmax(0, 1fr)');
+    fireEvent.click(disclosure);
+    expect(frame.hasAttribute('inert')).toBe(true);
+    expect(getComputedStyle(frame).gridTemplateRows).toBe('minmax(0, 0fr)');
+  });
+
   it('does not scroll on initial mount when defaultOpen is true', () => {
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
       cb(0);
