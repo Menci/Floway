@@ -1,82 +1,17 @@
 import {
-  internalDebugErrorFields,
-  toInternalDebugError,
-  type InternalDebugError,
-} from '../../../../shared/internal-error.ts';
-import {
   bufferedBodyText,
-  jsonErrorHttpResponse,
   protocolError,
-  type HostErrorRenderer,
   type HttpOperationError,
   type RenderedHttpError,
 } from '../../../common/index.ts';
+import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
 import { deleteHeader, type Err } from '@floway-dev/pipeline';
 import {
-  geminiGenerateContentStatusForHttpStatus,
   googleRpcHttpStatusCode,
   type GeminiGenerateContentErrorResponse,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { TranslateInputError } from '@floway-dev/translate';
 import type { OperationError } from '@floway-dev/upstream';
-
-const gatewayErrorStatus = (status: number): string =>
-  geminiGenerateContentStatusForHttpStatus(status) ?? 'INTERNAL';
-
-export const geminiGenerateContentRpcErrorPayload = (
-  status: number,
-  message: string,
-  extension?: Record<string, unknown>,
-): GeminiGenerateContentErrorResponse => {
-  const code = googleRpcHttpStatusCode(status);
-  return {
-    error: {
-      code,
-      message,
-      status: gatewayErrorStatus(code),
-      ...(extension === undefined
-        ? {}
-        : { details: [{ '@type': 'type.googleapis.com/google.protobuf.Struct', value: extension }] }),
-    },
-  };
-};
-
-// ProtoJSON Any encodes the well-known Struct's arbitrary JSON under value.
-// https://protobuf.dev/programming-guides/json/#any
-// https://github.com/googleapis/googleapis/blob/e09e85d32ca349e1b205514a412817a7692595c6/google/rpc/error_details.proto#L97-L104
-export const internalGeminiGenerateContentErrorPayload = (
-  status: number,
-  error: InternalDebugError,
-): GeminiGenerateContentErrorResponse => {
-  const code = googleRpcHttpStatusCode(status);
-  const { stack, ...fields } = internalDebugErrorFields(error);
-  return {
-    error: {
-      code,
-      message: error.message,
-      status: gatewayErrorStatus(code),
-      details: [
-        ...(stack === undefined
-          ? []
-          : [{ '@type': 'type.googleapis.com/google.rpc.DebugInfo', stackEntries: stack.split('\n') }]),
-        { '@type': 'type.googleapis.com/google.protobuf.Struct', value: { type: error.type, ...fields } },
-      ],
-    },
-  };
-};
-
-export const renderGeminiGenerateContentHostError: HostErrorRenderer = error => {
-  switch (error.kind) {
-  case 'panic': {
-    const payload = internalGeminiGenerateContentErrorPayload(500, toInternalDebugError(error.error));
-    return jsonErrorHttpResponse(payload.error.code, payload);
-  }
-  case 'authorization_failed': {
-    const payload = geminiGenerateContentRpcErrorPayload(error.failure.status, error.failure.message);
-    return jsonErrorHttpResponse(payload.error.code, payload);
-  }
-  }
-};
 
 export const geminiGenerateContentGatewayError = (
   status: number,
@@ -84,7 +19,7 @@ export const geminiGenerateContentGatewayError = (
   extension?: Record<string, unknown>,
 ): Err<OperationError<GeminiGenerateContentErrorResponse>> => protocolError(
   googleRpcHttpStatusCode(status),
-  geminiGenerateContentRpcErrorPayload(status, message, extension),
+  geminiRpcErrorPayload(status, message, extension),
 );
 
 export const geminiGenerateContentInputError = (
@@ -132,7 +67,7 @@ const renderGeminiGenerateContentHttpErrorBody = (
   const snippet = bufferedBodyText(error.body).trim();
   return {
     status,
-    body: geminiGenerateContentRpcErrorPayload(
+    body: geminiRpcErrorPayload(
       status,
       snippet || 'Upstream Gemini generateContent request failed.',
     ),

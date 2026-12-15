@@ -9,6 +9,7 @@ const { Field, Option } = fluentComponents;
 const PROTOCOL_LABELS: Record<DecisionProtocol, string> = {
   'typesafe-systemone': 'System One',
   'openai-decisions': 'OpenAI Decisions',
+  'gemini-decisions': 'Gemini Decisions',
 };
 
 export function DecisionTargetEditor({ onChange, readOnly, value }: {

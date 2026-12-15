@@ -63,6 +63,7 @@ export const apiDocsEndpoints = [
 
   endpoint('typesafeSystemOne', { group: 'decision', name: 'typesafeSystemOne', docs: 'https://docs.typesafe.ai/api' }),
   endpoint('openAiDecisions', { group: 'decision', name: 'openAiDecisions', docs: 'https://developers.openai.com/api/docs/guides/decisions' }),
+  endpoint('geminiDecisions', { group: 'decision', name: 'geminiDecisions', docs: 'https://aistudio.google.com/docs/decisions-api' }),
 
   endpoint('alphaSearch', { group: 'search', name: 'codexSearch', docs: codexSearchDocs }),
 ] satisfies readonly ApiDocsEndpoint[];

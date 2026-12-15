@@ -27,6 +27,7 @@ import {
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
+import { parseDecisionRequest } from '@floway-dev/translate/decision';
 import {
   operationOk,
   OPERATION_RESPONSE,
@@ -204,6 +205,51 @@ describe('vertexUpstreamRegistration', () => {
       systemInstruction: GEMINI_BODY.systemInstruction,
       generationConfig: GEMINI_BODY.generationConfig,
     });
+  });
+
+  test('decision posts the Gemini Decisions body to the location decisions collection and decodes the canonical response', async () => {
+    const payload = parseDecisionRequest('openai-decisions', {
+      model: 'gpt-6-luna',
+      input: 'The API returns 500.',
+      questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+    }).request;
+
+    for (const [location, url] of [
+      ['global', 'https://aiplatform.googleapis.com/v1beta1/projects/my-project/locations/global/decisions'],
+      ['us', 'https://aiplatform.us.rep.googleapis.com/v1beta1/projects/my-project/locations/us/decisions'],
+      ['us-east5', 'https://us-east5-aiplatform.googleapis.com/v1beta1/projects/my-project/locations/us-east5/decisions'],
+    ] as const) {
+      const { record, snapshot, services } = setup({ location });
+      const decisionModel = projectVertexModels(record, [
+        { kind: 'decision', upstreamModelId: 'gemini-decision-1', endpoints: { decision: {} } },
+      ])[0]!;
+      expect(decisionModel.decisionTarget).toEqual({ protocol: 'gemini-decisions' });
+
+      const { fetcher, api } = recordingFetcher(() => jsonResponse({
+        answers: { is_bug: { type: 'noul', noul: 0.92, confidence: 0.92 } },
+        usage: { total_input_tokens: 56, total_output_tokens: 0 },
+      }));
+
+      const { response } = await runPipeline(
+        vertexPipelines.decision,
+        { upstream: snapshot(), model: decisionModel, payload },
+        services(fetcher),
+      );
+
+      expect(api[0]!.url).toBe(url);
+      expect(JSON.parse(api[0]!.body)).toEqual({
+        model: 'gemini-decision-1',
+        input: 'The API returns 500.',
+        questions: { is_bug: { type: 'noul', instructions: 'Is this a bug?' } },
+      });
+      expect(response.response.ok).toBe(true);
+      if (response.response.ok) {
+        expect(response.response.value.body).toMatchObject({
+          answers: [{ type: 'noul', name: 'is_bug', noul: 0.92 }],
+          usage: { inputTokens: 56, outputTokens: 0 },
+        });
+      }
+    }
   });
 
   test('anthropicMessages sends model in path, forwards anthropic-beta, omits model from wire body, and streams events', async () => {

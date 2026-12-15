@@ -180,7 +180,7 @@ export interface ProtocolOpMap {
   readonly decision: {
     readonly request: { payload: CanonicalDecisionRequest };
     readonly response: CanonicalDecisionResponse;
-    readonly error: OpenAIErrorBodyEx | Record<string, unknown>;
+    readonly error: OpenAIErrorBodyEx | GeminiGenerateContentErrorResponse;
   };
   readonly alphaSearch: {
     readonly request: { payload: OpenAIAlphaSearchPayload };

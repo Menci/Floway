@@ -7,6 +7,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../../common/index.ts';
+import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
 import { anthropicMessagesCountTokensTarget } from '../../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
@@ -20,7 +21,6 @@ import {
 import {
   geminiGenerateContentMissingModelError,
   geminiGenerateContentRoutingUnavailableError,
-  geminiGenerateContentRpcErrorPayload,
   geminiGenerateContentUnsupportedModelError,
 } from '../lib/errors.ts';
 import { geminiGenerateContentCountTokensTarget } from '../target.ts';
@@ -34,7 +34,7 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const encodeGeminiGenerateContentCountTokensResponseStage = createEncodeProtocolResponseStage({
   name: 'gateway:gemini-generate-content-count-tokens:encode-protocol-response',
-  wrapNonJson: (text, status) => geminiGenerateContentRpcErrorPayload(
+  wrapNonJson: (text, status) => geminiRpcErrorPayload(
     status,
     text.trim() || 'Upstream token counting request failed.',
   ),

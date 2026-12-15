@@ -11,6 +11,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
+import { renderGeminiHostError } from '../../common/lib/gemini-errors.ts';
 import {
   openaiImagesEditsTarget,
   openaiImagesGenerationsTarget,
@@ -36,7 +37,6 @@ import {
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentUnsupportedModelError,
   operationErrorToGeminiGenerateContentErrorEvent,
-  renderGeminiGenerateContentHostError,
 } from './lib/errors.ts';
 import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
 import { collectGeminiGenerateContentStreamStage } from './stages/collect-stream.ts';
@@ -158,5 +158,5 @@ export const geminiGenerateContentRoute = defineHttpRoute(
       }),
     ],
   }),
-  renderGeminiGenerateContentHostError,
+  renderGeminiHostError(() => 500),
 );

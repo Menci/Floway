@@ -5,7 +5,7 @@ import {
   type GatewayServices,
   type StreamCollector,
 } from '../../../common/index.ts';
-import { internalGeminiGenerateContentErrorPayload } from '../lib/errors.ts';
+import { internalGeminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
 import { ok } from '@floway-dev/pipeline';
 import { eventFrame } from '@floway-dev/protocols/common';
 import {
@@ -105,6 +105,6 @@ export const collectGeminiGenerateContentStreamStage = createCollectStreamStage(
   createCollector: createGeminiGenerateContentCollector,
   renderStreamError: cause => protocolError(
     502,
-    internalGeminiGenerateContentErrorPayload(502, toInternalDebugError(cause)),
+    internalGeminiRpcErrorPayload(502, toInternalDebugError(cause)),
   ),
 });

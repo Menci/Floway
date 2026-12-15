@@ -1,4 +1,3 @@
-import { toInternalDebugError } from '../../shared/internal-error.ts';
 import { tokenUsage } from '../../shared/metering/usage.ts';
 import {
   createDispatchUpstreamStage,
@@ -12,18 +11,15 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  jsonErrorHttpResponse,
-  panicHttpStatus,
   runFailoverStage,
   usageEntryFromTokenUsage,
-  type HostErrorRenderer,
 } from '../common/index.ts';
 import {
-  localApiError,
-  renderOpenAIHostError,
-  openaiUnsupportedUpstreamError,
-  wrapNonJsonApiError,
-} from '../common/lib/openai-errors.ts';
+  decisionGatewayError,
+  decisionUnsupportedUpstreamError,
+  decisionWrapNonJsonError,
+  renderDecisionHostError,
+} from './lib/errors.ts';
 import { createFilterDecisionCandidatesStage } from './stages/filter-candidates.ts';
 import { createParseDecisionHttpStage } from './stages/parse-http.ts';
 import { createTranslateDecisionStage } from './stages/translate-response.ts';
@@ -34,7 +30,6 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  openaiErrorBody,
   splitInclusiveInputTokens,
 } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
@@ -69,72 +64,61 @@ const decisionTokenUsage = (usage: DecisionUsage): TokenUsage | null => {
   });
 };
 
-const decisionTarget = compose({
-  name: 'gateway:decision:target',
-  spaces: [gatewaySpace, protocolOpSpaces.decision],
-  request: GATEWAY_TARGET_REQUEST,
-  response: GATEWAY_CORE_RESPONSE,
-  stages: [
-    createRecordMeteringStage('decision', {
-      operation: 'decision',
-      usage: {
-        extractFromResult: (result, ctx) => [
-          usageEntryFromTokenUsage(ctx.identity, decisionTokenUsage(result.usage)),
-        ],
-      },
-    }),
-    createDispatchUpstreamStage('decision', {
-      unsupportedUpstreamError: openaiUnsupportedUpstreamError('decision'),
-    }),
-  ],
-});
-
-const renderTypesafeSystemOneHostError: HostErrorRenderer = error => {
-  switch (error.kind) {
-  case 'panic':
-    return jsonErrorHttpResponse(panicHttpStatus(error.error), { error: toInternalDebugError(error.error) });
-  case 'authorization_failed':
-    return jsonErrorHttpResponse(
-      error.failure.status,
-      openaiErrorBody(error.failure.message, 'authentication_error', { code: error.failure.reason }),
-    );
-  }
-};
-
-const createDecisionRoute = (sourceProtocol: DecisionProtocol) => defineHttpRoute(
-  compose({
-    name: `gateway:decision:${sourceProtocol}`,
-    spaces: [gatewaySpace, decisionRenderedSpace],
-    request: INBOUND_HTTP_REQUEST,
-    response: INBOUND_HTTP_RESPONSE,
+const createDecisionRoute = (sourceProtocol: DecisionProtocol) => {
+  const decisionTarget = compose({
+    name: `gateway:decision:${sourceProtocol}:target`,
+    spaces: [gatewaySpace, protocolOpSpaces.decision],
+    request: GATEWAY_TARGET_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createParseDecisionHttpStage(sourceProtocol),
-      encodeHttpStage,
-      createEncodeProtocolResponseStage({
-        name: `gateway:decision:${sourceProtocol}:encode-protocol-response`,
-        wrapNonJson: wrapNonJsonApiError,
+      createRecordMeteringStage('decision', {
+        operation: 'decision',
+        usage: {
+          extractFromResult: (result, ctx) => [
+            usageEntryFromTokenUsage(ctx.identity, decisionTokenUsage(result.usage)),
+          ],
+        },
       }),
-      createResolveCandidatesStage({
-        kind: 'decision',
-        supports: candidate =>
-          candidate.model.endpoints.decision !== undefined
-          && candidate.model.decisionTarget !== undefined,
-        missingModelError: modelId =>
-          localApiError(404, `Model ${modelId} is not available on any configured upstream.`),
-        unsupportedModelError: modelId =>
-          localApiError(400, `Model ${modelId} does not support decision.`),
-      }),
-      createFilterDecisionCandidatesStage(sourceProtocol),
-      runFailoverStage,
-      createTranslateDecisionStage(sourceProtocol).to({
-        target: decisionTarget,
+      createDispatchUpstreamStage('decision', {
+        unsupportedUpstreamError: decisionUnsupportedUpstreamError(sourceProtocol),
       }),
     ],
-  }),
-  sourceProtocol === 'openai-decisions'
-    ? renderOpenAIHostError
-    : renderTypesafeSystemOneHostError,
-);
+  });
+
+  return defineHttpRoute(
+    compose({
+      name: `gateway:decision:${sourceProtocol}`,
+      spaces: [gatewaySpace, decisionRenderedSpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [
+        createParseDecisionHttpStage(sourceProtocol),
+        encodeHttpStage,
+        createEncodeProtocolResponseStage({
+          name: `gateway:decision:${sourceProtocol}:encode-protocol-response`,
+          wrapNonJson: decisionWrapNonJsonError(sourceProtocol),
+        }),
+        createResolveCandidatesStage({
+          kind: 'decision',
+          supports: candidate =>
+            candidate.model.endpoints.decision !== undefined
+            && candidate.model.decisionTarget !== undefined,
+          missingModelError: modelId =>
+            decisionGatewayError(sourceProtocol, 404, `Model ${modelId} is not available on any configured upstream.`),
+          unsupportedModelError: modelId =>
+            decisionGatewayError(sourceProtocol, 400, `Model ${modelId} does not support decision.`),
+        }),
+        createFilterDecisionCandidatesStage(sourceProtocol),
+        runFailoverStage,
+        createTranslateDecisionStage(sourceProtocol).to({
+          target: decisionTarget,
+        }),
+      ],
+    }),
+    renderDecisionHostError(sourceProtocol),
+  );
+};
 
 export const typesafeSystemOneRoute = createDecisionRoute('typesafe-systemone');
 export const openAiDecisionsRoute = createDecisionRoute('openai-decisions');
+export const geminiDecisionsRoute = createDecisionRoute('gemini-decisions');

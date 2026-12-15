@@ -4,6 +4,11 @@ import type { ModelValidationIssue, UpstreamTranslator } from '@floway-dev/upstr
 
 const stripInlineCode = (text: string): string => text.replace(/`([^`]+)`/g, '$1');
 
+// A decision model names itself in the Decisions API body, where a publisher
+// prefix has no meaning, and is served by the decision endpoint alone.
+const isVertexDecisionModel = (model: UpstreamModelConfig): boolean =>
+  model.kind === 'decision' && model.endpoints.decision !== undefined && Object.keys(model.endpoints).length === 1;
+
 export const validateVertexManualModel = (
   model: UpstreamModelConfig,
   hasUpstreamModelId: boolean,
@@ -13,10 +18,14 @@ export const validateVertexManualModel = (
   if (hasUpstreamModelId && !validVertexId) {
     issues.push({ field: 'upstreamModelId', message: 'upstreamVendors.vertex.modelsEditor.vertexModelIdInvalid' });
   }
-  if (model.kind !== 'chat') {
-    issues.push({ field: 'configuration', message: 'upstreamVendors.vertex.modelsEditor.vertexChatOnly' });
+  if (model.kind !== 'chat' && model.kind !== 'decision') {
+    issues.push({ field: 'configuration', message: 'upstreamVendors.vertex.modelsEditor.vertexModelKinds' });
   } else if (Object.keys(model.endpoints).some(key => !isVertexEndpointKey(key))) {
     issues.push({ field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexEndpointsInvalid' });
+  } else if (model.kind === 'decision' && !isVertexDecisionModel(model)) {
+    issues.push({ field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionEndpoints' });
+  } else if (model.kind === 'decision' && validVertexId && model.upstreamModelId.includes('/')) {
+    issues.push({ field: 'upstreamModelId', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionModelId' });
   } else if (model.endpoints.anthropicMessages !== undefined && validVertexId && !isAnthropicVertexModelId(model.upstreamModelId)) {
     issues.push({ field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexAnthropicPublisher' });
   }
@@ -36,11 +45,16 @@ const vertexModelError = (
   if (!isValidVertexModelId(model.upstreamModelId)) {
     return itemError('upstreamModelId', t('upstreamVendors.vertex.modelsEditor.vertexModelIdInvalid'));
   }
-  if (model.kind !== 'chat') {
-    return itemError('kind', t('upstreamVendors.vertex.modelsEditor.vertexChatOnly'));
+  if (model.kind !== 'chat' && model.kind !== 'decision') {
+    return itemError('kind', t('upstreamVendors.vertex.modelsEditor.vertexModelKinds'));
   }
   if (Object.keys(model.endpoints).some(key => !isVertexEndpointKey(key))) {
     return itemError('endpoints', t('upstreamVendors.vertex.modelsEditor.vertexEndpointsInvalid'));
+  }
+  if (model.kind === 'decision') {
+    if (!isVertexDecisionModel(model)) return itemError('endpoints', t('upstreamVendors.vertex.modelsEditor.vertexDecisionEndpoints'));
+    if (model.upstreamModelId.includes('/')) return itemError('upstreamModelId', t('upstreamVendors.vertex.modelsEditor.vertexDecisionModelId'));
+    return null;
   }
   if (model.endpoints.anthropicMessages !== undefined && !isAnthropicVertexModelId(model.upstreamModelId)) {
     return itemError('endpoints', t('upstreamVendors.vertex.modelsEditor.vertexAnthropicPublisher'));

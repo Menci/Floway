@@ -4,12 +4,14 @@ import { createDataPlaneAuthMiddleware, servePipelineHttp } from './hosts/http.t
 import { servePipelineWebSocket } from './hosts/websocket.ts';
 import { serveGeminiModelInfo } from './models/gemini.ts';
 import { isGeminiClient, serveModels } from './models/http.ts';
-import { renderGeminiGenerateContentHostError } from './pipelines/chat/gemini-generate-content/lib/errors.ts';
 import type { CompiledGatewayHttpRoute, HostErrorRenderer } from './pipelines/common/index.ts';
+import { renderGeminiHostError } from './pipelines/common/lib/gemini-errors.ts';
 import { renderOpenAIHostError } from './pipelines/common/lib/openai-errors.ts';
 import { getCompiledDataPlane } from './pipelines/compiled.ts';
 import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/gateway-contracts';
 import type { AuthedContext, AuthVars } from '@floway-dev/gateway-runtime';
+
+const geminiGenerateContentHostError = renderGeminiHostError(() => 500);
 
 export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   const { httpRoutes, openaiResponsesWebSocket } = getCompiledDataPlane();
@@ -32,9 +34,9 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   };
 
   const openaiHostError = () => renderOpenAIHostError;
-  const geminiHostError = () => renderGeminiGenerateContentHostError;
+  const geminiHostError = () => geminiGenerateContentHostError;
   const modelsHostError = (c: AuthedContext): HostErrorRenderer =>
-    isGeminiClient(c.req.raw.headers) ? renderGeminiGenerateContentHostError : renderOpenAIHostError;
+    isGeminiClient(c.req.raw.headers) ? geminiGenerateContentHostError : renderOpenAIHostError;
 
   const openaiResponsesWebSocketHandler = (c: AuthedContext) => servePipelineWebSocket(c, {
     entry: openaiResponsesWebSocket,
@@ -83,4 +85,5 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.voyageV1Rerank, httpRoutes.voyageV1Rerank);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.typesafeSystemOne, httpRoutes.typesafeSystemOne);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openAiDecisions, httpRoutes.openAiDecisions);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.geminiDecisions, httpRoutes.geminiDecisions);
 };

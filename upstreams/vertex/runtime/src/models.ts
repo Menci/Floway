@@ -26,6 +26,9 @@ export const projectVertexModels = (
       ...(kind === 'chat' && model.chat ? { chat: model.chat } : {}),
       kind,
       endpoints,
+      // Vertex AI serves decision models through its own Decisions API, so the
+      // dialect is not the operator's to choose.
+      ...(kind === 'decision' ? { decisionTarget: { protocol: 'gemini-decisions' as const } } : {}),
       options: resolveEffectiveOptions(VERTEX_DEFAULT_OPTIONS, [vertex.optionOverrides, model.optionOverrides]),
       opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
     };

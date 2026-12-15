@@ -16,8 +16,10 @@ export const vertexWebEn = {
   },
   modelsEditor: {
     vertexModelIdInvalid: 'Enter a bare model ID or `publisher/model`.',
-    vertexChatOnly: 'Vertex AI supports only chat models.',
-    vertexEndpointsInvalid: 'Vertex AI supports only OpenAI Chat Completions, Anthropic Messages, and Gemini GenerateContent.',
+    vertexModelKinds: 'Vertex AI supports only chat and decision models.',
+    vertexEndpointsInvalid: 'Vertex AI supports only OpenAI Chat Completions, Anthropic Messages, Gemini GenerateContent, and Decisions.',
+    vertexDecisionModelId: 'A decision model needs a bare model ID.',
+    vertexDecisionEndpoints: 'A decision model declares only the decision endpoint.',
     vertexAnthropicPublisher: 'Anthropic Messages on Vertex AI requires a bare model ID or an `anthropic/` publisher prefix.',
   },
 } as const;

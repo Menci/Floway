@@ -3,7 +3,7 @@ import {
   type GatewayServices,
   type InboundHttpResponseValue,
 } from '../../../common/index.ts';
-import { geminiGenerateContentRpcErrorPayload } from '../lib/errors.ts';
+import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
 import { parseGeminiGenerateContentUrl } from '../lib/parse-http.ts';
 import {
   defineBranch,
@@ -49,7 +49,7 @@ export const routeGeminiGenerateContentActionStage = defineBranch({
     const parsed = parseGeminiGenerateContentUrl(url);
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
-      const payload = geminiGenerateContentRpcErrorPayload(parsed.status, parsed.message);
+      const payload = geminiRpcErrorPayload(parsed.status, parsed.message);
       return jsonErrorHttpResponse(payload.error.code, payload);
     }
     const { model, action } = parsed.value;
@@ -64,7 +64,7 @@ export const routeGeminiGenerateContentActionStage = defineBranch({
       });
     }
     scope.services.dump?.error('gateway');
-    const payload = geminiGenerateContentRpcErrorPayload(404, `Unknown Gemini model action: ${action}`);
+    const payload = geminiRpcErrorPayload(404, `Unknown Gemini model action: ${action}`);
     return jsonErrorHttpResponse(payload.error.code, payload);
   },
 });

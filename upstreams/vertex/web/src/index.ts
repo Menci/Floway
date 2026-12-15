@@ -11,7 +11,7 @@ export const vertexWebRegistration = defineUpstreamWebRegistration<VertexDashboa
   displayName: 'Vertex AI',
   icon: { kind: 'svg', url: vertexIconUrl, maskSize: '80% 80%' },
   chatEndpointKeys: VERTEX_CHAT_ENDPOINT_KEYS,
-  supportedModelKinds: ['chat'],
+  supportedModelKinds: ['chat', 'decision'],
   formatSummary: record => `${record.config.projectId}/${record.config.location}`,
   cloneForCopy: (source, base) => ({
     ...base,

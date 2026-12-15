@@ -27,7 +27,26 @@ describe('Vertex AI manual model validation', () => {
       { upstreamModelId: 'text-embedding-005', kind: 'embedding', endpoints: { openaiEmbeddings: {} } },
       true,
     )).toEqual([
-      { field: 'configuration', message: 'upstreamVendors.vertex.modelsEditor.vertexChatOnly' },
+      { field: 'configuration', message: 'upstreamVendors.vertex.modelsEditor.vertexModelKinds' },
+    ]);
+
+    expect(validateVertexManualModel(
+      { upstreamModelId: 'gemini-decision-1', kind: 'decision', endpoints: { decision: {} } },
+      true,
+    )).toEqual([]);
+
+    expect(validateVertexManualModel(
+      { upstreamModelId: 'google/gemini-decision-1', kind: 'decision', endpoints: { decision: {} } },
+      true,
+    )).toEqual([
+      { field: 'upstreamModelId', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionModelId' },
+    ]);
+
+    expect(validateVertexManualModel(
+      { upstreamModelId: 'gemini-decision-1', kind: 'decision', endpoints: { decision: {}, geminiGenerateContent: {} } },
+      true,
+    )).toEqual([
+      { field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionEndpoints' },
     ]);
 
     expect(validateVertexManualModel(
@@ -59,7 +78,17 @@ describe('Vertex AI manual model validation', () => {
     expect(validateVertexModelsYaml(
       [{ upstreamModelId: 'text-embedding-005', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }],
       t,
-    )).toBe(`models[0].kind: ${vertexWebEn.modelsEditor.vertexChatOnly}`);
+    )).toBe(`models[0].kind: ${vertexWebEn.modelsEditor.vertexModelKinds}`);
+
+    expect(validateVertexModelsYaml(
+      [{ upstreamModelId: 'gemini-decision-1', kind: 'decision', endpoints: { decision: {} } }],
+      t,
+    )).toBeNull();
+
+    expect(validateVertexModelsYaml(
+      [{ upstreamModelId: 'google/gemini-decision-1', kind: 'decision', endpoints: { decision: {} } }],
+      t,
+    )).toBe(`models[0].upstreamModelId: ${vertexWebEn.modelsEditor.vertexDecisionModelId}`);
 
     expect(validateVertexModelsYaml(
       [{ upstreamModelId: 'google/gemini-2.5-pro', kind: 'chat', endpoints: { anthropicMessages: {} } }],

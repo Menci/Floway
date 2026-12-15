@@ -27,6 +27,7 @@ export const PUBLIC_DATA_PLANE_ROUTES = {
   voyageV1Rerank: { method: 'POST', paths: ['/voyage/v1/rerank'] },
   typesafeSystemOne: { method: 'POST', paths: ['/v1/systemone'] },
   openAiDecisions: { method: 'POST', paths: ['/v1/decisions'] },
+  geminiDecisions: { method: 'POST', paths: ['/v1beta/decisions'] },
 } as const;
 
 export type PublicDataPlaneRouteId = keyof typeof PUBLIC_DATA_PLANE_ROUTES;

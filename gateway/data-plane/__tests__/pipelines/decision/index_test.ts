@@ -37,6 +37,7 @@ import type { DecisionTarget } from '@floway-dev/upstream-shared';
 const DECISION_ROUTE_KEYS = {
   'typesafe-systemone': 'typesafeSystemOne',
   'openai-decisions': 'openAiDecisions',
+  'gemini-decisions': 'geminiDecisions',
 } as const;
 
 const makeDecisionUpstream = (id = 'up_decision', sortOrder = 0): UpstreamRecord => ({
@@ -813,5 +814,175 @@ describe('pipelines/decision', () => {
     const perfRows = await envMixed.repo.performance.listAll();
     expect(perfRows).toHaveLength(1);
     expect(perfRows[0]).toMatchObject({ upstream: 'up_oai', requests: 2, errorsNoOutput: 0 });
+  });
+
+  it('translates between a Gemini Decisions client and both other dialects in each direction', async () => {
+    // Cross-dialect: Gemini client -> System One target.
+    const envGemini = createTestPipelineEnv();
+    const bgGemini: Promise<unknown>[] = [];
+    await seedDecisionModel(envGemini, { protocol: 'typesafe-systemone' });
+    const geminiApp = mountDecisionApp(envGemini, 'gemini-decisions', bgGemini);
+
+    let upstreamBody: Record<string, unknown> | undefined;
+    const geminiRes = await withUpstreamHandlers({
+      custom: {
+        decision: async ({ model, payload }) => {
+          const target = requireDecisionTarget(model);
+          upstreamBody = serializeDecisionRequest(target.protocol, 'raw-decision', payload);
+          return {
+            'outbound.http.dialStartedAt': performance.now(),
+            response: operationOk(
+              { status: 200, headers: [['content-type', 'application/json']] },
+              parseDecisionResponse(target.protocol, {
+                model: 'microsoft-decision-1',
+                answers: {
+                  is_bug: { type: 'noul', noul: 0.92 },
+                  team: { type: 'choice', choice: 'billing', confidence: 0.93, probabilities: { billing: 0.95, other: 0.05 } },
+                },
+                usage: { input_tokens: 56, output_tokens: 1 },
+              }),
+            ),
+          };
+        },
+      },
+    }, () => geminiApp.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'public-decision',
+        input: [{ type: 'text', text: 'The API returns ' }, { type: 'text', text: '500 on every call.' }],
+        questions: {
+          is_bug: { type: 'noul', instructions: 'Is this a bug?' },
+          team: { type: 'choice', instructions: 'Which team?', criteria: { billing: 'Charges', other: '' } },
+        },
+      }),
+    }));
+
+    expect(geminiRes.status).toBe(200);
+    expect(await geminiRes.json()).toEqual({
+      answers: {
+        is_bug: { type: 'noul', noul: 0.92, confidence: 0.92 },
+        team: { type: 'choice', choice: 'billing', confidence: 0.93, probabilities: { billing: 0.95, other: 0.05 } },
+      },
+      usage: { total_input_tokens: 56, total_output_tokens: 1 },
+    });
+    expect(upstreamBody).toEqual({
+      model: 'raw-decision',
+      state: 'The API returns 500 on every call.',
+      questions: {
+        is_bug: { type: 'noul', instructions: 'Is this a bug?' },
+        team: { type: 'choice', instructions: 'Which team?', criteria: { billing: 'Charges', other: null } },
+      },
+    });
+    await Promise.all(bgGemini);
+
+    // Cross-dialect: System One client -> Gemini target.
+    const envSystemOne = createTestPipelineEnv();
+    const bgSystemOne: Promise<unknown>[] = [];
+    await seedDecisionModel(envSystemOne, { protocol: 'gemini-decisions' });
+    const systemOneApp = mountDecisionApp(envSystemOne, 'typesafe-systemone', bgSystemOne);
+
+    const systemOneRes = await withUpstreamHandlers({
+      custom: {
+        decision: async ({ model, payload }) => {
+          const target = requireDecisionTarget(model);
+          upstreamBody = serializeDecisionRequest(target.protocol, 'raw-decision', payload);
+          return {
+            'outbound.http.dialStartedAt': performance.now(),
+            response: operationOk(
+              { status: 200, headers: [['content-type', 'application/json']] },
+              parseDecisionResponse(target.protocol, {
+                answers: { is_bug: { type: 'noul', noul: 0.92, confidence: 0.92 } },
+                usage: { total_input_tokens: 56, total_output_tokens: 0 },
+              }),
+            ),
+          };
+        },
+      },
+    }, () => systemOneApp.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'public-decision',
+        state: { ticket: 'T-1' },
+        questions: { is_bug: { type: 'noul', instructions: 'Is this a bug?' } },
+      }),
+    }));
+
+    expect(systemOneRes.status).toBe(200);
+    expect(await systemOneRes.json()).toEqual({
+      answers: { is_bug: { type: 'noul', noul: 0.92 } },
+      usage: { input_tokens: 56, output_tokens: 0 },
+    });
+    expect(upstreamBody).toEqual({
+      model: 'raw-decision',
+      input: { type: 'text', text: '{"ticket":"T-1"}' },
+      questions: { is_bug: { type: 'noul', instructions: 'Is this a bug?' } },
+    });
+    await Promise.all(bgSystemOne);
+  });
+
+  it('answers a Gemini Decisions client in the Google RPC error envelope', async () => {
+    const env = createTestPipelineEnv();
+    const bg: Promise<unknown>[] = [];
+    await seedDecisionModel(env, { protocol: 'typesafe-systemone' });
+    const app = mountDecisionApp(env, 'gemini-decisions', bg);
+
+    const malformed = await app.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'public-decision', input: 'x', questions: { q: { type: 'noul' } } }),
+    });
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toMatchObject({
+      error: { code: 400, status: 'INVALID_ARGUMENT', message: expect.stringContaining('questions.q.instructions is required') },
+    });
+
+    const missing = await app.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'unknown-model', input: 'x', questions: { q: { type: 'noul', instructions: 'i' } } }),
+    });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({
+      error: { code: 404, status: 'NOT_FOUND', message: 'Model unknown-model is not available on any configured upstream.' },
+    });
+
+    const dispatched: string[] = [];
+    const incompatible = await withUpstreamHandlers({
+      custom: {
+        decision: async ({ upstream }) => {
+          dispatched.push(upstream.id);
+          throw new Error('must not dispatch to an incompatible candidate');
+        },
+      },
+    }, () => app.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'public-decision',
+        input: [{ type: 'audio', uri: 'https://example.com/call.mp3', mime_type: 'audio/mpeg' }],
+        questions: { q: { type: 'noul', instructions: 'Is the caller angry?' } },
+      }),
+    }));
+    expect(incompatible.status).toBe(400);
+    expect(await incompatible.json()).toMatchObject({
+      error: {
+        code: 400,
+        status: 'INVALID_ARGUMENT',
+        message: 'Model public-decision does not support this decision request: audio evidence cannot reach a System One target.',
+      },
+    });
+    expect(dispatched).toEqual([]);
+
+    const panic = await withUpstreamHandlers({
+      custom: {
+        decision: async () => {
+          throw new Error('decision boom');
+        },
+      },
+    }, () => app.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'public-decision', input: 'x', questions: { q: { type: 'noul', instructions: 'i' } } }),
+    }));
+    expect(panic.status).toBe(500);
+    expect(await panic.json()).toMatchObject({ error: { code: 500, status: 'INTERNAL', message: 'decision boom' } });
+
+    await Promise.all(bg);
   });
 });

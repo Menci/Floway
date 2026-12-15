@@ -464,3 +464,44 @@ test('/v1/decisions rejects System One-incompatible requests without dispatch an
   );
   assertEquals(dialedUrls, ['https://openai-decision.example.com/v1/decisions']);
 });
+
+test('/v1beta/decisions accepts the Gemini shape and translates to a System One target', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveDecisionUpstream(repo, { protocol: 'typesafe-systemone' });
+
+  let upstreamRequest: Request | undefined;
+  await withMockedFetch(
+    async request => {
+      upstreamRequest = request;
+      return jsonResponse({
+        model: 'microsoft-decision-1',
+        answers: { team: { type: 'choice', choice: 'engineering', confidence: 0.99, probabilities: { billing: 0.01, engineering: 0.99 } } },
+        usage: { input_tokens: 40, output_tokens: 1 },
+      });
+    },
+    async () => {
+      const response = await requestAppWithWarmModels('/v1beta/decisions', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify({
+          model: 'public-decision',
+          input: 'The API returns 500 on every call.',
+          questions: { team: { type: 'choice', instructions: 'Which team?', criteria: { billing: 'Charges', engineering: 'Bugs' } } },
+        }),
+      });
+      assertEquals(response.status, 200);
+      assertEquals(await response.json(), {
+        answers: { team: { type: 'choice', choice: 'engineering', confidence: 0.99, probabilities: { billing: 0.01, engineering: 0.99 } } },
+        usage: { total_input_tokens: 40, total_output_tokens: 1 },
+      });
+    },
+  );
+
+  assertExists(upstreamRequest);
+  assertEquals(new URL(upstreamRequest.url).pathname, '/v1/systemone');
+  assertEquals(await upstreamRequest.clone().json(), {
+    model: 'raw-decision',
+    state: 'The API returns 500 on every call.',
+    questions: { team: { type: 'choice', instructions: 'Which team?', criteria: { billing: 'Charges', engineering: 'Bugs' } } },
+  });
+});
