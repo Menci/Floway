@@ -4,14 +4,13 @@ import {
   type GatewayServices,
 } from '../../../common/index.ts';
 import {
-  executeImageStreamTranslation,
+  executeImageResponseTranslation,
   IMAGE_EDIT_TARGET_PREFERENCE,
   IMAGE_GENERATION_TARGET_PREFERENCE,
   imageTargetPicker,
 } from '../../../image/common/index.ts';
 import { prepareOpenAIImagesEditsUploadFromInline } from '../../../image/openai-images/lib/edit-images.ts';
 import {
-  geminiGenerateContentGatewayError,
   geminiGenerateContentInputError,
   geminiGenerateContentRpcErrorPayload,
 } from '../lib/errors.ts';
@@ -30,16 +29,11 @@ import {
 import {
   geminiGenerateContentWantsImageOutput,
   hasGeminiGenerateContentInlineInputImages,
-  type GeminiGenerateContentErrorResponse,
   type GeminiGenerateContentPayload,
-  type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type {
   OpenAIImagesEditsRequest,
   OpenAIImagesGenerationsPayload,
-  OpenAIImagesResultEx,
-  OpenAIImagesStreamEvent,
-  OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
 import {
   openAIImagesResultToProtocolFrames,
@@ -137,7 +131,13 @@ export const routeGeminiGenerateContentModalityStage = defineBranch({
 
     const prompt = await resolvePromptSegments(parsed.value.promptSegments, scope.services.fileStore);
     if (prompt.length === 0) {
-      return { response: geminiGenerateContentGatewayError(400, 'Image generation requires a non-empty text prompt.') };
+      return {
+        response: geminiGenerateContentInputError({
+          type: 'input-error',
+          message: 'Image generation requires a non-empty text prompt.',
+          param: 'contents',
+        }),
+      };
     }
 
     const modelVersion = req.model.id;
@@ -150,14 +150,8 @@ export const routeGeminiGenerateContentModalityStage = defineBranch({
       targetRes: TTargetRes,
     ) => ({
       ...targetRes,
-      ...executeImageStreamTranslation<
-        OpenAIImagesResultEx,
-        OpenAIImagesStreamItem,
-        OpenAIImagesStreamEvent,
-        GeminiGenerateContentStreamEvent,
-        GeminiGenerateContentStreamEvent,
-        GeminiGenerateContentErrorResponse
-      >(scope, {
+      ...executeImageResponseTranslation(scope, {
+        sourceApi: 'geminiGenerateContent',
         targetApi: api,
         trip,
         targetResponse: targetRes.response,
@@ -180,8 +174,8 @@ export const routeGeminiGenerateContentModalityStage = defineBranch({
     );
     const uploadedImages: UploadedFile[] = [];
     for (const item of prepared) {
-      if (!item.ok) {
-        return { response: geminiGenerateContentGatewayError(400, item.message) };
+      if (item.type === 'input-error') {
+        return { response: geminiGenerateContentInputError(item) };
       }
       uploadedImages.push(item.file);
     }

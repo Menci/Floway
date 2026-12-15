@@ -554,6 +554,7 @@ export const readGeminiGenerateContentImageEvents = async function* (
         : {
             message: `Gemini upstream did not return an image${suffix}.`,
             type: 'server_error',
+            code: 'bad_gateway',
           },
     };
     return;

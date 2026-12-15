@@ -23,9 +23,6 @@ import type { OperationError } from '@floway-dev/upstream';
 const gatewayErrorStatus = (status: number): string =>
   geminiGenerateContentStatusForHttpStatus(status) ?? 'INTERNAL';
 
-const gatewayRpcStatus = (status: number): number =>
-  googleRpcHttpStatusCode(status);
-
 export const geminiGenerateContentRpcErrorPayload = (
   status: number,
   message: string,
@@ -131,7 +128,7 @@ const renderGeminiGenerateContentHttpErrorBody = (
       body: error.error as GeminiGenerateContentErrorResponse,
     };
   }
-  const status = gatewayRpcStatus(error.head.status);
+  const status = googleRpcHttpStatusCode(error.head.status);
   const snippet = bufferedBodyText(error.body).trim();
   return {
     status,

@@ -24,6 +24,7 @@ import {
   writeOpenAIImagesError,
   writeOpenAIImagesEvents,
   writeOpenAIImagesGenerationsPayload,
+  type ParsedOpenAIImagesRequest,
 } from './protocols/openai-images.ts';
 import type { TextValue, UploadedFile } from '@floway-dev/protocols/common';
 import type {
@@ -51,16 +52,14 @@ export const parseGeminiGenerateContentImageRequest = (
 ): { readonly type: 'ok'; readonly value: ParsedGeminiGenerateContentImageRequest } | TranslateInputError =>
   captureImageInputError(() => readGeminiGenerateContentImageRequest(payload));
 
-export const preflightOpenAIImagesEditsForGeminiGenerateContent = (
+export const parseOpenAIImagesEditsForGeminiGenerateContent = (
   request: OpenAIImagesEditsRequest,
-): TranslateInputError | null => {
-  const checked = captureImageInputError(() => {
+): { readonly type: 'ok'; readonly value: ParsedOpenAIImagesRequest } | TranslateInputError =>
+  captureImageInputError(() => {
     const parsed = readOpenAIImagesEditsRequest(request);
     assertGeminiGenerateContentImageRequestCompatible(parsed.request);
     return parsed;
   });
-  return checked.type === 'input-error' ? checked : null;
-};
 
 export const routeOpenAIImagesGenerationsViaGeminiGenerateContent = (
   payload: OpenAIImagesGenerationsPayload,
@@ -93,7 +92,7 @@ export const routeOpenAIImagesGenerationsViaGeminiGenerateContent = (
 };
 
 export const routeOpenAIImagesEditsViaGeminiGenerateContent = (
-  request: OpenAIImagesEditsRequest,
+  parsed: ParsedOpenAIImagesRequest,
   resolvedImages: readonly CanonicalInlineImage[],
   options?: { readonly created?: number },
 ): TranslateTrip<
@@ -101,16 +100,13 @@ export const routeOpenAIImagesEditsViaGeminiGenerateContent = (
   OpenAIImagesStreamEvent,
   GeminiGenerateContentStreamEvent
 > | TranslateInputError => {
-  const built = captureImageInputError(() => {
-    const parsed = readOpenAIImagesEditsRequest(request);
-    const target = writeGeminiGenerateContentImagePayload(parsed.request, parsed.prompt, resolvedImages);
-    return { target, echo: parsed.echo };
-  });
+  const built = captureImageInputError(() =>
+    writeGeminiGenerateContentImagePayload(parsed.request, parsed.prompt, resolvedImages));
   if (built.type === 'input-error') return built;
-  const { target, echo } = built.value;
+  const { echo } = parsed;
   return {
     type: 'trip',
-    target,
+    target: built.value,
     error: geminiToOpenAIError,
     events: frames => writeOpenAIImagesEvents(
       readGeminiGenerateContentImageEvents(frames),

@@ -21,6 +21,7 @@ import {
   parseBase64ImageDataUrl,
   strictBinaryLazyBase64DecodedByteLength,
   unspillLazyText,
+  type LazyText,
   type LazyTextBlobStore,
   type TextValue,
   type UploadedFile,
@@ -29,20 +30,25 @@ import type { OpenAIImagesEditsSource } from '@floway-dev/protocols/openai-image
 import type { TranslateInputError } from '@floway-dev/translate';
 import type { CanonicalInlineImage } from '@floway-dev/translate/images';
 
-type PreparedUploadResult =
-  | { readonly ok: true; readonly file: UploadedFile }
-  | { readonly ok: false; readonly message: string };
+const inputError = (
+  message: string,
+  options?: Omit<TranslateInputError, 'type' | 'message'>,
+): TranslateInputError => ({ type: 'input-error', message, ...options });
+
+export type PreparedUploadResult =
+  | { readonly type: 'ok'; readonly file: UploadedFile }
+  | TranslateInputError;
 
 const decodeBase64InputBytes = (
   base64: string,
-): { readonly ok: true; readonly bytes: Uint8Array<ArrayBuffer> } | { readonly ok: false; readonly message: string } => {
+): { readonly type: 'ok'; readonly bytes: Uint8Array<ArrayBuffer> } | TranslateInputError => {
   try {
-    return { ok: true, bytes: toOwnedBytes(decodeForgivingBase64(base64)) };
+    return { type: 'ok', bytes: toOwnedBytes(decodeForgivingBase64(base64)) };
   } catch (error) {
-    return {
-      ok: false,
-      message: `Failed to decode input image: ${error instanceof Error ? error.message : String(error)}`,
-    };
+    return inputError(
+      `Failed to decode input image: ${error instanceof Error ? error.message : String(error)}`,
+      { param: 'contents', code: 'invalid_value' },
+    );
   }
 };
 
@@ -54,7 +60,7 @@ const transcodeInputImageToWebp = async (
   try {
     const webp = toOwnedBytes(await imageProcessor.compressToWebp(bytes, null));
     return {
-      ok: true,
+      type: 'ok',
       file: {
         name: `image_${index}.webp`,
         mediaType: 'image/webp',
@@ -62,10 +68,10 @@ const transcodeInputImageToWebp = async (
       },
     };
   } catch (error) {
-    return {
-      ok: false,
-      message: `Failed to decode input image: ${error instanceof Error ? error.message : String(error)}`,
-    };
+    return inputError(
+      `Failed to decode input image: ${error instanceof Error ? error.message : String(error)}`,
+      { param: 'contents', code: 'invalid_value' },
+    );
   }
 };
 
@@ -76,12 +82,12 @@ const prepareEagerUploadedImage = async (
   imageProcessor: ImageProcessor,
 ): Promise<PreparedUploadResult> => {
   const decoded = decodeBase64InputBytes(base64);
-  if (!decoded.ok) return decoded;
+  if (decoded.type === 'input-error') return decoded;
   const effectiveMime = sniffImageMimeFromPrefix(decoded.bytes) ?? suppliedMime;
   const supported = editSupportedMime(effectiveMime);
   if (supported !== null) {
     return {
-      ok: true,
+      type: 'ok',
       file: {
         name: `image_${index}.${editFileExt(supported)}`,
         mediaType: supported,
@@ -93,9 +99,9 @@ const prepareEagerUploadedImage = async (
 };
 
 // Converts an inline base64 image (eager or lazy-spilled) into an OpenAI Images
-// Edits upload file. Returns `{ ok: false }` only for invalid client base64 or
-// undecodable image bytes so infrastructure `fileStore` integrity errors panic
-// as 500 rather than being masked as client 400s.
+// Edits upload file. Returns `TranslateInputError` only for invalid client
+// base64 or undecodable image bytes so infrastructure `fileStore` integrity
+// errors panic as 500 rather than being masked as client 400s.
 export const prepareOpenAIImagesEditsUploadFromInline = async (
   raw: CanonicalInlineImage,
   index: number,
@@ -109,7 +115,7 @@ export const prepareOpenAIImagesEditsUploadFromInline = async (
       const supported = editSupportedMime(effectiveMime);
       if (supported !== null) {
         return {
-          ok: true,
+          type: 'ok',
           file: {
             name: `image_${index}.${editFileExt(supported)}`,
             mediaType: supported,
@@ -127,40 +133,13 @@ export const prepareOpenAIImagesEditsUploadFromInline = async (
   return await prepareEagerUploadedImage(raw.mimeType, raw.data, index, services.imageProcessor);
 };
 
-const inputError = (
-  message: string,
-  options?: Omit<TranslateInputError, 'type' | 'message'>,
-): TranslateInputError => ({ type: 'input-error', message, ...options });
+type SingleImageResult =
+  | { readonly type: 'ok'; readonly image: CanonicalInlineImage }
+  | TranslateInputError;
 
-const resolveInlineDataUrlSource = async (
-  imageUrl: TextValue,
-  index: number,
-  fileStore: LazyTextBlobStore,
-): Promise<{ readonly type: 'ok'; readonly image: CanonicalInlineImage } | TranslateInputError> => {
+const parseDataUrlText = (text: string, index: number): SingleImageResult => {
   const param = `images[${index}].image_url`;
-  if (isLazyText(imageUrl)) {
-    const matched = matchInlineDataUrlPrefix(imageUrl);
-    if (matched !== null) {
-      const essence = mediaTypeEssence(matched.mimeType);
-      if (essence === null || !isImageMediaType(essence)) {
-        return inputError(
-          `images[${index}] has unsupported non-image MIME type '${matched.mimeType}'.`,
-          { param, code: 'invalid_value' },
-        );
-      }
-      return { type: 'ok', image: { mimeType: essence, data: matched.rest } };
-    }
-    const text = await unspillLazyText(imageUrl, fileStore);
-    const parsed = parseBase64ImageDataUrl(text);
-    if (parsed === null) {
-      return inputError(
-        `images[${index}] image_url is not a valid base64 image data URL.`,
-        { param, code: 'invalid_value' },
-      );
-    }
-    return { type: 'ok', image: { mimeType: parsed.mimeType, data: parsed.base64 } };
-  }
-  const parsed = parseBase64ImageDataUrl(imageUrl);
+  const parsed = parseBase64ImageDataUrl(text);
   if (parsed === null) {
     return inputError(
       `images[${index}] image_url is not a valid base64 image data URL.`,
@@ -168,6 +147,32 @@ const resolveInlineDataUrlSource = async (
     );
   }
   return { type: 'ok', image: { mimeType: parsed.mimeType, data: parsed.base64 } };
+};
+
+const matchLazyDataUrl = (value: LazyText, index: number): SingleImageResult | null => {
+  const matched = matchInlineDataUrlPrefix(value);
+  if (matched === null) return null;
+  const essence = mediaTypeEssence(matched.mimeType);
+  if (essence === null || !isImageMediaType(essence)) {
+    return inputError(
+      `images[${index}] has unsupported non-image MIME type '${matched.mimeType}'.`,
+      { param: `images[${index}].image_url`, code: 'invalid_value' },
+    );
+  }
+  return { type: 'ok', image: { mimeType: essence, data: matched.rest } };
+};
+
+const resolveInlineDataUrlSource = async (
+  imageUrl: TextValue,
+  index: number,
+  fileStore: LazyTextBlobStore,
+): Promise<SingleImageResult> => {
+  if (isLazyText(imageUrl)) {
+    const zeroCopy = matchLazyDataUrl(imageUrl, index);
+    if (zeroCopy !== null) return zeroCopy;
+    return parseDataUrlText(await unspillLazyText(imageUrl, fileStore), index);
+  }
+  return parseDataUrlText(imageUrl, index);
 };
 
 export type ResolveEditSourcesResult =
@@ -234,21 +239,25 @@ export const resolveOpenAIImagesEditsSourcesToInline = async (
       );
     }
 
+    const param = `images[${index}].image_url`;
     // Keep large `data:` URLs passed on `reference` sources zero-copy before
     // falling back to unspilling remote HTTP(S) URLs.
-    if (isLazyText(source.reference.image_url) && matchInlineDataUrlPrefix(source.reference.image_url) !== null) {
-      const resolved = await resolveInlineDataUrlSource(source.reference.image_url, index, services.fileStore);
-      if (resolved.type === 'input-error') return resolved;
-      images.push(resolved.image);
-      continue;
+    if (isLazyText(source.reference.image_url)) {
+      const zeroCopy = matchLazyDataUrl(source.reference.image_url, index);
+      if (zeroCopy !== null) {
+        if (zeroCopy.type === 'input-error') return zeroCopy;
+        images.push(zeroCopy.image);
+        continue;
+      }
     }
 
     const rawUrl = isLazyText(source.reference.image_url)
       ? await unspillLazyText(source.reference.image_url, services.fileStore)
       : source.reference.image_url;
-    const inlineParsed = parseBase64ImageDataUrl(rawUrl);
-    if (inlineParsed !== null) {
-      images.push({ mimeType: inlineParsed.mimeType, data: inlineParsed.base64 });
+    if (/^data:/i.test(rawUrl.trim())) {
+      const parsed = parseDataUrlText(rawUrl, index);
+      if (parsed.type === 'input-error') return parsed;
+      images.push(parsed.image);
       continue;
     }
 
@@ -270,7 +279,7 @@ export const resolveOpenAIImagesEditsSourcesToInline = async (
             : fetched.type;
       return inputError(
         `Failed to fetch images[${index}] reference URL: ${detail}.`,
-        { param: 'url', code: 'invalid_value' },
+        { param, code: 'invalid_value' },
       );
     }
 
@@ -280,7 +289,7 @@ export const resolveOpenAIImagesEditsSourcesToInline = async (
     if (mimeType === null) {
       return inputError(
         `Fetched images[${index}] reference URL did not contain a supported image.`,
-        { param: 'url', code: 'invalid_value' },
+        { param, code: 'invalid_value' },
       );
     }
     images.push({ mimeType, data: encodeBase64(fetched.data) });

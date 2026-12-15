@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   openAIImagesResultToProtocolFrames,
+  parseOpenAIImagesEditsForGeminiGenerateContent,
   routeCanonicalImageViaOpenAIImagesEdits,
   routeCanonicalImageViaOpenAIImagesGenerations,
   routeOpenAIImagesEditsViaGeminiGenerateContent,
@@ -41,22 +42,30 @@ describe('translate/images protocols/openai-images', () => {
       .toMatchObject({ type: 'input-error', param: 'output_format' });
     expect(routeOpenAIImagesGenerationsViaGeminiGenerateContent({ prompt: 'hi', output_compression: 150 }))
       .toMatchObject({ type: 'input-error', param: 'output_compression' });
+    // JSON generations enforces strict number/boolean types (unlike multipart edits).
+    expect(routeOpenAIImagesGenerationsViaGeminiGenerateContent({ prompt: 'hi', stream: 'true' as never }))
+      .toMatchObject({ type: 'input-error', param: 'stream' });
+    expect(routeOpenAIImagesGenerationsViaGeminiGenerateContent({ prompt: 'hi', n: '1' as never }))
+      .toMatchObject({ type: 'input-error', param: 'n' });
 
-    expect(routeOpenAIImagesEditsViaGeminiGenerateContent({ images: [], parameters: { prompt: 'hi' } }, []))
+    expect(parseOpenAIImagesEditsForGeminiGenerateContent({ images: [], parameters: { prompt: 'hi' } }))
       .toMatchObject({ type: 'input-error', param: 'image' });
 
-    const editTrip = routeOpenAIImagesEditsViaGeminiGenerateContent(
-      {
-        images: [{ type: 'inline', reference: { image_url: 'data:image/png;base64,AQID' } }],
-        parameters: {
-          prompt: 'Turn red into yellow',
-          n: '1',
-          stream: 'true',
-          output_format: 'webp',
-          output_compression: '75',
-          background: 'opaque',
-        },
+    const parsedEdit = parseOpenAIImagesEditsForGeminiGenerateContent({
+      images: [{ type: 'inline', reference: { image_url: 'data:image/png;base64,AQID' } }],
+      parameters: {
+        prompt: 'Turn red into yellow',
+        n: '1',
+        stream: 'true',
+        output_format: 'webp',
+        output_compression: '75',
+        background: 'opaque',
       },
+    });
+    expect(parsedEdit.type).toBe('ok');
+    if (parsedEdit.type !== 'ok') return;
+    const editTrip = routeOpenAIImagesEditsViaGeminiGenerateContent(
+      parsedEdit.value,
       [{ mimeType: 'image/png', data: 'AQID' }],
     );
     expect(editTrip.type).toBe('trip');

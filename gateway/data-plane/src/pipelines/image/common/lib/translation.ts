@@ -1,4 +1,5 @@
 import {
+  bridgeTranslatedStream,
   translateUpstreamError,
   type GatewayServices,
   type UpstreamTranslationMeta,
@@ -6,7 +7,6 @@ import {
 import type { DumpTargetApi } from '@floway-dev/gateway-contracts';
 import {
   createStream,
-  err,
   isStream,
   ok,
   type Err,
@@ -14,11 +14,7 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import {
-  doneFrame,
-  eventFrame,
-  type ProtocolFrame,
-} from '@floway-dev/protocols/common';
+import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { TranslateTrip } from '@floway-dev/translate';
 import {
   operationOk,
@@ -26,41 +22,98 @@ import {
   type OperationError,
   type OperationOk,
   type OperationStreamError,
+  type ProtocolError,
+  type ProtocolOp,
 } from '@floway-dev/upstream';
 
-// Adapts a `@floway-dev/translate/images` ProtocolFrame streaming trip across a
-// cross-protocol image branch, mirroring `executePairwiseTranslation` in
-// `pipelines/chat/common/lib/translate.ts`. Records `upstreamFrame` + `doneFrame`
-// only when the winning stream is opened above `runFailoverStage`.
 export const executeImageStreamTranslation = <
-  TTargetScalar,
+  SourceOp extends ProtocolOp,
   TTargetItem,
   TTargetEvent,
   TSourceEvent,
   TSourceItem,
-  TSourceError,
 >(
   scope: StageScope<GatewayServices>,
   options: {
+    readonly sourceApi: SourceOp;
     readonly targetApi: DumpTargetApi;
     readonly trip: TranslateTrip<unknown, TSourceEvent, TTargetEvent>;
     readonly targetResponse: Result<
-      OperationOk<TTargetScalar | Stream<TTargetItem, OperationStreamError>>,
+      OperationOk<Stream<TTargetItem, OperationStreamError>>,
       OperationError<unknown>
     >;
-    readonly scalarToFrames?: (scalar: TTargetScalar) => readonly ProtocolFrame<TTargetEvent>[] | null;
-    readonly renderEmptyScalarError?: (head: HttpResponseHead) => Err<OperationError<TSourceError>>;
     readonly unwrapTargetEvent: (item: TTargetItem) => TTargetEvent;
     readonly wrapSourceEvent: (event: TSourceEvent) => TSourceItem;
   },
 ): {
   readonly response: Result<
     OperationOk<Stream<TSourceItem, OperationStreamError>>,
-    OperationError<TSourceError>
+    OperationError<ProtocolError<SourceOp>>
   >;
   readonly upstreamTranslation: UpstreamTranslationMeta;
 } => {
   const {
+    targetApi,
+    trip,
+    targetResponse,
+    unwrapTargetEvent,
+    wrapSourceEvent,
+  } = options;
+
+  if (!targetResponse.ok) {
+    return translateUpstreamError<ProtocolError<SourceOp>>(targetResponse.error, {
+      targetApi,
+      translateError: trip.error,
+    });
+  }
+
+  const { head, body } = targetResponse.value;
+  const translatedStream = bridgeTranslatedStream(scope, body, {
+    translateEvents: trip.events,
+    unwrapTargetEvent,
+    wrapSourceEvent,
+  });
+
+  return {
+    response: operationOk(head, translatedStream),
+    upstreamTranslation: { targetApi },
+  };
+};
+
+// Translates a dual-mode (scalar JSON or SSE stream) image target onto a lazy
+// source-protocol stream. Empty scalar payloads fail synchronously via
+// `renderEmptyScalarError` before headers are emitted so failover can advance.
+export const executeImageResponseTranslation = <
+  SourceOp extends ProtocolOp,
+  TTargetScalar,
+  TTargetItem,
+  TTargetEvent,
+  TSourceEvent,
+  TSourceItem,
+>(
+  scope: StageScope<GatewayServices>,
+  options: {
+    readonly sourceApi: SourceOp;
+    readonly targetApi: DumpTargetApi;
+    readonly trip: TranslateTrip<unknown, TSourceEvent, TTargetEvent>;
+    readonly targetResponse: Result<
+      OperationOk<TTargetScalar | Stream<TTargetItem, OperationStreamError>>,
+      OperationError<unknown>
+    >;
+    readonly scalarToFrames: (scalar: TTargetScalar) => readonly ProtocolFrame<TTargetEvent>[] | null;
+    readonly renderEmptyScalarError: (head: HttpResponseHead) => Err<OperationError<ProtocolError<SourceOp>>>;
+    readonly unwrapTargetEvent: (item: TTargetItem) => TTargetEvent;
+    readonly wrapSourceEvent: (event: TSourceEvent) => TSourceItem;
+  },
+): {
+  readonly response: Result<
+    OperationOk<Stream<TSourceItem, OperationStreamError>>,
+    OperationError<ProtocolError<SourceOp>>
+  >;
+  readonly upstreamTranslation: UpstreamTranslationMeta;
+} => {
+  const {
+    sourceApi,
     targetApi,
     trip,
     targetResponse,
@@ -71,42 +124,28 @@ export const executeImageStreamTranslation = <
   } = options;
 
   if (!targetResponse.ok) {
-    return translateUpstreamError<TSourceError>(targetResponse.error, {
+    return translateUpstreamError<ProtocolError<SourceOp>>(targetResponse.error, {
       targetApi,
       translateError: trip.error,
     });
   }
 
   const { head, body } = targetResponse.value;
-  if (!isStream(body)) {
-    if (scalarToFrames === undefined || renderEmptyScalarError === undefined) {
-      throw new Error(`executeImageStreamTranslation(${targetApi}): received scalar target response without scalarToFrames`);
-    }
-    const frames = scalarToFrames(body);
-    if (frames === null) {
-      return {
-        response: renderEmptyScalarError(head),
-        upstreamTranslation: { targetApi },
-      };
-    }
-    const translatedStream = createStream(
-      scope,
-      producer => (async function* (): AsyncGenerator<Result<TSourceItem, OperationStreamError>> {
-        const inputFrames = (async function* (): AsyncGenerator<ProtocolFrame<TTargetEvent>> {
-          for (const frame of frames) {
-            if (producer.signal.aborted) return;
-            yield frame;
-          }
-        })();
-        for await (const frame of trip.events(inputFrames)) {
-          if (producer.signal.aborted) return;
-          if (frame.type === 'done') break;
-          yield ok(wrapSourceEvent(frame.event));
-        }
-      })(),
-    );
+  if (isStream(body)) {
+    return executeImageStreamTranslation(scope, {
+      sourceApi,
+      targetApi,
+      trip,
+      targetResponse: operationOk(head, body),
+      unwrapTargetEvent,
+      wrapSourceEvent,
+    });
+  }
+
+  const frames = scalarToFrames(body);
+  if (frames === null) {
     return {
-      response: operationOk(head, translatedStream),
+      response: renderEmptyScalarError(head),
       upstreamTranslation: { targetApi },
     };
   }
@@ -114,56 +153,18 @@ export const executeImageStreamTranslation = <
   const translatedStream = createStream(
     scope,
     producer => (async function* (): AsyncGenerator<Result<TSourceItem, OperationStreamError>> {
-      const reader = producer.open(body);
-      let sourceErr: OperationStreamError | null = null;
-      let targetDrained = false;
-      const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<TTargetEvent>> {
-        for await (const item of reader) {
-          if (!item.ok) {
-            sourceErr = item.error;
-            return;
-          }
+      const inputFrames = (async function* (): AsyncGenerator<ProtocolFrame<TTargetEvent>> {
+        for (const frame of frames) {
           if (producer.signal.aborted) return;
-          const frame = eventFrame(unwrapTargetEvent(item.value));
-          producer.services.dump?.upstreamFrame(frame);
           yield frame;
         }
-        targetDrained = true;
-        if (producer.signal.aborted) return;
-        const done = doneFrame();
-        producer.services.dump?.upstreamFrame(done);
-        yield done;
       })();
-
-      try {
-        for await (const frame of trip.events(targetFrames)) {
-          if (sourceErr !== null) break;
-          if (producer.signal.aborted) return;
-          if (frame.type === 'done') break;
-          yield ok(wrapSourceEvent(frame.event));
-        }
-        if (sourceErr !== null) {
-          yield err(sourceErr);
-          return;
-        }
+      for await (const frame of trip.events(inputFrames)) {
         if (producer.signal.aborted) return;
-        // Drain any trailing frames to native EOF so target metering settles
-        // cleanly before host teardown aborts the call scope.
-        while (!targetDrained && !producer.signal.aborted && !(await reader.next()).done) {
-          // Drain remaining tail to native EOF.
-        }
-      } catch (error) {
-        if (sourceErr !== null) {
-          yield err(sourceErr);
-          return;
-        }
-        if (producer.signal.aborted) return;
-        throw error;
-      } finally {
-        reader.discard();
+        if (frame.type === 'done') break;
+        yield ok(wrapSourceEvent(frame.event));
       }
     })(),
-    { moveResources: [body] },
   );
 
   return {

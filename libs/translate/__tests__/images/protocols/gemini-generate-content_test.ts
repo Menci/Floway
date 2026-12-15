@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   parseGeminiGenerateContentImageRequest,
-  preflightOpenAIImagesEditsForGeminiGenerateContent,
+  parseOpenAIImagesEditsForGeminiGenerateContent,
   routeOpenAIImagesEditsViaGeminiGenerateContent,
   routeOpenAIImagesGenerationsViaGeminiGenerateContent,
 } from '../../../src/images/index.ts';
@@ -120,30 +120,32 @@ describe('translate/images protocols/gemini-generate-content', () => {
     });
   });
 
-  it('preflights edit incompatibilities and routes OpenAI Images requests to Gemini payloads', () => {
+  it('parses edit incompatibilities once and routes OpenAI Images requests to Gemini payloads', () => {
     const validEdit = {
       images: [{ type: 'inline' as const, reference: { image_url: 'data:image/png;base64,AQID' } }],
       parameters: { prompt: 'Make sky violet', size: '1536x1024', background: 'transparent', output_format: 'jpeg', output_compression: '85' },
     };
-    expect(preflightOpenAIImagesEditsForGeminiGenerateContent(validEdit)).toBeNull();
+    const parsedEdit = parseOpenAIImagesEditsForGeminiGenerateContent(validEdit);
+    expect(parsedEdit.type).toBe('ok');
 
-    expect(preflightOpenAIImagesEditsForGeminiGenerateContent({
+    expect(parseOpenAIImagesEditsForGeminiGenerateContent({
       ...validEdit,
       mask: { type: 'inline', reference: { image_url: 'data:image/png;base64,AQID' } },
     })).toMatchObject({ type: 'input-error', param: 'mask' });
 
-    expect(preflightOpenAIImagesEditsForGeminiGenerateContent({
+    expect(parseOpenAIImagesEditsForGeminiGenerateContent({
       ...validEdit,
       parameters: { prompt: 'Make sky violet', n: '2' },
     })).toMatchObject({ type: 'input-error', param: 'n' });
 
-    expect(preflightOpenAIImagesEditsForGeminiGenerateContent({
+    expect(parseOpenAIImagesEditsForGeminiGenerateContent({
       ...validEdit,
       parameters: { prompt: 'Make sky violet', response_format: 'url' },
     })).toMatchObject({ type: 'input-error', param: 'response_format' });
 
+    if (parsedEdit.type !== 'ok') return;
     const editTrip = routeOpenAIImagesEditsViaGeminiGenerateContent(
-      validEdit,
+      parsedEdit.value,
       [{ mimeType: 'image/png', data: 'AQID' }],
       { created: 1_700_000_000 },
     );
@@ -305,6 +307,7 @@ describe('translate/images protocols/gemini-generate-content', () => {
         type: 'error',
         error: {
           type: 'server_error',
+          code: 'bad_gateway',
         },
       },
     });

@@ -4,7 +4,10 @@ import {
   type GatewayServices,
   type StreamCollector,
 } from '../../../common/index.ts';
-import { openaiInternalErrorPayload } from '../../../common/lib/openai-errors.ts';
+import {
+  openaiErrorHttpStatus,
+  openaiInternalErrorPayload,
+} from '../../../common/lib/openai-errors.ts';
 import {
   defineStep,
   isStream,
@@ -36,41 +39,16 @@ import {
 
 type OpenAIImagesOp = 'openaiImagesGenerations' | 'openaiImagesEdits';
 
-const httpStatusForOpenAIErrorBody = (errorObj: Readonly<Record<string, unknown>>): number => {
-  const providerFields = isJsonObject(errorObj.provider_specific_fields)
-    ? errorObj.provider_specific_fields
-    : undefined;
-  const providerCode = providerFields?.code;
-  if (typeof providerCode === 'number' && Number.isInteger(providerCode) && providerCode >= 400 && providerCode <= 599) {
-    return providerCode;
-  }
-  const code = typeof errorObj.code === 'string' ? errorObj.code : undefined;
-  if (code === 'content_policy_violation' || code === 'moderation_blocked' || code === 'invalid_prompt') {
-    return 400;
-  }
-  if (code === 'rate_limit_exceeded') return 429;
-  switch (errorObj.type) {
-  case 'invalid_request_error': return 400;
-  case 'authentication_error': return 401;
-  case 'permission_error': return 403;
-  case 'not_found_error': return 404;
-  case 'conflict_error': return 409;
-  case 'rate_limit_error': return 429;
-  case 'overloaded_error': return 503;
-  default: return 502;
-  }
-};
-
 const inBandErrorToProtocolError = (
   event: OpenAIImagesStreamEvent,
   head: HttpResponseHead,
 ): Err<OperationError<OpenAIErrorBodyEx>> => {
   if (isJsonObject(event.error)) {
-    const status = httpStatusForOpenAIErrorBody(event.error);
+    const status = openaiErrorHttpStatus(event.error);
     return protocolError(status, { error: event.error as OpenAIErrorBodyEx['error'] }, head.headers);
   }
   const message = openaiErrorPayloadMessage(event) ?? 'Image upstream stream reported an error.';
-  return protocolError(502, openaiErrorBody(message, 'server_error'), head.headers);
+  return protocolError(502, openaiErrorBody(message, 'server_error', { code: 'bad_gateway' }), head.headers);
 };
 
 const createOpenAIImagesStreamCollector = (

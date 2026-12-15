@@ -94,3 +94,48 @@ export const operationErrorToOpenAIErrorEvent = (
   }
   return wrapNonJsonApiError(bufferedBodyText(rendered.body), rendered.head.status);
 };
+
+// OpenAI SDKs classify API failures by these HTTP categories.
+// https://github.com/openai/openai-node/blob/b579bcb3e586d22269ffe6fe504653a0e05acbe8/src/core/error.ts#L60-L94
+const OPENAI_ERROR_HTTP_STATUS = new Map<string, number>([
+  ['invalid_request_error', 400],
+  ['invalid_prompt', 400],
+  ['content_policy_violation', 400],
+  ['moderation_blocked', 400],
+  ['authentication_error', 401],
+  ['invalid_api_key', 401],
+  ['permission_error', 403],
+  ['not_found_error', 404],
+  ['conflict_error', 409],
+  ['unprocessable_entity_error', 422],
+  ['rate_limit_error', 429],
+  ['rate_limit_exceeded', 429],
+  ['insufficient_quota', 429],
+  ['server_error', 500],
+  ['internal_error', 500],
+  ['api_error', 500],
+  ['bad_gateway', 502],
+  ['overloaded_error', 503],
+]);
+
+// Derives an HTTP status for an OpenAI in-band SSE error payload when
+// materializing a scalar HTTP response. Prefers numeric upstream status codes
+// carried in `provider_specific_fields.code` before falling back to OpenAI's
+// error `code` / `type` taxonomy.
+export const openaiErrorHttpStatus = (
+  payload: Readonly<Record<string, unknown>>,
+): number => {
+  const details = isJsonObject(payload.provider_specific_fields)
+    ? payload.provider_specific_fields
+    : undefined;
+  const providerCode = details?.code;
+  if (typeof providerCode === 'number' && Number.isInteger(providerCode) && providerCode >= 400 && providerCode <= 599) {
+    return providerCode;
+  }
+  for (const classification of [payload.code, payload.type, details?.code, details?.type]) {
+    if (typeof classification !== 'string') continue;
+    const status = OPENAI_ERROR_HTTP_STATUS.get(classification);
+    if (status !== undefined) return status;
+  }
+  return 502;
+};

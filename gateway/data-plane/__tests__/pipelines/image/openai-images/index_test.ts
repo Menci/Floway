@@ -775,7 +775,21 @@ describe('pipelines/image/openai-images', () => {
       });
       expect(missingUrlRes.status).toBe(400);
       expect(await missingUrlRes.json()).toMatchObject({
-        error: { type: 'invalid_request_error', param: 'url', code: 'invalid_value' },
+        error: { type: 'invalid_request_error', param: 'images[0].image_url', code: 'invalid_value' },
+      });
+
+      const nonImageDataUrlRes = await app.request('http://localhost/v1/images/edits', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'gemini-3.1-flash-image',
+          prompt: 'Replace background',
+          images: [{ image_url: 'data:application/pdf;base64,AQID' }],
+        }),
+      });
+      expect(nonImageDataUrlRes.status).toBe(400);
+      expect(await nonImageDataUrlRes.json()).toMatchObject({
+        error: { type: 'invalid_request_error', param: 'images[0].image_url', code: 'invalid_value' },
       });
 
       // 4. Mixed image alias fails over from gpt-image-2 (503) to gemini-3.1-flash-image (200).

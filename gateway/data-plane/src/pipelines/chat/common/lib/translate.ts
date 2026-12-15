@@ -1,4 +1,5 @@
 import {
+  bridgeTranslatedStream,
   translateUpstreamError,
   type GatewayCoreOutput,
   type GatewayServices,
@@ -7,20 +8,11 @@ import {
 import type { ChatTargetApi } from '../target.ts';
 import { sidecarCodecFactoryFor } from './codecs.ts';
 import { SidecarDomain } from './sidecar-codec.ts';
-import {
-  createStream,
-  err,
-  ok,
-  type Err,
-  type Result,
-  type StageScope,
-  type Stream,
+import type {
+  Err,
+  StageScope,
+  Stream,
 } from '@floway-dev/pipeline';
-import {
-  doneFrame,
-  eventFrame,
-  type ProtocolFrame,
-} from '@floway-dev/protocols/common';
 import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
 import {
   operationOk,
@@ -91,65 +83,11 @@ export const executePairwiseTranslation = async <
   if (targetRes.response.ok) {
     const { head, body } = targetRes.response.value;
     const targetStream = body as Stream<ProtocolStreamEvent<TargetOp>, OperationStreamError>;
-    const translatedStream = createStream(scope, producer =>
-      (async function* (): AsyncGenerator<Result<ProtocolStreamEvent<SourceOp>, OperationStreamError>> {
-        const reader = producer.open(targetStream);
-        let sourceErr: OperationStreamError | null = null;
-        let targetDrained = false;
-        const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<ProtocolStreamEvent<TargetOp>>> {
-          for await (const item of reader) {
-            if (!item.ok) {
-              sourceErr = item.error;
-              return;
-            }
-            if (producer.signal.aborted) return;
-            const frame = eventFrame(item.value);
-            producer.services.dump?.upstreamFrame(frame);
-            yield frame;
-          }
-          targetDrained = true;
-          if (producer.signal.aborted) return;
-          const done = doneFrame();
-          producer.services.dump?.upstreamFrame(done);
-          yield done;
-        })();
-
-        try {
-          for await (const frame of trip.events(targetFrames)) {
-            if (sourceErr !== null) break;
-            if (producer.signal.aborted) return;
-            if (frame.type === 'done') {
-              break;
-            }
-            yield ok(frame.event);
-          }
-          if (sourceErr !== null) {
-            yield err(sourceErr);
-            return;
-          }
-          if (producer.signal.aborted) return;
-          // Target translators for terminal-event protocols (`readAnthropicMessagesEvents`
-          // on `message_stop` and `readOpenAIResponsesEvents` on terminal response
-          // events) return before pulling the final EOF step; drain `reader` to
-          // native EOF so target metering settles as succeeded before host teardown
-          // aborts the call scope.
-          while (!targetDrained && !producer.signal.aborted && !(await reader.next()).done) {
-            // Drain remaining tail to native EOF.
-          }
-        } catch (error) {
-          // If the target stream already delivered an ordinary Err, surface
-          // that Err rather than converting EOF-triggered translator failure
-          // into a live stream panic.
-          if (sourceErr !== null) {
-            yield err(sourceErr);
-            return;
-          }
-          if (producer.signal.aborted) return;
-          throw error;
-        } finally {
-          reader.discard();
-        }
-      })(), { moveResources: [targetStream] });
+    const translatedStream = bridgeTranslatedStream(scope, targetStream, {
+      translateEvents: trip.events,
+      unwrapTargetEvent: event => event,
+      wrapSourceEvent: event => event,
+    });
 
     return {
       ...targetRes,

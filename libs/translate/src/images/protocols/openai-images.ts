@@ -70,8 +70,11 @@ const parseOptionalString = (raw: unknown, field: string): string | undefined =>
   return raw;
 };
 
-// Accepts native JSON integers and multipart form string integers.
-const parseOptionalInteger = (raw: unknown, field: string): number | undefined => {
+const parseOptionalInteger = (
+  raw: unknown,
+  field: string,
+  allowString: boolean,
+): number | undefined => {
   if (raw === undefined) return undefined;
   if (typeof raw === 'number') {
     if (!Number.isInteger(raw)) {
@@ -79,18 +82,21 @@ const parseOptionalInteger = (raw: unknown, field: string): number | undefined =
     }
     return raw;
   }
-  if (typeof raw === 'string' && /^-?\d+$/.test(raw.trim())) {
+  if (allowString && typeof raw === 'string' && /^-?\d+$/.test(raw.trim())) {
     const parsed = Number(raw.trim());
     if (Number.isSafeInteger(parsed)) return parsed;
   }
   throw new TranslateInputException(`${field} must be an integer.`, { param: field });
 };
 
-// Accepts native JSON booleans and multipart form string booleans.
-const parseOptionalBoolean = (raw: unknown, field: string): boolean | undefined => {
+const parseOptionalBoolean = (
+  raw: unknown,
+  field: string,
+  allowString: boolean,
+): boolean | undefined => {
   if (raw === undefined) return undefined;
   if (typeof raw === 'boolean') return raw;
-  if (typeof raw === 'string') {
+  if (allowString && typeof raw === 'string') {
     const normalized = raw.trim().toLowerCase();
     if (normalized === 'true') return true;
     if (normalized === 'false') return false;
@@ -133,14 +139,15 @@ const parseOutputFormat = (raw: string): ImageOutputFormat => {
 const readOpenAIParams = (
   operation: ImageOperation,
   params: Readonly<Record<string, unknown>>,
-  hasMask: boolean,
+  options: { readonly hasMask: boolean; readonly allowStringCoercion: boolean },
 ): ParsedOpenAIImagesRequest => {
+  const { hasMask, allowStringCoercion } = options;
   const prompt = parseOptionalString(params.prompt, 'prompt')?.trim() ?? '';
   if (prompt.length === 0) {
     throw new TranslateInputException('prompt must be a non-empty string.', { param: 'prompt' });
   }
 
-  const n = parseOptionalInteger(params.n, 'n');
+  const n = parseOptionalInteger(params.n, 'n', allowStringCoercion);
   if (n !== undefined && n < 1) {
     throw new TranslateInputException('n must be a positive integer.', { param: 'n' });
   }
@@ -158,7 +165,7 @@ const readOpenAIParams = (
     responseFormat = normalized;
   }
 
-  const stream = parseOptionalBoolean(params.stream, 'stream') ?? false;
+  const stream = parseOptionalBoolean(params.stream, 'stream', allowStringCoercion) ?? false;
 
   const sizeRaw = parseOptionalString(params.size, 'size');
   let size: CanonicalImageSize | undefined;
@@ -186,7 +193,7 @@ const readOpenAIParams = (
   const outputFormatRaw = parseOptionalString(params.output_format, 'output_format');
   const outputFormat = outputFormatRaw !== undefined ? parseOutputFormat(outputFormatRaw) : undefined;
 
-  const outputCompression = parseOptionalInteger(params.output_compression, 'output_compression');
+  const outputCompression = parseOptionalInteger(params.output_compression, 'output_compression', allowStringCoercion);
   if (outputCompression !== undefined && (outputCompression < 0 || outputCompression > 100)) {
     throw new TranslateInputException(
       'output_compression must be an integer between 0 and 100.',
@@ -225,7 +232,7 @@ const readOpenAIParams = (
 
 export const readOpenAIImagesGenerationsRequest = (
   payload: OpenAIImagesGenerationsPayload,
-): ParsedOpenAIImagesRequest => readOpenAIParams('generate', payload, false);
+): ParsedOpenAIImagesRequest => readOpenAIParams('generate', payload, { hasMask: false, allowStringCoercion: false });
 
 export const readOpenAIImagesEditsRequest = (
   request: OpenAIImagesEditsRequest,
@@ -233,7 +240,10 @@ export const readOpenAIImagesEditsRequest = (
   if (request.images.length === 0) {
     throw new TranslateInputException('Image edits require at least one input image.', { param: 'image' });
   }
-  return readOpenAIParams('edit', request.parameters, request.mask !== undefined);
+  return readOpenAIParams('edit', request.parameters, {
+    hasMask: request.mask !== undefined,
+    allowStringCoercion: true,
+  });
 };
 
 const resolveOpenAISizeFromCanonical = (request: CanonicalImageRequest): string | undefined => {
@@ -378,6 +388,7 @@ export const readOpenAIImagesEvents = async function* (
       error: {
         message: 'Image upstream stream ended without a completed image.',
         type: 'server_error',
+        code: 'bad_gateway',
       },
     };
     return;
@@ -468,10 +479,11 @@ export const writeOpenAIImagesEvents = async function* (
   if (images.length === 0) {
     yield eventFrame<OpenAIImagesStreamEvent>({
       type: 'error',
-      error: {
+      error: openaiChatCompletionsErrorFromIR({
         message: 'Translated image result did not contain inline image data.',
         type: 'server_error',
-      },
+        code: 'bad_gateway',
+      }),
     });
     yield doneFrame();
     return;

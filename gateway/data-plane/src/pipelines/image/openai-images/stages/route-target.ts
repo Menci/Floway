@@ -18,7 +18,6 @@ import {
 } from '@floway-dev/pipeline';
 import {
   eventFrame,
-  type OpenAIErrorBodyEx,
   type TextValue,
 } from '@floway-dev/protocols/common';
 import type {
@@ -34,7 +33,7 @@ import {
 } from '@floway-dev/protocols/openai-images';
 import type { TranslateInputError, TranslateTrip } from '@floway-dev/translate';
 import {
-  preflightOpenAIImagesEditsForGeminiGenerateContent,
+  parseOpenAIImagesEditsForGeminiGenerateContent,
   routeOpenAIImagesEditsViaGeminiGenerateContent,
   routeOpenAIImagesGenerationsViaGeminiGenerateContent,
 } from '@floway-dev/translate/images';
@@ -66,9 +65,11 @@ const wrapOpenAIImagesEvent = (event: OpenAIImagesStreamEvent): OpenAIImagesStre
 });
 
 const dispatchImageTripViaGemini = async <
+  SourceOp extends 'openaiImagesGenerations' | 'openaiImagesEdits',
   TTargetRes extends { readonly response: ProtocolOperationResult<'geminiGenerateContent'> },
 >(
   scope: StageScope<GatewayServices>,
+  sourceApi: SourceOp,
   trip: TranslateTrip<
     GeminiGenerateContentPayload<TextValue>,
     OpenAIImagesStreamEvent,
@@ -79,14 +80,8 @@ const dispatchImageTripViaGemini = async <
   const targetRes = await callTarget(trip.target);
   return {
     ...targetRes,
-    ...executeImageStreamTranslation<
-      never,
-      GeminiGenerateContentStreamEvent,
-      GeminiGenerateContentStreamEvent,
-      OpenAIImagesStreamEvent,
-      OpenAIImagesStreamItem,
-      OpenAIErrorBodyEx
-    >(scope, {
+    ...executeImageStreamTranslation(scope, {
+      sourceApi,
       targetApi: 'geminiGenerateContent',
       trip,
       targetResponse: targetRes.response,
@@ -129,6 +124,7 @@ export const routeOpenAIImagesGenerationsTargetStage = defineBranch({
     }
     return await dispatchImageTripViaGemini(
       scope,
+      'openaiImagesGenerations',
       trip,
       payload => scope.to.geminiGenerateContent({ ...req, payload }),
     );
@@ -162,11 +158,11 @@ export const routeOpenAIImagesEditsTargetStage = defineBranch({
       return await scope.to.self(req);
     }
 
-    // Reject static Gemini incompatibilities (mask, n > 1, response_format=url)
-    // before spending I/O fetching external reference images.
-    const preflightError = preflightOpenAIImagesEditsForGeminiGenerateContent(req.payload);
-    if (preflightError !== null) {
-      return { response: renderOpenAIInputError(preflightError) };
+    // Parse and reject static Gemini incompatibilities (mask, n > 1,
+    // response_format=url) once before spending I/O fetching reference images.
+    const parsed = parseOpenAIImagesEditsForGeminiGenerateContent(req.payload);
+    if (parsed.type === 'input-error') {
+      return { response: renderOpenAIInputError(parsed) };
     }
 
     const resolved = await resolveOpenAIImagesEditsSourcesToInline(
@@ -181,12 +177,13 @@ export const routeOpenAIImagesEditsTargetStage = defineBranch({
       return { response: renderOpenAIInputError(resolved) };
     }
 
-    const trip = routeOpenAIImagesEditsViaGeminiGenerateContent(req.payload, resolved.images);
+    const trip = routeOpenAIImagesEditsViaGeminiGenerateContent(parsed.value, resolved.images);
     if (trip.type === 'input-error') {
       return { response: renderOpenAIInputError(trip) };
     }
     return await dispatchImageTripViaGemini(
       scope,
+      'openaiImagesEdits',
       trip,
       payload => scope.to.geminiGenerateContent({ ...req, payload }),
     );
