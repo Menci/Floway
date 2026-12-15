@@ -1,4 +1,4 @@
-import { normalizeDomainList } from '../domain-normalize.ts';
+import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
   MAX_FETCH_PAGE_BYTES,
@@ -11,20 +11,16 @@ import {
   type WebSearchImageResult,
 } from '../types.ts';
 import {
-  extractPrimaryIso639_1,
-  extractUrlHostname,
   extractWebSearchBackendErrorMessage,
   fetchWithRetry,
   httpStatusToErrorCode,
-  parseIsoDateMs,
-  toIsoUtcWholeSeconds,
+  resolveWebSearchDateFilter,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
 } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 
-// Microsoft publishes api.microsoft.ai/v3 as Web IQ's REST API base.
 // https://learn.microsoft.com/en-us/web-iq/reference/web-search
 const MICROSOFT_WEB_IQ_SEARCH_URL = 'https://api.microsoft.ai/v3/search/web';
 // https://learn.microsoft.com/en-us/web-iq/reference/image-search
@@ -47,46 +43,36 @@ const toMicrosoftRegion = (userLocation: WebSearchBackendRequest['userLocation']
   return candidate && /^[a-z]{2}$/i.test(candidate) ? candidate.toUpperCase() : undefined;
 };
 
+const toMicrosoftLanguage = (language: string | undefined): string | undefined => {
+  if (language === undefined) return undefined;
+  const primary = language.trim().split(/[-_]/)[0].toLowerCase();
+  return /^[a-z]{2}$/.test(primary) ? primary : undefined;
+};
+
 // https://learn.microsoft.com/en-us/web-iq/reference/web-search
 const toMicrosoftLocation = (userLocation: WebSearchBackendRequest['userLocation']): string | undefined => {
   const coords = userLocation?.coordinates;
   if (coords === undefined) return undefined;
   const { latitude, longitude } = coords;
-  if (
-    !Number.isFinite(latitude) || latitude < -90 || latitude > 90
-    || !Number.isFinite(longitude) || longitude < -180 || longitude > 180
-  ) {
+  if (!(latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180)) {
     return undefined;
   }
   return `lat:${latitude};long:${longitude}`;
 };
 
+const formatIsoUtcWholeSeconds = (ms: number): string =>
+  new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
 // Web IQ `freshness` accepts relative values ("day"|"week"|"month"|"year") or
 // an ISO 8601 UTC whole-second interval with `..` for an open boundary.
 // https://learn.microsoft.com/en-us/web-iq/reference/web-search
 const toMicrosoftFreshness = (request: WebSearchBackendRequest): string | undefined => {
-  const afterMs = parseIsoDateMs(request.publishedAfter);
-  const beforeMs = parseIsoDateMs(request.publishedBefore);
-  if (
-    (afterMs !== undefined || beforeMs !== undefined)
-    && (afterMs === undefined || beforeMs === undefined || afterMs <= beforeMs)
-  ) {
-    const start = toIsoUtcWholeSeconds(request.publishedAfter);
-    const end = toIsoUtcWholeSeconds(request.publishedBefore);
-    if (start !== undefined && end !== undefined) return `${start}/${end}`;
-    if (start !== undefined) return `${start}/..`;
-    if (end !== undefined) return `../${end}`;
-  }
-  if (request.recencyDays !== undefined) {
-    return request.recencyDays <= 1
-      ? 'day'
-      : request.recencyDays <= 7
-        ? 'week'
-        : request.recencyDays <= 30
-          ? 'month'
-          : 'year';
-  }
-  return undefined;
+  const dateFilter = resolveWebSearchDateFilter(request);
+  if (dateFilter === undefined) return undefined;
+  if (dateFilter.kind === 'relative') return dateFilter.range;
+  const start = dateFilter.afterMs !== undefined ? formatIsoUtcWholeSeconds(dateFilter.afterMs) : '..';
+  const end = dateFilter.beforeMs !== undefined ? formatIsoUtcWholeSeconds(dateFilter.beforeMs) : '..';
+  return `${start}/${end}`;
 };
 
 const normalizeImageResult = (value: unknown): WebSearchImageResult | null => {
@@ -140,23 +126,32 @@ type BrowseOutcome =
   | { kind: 'cold'; url: string }
   | { kind: 'fail'; url: string; httpStatus: number; message: string };
 
+const postMicrosoftJson = (
+  httpFetch: typeof fetch,
+  apiKey: string,
+  url: string,
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Response> =>
+  fetchWithRetry(() => httpFetch(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-apikey': apiKey,
+    },
+    body: JSON.stringify(body),
+    ...(signal !== undefined ? { signal } : {}),
+  }), signal);
+
 const browseOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, signal?: AbortSignal): Promise<BrowseOutcome> => {
   try {
-    const response = await fetchWithRetry(() => httpFetch(MICROSOFT_WEB_IQ_BROWSE_URL, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-apikey': apiKey,
-      },
-      body: JSON.stringify({
-        url,
-        maxLength: 50_000,
-        liveCrawl: 'fallback',
-        contentFormat: 'markdown',
-        renderDynamicPages: true,
-      }),
-      ...(signal !== undefined ? { signal } : {}),
-    }), signal);
+    const response = await postMicrosoftJson(httpFetch, apiKey, MICROSOFT_WEB_IQ_BROWSE_URL, {
+      url,
+      maxLength: 50_000,
+      liveCrawl: 'fallback',
+      contentFormat: 'markdown',
+      renderDynamicPages: true,
+    }, signal);
 
     // Microsoft Web IQ returns 202 with `retryAfter` when the page isn't
     // cached and a live crawl was kicked off. Don't poll — Workers
@@ -217,15 +212,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     if (freshness) body.freshness = freshness;
 
     try {
-      const response = await fetchWithRetry(() => httpFetch(MICROSOFT_WEB_IQ_SEARCH_URL, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-apikey': apiKey,
-        },
-        body: JSON.stringify(body),
-        ...(request.signal !== undefined ? { signal: request.signal } : {}),
-      }), request.signal);
+      const response = await postMicrosoftJson(httpFetch, apiKey, MICROSOFT_WEB_IQ_SEARCH_URL, body, request.signal);
 
       if (response.ok) {
         const payload = await response.json();
@@ -280,10 +267,10 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
 
   const runImageSearch = async (
     query: string,
-    request: WebSearchBackendRequest,
     limit: number,
     region: string | undefined,
     language: string | undefined,
+    signal: AbortSignal | undefined,
   ): Promise<
     | { readonly type: 'ok'; readonly images: WebSearchImageResult[] }
     | Extract<WebSearchBackendResult, { readonly type: 'error' }>
@@ -296,15 +283,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     if (language) body.language = language;
 
     try {
-      const response = await fetchWithRetry(() => httpFetch(MICROSOFT_WEB_IQ_IMAGE_SEARCH_URL, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-apikey': apiKey,
-        },
-        body: JSON.stringify(body),
-        ...(request.signal !== undefined ? { signal: request.signal } : {}),
-      }), request.signal);
+      const response = await postMicrosoftJson(httpFetch, apiKey, MICROSOFT_WEB_IQ_IMAGE_SEARCH_URL, body, signal);
 
       if (response.ok) {
         const payload = await response.json();
@@ -345,17 +324,14 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
 
     const wantWeb = request.searchTypes?.web ?? true;
     const wantImages = request.searchTypes?.images ?? false;
-    if (!wantWeb && !wantImages) {
-      return { type: 'ok', results: [] };
-    }
 
     const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
     const region = toMicrosoftRegion(request.userLocation);
-    const language = extractPrimaryIso639_1(request.language);
+    const language = toMicrosoftLanguage(request.language);
 
     const [webOutcome, imageOutcome] = await Promise.all([
       wantWeb ? runWebSearch(validatedQuery.query, request, limit, region, language) : undefined,
-      wantImages ? runImageSearch(validatedQuery.query, request, limit, region, language) : undefined,
+      wantImages ? runImageSearch(validatedQuery.query, limit, region, language, request.signal) : undefined,
     ]);
 
     if (webOutcome?.type === 'error') return webOutcome;

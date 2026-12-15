@@ -68,16 +68,7 @@ export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery =
 export const toWebSearchTextBlocks = (content: unknown): Array<{ type: 'text'; text: string }> =>
   typeof content === 'string' && content.trim().length > 0 ? [{ type: 'text', text: content.trim() }] : [];
 
-export const extractUrlHostname = (url: string): string | undefined => {
-  try {
-    const hostname = new URL(url).hostname;
-    return hostname === '' ? undefined : hostname;
-  } catch {
-    return undefined;
-  }
-};
-
-export const parseIsoDateMs = (value: string | undefined): number | undefined => {
+const parseIsoDateMs = (value: string | undefined): number | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   if (trimmed.length === 0) return undefined;
@@ -85,20 +76,38 @@ export const parseIsoDateMs = (value: string | undefined): number | undefined =>
   return Number.isFinite(ms) ? ms : undefined;
 };
 
-export const toIsoDateYmd = (value: string | undefined): string | undefined => {
-  const ms = parseIsoDateMs(value);
-  return ms === undefined ? undefined : new Date(ms).toISOString().slice(0, 10);
-};
+export type ResolvedWebSearchDateFilter =
+  | { readonly kind: 'range'; readonly afterMs?: number; readonly beforeMs?: number }
+  | { readonly kind: 'relative'; readonly range: 'day' | 'week' | 'month' | 'year' };
 
-export const toIsoUtcWholeSeconds = (value: string | undefined): string | undefined => {
-  const ms = parseIsoDateMs(value);
-  return ms === undefined ? undefined : new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-};
-
-export const extractPrimaryIso639_1 = (language: string | undefined): string | undefined => {
-  if (typeof language !== 'string') return undefined;
-  const primary = language.trim().split(/[-_]/)[0]?.toLowerCase();
-  return primary && /^[a-z]{2}$/.test(primary) ? primary : undefined;
+export const resolveWebSearchDateFilter = (request: {
+  readonly publishedAfter?: string | undefined;
+  readonly publishedBefore?: string | undefined;
+  readonly recencyDays?: number | undefined;
+}): ResolvedWebSearchDateFilter | undefined => {
+  const afterMs = parseIsoDateMs(request.publishedAfter);
+  const beforeMs = parseIsoDateMs(request.publishedBefore);
+  if (
+    (afterMs !== undefined || beforeMs !== undefined)
+    && (afterMs === undefined || beforeMs === undefined || afterMs <= beforeMs)
+  ) {
+    return {
+      kind: 'range',
+      ...(afterMs !== undefined ? { afterMs } : {}),
+      ...(beforeMs !== undefined ? { beforeMs } : {}),
+    };
+  }
+  if (request.recencyDays !== undefined) {
+    const range = request.recencyDays <= 1
+      ? 'day'
+      : request.recencyDays <= 7
+        ? 'week'
+        : request.recencyDays <= 30
+          ? 'month'
+          : 'year';
+    return { kind: 'relative', range };
+  }
+  return undefined;
 };
 
 // Cap the diagnostic body read at 8 KiB so a hostile or runaway

@@ -42,8 +42,7 @@ export interface WebSearchBackendRequest {
   // degrade by omitting them.
   publishedAfter?: string | undefined;
   publishedBefore?: string | undefined;
-  // Controls whether text web results, image results, or both are returned.
-  // Defaults to `{ web: true }` when omitted.
+  // `web` defaults to `true` and `images` to `false` when omitted.
   searchTypes?: {
     web?: boolean | undefined;
     images?: boolean | undefined;

@@ -1,107 +1,181 @@
-import type { GeminiHostedToolExecutionReturn } from './index.ts';
+import { isEqual } from 'es-toolkit';
+
+import type {
+  HostedToolExecutionResult,
+  HostedToolExecutionReturn,
+  HostedToolHistoryExpansion,
+  HostedToolHistoryInvocation,
+} from './index.ts';
+import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentGroundingChunk,
   GeminiGenerateContentGroundingMetadata,
+  GeminiGenerateContentPayload,
 } from '@floway-dev/protocols/gemini-generate-content';
 
 export const errorMessage = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error));
 
-export const extractHostname = (uri: string): string | undefined => {
-  try {
-    const hostname = new URL(uri).hostname;
-    return hostname === '' ? undefined : hostname;
-  } catch {
-    return undefined;
-  }
-};
-
-export const abortedHostedToolReturn = (signal: AbortSignal): GeminiHostedToolExecutionReturn => ({
+const abortedHostedToolReturn = (signal: AbortSignal): HostedToolExecutionReturn => ({
   aborted: true,
   ...(signal.reason === undefined ? {} : { reason: signal.reason }),
 });
 
-// Starts hosted-tool I/O eagerly on dispatch so parallel server calls run
-// concurrently while preserving abort propagation and converting unexpected
-// backend failures into structured tool responses.
+// Starts hosted-tool I/O eagerly on dispatch so parallel server calls run concurrently.
 export const settleHostedToolExecution = (
-  run: () => Promise<GeminiHostedToolExecutionReturn>,
-  onError: (error: unknown) => GeminiHostedToolExecutionReturn,
+  run: () => Promise<HostedToolExecutionReturn>,
+  onError: (error: unknown) => HostedToolExecutionReturn,
   signal: AbortSignal,
-): (() => Promise<GeminiHostedToolExecutionReturn>) => {
+): (() => Promise<HostedToolExecutionReturn>) => {
   if (signal.aborted) {
     const aborted = Promise.resolve(abortedHostedToolReturn(signal));
     return () => aborted;
   }
-  const handleError = (error: unknown): GeminiHostedToolExecutionReturn =>
+  const handleError = (error: unknown): HostedToolExecutionReturn =>
     (signal.aborted ? abortedHostedToolReturn(signal) : onError(error));
-  let promise: Promise<GeminiHostedToolExecutionReturn>;
-  try {
-    promise = run().then(
-      outcome => (signal.aborted && !('aborted' in outcome) ? abortedHostedToolReturn(signal) : outcome),
-      handleError,
-    );
-  } catch (error) {
-    promise = Promise.resolve(handleError(error));
-  }
+  const promise = run().then(
+    outcome => (signal.aborted && !('aborted' in outcome) ? abortedHostedToolReturn(signal) : outcome),
+    handleError,
+  );
   return () => promise;
 };
 
+interface HostedToolReplayData {
+  readonly toolCallArgs: Record<string, unknown>;
+  readonly response: Record<string, unknown>;
+}
+
+const isHostedToolReplayData = (value: unknown): value is HostedToolReplayData =>
+  isJsonObject(value)
+  && isJsonObject(value.toolCallArgs)
+  && isJsonObject(value.response);
+
+export const buildHostedToolExecutionResult = (args: {
+  readonly toolType: string;
+  readonly toolCallArgs: Record<string, unknown>;
+  readonly response: Record<string, unknown>;
+  readonly toolResponse: Record<string, unknown>;
+  readonly commitMetadata?: () => void;
+}): HostedToolExecutionResult => ({
+  response: args.response,
+  toolType: args.toolType,
+  toolCallArgs: args.toolCallArgs,
+  toolResponse: args.toolResponse,
+  ...(args.commitMetadata !== undefined ? { commitMetadata: args.commitMetadata } : {}),
+  replayData: {
+    toolCallArgs: args.toolCallArgs,
+    response: args.response,
+  } satisfies HostedToolReplayData,
+});
+
+export const createHostedToolHistoryExpander = (options: {
+  readonly toolTypes: readonly string[];
+  readonly invalidReplayMessage: string;
+  readonly missingHistoryNotice: string;
+}) => (
+  invocation: HostedToolHistoryInvocation,
+  replay?: { readonly data: unknown },
+): HostedToolHistoryExpansion | undefined => {
+  if (!options.toolTypes.includes(invocation.toolType)) {
+    return undefined;
+  }
+  if (replay !== undefined) {
+    if (!isHostedToolReplayData(replay.data)) {
+      throw new TypeError(options.invalidReplayMessage);
+    }
+    if (invocation.args === undefined || isEqual(replay.data.toolCallArgs, invocation.args)) {
+      return {
+        callSource: 'replay',
+        response: replay.data.response,
+      };
+    }
+  }
+  return {
+    callSource: 'synthesized',
+    synthesizedCall: {
+      ...(invocation.id === undefined ? {} : { id: invocation.id }),
+      args: invocation.args ?? {},
+    },
+    response: invocation.response ?? {
+      notice: options.missingHistoryNotice,
+    },
+  };
+};
+
+export const hasServerToolInvocationHistory = (
+  payload: GeminiGenerateContentPayload<TextValue>,
+  toolTypes: readonly string[],
+): boolean =>
+  (payload.contents ?? []).some(content =>
+    (content.parts ?? []).some(part =>
+      (part.toolCall !== undefined && toolTypes.includes(part.toolCall.toolType))
+      || (part.toolResponse !== undefined && toolTypes.includes(part.toolResponse.toolType))));
+
+type WebGroundingChunk = NonNullable<GeminiGenerateContentGroundingChunk['web']>;
+type ImageGroundingChunk = NonNullable<GeminiGenerateContentGroundingChunk['image']>;
+
+interface IndexedWebChunk {
+  readonly index: number;
+  web: WebGroundingChunk;
+}
+
+interface IndexedImageChunk {
+  readonly index: number;
+  image: ImageGroundingChunk;
+}
+
 const appendGroundingChunk = (
   chunks: GeminiGenerateContentGroundingChunk[],
-  indexByKey: Map<string, number>,
+  webByUri: Map<string, IndexedWebChunk>,
+  imageByUri: Map<string, IndexedImageChunk>,
   chunk: GeminiGenerateContentGroundingChunk,
 ): void => {
-  const webUri = chunk.web?.uri;
-  if (typeof webUri === 'string' && webUri.length > 0) {
-    const key = `web:${webUri}`;
-    const existing = indexByKey.get(key);
+  const web = chunk.web;
+  if (web !== undefined && typeof web.uri === 'string' && web.uri.length > 0) {
+    const existing = webByUri.get(web.uri);
     if (existing !== undefined) {
-      const existingWeb = chunks[existing]!.web;
-      const nextTitle = existingWeb?.title ?? chunk.web?.title;
-      const nextDomain = existingWeb?.domain ?? chunk.web?.domain;
-      if (nextTitle !== existingWeb?.title || nextDomain !== existingWeb?.domain) {
-        chunks[existing] = {
-          web: {
-            uri: webUri,
-            ...(nextTitle !== undefined ? { title: nextTitle } : {}),
-            ...(nextDomain !== undefined ? { domain: nextDomain } : {}),
-          },
+      const nextTitle = existing.web.title ?? web.title;
+      const nextDomain = existing.web.domain ?? web.domain;
+      if (nextTitle !== existing.web.title || nextDomain !== existing.web.domain) {
+        const mergedWeb: WebGroundingChunk = {
+          uri: web.uri,
+          ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+          ...(nextDomain !== undefined ? { domain: nextDomain } : {}),
         };
+        existing.web = mergedWeb;
+        chunks[existing.index] = { web: mergedWeb };
       }
       return;
     }
-    indexByKey.set(key, chunks.length);
+    webByUri.set(web.uri, { index: chunks.length, web });
     chunks.push(chunk);
     return;
   }
 
-  const imageUri = chunk.image?.imageUri;
-  if (typeof imageUri === 'string' && imageUri.length > 0) {
-    const key = `image:${imageUri}`;
-    const existing = indexByKey.get(key);
+  const image = chunk.image;
+  if (image !== undefined && typeof image.imageUri === 'string' && image.imageUri.length > 0) {
+    const existing = imageByUri.get(image.imageUri);
     if (existing !== undefined) {
-      const existingImage = chunks[existing]!.image;
-      const nextSourceUri = existingImage?.sourceUri ?? chunk.image?.sourceUri;
-      const nextDomain = existingImage?.domain ?? chunk.image?.domain;
-      const nextTitle = existingImage?.title ?? chunk.image?.title;
+      const nextSourceUri = existing.image.sourceUri ?? image.sourceUri;
+      const nextDomain = existing.image.domain ?? image.domain;
+      const nextTitle = existing.image.title ?? image.title;
       if (
-        nextSourceUri !== existingImage?.sourceUri
-        || nextDomain !== existingImage?.domain
-        || nextTitle !== existingImage?.title
+        nextSourceUri !== existing.image.sourceUri
+        || nextDomain !== existing.image.domain
+        || nextTitle !== existing.image.title
       ) {
-        chunks[existing] = {
-          image: {
-            imageUri,
-            ...(nextSourceUri !== undefined ? { sourceUri: nextSourceUri } : {}),
-            ...(nextDomain !== undefined ? { domain: nextDomain } : {}),
-            ...(nextTitle !== undefined ? { title: nextTitle } : {}),
-          },
+        const mergedImage: ImageGroundingChunk = {
+          imageUri: image.imageUri,
+          ...(nextSourceUri !== undefined ? { sourceUri: nextSourceUri } : {}),
+          ...(nextDomain !== undefined ? { domain: nextDomain } : {}),
+          ...(nextTitle !== undefined ? { title: nextTitle } : {}),
         };
+        existing.image = mergedImage;
+        chunks[existing.index] = { image: mergedImage };
       }
       return;
     }
-    indexByKey.set(key, chunks.length);
+    imageByUri.set(image.imageUri, { index: chunks.length, image });
     chunks.push(chunk);
     return;
   }
@@ -109,29 +183,29 @@ const appendGroundingChunk = (
   chunks.push(chunk);
 };
 
-// Appends shimmed queries and deduplicated grounding chunks onto an existing
-// `groundingMetadata` object while keeping existing chunk indices intact so any
-// upstream `groundingSupports[].groundingChunkIndices` remain valid.
+// Preserves existing chunk order before appending deduplicated incoming chunks
+// so distinct upstream `groundingSupports[].groundingChunkIndices` remain valid.
 export const mergeGroundingMetadata = (
   existing: GeminiGenerateContentGroundingMetadata | undefined,
   incoming: {
     readonly webSearchQueries?: readonly string[];
     readonly imageSearchQueries?: readonly string[];
-    readonly groundingChunks?: readonly GeminiGenerateContentGroundingChunk[];
+    readonly groundingChunks: readonly GeminiGenerateContentGroundingChunk[];
   },
 ): GeminiGenerateContentGroundingMetadata | undefined => {
   const hasIncomingWebQueries = (incoming.webSearchQueries?.length ?? 0) > 0;
   const hasIncomingImageQueries = (incoming.imageSearchQueries?.length ?? 0) > 0;
-  const hasIncomingChunks = (incoming.groundingChunks?.length ?? 0) > 0;
+  const hasIncomingChunks = incoming.groundingChunks.length > 0;
   if (!hasIncomingWebQueries && !hasIncomingImageQueries && !hasIncomingChunks) return existing;
 
   const chunks: GeminiGenerateContentGroundingChunk[] = [];
-  const indexByKey = new Map<string, number>();
+  const webByUri = new Map<string, IndexedWebChunk>();
+  const imageByUri = new Map<string, IndexedImageChunk>();
   for (const chunk of existing?.groundingChunks ?? []) {
-    appendGroundingChunk(chunks, indexByKey, chunk);
+    appendGroundingChunk(chunks, webByUri, imageByUri, chunk);
   }
-  for (const chunk of incoming.groundingChunks ?? []) {
-    appendGroundingChunk(chunks, indexByKey, chunk);
+  for (const chunk of incoming.groundingChunks) {
+    appendGroundingChunk(chunks, webByUri, imageByUri, chunk);
   }
 
   const webSearchQueries = [

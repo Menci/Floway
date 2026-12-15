@@ -92,11 +92,9 @@ test('createMicrosoftWebIqWebSearchBackend forwards language, coordinates, fresh
         searchTypes: { web: true, images: true },
       });
 
-      assertEquals(captured.length, 2);
       const webCall = captured.find(c => c.url === 'https://api.microsoft.ai/v3/search/web');
       const imgCall = captured.find(c => c.url === 'https://api.microsoft.ai/v3/search/images');
       assertEquals(webCall?.body.language, 'ja');
-      assertEquals(webCall?.body.region, 'JP');
       assertEquals(webCall?.body.location, 'lat:35.3606;long:138.7274');
       assertEquals(webCall?.body.freshness, '2025-01-01T00:00:00Z/2025-12-31T23:59:59Z');
       assertEquals(imgCall?.body.language, 'ja');

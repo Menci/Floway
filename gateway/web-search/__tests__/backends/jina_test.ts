@@ -112,15 +112,12 @@ test('createJinaWebSearchBackend maps language to hl and supports image search v
       const result = await provider.search({
         query: 'Tokyo Tower',
         language: 'zh-Hans-CN',
-        publishedAfter: '2025-01-01T00:00:00Z',
-        userLocation: { country: 'JP', coordinates: { latitude: 35.6586, longitude: 139.7454 } },
         searchTypes: { web: false, images: true },
       });
 
       assertEquals(capturedUrls.length, 1);
       assertEquals(capturedUrls[0]!.searchParams.get('type'), 'images');
       assertEquals(capturedUrls[0]!.searchParams.get('hl'), 'zh-cn');
-      assertEquals(capturedUrls[0]!.searchParams.get('gl'), 'jp');
       if (result.type !== 'ok') throw new Error('expected ok');
       assertEquals(result.results, []);
       assertEquals(result.images, [

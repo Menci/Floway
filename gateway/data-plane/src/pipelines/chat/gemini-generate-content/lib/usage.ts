@@ -57,10 +57,8 @@ const sumModalityTokenCounts = (
   ];
 };
 
-// Combines wire `usageMetadata` across stitched Gemini GenerateContent turns
-// (hosted-tool ReAct loops). Single-turn reports pass through verbatim;
-// multi-turn sums accumulate every numeric token bucket and merge modality
-// breakdown arrays without dropping unknown numeric fields.
+// Walks wire keys dynamically so unmodeled numeric buckets and latest-turn
+// non-numeric metadata survive multi-turn sums.
 export const sumGeminiGenerateContentUsage = (
   left: GeminiGenerateContentUsageMetadata | null | undefined,
   right: GeminiGenerateContentUsageMetadata | null | undefined,
