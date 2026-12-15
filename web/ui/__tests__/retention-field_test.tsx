@@ -107,4 +107,15 @@ describe('retention field', () => {
       expect(onChange).toHaveBeenLastCalledWith('invalid');
     }
   });
+
+  // The row sizes itself from the character count, and a freeform value has no
+  // natural length. Without a bound the action grows with every keystroke until
+  // it squeezes the row's header onto a second line.
+  it('bounds the row action at the 240px a settings row gives it', () => {
+    const { input } = renderField({ value: null });
+
+    type(input, '9'.repeat(282));
+
+    expect(input.closest('.fui-Combobox')?.classList.contains('max-w-[240px]')).toBe(true);
+  });
 });
