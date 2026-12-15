@@ -8,7 +8,7 @@ import {
   operationErrorToGeminiGenerateContentErrorEvent,
 } from '../../lib/errors.ts';
 import { sumGeminiGenerateContentUsage } from '../../lib/usage.ts';
-import { googleImageSearchHostedTool, googleSearchHostedTool } from './google-search.ts';
+import { googleSearchHostedTool } from './google-search.ts';
 import {
   createStream,
   defineStep,
@@ -90,7 +90,7 @@ export type HostedToolHistoryExpansion = (
   readonly responseParts?: readonly GeminiGenerateContentFunctionResponsePart[];
 };
 
-interface HostedToolDispatchSpec {
+export interface HostedToolDispatchSpec {
   readonly toolKeys: readonly (keyof GeminiGenerateContentToolGroup)[];
   buildFunctionDeclaration(toolName: string): GeminiGenerateContentFunctionDeclaration;
   readonly applyToCandidate: (candidate: GeminiGenerateContentCandidate) => GeminiGenerateContentCandidate;
@@ -101,19 +101,19 @@ interface HostedToolDispatchSpec {
   }) => HostedToolSlot;
 }
 
-type HostedToolPrepareResult =
-  | { readonly type: 'inactive' }
+export interface PreparedHostedTool {
+  readonly baseToolName: string;
+  readonly consumedToolConfigKeys?: readonly (keyof GeminiGenerateContentToolConfig)[];
+  readonly expandHistoryInvocation: (
+    invocation: HostedToolHistoryInvocation,
+    replay?: { readonly data: unknown },
+  ) => HostedToolHistoryExpansion | undefined;
+  readonly hosted?: HostedToolDispatchSpec;
+}
+
+export type HostedToolPrepareResult =
   | { readonly type: 'invalid-request'; readonly message: string }
-  | {
-    readonly type: 'active';
-    readonly baseToolName: string;
-    readonly consumedToolConfigKeys?: readonly (keyof GeminiGenerateContentToolConfig)[];
-    readonly expandHistoryInvocation: (
-      invocation: HostedToolHistoryInvocation,
-      replay?: { readonly data: unknown },
-    ) => HostedToolHistoryExpansion | undefined;
-    readonly hosted?: HostedToolDispatchSpec;
-  };
+  | { readonly type: 'ok'; readonly tools: readonly PreparedHostedTool[] };
 
 interface HostedToolPrepareContext {
   readonly payload: GeminiGenerateContentPayload<TextValue>;
@@ -124,7 +124,7 @@ export type HostedToolRegistration = (
   context: HostedToolPrepareContext,
 ) => HostedToolPrepareResult;
 
-type ActiveHostedTool = Extract<HostedToolPrepareResult, { readonly type: 'active' }> & {
+type ActiveHostedTool = PreparedHostedTool & {
   readonly toolName: string;
 };
 
@@ -674,7 +674,6 @@ const consumeTurnStreaming = async function* (args: {
 
 const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
   googleSearchHostedTool,
-  googleImageSearchHostedTool,
 ];
 
 const prepareHostedToolsRequest = async (
@@ -692,18 +691,17 @@ const prepareHostedToolsRequest = async (
     readonly includeServerSideToolInvocations: boolean;
   }
 > => {
-  const preparedTools: Array<Extract<HostedToolPrepareResult, { readonly type: 'active' }>> = [];
+  const preparedTools: PreparedHostedTool[] = [];
 
   for (const register of HOSTED_TOOL_REGISTRATIONS) {
     const result = register({ payload, model });
-    if (result.type === 'inactive') continue;
     if (result.type === 'invalid-request') {
       return {
         kind: 'error',
         error: geminiGenerateContentGatewayError(400, result.message),
       };
     }
-    preparedTools.push(result);
+    preparedTools.push(...result.tools);
   }
 
   if (preparedTools.length === 0) return { kind: 'inactive' };
@@ -922,6 +920,11 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
                 buildFunctionResponsePart(call, outcome.response, outcome.responseParts),
               );
 
+              // Vertex AI / Gemini API returns server-side `toolCall` and `toolResponse` parts
+              // (with replay state in `thoughtSignature`) when `includeServerSideToolInvocations`
+              // is enabled, and clients pass both back on subsequent turns.
+              // https://github.com/googleapis/js-genai/blob/904d7ab12c42df6fd841e3b44f8ad0c63e828449/src/types.ts#L2111-L2131
+              // https://github.com/googleapis/js-genai/blob/904d7ab12c42df6fd841e3b44f8ad0c63e828449/src/types.ts#L3315-L3322
               if (includeServerSideToolInvocations) {
                 const encodedReplay = await replayCodec.encode({
                   v: SERVER_TOOL_REPLAY_VERSION,

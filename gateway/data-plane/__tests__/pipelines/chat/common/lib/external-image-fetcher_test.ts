@@ -61,6 +61,13 @@ test('external image fetcher cancels a streamed body beyond the byte limit', asy
     limitBytes: 50 * 1024 * 1024,
   });
   assertEquals(cancelled, true);
+
+  cancelled = false;
+  assertEquals(await createExternalImageFetcher(undefined, { maxBytes: 512 * 1024 })('https://example.com/large.png'), {
+    type: 'too-large',
+    limitBytes: 512 * 1024,
+  });
+  assertEquals(cancelled, true);
 });
 
 test('external image fetcher propagates downstream cancellation', async () => {

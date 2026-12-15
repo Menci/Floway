@@ -178,6 +178,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
               {
                 source: 'https://example.com/a',
                 title: 'Example A',
+                pageAge: '2026-04-01',
                 content: [{ type: 'text', text: 'Tokyo weather is 22C sunny.' }],
               },
               {
@@ -309,7 +310,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       const turn2Messages = observedPayloads[1]?.messages ?? [];
       const toolMsg = turn2Messages.find(m => m.role === 'tool');
       expect(typeof toolMsg?.content === 'string' && toolMsg.content.includes('SearchResults(query=\\"Tokyo weather today\\"')).toBe(true);
-      expect(typeof toolMsg?.content === 'string' && toolMsg.content.includes('PerQueryResult(index=\\"1.1.1\\"')).toBe(true);
+      expect(typeof toolMsg?.content === 'string' && toolMsg.content.includes('PerQueryResult(index=\\"1.1.1\\", publication_time=\\"2026-04-01\\"')).toBe(true);
     });
   });
 
@@ -645,9 +646,18 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(fetchedImageUrls).toEqual(['https://cdn.example.com/eiffel.jpg']);
 
       const turn1FollowupMessages = observedPayloads[1]?.messages ?? [];
-      expect(turn1FollowupMessages.some(
-        m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('image_0.webp'),
-      )).toBe(true);
+      const imageToolMsg = turn1FollowupMessages.find(m => m.role === 'tool');
+      expect(typeof imageToolMsg?.content === 'string' ? JSON.parse(imageToolMsg.content) : null).toEqual({
+        retrieved_images: [{
+          query: 'Eiffel Tower night',
+          rank: 1,
+          image_url: 'https://cdn.example.com/eiffel.jpg',
+          filename: 'image_0.webp',
+          landing_page_url: 'https://paris.example.com/eiffel',
+          scene_description: 'Eiffel Tower at dusk',
+          source_title: 'Eiffel Tower',
+        }],
+      });
       expect(turn1FollowupMessages.some(
         m => m.role === 'user' && Array.isArray(m.content) && m.content.some(
           part => part.type === 'image_url' && typeof part.image_url?.url === 'string' && part.image_url.url.startsWith('data:image/webp;base64,'),
@@ -690,6 +700,19 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           part => part.type === 'image_url' && typeof part.image_url?.url === 'string' && part.image_url.url.startsWith('data:image/webp;base64,'),
         ),
       )).toBe(true);
+
+      const bothRes = await runGeminiHttpEntry(services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Search web and images together' }] }],
+          tools: [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} } } }],
+        }),
+      });
+      expect(bothRes.status).toBe(200);
+      expect((observedPayloads[3]?.tools ?? []).map(t => (t.type === 'function' ? t.function.name : ''))).toEqual([
+        'google_search',
+        'google_image_search',
+      ]);
     });
   });
 
