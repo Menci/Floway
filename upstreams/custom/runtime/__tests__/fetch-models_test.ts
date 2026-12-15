@@ -63,6 +63,32 @@ test('fetchCustomModels reads superset fields from Floway-shaped upstreams', asy
   );
 });
 
+test('fetchCustomModels reads OpenCode Go token limits and prefers explicit Floway limits per field', async () => {
+  const { config } = assertCustomUpstreamRecord(upstreamRecord());
+  config.baseUrl = 'https://opencode.ai/inference/go';
+  await withMockedFetch(
+    () => jsonResponse({
+      data: [
+        { id: 'hy4', limit: { context: 1048576, input: 983040, output: 65536 } },
+        { id: 'glm-5.4', limit: { context: 1000000, output: 131072 } },
+        { id: 'text-embedding-3-small', limit: { context: 8192, output: 0 } },
+        { id: 'mixed', limits: { max_context_window_tokens: 128000 }, limit: { context: 1000000, output: 4096 } },
+        { id: 'invalid', limit: { context: 'invalid', output: 'unknown' } },
+      ],
+    }),
+    async () => {
+      const result = await fetchCustomModels(config, directFetcher);
+      assertEquals(result.data.map(model => model.limits), [
+        { max_context_window_tokens: 1048576, max_prompt_tokens: 983040, max_output_tokens: 65536 },
+        { max_context_window_tokens: 1000000, max_output_tokens: 131072 },
+        { max_context_window_tokens: 8192, max_output_tokens: 0 },
+        { max_context_window_tokens: 128000, max_output_tokens: 4096 },
+        undefined,
+      ]);
+    },
+  );
+});
+
 test('fetchCustomModels keeps models but omits one malformed pricing block', async () => {
   const { config } = assertCustomUpstreamRecord(upstreamRecord());
   await withMockedFetch(
