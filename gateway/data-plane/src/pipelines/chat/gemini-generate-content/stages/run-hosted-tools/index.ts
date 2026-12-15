@@ -560,6 +560,15 @@ interface TurnSummary {
 const isSignatureOnlyPart = (part: GeminiGenerateContentPart): boolean =>
   !hasGeminiGenerateContentPartData(part) && part.thoughtSignature !== undefined;
 
+// Native Gemini streaming appends an empty `{ text: "" }` placeholder part on
+// function-call turns; dropping bare empty text parts from emitted frames
+// prevents a ghost empty part from appearing before emitted `toolCall` parts.
+const isEmptyTextPlaceholderPart = (part: GeminiGenerateContentPart): boolean =>
+  part.text === ''
+  && part.thought !== true
+  && part.thoughtSignature === undefined
+  && Object.keys(part).every(key => key === 'text' || key === 'thought');
+
 const consumeTurnStreaming = async function* (args: {
   readonly reader: StreamReader<GeminiGenerateContentStreamEvent, OperationStreamError>;
   readonly dispatchers: ReadonlyMap<string, HostedToolDispatchSpec['dispatcher']>;
@@ -640,6 +649,10 @@ const consumeTurnStreaming = async function* (args: {
 
         if (isSignatureOnlyPart(part)) {
           pendingSignatureOnlyParts.push(part);
+          continue;
+        }
+
+        if (isEmptyTextPlaceholderPart(part)) {
           continue;
         }
 
