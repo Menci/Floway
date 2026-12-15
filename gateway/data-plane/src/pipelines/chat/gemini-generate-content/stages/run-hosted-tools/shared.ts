@@ -8,6 +8,7 @@ import type {
 } from './index.ts';
 import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 import type {
+  GeminiGenerateContentFunctionResponsePart,
   GeminiGenerateContentGroundingChunk,
   GeminiGenerateContentGroundingMetadata,
   GeminiGenerateContentPayload,
@@ -50,30 +51,70 @@ export const settleHostedToolExecution = (
 interface HostedToolReplayData {
   readonly toolCallArgs: Record<string, unknown>;
   readonly response: Record<string, unknown>;
+  readonly responseParts?: readonly GeminiGenerateContentFunctionResponsePart[];
 }
+
+const isFunctionResponsePart = (value: unknown): value is GeminiGenerateContentFunctionResponsePart =>
+  isJsonObject(value)
+  && isJsonObject(value.inlineData)
+  && typeof value.inlineData.mimeType === 'string'
+  && typeof value.inlineData.data === 'string'
+  && (value.inlineData.displayName === undefined || typeof value.inlineData.displayName === 'string');
 
 const isHostedToolReplayData = (value: unknown): value is HostedToolReplayData =>
   isJsonObject(value)
   && isJsonObject(value.toolCallArgs)
-  && isJsonObject(value.response);
+  && isJsonObject(value.response)
+  && (value.responseParts === undefined
+    || (Array.isArray(value.responseParts) && value.responseParts.every(isFunctionResponsePart)));
 
 export const buildHostedToolExecutionResult = (args: {
   readonly toolType: string;
   readonly toolCallArgs: Record<string, unknown>;
   readonly response: Record<string, unknown>;
+  readonly responseParts?: readonly GeminiGenerateContentFunctionResponsePart[];
   readonly toolResponse: Record<string, unknown>;
   readonly commitMetadata?: () => void;
-}): HostedToolExecutionResult => ({
-  response: args.response,
-  toolType: args.toolType,
-  toolCallArgs: args.toolCallArgs,
-  toolResponse: args.toolResponse,
-  ...(args.commitMetadata !== undefined ? { commitMetadata: args.commitMetadata } : {}),
-  replayData: {
-    toolCallArgs: args.toolCallArgs,
+}): HostedToolExecutionResult => {
+  const responseParts = args.responseParts !== undefined && args.responseParts.length > 0
+    ? args.responseParts
+    : undefined;
+  return {
     response: args.response,
-  } satisfies HostedToolReplayData,
-});
+    ...(responseParts !== undefined ? { responseParts } : {}),
+    toolType: args.toolType,
+    toolCallArgs: args.toolCallArgs,
+    toolResponse: args.toolResponse,
+    ...(args.commitMetadata !== undefined ? { commitMetadata: args.commitMetadata } : {}),
+    replayData: {
+      toolCallArgs: args.toolCallArgs,
+      response: args.response,
+      ...(responseParts !== undefined ? { responseParts } : {}),
+    } satisfies HostedToolReplayData,
+  };
+};
+
+export interface PerQueryResultEntry {
+  readonly index: string;
+  readonly snippet: string;
+  readonly sourceTitle: string;
+  readonly url: string;
+}
+
+// Matches Gemini's native built-in output representation observed on Vertex AI
+// for both `google:search` and `google:browse`:
+//   [SearchResults(query="...", results=[PerQueryResult(index="1.1.1", snippet="...", source_title="...", url="...")])]
+export const formatSearchResults = (
+  groups: readonly { readonly query?: string; readonly results: readonly PerQueryResultEntry[] }[],
+): string => {
+  const rendered = groups.map(group => {
+    const items = group.results.map(entry =>
+      `PerQueryResult(index=${JSON.stringify(entry.index)}, snippet=${JSON.stringify(entry.snippet)}, source_title=${JSON.stringify(entry.sourceTitle)}, url=${JSON.stringify(entry.url)})`);
+    const queryField = group.query === undefined ? '' : `query=${JSON.stringify(group.query)}, `;
+    return `SearchResults(${queryField}results=[${items.join(', ')}])`;
+  });
+  return `[${rendered.join(', ')}]`;
+};
 
 export const createHostedToolHistoryExpander = (options: {
   readonly toolTypes: readonly string[];
@@ -94,6 +135,7 @@ export const createHostedToolHistoryExpander = (options: {
       return {
         callSource: 'replay',
         response: replay.data.response,
+        ...(replay.data.responseParts !== undefined ? { responseParts: replay.data.responseParts } : {}),
       };
     }
   }

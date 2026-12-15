@@ -8,7 +8,7 @@ import {
   operationErrorToGeminiGenerateContentErrorEvent,
 } from '../../lib/errors.ts';
 import { sumGeminiGenerateContentUsage } from '../../lib/usage.ts';
-import { googleSearchHostedTool } from './google-search.ts';
+import { googleImageSearchHostedTool, googleSearchHostedTool } from './google-search.ts';
 import { urlContextHostedTool } from './url-context.ts';
 import {
   createStream,
@@ -35,6 +35,7 @@ import {
   type GeminiGenerateContentErrorResponse,
   type GeminiGenerateContentFunctionCall,
   type GeminiGenerateContentFunctionDeclaration,
+  type GeminiGenerateContentFunctionResponsePart,
   type GeminiGenerateContentPart,
   type GeminiGenerateContentPayload,
   type GeminiGenerateContentResult,
@@ -58,6 +59,7 @@ interface HostedToolLoopState {
 
 export interface HostedToolExecutionResult {
   readonly response: Record<string, unknown>;
+  readonly responseParts?: readonly GeminiGenerateContentFunctionResponsePart[];
   readonly toolType: string;
   readonly toolCallArgs: Record<string, unknown>;
   readonly toolResponse: Record<string, unknown>;
@@ -86,6 +88,7 @@ export type HostedToolHistoryExpansion = (
   | { readonly callSource: 'synthesized'; readonly synthesizedCall: { readonly id?: string; readonly args: Record<string, unknown> } }
 ) & {
   readonly response: Record<string, unknown>;
+  readonly responseParts?: readonly GeminiGenerateContentFunctionResponsePart[];
 };
 
 interface HostedToolDispatchSpec {
@@ -152,6 +155,19 @@ interface DispatchedSlot {
 
 const abortedStreamError = (reason?: unknown): OperationStreamError =>
   (reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
+
+const buildFunctionResponsePart = (
+  call: { readonly name: string; readonly id?: string },
+  response: Record<string, unknown>,
+  responseParts?: readonly GeminiGenerateContentFunctionResponsePart[],
+): GeminiGenerateContentPart<TextValue> => ({
+  functionResponse: {
+    name: call.name,
+    ...(call.id === undefined ? {} : { id: call.id }),
+    response,
+    ...(responseParts !== undefined && responseParts.length > 0 ? { parts: [...responseParts] } : {}),
+  },
+});
 
 const buildModelPartsFrame = (
   parts: readonly GeminiGenerateContentPart[],
@@ -380,6 +396,7 @@ const expandServerToolHistory = async (
       readonly functionCall: GeminiGenerateContentFunctionCall;
       readonly upstreamThoughtSignature?: string;
       readonly response: Record<string, unknown>;
+      readonly responseParts?: readonly GeminiGenerateContentFunctionResponsePart[];
     } | undefined => {
       const toolReplay = replay === undefined ? undefined : { data: replay.data };
       for (const entry of active) {
@@ -395,6 +412,7 @@ const expandServerToolHistory = async (
               ? { upstreamThoughtSignature: replay.upstreamThoughtSignature }
               : {}),
             response: expansion.response,
+            ...(expansion.responseParts !== undefined ? { responseParts: expansion.responseParts } : {}),
           };
         }
         return {
@@ -404,6 +422,7 @@ const expandServerToolHistory = async (
             args: expansion.synthesizedCall.args,
           },
           response: expansion.response,
+          ...(expansion.responseParts !== undefined ? { responseParts: expansion.responseParts } : {}),
         };
       }
       return undefined;
@@ -413,6 +432,7 @@ const expandServerToolHistory = async (
       readonly toolType: string;
       readonly functionCall: GeminiGenerateContentFunctionCall;
       readonly response: Record<string, unknown>;
+      readonly responseParts?: readonly GeminiGenerateContentFunctionResponsePart[];
       consumed: boolean;
     }
 
@@ -460,6 +480,7 @@ const expandServerToolHistory = async (
           toolType: part.toolCall.toolType,
           functionCall: resolved.functionCall,
           response: resolved.response,
+          ...(resolved.responseParts !== undefined ? { responseParts: resolved.responseParts } : {}),
           consumed: false,
         };
         if (part.toolCall.id !== undefined) {
@@ -481,13 +502,9 @@ const expandServerToolHistory = async (
           : pendingUnkeyedCalls.find(entry => !entry.consumed && entry.toolType === part.toolResponse!.toolType);
         if (matchedPending !== undefined) {
           matchedPending.consumed = true;
-          pendingResponses.push({
-            functionResponse: {
-              name: matchedPending.functionCall.name,
-              ...(matchedPending.functionCall.id === undefined ? {} : { id: matchedPending.functionCall.id }),
-              response: matchedPending.response,
-            },
-          });
+          pendingResponses.push(
+            buildFunctionResponsePart(matchedPending.functionCall, matchedPending.response, matchedPending.responseParts),
+          );
           continue;
         }
 
@@ -507,13 +524,9 @@ const expandServerToolHistory = async (
             ? { thoughtSignature: resolved.upstreamThoughtSignature }
             : {}),
         });
-        pendingResponses.push({
-          functionResponse: {
-            name: resolved.functionCall.name,
-            ...(resolved.functionCall.id === undefined ? {} : { id: resolved.functionCall.id }),
-            response: resolved.response,
-          },
-        });
+        pendingResponses.push(
+          buildFunctionResponsePart(resolved.functionCall, resolved.response, resolved.responseParts),
+        );
         continue;
       }
 
@@ -662,6 +675,7 @@ const consumeTurnStreaming = async function* (args: {
 
 const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
   googleSearchHostedTool,
+  googleImageSearchHostedTool,
   urlContextHostedTool,
 ];
 
@@ -906,13 +920,9 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
                 return;
               }
               outcome.commitMetadata?.();
-              functionResponseParts.push({
-                functionResponse: {
-                  name: call.name,
-                  ...(call.id === undefined ? {} : { id: call.id }),
-                  response: outcome.response,
-                },
-              });
+              functionResponseParts.push(
+                buildFunctionResponsePart(call, outcome.response, outcome.responseParts),
+              );
 
               if (includeServerSideToolInvocations) {
                 const encodedReplay = await replayCodec.encode({

@@ -25,6 +25,12 @@ export {
   sidecarCodecFactoryFor,
 } from './lib/codecs.ts';
 export {
+  createExternalImageFetcher,
+  type ExternalImageFetcher,
+  type ExternalImageFetcherOptions,
+  type ExternalImageFetchResult,
+} from './lib/external-image-fetcher.ts';
+export {
   isAnthropicMessagesFirstOutputToken,
   isGeminiGenerateContentFirstOutputToken,
   isOpenAIChatCompletionsFirstOutputToken,

@@ -3,9 +3,11 @@ import type { HostedToolRegistration } from './index.ts';
 import {
   buildHostedToolExecutionResult,
   createHostedToolHistoryExpander,
+  formatSearchResults,
   hasServerToolInvocationHistory,
   mergeGroundingMetadata,
   settleHostedToolExecution,
+  type PerQueryResultEntry,
 } from './shared.ts';
 import { extractUrlHostname } from '@floway-dev/gateway-web-search';
 import { isJsonObject } from '@floway-dev/protocols/common';
@@ -16,7 +18,9 @@ import type {
   GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
 
-const SHIM_TOOL_NAME = 'url_context';
+// Cross-protocol safe spelling for Gemini's native `google:browse` built-in tool
+// (OpenAI and Anthropic reject `:` in bare function names).
+const SHIM_TOOL_NAME = 'google_browse';
 // Gemini per-request URL context limit.
 // https://ai.google.dev/gemini-api/docs/url-context
 const MAX_URL_CONTEXT_URLS = 20;
@@ -81,13 +85,13 @@ const buildUrlContextFunctionDeclaration = (
   toolName: string,
 ): GeminiGenerateContentFunctionDeclaration => ({
   name: toolName,
-  description: `Retrieve and read the text content of one or more HTTP/HTTPS web page URLs (up to ${MAX_URL_CONTEXT_URLS} URLs per request).`,
+  description: 'Extract all content from the given list of URLs.',
   parameters: {
     type: 'OBJECT',
     properties: {
       urls: {
         type: 'ARRAY',
-        description: 'Fully-qualified HTTP or HTTPS URLs to retrieve.',
+        description: 'The list of URLs to extract content from.',
         items: { type: 'STRING' },
       },
     },
@@ -146,7 +150,7 @@ const extractUrls = (
 const expandUrlContextHistoryInvocation = createHostedToolHistoryExpander({
   toolTypes: URL_CONTEXT_TOOL_TYPES,
   invalidReplayMessage: 'Invalid URL Context replay data',
-  missingHistoryNotice: 'Prior URL context contents were not preserved in conversation history. Call url_context again if you need them.',
+  missingHistoryNotice: 'Prior URL context contents were not preserved in conversation history. Call google_browse again if you need them.',
 });
 
 export const urlContextHostedTool: HostedToolRegistration = ({ payload, model }) => {
@@ -184,8 +188,9 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model })
       toolKeys: URL_CONTEXT_HOSTED_TOOL_KEYS,
       buildFunctionDeclaration: buildUrlContextFunctionDeclaration,
       applyToCandidate: collector.applyToCandidate,
-      dispatcher: ({ call, producer }) => {
+      dispatcher: ({ call, loopState, producer }) => {
         const { signal } = producer;
+        const turnIndex = loopState.iterationCount;
         const slotId = call.id ?? `uc_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
         const parsed = extractUrls(call.args);
@@ -257,22 +262,25 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model })
               const canonicalPageByUrl = new Map(fetched.pages.map(page => [canonicalUrlWithoutFragment(page.url), page]));
               const failureByUrl = new Map(fetched.failures.map(f => [f.url, f]));
 
-              const pages: Array<Record<string, unknown>> = [];
+              const results: PerQueryResultEntry[] = [];
               const urlMetadata: UrlContextMetadataEntry[] = [];
               const groundingChunks: GeminiGenerateContentGroundingChunk[] = [];
 
-              for (const url of urlsToFetch) {
+              for (const [idx, url] of urlsToFetch.entries()) {
                 let page = exactPageByUrl.get(url) ?? canonicalPageByUrl.get(canonicalUrlWithoutFragment(url));
                 if (page === undefined && urlsToFetch.length === 1 && fetched.pages.length === 1) {
                   page = fetched.pages[0];
                 }
+                const entryIndex = `${turnIndex}.${idx + 1}`;
                 if (page !== undefined) {
-                  pages.push({
+                  const snippet = page.truncated
+                    ? `${page.content}\n\n[Content truncated at ${MAX_URL_CONTEXT_PAGE_BYTES} bytes.]`
+                    : page.content;
+                  results.push({
+                    index: entryIndex,
+                    snippet,
+                    sourceTitle: page.title !== undefined && page.title !== '' ? page.title : page.url,
                     url: page.url,
-                    status: URL_RETRIEVAL_STATUS_SUCCESS,
-                    ...(page.title ? { title: page.title } : {}),
-                    content: page.content,
-                    ...(page.truncated ? { truncated: true } : {}),
                   });
                   urlMetadata.push({
                     retrievedUrl: url,
@@ -288,10 +296,12 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model })
                   });
                 } else {
                   const failure = failureByUrl.get(url);
-                  pages.push({
+                  const reason = failure?.message ?? failure?.errorCode ?? 'unavailable';
+                  results.push({
+                    index: entryIndex,
+                    snippet: `I'm sorry. I'm not able to access the website(s) you've provided (${reason}).`,
+                    sourceTitle: url,
                     url,
-                    status: URL_RETRIEVAL_STATUS_ERROR,
-                    error: failure?.message ?? `Failed to retrieve URL (${failure?.errorCode ?? 'unavailable'}).`,
                   });
                   urlMetadata.push({
                     retrievedUrl: url,
@@ -301,7 +311,7 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model })
               }
 
               const responsePayload: Record<string, unknown> = {
-                pages,
+                result: formatSearchResults([{ results }]),
                 ...(skippedCount > 0
                   ? { warning: `Skipped ${skippedCount} URL(s) due to the ${MAX_URL_CONTEXT_URLS}-URL per-request limit.` }
                   : {}),
