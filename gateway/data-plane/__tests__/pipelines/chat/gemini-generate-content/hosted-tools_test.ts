@@ -380,7 +380,8 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       const body1 = JSON.parse(turn1.bodyText) as GeminiGenerateContentResult;
       const parts1 = body1.candidates?.[0]?.content?.parts ?? [];
       expect(parts1.some(p => p.toolCall?.toolType === 'GOOGLE_SEARCH_WEB')).toBe(true);
-      expect(parts1.some(p => p.toolResponse?.toolType === 'GOOGLE_SEARCH_WEB')).toBe(true);
+      const wireServerResponse = parts1.find(p => p.toolResponse?.toolType === 'GOOGLE_SEARCH_WEB');
+      expect(wireServerResponse?.toolResponse?.response).toEqual({ queries: ['latest'] });
       expect(parts1.some(p => p.functionCall?.name === 'google_search')).toBe(true);
       expect(body1.candidates?.[0]?.groundingMetadata?.groundingChunks).toHaveLength(1);
 
@@ -402,6 +403,10 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       });
       expect(turn2.status).toBe(200);
       expect(JSON.parse(turn2.bodyText).candidates[0].content.parts[0].text).toBe('Final answer after replay.');
+      // Sidecar restores the full aliased functionCall (`google_search_2`) and search results.
+      const replayedMessages = seenMessages[1] as Array<{ role: string; tool_calls?: Array<{ function: { name: string } }>; content?: string }>;
+      expect(replayedMessages.some(m => m.role === 'assistant' && m.tool_calls?.some(tc => tc.function.name === 'google_search_2'))).toBe(true);
+      expect(replayedMessages.some(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('Breaking news'))).toBe(true);
     });
   });
 
@@ -440,7 +445,13 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
               yield ok({
                 candidates: [{
                   index: 0,
-                  content: { role: 'model', parts: [{ functionCall: { id: 'fc_1', name: 'google_search', args: { queries: ['q'] } } }] },
+                  content: {
+                    role: 'model',
+                    parts: [{
+                      functionCall: { id: 'fc_1', name: 'google_search', args: { queries: ['q'] } },
+                      thoughtSignature: 'UPSTREAM_GEMINI_SIG_1',
+                    }],
+                  },
                   finishReason: 'STOP',
                 }],
               });
@@ -469,6 +480,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
           tools: [{ googleSearch: {} }],
+          toolConfig: { includeServerSideToolInvocations: true },
         }),
       });
       expect(shimmedRes.status).toBe(200);
@@ -477,6 +489,26 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(shimmedBody.candidates?.[0]?.groundingMetadata?.groundingChunks).toEqual([
         { web: { uri: 'https://example.com/native-shim', title: 'Shimmed', domain: 'example.com' } },
       ]);
+
+      // Turn 2 replay on native Gemini + shim restores the upstream thoughtSignature on the expanded functionCall part.
+      const replayNativeRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/gemini-shimmed:generateContent',
+        body: jsonBody({
+          contents: [
+            { role: 'user', parts: [{ text: 'hi' }] },
+            shimmedBody.candidates![0]!.content,
+            { role: 'user', parts: [{ text: 'follow up' }] },
+          ],
+          tools: [{ googleSearch: {} }],
+          toolConfig: { includeServerSideToolInvocations: true },
+        }),
+      });
+      expect(replayNativeRes.status).toBe(200);
+      const replayedTurn = observedPayloads[3]?.contents?.[1];
+      expect(replayedTurn?.parts?.[0]).toEqual({
+        functionCall: { id: 'fc_1', name: 'google_search', args: { queries: ['q'] } },
+        thoughtSignature: 'UPSTREAM_GEMINI_SIG_1',
+      });
     });
   });
 
@@ -739,6 +771,34 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         }),
       });
       expect(res2.status).toBe(200);
+      const vertexReplayedMessages = observedChatPayloads[2]?.messages ?? [];
+      expect(vertexReplayedMessages.some(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('item 1'))).toBe(true);
+
+      // 2b. Editing toolCall.args while keeping an old thoughtSignature rejects stale sidecar results.
+      const tamperedModelContent = {
+        role: 'model',
+        parts: parts1.map(p => (p.toolCall
+          ? { toolCall: { ...p.toolCall, args: { queries: ['edited query'] } } }
+          : p.toolResponse
+            ? { toolResponse: { id: p.toolResponse.id, toolType: p.toolResponse.toolType }, thoughtSignature: p.thoughtSignature }
+            : p)),
+      };
+      const res2Tampered = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [
+            { role: 'user', parts: [{ text: 'Search ts and rust' }] },
+            tamperedModelContent,
+            { role: 'user', parts: [{ text: 'Follow up' }] },
+          ],
+          tools: [{ googleSearch: {} }],
+          toolConfig: { includeServerSideToolInvocations: true },
+        }),
+      });
+      expect(res2Tampered.status).toBe(200);
+      const tamperedMessages = observedChatPayloads[3]?.messages ?? [];
+      expect(tamperedMessages.some(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('item 1'))).toBe(false);
+      expect(tamperedMessages.some(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('not preserved'))).toBe(true);
 
       // 3. :countTokens on translated Anthropic target rewrites shimmed tools and rejects unshimmed tools.
       const countOk = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, services, {
