@@ -505,3 +505,45 @@ test('/v1beta/decisions accepts the Gemini shape and translates to a System One 
     questions: { team: { type: 'choice', instructions: 'Which team?', criteria: { billing: 'Charges', engineering: 'Bugs' } } },
   });
 });
+
+test('every decision route wraps a non-JSON upstream error in its own envelope', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveDecisionUpstream(repo, { protocol: 'typesafe-systemone' });
+
+  await withMockedFetch(
+    () => new Response('  <html>bad gateway</html>  ', { status: 502, headers: { 'content-type': 'text/html' } }),
+    async () => {
+      const openai = await requestAppWithWarmModels('/v1/decisions', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify({
+          model: 'public-decision',
+          input: 'The API returns 500.',
+          questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+        }),
+      });
+      assertEquals(openai.status, 502);
+      assertEquals(await openai.json(), { error: { message: '<html>bad gateway</html>', type: 'api_error' } });
+
+      const systemOne = await requestAppWithWarmModels('/v1/systemone', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify(choiceRequest),
+      });
+      assertEquals(systemOne.status, 502);
+      assertEquals(await systemOne.json(), { error: { message: '<html>bad gateway</html>', type: 'api_error' } });
+
+      const gemini = await requestAppWithWarmModels('/v1beta/decisions', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify({
+          model: 'public-decision',
+          input: 'The API returns 500.',
+          questions: { is_bug: { type: 'noul', instructions: 'Is this a bug?' } },
+        }),
+      });
+      assertEquals(gemini.status, 502);
+      assertEquals(await gemini.json(), { error: { code: 502, message: '<html>bad gateway</html>', status: 'UNAVAILABLE' } });
+    },
+  );
+});

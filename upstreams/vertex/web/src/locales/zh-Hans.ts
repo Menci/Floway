@@ -19,7 +19,7 @@ export const vertexWebZhHans = {
     vertexModelKinds: 'Vertex AI 仅支持对话与 Decision 模型。',
     vertexEndpointsInvalid: 'Vertex AI 仅支持 OpenAI Chat Completions、Anthropic Messages、Gemini GenerateContent 与 Decisions。',
     vertexDecisionModelId: 'Decision 模型需要不带前缀的模型 ID。',
-    vertexDecisionEndpoints: 'Decision 模型只能声明 decision 端点。',
+    vertexDecisionEndpoints: '只有 Decision 模型能声明 decision 端点，且只能声明这一个端点。',
     vertexAnthropicPublisher: 'Vertex AI 上的 Anthropic Messages 需要模型 ID 或 `anthropic/` 前缀。',
   },
 } as const;

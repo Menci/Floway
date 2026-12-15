@@ -816,7 +816,7 @@ describe('pipelines/decision', () => {
     expect(perfRows[0]).toMatchObject({ upstream: 'up_oai', requests: 2, errorsNoOutput: 0 });
   });
 
-  it('translates between a Gemini Decisions client and both other dialects in each direction', async () => {
+  it('translates between a Gemini Decisions client and a System One target in each direction', async () => {
     // Cross-dialect: Gemini client -> System One target.
     const envGemini = createTestPipelineEnv();
     const bgGemini: Promise<unknown>[] = [];
@@ -982,6 +982,59 @@ describe('pipelines/decision', () => {
     }));
     expect(panic.status).toBe(500);
     expect(await panic.json()).toMatchObject({ error: { code: 500, status: 'INTERNAL', message: 'decision boom' } });
+
+    await Promise.all(bg);
+  });
+
+  it('answers a blocked Gemini prompt with 400 in the client envelope and passes it through to a Gemini client', async () => {
+    const env = createTestPipelineEnv();
+    const bg: Promise<unknown>[] = [];
+    await seedDecisionModel(env, { protocol: 'gemini-decisions' });
+    const systemOneApp = mountDecisionApp(env, 'typesafe-systemone', bg);
+    const geminiApp = mountDecisionApp(env, 'gemini-decisions', bg);
+
+    const blockedBody = {
+      answers: {},
+      prompt_feedback: { block_reason: 'safety', block_reason_message: 'Request blocked due to safety violations.' },
+    };
+    const systemOneRes = await withUpstreamHandlers({
+      custom: {
+        decision: async ({ model }) => ({
+          'outbound.http.dialStartedAt': performance.now(),
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'application/json']] },
+            parseDecisionResponse(requireDecisionTarget(model).protocol, blockedBody),
+          ),
+        }),
+      },
+    }, () => systemOneApp.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'public-decision', state: 'ok', questions: { flag: { type: 'noul', instructions: 'yes?' } } }),
+    }));
+    expect(systemOneRes.status).toBe(400);
+    expect(await systemOneRes.json()).toEqual({
+      error: {
+        message: 'The upstream blocked the prompt under its input policy (safety: Request blocked due to safety violations.).',
+        type: 'invalid_request_error',
+      },
+    });
+
+    const geminiRes = await withUpstreamHandlers({
+      custom: {
+        decision: async ({ model }) => ({
+          'outbound.http.dialStartedAt': performance.now(),
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'application/json']] },
+            parseDecisionResponse(requireDecisionTarget(model).protocol, blockedBody),
+          ),
+        }),
+      },
+    }, () => geminiApp.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'public-decision', input: 'ok', questions: { flag: { type: 'noul', instructions: 'yes?' } } }),
+    }));
+    expect(geminiRes.status).toBe(200);
+    expect(await geminiRes.json()).toEqual(blockedBody);
 
     await Promise.all(bg);
   });

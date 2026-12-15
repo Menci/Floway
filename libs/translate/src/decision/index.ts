@@ -53,12 +53,14 @@ type DecisionEntry = string | Record<string, unknown> | readonly unknown[] | nul
 // a null description or drops it.
 type DecisionDescription = Exclude<DecisionEntry, null>;
 
-// Instructions are text, an ordered content mix (the OpenAI shape), or any
-// structured value. The array arm is ambiguous by itself: only the source
-// dialect says whether it is a content-part list or a plain array, so
-// serialization discriminates on `sourceProtocol`, never on the contents.
+// Instructions are text, an ordered content mix, or a structured value. The
+// shape states which one, since a System One asset reference is a content mix
+// and a plain System One array is data.
 // https://docs.typesafe.ai/primitives#advanced-structure
-type DecisionInstructions = DecisionDescription;
+type DecisionInstructions =
+  | { kind: 'text'; value: string }
+  | { kind: 'json'; value: Record<string, unknown> | readonly unknown[] }
+  | { kind: 'parts'; parts: readonly DecisionContentPart[] };
 
 // Choice values are typed: the OpenAI contract defines value as string or
 // boolean and treats `true` and `"true"` as distinct options. System One keys
@@ -118,6 +120,13 @@ export interface CanonicalDecisionRequest {
   raw: Record<string, unknown>;
   state: DecisionState;
   questions: readonly DecisionQuestion[];
+  // System One lets an image be referenced from anywhere text can go, and only
+  // its `state` and a whole-string `instructions` reference can be lifted into
+  // the canonical form. A reference inside a question's criteria or
+  // structured instructions stays here, where no other dialect can receive
+  // it.
+  // https://docs.typesafe.ai/images
+  uncarriedAssetReferences?: readonly { question: string; reference: string }[];
 }
 
 // Probabilities keep the upstream's own number token: a parsed JavaScript
@@ -172,8 +181,11 @@ export interface CanonicalDecisionResponse {
   model?: string;
   answers: readonly DecisionAnswer[];
   // The upstream's input policy rejected the prompt, so it evaluated no
-  // question. Only Gemini Decisions reports this on a 2xx response.
-  // https://aistudio.google.com/api-reference/decisions#Resource:CreateDecisionResponse
+  // question. Only Gemini Decisions has this answer-less response: its guide
+  // answers a blocked prompt with an HTTP 400 error, and its reference
+  // documents `prompt_feedback.block_reason` as the in-body signal.
+  // https://aistudio.google.com/api-reference/decisions#Resource:PromptFeedback
+  // https://aistudio.google.com/docs/decisions-api#request
   blocked?: { reason: string; message?: string };
   readonly usage: DecisionUsage;
 }
@@ -234,24 +246,26 @@ const typesafeSystemOneAssetImage = (reference: string, assets: unknown): Decisi
   return { type: 'image', source: { data, mimeType: `image/${format === 'jpg' ? 'jpeg' : format}` } };
 };
 
-// Every asset a structured value references, in encounter order, deduplicated.
+// Every asset a value references, in encounter order.
+const walkAssetImages = (value: unknown, assets: unknown, visit: (reference: string, image: DecisionMediaPart) => void): void => {
+  if (typeof value === 'string') {
+    const image = typesafeSystemOneAssetImage(value, assets);
+    if (image !== undefined) visit(value, image);
+    return;
+  }
+  if (Array.isArray(value)) { for (const item of value) walkAssetImages(item, assets, visit); return; }
+  if (isRecord(value)) { for (const item of Object.values(value)) walkAssetImages(item, assets, visit); }
+};
+
+// The images a structured value references, deduplicated.
 const collectAssetImages = (value: unknown, assets: unknown): DecisionMediaPart[] => {
   const found: DecisionMediaPart[] = [];
   const seen = new Set<string>();
-  const walk = (node: unknown): void => {
-    if (typeof node === 'string') {
-      if (seen.has(node)) return;
-      const image = typesafeSystemOneAssetImage(node, assets);
-      if (image !== undefined) {
-        seen.add(node);
-        found.push(image);
-      }
-      return;
-    }
-    if (Array.isArray(node)) { for (const item of node) walk(item); return; }
-    if (isRecord(node)) { for (const item of Object.values(node)) walk(item); }
-  };
-  walk(value);
+  walkAssetImages(value, assets, (reference, image) => {
+    if (seen.has(reference)) return;
+    seen.add(reference);
+    found.push(image);
+  });
   return found;
 };
 
@@ -290,7 +304,9 @@ const isImageDetail = (value: unknown): value is 'low' | 'high' | 'auto' | 'orig
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
 const openAIImageSource = (imageUrl: string, field: string): DecisionMediaSource => {
   if (!imageUrl.startsWith('data:')) return { uri: imageUrl };
-  const match = /^data:([^;,]+);base64,(.*)$/s.exec(imageUrl);
+  // RFC 2397 allows media-type parameters between the type and `;base64`.
+  // https://www.rfc-editor.org/rfc/rfc2397
+  const match = /^data:([^;,]+)(?:;[^;,]+)*;base64,(.*)$/is.exec(imageUrl);
   if (match === null) throw new Error(`${field} must be a base64 data URL`);
   return { data: match[2]!, mimeType: match[1]! };
 };
@@ -353,10 +369,9 @@ const typesafeSystemOneInstructions = (value: unknown, field: string, assets: un
   if (value === undefined || value === null) return {};
   if (typeof value === 'string') {
     const image = typesafeSystemOneAssetImage(value, assets);
-    return { instructions: image === undefined ? value : [image] };
+    return { instructions: image === undefined ? { kind: 'text', value } : { kind: 'parts', parts: [image] } };
   }
-  if (isRecord(value)) return { instructions: value };
-  if (Array.isArray(value)) return { instructions: value };
+  if (isRecord(value) || Array.isArray(value)) return { instructions: { kind: 'json', value } };
   throw new Error(`${field} must be a string, an object, an array, or null`);
 };
 
@@ -437,6 +452,26 @@ const parseSystemOneQuestion = (name: string, value: unknown, assets: unknown): 
   throw new Error(`questions.${name}.type must be one of noul, choice, score`);
 };
 
+// The assets a question references where the canonical form has no place for
+// an image: its criteria and its structured instructions.
+const questionAssetReferences = (question: DecisionQuestion, assets: unknown): Set<string> => {
+  const found = new Set<string>();
+  const walk = (value: unknown): void => walkAssetImages(value, assets, reference => { found.add(reference); });
+  if (question.instructions?.kind === 'json') walk(question.instructions.value);
+  if (question.type === 'noul') {
+    walk(question.criteria?.true);
+    walk(question.criteria?.false);
+  } else if (question.type === 'choice') {
+    for (const option of question.options) walk(option.description);
+  } else {
+    for (const level of question.levels) {
+      walk(level.label);
+      walk(level.description);
+    }
+  }
+  return found;
+};
+
 const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisionRequest => {
   const unknownFields = Object.keys(value).filter(key => !SYSTEMONE_TOP_LEVEL_FIELDS.has(key));
   if (unknownFields.length > 0) throw new Error(`System One does not support ${unknownFields.join(', ')}`);
@@ -445,7 +480,14 @@ const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisio
   if (!isRecord(value.questions)) throw new Error('questions must be an object keyed by question name');
   const questions = Object.entries(value.questions).map(([name, entry]) => parseSystemOneQuestion(name, entry, value.assets));
   if (questions.length === 0) throw new Error('questions must contain at least one question');
-  return { sourceProtocol: 'typesafe-systemone', raw: value, state, questions };
+  const uncarried = questions.flatMap(question => [...questionAssetReferences(question, value.assets)].map(reference => ({ question: question.name, reference })));
+  return {
+    sourceProtocol: 'typesafe-systemone',
+    raw: value,
+    state,
+    questions,
+    ...(uncarried.length === 0 ? {} : { uncarriedAssetReferences: uncarried }),
+  };
 };
 
 // --- OpenAI request -> canonical ------------------------------------------
@@ -482,7 +524,8 @@ const openAILevel = (value: unknown, field: string): DecisionScoreLevel => {
 const openAIQuestion = (value: unknown, index: number): DecisionQuestion => {
   if (!isRecord(value)) throw new Error(`questions[${index}] must be an object`);
   const name = requiredString(value.name, `questions[${index}].name`);
-  const instructions = openAIContent(value.instructions, `questions[${index}].instructions`);
+  const content = openAIContent(value.instructions, `questions[${index}].instructions`);
+  const instructions: DecisionInstructions = typeof content === 'string' ? { kind: 'text', value: content } : { kind: 'parts', parts: content };
   if (value.type === 'predicate') return { type: 'noul', name, instructions };
   if (value.type === 'choice') {
     if (!Array.isArray(value.choices)) throw new Error(`questions[${index}].choices must be an array`);
@@ -634,7 +677,7 @@ const geminiScoreLevels = (value: unknown, field: string): readonly DecisionScor
 const geminiQuestion = (name: string, value: unknown): DecisionQuestion => {
   if (!GEMINI_QUESTION_KEY.test(name)) throw new Error(`questions key ${JSON.stringify(name)} must be 1-64 characters of A-Z, a-z, 0-9, _ or -`);
   if (!isRecord(value)) throw new Error(`questions.${name} must be an object`);
-  const instructions = geminiInstructions(value.instructions, `questions.${name}.instructions`);
+  const instructions: DecisionInstructions = { kind: 'text', value: geminiInstructions(value.instructions, `questions.${name}.instructions`) };
   if (value.type === 'noul') {
     const criteria = geminiNoulCriteria(value.criteria, `questions.${name}.criteria`);
     return { type: 'noul', name, instructions, ...(criteria === undefined ? {} : { criteria }) };
@@ -699,16 +742,12 @@ const typesafeSystemOneCarrier = (): SystemOneCarrier => {
   };
 };
 
-// A content-part list is lowered into assets; any other array is structured
-// data the model reads as given, so only an OpenAI-sourced array is mapped.
-const typesafeSystemOneInstructionsValue = (
-  instructions: DecisionInstructions | undefined,
-  carrier: SystemOneCarrier,
-  sourceProtocol: DecisionProtocol,
-): unknown => {
-  if (instructions === undefined) return undefined;
-  if (sourceProtocol !== 'openai-decisions' || !Array.isArray(instructions)) return instructions;
-  return (instructions as readonly DecisionContentPart[]).map((part, index) => carrier.reference(part, index));
+// A content mix is lowered into assets; structured instructions are data the
+// model reads as given.
+const typesafeSystemOneInstructionsValue = (instructions: DecisionInstructions, carrier: SystemOneCarrier): unknown => {
+  if (instructions.kind === 'text') return instructions.value;
+  if (instructions.kind === 'json') return instructions.value;
+  return instructions.parts.map((part, index) => carrier.reference(part, index));
 };
 
 const typesafeSystemOneStateValue = (state: DecisionState, carrier: SystemOneCarrier): unknown => {
@@ -724,35 +763,37 @@ const typesafeSystemOneStateValue = (state: DecisionState, carrier: SystemOneCar
   return mapped.length === 1 ? mapped[0] : mapped;
 };
 
+// A level is one entry in System One and Gemini, so an OpenAI label and
+// description travel together as a structured value.
+const levelEntry = (level: DecisionScoreLevel): DecisionDescription =>
+  level.description === undefined ? level.label : { label: level.label, description: level.description };
+
 const serializeSystemOne = (model: string, request: CanonicalDecisionRequest): Record<string, unknown> => {
   const carrier = typesafeSystemOneCarrier();
   const questions = Object.fromEntries(request.questions.map(question => {
+    const instructions = question.instructions === undefined
+      ? {}
+      : { instructions: typesafeSystemOneInstructionsValue(question.instructions, carrier) };
     if (question.type === 'noul') {
       return [question.name, {
         type: 'noul',
-        ...(question.instructions === undefined ? {} : { instructions: typesafeSystemOneInstructionsValue(question.instructions, carrier, request.sourceProtocol) }),
+        ...instructions,
         ...(question.criteria === undefined ? {} : { criteria: question.criteria }),
       }];
     }
     if (question.type === 'choice') {
-      const criteria: Record<string, DecisionEntry | null> = {};
-      for (const option of question.options) {
-        const key = String(option.value);
-        // System One keys options by string, so two typed values that read the
-        // same cannot be carried without merging them.
-        if (Object.hasOwn(criteria, key)) throw new Error(`choice question ${question.name} has values that collapse to the same System One label`);
-        criteria[key] = option.description ?? null;
-      }
+      const collision = choiceKeyCollision(question, 'System One label');
+      if (collision !== null) throw new Error(collision);
       return [question.name, {
         type: 'choice',
-        ...(question.instructions === undefined ? {} : { instructions: typesafeSystemOneInstructionsValue(question.instructions, carrier, request.sourceProtocol) }),
-        criteria,
+        ...instructions,
+        criteria: Object.fromEntries(question.options.map(option => [String(option.value), option.description ?? null])),
       }];
     }
     return [question.name, {
       type: 'score',
-      ...(question.instructions === undefined ? {} : { instructions: typesafeSystemOneInstructionsValue(question.instructions, carrier, request.sourceProtocol) }),
-      criteria: question.levels.map(level => level.label),
+      ...instructions,
+      criteria: question.levels.map(levelEntry),
     }];
   }));
   const state = typesafeSystemOneStateValue(request.state, carrier);
@@ -785,14 +826,12 @@ const openAIContentParts = (parts: readonly DecisionContentPart[]): readonly Rec
     return { type: 'input_image', image_url: openAIImageUrl(part, index) };
   });
 
-// Only a content-part list becomes OpenAI parts; a structured instruction has
-// no OpenAI form, so it is sent as its JSON text.
-// Only an OpenAI-sourced request carries content parts; a System One array is
-// structured data the model reads as given, so it is sent unchanged.
-const openAIInstructions = (instructions: DecisionInstructions | undefined, sourceProtocol: DecisionProtocol): unknown => {
-  if (instructions === undefined) return undefined;
-  if (sourceProtocol !== 'openai-decisions' || !Array.isArray(instructions)) return instructions;
-  return openAIContentParts(instructions as readonly DecisionContentPart[]);
+// A content mix becomes OpenAI parts; a structured instruction has no OpenAI
+// form, so it is sent as its JSON text.
+const openAIInstructionsValue = (instructions: DecisionInstructions): unknown => {
+  if (instructions.kind === 'text') return instructions.value;
+  if (instructions.kind === 'json') return JSON.stringify(instructions.value);
+  return openAIContentParts(instructions.parts);
 };
 
 const openAIStateValue = (state: DecisionState): unknown => {
@@ -817,14 +856,14 @@ const serializeOpenAIDecisions = (model: string, request: CanonicalDecisionReque
       return {
         type: 'predicate',
         name: question.name,
-        ...(question.instructions === undefined ? {} : { instructions: openAIInstructions(question.instructions, request.sourceProtocol) }),
+        ...(question.instructions === undefined ? {} : { instructions: openAIInstructionsValue(question.instructions) }),
       };
     }
     if (question.type === 'choice') {
       return {
         type: 'choice',
         name: question.name,
-        ...(question.instructions === undefined ? {} : { instructions: openAIInstructions(question.instructions, request.sourceProtocol) }),
+        ...(question.instructions === undefined ? {} : { instructions: openAIInstructionsValue(question.instructions) }),
         choices: question.options.map(option => ({
           value: option.value,
           ...(option.description === undefined ? {} : { description: option.description }),
@@ -834,7 +873,7 @@ const serializeOpenAIDecisions = (model: string, request: CanonicalDecisionReque
     return {
       type: 'score',
       name: question.name,
-      ...(question.instructions === undefined ? {} : { instructions: openAIInstructions(question.instructions, request.sourceProtocol) }),
+      ...(question.instructions === undefined ? {} : { instructions: openAIInstructionsValue(question.instructions) }),
       levels: question.levels.map(level => ({
         label: level.label,
         ...(level.description === undefined ? {} : { description: level.description }),
@@ -898,20 +937,15 @@ const geminiContentBlock = (part: DecisionContentPart): Record<string, unknown> 
       ? { type: 'text', text: geminiText(part.data) }
       : geminiMediaBlock(part);
 
-// Only an OpenAI-sourced request carries content parts; a System One array is
-// structured data the model reads as given, which Gemini reads as its JSON
-// text.
 const geminiMissingInstructions = (question: DecisionQuestion): string =>
   `question ${question.name} has no instructions, which Gemini Decisions requires`;
 
-const geminiInstructionsValue = (question: DecisionQuestion, sourceProtocol: DecisionProtocol): unknown => {
+const geminiInstructionsValue = (question: DecisionQuestion): unknown => {
   const { instructions } = question;
   if (instructions === undefined) throw new Error(geminiMissingInstructions(question));
-  if (typeof instructions === 'string') return instructions;
-  if (sourceProtocol === 'openai-decisions' && Array.isArray(instructions)) {
-    return (instructions as readonly DecisionContentPart[]).map(geminiContentBlock);
-  }
-  return geminiText(instructions);
+  if (instructions.kind === 'text') return instructions.value;
+  if (instructions.kind === 'json') return geminiText(instructions.value);
+  return instructions.parts.map(geminiContentBlock);
 };
 
 const geminiStateValue = (state: DecisionState): unknown => {
@@ -940,7 +974,7 @@ const serializeGeminiDecisions = (model: string, request: CanonicalDecisionReque
   model,
   input: geminiStateValue(request.state),
   questions: Object.fromEntries(request.questions.map(question => {
-    const instructions = geminiInstructionsValue(question, request.sourceProtocol);
+    const instructions = geminiInstructionsValue(question);
     if (question.type === 'noul') {
       const criteria = question.criteria === undefined
         ? undefined
@@ -950,15 +984,16 @@ const serializeGeminiDecisions = (model: string, request: CanonicalDecisionReque
     if (question.type === 'choice') {
       const collision = choiceKeyCollision(question, 'Gemini option ID');
       if (collision !== null) throw new Error(collision);
-      const criteria: Record<string, string> = {};
-      for (const option of question.options) {
-        criteria[String(option.value)] = option.description === undefined
-          ? ''
-          : geminiText(option.description);
-      }
-      return [question.name, { type: 'choice', instructions, criteria }];
+      return [question.name, {
+        type: 'choice',
+        instructions,
+        criteria: Object.fromEntries(question.options.map(option => [
+          String(option.value),
+          option.description === undefined ? '' : geminiText(option.description),
+        ])),
+      }];
     }
-    return [question.name, { type: 'score', instructions, criteria: question.levels.map(level => geminiText(level.label)) }];
+    return [question.name, { type: 'score', instructions, criteria: question.levels.map(level => geminiText(levelEntry(level))) }];
   })),
 });
 
@@ -967,9 +1002,18 @@ export const decisionRequestIncompatibility = (
   request: CanonicalDecisionRequest,
 ): string | null => {
   if (targetProtocol === request.sourceProtocol) return null;
+  const uncarried = request.uncarriedAssetReferences?.[0];
+  if (uncarried !== undefined) {
+    return `question ${uncarried.question} references the image asset ${JSON.stringify(uncarried.reference)}, which only System One can express`;
+  }
   switch (targetProtocol) {
   case 'openai-decisions':
     for (const question of request.questions) {
+      // OpenAI's predicate has no criteria field, so the definitions of yes
+      // and no would be lost.
+      if (question.type === 'noul' && question.criteria !== undefined) {
+        return `question ${question.name} defines noul criteria, which OpenAI Decisions cannot express`;
+      }
       if (question.type === 'score' && question.levels.length > SCORE_LEVEL_MAX) {
         return `score question ${question.name} has ${question.levels.length} levels, and OpenAI Decisions allows at most ${SCORE_LEVEL_MAX}`;
       }
@@ -981,23 +1025,33 @@ export const decisionRequestIncompatibility = (
         const collision = choiceKeyCollision(question, 'System One label');
         if (collision !== null) return collision;
       }
-      if (request.sourceProtocol === 'openai-decisions' && Array.isArray(question.instructions)) {
-        const incompatibility = systemOnePartsIncompatibility(question.instructions as readonly DecisionContentPart[]);
+      if (question.instructions?.kind === 'parts') {
+        const incompatibility = systemOnePartsIncompatibility(question.instructions.parts);
         if (incompatibility !== null) return incompatibility;
       }
     }
     return systemOnePartsIncompatibility(stateParts(request.state));
   }
   case 'gemini-decisions': {
+    if (request.questions.length > GEMINI_QUESTION_MAX) {
+      return `the request has ${request.questions.length} questions, and Gemini Decisions allows at most ${GEMINI_QUESTION_MAX}`;
+    }
+    if (request.state.kind === 'text' && request.state.value === '') return 'empty text input cannot reach a Gemini Decisions target';
     for (const question of request.questions) {
+      if (!GEMINI_QUESTION_KEY.test(question.name)) return `question name ${JSON.stringify(question.name)} is not a Gemini question key`;
       if (question.instructions === undefined) return geminiMissingInstructions(question);
-      if (request.sourceProtocol === 'openai-decisions' && Array.isArray(question.instructions)) {
-        const media = (question.instructions as readonly DecisionContentPart[]).find(part => part.type !== 'text' && part.type !== 'json');
+      if (question.instructions.kind === 'parts') {
+        const media = question.instructions.parts.find(part => part.type !== 'text' && part.type !== 'json');
         if (media !== undefined) return `question ${question.name} has ${media.type} instructions, which Gemini Decisions cannot express`;
       }
       if (question.type === 'choice') {
         const collision = choiceKeyCollision(question, 'Gemini option ID');
         if (collision !== null) return collision;
+        const invalid = question.options.find(option => !isGeminiOptionKey(String(option.value)));
+        if (invalid !== undefined) return `choice question ${question.name} has option ${JSON.stringify(String(invalid.value))}, which is not a Gemini option ID`;
+      }
+      if (question.type === 'score' && question.levels.some(level => geminiText(levelEntry(level)) === '')) {
+        return `score question ${question.name} has an empty level, which Gemini Decisions rejects`;
       }
     }
     return null;
@@ -1026,20 +1080,13 @@ export const serializeDecisionRequest = (protocol: DecisionProtocol, model: stri
 
 // --- response parsing -----------------------------------------------------
 
-const optionalNumber = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+const optionalNumber = (value: unknown): number | undefined => readFiniteJsonNumber(value);
 
-const requiredNumberRecord = (value: unknown, field: string): Record<string, number> => {
+// `Object.fromEntries` defines each key as its own property, so a key such as
+// `__proto__` survives instead of reaching the inherited setter.
+const requiredNumberRecord = (value: unknown, field: string): Record<string, JsonNumber> => {
   if (!isRecord(value)) throw new Error(`${field} must be an object`);
-  return numberRecord(value) ?? {};
-};
-
-const numberRecord = (value: unknown): Record<string, number> | undefined => {
-  if (!isRecord(value)) return undefined;
-  const out: Record<string, number> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (typeof entry === 'number' && Number.isFinite(entry)) out[key] = entry;
-  }
-  return out;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, finiteNumber(entry, `${field}.${key}`)]));
 };
 
 // Every legend entry is kept: System One echoes the criteria value it was
@@ -1047,18 +1094,21 @@ const numberRecord = (value: unknown): Record<string, number> | undefined => {
 const entryRecord = (value: unknown): Record<string, DecisionEntry> | undefined =>
   isRecord(value) ? value as Record<string, DecisionEntry> : undefined;
 
+const legendEntry = (legend: Record<string, DecisionEntry> | undefined, level: string): DecisionEntry | undefined =>
+  legend !== undefined && Object.hasOwn(legend, level) ? legend[level] : undefined;
+
 // System One and Gemini both key answers by question name and probabilities by
 // option ID or level index. Both mark `confidence` and `probabilities`
 // required on Choice and Score answers, so a missing one is a broken response
 // rather than an answer without detail; Gemini marks `confidence` required on
-// a Noul answer too, where the canonical form has no place for it. System One
-// also carries a separate `legend`; the OpenAI shape inlines each label
-// instead.
+// a Noul answer too, where the canonical form has no place for it, and marks
+// `legend` required on a Score answer. System One also carries a separate
+// `legend`; the OpenAI shape inlines each label instead.
 // https://aistudio.google.com/api-reference/decisions#Resource:Answer
-const mapAnswer = (name: string, value: unknown, { noulConfidence }: { readonly noulConfidence: boolean }): DecisionAnswer => {
+const mapAnswer = (name: string, value: unknown, required: { readonly noulConfidence: boolean; readonly legend: boolean }): DecisionAnswer => {
   if (!isRecord(value)) throw new Error(`answers.${name} must be an object`);
   if (value.type === 'noul') {
-    if (noulConfidence) finiteNumber(value.confidence, `answers.${name}.confidence`);
+    if (required.noulConfidence) finiteNumber(value.confidence, `answers.${name}.confidence`);
     return { type: 'noul', name, noul: finiteNumber(value.noul, `answers.${name}.noul`) };
   }
   const confidence = finiteNumber(value.confidence, `answers.${name}.confidence`);
@@ -1075,6 +1125,7 @@ const mapAnswer = (name: string, value: unknown, { noulConfidence }: { readonly 
   }
   if (value.type === 'score') {
     const score = finiteNumber(value.score, `answers.${name}.score`);
+    if (required.legend && !isRecord(value.legend)) throw new Error(`answers.${name}.legend must be an object`);
     const legend = entryRecord(value.legend);
     const record = requiredNumberRecord(value.probabilities, `answers.${name}.probabilities`);
     return {
@@ -1085,7 +1136,7 @@ const mapAnswer = (name: string, value: unknown, { noulConfidence }: { readonly 
       probabilities: Object.entries(record).map(([level, probability]) => {
         // OpenAI's per-level `label` is a string; a structured System One
         // criteria stays in `legend` and is not flattened into it.
-        const label = legend?.[level];
+        const label = legendEntry(legend, level);
         return {
           value: Number(level),
           ...(typeof label === 'string' ? { label } : {}),
@@ -1103,13 +1154,13 @@ const parseSystemOneResponse = (body: Record<string, unknown>, usage: DecisionUs
   return {
     raw: body,
     ...(typeof body.model === 'string' ? { model: body.model } : {}),
-    answers: Object.entries(body.answers).map(([name, entry]) => mapAnswer(name, entry, { noulConfidence: false })),
+    answers: Object.entries(body.answers).map(([name, entry]) => mapAnswer(name, entry, { noulConfidence: false, legend: false })),
     usage,
   };
 };
 
-// A blocked prompt evaluated no question, so its 2xx response carries
-// `prompt_feedback.block_reason` in place of answers.
+// A blocked prompt evaluated no question, so the response carries
+// `prompt_feedback.block_reason` and no answers.
 // https://aistudio.google.com/api-reference/decisions#Resource:PromptFeedback
 const parseGeminiDecisionsResponse = (body: Record<string, unknown>, usage: DecisionUsage): CanonicalDecisionResponse => {
   const feedback = isRecord(body.prompt_feedback) ? body.prompt_feedback : undefined;
@@ -1129,7 +1180,7 @@ const parseGeminiDecisionsResponse = (body: Record<string, unknown>, usage: Deci
   if (!isRecord(body.answers)) throw new Error('answers must be an object keyed by question name');
   return {
     raw: body,
-    answers: Object.entries(body.answers).map(([name, entry]) => mapAnswer(name, entry, { noulConfidence: true })),
+    answers: Object.entries(body.answers).map(([name, entry]) => mapAnswer(name, entry, { noulConfidence: true, legend: true })),
     usage,
   };
 };
@@ -1214,16 +1265,26 @@ const parseOpenAIDecisionsResponse = (body: Record<string, unknown>, usage: Deci
 // Decisions also reports `input_tokens_details.{cached_tokens,
 // cache_write_tokens}` as subsets of `input_tokens`. Gemini Decisions reports
 // `total_input_tokens`, `total_cached_tokens`, and `total_output_tokens` on
-// the same inclusive basis.
+// the same inclusive basis. Each dialect's reader takes only its own names.
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
 // https://aistudio.google.com/api-reference/decisions#Resource:CreateDecisionResponse
-const parseDecisionUsage = (body: Record<string, unknown>): DecisionUsage => {
+const parseDecisionUsage = (protocol: DecisionProtocol, body: Record<string, unknown>): DecisionUsage => {
   if (!isRecord(body.usage)) return {};
   const { usage } = body;
-  const inputTokens = optionalNumber(usage.input_tokens) ?? optionalNumber(usage.total_input_tokens);
-  const outputTokens = optionalNumber(usage.output_tokens) ?? optionalNumber(usage.total_output_tokens);
-  const inputDetails = isRecord(usage.input_tokens_details) ? usage.input_tokens_details : undefined;
-  const cachedTokens = optionalNumber(inputDetails?.cached_tokens) ?? optionalNumber(usage.total_cached_tokens);
+  if (protocol === 'gemini-decisions') {
+    const inputTokens = optionalNumber(usage.total_input_tokens);
+    const cachedTokens = optionalNumber(usage.total_cached_tokens);
+    const outputTokens = optionalNumber(usage.total_output_tokens);
+    return {
+      ...(inputTokens === undefined ? {} : { inputTokens }),
+      ...(cachedTokens === undefined ? {} : { cachedTokens }),
+      ...(outputTokens === undefined ? {} : { outputTokens }),
+    };
+  }
+  const inputTokens = optionalNumber(usage.input_tokens);
+  const outputTokens = optionalNumber(usage.output_tokens);
+  const inputDetails = protocol === 'openai-decisions' && isRecord(usage.input_tokens_details) ? usage.input_tokens_details : undefined;
+  const cachedTokens = optionalNumber(inputDetails?.cached_tokens);
   const cacheWriteTokens = optionalNumber(inputDetails?.cache_write_tokens);
   return {
     ...(inputTokens === undefined ? {} : { inputTokens }),
@@ -1234,7 +1295,7 @@ const parseDecisionUsage = (body: Record<string, unknown>): DecisionUsage => {
 };
 
 export const parseDecisionResponse = (protocol: DecisionProtocol, body: Record<string, unknown>): CanonicalDecisionResponse => {
-  const usage = parseDecisionUsage(body);
+  const usage = parseDecisionUsage(protocol, body);
   switch (protocol) {
   case 'typesafe-systemone': return parseSystemOneResponse(body, usage);
   case 'openai-decisions': return parseOpenAIDecisionsResponse(body, usage);
@@ -1276,29 +1337,26 @@ const blockedPromptError = (blocked: NonNullable<CanonicalDecisionResponse['bloc
 
 const renderSystemOneResponse = (response: CanonicalDecisionResponse): Record<string, unknown> => {
   if (response.blocked !== undefined) throw blockedPromptError(response.blocked, 'System One');
-  const answers: Record<string, unknown> = {};
-  for (const answer of response.answers) {
+  const answers = Object.fromEntries(response.answers.map(answer => {
     // System One defines no refusal answer, so it cannot be rendered there.
     if (answer.type === 'refusal') throw new Error(`answers.${answer.name} is a refusal, which System One cannot express`);
-    if (answer.type === 'noul') {
-      answers[answer.name] = { type: 'noul', noul: answer.noul };
-    } else if (answer.type === 'choice') {
-      answers[answer.name] = {
+    if (answer.type === 'noul') return [answer.name, { type: 'noul', noul: answer.noul }];
+    if (answer.type === 'choice') {
+      return [answer.name, {
         type: 'choice',
         choice: String(answer.choice),
         confidence: answer.confidence,
         probabilities: Object.fromEntries(answer.probabilities.map(entry => [String(entry.value), entry.probability])),
-      };
-    } else {
-      answers[answer.name] = {
-        type: 'score',
-        score: answer.score,
-        confidence: answer.confidence,
-        probabilities: Object.fromEntries(answer.probabilities.map(entry => [String(entry.value), entry.probability])),
-        ...(answer.legend === undefined ? {} : { legend: answer.legend }),
-      };
+      }];
     }
-  }
+    return [answer.name, {
+      type: 'score',
+      score: answer.score,
+      confidence: answer.confidence,
+      probabilities: Object.fromEntries(answer.probabilities.map(entry => [String(entry.value), entry.probability])),
+      ...(answer.legend === undefined ? {} : { legend: answer.legend }),
+    }];
+  }));
   const usage = renderUsage(response, 'typesafe-systemone');
   return {
     ...(response.model === undefined ? {} : { model: response.model }),
@@ -1337,6 +1395,17 @@ const renderOpenAIDecisionsResponse = (response: CanonicalDecisionResponse): Rec
   };
 };
 
+// The complement of a probability in decimal: binary floating point turns
+// 1 - 0.07 into 0.9299999999999999.
+const decimalComplement = (probability: number): number => {
+  const [mantissa, exponent = '0'] = probability.toString().split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const digits = BigInt(whole + fraction);
+  const scale = Number(exponent) - fraction.length;
+  const unit = 10n ** BigInt(Math.abs(scale));
+  return Number(unit - (scale >= 0 ? digits * unit * unit : digits)) / Number(unit);
+};
+
 const renderGeminiDecisionsResponse = (response: CanonicalDecisionResponse): Record<string, unknown> => {
   const usage = renderUsage(response, 'gemini-decisions');
   if (response.blocked !== undefined) {
@@ -1349,35 +1418,36 @@ const renderGeminiDecisionsResponse = (response: CanonicalDecisionResponse): Rec
       ...(usage === undefined ? {} : { usage }),
     };
   }
-  const answers: Record<string, unknown> = {};
-  for (const answer of response.answers) {
+  const answers = Object.fromEntries(response.answers.map(answer => {
     if (answer.type === 'refusal') throw new Error(`answers.${answer.name} is a refusal, which Gemini Decisions cannot express`);
     if (answer.type === 'noul') {
       // The confidence of a yes/no answer is the probability of its more
       // likely outcome.
       // https://aistudio.google.com/docs/decisions-api#confidence
-      const noul = readFiniteJsonNumber(answer.noul);
-      if (noul === undefined) throw new Error(`answers.${answer.name}.noul must be a finite number`);
-      answers[answer.name] = { type: 'noul', noul: answer.noul, confidence: Math.max(noul, 1 - noul) };
-    } else if (answer.type === 'choice') {
-      answers[answer.name] = {
+      const noul = typeof answer.noul === 'number' ? answer.noul : Number(answer.noul.rawJSON);
+      return [answer.name, { type: 'noul', noul: answer.noul, confidence: Math.max(noul, decimalComplement(noul)) }];
+    }
+    if (answer.type === 'choice') {
+      return [answer.name, {
         type: 'choice',
         choice: String(answer.choice),
         confidence: answer.confidence,
         probabilities: Object.fromEntries(answer.probabilities.map(entry => [String(entry.value), entry.probability])),
-      };
-    } else {
-      const probabilities: Record<string, JsonNumber> = {};
-      const legend: Record<string, string> = {};
-      for (const entry of answer.probabilities) {
-        const level = String(entry.value);
-        probabilities[level] = entry.probability;
-        const label = answer.legend?.[level] ?? entry.label;
-        if (label !== undefined) legend[level] = geminiText(label);
-      }
-      answers[answer.name] = { type: 'score', score: answer.score, confidence: answer.confidence, probabilities, legend };
+      }];
     }
-  }
+    const levels = answer.probabilities.map(entry => {
+      const level = String(entry.value);
+      const label = legendEntry(answer.legend, level) ?? entry.label;
+      return { level, probability: entry.probability, ...(label === undefined ? {} : { label: geminiText(label) }) };
+    });
+    return [answer.name, {
+      type: 'score',
+      score: answer.score,
+      confidence: answer.confidence,
+      probabilities: Object.fromEntries(levels.map(({ level, probability }) => [level, probability])),
+      legend: Object.fromEntries(levels.flatMap(({ level, label }) => label === undefined ? [] : [[level, label]])),
+    }];
+  }));
   return { answers, ...(usage === undefined ? {} : { usage }) };
 };
 

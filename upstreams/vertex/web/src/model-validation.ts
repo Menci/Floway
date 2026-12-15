@@ -4,8 +4,7 @@ import type { ModelValidationIssue, UpstreamTranslator } from '@floway-dev/upstr
 
 const stripInlineCode = (text: string): string => text.replace(/`([^`]+)`/g, '$1');
 
-// A decision model names itself in the Decisions API body, where a publisher
-// prefix has no meaning, and is served by the decision endpoint alone.
+// A decision model is served by the decision endpoint alone.
 const isVertexDecisionModel = (model: UpstreamModelConfig): boolean =>
   model.kind === 'decision' && model.endpoints.decision !== undefined && Object.keys(model.endpoints).length === 1;
 
@@ -26,6 +25,8 @@ export const validateVertexManualModel = (
     issues.push({ field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionEndpoints' });
   } else if (model.kind === 'decision' && validVertexId && model.upstreamModelId.includes('/')) {
     issues.push({ field: 'upstreamModelId', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionModelId' });
+  } else if (model.kind === 'chat' && model.endpoints.decision !== undefined) {
+    issues.push({ field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionEndpoints' });
   } else if (model.endpoints.anthropicMessages !== undefined && validVertexId && !isAnthropicVertexModelId(model.upstreamModelId)) {
     issues.push({ field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexAnthropicPublisher' });
   }
@@ -56,6 +57,7 @@ const vertexModelError = (
     if (model.upstreamModelId.includes('/')) return itemError('upstreamModelId', t('upstreamVendors.vertex.modelsEditor.vertexDecisionModelId'));
     return null;
   }
+  if (model.endpoints.decision !== undefined) return itemError('endpoints', t('upstreamVendors.vertex.modelsEditor.vertexDecisionEndpoints'));
   if (model.endpoints.anthropicMessages !== undefined && !isAnthropicVertexModelId(model.upstreamModelId)) {
     return itemError('endpoints', t('upstreamVendors.vertex.modelsEditor.vertexAnthropicPublisher'));
   }

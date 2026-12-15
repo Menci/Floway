@@ -19,7 +19,7 @@ export const vertexWebEn = {
     vertexModelKinds: 'Vertex AI supports only chat and decision models.',
     vertexEndpointsInvalid: 'Vertex AI supports only OpenAI Chat Completions, Anthropic Messages, Gemini GenerateContent, and Decisions.',
     vertexDecisionModelId: 'A decision model needs a bare model ID.',
-    vertexDecisionEndpoints: 'A decision model declares only the decision endpoint.',
+    vertexDecisionEndpoints: 'Only a decision model declares the decision endpoint, and it declares that endpoint alone.',
     vertexAnthropicPublisher: 'Anthropic Messages on Vertex AI requires a bare model ID or an `anthropic/` publisher prefix.',
   },
 } as const;

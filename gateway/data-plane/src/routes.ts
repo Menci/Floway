@@ -34,7 +34,6 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   };
 
   const openaiHostError = () => renderOpenAIHostError;
-  const geminiHostError = () => geminiGenerateContentHostError;
   const modelsHostError = (c: AuthedContext): HostErrorRenderer =>
     isGeminiClient(c.req.raw.headers) ? geminiGenerateContentHostError : renderOpenAIHostError;
 
@@ -73,7 +72,7 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexModels, openaiHostError, serveModels);
 
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.models, modelsHostError, serveModels);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, geminiHostError, serveGeminiModelInfo);
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, () => geminiGenerateContentHostError, serveGeminiModelInfo);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings, httpRoutes.openaiEmbeddings);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiCompletions, httpRoutes.openaiCompletions);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations, httpRoutes.openaiImagesGenerations);

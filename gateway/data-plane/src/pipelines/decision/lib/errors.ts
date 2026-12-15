@@ -6,7 +6,7 @@ import {
   type HostErrorRenderer,
 } from '../../common/index.ts';
 import { geminiRpcErrorPayload, renderGeminiHostError } from '../../common/lib/gemini-errors.ts';
-import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
+import { renderOpenAIHostError, wrapNonJsonApiError } from '../../common/lib/openai-errors.ts';
 import type { Err } from '@floway-dev/pipeline';
 import { openaiErrorBody, type OpenAIErrorExtra } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
@@ -20,7 +20,7 @@ export const decisionErrorBody = (
   message: string,
   extra?: OpenAIErrorExtra,
 ): ProtocolError<'decision'> =>
-  sourceProtocol === 'gemini-decisions' ? geminiRpcErrorPayload(status, message) : openaiErrorBody(message, 'invalid_request_error', extra);
+  sourceProtocol === 'gemini-decisions' ? geminiRpcErrorPayload(status, message, { ...extra }) : openaiErrorBody(message, 'invalid_request_error', extra);
 
 export const decisionGatewayError = (
   sourceProtocol: DecisionProtocol,
@@ -39,7 +39,9 @@ export const decisionUnsupportedUpstreamError = (sourceProtocol: DecisionProtoco
   );
 
 export const decisionWrapNonJsonError = (sourceProtocol: DecisionProtocol) => (text: string, status: number): ProtocolError<'decision'> =>
-  decisionErrorBody(sourceProtocol, status, text.trim().length > 0 ? text : `Upstream returned HTTP ${status}`);
+  sourceProtocol === 'gemini-decisions'
+    ? geminiRpcErrorPayload(status, text.trim().length > 0 ? text.trim() : `Upstream returned HTTP ${status}`)
+    : wrapNonJsonApiError(text, status);
 
 const renderSystemOneHostError: HostErrorRenderer = error => {
   switch (error.kind) {

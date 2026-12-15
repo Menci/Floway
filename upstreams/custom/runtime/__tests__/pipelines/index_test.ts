@@ -4,6 +4,7 @@ import { customPipelines } from '../../src/pipelines/index.ts';
 import { isReplayableBody, readReplayableBody, type FetchInit } from '@floway-dev/http';
 import { getHeader, getHeaders, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
+import { parseDecisionRequest } from '@floway-dev/translate/decision';
 import type { HttpCaptureRequest } from '@floway-dev/upstream';
 import {
   stubIncrementalByteHasher,
@@ -29,6 +30,64 @@ const captureRecorder = (captured: HttpCaptureRequest[]) => (request: HttpCaptur
 };
 
 describe('customPipelines', () => {
+  test('sends a Gemini Decisions key in x-goog-api-key and other decision dialects as a bearer token', async () => {
+    const captured: HttpCaptureRequest[] = [];
+    const snapshot = stubUpstreamSnapshot({
+      kind: 'custom',
+      config: {
+        baseUrl: 'https://custom.example.com',
+        apiKey: 'sk-test',
+        endpoints: {},
+        ingressHeadersRules: [],
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+      },
+    });
+    const services = stubUpstreamServices({
+      http: {
+        capture: captureRecorder(captured),
+        fetcher: () => async url => url.endsWith('/v1/decisions')
+          ? jsonResponse({ answers: [{ type: 'predicate', name: 'ok', probability: 1 }] })
+          : url.endsWith('/v1beta/decisions')
+            ? jsonResponse({ answers: { ok: { type: 'noul', noul: 1, confidence: 1 } } })
+            : jsonResponse({ answers: { ok: { type: 'noul', noul: 1 } } }),
+      },
+    });
+    const payload = parseDecisionRequest('typesafe-systemone', {
+      model: 'decider',
+      state: 'evidence',
+      questions: { ok: { type: 'noul', instructions: 'ok?' } },
+    }).request;
+
+    for (const protocol of ['typesafe-systemone', 'openai-decisions', 'gemini-decisions'] as const) {
+      const { response } = await runPipeline(
+        customPipelines.decision,
+        {
+          'inbound.http.headers': [],
+          upstream: snapshot,
+          model: stubUpstreamModel({ upstreamModelId: 'decider', decisionTarget: { protocol } }),
+          payload,
+        },
+        services,
+      );
+      expect(response.response.ok).toBe(true);
+    }
+
+    expect(captured.map(request => request.url)).toEqual([
+      'https://custom.example.com/v1/systemone',
+      'https://custom.example.com/v1/decisions',
+      'https://custom.example.com/v1beta/decisions',
+    ]);
+    const sealedHeader = (index: number, name: string) => {
+      const value = captured[index]!.headers.find(([header]) => header.toLowerCase() === name)?.[1];
+      expect(isSecret(value)).toBe(true);
+      return unwrapSecret(value!);
+    };
+    expect(sealedHeader(0, 'authorization')).toBe('Bearer sk-test');
+    expect(sealedHeader(1, 'authorization')).toBe('Bearer sk-test');
+    expect(sealedHeader(2, 'x-goog-api-key')).toBe('sk-test');
+    expect(captured[2]!.headers.find(([name]) => name.toLowerCase() === 'authorization')).toBeUndefined();
+  });
+
   test('filters inbound headers, seals credentials, and applies anthropic-beta authoritatively on Anthropic ops', async () => {
     const captured: HttpCaptureRequest[] = [];
     const snapshot = stubUpstreamSnapshot({

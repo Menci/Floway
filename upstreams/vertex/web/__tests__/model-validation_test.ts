@@ -50,6 +50,13 @@ describe('Vertex AI manual model validation', () => {
     ]);
 
     expect(validateVertexManualModel(
+      { upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { decision: {} } },
+      true,
+    )).toEqual([
+      { field: 'endpoints', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionEndpoints' },
+    ]);
+
+    expect(validateVertexManualModel(
       { upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { openaiResponses: {} } },
       true,
     )).toEqual([

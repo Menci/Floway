@@ -8,7 +8,7 @@ export const VERTEX_CHAT_ENDPOINT_KEYS = [
   'geminiGenerateContent',
 ] as const;
 
-export const VERTEX_ENDPOINT_KEYS = [...VERTEX_CHAT_ENDPOINT_KEYS, 'decision'] as const;
+const VERTEX_ENDPOINT_KEYS = [...VERTEX_CHAT_ENDPOINT_KEYS, 'decision'] as const;
 
 const VERTEX_ENDPOINT_SET = new Set<string>(VERTEX_ENDPOINT_KEYS);
 
@@ -70,6 +70,9 @@ export const assertVertexManualModel = (model: Pick<UpstreamModelConfig, 'upstre
   }
   if (model.kind !== 'chat') {
     throw new Error(`model ${model.upstreamModelId} has kind ${model.kind}; Vertex AI serves only chat and decision models`);
+  }
+  if (model.endpoints.decision !== undefined) {
+    throw new Error(`chat model ${model.upstreamModelId} declares decision; only a decision model declares the decision endpoint`);
   }
   if (model.endpoints.anthropicMessages !== undefined) {
     assertAnthropicPublisher(model.upstreamModelId);
