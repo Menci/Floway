@@ -1,6 +1,5 @@
 import { isEqual } from 'es-toolkit';
 
-import { getCompiledDataPlane } from '../../../../compiled.ts';
 import {
   hasServerToolInvocationHistory,
   hasUrlContextDeclaration,
@@ -14,14 +13,12 @@ import type {
   GeminiHostedToolExecutionReturn,
   GeminiHostedToolHistoryExpansion,
   GeminiHostedToolHistoryInvocation,
-  GeminiHostedToolProducerContext,
   GeminiHostedToolRegistration,
 } from './index.ts';
 import {
   abortedHostedToolReturn,
   errorMessage,
   extractHostname,
-  formatSubRequestOperationError,
   mergeGroundingMetadata,
   settleHostedToolExecution,
 } from './shared.ts';
@@ -189,63 +186,6 @@ const extractUrls = (
   return { ok: true, urls };
 };
 
-const executeAlphaOpenFallback = async (args: {
-  readonly producerCtx: GeminiHostedToolProducerContext;
-  readonly sessionId: string;
-  readonly urls: readonly string[];
-}): Promise<GeminiHostedToolExecutionReturn> => {
-  const { producerCtx, sessionId, urls } = args;
-  const { signal } = producerCtx.producer;
-  if (signal.aborted) return abortedHostedToolReturn(signal);
-
-  const pages: Array<Record<string, unknown>> = [];
-  const urlMetadata: UrlContextMetadataEntry[] = [];
-  const groundingChunks: GeminiGenerateContentGroundingChunk[] = [];
-
-  for (const url of urls) {
-    if (signal.aborted) return abortedHostedToolReturn(signal);
-    const res = await producerCtx.runSubRequest(getCompiledDataPlane().subRequests.alphaSearch, {
-      'inbound.http.headers': [],
-      payload: {
-        id: sessionId,
-        input: [],
-        commands: { open: [{ ref_id: url }] },
-        settings: {},
-      },
-    });
-    if (!res.response.ok) {
-      const error = res.response.error;
-      if (error.kind === 'aborted') {
-        return { aborted: true, ...(error.reason === undefined ? {} : { reason: error.reason }) };
-      }
-      if (signal.aborted) return abortedHostedToolReturn(signal);
-      pages.push({ url, status: URL_RETRIEVAL_STATUS_ERROR, error: formatSubRequestOperationError(error) });
-      urlMetadata.push({ retrievedUrl: url, urlRetrievalStatus: URL_RETRIEVAL_STATUS_ERROR });
-      continue;
-    }
-    const body = res.response.value.body;
-    if (body.kind !== 'json' || !isJsonObject(body.value) || typeof body.value.output !== 'string') {
-      pages.push({ url, status: URL_RETRIEVAL_STATUS_ERROR, error: 'Unexpected page fetch response.' });
-      urlMetadata.push({ retrievedUrl: url, urlRetrievalStatus: URL_RETRIEVAL_STATUS_ERROR });
-      continue;
-    }
-    pages.push({ url, status: URL_RETRIEVAL_STATUS_SUCCESS, content: body.value.output });
-    urlMetadata.push({ retrievedUrl: url, urlRetrievalStatus: URL_RETRIEVAL_STATUS_SUCCESS });
-    const domain = extractHostname(url);
-    groundingChunks.push({ web: { uri: url, ...(domain !== undefined ? { domain } : {}) } });
-  }
-
-  return buildUrlContextExecutionResult({
-    toolCallArgs: { urls: [...urls] },
-    response: { pages },
-    toolResponse: { urlMetadata },
-    metadata: {
-      urlMetadata,
-      ...(groundingChunks.length > 0 ? { groundingChunks } : {}),
-    },
-  });
-};
-
 const expandUrlContextHistoryInvocation = (
   invocation: GeminiHostedToolHistoryInvocation,
   replay?: { readonly data: unknown },
@@ -291,10 +231,7 @@ export const urlContextHostedTool: GeminiHostedToolRegistration = async ({ paylo
     return { type: 'invalid-request', message: validationError };
   }
 
-  const webSearchConfig = await scope.services.localWebSearch.loadConfig();
-  const passthroughAlpha = webSearchConfig.passthroughOpenAiSearch.enabled;
   const apiKeyId = scope.services.auth.apiKey.id;
-  const sessionId = crypto.randomUUID();
   let fetchedUrlCount = 0;
 
   return {
@@ -308,8 +245,8 @@ export const urlContextHostedTool: GeminiHostedToolRegistration = async ({ paylo
             toolTypes: URL_CONTEXT_TOOL_TYPES,
             buildFunctionDeclaration: buildUrlContextFunctionDeclaration,
             createCollector: createUrlContextCollector,
-            dispatcher: ({ call, producerCtx }) => {
-              const { signal } = producerCtx.producer;
+            dispatcher: ({ call, producer }) => {
+              const { signal } = producer;
               const slotId = call.id ?? `uc_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
               const parsed = extractUrls(call.args);
@@ -346,9 +283,9 @@ export const urlContextHostedTool: GeminiHostedToolRegistration = async ({ paylo
 
               const run = settleHostedToolExecution(
                 async () => {
-                  const configured = await producerCtx.producer.services.localWebSearch.resolveBackend();
+                  const configured = await producer.services.localWebSearch.resolveBackend();
                   if (configured.type === 'enabled') {
-                    const fetched = await producerCtx.producer.services.localWebSearch.fetchPage({
+                    const fetched = await producer.services.localWebSearch.fetchPage({
                       backend: configured.impl,
                       backendName: configured.backend,
                       keyId: apiKeyId,
@@ -438,10 +375,6 @@ export const urlContextHostedTool: GeminiHostedToolRegistration = async ({ paylo
                         ...(groundingChunks.length > 0 ? { groundingChunks } : {}),
                       },
                     });
-                  }
-
-                  if (passthroughAlpha) {
-                    return await executeAlphaOpenFallback({ producerCtx, sessionId, urls: urlsToFetch });
                   }
 
                   const message = configured.type === 'disabled'
