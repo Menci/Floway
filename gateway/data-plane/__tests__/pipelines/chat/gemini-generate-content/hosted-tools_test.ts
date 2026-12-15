@@ -30,6 +30,7 @@ import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
+  decodeCanonicalBase64,
   parseJSONWithRawNumbers,
   serializeSseFrame,
   type HttpRequestBody,
@@ -53,6 +54,9 @@ import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 const textDecoder = new TextDecoder();
 const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
+const PNG_1X1_BYTES = decodeCanonicalBase64(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+)!;
 
 const makeUpstreamRecord = (): UpstreamRecord => ({
   id: 'up_gem_hosted',
@@ -187,10 +191,12 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       }),
     };
 
+    const observedPayloads: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
     let turnCount = 0;
     await withUpstreamHandlers({
       custom: {
-        openaiChatCompletions: async (_req, scope) => {
+        openaiChatCompletions: async (req, scope) => {
+          observedPayloads.push(req.payload);
           turnCount += 1;
           const turn = turnCount;
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
@@ -300,6 +306,10 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         candidatesTokenCount: 50,
         totalTokenCount: 400,
       });
+      const turn2Messages = observedPayloads[1]?.messages ?? [];
+      const toolMsg = turn2Messages.find(m => m.role === 'tool');
+      expect(typeof toolMsg?.content === 'string' && toolMsg.content.includes('SearchResults(query=\\"Tokyo weather today\\"')).toBe(true);
+      expect(typeof toolMsg?.content === 'string' && toolMsg.content.includes('PerQueryResult(index=\\"1.1.1\\"')).toBe(true);
     });
   });
 
@@ -538,15 +548,23 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
     });
   });
 
-  it('supports googleSearch imageSearch searchTypes and populates imageSearchQueries and image groundingChunks', async () => {
+  it('registers separate google_image_search tool, injects WebP thumbnails into context, and replays them from thoughtSignature without refetching', async () => {
     const env = createTestPipelineEnv();
     await seedUpstream(env.repo, makeUpstreamRecord(), [
       makeTestUpstreamModel({ id: 'deepseek-v4.1-flash', endpoints: { openaiChatCompletions: {} } }),
     ]);
 
     const imageSearchCalls: WebSearchBackendRequest[] = [];
+    const fetchedImageUrls: string[] = [];
     const services: GatewayServices = {
       ...env.services,
+      externalResourceFetcher: async url => {
+        fetchedImageUrls.push(url.href);
+        return new Response(Uint8Array.from(PNG_1X1_BYTES), {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        });
+      },
       localWebSearch: makeLocalWebSearchStub({
         search: async () => {
           throw new Error('web search should not be called for imageSearch-only request');
@@ -567,10 +585,12 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       }),
     };
 
+    const observedPayloads: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
     let turn = 0;
     await withUpstreamHandlers({
       custom: {
-        openaiChatCompletions: async (_req, scope) => {
+        openaiChatCompletions: async (req, scope) => {
+          observedPayloads.push(req.payload);
           turn += 1;
           const idx = turn;
           const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
@@ -588,7 +608,7 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
                       index: 0,
                       id: 'call_img_1',
                       type: 'function',
-                      function: { name: 'google_search', arguments: JSON.stringify({ image_queries: ['Eiffel Tower night'] }) },
+                      function: { name: 'google_image_search', arguments: JSON.stringify({ queries: ['Eiffel Tower night'] }) },
                     }],
                   },
                   finish_reason: 'tool_calls',
@@ -597,11 +617,11 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
               return;
             }
             yield ok({
-              id: 'img_2',
+              id: `img_${idx}`,
               object: 'chat.completion.chunk' as const,
-              created: 2,
+              created: idx,
               model: 'deepseek-v4.1-flash',
-              choices: [{ index: 0, delta: { role: 'assistant', content: 'Here is an Eiffel Tower photo.' }, finish_reason: 'stop' }],
+              choices: [{ index: 0, delta: { role: 'assistant', content: idx === 2 ? 'Here is an Eiffel Tower photo.' : 'Yes, I can still see image_0.webp.' }, finish_reason: 'stop' }],
             });
           })());
           return { response: operationOk({ status: 200, headers: [] }, stream) };
@@ -613,15 +633,34 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
         body: jsonBody({
           contents: [{ role: 'user', parts: [{ text: 'Find a photo of the Eiffel Tower' }] }],
           tools: [{ googleSearch: { searchTypes: { imageSearch: {} } } }],
+          toolConfig: { includeServerSideToolInvocations: true },
         }),
       });
       expect(res.status).toBe(200);
+      expect((observedPayloads[0]?.tools ?? []).map(t => (t.type === 'function' ? t.function.name : ''))).toEqual([
+        'google_image_search',
+      ]);
       expect(imageSearchCalls).toHaveLength(1);
-      expect(imageSearchCalls[0]).toMatchObject({
-        query: 'Eiffel Tower night',
-      });
+      expect(imageSearchCalls[0]).toMatchObject({ query: 'Eiffel Tower night' });
+      expect(fetchedImageUrls).toEqual(['https://cdn.example.com/eiffel.jpg']);
+
+      const turn1FollowupMessages = observedPayloads[1]?.messages ?? [];
+      expect(turn1FollowupMessages.some(
+        m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('image_0.webp'),
+      )).toBe(true);
+      expect(turn1FollowupMessages.some(
+        m => m.role === 'user' && Array.isArray(m.content) && m.content.some(
+          part => part.type === 'image_url' && typeof part.image_url?.url === 'string' && part.image_url.url.startsWith('data:image/webp;base64,'),
+        ),
+      )).toBe(true);
+
       const body = JSON.parse(res.bodyText) as GeminiGenerateContentResult;
-      expect(body.candidates?.[0]?.groundingMetadata).toEqual({
+      const candidate = body.candidates?.[0];
+      const parts = candidate?.content?.parts ?? [];
+      expect(parts[0]?.toolCall).toMatchObject({ toolType: 'GOOGLE_SEARCH_IMAGE', args: { queries: ['Eiffel Tower night'] } });
+      expect(parts[1]?.toolResponse).toMatchObject({ toolType: 'GOOGLE_SEARCH_IMAGE' });
+      expect(typeof parts[1]?.thoughtSignature).toBe('string');
+      expect(candidate?.groundingMetadata).toEqual({
         imageSearchQueries: ['Eiffel Tower night'],
         groundingChunks: [{
           image: {
@@ -632,6 +671,25 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
           },
         }],
       });
+
+      const turn2Res = await runGeminiHttpEntry(services, {
+        url: 'http://localhost/v1beta/models/deepseek-v4.1-flash:generateContent',
+        body: jsonBody({
+          contents: [
+            { role: 'user', parts: [{ text: 'Find a photo of the Eiffel Tower' }] },
+            candidate!.content,
+            { role: 'user', parts: [{ text: 'Can you still see image_0.webp?' }] },
+          ],
+        }),
+      });
+      expect(turn2Res.status).toBe(200);
+      expect(fetchedImageUrls).toHaveLength(1);
+      const turn2ReplayMessages = observedPayloads[2]?.messages ?? [];
+      expect(turn2ReplayMessages.some(
+        m => m.role === 'user' && Array.isArray(m.content) && m.content.some(
+          part => part.type === 'image_url' && typeof part.image_url?.url === 'string' && part.image_url.url.startsWith('data:image/webp;base64,'),
+        ),
+      )).toBe(true);
     });
   });
 
