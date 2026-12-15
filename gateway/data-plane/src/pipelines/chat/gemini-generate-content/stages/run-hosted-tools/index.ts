@@ -1,13 +1,10 @@
-import { toInternalDebugError } from '../../../../../shared/internal-error.ts';
 import {
   isAbortedOperationStreamError,
-  operationStreamErrorToError,
   type GatewayServices,
 } from '../../../../common/index.ts';
 import { sidecarCodecFactoryFor, SidecarDomain } from '../../../common/index.ts';
 import {
   geminiGenerateContentGatewayError,
-  internalGeminiGenerateContentErrorPayload,
   operationErrorToGeminiGenerateContentErrorEvent,
 } from '../../lib/errors.ts';
 import { sumGeminiGenerateContentUsage } from '../../lib/usage.ts';
@@ -317,7 +314,12 @@ const expandServerToolHistory = async (
       continue;
     }
 
-    const decodedByPartIndex = new Map<number, HostedToolReplayPayload>();
+    interface DecodedReplayEntry {
+      readonly payload: HostedToolReplayPayload;
+      used: boolean;
+    }
+
+    const decodedByPartIndex = new Map<number, DecodedReplayEntry>();
     await Promise.all(content.parts.map(async (part, index) => {
       if (typeof part.thoughtSignature !== 'string' || part.thoughtSignature === '') return;
       const decoded = await codec.decode(part.thoughtSignature);
@@ -325,12 +327,12 @@ const expandServerToolHistory = async (
       if (!isHostedToolReplayPayload(decoded)) {
         throw new TypeError('Invalid hosted-tool replay data');
       }
-      decodedByPartIndex.set(index, decoded);
+      decodedByPartIndex.set(index, { payload: decoded, used: false });
     }));
 
-    const replayById = new Map<string, HostedToolReplayPayload>();
+    const replayById = new Map<string, DecodedReplayEntry>();
     const wireResponseById = new Map<string, Record<string, unknown>>();
-    const unkeyedReplays: Array<{ readonly payload: HostedToolReplayPayload; used: boolean }> = [];
+    const unkeyedReplays: DecodedReplayEntry[] = [];
     for (const [index, part] of content.parts.entries()) {
       const decoded = decodedByPartIndex.get(index);
       const partId = part.toolResponse?.id ?? part.toolCall?.id;
@@ -341,7 +343,7 @@ const expandServerToolHistory = async (
       if (partId !== undefined) {
         replayById.set(partId, decoded);
       } else {
-        unkeyedReplays.push({ payload: decoded, used: false });
+        unkeyedReplays.push(decoded);
       }
     }
 
@@ -351,10 +353,17 @@ const expandServerToolHistory = async (
       toolType: string,
     ): HostedToolReplayPayload | undefined => {
       const direct = decodedByPartIndex.get(partIndex);
-      if (direct?.toolType === toolType) return direct;
+      if (direct !== undefined && !direct.used && direct.payload.toolType === toolType) {
+        direct.used = true;
+        return direct.payload;
+      }
       if (id !== undefined) {
         const byId = replayById.get(id);
-        if (byId?.toolType === toolType) return byId;
+        if (byId !== undefined && !byId.used && byId.payload.toolType === toolType) {
+          byId.used = true;
+          return byId.payload;
+        }
+        return undefined;
       }
       const queued = unkeyedReplays.find(entry => !entry.used && entry.payload.toolType === toolType);
       if (queued !== undefined) {
@@ -409,7 +418,7 @@ const expandServerToolHistory = async (
 
     let pendingModelParts: GeminiGenerateContentPart<TextValue>[] = [];
     const pendingCallsById = new Map<string, ResolvedPendingCall>();
-    const pendingCallQueue: ResolvedPendingCall[] = [];
+    const pendingUnkeyedCalls: ResolvedPendingCall[] = [];
 
     const flushModelParts = (): void => {
       if (pendingModelParts.length === 0) return;
@@ -455,16 +464,21 @@ const expandServerToolHistory = async (
         };
         if (part.toolCall.id !== undefined) {
           pendingCallsById.set(part.toolCall.id, pendingEntry);
+        } else {
+          pendingUnkeyedCalls.push(pendingEntry);
         }
-        pendingCallQueue.push(pendingEntry);
         continue;
       }
 
       if (part.toolResponse !== undefined) {
-        const matchedPending = (part.toolResponse.id !== undefined
-          ? pendingCallsById.get(part.toolResponse.id)
-          : undefined)
-          ?? pendingCallQueue.find(entry => !entry.consumed && entry.toolType === part.toolResponse!.toolType);
+        const matchedPending = part.toolResponse.id !== undefined
+          ? (() => {
+              const candidate = pendingCallsById.get(part.toolResponse.id);
+              return candidate !== undefined && !candidate.consumed && candidate.toolType === part.toolResponse.toolType
+                ? candidate
+                : undefined;
+            })()
+          : pendingUnkeyedCalls.find(entry => !entry.consumed && entry.toolType === part.toolResponse!.toolType);
         if (matchedPending !== undefined) {
           matchedPending.consumed = true;
           pendingResponses.push({
@@ -849,15 +863,12 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
 
             if (turn.terminalStatus.kind === 'stream-error') {
               const streamErr = turn.terminalStatus.error;
-              if (isAbortedOperationStreamError(streamErr) || producer.signal.aborted) {
-                yield err(isAbortedOperationStreamError(streamErr) ? streamErr : abortedStreamError(producer.signal.reason));
-                return;
-              }
-              yield ok(
-                internalGeminiGenerateContentErrorPayload(
-                  502,
-                  toInternalDebugError(operationStreamErrorToError(streamErr)),
-                ),
+              yield err(
+                isAbortedOperationStreamError(streamErr)
+                  ? streamErr
+                  : producer.signal.aborted
+                    ? abortedStreamError(producer.signal.reason)
+                    : streamErr,
               );
               return;
             }
@@ -877,12 +888,10 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
             }
 
             if (turn.terminalStatus.kind === 'incomplete-stream') {
-              yield ok(
-                internalGeminiGenerateContentErrorPayload(
-                  502,
-                  toInternalDebugError(new Error(GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE)),
-                ),
-              );
+              yield err({
+                kind: 'incomplete',
+                message: GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
+              });
               return;
             }
 

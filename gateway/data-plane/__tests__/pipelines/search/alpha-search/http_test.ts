@@ -87,6 +87,9 @@ const makeStubProvider = (overrides: ProviderOverrides = {}): { backend: WebSear
         results: [{ source: 'https://example.com/a', title: 'Example A', content: [{ type: 'text', text: 'snippet A' }] }],
       };
     },
+    async searchImages() {
+      return { type: 'ok', images: [] };
+    },
     async fetchPage(request) {
       calls.push({ kind: 'fetchPage', request });
       if (overrides.fetchPage) return await overrides.fetchPage(request);

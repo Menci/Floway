@@ -6,6 +6,7 @@ import {
   type WebSearchBackend,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchImageBackendResult,
   type WebSearchImageResult,
 } from '../types.ts';
 import {
@@ -15,6 +16,7 @@ import {
   resolveFetchPageMaxBytes,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
+  type WebSearchBackendErrorResult,
 } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
@@ -213,7 +215,7 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
     searchType: 'web' | 'images',
   ): Promise<
     | { readonly type: 'ok'; readonly data: unknown[] }
-    | Extract<WebSearchBackendResult, { readonly type: 'error' }>
+    | WebSearchBackendErrorResult
   > => {
     // Jina's `SearcherHost.search` exposes `gl` and `hl` (plus `type=images`),
     // while date filters (`publishedAfter`/`publishedBefore`/`recencyDays`),
@@ -291,36 +293,32 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
       return validatedQuery.result;
     }
 
-    const wantWeb = request.searchTypes?.web ?? true;
-    const wantImages = request.searchTypes?.images ?? false;
+    const limit = Math.min(request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT, JINA_SEARCH_MAX_COUNT);
+    const outcome = await runSearch(validatedQuery.query, request, limit, 'web');
+    if (outcome.type === 'error') return outcome;
+
+    const results = outcome.data
+      .map(normalizeSearchResult)
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      .slice(0, limit);
+    return { type: 'ok', results };
+  };
+
+  const searchImages = async (request: WebSearchBackendRequest): Promise<WebSearchImageBackendResult> => {
+    const validatedQuery = validateWebSearchQuery(request.query);
+    if (validatedQuery.type === 'error') {
+      return validatedQuery.result;
+    }
 
     const limit = Math.min(request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT, JINA_SEARCH_MAX_COUNT);
-    const [webOutcome, imageOutcome] = await Promise.all([
-      wantWeb ? runSearch(validatedQuery.query, request, limit, 'web') : undefined,
-      wantImages ? runSearch(validatedQuery.query, request, limit, 'images') : undefined,
-    ]);
+    const outcome = await runSearch(validatedQuery.query, request, limit, 'images');
+    if (outcome.type === 'error') return outcome;
 
-    if (webOutcome?.type === 'error') return webOutcome;
-    if (imageOutcome?.type === 'error') return imageOutcome;
-
-    const results = webOutcome !== undefined
-      ? webOutcome.data
-          .map(normalizeSearchResult)
-          .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-          .slice(0, limit)
-      : [];
-    const images = imageOutcome !== undefined
-      ? imageOutcome.data
-          .map(normalizeImageSearchResult)
-          .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-          .slice(0, limit)
-      : undefined;
-
-    return {
-      type: 'ok',
-      results,
-      ...(images !== undefined ? { images } : {}),
-    };
+    const images = outcome.data
+      .map(normalizeImageSearchResult)
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      .slice(0, limit);
+    return { type: 'ok', images };
   };
 
   const fetchPage = async (request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult> => {
@@ -366,5 +364,5 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
     return { type: 'ok', pages, failures };
   };
 
-  return { search, fetchPage };
+  return { search, searchImages, fetchPage };
 };

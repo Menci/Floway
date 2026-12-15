@@ -41,11 +41,6 @@ export interface WebSearchBackendRequest {
   // degrade by omitting them.
   publishedAfter?: string | undefined;
   publishedBefore?: string | undefined;
-  // `web` defaults to `true` and `images` to `false` when omitted.
-  searchTypes?: {
-    web?: boolean | undefined;
-    images?: boolean | undefined;
-  } | undefined;
   // Aborted when the downstream client disconnects. Providers MUST
   // pass this through to the underlying HTTP fetch so a cancelled
   // request stops generating upstream load instead of running to
@@ -70,7 +65,17 @@ export type WebSearchBackendResult =
       pageAge?: string;
       content: Array<{ type: 'text'; text: string }>;
     }>;
-    images?: WebSearchImageResult[];
+  }
+  | {
+    type: 'error';
+    errorCode: WebSearchBackendErrorCode;
+    message?: string;
+  };
+
+export type WebSearchImageBackendResult =
+  | {
+    type: 'ok';
+    images: WebSearchImageResult[];
   }
   | {
     type: 'error';
@@ -119,6 +124,7 @@ export type WebSearchFetchPageResult =
 
 export interface WebSearchBackend {
   search(request: WebSearchBackendRequest): Promise<WebSearchBackendResult>;
+  searchImages(request: WebSearchBackendRequest): Promise<WebSearchImageBackendResult>;
   fetchPage(request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult>;
 }
 

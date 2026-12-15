@@ -3,7 +3,6 @@ import type { HostedToolRegistration } from './index.ts';
 import {
   buildHostedToolExecutionResult,
   createHostedToolHistoryExpander,
-  errorMessage,
   hasServerToolInvocationHistory,
   mergeGroundingMetadata,
   settleHostedToolExecution,
@@ -196,7 +195,7 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model })
             id: slotId,
             run: async () => buildHostedToolExecutionResult({
               toolType: 'URL_CONTEXT',
-              toolCallArgs: call.args ?? {},
+              toolCallArgs: isJsonObject(call.args) ? call.args : {},
               response: invalidPayload,
               toolResponse: invalidPayload,
             }),
@@ -257,7 +256,6 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model })
               const exactPageByUrl = new Map(fetched.pages.map(page => [page.url, page]));
               const canonicalPageByUrl = new Map(fetched.pages.map(page => [canonicalUrlWithoutFragment(page.url), page]));
               const failureByUrl = new Map(fetched.failures.map(f => [f.url, f]));
-              const usedPages = new Set<(typeof fetched.pages)[number]>();
 
               const pages: Array<Record<string, unknown>> = [];
               const urlMetadata: UrlContextMetadataEntry[] = [];
@@ -268,8 +266,7 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model })
                 if (page === undefined && urlsToFetch.length === 1 && fetched.pages.length === 1) {
                   page = fetched.pages[0];
                 }
-                if (page !== undefined && !usedPages.has(page)) {
-                  usedPages.add(page);
+                if (page !== undefined) {
                   pages.push({
                     url: page.url,
                     status: URL_RETRIEVAL_STATUS_SUCCESS,
@@ -326,7 +323,6 @@ export const urlContextHostedTool: HostedToolRegistration = ({ payload, model })
               : `Configured web search backend '${configured.backend}' is missing its API credential.`;
             return buildBatchErrorResult(message);
           },
-          error => buildBatchErrorResult(`URL retrieval failed: ${errorMessage(error)}`),
           signal,
         );
 

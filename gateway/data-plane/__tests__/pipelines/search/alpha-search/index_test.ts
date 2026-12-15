@@ -127,6 +127,7 @@ const createStubBackend = (searchCalls: WebSearchBackendRequest[] = []): WebSear
       }],
     };
   },
+  searchImages: async () => ({ type: 'ok', images: [] }),
   fetchPage: async request => ({
     type: 'ok',
     pages: request.urls.map(url => ({

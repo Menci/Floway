@@ -7,6 +7,7 @@ import {
   type WebSearchBackendErrorCode,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchImageBackendResult,
   type WebSearchImageResult,
 } from '../types.ts';
 import {
@@ -195,18 +196,17 @@ const browseOneUrl = async (
 export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fetch?: typeof fetch }): WebSearchBackend => {
   const httpFetch = deps?.fetch ?? fetch;
 
-  const runWebSearch = async (
-    query: string,
-    request: WebSearchBackendRequest,
-    limit: number,
-    region: string | undefined,
-    language: string | undefined,
-  ): Promise<
-    | { readonly type: 'ok'; readonly results: Extract<WebSearchBackendResult, { readonly type: 'ok' }>['results'] }
-    | Extract<WebSearchBackendResult, { readonly type: 'error' }>
-  > => {
+  const search = async (request: WebSearchBackendRequest): Promise<WebSearchBackendResult> => {
+    const validatedQuery = validateWebSearchQuery(request.query);
+    if (validatedQuery.type === 'error') {
+      return validatedQuery.result;
+    }
+
+    const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
+    const region = toMicrosoftRegion(request.userLocation);
+    const language = toMicrosoftLanguage(request.language);
     const body: Record<string, unknown> = {
-      query: toMicrosoftQuery(request, query),
+      query: toMicrosoftQuery(request, validatedQuery.query),
       count: limit,
       contentFormat: 'passage',
     };
@@ -271,25 +271,24 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     }
   };
 
-  const runImageSearch = async (
-    query: string,
-    limit: number,
-    region: string | undefined,
-    language: string | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<
-    | { readonly type: 'ok'; readonly images: WebSearchImageResult[] }
-    | Extract<WebSearchBackendResult, { readonly type: 'error' }>
-  > => {
+  const searchImages = async (request: WebSearchBackendRequest): Promise<WebSearchImageBackendResult> => {
+    const validatedQuery = validateWebSearchQuery(request.query);
+    if (validatedQuery.type === 'error') {
+      return validatedQuery.result;
+    }
+
+    const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
+    const region = toMicrosoftRegion(request.userLocation);
+    const language = toMicrosoftLanguage(request.language);
     const body: Record<string, unknown> = {
-      query,
+      query: validatedQuery.query,
       maxResults: Math.min(limit, MICROSOFT_WEB_IQ_IMAGE_MAX_RESULTS),
     };
     if (region) body.region = region;
     if (language) body.language = language;
 
     try {
-      const response = await postMicrosoftJson(httpFetch, apiKey, MICROSOFT_WEB_IQ_IMAGE_SEARCH_URL, body, signal);
+      const response = await postMicrosoftJson(httpFetch, apiKey, MICROSOFT_WEB_IQ_IMAGE_SEARCH_URL, body, request.signal);
 
       if (response.ok) {
         const payload = await response.json();
@@ -320,34 +319,6 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
         message: error instanceof Error ? error.message : 'Microsoft Web IQ image search failed.',
       };
     }
-  };
-
-  const search = async (request: WebSearchBackendRequest): Promise<WebSearchBackendResult> => {
-    const validatedQuery = validateWebSearchQuery(request.query);
-    if (validatedQuery.type === 'error') {
-      return validatedQuery.result;
-    }
-
-    const wantWeb = request.searchTypes?.web ?? true;
-    const wantImages = request.searchTypes?.images ?? false;
-
-    const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
-    const region = toMicrosoftRegion(request.userLocation);
-    const language = toMicrosoftLanguage(request.language);
-
-    const [webOutcome, imageOutcome] = await Promise.all([
-      wantWeb ? runWebSearch(validatedQuery.query, request, limit, region, language) : undefined,
-      wantImages ? runImageSearch(validatedQuery.query, limit, region, language, request.signal) : undefined,
-    ]);
-
-    if (webOutcome?.type === 'error') return webOutcome;
-    if (imageOutcome?.type === 'error') return imageOutcome;
-
-    return {
-      type: 'ok',
-      results: webOutcome?.results ?? [],
-      ...(imageOutcome !== undefined ? { images: imageOutcome.images } : {}),
-    };
   };
 
   const fetchPage = async (request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult> => {
@@ -404,5 +375,5 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     return { type: 'ok', pages, failures };
   };
 
-  return { search, fetchPage };
+  return { search, searchImages, fetchPage };
 };
