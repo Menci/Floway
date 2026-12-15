@@ -1,6 +1,7 @@
 import {
   createInboundEarlyStreamStage,
   createResolveCandidatesStage,
+  createStampResponseIdStage,
   defineHttpRoute,
   encodeHttpStage,
   gatewaySpace,
@@ -40,6 +41,8 @@ import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-af
 import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
 import { compose, required } from '@floway-dev/pipeline';
+import { encodeBase64url } from '@floway-dev/protocols/common';
+import { isGeminiGenerateContentErrorEvent } from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const geminiGenerateContentGeneratePipeline = compose({
@@ -60,6 +63,10 @@ const geminiGenerateContentGeneratePipeline = compose({
       toErrorEvent: operationErrorToGeminiGenerateContentErrorEvent,
     }),
     collectGeminiGenerateContentStreamStage,
+    createStampResponseIdStage('geminiGenerateContent', {
+      generateId: () => encodeBase64url(crypto.getRandomValues(new Uint8Array(16))),
+      stampEvent: (event, id) => (isGeminiGenerateContentErrorEvent(event) ? event : { ...event, responseId: id }),
+    }),
     createResolveCandidatesStage({
       kind: 'chat',
       supports: candidate => geminiGenerateContentGenerateTargetPicker.canServe(candidate.model.endpoints),

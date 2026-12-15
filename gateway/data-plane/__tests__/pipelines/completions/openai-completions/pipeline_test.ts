@@ -161,7 +161,10 @@ describe('completions/openai-completions flat pipeline', () => {
         body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi' } },
       });
       expect(okRes.status).toBe(200);
-      expect(JSON.parse(okRes.bodyText)).toMatchObject({ id: 'cmpl_json_1' });
+      const parsedOk = JSON.parse(okRes.bodyText) as { id: string; model: string; object: string };
+      expect(parsedOk.id).toMatch(/^cmpl-[0-9a-f]{32}$/);
+      expect(parsedOk.id).not.toBe('cmpl_json_1');
+      expect(parsedOk).toMatchObject({ object: 'text_completion', model: 'davinci-002' });
     });
 
     const usage = await env.repo.usage.listAll();
@@ -234,6 +237,14 @@ describe('completions/openai-completions flat pipeline', () => {
       expect(res.bodyText).toContain('hello');
       expect(res.bodyText).not.toContain('"usage"');
       expect(res.bodyText).toContain('data: [DONE]');
+      const firstSseIds = res.bodyText
+        .split('\n\n')
+        .filter(block => block.startsWith('data: ') && block !== 'data: [DONE]')
+        .map(block => (JSON.parse(block.slice('data: '.length)) as { id: string }).id);
+      expect(firstSseIds).toHaveLength(2);
+      expect(firstSseIds[0]).toMatch(/^cmpl-[0-9a-f]{32}$/);
+      expect(firstSseIds[0]).not.toBe('cmpl_sse_1');
+      expect(new Set(firstSseIds).size).toBe(1);
 
       await dump.writeCaptured({
         status: 200,
@@ -253,15 +264,25 @@ describe('completions/openai-completions flat pipeline', () => {
       expect(storedBody.type).toBe('stream');
       if (storedBody.type === 'stream') {
         // Usage frame is retained in the dump even though stripped from client wire.
-        expect(storedBody.events.some(e => e.frame.type === 'event' && 'usage' in (e.frame.event as Record<string, unknown>))).toBe(true);
+        const eventFrames = storedBody.events.flatMap(e => (e.frame.type === 'event' ? [e.frame.event] : []));
+        expect(eventFrames.some(event => 'usage' in (event as Record<string, unknown>))).toBe(true);
+        expect(eventFrames.every(event => (event as { id?: string }).id === firstSseIds[0])).toBe(true);
       }
 
-      // Client opts in -> usage chunk is forwarded.
+      // Client opts in -> usage chunk is forwarded with a distinct downstream response id.
       const optedInEnv = createTestPipelineEnv({ repo: baseEnv.repo });
       const withUsage = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiCompletions, optedInEnv.services, {
         body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi', stream: true, stream_options: { include_usage: true } } },
       });
       expect(withUsage.bodyText).toContain('"prompt_tokens":7');
+      const secondSseIds = withUsage.bodyText
+        .split('\n\n')
+        .filter(block => block.startsWith('data: ') && block !== 'data: [DONE]')
+        .map(block => (JSON.parse(block.slice('data: '.length)) as { id: string }).id);
+      expect(secondSseIds).toHaveLength(3);
+      expect(secondSseIds[0]).toMatch(/^cmpl-[0-9a-f]{32}$/);
+      expect(new Set(secondSseIds).size).toBe(1);
+      expect(secondSseIds[0]).not.toBe(firstSseIds[0]);
     });
   });
 
