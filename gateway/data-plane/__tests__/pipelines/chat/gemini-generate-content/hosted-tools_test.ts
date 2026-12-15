@@ -629,6 +629,12 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
                       thoughtSignature: 'UPSTREAM_GEMINI_SIG_1',
                     }],
                   },
+                }],
+              });
+              yield ok({
+                candidates: [{
+                  index: 0,
+                  content: { role: 'model', parts: [{ text: '' }] },
                   finishReason: 'STOP',
                 }],
               });
@@ -663,6 +669,12 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(shimmedRes.status).toBe(200);
       expect(observedPayloads[1]?.tools?.[0]?.functionDeclarations?.[0]?.name).toBe('google_search');
       const shimmedBody = JSON.parse(shimmedRes.bodyText) as GeminiGenerateContentResult;
+      expect(shimmedBody.candidates?.[0]?.content?.parts?.map(p =>
+        p.toolCall ? `call:${p.toolCall.toolType}` : p.toolResponse ? `resp:${p.toolResponse.toolType}` : p.text)).toEqual([
+        'call:GOOGLE_SEARCH_WEB',
+        'resp:GOOGLE_SEARCH_WEB',
+        'done',
+      ]);
       expect(shimmedBody.candidates?.[0]?.groundingMetadata?.groundingChunks).toEqual([
         { web: { uri: 'https://example.com/native-shim', title: 'Shimmed', domain: 'example.com' } },
       ]);
