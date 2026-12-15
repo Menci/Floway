@@ -29,6 +29,7 @@ import {
 
 interface ChatGPTUpstreamData {
   useResponsesLite: boolean;
+  supportsDisabledReasoning?: boolean;
 }
 
 export interface ChatGPTRawModel {
@@ -190,17 +191,20 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
   // always recorded as an explicit boolean.
   // https://github.com/openai/codex/blob/f66d793a2d78287c8c28a5f41f39c58ac49bcc25/codex-rs/protocol/src/openai_models.rs#L383-L385
   chat.image_detail_original = raw.image_detail_original ?? false;
-  if (raw.reasoning_efforts && raw.reasoning_efforts.length > 0) {
-    let effortDefault: string;
-    if (raw.default_reasoning_effort !== undefined) {
-      if (!raw.reasoning_efforts.includes(raw.default_reasoning_effort)) {
-        throw new Error(`ChatGPT model ${raw.id}: default_reasoning_level not in supported_reasoning_levels`);
-      }
-      effortDefault = raw.default_reasoning_effort;
-    } else {
-      effortDefault = raw.reasoning_efforts.includes('medium') ? 'medium' : raw.reasoning_efforts[0]!;
-    }
-    chat.reasoning = { effort: { supported: raw.reasoning_efforts, default: effortDefault } };
+  const efforts = raw.reasoning_efforts ?? [];
+  const requestedDefault = raw.default_reasoning_effort;
+  if (efforts.length > 0 && requestedDefault !== undefined && !efforts.includes(requestedDefault)) {
+    throw new Error(`ChatGPT model ${raw.id}: default_reasoning_level not in supported_reasoning_levels`);
+  }
+  // Codex resolves Ultra and Persistent locally. Only list efforts that
+  // other clients can select directly in a Responses request.
+  // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L39
+  const supported = efforts.filter(effort => effort !== 'ultra' && effort !== 'persistent');
+  if (supported.length > 0) {
+    const effortDefault = requestedDefault !== undefined && supported.includes(requestedDefault)
+      ? requestedDefault
+      : supported.includes('medium') ? 'medium' : supported[0]!;
+    chat.reasoning = { effort: { supported, default: effortDefault } };
   }
   return {
     id: raw.id,
@@ -214,6 +218,10 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     endpoints: { openaiResponses: {} },
     upstreamData: {
       useResponsesLite: raw.use_responses_lite ?? false,
+      // Persistent resolves to "disabled". An Ultra-only list explicitly
+      // declares no wire efforts, unlike a missing list.
+      // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L36-L37
+      ...(supported.length < efforts.length ? { supportsDisabledReasoning: efforts.includes('persistent') } : {}),
     } satisfies ChatGPTUpstreamData,
     options,
     opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' },

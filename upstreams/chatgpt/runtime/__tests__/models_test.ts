@@ -113,6 +113,28 @@ describe('chatgptRawToUpstreamModel', () => {
     });
   });
 
+  test('separates Codex presets from wire efforts and repairs filtered defaults', () => {
+    const raw = {
+      id: 'gpt-6.3-astra', display_name: 'Astra', context_window: 272000,
+      reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+      default_reasoning_effort: 'persistent',
+    };
+    const model = chatgptRawToUpstreamModel(raw, noFlags);
+    expect(model.chat?.reasoning?.effort).toEqual({ supported: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' });
+    expect(model.upstreamData).toEqual({ useResponsesLite: false, supportsDisabledReasoning: true });
+    const future = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['persistent', 'future'] }, noFlags);
+    expect(future.chat?.reasoning?.effort).toEqual({ supported: ['future'], default: 'future' });
+    const clientOnly = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['persistent'] }, noFlags);
+    expect(clientOnly.chat?.reasoning).toBeUndefined();
+    expect(clientOnly.upstreamData).toHaveProperty('supportsDisabledReasoning', true);
+    const ultra = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['high', 'ultra'], default_reasoning_effort: 'ultra' }, noFlags);
+    expect(ultra.chat?.reasoning?.effort).toEqual({ supported: ['high'], default: 'high' });
+    expect(ultra.upstreamData).toHaveProperty('supportsDisabledReasoning', false);
+    const onlyUltra = chatgptRawToUpstreamModel({ ...raw, reasoning_efforts: ['ultra'], default_reasoning_effort: 'ultra' }, noFlags);
+    expect(onlyUltra.chat?.reasoning).toBeUndefined();
+    expect(onlyUltra.upstreamData).toHaveProperty('supportsDisabledReasoning', false);
+  });
+
   test('throws when default_reasoning_effort is not in reasoning_efforts', () => {
     expect(() => chatgptRawToUpstreamModel({
       id: 'gpt-5.5',
