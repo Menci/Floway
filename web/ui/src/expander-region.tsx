@@ -24,7 +24,9 @@ const useStyles = makeStyles({
   // https://github.com/w3c/wcag/blob/900ea026b967bc306a2cdbe0c586330a508d6759/guidelines/terms/21/motion-animation.html
   contentFrame: {
     display: 'grid',
-    gridTemplateRows: '0fr',
+    // An automatic track minimum can leave the fit-content body visible
+    // in WebKit while the collapsed region is inert.
+    gridTemplateRows: 'minmax(0, 0fr)',
     overflow: 'hidden',
     transitionDuration: 'var(--winui-collapse-animation-duration)',
     transitionProperty: 'grid-template-rows',
@@ -32,7 +34,7 @@ const useStyles = makeStyles({
     '@media (prefers-reduced-motion: reduce)': { transitionDuration: '0.01ms' },
   },
   contentFrameOpen: {
-    gridTemplateRows: '1fr',
+    gridTemplateRows: 'minmax(0, 1fr)',
     transitionDuration: 'var(--winui-expand-animation-duration)',
     transitionTimingFunction: 'var(--winui-control-fast-out-slow-in-easing)',
     '@media (prefers-reduced-motion: reduce)': { transitionDuration: '0.01ms' },
