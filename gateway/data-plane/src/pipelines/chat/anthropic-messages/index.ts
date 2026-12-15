@@ -1,6 +1,7 @@
 import {
   createInboundEarlyStreamStage,
   createResolveCandidatesStage,
+  createStampResponseIdStage,
   defineHttpRoute,
   encodeHttpStage,
   gatewaySpace,
@@ -41,6 +42,7 @@ import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affini
 import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
 import { anthropicMessagesTarget } from './target.ts';
 import { compose } from '@floway-dev/pipeline';
+import { generateAnthropicId } from '@floway-dev/protocols/anthropic-messages';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export { anthropicMessagesCountTokensRoute } from './count-tokens/index.ts';
@@ -59,6 +61,14 @@ export const anthropicMessagesRoute = defineHttpRoute(
         toErrorEvent: operationErrorToAnthropicMessagesErrorEvent,
       }),
       collectAnthropicMessagesStreamStage,
+      createStampResponseIdStage('anthropicMessages', {
+        generateId: () => generateAnthropicId('msg'),
+        stampEvent: (event, id) => (
+          event.type === 'message_start'
+            ? { ...event, message: { ...event.message, id } }
+            : event
+        ),
+      }),
       createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => anthropicMessagesGenerateTargetPicker.canServe(candidate.model.endpoints),

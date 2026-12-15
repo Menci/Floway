@@ -1,45 +1,103 @@
-import { normalizeDomainList } from '../domain-normalize.ts';
+import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  MAX_FETCH_PAGE_BYTES,
   type WebSearchFetchPageRequest,
   type WebSearchFetchPageResult,
   type WebSearchBackend,
   type WebSearchBackendErrorCode,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchImageBackendResult,
+  type WebSearchImageResult,
 } from '../types.ts';
-import { extractWebSearchBackendErrorMessage, fetchWithRetry, httpStatusToErrorCode, toWebSearchTextBlocks, validateWebSearchQuery } from './shared.ts';
+import {
+  extractWebSearchBackendErrorMessage,
+  fetchWithRetry,
+  httpStatusToErrorCode,
+  resolveFetchPageMaxBytes,
+  resolveWebSearchDateFilter,
+  toWebSearchTextBlocks,
+  validateWebSearchQuery,
+} from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 
-// Microsoft publishes api.microsoft.ai/v3 as Web IQ's REST API base.
-// https://webiq.microsoft.ai/documentation/quick-start/
+// https://learn.microsoft.com/en-us/web-iq/reference/web-search
 const MICROSOFT_WEB_IQ_SEARCH_URL = 'https://api.microsoft.ai/v3/search/web';
-// Microsoft Web IQ's `browse` API is single-URL; we issue Promise.all over the batch.
-// Per-iteration concurrency is naturally bounded by the shim's iteration cap
-// (~30) and the model's parallel call count (≤4 in practice).
-// https://webiq.microsoft.ai/documentation/quick-start/
+// https://learn.microsoft.com/en-us/web-iq/reference/image-search
+const MICROSOFT_WEB_IQ_IMAGE_SEARCH_URL = 'https://api.microsoft.ai/v3/search/images';
+const MICROSOFT_WEB_IQ_IMAGE_MAX_RESULTS = 30;
+// `/v3/browse` accepts one URL per request (`maxLength` up to 500_000), so `fetchPage` fans out per URL.
+// https://learn.microsoft.com/en-us/web-iq/reference/browse
 const MICROSOFT_WEB_IQ_BROWSE_URL = 'https://api.microsoft.ai/v3/browse';
+const MICROSOFT_WEB_IQ_BROWSE_DEFAULT_MAX_LENGTH = 50_000;
+const MICROSOFT_WEB_IQ_BROWSE_MAX_LENGTH = 500_000;
 
 const toMicrosoftQuery = (request: WebSearchBackendRequest, query: string) => {
-  // Microsoft Web IQ has no allow/block-domain fields, so domain
-  // policy is biased through `site:` / `-site:` operators. Best-effort,
-  // not strict. Smuggled query fragments (e.g. `example.com OR
-  // site:evil.com`) get rejected at normalization.
   const allowedSites = normalizeDomainList(request.allowedDomains).map(domain => `site:${domain}`);
   const blockedSites = normalizeDomainList(request.blockedDomains).map(domain => `-site:${domain}`);
-  // `recencyDays` is deliberately dropped. Web IQ's search request exposes no
-  // date-window parameter, and rewriting it into query text would change
-  // ranking semantics the caller did not request. Returning the unfiltered
-  // result set is the documented business trade-off: it keeps the call useful
-  // rather than failing or risking an artificial empty result.
   return [query, ...allowedSites, ...blockedSites].join(' ');
 };
 
 const toMicrosoftRegion = (userLocation: WebSearchBackendRequest['userLocation']): string | undefined => {
   const candidate = userLocation?.country?.trim();
   return candidate && /^[a-z]{2}$/i.test(candidate) ? candidate.toUpperCase() : undefined;
+};
+
+const toMicrosoftLanguage = (language: string | undefined): string | undefined => {
+  if (language === undefined) return undefined;
+  const primary = language.trim().split(/[-_]/)[0].toLowerCase();
+  return /^[a-z]{2}$/.test(primary) ? primary : undefined;
+};
+
+// https://learn.microsoft.com/en-us/web-iq/reference/web-search
+const toMicrosoftLocation = (userLocation: WebSearchBackendRequest['userLocation']): string | undefined => {
+  const coords = userLocation?.coordinates;
+  if (coords === undefined) return undefined;
+  const { latitude, longitude } = coords;
+  if (!(latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180)) {
+    return undefined;
+  }
+  return `lat:${latitude};long:${longitude}`;
+};
+
+const formatIsoUtcWholeSeconds = (ms: number): string =>
+  new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+// Web IQ `freshness` accepts relative values ("day"|"week"|"month"|"year") or
+// an ISO 8601 UTC whole-second interval with `..` for an open boundary.
+// https://learn.microsoft.com/en-us/web-iq/reference/web-search
+const toMicrosoftFreshness = (request: WebSearchBackendRequest): string | undefined => {
+  const dateFilter = resolveWebSearchDateFilter(request);
+  if (dateFilter === undefined) return undefined;
+  if (dateFilter.kind === 'relative') return dateFilter.range;
+  const start = dateFilter.afterMs !== undefined ? formatIsoUtcWholeSeconds(dateFilter.afterMs) : '..';
+  const end = dateFilter.beforeMs !== undefined ? formatIsoUtcWholeSeconds(dateFilter.beforeMs) : '..';
+  return `${start}/${end}`;
+};
+
+const normalizeImageResult = (value: unknown): WebSearchImageResult | null => {
+  if (!isJsonObject(value) || typeof value.url !== 'string' || value.url.trim().length === 0) {
+    return null;
+  }
+  const imageUrl = value.url.trim();
+  const sourceUrl = typeof value.hostPageUrl === 'string' && value.hostPageUrl.trim().length > 0
+    ? value.hostPageUrl.trim()
+    : undefined;
+  const title = typeof value.title === 'string' && value.title.trim().length > 0 ? value.title.trim() : undefined;
+  const description = typeof value.caption === 'string' && value.caption.trim().length > 0
+    ? value.caption.trim()
+    : undefined;
+  const domain = typeof value.domain === 'string' && value.domain.trim().length > 0
+    ? value.domain.trim()
+    : extractUrlHostname(sourceUrl ?? imageUrl);
+  return {
+    imageUrl,
+    ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(domain !== undefined ? { domain } : {}),
+    ...(description !== undefined ? { description } : {}),
+  };
 };
 
 const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type: 'ok' }>['results'][number] | null => {
@@ -69,23 +127,38 @@ type BrowseOutcome =
   | { kind: 'cold'; url: string }
   | { kind: 'fail'; url: string; httpStatus: number; message: string };
 
-const browseOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, signal?: AbortSignal): Promise<BrowseOutcome> => {
+const postMicrosoftJson = (
+  httpFetch: typeof fetch,
+  apiKey: string,
+  url: string,
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Response> =>
+  fetchWithRetry(() => httpFetch(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-apikey': apiKey,
+    },
+    body: JSON.stringify(body),
+    ...(signal !== undefined ? { signal } : {}),
+  }), signal);
+
+const browseOneUrl = async (
+  httpFetch: typeof fetch,
+  apiKey: string,
+  url: string,
+  maxLength: number,
+  signal?: AbortSignal,
+): Promise<BrowseOutcome> => {
   try {
-    const response = await fetchWithRetry(() => httpFetch(MICROSOFT_WEB_IQ_BROWSE_URL, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-apikey': apiKey,
-      },
-      body: JSON.stringify({
-        url,
-        maxLength: 50_000,
-        liveCrawl: 'fallback',
-        contentFormat: 'markdown',
-        renderDynamicPages: true,
-      }),
-      ...(signal !== undefined ? { signal } : {}),
-    }), signal);
+    const response = await postMicrosoftJson(httpFetch, apiKey, MICROSOFT_WEB_IQ_BROWSE_URL, {
+      url,
+      maxLength,
+      liveCrawl: 'fallback',
+      contentFormat: 'markdown',
+      renderDynamicPages: true,
+    }, signal);
 
     // Microsoft Web IQ returns 202 with `retryAfter` when the page isn't
     // cached and a live crawl was kicked off. Don't poll — Workers
@@ -130,26 +203,22 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     }
 
     const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
+    const region = toMicrosoftRegion(request.userLocation);
+    const language = toMicrosoftLanguage(request.language);
     const body: Record<string, unknown> = {
       query: toMicrosoftQuery(request, validatedQuery.query),
       count: limit,
       contentFormat: 'passage',
     };
-    const region = toMicrosoftRegion(request.userLocation);
-    if (region) {
-      body.region = region;
-    }
+    if (region) body.region = region;
+    if (language) body.language = language;
+    const location = toMicrosoftLocation(request.userLocation);
+    if (location) body.location = location;
+    const freshness = toMicrosoftFreshness(request);
+    if (freshness) body.freshness = freshness;
 
     try {
-      const response = await fetchWithRetry(() => httpFetch(MICROSOFT_WEB_IQ_SEARCH_URL, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-apikey': apiKey,
-        },
-        body: JSON.stringify(body),
-        ...(request.signal !== undefined ? { signal: request.signal } : {}),
-      }), request.signal);
+      const response = await postMicrosoftJson(httpFetch, apiKey, MICROSOFT_WEB_IQ_SEARCH_URL, body, request.signal);
 
       if (response.ok) {
         const payload = await response.json();
@@ -163,15 +232,10 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
           };
         }
         const results = payload.webResults.map(normalizeResult).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-
-        return {
-          type: 'ok',
-          results: results.slice(0, limit),
-        };
+        return { type: 'ok', results: results.slice(0, limit) };
       }
 
       const message = await extractWebSearchBackendErrorMessage(response);
-
       if (response.status === 429) {
         return {
           type: 'error',
@@ -179,7 +243,6 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
           message: message ?? 'Microsoft Web IQ rate limited the request.',
         };
       }
-
       if (response.status === 400) {
         return {
           type: 'error',
@@ -187,7 +250,6 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
           message: message ?? 'Microsoft Web IQ rejected the search query.',
         };
       }
-
       if (response.status === 413) {
         return {
           type: 'error',
@@ -195,7 +257,6 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
           message: message ?? 'Microsoft Web IQ rejected the request as too large.',
         };
       }
-
       return {
         type: 'error',
         errorCode: httpStatusToErrorCode(response.status),
@@ -210,12 +271,69 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     }
   };
 
+  const searchImages = async (request: WebSearchBackendRequest): Promise<WebSearchImageBackendResult> => {
+    const validatedQuery = validateWebSearchQuery(request.query);
+    if (validatedQuery.type === 'error') {
+      return validatedQuery.result;
+    }
+
+    const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
+    const region = toMicrosoftRegion(request.userLocation);
+    const language = toMicrosoftLanguage(request.language);
+    const body: Record<string, unknown> = {
+      query: validatedQuery.query,
+      maxResults: Math.min(limit, MICROSOFT_WEB_IQ_IMAGE_MAX_RESULTS),
+    };
+    if (region) body.region = region;
+    if (language) body.language = language;
+
+    try {
+      const response = await postMicrosoftJson(httpFetch, apiKey, MICROSOFT_WEB_IQ_IMAGE_SEARCH_URL, body, request.signal);
+
+      if (response.ok) {
+        const payload = await response.json();
+        if (!isJsonObject(payload) || !Array.isArray(payload.imageResults)) {
+          return {
+            type: 'error',
+            errorCode: 'unavailable',
+            message: 'Microsoft Web IQ image search returned an unexpected payload shape; check provider status.',
+          };
+        }
+        const images = payload.imageResults
+          .map(normalizeImageResult)
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+          .slice(0, limit);
+        return { type: 'ok', images };
+      }
+
+      const message = await extractWebSearchBackendErrorMessage(response);
+      return {
+        type: 'error',
+        errorCode: httpStatusToErrorCode(response.status),
+        message: message ?? `Microsoft Web IQ image search failed (HTTP ${response.status}).`,
+      };
+    } catch (error) {
+      return {
+        type: 'error',
+        errorCode: 'unavailable',
+        message: error instanceof Error ? error.message : 'Microsoft Web IQ image search failed.',
+      };
+    }
+  };
+
   const fetchPage = async (request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult> => {
     if (request.urls.length === 0) {
       return { type: 'ok', pages: [], failures: [] };
     }
 
-    const outcomes = await Promise.all(request.urls.map(url => browseOneUrl(httpFetch, apiKey, url, request.signal)));
+    const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
+    const browseMaxLength = Math.min(
+      MICROSOFT_WEB_IQ_BROWSE_MAX_LENGTH,
+      Math.max(MICROSOFT_WEB_IQ_BROWSE_DEFAULT_MAX_LENGTH, maxBytes),
+    );
+    const outcomes = await Promise.all(
+      request.urls.map(url => browseOneUrl(httpFetch, apiKey, url, browseMaxLength, request.signal)),
+    );
 
     // Whole-batch failure (every URL transport-failed or 5xx) collapses
     // into one {type:'error'} envelope; 4xx/202 stay per-URL so one bad
@@ -231,7 +349,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
 
     for (const outcome of outcomes) {
       if (outcome.kind === 'ok') {
-        const truncated = truncateUtf8(outcome.data.content ?? '', MAX_FETCH_PAGE_BYTES);
+        const truncated = truncateUtf8(outcome.data.content ?? '', maxBytes);
         pages.push({
           url: outcome.data.url,
           ...(outcome.data.title !== undefined ? { title: outcome.data.title } : {}),
@@ -257,5 +375,5 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
     return { type: 'ok', pages, failures };
   };
 
-  return { search, fetchPage };
+  return { search, searchImages, fetchPage };
 };

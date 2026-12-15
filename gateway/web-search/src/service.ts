@@ -2,7 +2,7 @@ import { resolveConfiguredWebSearchBackend } from './backend.ts';
 import { loadWebSearchConfig } from './config.ts';
 import { fetchPageAndRecordUsage } from './fetch-page.ts';
 import type { SearchResponseLength, WebSearchExecutionSession, WebSearchFilters } from './operations.ts';
-import { runWebSearchAndRecordUsage } from './search.ts';
+import { runWebImageSearchAndRecordUsage, runWebSearchAndRecordUsage } from './search.ts';
 import type {
   ConfiguredWebSearchBackend,
   WebSearchBackend,
@@ -12,6 +12,7 @@ import type {
   WebSearchConfig,
   WebSearchFetchPageRequest,
   WebSearchFetchPageResult,
+  WebSearchImageBackendResult,
 } from './types.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
 
@@ -24,6 +25,12 @@ export interface LocalWebSearchService {
     readonly keyId: string;
     readonly request: WebSearchBackendRequest;
   }): Promise<WebSearchBackendResult>;
+  searchImages(opts: {
+    readonly backend: WebSearchBackend;
+    readonly backendName: WebSearchBackendName;
+    readonly keyId: string;
+    readonly request: WebSearchBackendRequest;
+  }): Promise<WebSearchImageBackendResult>;
   fetchPage(opts: {
     readonly backend: WebSearchBackend;
     readonly backendName: WebSearchBackendName;
@@ -74,6 +81,7 @@ export const createLocalWebSearchService = ({
     loadConfig,
     resolveBackend,
     search: opts => runWebSearchAndRecordUsage({ ...opts, repo }),
+    searchImages: opts => runWebImageSearchAndRecordUsage({ ...opts, repo }),
     fetchPage: opts => fetchPageAndRecordUsage({ ...opts, repo }),
     createSession: opts => ({
       apiKeyId: opts.apiKeyId,

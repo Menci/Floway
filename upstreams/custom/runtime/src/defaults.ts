@@ -28,4 +28,6 @@ export const CUSTOM_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // only to the Anthropic subscription endpoint; strip it here so it
   // does not pollute the upstream's prompt-cache key.
   anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentWebSearch: 'shim',
+  geminiGenerateContentUrlContext: 'shim',
 };

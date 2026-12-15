@@ -36,4 +36,6 @@ export const KIMI_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesStore: 'preserve',
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentWebSearch: 'shim',
+  geminiGenerateContentUrlContext: 'shim',
 };

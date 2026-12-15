@@ -26,4 +26,6 @@ export const OLLAMA_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesStore: 'force-false',
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentWebSearch: 'shim',
+  geminiGenerateContentUrlContext: 'shim',
 };

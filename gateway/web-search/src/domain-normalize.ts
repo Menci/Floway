@@ -28,3 +28,12 @@ export const normalizeDomainList = (raw: readonly string[] | undefined): string[
   }
   return out;
 };
+
+export const extractUrlHostname = (url: string): string | undefined => {
+  try {
+    const hostname = new URL(url).hostname;
+    return hostname === '' ? undefined : hostname;
+  } catch {
+    return undefined;
+  }
+};

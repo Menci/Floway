@@ -404,6 +404,7 @@ describe('chat/anthropic-messages pipeline', () => {
           backend: 'tavily' as const,
           impl: {
             search: async () => ({ type: 'ok' as const, results: [] }),
+            searchImages: async () => ({ type: 'ok' as const, images: [] }),
             fetchPage: async () => ({ type: 'error' as const, errorCode: 'unavailable' as const }),
           },
         }),
@@ -741,6 +742,70 @@ describe('chat/anthropic-messages pipeline', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  it('stamps a Floway msg_ response id on message_start across streaming, non-streaming, and dumps without mutating other events', async () => {
+    const baseEnv = createTestPipelineEnv();
+    const dump = new DumpAccumulator(
+      makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+      { method: 'POST', path: '/v1/messages', headers: [], bodyByteLength: 2, streamError: null },
+      new Uint8Array([123, 125]),
+      Date.now(),
+      { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
+    );
+    const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'claude-sonnet-4', endpoints: { anthropicMessages: {} } }),
+    ]);
+
+    await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (_req, scope) => {
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            for (const event of makeAnthropicEvents('stamped')) yield ok(event);
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const sseRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, env.services, {
+        body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 16, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(sseRes.status).toBe(200);
+      const parsedFrames = sseRes.bodyText
+        .split('\n\n')
+        .filter(block => block.includes('data: '))
+        .map(block => JSON.parse(block.split('\n').find(line => line.startsWith('data: '))!.slice('data: '.length)) as Record<string, unknown>);
+      const messageStart = parsedFrames.find(frame => frame.type === 'message_start') as { message: { id: string } };
+      expect(messageStart.message.id).toMatch(/^msg_[0-9a-f]{24}$/);
+      expect(messageStart.message.id).not.toBe('msg_test_1');
+      expect(parsedFrames.filter(frame => frame.type !== 'message_start').every(frame => !('id' in frame))).toBe(true);
+
+      await dump.writeCaptured({
+        status: 200,
+        headers: [['content-type', 'text/event-stream']],
+        rawCaptured: true,
+        bytes: new Uint8Array(),
+        payloadBytes: 0,
+        streamError: null,
+      });
+      const storedBody = baseEnv.dumpStubs.stored[0]!.record.response.body;
+      expect(storedBody.type).toBe('stream');
+      if (storedBody.type === 'stream') {
+        const dumpedStart = storedBody.events.find(e => e.frame.type === 'event' && (e.frame.event as { type?: string }).type === 'message_start');
+        expect((dumpedStart?.frame.type === 'event' ? (dumpedStart.frame.event as { message: { id: string } }).message.id : null)).toBe(messageStart.message.id);
+      }
+
+      const jsonEnv = createTestPipelineEnv({ repo: baseEnv.repo });
+      const jsonRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.anthropicMessages, jsonEnv.services, {
+        body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(jsonRes.status).toBe(200);
+      const parsedJson = JSON.parse(jsonRes.bodyText) as { id: string };
+      expect(parsedJson.id).toMatch(/^msg_[0-9a-f]{24}$/);
+      expect(parsedJson.id).not.toBe('msg_test_1');
+      expect(parsedJson.id).not.toBe(messageStart.message.id);
     });
   });
 });

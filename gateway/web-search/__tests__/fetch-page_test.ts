@@ -10,6 +10,7 @@ const okResult: WebSearchFetchPageResult = { type: 'ok', pages: [], failures: []
 
 const stubUpstream = (result: WebSearchFetchPageResult): WebSearchBackend => ({
   search: () => Promise.reject(new Error('search should not be called from fetch-page test')),
+  searchImages: () => Promise.reject(new Error('searchImages should not be called from fetch-page test')),
   fetchPage: () => Promise.resolve(result),
 });
 
@@ -36,6 +37,7 @@ test('fetchPageAndRecordUsage records once per URL (one row, requests=N) on a mu
 test('fetchPageAndRecordUsage rethrows AND records when provider call throws (try/finally semantics)', async () => {
   const throwing: WebSearchBackend = {
     search: () => Promise.reject(new Error('search should not be called from fetch-page test')),
+    searchImages: () => Promise.reject(new Error('searchImages should not be called from fetch-page test')),
     fetchPage: () => Promise.reject(new Error('network down')),
   };
 

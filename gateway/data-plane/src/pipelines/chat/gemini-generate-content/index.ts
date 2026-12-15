@@ -1,6 +1,7 @@
 import {
   createInboundEarlyStreamStage,
   createResolveCandidatesStage,
+  createStampResponseIdStage,
   defineHttpRoute,
   encodeHttpStage,
   gatewaySpace,
@@ -41,10 +42,13 @@ import { filterGeminiGenerateContentModalityCandidatesStage } from './stages/fil
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
+import { runGeminiGenerateContentHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
 import { compose, required } from '@floway-dev/pipeline';
+import { encodeBase64url } from '@floway-dev/protocols/common';
+import { isGeminiGenerateContentErrorEvent } from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const geminiGenerateContentGeneratePipeline = compose({
@@ -65,6 +69,10 @@ const geminiGenerateContentGeneratePipeline = compose({
       toErrorEvent: operationErrorToGeminiGenerateContentErrorEvent,
     }),
     collectGeminiGenerateContentStreamStage,
+    createStampResponseIdStage('geminiGenerateContent', {
+      generateId: () => encodeBase64url(crypto.getRandomValues(new Uint8Array(16))),
+      stampEvent: (event, id) => (isGeminiGenerateContentErrorEvent(event) ? event : { ...event, responseId: id }),
+    }),
     createResolveCandidatesStage({
       kind: ['chat', 'image'],
       supports: candidate => candidate.model.kind === 'image'
@@ -85,6 +93,7 @@ const geminiGenerateContentGeneratePipeline = compose({
       project: projectGeminiGenerateContentAffinityIngress,
     }),
     stampGeminiGenerateContentAffinityEgressStage,
+    runGeminiGenerateContentHostedToolsStage,
     suppressGeminiGenerateContentThoughtsStage,
     routeGeminiGenerateContentTargetStage.to({
       self: geminiGenerateContentTarget,

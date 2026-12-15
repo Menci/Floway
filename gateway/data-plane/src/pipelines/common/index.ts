@@ -93,6 +93,10 @@ export { createRecordMeteringStage } from './stages/record-metering.ts';
 export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';
 export { runFailoverStage } from './stages/run-failover.ts';
 export {
+  createStampResponseIdStage,
+  type StampResponseIdStageOptions,
+} from './stages/stamp-response-id.ts';
+export {
   createWebSocketSessionStage,
   webSocketMessageBytes,
   webSocketMessageText,

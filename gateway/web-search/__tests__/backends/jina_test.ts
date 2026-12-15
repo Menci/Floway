@@ -92,6 +92,45 @@ test('createJinaWebSearchBackend normalizes AssertionFailureError "no search res
   );
 });
 
+test('createJinaWebSearchBackend maps language to hl and supports searchImages via type=images', async () => {
+  const capturedUrls: URL[] = [];
+  await withMockedFetch(
+    incoming => {
+      const url = new URL(incoming.url);
+      capturedUrls.push(url);
+      return okEnvelope([
+        {
+          title: 'Tokyo Tower',
+          url: 'https://travel.example.com/tokyo',
+          imageUrl: 'https://img.example.com/tokyo.jpg',
+          description: 'Red lattice tower',
+        },
+      ]);
+    },
+    async () => {
+      const provider = createJinaWebSearchBackend('jina-test');
+      const result = await provider.searchImages({
+        query: 'Tokyo Tower',
+        language: 'zh-Hans-CN',
+      });
+
+      assertEquals(capturedUrls.length, 1);
+      assertEquals(capturedUrls[0]!.searchParams.get('type'), 'images');
+      assertEquals(capturedUrls[0]!.searchParams.get('hl'), 'zh-cn');
+      if (result.type !== 'ok') throw new Error('expected ok');
+      assertEquals(result.images, [
+        {
+          imageUrl: 'https://img.example.com/tokyo.jpg',
+          sourceUrl: 'https://travel.example.com/tokyo',
+          title: 'Tokyo Tower',
+          domain: 'travel.example.com',
+          description: 'Red lattice tower',
+        },
+      ]);
+    },
+  );
+});
+
 test('Jina fetchPage fans out one POST per URL and parses the envelope', async () => {
   const captured: Request[] = [];
   await withMockedFetch(
@@ -118,6 +157,21 @@ test('Jina fetchPage fans out one POST per URL and parses the envelope', async (
         ],
         failures: [],
       });
+    },
+  );
+});
+
+test('Jina fetchPage honors caller-supplied maxBytes above default 10 KiB cap', async () => {
+  const longBody = 'y'.repeat(18_000);
+  await withMockedFetch(
+    () => okEnvelope({ url: 'https://long.example.com', title: 'Long', content: longBody }),
+    async () => {
+      const provider = createJinaWebSearchBackend('jina-test');
+      const result = await provider.fetchPage({ urls: ['https://long.example.com'], maxBytes: 16_000 });
+      if (result.type !== 'ok') throw new Error('expected ok');
+      assertEquals(result.pages[0]!.content.length, 16_000);
+      assertEquals(result.pages[0]!.truncated, true);
+      assertEquals(result.pages[0]!.fullContentBytes, 18_000);
     },
   );
 });

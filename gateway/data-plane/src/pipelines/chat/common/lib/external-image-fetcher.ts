@@ -1,8 +1,8 @@
 import { getExternalResourceFetcher, type ExternalResourceFetcher } from '@floway-dev/platform';
 
 const MAX_REDIRECTS = 5;
-const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
-const FETCH_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_IMAGE_BYTES = 50 * 1024 * 1024;
+const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export type ExternalImageFetchResult =
@@ -17,6 +17,11 @@ export type ExternalImageFetchResult =
 
 export type ExternalImageFetcher = (url: string, signal?: AbortSignal) => Promise<ExternalImageFetchResult>;
 
+export interface ExternalImageFetcherOptions {
+  readonly maxBytes?: number;
+  readonly timeoutMs?: number;
+}
+
 const parseExternalUrl = (value: string, base?: URL): URL | null => {
   try {
     const url = base === undefined ? new URL(value) : new URL(value, base);
@@ -29,21 +34,21 @@ const parseExternalUrl = (value: string, base?: URL): URL | null => {
   }
 };
 
-const contentLengthExceedsLimit = (response: Response): boolean => {
+const contentLengthExceedsLimit = (response: Response, maxBytes: number): boolean => {
   const raw = response.headers.get('content-length');
   if (raw === null) return false;
   const value = Number(raw);
-  return Number.isFinite(value) && value > MAX_IMAGE_BYTES;
+  return Number.isFinite(value) && value > maxBytes;
 };
 
 type BoundedBodyResult =
   | { readonly type: 'success'; readonly data: Uint8Array }
   | Extract<ExternalImageFetchResult, { readonly type: 'too-large' | 'empty-body' }>;
 
-const readBoundedBody = async (response: Response): Promise<BoundedBodyResult> => {
-  if (contentLengthExceedsLimit(response)) {
+const readBoundedBody = async (response: Response, maxBytes: number): Promise<BoundedBodyResult> => {
+  if (contentLengthExceedsLimit(response, maxBytes)) {
     await response.body?.cancel();
-    return { type: 'too-large', limitBytes: MAX_IMAGE_BYTES };
+    return { type: 'too-large', limitBytes: maxBytes };
   }
   if (response.body === null) return { type: 'empty-body' };
 
@@ -55,9 +60,9 @@ const readBoundedBody = async (response: Response): Promise<BoundedBodyResult> =
       const next = await reader.read();
       if (next.done) break;
       total += next.value.byteLength;
-      if (total > MAX_IMAGE_BYTES) {
+      if (total > maxBytes) {
         await reader.cancel();
-        return { type: 'too-large', limitBytes: MAX_IMAGE_BYTES };
+        return { type: 'too-large', limitBytes: maxBytes };
       }
       chunks.push(next.value);
     }
@@ -78,9 +83,11 @@ const readBoundedBody = async (response: Response): Promise<BoundedBodyResult> =
 const fetchExternalImage = async (
   initialUrl: URL,
   resourceFetcher: ExternalResourceFetcher,
+  maxBytes: number,
+  timeoutMs: number,
   downstreamSignal?: AbortSignal,
 ): Promise<ExternalImageFetchResult> => {
-  const timeoutSignal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = downstreamSignal === undefined
     ? timeoutSignal
     : AbortSignal.any([downstreamSignal, timeoutSignal]);
@@ -95,7 +102,7 @@ const fetchExternalImage = async (
           await response.body?.cancel();
           return { type: 'http-error', status: response.status };
         }
-        const body = await readBoundedBody(response);
+        const body = await readBoundedBody(response, maxBytes);
         if (body.type !== 'success') return body;
         return {
           type: 'success',
@@ -124,7 +131,10 @@ const fetchExternalImage = async (
 
 export const createExternalImageFetcher = (
   resourceFetcher?: ExternalResourceFetcher,
+  options?: ExternalImageFetcherOptions,
 ): ExternalImageFetcher => {
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_IMAGE_BYTES;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   const requests = new Map<string, Promise<ExternalImageFetchResult>>();
   return (value, signal) => {
     signal?.throwIfAborted();
@@ -133,7 +143,7 @@ export const createExternalImageFetcher = (
     const cached = requests.get(url.href);
     if (cached !== undefined) return cached;
     const activeFetcher = resourceFetcher ?? getExternalResourceFetcher();
-    const request = fetchExternalImage(url, activeFetcher, signal).catch(error => {
+    const request = fetchExternalImage(url, activeFetcher, maxBytes, timeoutMs, signal).catch(error => {
       if (requests.get(url.href) === request) requests.delete(url.href);
       throw error;
     });
