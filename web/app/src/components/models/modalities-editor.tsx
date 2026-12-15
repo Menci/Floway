@@ -8,7 +8,7 @@ import { fluentComponents } from '@floway-dev/web-winui';
 
 const { Text } = fluentComponents;
 
-export function ModelInputFields({ chat, onChange, disabled = false, readOnly }: {
+export function ModelModalitiesFields({ chat, onChange, disabled = false, readOnly }: {
   chat?: ChatModelInfo | undefined;
   onChange: (patch: FieldPatch<Pick<ChatModelInfo, 'modalities' | 'image_detail_original'>>) => void;
   disabled?: boolean | undefined;
@@ -39,7 +39,7 @@ export function ModelInputFields({ chat, onChange, disabled = false, readOnly }:
   };
   const outputSwitch = (modality: typeof output[number], label: string) => {
     const checked = output.includes(modality);
-    return <Switch checked={checked} disabled={disabled || modality === 'text'} readOnly={readOnly} label={label} onChange={(_, data) => {
+    return <Switch checked={checked} disabled={disabled || (checked && output.length === 1)} readOnly={readOnly} label={label} onChange={(_, data) => {
       const next = data.checked ? [...output, modality] : output.filter(value => value !== modality);
       updateModalities(input, next);
     }} />;

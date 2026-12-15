@@ -1,10 +1,13 @@
+import { readGeminiGenerateContentErrorBody } from '../../protocols/gemini-generate-content/as-target/error.ts';
+import { openaiChatCompletionsErrorFromIR } from '../../protocols/openai-chat-completions/as-source/error.ts';
 import {
-  aspectRatioToStandardSize,
+  mimeToOutputFormat,
   outputFormatToMime,
   parsePixelDimensions,
   type CanonicalGeneratedImage,
   type CanonicalImageRequest,
   type CanonicalImageResponse,
+  type CanonicalImageSize,
   type CanonicalImageUsage,
   type ImageBackground,
   type ImageOperation,
@@ -14,6 +17,7 @@ import {
 } from '../canonical.ts';
 import {
   sseFrame,
+  type OpenAIErrorBodyEx,
   type UploadedFile,
 } from '@floway-dev/protocols/common';
 import type {
@@ -25,7 +29,29 @@ import type {
   OpenAIImagesUsageEx,
 } from '@floway-dev/protocols/openai-images';
 
-const OPENAI_STANDARD_SIZES = new Set(['1024x1024', '1536x1024', '1024x1536', 'auto']);
+const OPENAI_STANDARD_SIZES = new Set(['1024x1024', '1536x1024', '1024x1536']);
+
+export interface OpenAIImagesResponseEcho {
+  readonly background?: 'transparent' | 'opaque';
+  readonly outputFormat?: ImageOutputFormat;
+  readonly size?: string;
+  readonly quality?: string;
+}
+
+export interface ParsedOpenAIImagesRequest {
+  readonly request: CanonicalImageRequest;
+  readonly prompt: string;
+  readonly stream: boolean;
+  readonly echo: OpenAIImagesResponseEcho;
+}
+
+const openAIStandardSizeForDimensions = (
+  width: number,
+  height: number,
+): '1024x1024' | '1536x1024' | '1024x1536' => {
+  if (width === height) return '1024x1024';
+  return width > height ? '1536x1024' : '1024x1536';
+};
 
 const parseOptionalString = (raw: unknown, field: string): ImageTranslationResult<string | undefined> => {
   if (raw === undefined) return { ok: true, value: undefined };
@@ -70,17 +96,15 @@ const parseBackground = (raw: string): ImageTranslationResult<ImageBackground> =
 };
 
 const parseOutputFormat = (raw: string): ImageTranslationResult<ImageOutputFormat> => {
+  const fromMime = mimeToOutputFormat(raw);
+  if (fromMime !== undefined) return { ok: true, value: fromMime };
   switch (raw.trim().toLowerCase()) {
   case 'png':
-  case 'image/png':
     return { ok: true, value: 'png' };
   case 'jpeg':
   case 'jpg':
-  case 'image/jpeg':
-  case 'image/jpg':
     return { ok: true, value: 'jpeg' };
   case 'webp':
-  case 'image/webp':
     return { ok: true, value: 'webp' };
   default:
     return { ok: false, message: `Unsupported output_format '${raw}'. Expected 'png', 'jpeg', or 'webp'.` };
@@ -91,7 +115,7 @@ const canonicalImageRequestFromOpenAIParams = (
   operation: ImageOperation,
   params: Readonly<Record<string, unknown>>,
   hasMask: boolean,
-): ImageTranslationResult<CanonicalImageRequest> => {
+): ImageTranslationResult<ParsedOpenAIImagesRequest> => {
   const promptRaw = parseOptionalString(params.prompt, 'prompt');
   if (!promptRaw.ok) return promptRaw;
   const prompt = promptRaw.value?.trim() ?? '';
@@ -121,15 +145,16 @@ const canonicalImageRequestFromOpenAIParams = (
 
   const sizeRaw = parseOptionalString(params.size, 'size');
   if (!sizeRaw.ok) return sizeRaw;
-  let size: string | undefined;
+  let size: CanonicalImageSize | undefined;
   let echoSize: string | undefined;
   if (sizeRaw.value !== undefined) {
     const trimmed = sizeRaw.value.trim();
     if (trimmed.length > 0 && trimmed.toLowerCase() !== 'auto') {
-      if (parsePixelDimensions(trimmed) === null) {
+      const dims = parsePixelDimensions(trimmed);
+      if (dims === null) {
         return { ok: false, message: `Unsupported image size '${sizeRaw.value}'. Expected 'auto' or '<width>x<height>'.` };
       }
-      size = trimmed;
+      size = { raw: trimmed, ...dims };
       echoSize = trimmed;
     } else if (trimmed.toLowerCase() === 'auto') {
       size = 'auto';
@@ -171,19 +196,19 @@ const canonicalImageRequestFromOpenAIParams = (
   return {
     ok: true,
     value: {
-      operation,
-      promptSegments: [prompt],
-      inputImages: [],
-      ...(hasMask ? { hasMask: true } : {}),
-      n: nRaw.value ?? 1,
-      ...(size !== undefined ? { size } : {}),
-      ...(background !== undefined ? { background } : {}),
-      ...(outputFormat !== undefined ? { outputFormat } : {}),
-      ...(compressionRaw.value !== undefined ? { outputCompression: compressionRaw.value } : {}),
-      ...(responseFormat !== undefined ? { responseFormat } : {}),
-      ...(quality !== undefined ? { quality } : {}),
+      request: {
+        operation,
+        ...(hasMask ? { hasMask: true } : {}),
+        n: nRaw.value ?? 1,
+        ...(size !== undefined ? { size } : {}),
+        ...(background !== undefined ? { background } : {}),
+        ...(outputFormat !== undefined ? { outputFormat } : {}),
+        ...(compressionRaw.value !== undefined ? { outputCompression: compressionRaw.value } : {}),
+        ...(responseFormat !== undefined ? { responseFormat } : {}),
+      },
+      prompt,
       stream: streamRaw.value ?? false,
-      echoMetadata: {
+      echo: {
         ...(echoBackground !== undefined ? { background: echoBackground } : {}),
         ...(outputFormat !== undefined ? { outputFormat } : {}),
         ...(echoSize !== undefined ? { size: echoSize } : {}),
@@ -195,12 +220,12 @@ const canonicalImageRequestFromOpenAIParams = (
 
 export const canonicalImageRequestFromOpenAIImagesGenerations = (
   payload: OpenAIImagesGenerationsPayload,
-): ImageTranslationResult<CanonicalImageRequest> =>
+): ImageTranslationResult<ParsedOpenAIImagesRequest> =>
   canonicalImageRequestFromOpenAIParams('generate', payload, false);
 
 export const canonicalImageRequestFromOpenAIImagesEdits = (
   request: OpenAIImagesEditsRequest,
-): ImageTranslationResult<CanonicalImageRequest> => {
+): ImageTranslationResult<ParsedOpenAIImagesRequest> => {
   if (request.images.length === 0) {
     return { ok: false, message: 'Image edits require at least one input image.' };
   }
@@ -209,75 +234,52 @@ export const canonicalImageRequestFromOpenAIImagesEdits = (
 
 const resolveOpenAISizeFromCanonical = (
   request: CanonicalImageRequest,
-): ImageTranslationResult<string | undefined> => {
+): string | undefined => {
   if (request.size !== undefined) {
-    if (OPENAI_STANDARD_SIZES.has(request.size)) {
-      return { ok: true, value: request.size };
-    }
-    const dims = parsePixelDimensions(request.size);
-    if (dims !== null) {
-      return aspectRatioToStandardSize(`${dims.width}:${dims.height}`);
-    }
-    return { ok: false, message: `Unsupported image size '${request.size}'.` };
+    if (request.size === 'auto') return 'auto';
+    if (OPENAI_STANDARD_SIZES.has(request.size.raw)) return request.size.raw;
+    return openAIStandardSizeForDimensions(request.size.width, request.size.height);
   }
   if (request.aspectRatio !== undefined) {
-    return aspectRatioToStandardSize(request.aspectRatio);
+    return openAIStandardSizeForDimensions(request.aspectRatio.width, request.aspectRatio.height);
   }
-  return { ok: true, value: undefined };
+  return undefined;
 };
 
 const sharedOpenAIImageParameters = (
   request: CanonicalImageRequest,
   prompt: string,
-): ImageTranslationResult<Record<string, string | number | boolean>> => {
+): OpenAIImagesGenerationsPayload => {
   const size = resolveOpenAISizeFromCanonical(request);
-  if (!size.ok) return size;
-
   const outputCompression = request.outputCompression !== undefined
     && (request.outputFormat === 'jpeg' || request.outputFormat === 'webp')
     ? request.outputCompression
     : undefined;
 
   return {
-    ok: true,
-    value: {
-      prompt,
-      n: request.n,
-      ...(size.value !== undefined ? { size: size.value } : {}),
-      ...(request.background !== undefined ? { background: request.background } : {}),
-      ...(request.outputFormat !== undefined ? { output_format: request.outputFormat } : {}),
-      ...(outputCompression !== undefined ? { output_compression: outputCompression } : {}),
-    },
+    prompt,
+    n: request.n,
+    ...(size !== undefined ? { size } : {}),
+    ...(request.background !== undefined ? { background: request.background } : {}),
+    ...(request.outputFormat !== undefined ? { output_format: request.outputFormat } : {}),
+    ...(outputCompression !== undefined ? { output_compression: outputCompression } : {}),
   };
 };
 
-export const openAIImagesGenerationsPayloadFromCanonical = (
+export const openAIImagesGenerationsPayloadFromCanonicalImage = (
   request: CanonicalImageRequest,
   prompt: string,
-): ImageTranslationResult<OpenAIImagesGenerationsPayload> => {
-  const params = sharedOpenAIImageParameters(request, prompt);
-  if (!params.ok) return params;
-  return {
-    ok: true,
-    value: params.value as OpenAIImagesGenerationsPayload,
-  };
-};
+): OpenAIImagesGenerationsPayload =>
+  sharedOpenAIImageParameters(request, prompt);
 
-export const openAIImagesEditsRequestFromCanonical = (
+export const openAIImagesEditsRequestFromCanonicalImage = (
   request: CanonicalImageRequest,
   prompt: string,
   uploadedImages: readonly UploadedFile[],
-): ImageTranslationResult<OpenAIImagesEditsRequest> => {
-  const params = sharedOpenAIImageParameters(request, prompt);
-  if (!params.ok) return params;
-  return {
-    ok: true,
-    value: {
-      images: uploadedImages.map(file => ({ type: 'upload' as const, file })),
-      parameters: params.value,
-    },
-  };
-};
+): OpenAIImagesEditsRequest => ({
+  images: uploadedImages.map(file => ({ type: 'upload' as const, file })),
+  parameters: sharedOpenAIImageParameters(request, prompt),
+});
 
 const canonicalUsageFromOpenAI = (
   usage: OpenAIImagesUsageEx | undefined,
@@ -305,34 +307,17 @@ export const canonicalImageResponseFromOpenAIImages = (
     if (typeof item.b64_json !== 'string' || item.b64_json.length === 0) continue;
     images.push({ mimeType, b64Json: item.b64_json });
   }
-  if (images.length === 0) {
+  const [first, ...rest] = images;
+  if (first === undefined) {
     return { ok: false, message: 'Image upstream response did not contain inline image data.' };
   }
 
-  const outputFormat: ImageOutputFormat | undefined = result.output_format === 'png'
-    ? 'png'
-    : result.output_format === 'jpeg'
-      ? 'jpeg'
-      : result.output_format === 'webp'
-        ? 'webp'
-        : undefined;
-  const background: 'transparent' | 'opaque' | undefined = result.background === 'transparent'
-    ? 'transparent'
-    : result.background === 'opaque'
-      ? 'opaque'
-      : undefined;
   const usage = canonicalUsageFromOpenAI(result.usage);
-
   return {
     ok: true,
     value: {
-      created: result.created,
-      images,
+      images: [first, ...rest],
       ...(usage !== undefined ? { usage } : {}),
-      ...(background !== undefined ? { background } : {}),
-      ...(outputFormat !== undefined ? { outputFormat } : {}),
-      ...(typeof result.size === 'string' ? { size: result.size } : {}),
-      ...(typeof result.quality === 'string' ? { quality: result.quality } : {}),
     },
   };
 };
@@ -367,52 +352,58 @@ const openAIUsageFromCanonical = (
   return Object.keys(out).length > 0 ? out : undefined;
 };
 
-export const openAIImagesResultFromCanonical = (
+export const openAIImagesResultFromCanonicalImage = (
   response: CanonicalImageResponse,
-): ImageTranslationResult<OpenAIImagesResultEx> => {
-  if (response.images.length === 0) {
-    return { ok: false, message: 'Translated image result did not contain inline image data.' };
-  }
+  echo: OpenAIImagesResponseEcho = {},
+  created = Math.floor(Date.now() / 1000),
+): OpenAIImagesResultEx => {
+  const outputFormat = mimeToOutputFormat(response.images[0].mimeType) ?? echo.outputFormat;
   const usage = openAIUsageFromCanonical(response.usage);
   return {
-    ok: true,
-    value: {
-      created: response.created,
-      data: response.images.map(image => ({ b64_json: image.b64Json })),
-      ...(response.background !== undefined ? { background: response.background } : {}),
-      ...(response.outputFormat !== undefined ? { output_format: response.outputFormat } : {}),
-      ...(response.size !== undefined ? { size: response.size } : {}),
-      ...(response.quality !== undefined ? { quality: response.quality } : {}),
-      ...(usage !== undefined ? { usage } : {}),
-    },
+    created,
+    data: response.images.map(image => ({ b64_json: image.b64Json })),
+    ...(echo.background !== undefined ? { background: echo.background } : {}),
+    ...(outputFormat !== undefined ? { output_format: outputFormat } : {}),
+    ...(echo.size !== undefined ? { size: echo.size } : {}),
+    ...(echo.quality !== undefined ? { quality: echo.quality } : {}),
+    ...(usage !== undefined ? { usage } : {}),
   };
 };
 
-export const openAIImagesCompletedItemFromCanonical = (
+export const openAIImagesCompletedItemFromCanonicalImage = (
   operation: ImageOperation,
   response: CanonicalImageResponse,
-): ImageTranslationResult<OpenAIImagesStreamItem> => {
+  echo: OpenAIImagesResponseEcho = {},
+  created = Math.floor(Date.now() / 1000),
+): OpenAIImagesStreamItem => {
   const first = response.images[0];
-  if (first === undefined || first.b64Json.length === 0) {
-    return { ok: false, message: 'Translated image result did not contain inline image data.' };
-  }
+  const outputFormat = mimeToOutputFormat(first.mimeType) ?? echo.outputFormat;
   const type = operation === 'edit' ? 'image_edit.completed' : 'image_generation.completed';
   const usage = openAIUsageFromCanonical(response.usage);
   const event: OpenAIImagesStreamEvent = {
     type,
     b64_json: first.b64Json,
-    created_at: response.created,
-    ...(response.background !== undefined ? { background: response.background } : {}),
-    ...(response.outputFormat !== undefined ? { output_format: response.outputFormat } : {}),
-    ...(response.size !== undefined ? { size: response.size } : {}),
-    ...(response.quality !== undefined ? { quality: response.quality } : {}),
+    created_at: created,
+    ...(echo.background !== undefined ? { background: echo.background } : {}),
+    ...(outputFormat !== undefined ? { output_format: outputFormat } : {}),
+    ...(echo.size !== undefined ? { size: echo.size } : {}),
+    ...(echo.quality !== undefined ? { quality: echo.quality } : {}),
     ...(usage !== undefined ? { usage } : {}),
   };
   return {
-    ok: true,
-    value: {
-      event,
-      frame: sseFrame(JSON.stringify(event), type),
-    },
+    event,
+    frame: sseFrame(JSON.stringify(event), type),
+  };
+};
+
+export const translateGeminiGenerateContentErrorToOpenAIImages = (
+  status: number,
+  body: unknown,
+): { readonly status: number; readonly body: OpenAIErrorBodyEx } | undefined => {
+  const ir = readGeminiGenerateContentErrorBody(body);
+  if (ir === undefined) return undefined;
+  return {
+    status,
+    body: { error: openaiChatCompletionsErrorFromIR(ir) },
   };
 };

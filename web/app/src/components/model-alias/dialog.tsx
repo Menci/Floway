@@ -13,7 +13,7 @@ import { aliasBody, aliasDefaults, blankTarget, kindAnnouncesMetadata, metadataF
 import { MetadataEditor } from './metadata-editor';
 import { AliasTargetRow } from './target-row';
 import { announcedMetadataIssues, targetIssue, ANNOUNCED_METADATA_FIELDS } from './validation';
-import { computeAliasWarnings, modelAliasWarningText, realModelIdsOfKind } from './warnings';
+import { computeAliasWarnings, modelAliasWarningText, realModelIdsForAliasKind } from './warnings';
 import type { ModelAlias } from '@floway-dev/gateway-contracts';
 import { MODEL_KINDS, type ModelKind } from '@floway-dev/upstream-shared';
 import { issuesFromErrors } from '@floway-dev/web-lib';
@@ -71,7 +71,7 @@ export function AliasDialog({ aliases, mode, models, onOpenChange, open, onSaved
   const reorder = useReorderList({ busy: saving, length: fields.length, onReorder: move });
   const catalog = useMemo(() => indexCatalog(models), [models]);
   const automaticMetadata = useMemo(() => computeAnnouncedMetadata(targets, kind, catalog), [catalog, kind, targets]);
-  const targetIds = useMemo(() => realModelIdsOfKind(models, kind), [kind, models]);
+  const targetIds = useMemo(() => realModelIdsForAliasKind(models, kind), [kind, models]);
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
   const { discardConfirmation, requestClose } = useDiscardGuard({ onClose: close, values });
   const aliasWarnings = computeAliasWarnings({ name: values.name.trim(), targets }, models === null ? null : catalog);

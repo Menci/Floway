@@ -3,20 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   IMAGE_GENERATION_TARGET_PREFERENCE,
   imageTargetPicker,
-  preferNativeImageTarget,
 } from '../../../../src/pipelines/image/common/index.ts';
 import { makeTestUpstreamModel } from '../../common/test-fixtures.ts';
 
 describe('pipelines/image/common/target', () => {
   it('enforces native-permissive and cross-protocol-strict image output selection', () => {
-    const openaiPicker = imageTargetPicker(
-      preferNativeImageTarget('openaiImagesGenerations', IMAGE_GENERATION_TARGET_PREFERENCE),
-      { nativeTarget: 'openaiImagesGenerations' },
-    );
-    const geminiPicker = imageTargetPicker(
-      preferNativeImageTarget('geminiGenerateContent', IMAGE_GENERATION_TARGET_PREFERENCE),
-      { nativeTarget: 'geminiGenerateContent' },
-    );
+    const openaiPicker = imageTargetPicker('openaiImagesGenerations', IMAGE_GENERATION_TARGET_PREFERENCE);
+    const geminiPicker = imageTargetPicker('geminiGenerateContent', IMAGE_GENERATION_TARGET_PREFERENCE);
 
     const geminiWithoutOutputModality = makeTestUpstreamModel({
       id: 'gemini-untagged',

@@ -9,14 +9,9 @@ import {
   type GeminiGenerateContentErrorResponse,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import {
-  canonicalImageResponseFromGemini,
-  type CanonicalImageEchoMetadata,
-} from '@floway-dev/translate/images';
+import { canonicalImageResponseFromGeminiGenerateContent } from '@floway-dev/translate/images';
 
-export const createGeminiImageStreamCollector = (
-  echoMetadata: CanonicalImageEchoMetadata = {},
-): ImageStreamCollector<GeminiGenerateContentStreamEvent> => {
+export const createGeminiImageStreamCollector = (): ImageStreamCollector<GeminiGenerateContentStreamEvent> => {
   const accumulator = createGeminiGenerateContentEventAccumulator();
   let inBandError: GeminiGenerateContentErrorResponse | null = null;
 
@@ -39,7 +34,7 @@ export const createGeminiImageStreamCollector = (
           },
         };
       }
-      const canonical = canonicalImageResponseFromGemini(accumulator.result(), echoMetadata);
+      const canonical = canonicalImageResponseFromGeminiGenerateContent(accumulator.result());
       if (!canonical.ok) {
         return { kind: 'empty', message: canonical.message };
       }

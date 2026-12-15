@@ -17,34 +17,31 @@ export interface CanonicalInlineImage {
   readonly data: TextValue;
 }
 
-export interface CanonicalImageEchoMetadata {
-  readonly background?: 'transparent' | 'opaque';
-  readonly outputFormat?: ImageOutputFormat;
-  readonly size?: string;
-  readonly quality?: string;
+export interface CanonicalImageDimensions {
+  readonly width: number;
+  readonly height: number;
 }
 
-// Protocol-agnostic representation of an image generation or edit request
-// across pure image APIs and multimodal chat APIs. Keeps raw `promptSegments`
-// and `inputImages` unresolved so `@floway-dev/translate` stays runtime- and
-// I/O-independent while data-plane handles lazy blobs and external fetches.
+export type CanonicalImageSize = 'auto' | ({ readonly raw: string } & CanonicalImageDimensions);
+
+export interface CanonicalImageAspectRatio extends CanonicalImageDimensions {
+  readonly label: string;
+}
+
+// Protocol-agnostic image generation/edit options shared across pure image APIs
+// and multimodal chat APIs. Source-specific content carriers (such as Gemini
+// LazyText prompt segments or OpenAI response-echo fields) stay on each
+// protocol's parsed request wrapper rather than polluting the canonical IR.
 export interface CanonicalImageRequest {
   readonly operation: ImageOperation;
-  readonly promptSegments: readonly TextValue[];
-  readonly inputImages: readonly CanonicalInlineImage[];
   readonly hasMask?: boolean;
   readonly n: number;
-  // Pixel dimensions (`'<width>x<height>'`) or `'auto'` when supplied as size.
-  readonly size?: string;
-  // Normalized `'<width>:<height>'` ratio (e.g. `'16:9'`) when supplied as ratio.
-  readonly aspectRatio?: string;
+  readonly size?: CanonicalImageSize;
+  readonly aspectRatio?: CanonicalImageAspectRatio;
   readonly background?: ImageBackground;
   readonly outputFormat?: ImageOutputFormat;
   readonly outputCompression?: number;
   readonly responseFormat?: ImageResponseFormat;
-  readonly quality?: string;
-  readonly stream: boolean;
-  readonly echoMetadata: CanonicalImageEchoMetadata;
 }
 
 export interface CanonicalImageUsage {
@@ -63,18 +60,8 @@ export interface CanonicalGeneratedImage {
 }
 
 export interface CanonicalImageResponse {
-  readonly created: number;
-  readonly images: readonly CanonicalGeneratedImage[];
+  readonly images: readonly [CanonicalGeneratedImage, ...CanonicalGeneratedImage[]];
   readonly usage?: CanonicalImageUsage;
-  readonly background?: 'transparent' | 'opaque';
-  readonly outputFormat?: ImageOutputFormat;
-  readonly size?: string;
-  readonly quality?: string;
-}
-
-export interface AspectRatioOption {
-  readonly label: string;
-  readonly ratio: number;
 }
 
 export const outputFormatToMime = (format: string | undefined): string => {
@@ -109,7 +96,7 @@ export const mimeToOutputFormat = (mimeType: string | undefined): ImageOutputFor
 
 export const parsePixelDimensions = (
   size: string,
-): { readonly width: number; readonly height: number } | null => {
+): CanonicalImageDimensions | null => {
   const match = /^(\d+)x(\d+)$/i.exec(size.trim());
   if (match === null) return null;
   const width = Number(match[1]);
@@ -120,41 +107,11 @@ export const parsePixelDimensions = (
 
 export const parseAspectRatio = (
   ratio: string,
-): { readonly width: number; readonly height: number } | null => {
+): CanonicalImageDimensions | null => {
   const match = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(ratio.trim());
   if (match === null) return null;
   const width = Number(match[1]);
   const height = Number(match[2]);
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
   return { width, height };
-};
-
-export const closestAspectRatioForDimensions = (
-  width: number,
-  height: number,
-  supported: readonly AspectRatioOption[],
-): string => {
-  const targetRatio = width / height;
-  let best = supported[0]!;
-  let bestDistance = Math.abs(Math.log(targetRatio / best.ratio));
-  for (let i = 1; i < supported.length; i++) {
-    const candidate = supported[i]!;
-    const distance = Math.abs(Math.log(targetRatio / candidate.ratio));
-    if (distance < bestDistance) {
-      best = candidate;
-      bestDistance = distance;
-    }
-  }
-  return best.label;
-};
-
-export const aspectRatioToStandardSize = (
-  aspectRatio: string,
-): ImageTranslationResult<'1024x1024' | '1536x1024' | '1024x1536'> => {
-  const parsed = parseAspectRatio(aspectRatio);
-  if (parsed === null) {
-    return { ok: false, message: `Invalid aspectRatio '${aspectRatio}'.` };
-  }
-  if (parsed.width === parsed.height) return { ok: true, value: '1024x1024' };
-  return { ok: true, value: parsed.width > parsed.height ? '1536x1024' : '1024x1536' };
 };

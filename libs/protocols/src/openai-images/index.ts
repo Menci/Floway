@@ -186,3 +186,6 @@ export const decodeOpenAIImagesStream = async function* <TTransportError>(
     },
   };
 };
+
+export { collectOpenAIImagesProtocolEventsToResult } from './to-result.ts';
+export { openaiImagesProtocolFrameToSSEFrame } from './to-sse.ts';

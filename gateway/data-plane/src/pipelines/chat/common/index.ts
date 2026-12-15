@@ -25,12 +25,6 @@ export {
   sidecarCodecFactoryFor,
 } from './lib/codecs.ts';
 export {
-  createExternalImageFetcher,
-  type ExternalImageFetcher,
-  type ExternalImageFetcherOptions,
-  type ExternalImageFetchResult,
-} from './lib/external-image-fetcher.ts';
-export {
   isAnthropicMessagesFirstOutputToken,
   isGeminiGenerateContentFirstOutputToken,
   isOpenAIChatCompletionsFirstOutputToken,
@@ -52,6 +46,7 @@ export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,
 } from './stages/enforce-stream-completeness.ts';
+export { createFilterImageModalityCandidatesStage } from './stages/filter-image-modality-candidates.ts';
 export { createProjectAffinityIngressStage } from './stages/project-affinity-ingress.ts';
 export { createSerializeStreamItemsStage } from './stages/serialize-stream-items.ts';
 export { createUnwrapAffinityStage } from './stages/unwrap-affinity.ts';

@@ -1,5 +1,5 @@
 import type { GatewayServices } from '../../../common/index.ts';
-import type { ImageTargetPicker } from '../target.ts';
+import type { ImageTargetPicker } from '../../../image/common/index.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
   defineStep,
@@ -14,12 +14,14 @@ import {
   type ProtocolOp,
   type ProtocolOperationResult,
   type ProtocolOpMap,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 // Reusable modality filter for multimodal chat protocols that accept both
 // `chat` and `image` candidates:
-// - When the inbound request does not ask for image output, retain only `chat`
-//   candidates so text turns never dispatch to an image-only model.
+// - When the inbound request does not ask for image output, retain only
+//   candidates eligible for chat dispatch (excluding `image`-kind aliases and
+//   pure-image models without chat endpoints).
 // - When the inbound request asks for image output, retain candidates accepted
 //   by the protocol's image generation or edit picker.
 export const createFilterImageModalityCandidatesStage = <Op extends ProtocolOp>(
@@ -27,6 +29,7 @@ export const createFilterImageModalityCandidatesStage = <Op extends ProtocolOp>(
   options: {
     readonly wantsImageOutput: (payload: ProtocolOpMap[Op]['request']['payload']) => boolean;
     readonly hasInputImages: (payload: ProtocolOpMap[Op]['request']['payload']) => boolean;
+    readonly canServeChat: (model: UpstreamModel) => boolean;
     readonly generationPicker: ImageTargetPicker;
     readonly editPicker: ImageTargetPicker;
     readonly imageOnlyModelError: (modelId: string) => Err<OperationError<ProtocolError<Op>>>;
@@ -53,11 +56,12 @@ export const createFilterImageModalityCandidatesStage = <Op extends ProtocolOp>(
     },
     execute: async (req, scope) => {
       if (!options.wantsImageOutput(req.payload)) {
-        const chatOnly = req.candidates.filter(candidate => candidate.model.kind === 'chat');
+        const chatOnly = req.candidates.filter(
+          candidate => candidate.aliasKind !== 'image' && options.canServeChat(candidate.model),
+        );
         if (chatOnly.length === 0) {
           scope.services.dump?.error('gateway');
-          const modelId = req.candidates[0]?.model.id ?? 'requested model';
-          return { response: options.imageOnlyModelError(modelId) };
+          return { response: options.imageOnlyModelError(req.candidates[0]!.model.id) };
         }
         return await scope.next(chatOnly.length === req.candidates.length ? req : { ...req, candidates: chatOnly });
       }
@@ -68,8 +72,7 @@ export const createFilterImageModalityCandidatesStage = <Op extends ProtocolOp>(
 
       if (imageCapable.length === 0) {
         scope.services.dump?.error('gateway');
-        const modelId = req.candidates[0]?.model.id ?? 'requested model';
-        return { response: options.unsupportedImageModalityError(modelId, needsEdit) };
+        return { response: options.unsupportedImageModalityError(req.candidates[0]!.model.id, needsEdit) };
       }
 
       return await scope.next(imageCapable.length === req.candidates.length ? req : { ...req, candidates: imageCapable });

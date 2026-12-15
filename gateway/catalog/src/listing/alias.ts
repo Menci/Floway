@@ -36,10 +36,14 @@
 
 import type { InternalAliasedFrom, InternalModel } from '../upstreams/catalog.ts';
 import type { AddressableIdEntry } from './addressable.ts';
-import { type AliasTarget, type AnnouncedMetadata, composeAliasDisplayName } from '@floway-dev/gateway-contracts';
+import {
+  composeAliasDisplayName,
+  modelMatchesAliasKind,
+  type AliasTarget,
+  type AnnouncedMetadata,
+} from '@floway-dev/gateway-contracts';
 import type { ModelAliasRecord } from '@floway-dev/gateway-repo';
 import {
-  modelMatchesAliasKind,
   type ChatModelInfo,
   type ModelEndpointKey,
   type ModelEndpoints,
@@ -258,6 +262,9 @@ const computeAutomaticMetadata = (
   availableTargets: readonly { target: AliasTarget; real: InternalModel }[],
   aliasKind: ModelKind,
 ): { limits: ModelLimits; chat: ChatModelInfo | undefined } => {
+  // Image aliases announce neither token limits nor chat capabilities, even
+  // when targeting a multimodal chat model with token limits of its own.
+  if (aliasKind === 'image') return { limits: {}, chat: undefined };
   const limits = intersectLimits(availableTargets.map(({ real }) => real.limits));
   if (aliasKind !== 'chat') return { limits, chat: undefined };
 

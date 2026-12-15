@@ -75,7 +75,7 @@ describe('pricing editor model', () => {
     expect(pricingIsValid(next, undefined)).toBe(true);
   });
 
-  it('exposes image token pricing fields on chat models with image output capability', () => {
+  it('exposes output_image_tokens pricing on chat models with image output capability without forcing input_image_tokens', () => {
     const [draft] = pricingEntryDraftsFor(baseOnly({}));
     expect(visiblePricingFields([draft!], 'chat').map(field => field.metric)).not.toContain('output_image_tokens');
     expect(visiblePricingFields([draft!], 'chat', { supportsImageOutput: true }).map(field => field.metric)).toEqual([
@@ -84,7 +84,6 @@ describe('pricing editor model', () => {
       'input_cache_write_tokens',
       'input_cache_write_1h_tokens',
       'output_tokens',
-      'input_image_tokens',
       'output_image_tokens',
     ]);
   });

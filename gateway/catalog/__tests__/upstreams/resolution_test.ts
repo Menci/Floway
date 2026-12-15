@@ -240,6 +240,10 @@ describe('enumerateModelCandidates alias walk (flat + dedup)', () => {
           'gpt-image-2',
           'gemini-3.1-flash-image',
         ]);
+        expect(forImage.candidates.map(candidate => candidate.aliasKind)).toEqual([
+          'image',
+          'image',
+        ]);
 
         const forChatOnly = await enumerateModelCandidates({
           upstreamIds: null,

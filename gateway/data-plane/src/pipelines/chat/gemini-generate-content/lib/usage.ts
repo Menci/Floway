@@ -110,25 +110,23 @@ const sumImageModalityTokens = (
 // with `promptTokenCount` already including the cached prefix, and
 // `candidatesTokenCount` excluding thoughts. Tool-execution results are billed
 // as ordinary input, so the billable input is prompt + tool-use prompt.
-// When modality details report `IMAGE` tokens, carve them into disjoint
-// `inputImage` / `outputImage` buckets so multimodal image turns bill against
-// `input_image_tokens` / `output_image_tokens`.
+// Gemini bills text and image input tokens at one unified `input_tokens` rate
+// across both chat and image-output models, while generated image output tokens
+// carry a distinct rate; therefore only `candidatesTokensDetails` `IMAGE`
+// tokens are carved into `outputImage` (`output_image_tokens`).
 // https://ai.google.dev/api/generate-content#UsageMetadata
+// https://ai.google.dev/gemini-api/docs/pricing
 const billableUsageFromGeminiGenerateContentUsage = (
   usage: GeminiGenerateContentUsageMetadata,
 ): BillableUsage | null => {
   if (usage.promptTokenCount === undefined && usage.candidatesTokenCount === undefined) return null;
   const prompt = usage.promptTokenCount ?? 0;
   const toolUsePrompt = usage.toolUsePromptTokenCount ?? 0;
-  const { input: totalUncachedInput, cacheRead } = splitInclusiveInputTokens(
+  const { input, cacheRead } = splitInclusiveInputTokens(
     prompt + toolUsePrompt,
     usage.cachedContentTokenCount,
     undefined,
   );
-  const promptImage = sumImageModalityTokens(usage.promptTokensDetails);
-  const cachedImage = sumImageModalityTokens(usage.cacheTokensDetails);
-  const inputImage = Math.min(totalUncachedInput, Math.max(0, promptImage - cachedImage));
-  const input = totalUncachedInput - inputImage;
   const candidates = usage.candidatesTokenCount ?? 0;
   const outputImage = Math.min(candidates, sumImageModalityTokens(usage.candidatesTokensDetails));
   // Thoughts are billed at the text output rate, so the non-image billable
@@ -138,7 +136,6 @@ const billableUsageFromGeminiGenerateContentUsage = (
   const tier = billableServiceTier(usage.serviceTier);
   return {
     input,
-    ...(inputImage > 0 ? { inputImage } : {}),
     cacheRead,
     // Gemini bills cache storage separately from tokens and reports no
     // cache-write bucket on the response, so there is nothing to price here.

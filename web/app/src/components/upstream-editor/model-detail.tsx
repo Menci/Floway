@@ -4,17 +4,17 @@ import { useEffect, useId, useRef } from 'react';
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { upstreamWebRegistry } from '../../upstreams';
-import { ModelInputFields } from '../models/input-modalities';
 import { pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
+import { ModelModalitiesFields } from '../models/modalities-editor';
 import { publicModelId, type ModelRow } from './data';
 import { DecisionTargetEditor } from './decision-target-editor';
-import { chatEndpointKeysFor, endpointOptionsFor, IMAGE_ENDPOINT_KEYS, modelKindsFor, shapeForKind } from './endpoints';
+import { chatEndpointKeysFor, endpointOptionsFor, modelKindsFor, shapeForKind } from './endpoints';
 import { type ModelValidationField, modelValidationIssues } from './model-validation';
 import { UpstreamOptionsEditor } from './options';
 import { PricingEditor } from './pricing-editor';
 import { RerankTargetEditor } from './rerank-target-editor';
-import { modelSupportsImageOutput, type ChatModelInfo, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import { IMAGE_ENDPOINT_KEYS, modelSupportsImageOutput, type ChatModelInfo, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { EditorSection } from '@floway-dev/upstream-web';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import {
@@ -236,7 +236,7 @@ export function ModelDetail({
             t={t}
           />
           {row.config.kind === 'chat' && <>
-            <ModelInputFields chat={row.config.chat} readOnly={fieldsReadOnly} onChange={updateChat} />
+            <ModelModalitiesFields chat={row.config.chat} readOnly={fieldsReadOnly} onChange={updateChat} />
             <div aria-labelledby={reasoningLabelId} className="grid gap-3" role="group">
               <Text id={reasoningLabelId} weight="semibold">{t('models.editor.reasoning')}</Text>
               <div className="flex flex-wrap gap-4">

@@ -1,13 +1,10 @@
 import type { ControlPlaneModel } from '../../api/types';
 import type { TFunction } from '../../i18n/translation';
 import type { CatalogIndex } from '../models/catalog-index';
-import type { AliasTarget, ChatAliasRules } from '@floway-dev/gateway-contracts';
-import {
-  modelMatchesAliasKind,
-  type ModelKind,
-} from '@floway-dev/upstream-shared';
+import { modelMatchesAliasKind, type AliasTarget, type ChatAliasRules } from '@floway-dev/gateway-contracts';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 
-export const realModelIdsOfKind = (models: readonly ControlPlaneModel[] | null | undefined, kind: ModelKind) => {
+export const realModelIdsForAliasKind = (models: readonly ControlPlaneModel[] | null | undefined, kind: ModelKind) => {
   return (models ?? [])
     .filter(model => model.aliasedFrom === undefined && modelMatchesAliasKind(model, kind))
     .map(model => model.id);

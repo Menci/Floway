@@ -22,7 +22,7 @@ import {
   ok,
   type Result,
 } from '@floway-dev/pipeline';
-import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import { encodeBase64, isLazyUploadedFile, type TextValue } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
@@ -565,10 +565,17 @@ describe('pipelines/image/openai-images', () => {
   });
 
   it('translates OpenAI Images edits (upload, inline, external URL, SSE, mask/file_id rejection) and fails over mixed image alias to Gemini', async () => {
-    const env = createTestPipelineEnv();
-    const bg: Promise<unknown>[] = [];
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
     const pngB64 = encodeBase64(pngBytes);
+    const env = createTestPipelineEnv({
+      externalResourceFetcher: async url => {
+        if (url.href === 'https://cdn.example.com/input.png') {
+          return new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        return new Response('not found', { status: 404 });
+      },
+    });
+    const bg: Promise<unknown>[] = [];
 
     await seedImageModel(env, makeTestUpstreamModel({
       id: 'gpt-image-2',
@@ -599,13 +606,6 @@ describe('pipelines/image/openai-images', () => {
       sortOrder: 0,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
-    });
-
-    initExternalResourceFetcher(async url => {
-      if (url.href === 'https://cdn.example.com/input.png') {
-        return new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } });
-      }
-      return new Response('not found', { status: 404 });
     });
 
     const app = mountImagesApp(env, bg);

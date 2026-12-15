@@ -164,3 +164,7 @@ export {
 } from './stream.ts';
 
 export { geminiGenerateContentPartKind, hasGeminiGenerateContentPartData, type GeminiGenerateContentPartKind } from './part.ts';
+export {
+  geminiGenerateContentWantsImageOutput,
+  hasGeminiGenerateContentInlineInputImages,
+} from './modality.ts';

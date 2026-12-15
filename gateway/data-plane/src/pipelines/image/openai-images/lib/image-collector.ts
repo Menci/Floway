@@ -15,7 +15,7 @@ export const createOpenAIImagesStreamCollector = (): ImageStreamCollector<OpenAI
   let finalB64: string | undefined;
   let outputFormat: string | undefined;
   let usage: OpenAIImagesUsageEx | undefined;
-  let errorPayload: { readonly message: string; readonly raw: unknown } | null = null;
+  let errorMessage: string | null = null;
 
   return {
     accept: ({ event }) => {
@@ -25,20 +25,18 @@ export const createOpenAIImagesStreamCollector = (): ImageStreamCollector<OpenAI
         if (isJsonObject(event.usage)) usage = event.usage as OpenAIImagesUsageEx;
       } else if (isOpenAIImagesErrorEvent(event)) {
         const errObj = isJsonObject(event.error) ? event.error : undefined;
-        const message = typeof errObj?.message === 'string'
+        errorMessage = typeof errObj?.message === 'string'
           ? errObj.message
           : 'Image generation upstream stream reported an error.';
-        errorPayload = { message, raw: event };
       }
     },
     finish: (): ImageStreamCollectorOutcome => {
-      if (errorPayload !== null) {
+      if (errorMessage !== null) {
         return {
           kind: 'in-band-error',
           error: {
             status: 502,
-            message: errorPayload.message,
-            rawPayload: errorPayload.raw,
+            message: errorMessage,
           },
         };
       }
@@ -49,7 +47,7 @@ export const createOpenAIImagesStreamCollector = (): ImageStreamCollector<OpenAI
         };
       }
       const canonical = canonicalImageResponseFromOpenAIImages({
-        created: Math.floor(Date.now() / 1000),
+        created: 0,
         data: [{ b64_json: finalB64 }],
         ...(outputFormat !== undefined ? { output_format: outputFormat } : {}),
         ...(usage !== undefined ? { usage } : {}),

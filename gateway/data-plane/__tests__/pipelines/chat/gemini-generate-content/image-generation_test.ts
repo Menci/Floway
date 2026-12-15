@@ -407,7 +407,15 @@ describe('chat/gemini-generate-content image generation routing', () => {
       });
       expect(errRes.status).toBe(400);
       expect(JSON.parse(errRes.bodyText)).toEqual({
-        error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Safety policy rejected prompt.' },
+        error: {
+          code: 400,
+          status: 'INVALID_ARGUMENT',
+          message: 'Safety policy rejected prompt.',
+          details: [{
+            '@type': 'type.googleapis.com/google.protobuf.Struct',
+            value: { code: 'content_policy_violation', type: 'invalid_request_error' },
+          }],
+        },
       });
       await dump.writeCaptured({
         status: 400,
@@ -498,8 +506,7 @@ describe('chat/gemini-generate-content image generation routing', () => {
 
       const [usage] = await env.repo.usage.listAll();
       expect(tokenCountsFromUsage(usage!)).toMatchObject({
-        input: 11,
-        input_image: 1120,
+        input: 1131,
         output_image: 747,
       });
       const [perf] = await env.repo.performance.listAll();
@@ -567,6 +574,103 @@ describe('chat/gemini-generate-content image generation routing', () => {
       });
       expect(badSizeRes.status).toBe(400);
       expect(JSON.parse(badSizeRes.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
+    });
+  });
+
+  it('rejects text-only GenerateContent requests on an image-kind alias targeting an image-output chat model', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({
+        id: 'gemini-3.1-flash-image',
+        kind: 'chat',
+        chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
+        endpoints: { geminiGenerateContent: {} },
+      }),
+    ]);
+    await env.repo.modelAliases.insert({
+      id: 'alias_img_only',
+      name: 'art-gemini',
+      kind: 'image',
+      selection: 'first-available',
+      displayName: null,
+      visibleInModelsList: true,
+      targets: [{ target_model_id: 'gemini-3.1-flash-image', rules: {} }],
+      announcedMetadata: null,
+      sortOrder: 0,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    let called = false;
+    await withUpstreamHandlers({
+      custom: {
+        geminiGenerateContent: async () => {
+          called = true;
+          throw new Error('should not dispatch text-only turn to image-kind alias');
+        },
+      },
+    }, async () => {
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/art-gemini:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Just chat' }] }],
+        }),
+      });
+      expect(res.status).toBe(400);
+      expect(called).toBe(false);
+    });
+  });
+
+  it('routes mixed-endpoint models natively via geminiGenerateContent for both text and image turns', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({
+        id: 'mixed-model',
+        kind: 'image',
+        endpoints: { geminiGenerateContent: {}, openaiImagesGenerations: {} },
+      }),
+    ]);
+
+    const seenTargets: string[] = [];
+    await withUpstreamHandlers({
+      custom: {
+        geminiGenerateContent: async (_req, scope) => {
+          seenTargets.push('geminiGenerateContent');
+          const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              candidates: [{
+                index: 0,
+                content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: PNG_B64 } }] },
+                finishReason: 'STOP',
+              }],
+            });
+          })());
+          return {
+            'outbound.http.dialStartedAt': performance.now(),
+            response: operationOk({ status: 200, headers: [] }, stream),
+          };
+        },
+        openaiImagesGenerations: async () => {
+          seenTargets.push('openaiImagesGenerations');
+          throw new Error('should prefer native geminiGenerateContent on mixed-endpoint model');
+        },
+      },
+    }, async () => {
+      const textRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/mixed-model:generateContent',
+        body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'Hello' }] }] }),
+      });
+      expect(textRes.status).toBe(200);
+
+      const imageRes = await runHttpEntry(getCompiledDataPlane().httpRoutes.geminiGenerateContent, env.services, {
+        url: 'http://localhost/v1beta/models/mixed-model:generateContent',
+        body: jsonBody({
+          contents: [{ role: 'user', parts: [{ text: 'Draw a star' }] }],
+          generationConfig: { responseModalities: ['IMAGE'] },
+        }),
+      });
+      expect(imageRes.status).toBe(200);
+      expect(seenTargets).toEqual(['geminiGenerateContent', 'geminiGenerateContent']);
     });
   });
 });

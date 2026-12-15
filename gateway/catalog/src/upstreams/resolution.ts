@@ -1,16 +1,19 @@
 import { isEqual, uniqWith } from 'es-toolkit';
 
 import { createAccessResolver } from '@floway-dev/gateway-access-control';
-import type { AliasRules } from '@floway-dev/gateway-contracts';
+import { modelMatchesAliasKind, type AliasRules } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { ModelAliasRecord, Repo, ResolvedUpstreamModelMatch, StoredUpstreamRecord, User } from '@floway-dev/gateway-repo';
 import { toUpstreamSnapshot, type UpstreamModel, type UpstreamSnapshot } from '@floway-dev/upstream';
-import { modelMatchesAliasKind, type ModelKind } from '@floway-dev/upstream-shared';
+import type { ModelKind } from '@floway-dev/upstream-shared';
 
 export interface GatewayModelCandidate {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly rules?: AliasRules;
+  // Set when this candidate was resolved through a model alias, preserving the
+  // alias's declared kind even when an `image` alias points at a `chat` model.
+  readonly aliasKind?: ModelKind;
 }
 
 export interface EnumerateModelCandidatesInput {
@@ -162,7 +165,7 @@ export const enumerateModelCandidates = async ({
 
   const allowedKinds: readonly ModelKind[] = typeof kind === 'string' ? [kind] : kind;
 
-  if (orderedTargets === null) {
+  if (alias === null || orderedTargets === null) {
     return buildTargetCandidates(
       permittedMatches,
       candidateModel => allowedKinds.includes(candidateModel.kind),
@@ -171,7 +174,8 @@ export const enumerateModelCandidates = async ({
     );
   }
 
-  if (!allowedKinds.includes(alias!.kind)) {
+  const aliasKind = alias.kind;
+  if (!allowedKinds.includes(aliasKind)) {
     return { candidates: [], sawModel: true };
   }
 
@@ -185,7 +189,6 @@ export const enumerateModelCandidates = async ({
     list.push(match);
   }
 
-  const aliasKind = alias!.kind;
   let sawModel = false;
   const flat: GatewayModelCandidate[] = [];
   for (const target of orderedTargets) {
@@ -198,7 +201,7 @@ export const enumerateModelCandidates = async ({
     );
     if (result.sawModel) sawModel = true;
     for (const candidate of result.candidates) {
-      flat.push({ ...candidate, rules: target.rules });
+      flat.push({ ...candidate, rules: target.rules, aliasKind });
     }
   }
   const deduped = uniqWith(flat, (candidate, existing) =>

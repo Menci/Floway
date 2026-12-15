@@ -1,11 +1,10 @@
 import type { ControlPlaneModel } from '../../api/types';
 import type { CatalogIndex } from '../models/catalog-index';
-import type { AliasTarget, AnnouncedMetadata, ChatAliasRules } from '@floway-dev/gateway-contracts';
-import {
-  modelMatchesAliasKind,
-  type ChatModelInfo,
-  type ModelKind,
-  type ModelLimits,
+import { modelMatchesAliasKind, type AliasTarget, type AnnouncedMetadata, type ChatAliasRules } from '@floway-dev/gateway-contracts';
+import type {
+  ChatModelInfo,
+  ModelKind,
+  ModelLimits,
 } from '@floway-dev/upstream-shared';
 
 const intersectArrays = <T>(arrays: readonly (readonly T[])[]) => {
@@ -65,6 +64,8 @@ export const computeAnnouncedMetadata = (
   kind: ModelKind,
   catalog: CatalogIndex,
 ): AnnouncedMetadata => {
+  // Image aliases announce neither token limits nor chat capabilities.
+  if (kind === 'image') return {};
   const available = targets
     .map(target => ({ target, model: catalog.get(target.target_model_id) }))
     .filter((entry): entry is { target: AliasTarget; model: ControlPlaneModel } =>

@@ -1,23 +1,22 @@
 import { upstreamWebRegistry } from '../../upstreams';
-import type {
-  DecisionTarget,
-  ModelEndpoints,
-  ModelKind,
-  RerankTarget,
-  UpstreamKind,
-} from '@floway-dev/upstream-shared';
 import {
   CHAT_ENDPOINT_KEYS,
-  endpointOptionsFor,
   IMAGE_ENDPOINT_KEYS,
   type ChatEndpointKey,
+  type DecisionTarget,
+  type ModelEndpoints,
+  type ModelKind,
+  type RerankTarget,
+  type UpstreamKind,
+} from '@floway-dev/upstream-shared';
+import {
+  endpointOptionsFor,
   type EndpointOption,
 } from '@floway-dev/upstream-web';
 
 export {
   CHAT_ENDPOINT_KEYS,
   endpointOptionsFor,
-  IMAGE_ENDPOINT_KEYS,
   type ChatEndpointKey,
   type EndpointOption,
 };

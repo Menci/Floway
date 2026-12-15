@@ -4,15 +4,15 @@ import {
   modelSupportsImageOutput,
 } from '@floway-dev/upstream-shared';
 
-export type ImageGenerationTargetApi =
+type ImageGenerationTargetApi =
   | 'openaiImagesGenerations'
   | 'geminiGenerateContent';
 
-export type ImageEditTargetApi =
+type ImageEditTargetApi =
   | 'openaiImagesEdits'
   | 'geminiGenerateContent';
 
-export type ImageTargetApi = ImageGenerationTargetApi | ImageEditTargetApi;
+type ImageTargetApi = ImageGenerationTargetApi | ImageEditTargetApi;
 
 export const IMAGE_GENERATION_TARGET_PREFERENCE: readonly ImageGenerationTargetApi[] = [
   'openaiImagesGenerations',
@@ -26,14 +26,6 @@ export const IMAGE_EDIT_TARGET_PREFERENCE: readonly ImageEditTargetApi[] = [
 
 const PURE_IMAGE_ENDPOINTS: ReadonlySet<string> = new Set(IMAGE_ENDPOINT_KEYS);
 
-export const preferNativeImageTarget = <const T extends ImageTargetApi>(
-  nativeTarget: T,
-  targets: readonly T[],
-): readonly T[] => [
-  nativeTarget,
-  ...targets.filter(target => target !== nativeTarget),
-];
-
 export interface ImageTargetPicker<T extends ImageTargetApi = ImageTargetApi> {
   readonly canServe: (model: UpstreamModel) => boolean;
   readonly pick: (model: UpstreamModel) => T;
@@ -42,7 +34,7 @@ export interface ImageTargetPicker<T extends ImageTargetApi = ImageTargetApi> {
 const modelSupportsImageTarget = (
   model: UpstreamModel,
   target: ImageTargetApi,
-  nativeTarget?: ImageTargetApi,
+  nativeTarget: ImageTargetApi,
 ): boolean => {
   if (model.endpoints[target] === undefined) return false;
   if (PURE_IMAGE_ENDPOINTS.has(target)) return true;
@@ -53,13 +45,17 @@ const modelSupportsImageTarget = (
 };
 
 // Ordered capability picker for image generation and editing targets, mirroring
-// `chatTargetPicker`. Adding a new image-capable protocol extends the shared
-// target preference lists above without modifying existing candidate filters.
+// `chatTargetPicker`. Always tries `nativeTarget` first, then the remaining
+// targets in `targets` order. Adding a new image-capable protocol extends the
+// shared preference lists above without modifying existing candidate filters.
 export const imageTargetPicker = <const T extends ImageTargetApi>(
-  preference: readonly T[],
-  options: { readonly nativeTarget?: T } = {},
+  nativeTarget: T,
+  targets: readonly T[],
 ): ImageTargetPicker<T> => {
-  const { nativeTarget } = options;
+  const preference: readonly T[] = [
+    nativeTarget,
+    ...targets.filter(target => target !== nativeTarget),
+  ];
   const find = (model: UpstreamModel): T | null => {
     for (const key of preference) {
       if (modelSupportsImageTarget(model, key, nativeTarget)) return key;

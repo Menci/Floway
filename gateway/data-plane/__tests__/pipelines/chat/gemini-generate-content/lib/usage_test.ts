@@ -47,7 +47,7 @@ test('reads usage off stream chunks and ignores error events', () => {
   assertEquals(collectUsage({ candidates: [] }), []);
 });
 
-test('splits IMAGE modality details into disjoint input_image and output_image buckets alongside thoughts and cache', () => {
+test('keeps image inputs under input_tokens and splits only output IMAGE modality into output_image_tokens', () => {
   assertEquals(
     collectUsage({
       candidates: [],
@@ -72,8 +72,7 @@ test('splits IMAGE modality details into disjoint input_image and output_image b
     [{
       identity,
       quantities: {
-        input_tokens: '11',
-        input_image_tokens: '1000',
+        input_tokens: '1011',
         input_cache_read_tokens: '120',
         output_tokens: '50',
         output_image_tokens: '747',

@@ -5,6 +5,7 @@ export {
   type GatewayHttpRoute,
 } from './lib/http-route.ts';
 export {
+  abortedOperationStreamReason,
   bufferedBodyText,
   filterResponseHeaders,
   isAbortedOperationStreamError,
@@ -17,6 +18,23 @@ export {
   type HttpOperationError,
   type RenderedHttpError,
 } from './lib/errors.ts';
+export {
+  createExternalImageFetcher,
+  type ExternalImageFetcher,
+  type ExternalImageFetcherOptions,
+  type ExternalImageFetchResult,
+} from './lib/external-image-fetcher.ts';
+export {
+  editFileExt,
+  editSupportedMime,
+  IMAGE_HEADER_SNIFF_BYTES,
+  readLazyImageHeaderPrefix,
+  readVerifiedBinaryBlobBytes,
+  singleBinaryBlob,
+  sniffImageMimeFromPrefix,
+  unspillLazyImageBytes,
+  type EditMime,
+} from './lib/image-bytes.ts';
 export {
   inboundHttpResponseValue,
   jsonErrorHttpResponse,
@@ -42,6 +60,7 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export { type SseStreamHandlers } from './lib/sse-stream.ts';
+export { translateUpstreamError } from './lib/translate-error.ts';
 export {
   createGatewayServices,
   responsesContentHasherFor,

@@ -11,7 +11,6 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
-import { createFilterImageModalityCandidatesStage } from '../../image/common/index.ts';
 import {
   openaiImagesEditsTarget,
   openaiImagesGenerationsTarget,
@@ -20,6 +19,7 @@ import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
   CHAT_TARGET_REQUEST,
+  createFilterImageModalityCandidatesStage,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
 } from '../common/index.ts';
@@ -55,13 +55,13 @@ import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-th
 import { geminiGenerateContentTarget } from './target.ts';
 import { compose, optional, required } from '@floway-dev/pipeline';
 import { encodeBase64url } from '@floway-dev/protocols/common';
-import { isGeminiGenerateContentErrorEvent } from '@floway-dev/protocols/gemini-generate-content';
 import {
-  hasGeminiInlineInputImages,
-  wantsGeminiImageOutput,
-} from '@floway-dev/translate/images';
+  geminiGenerateContentWantsImageOutput,
+  hasGeminiGenerateContentInlineInputImages,
+  isGeminiGenerateContentErrorEvent,
+} from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
-import { modelHasImageEndpoint } from '@floway-dev/upstream-shared';
+import { hasImageEndpoint } from '@floway-dev/upstream-shared';
 
 const geminiGenerateContentChatDispatch = compose({
   name: 'gateway:gemini-generate-content:chat-dispatch',
@@ -108,15 +108,16 @@ const geminiGenerateContentGeneratePipeline = compose({
     }),
     createResolveCandidatesStage({
       kind: ['chat', 'image'],
-      supports: candidate => candidate.model.kind === 'image'
-        ? modelHasImageEndpoint(candidate.model.endpoints)
-        : geminiGenerateContentGenerateTargetPicker.canServe(candidate.model.endpoints),
+      supports: candidate =>
+        geminiGenerateContentGenerateTargetPicker.canServe(candidate.model.endpoints)
+        || hasImageEndpoint(candidate.model.endpoints),
       missingModelError: geminiGenerateContentMissingModelError,
       unsupportedModelError: geminiGenerateContentUnsupportedModelError('generate'),
     }),
     createFilterImageModalityCandidatesStage('geminiGenerateContent', {
-      wantsImageOutput: wantsGeminiImageOutput,
-      hasInputImages: hasGeminiInlineInputImages,
+      wantsImageOutput: geminiGenerateContentWantsImageOutput,
+      hasInputImages: hasGeminiGenerateContentInlineInputImages,
+      canServeChat: model => geminiGenerateContentGenerateTargetPicker.canServe(model.endpoints),
       generationPicker: geminiImageGenerationTargetPicker,
       editPicker: geminiImageEditTargetPicker,
       imageOnlyModelError: modelId => geminiGenerateContentGatewayError(

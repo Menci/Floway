@@ -159,10 +159,3 @@ export const modelSupportsImageOutput = (
 ): boolean =>
   model.kind === 'image'
   || (model.kind === 'chat' && (model.chat?.modalities?.output.includes('image') ?? false));
-
-export const modelMatchesAliasKind = (
-  model: Pick<ModelMetadata, 'kind' | 'chat'>,
-  aliasKind: ModelKind,
-): boolean =>
-  model.kind === aliasKind
-  || (aliasKind === 'image' && modelSupportsImageOutput(model));

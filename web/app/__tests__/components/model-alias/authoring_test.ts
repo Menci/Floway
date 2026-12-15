@@ -57,9 +57,10 @@ describe('announced metadata', () => {
     expect(silent.chat?.image_detail_original).toBeUndefined();
   });
 
-  it('accepts image-output chat targets on image aliases without leaking chat metadata', () => {
+  it('accepts image-output chat targets on image aliases without leaking chat metadata or token limits', () => {
     const geminiImage = catalogModel('gemini-3.1-flash-image', {
       kind: 'chat',
+      contextWindow: 1_000_000,
       chat: { modalities: { input: ['text', 'image'], output: ['text', 'image'] } },
     });
     const plainChat = catalogModel('gpt-4o', {
@@ -72,6 +73,6 @@ describe('announced metadata', () => {
     expect(computeModelWarning('gpt-4o', plainChat, 'image')).toMatchObject({ key: 'wrongKind' });
 
     const announced = computeAnnouncedMetadata([target('gemini-3.1-flash-image')], 'image', catalog);
-    expect(announced.chat).toBeUndefined();
+    expect(announced).toEqual({});
   });
 });

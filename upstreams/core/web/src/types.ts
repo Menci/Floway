@@ -1,6 +1,7 @@
 import {
-  IMAGE_ENDPOINT_KEYS,
-  type ModelEndpoints,
+  CHAT_ENDPOINT_KEYS,
+  type ChatEndpointKey,
+  type ImageEndpointKey,
   type ModelPrefixConfig,
   type ProxyFallbackEntry,
   type QuotaDisplay,
@@ -104,18 +105,8 @@ export interface ModelValidationIssue {
   message: string;
 }
 
-export const CHAT_ENDPOINT_KEYS = [
-  'openaiCompletions',
-  'openaiChatCompletions',
-  'openaiResponses',
-  'anthropicMessages',
-  'geminiGenerateContent',
-] as const satisfies readonly (keyof ModelEndpoints)[];
-
-export { IMAGE_ENDPOINT_KEYS };
-
-export type ChatEndpointKey = (typeof CHAT_ENDPOINT_KEYS)[number];
-export type SelectableEndpointKey = ChatEndpointKey | (typeof IMAGE_ENDPOINT_KEYS)[number];
+export { CHAT_ENDPOINT_KEYS, type ChatEndpointKey };
+export type SelectableEndpointKey = ChatEndpointKey | ImageEndpointKey;
 
 const ENDPOINT_LABELS = {
   openaiCompletions: 'OpenAI Completions',

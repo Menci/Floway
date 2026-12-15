@@ -6,20 +6,20 @@ import {
 } from '../../../common/index.ts';
 import { localApiError } from '../../../common/lib/openai-errors.ts';
 import {
-  adaptStreamingImageTargetResponse,
+  adaptImageStreamTargetToScalar,
+  adaptImageTargetToStream,
   IMAGE_EDIT_TARGET_PREFERENCE,
   IMAGE_GENERATION_TARGET_PREFERENCE,
   imageTargetPicker,
-  preferNativeImageTarget,
-  resolveOpenAIImagesEditsSourcesToInline,
-  resolvePromptSegments,
 } from '../../common/index.ts';
+import { resolveOpenAIImagesEditsSourcesToInline } from '../lib/edit-images.ts';
 import {
   defineBranch,
   required,
   service,
   type Err,
   type HttpHeaders,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import {
   openaiErrorBody,
@@ -31,20 +31,22 @@ import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-
 import type {
   OpenAIImagesEditsRequest,
   OpenAIImagesGenerationsPayload,
-  OpenAIImagesResultEx,
   OpenAIImagesStreamEvent,
   OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
 import {
   canonicalImageRequestFromOpenAIImagesEdits,
   canonicalImageRequestFromOpenAIImagesGenerations,
-  geminiPayloadFromCanonicalImageRequest,
-  openAIImagesCompletedItemFromCanonical,
-  openAIImagesResultFromCanonical,
-  type CanonicalImageEchoMetadata,
+  geminiGenerateContentImageRequestIncompatibility,
+  geminiGenerateContentPayloadFromCanonicalImage,
+  openAIImagesCompletedItemFromCanonicalImage,
+  openAIImagesResultFromCanonicalImage,
+  translateGeminiGenerateContentErrorToOpenAIImages,
   type CanonicalImageRequest,
+  type CanonicalImageResponse,
   type CanonicalInlineImage,
   type ImageOperation,
+  type OpenAIImagesResponseEcho,
 } from '@floway-dev/translate/images';
 import type {
   OperationError,
@@ -53,13 +55,13 @@ import type {
 } from '@floway-dev/upstream';
 
 export const openaiImagesGenerationsTargetPicker = imageTargetPicker(
-  preferNativeImageTarget('openaiImagesGenerations', IMAGE_GENERATION_TARGET_PREFERENCE),
-  { nativeTarget: 'openaiImagesGenerations' },
+  'openaiImagesGenerations',
+  IMAGE_GENERATION_TARGET_PREFERENCE,
 );
 
 export const openaiImagesEditsTargetPicker = imageTargetPicker(
-  preferNativeImageTarget('openaiImagesEdits', IMAGE_EDIT_TARGET_PREFERENCE),
-  { nativeTarget: 'openaiImagesEdits' },
+  'openaiImagesEdits',
+  IMAGE_EDIT_TARGET_PREFERENCE,
 );
 
 const openAIErrorTypeForStatus = (status: number): string => {
@@ -92,48 +94,64 @@ const renderOpenAIImageStreamError = (
   };
 };
 
-// Captures only scalar echo metadata fields inside the stream collector factory
-// so upstream request payloads stay eligible for GC after stage return.
-const createScalarGeminiCollectorFactory = (echo: CanonicalImageEchoMetadata) => {
+// Captures only scalar echo fields inside streaming closures so inbound request
+// payloads stay eligible for GC after stage return.
+const createScalarOpenAIStreamEncoder = (
+  operation: ImageOperation,
+  echo: OpenAIImagesResponseEcho,
+) => {
   const { background, outputFormat, size, quality } = echo;
-  return () => createGeminiImageStreamCollector({
+  const capturedEcho: OpenAIImagesResponseEcho = {
     ...(background !== undefined ? { background } : {}),
     ...(outputFormat !== undefined ? { outputFormat } : {}),
     ...(size !== undefined ? { size } : {}),
     ...(quality !== undefined ? { quality } : {}),
-  });
+  };
+  return (response: CanonicalImageResponse) =>
+    openAIImagesCompletedItemFromCanonicalImage(operation, response, capturedEcho);
 };
 
-const dispatchCanonicalImageViaGemini = async (
-  scope: Parameters<typeof adaptStreamingImageTargetResponse>[0],
+const dispatchCanonicalImageViaGemini = async <
+  TTargetRes extends { readonly response: ProtocolOperationResult<'geminiGenerateContent'> },
+>(
+  scope: StageScope<GatewayServices>,
   operation: ImageOperation,
-  canonical: CanonicalImageRequest,
+  request: CanonicalImageRequest,
   prompt: string,
+  stream: boolean,
+  echo: OpenAIImagesResponseEcho,
   resolvedImages: readonly CanonicalInlineImage[],
-  callTarget: (payload: GeminiGenerateContentPayload<TextValue>) => Promise<{
-    readonly response: ProtocolOperationResult<'geminiGenerateContent'>;
-  }>,
+  callTarget: (payload: GeminiGenerateContentPayload<TextValue>) => Promise<TTargetRes>,
 ) => {
-  const targetPayload = geminiPayloadFromCanonicalImageRequest(canonical, prompt, resolvedImages);
+  const targetPayload = geminiGenerateContentPayloadFromCanonicalImage(request, prompt, resolvedImages);
   if (!targetPayload.ok) {
     return { response: localApiError(400, targetPayload.message) };
   }
   const targetRes = await callTarget(targetPayload.value);
-  return await adaptStreamingImageTargetResponse<
-    OpenAIImagesResultEx,
-    OpenAIImagesStreamItem,
-    OpenAIErrorBodyEx,
-    Parameters<ReturnType<typeof createGeminiImageStreamCollector>['accept']>[0]
-  >(scope, {
-    targetApi: 'geminiGenerateContent',
-    stream: canonical.stream,
-    targetResponse: targetRes.response,
-    createCollector: createScalarGeminiCollectorFactory(canonical.echoMetadata),
-    encodeScalar: openAIImagesResultFromCanonical,
-    encodeStreamItem: response => openAIImagesCompletedItemFromCanonical(operation, response),
-    renderProtocolError: renderOpenAIImageProtocolError,
-    renderStreamError: renderOpenAIImageStreamError,
-  });
+  if (stream) {
+    return {
+      ...targetRes,
+      ...adaptImageTargetToStream(scope, {
+        targetApi: 'geminiGenerateContent',
+        targetResponse: targetRes.response,
+        createCollector: createGeminiImageStreamCollector,
+        encodeStreamItem: createScalarOpenAIStreamEncoder(operation, echo),
+        translateError: translateGeminiGenerateContentErrorToOpenAIImages,
+        renderStreamError: renderOpenAIImageStreamError,
+      }),
+    };
+  }
+  return {
+    ...targetRes,
+    ...await adaptImageStreamTargetToScalar(scope, {
+      targetApi: 'geminiGenerateContent',
+      targetResponse: targetRes.response,
+      createCollector: createGeminiImageStreamCollector,
+      encodeScalar: response => openAIImagesResultFromCanonicalImage(response, echo),
+      translateError: translateGeminiGenerateContentErrorToOpenAIImages,
+      renderProtocolError: renderOpenAIImageProtocolError,
+    }),
+  };
 };
 
 export const routeOpenAIImagesGenerationsTargetStage = defineBranch({
@@ -163,16 +181,17 @@ export const routeOpenAIImagesGenerationsTargetStage = defineBranch({
       return await scope.to.self(req);
     }
 
-    const canonical = canonicalImageRequestFromOpenAIImagesGenerations(req.payload);
-    if (!canonical.ok) {
-      return { response: localApiError(400, canonical.message) };
+    const parsed = canonicalImageRequestFromOpenAIImagesGenerations(req.payload);
+    if (!parsed.ok) {
+      return { response: localApiError(400, parsed.message) };
     }
-    const prompt = await resolvePromptSegments(canonical.value.promptSegments, scope.services.fileStore);
     return await dispatchCanonicalImageViaGemini(
       scope,
       'generate',
-      canonical.value,
-      prompt,
+      parsed.value.request,
+      parsed.value.prompt,
+      parsed.value.stream,
+      parsed.value.echo,
       [],
       payload => scope.to.geminiGenerateContent({ ...req, payload }),
     );
@@ -206,20 +225,15 @@ export const routeOpenAIImagesEditsTargetStage = defineBranch({
       return await scope.to.self(req);
     }
 
-    const canonical = canonicalImageRequestFromOpenAIImagesEdits(req.payload);
-    if (!canonical.ok) {
-      return { response: localApiError(400, canonical.message) };
+    const parsed = canonicalImageRequestFromOpenAIImagesEdits(req.payload);
+    if (!parsed.ok) {
+      return { response: localApiError(400, parsed.message) };
     }
-    // Validate Gemini target constraints (such as mask / n > 1 / response_format)
+    // Reject static Gemini incompatibilities (mask, n > 1, response_format=url)
     // before spending I/O fetching external reference images.
-    const prompt = await resolvePromptSegments(canonical.value.promptSegments, scope.services.fileStore);
-    const preflight = geminiPayloadFromCanonicalImageRequest(
-      { ...canonical.value, operation: 'generate' },
-      prompt,
-      [],
-    );
-    if (!preflight.ok) {
-      return { response: localApiError(400, preflight.message) };
+    const incompatibility = geminiGenerateContentImageRequestIncompatibility(parsed.value.request);
+    if (incompatibility !== null) {
+      return { response: localApiError(400, incompatibility) };
     }
 
     const resolved = await resolveOpenAIImagesEditsSourcesToInline(
@@ -234,8 +248,10 @@ export const routeOpenAIImagesEditsTargetStage = defineBranch({
     return await dispatchCanonicalImageViaGemini(
       scope,
       'edit',
-      canonical.value,
-      prompt,
+      parsed.value.request,
+      parsed.value.prompt,
+      parsed.value.stream,
+      parsed.value.echo,
       resolved.images,
       payload => scope.to.geminiGenerateContent({ ...req, payload }),
     );

@@ -1,36 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  canonicalImageRequestFromGemini,
-  canonicalImageResponseFromGemini,
-  geminiPayloadFromCanonicalImageRequest,
-  geminiResponseFromCanonicalImageResponse,
-  hasGeminiInlineInputImages,
-  wantsGeminiImageOutput,
+  canonicalImageRequestFromGeminiGenerateContent,
+  canonicalImageResponseFromGeminiGenerateContent,
+  geminiGenerateContentImageRequestIncompatibility,
+  geminiGenerateContentPayloadFromCanonicalImage,
+  geminiGenerateContentResultFromCanonicalImage,
+  translateOpenAIImagesErrorToGeminiGenerateContent,
 } from '../../../src/images/index.ts';
 
 describe('translate/images protocols/gemini-generate-content', () => {
-  it('detects IMAGE output modality case-insensitively and inline input images excluding thoughts', () => {
-    expect(wantsGeminiImageOutput({ contents: [], generationConfig: { responseModalities: ['image'] } })).toBe(true);
-    expect(wantsGeminiImageOutput({ contents: [], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } })).toBe(true);
-    expect(wantsGeminiImageOutput({ contents: [], generationConfig: { responseModalities: ['TEXT'] } })).toBe(false);
-
-    expect(hasGeminiInlineInputImages({
-      contents: [{
-        role: 'user',
-        parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' }, thought: true }],
-      }],
-    })).toBe(false);
-    expect(hasGeminiInlineInputImages({
-      contents: [{
-        role: 'user',
-        parts: [{ inlineData: { mimeType: 'image/png; charset=binary', data: 'AQID' } }],
-      }],
-    })).toBe(true);
-  });
-
-  it('normalizes Gemini GenerateContent image requests into CanonicalImageRequest and rejects unsupported features', () => {
-    const parsed = canonicalImageRequestFromGemini({
+  it('normalizes Gemini GenerateContent image requests and rejects unsupported or malformed parts cleanly', () => {
+    const parsed = canonicalImageRequestFromGeminiGenerateContent({
       systemInstruction: { parts: [{ text: 'Studio lighting.' }, { text: 'internal', thought: true }] },
       contents: [{
         role: 'user',
@@ -46,62 +27,62 @@ describe('translate/images protocols/gemini-generate-content', () => {
           aspectRatio: 'ASPECT_RATIO_SIXTEEN_BY_NINE',
           imageSize: '512px',
           background: 'TRANSPARENT',
-          imageOutputOptions: { mimeType: 'image/webp', compressionQuality: 80 },
+          imageOutputOptions: { mimeType: 'image/webp; charset=binary', compressionQuality: 80 },
         },
       },
     });
     expect(parsed).toEqual({
       ok: true,
       value: {
-        operation: 'edit',
-        promptSegments: ['Studio lighting.', 'Draw a ceramic teapot.'],
-        inputImages: [{ mimeType: 'image/png', data: 'AQID' }],
-        n: 2,
-        aspectRatio: '16:9',
-        background: 'transparent',
-        outputFormat: 'webp',
-        outputCompression: 80,
-        stream: false,
-        echoMetadata: {
+        request: {
+          operation: 'edit',
+          n: 2,
+          aspectRatio: { label: '16:9', width: 16, height: 9 },
           background: 'transparent',
           outputFormat: 'webp',
+          outputCompression: 80,
         },
+        promptSegments: ['Studio lighting.', 'Draw a ceramic teapot.'],
+        inputImages: [{ mimeType: 'image/png', data: 'AQID' }],
       },
     });
 
-    expect(canonicalImageRequestFromGemini({
+    expect(canonicalImageRequestFromGeminiGenerateContent({
       tools: [{ googleSearch: {} }],
       contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
     }).ok).toBe(false);
-    expect(canonicalImageRequestFromGemini({
+    expect(canonicalImageRequestFromGeminiGenerateContent({
       contents: [{ role: 'user', parts: [{ functionCall: { name: 'foo', args: {} } }] }],
     }).ok).toBe(false);
-    expect(canonicalImageRequestFromGemini({
+    expect(canonicalImageRequestFromGeminiGenerateContent({
       contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'application/pdf', data: 'AQID' } }] }],
     }).ok).toBe(false);
-    expect(canonicalImageRequestFromGemini({
+    expect(canonicalImageRequestFromGeminiGenerateContent({
+      contents: [{ role: 'user', parts: [{ text: 'hi', inlineData: { mimeType: 'image/png', data: 'AQID' } } as never] }],
+    }).ok).toBe(false);
+    expect(canonicalImageRequestFromGeminiGenerateContent({
       contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
       generationConfig: { imageConfig: { imageSize: '99K' } },
     }).ok).toBe(false);
-    expect(canonicalImageRequestFromGemini({
+    expect(canonicalImageRequestFromGeminiGenerateContent({
       contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
       generationConfig: { imageConfig: { imageOutputOptions: { mimeType: 'image/jpeg', compressionQuality: 101 } } },
     }).ok).toBe(false);
   });
 
-  it('encodes CanonicalImageRequest to Gemini payload and rejects masks, n > 1, and url response format', () => {
-    const encoded = geminiPayloadFromCanonicalImageRequest({
-      operation: 'edit',
-      promptSegments: ['Make sky violet'],
-      inputImages: [{ mimeType: 'image/png', data: 'AQID' }],
-      n: 1,
-      size: '1536x1024',
-      background: 'transparent',
-      outputFormat: 'jpeg',
-      outputCompression: 85,
-      stream: false,
-      echoMetadata: {},
-    }, 'Make sky violet');
+  it('validates target incompatibilities and encodes CanonicalImageRequest to Gemini payload', () => {
+    const encoded = geminiGenerateContentPayloadFromCanonicalImage(
+      {
+        operation: 'edit',
+        n: 1,
+        size: { raw: '1536x1024', width: 1536, height: 1024 },
+        background: 'transparent',
+        outputFormat: 'jpeg',
+        outputCompression: 85,
+      },
+      'Make sky violet',
+      [{ mimeType: 'image/png', data: 'AQID' }],
+    );
 
     expect(encoded).toEqual({
       ok: true,
@@ -124,21 +105,16 @@ describe('translate/images protocols/gemini-generate-content', () => {
       },
     });
 
-    const base = {
-      operation: 'generate' as const,
-      promptSegments: ['hi'],
-      inputImages: [],
-      n: 1,
-      stream: false,
-      echoMetadata: {},
-    };
-    expect(geminiPayloadFromCanonicalImageRequest({ ...base, hasMask: true }, 'hi').ok).toBe(false);
-    expect(geminiPayloadFromCanonicalImageRequest({ ...base, n: 2 }, 'hi').ok).toBe(false);
-    expect(geminiPayloadFromCanonicalImageRequest({ ...base, responseFormat: 'url' }, 'hi').ok).toBe(false);
+    expect(geminiGenerateContentImageRequestIncompatibility({ operation: 'generate', n: 1 })).toBeNull();
+    expect(geminiGenerateContentImageRequestIncompatibility({ operation: 'edit', n: 1, hasMask: true })).toContain('mask');
+    expect(geminiGenerateContentImageRequestIncompatibility({ operation: 'generate', n: 2 })).toContain('n = 1');
+    expect(geminiGenerateContentImageRequestIncompatibility({ operation: 'generate', n: 1, responseFormat: 'url' })).toContain('url');
+
+    expect(geminiGenerateContentPayloadFromCanonicalImage({ operation: 'generate', n: 2 }, 'hi', []).ok).toBe(false);
   });
 
   it('round-trips Gemini responses through CanonicalImageResponse without fabricating responseId and fails on refusal', () => {
-    const canonical = canonicalImageResponseFromGemini({
+    const canonical = canonicalImageResponseFromGeminiGenerateContent({
       candidates: [{
         index: 0,
         content: {
@@ -161,15 +137,12 @@ describe('translate/images protocols/gemini-generate-content', () => {
         ],
         candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 747 }],
       },
-    }, { size: '1024x1024' }, 1_700_000_000);
+    });
 
     expect(canonical).toEqual({
       ok: true,
       value: {
-        created: 1_700_000_000,
         images: [{ mimeType: 'image/jpeg', b64Json: 'QUJD' }],
-        outputFormat: 'jpeg',
-        size: '1024x1024',
         usage: {
           inputTokens: 1131,
           outputTokens: 797,
@@ -183,18 +156,15 @@ describe('translate/images protocols/gemini-generate-content', () => {
     });
 
     if (canonical.ok) {
-      const gemini = geminiResponseFromCanonicalImageResponse(canonical.value, 'gemini-3.1-flash-image');
-      expect(gemini.ok).toBe(true);
-      if (gemini.ok) {
-        expect('responseId' in gemini.value).toBe(false);
-        expect(gemini.value.candidates?.[0]?.content?.parts?.[0]?.inlineData).toEqual({
-          mimeType: 'image/jpeg',
-          data: 'QUJD',
-        });
-      }
+      const gemini = geminiGenerateContentResultFromCanonicalImage(canonical.value, 'gemini-3.1-flash-image');
+      expect('responseId' in gemini).toBe(false);
+      expect(gemini.candidates?.[0]?.content?.parts?.[0]?.inlineData).toEqual({
+        mimeType: 'image/jpeg',
+        data: 'QUJD',
+      });
     }
 
-    const refusal = canonicalImageResponseFromGemini({
+    const refusal = canonicalImageResponseFromGeminiGenerateContent({
       candidates: [{
         index: 0,
         content: { role: 'model', parts: [{ text: 'I cannot generate that image.' }] },
@@ -206,5 +176,21 @@ describe('translate/images protocols/gemini-generate-content', () => {
       expect(refusal.message).toContain('SAFETY');
       expect(refusal.message).toContain('I cannot generate that image.');
     }
+  });
+
+  it('translates OpenAI Images error envelopes to Gemini RPC error responses', () => {
+    const translated = translateOpenAIImagesErrorToGeminiGenerateContent(400, {
+      error: { message: 'Safety policy rejected prompt', type: 'invalid_request_error', code: 'moderation_blocked' },
+    });
+    expect(translated).toMatchObject({
+      status: 400,
+      body: {
+        error: {
+          code: 400,
+          status: 'INVALID_ARGUMENT',
+          message: 'Safety policy rejected prompt',
+        },
+      },
+    });
   });
 });

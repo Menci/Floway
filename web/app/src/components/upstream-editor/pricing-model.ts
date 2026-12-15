@@ -95,7 +95,6 @@ export const visiblePricingFields = (
 ): readonly PricingField[] => {
   const fields = new Map(PRICING_FIELDS_BY_KIND[kind].map(field => [field.metric, field]));
   if (kind === 'chat' && options?.supportsImageOutput === true) {
-    fields.set('input_image_tokens', PRICING_FIELD_BY_METRIC.input_image_tokens);
     fields.set('output_image_tokens', PRICING_FIELD_BY_METRIC.output_image_tokens);
   }
   for (const metric of BILLING_METRICS) {
