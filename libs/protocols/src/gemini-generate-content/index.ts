@@ -82,7 +82,7 @@ export interface GeminiGenerateContentFunctionCallingConfig { mode?: 'MODE_UNSPE
 export interface GeminiGenerateContentToolConfig { functionCallingConfig?: GeminiGenerateContentFunctionCallingConfig; retrievalConfig?: { latLng?: { latitude?: number; longitude?: number }; languageCode?: string }; includeServerSideToolInvocations?: boolean }
 export interface GeminiGenerateContentToolGroup {
   functionDeclarations?: GeminiGenerateContentFunctionDeclaration[];
-  googleSearch?: { timeRangeFilter?: { startTime?: string; endTime?: string }; searchTypes?: { imageSearch?: Record<string, never>; webSearch?: Record<string, never> } };
+  googleSearch?: { timeRangeFilter?: { startTime?: string; endTime?: string }; searchTypes?: { imageSearch?: Record<string, never>; webSearch?: Record<string, never> }; excludeDomains?: string[]; blockingConfidence?: string };
   googleSearchRetrieval?: { dynamicRetrievalConfig?: { mode?: string; dynamicThreshold?: number } };
   codeExecution?: Record<string, never>;
   computerUse?: { environment: string; excludedPredefinedFunctions?: string[]; disabledSafetyPolicies?: string[]; enablePromptInjectionDetection?: boolean };
@@ -97,7 +97,7 @@ export interface GeminiGenerateContentSafetyRating { category: string; probabili
 export interface GeminiGenerateContentCitationMetadata { citationSources?: { startIndex?: number; endIndex?: number; uri?: string; license?: string }[] }
 export interface GeminiGenerateContentLogprobCandidate { token?: string; tokenId?: number; logProbability?: number }
 export interface GeminiGenerateContentGroundingChunk {
-  web?: { uri?: string; title?: string };
+  web?: { uri?: string; title?: string; domain?: string };
   retrievedContext?: { uri?: string; title?: string; text?: string; fileSearchStore?: string; mediaId?: string; pageNumber?: number; customMetadata?: { key?: string; stringValue?: string; numericValue?: number; stringListValue?: { values?: string[] } }[] };
   maps?: { uri?: string; title?: string; text?: string; placeId?: string; placeAnswerSources?: { reviewSnippets?: { reviewId?: string; title?: string; googleMapsUri?: string }[] } };
   image?: { imageUri?: string; sourceUri?: string; domain?: string; title?: string };

@@ -36,6 +36,7 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesStore: 'force-false',
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentWebSearch: 'shim',
 };
 
 function StatefulOptionsEditor({

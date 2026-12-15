@@ -37,6 +37,7 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   anthropicMessagesWebSearch: 'native',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  geminiGenerateContentWebSearch: 'native',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
   openaiChatCompletionsCustomTools: 'native',

@@ -17,6 +17,7 @@ export const UPSTREAM_OPTION_GROUPS = [
   'openaiChatCompletions',
   'openaiResponses',
   'anthropicMessages',
+  'geminiGenerateContent',
 ] as const;
 
 export type UpstreamOptionGroupId = (typeof UPSTREAM_OPTION_GROUPS)[number];
@@ -149,6 +150,13 @@ export const UPSTREAM_OPTION_SPECS = {
   anthropicMessagesStripBillingAttribution: {
     kind: 'boolean',
     group: 'anthropicMessages',
+  },
+
+  // Gemini GenerateContent
+  geminiGenerateContentWebSearch: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'geminiGenerateContent',
   },
 } as const satisfies Record<string, UpstreamOptionSpec>;
 
