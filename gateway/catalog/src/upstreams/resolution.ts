@@ -19,7 +19,7 @@ export interface EnumerateModelCandidatesInput {
   readonly upstreamIds: readonly string[] | null;
   readonly randomizeUpstreams: boolean;
   readonly model: string;
-  readonly kind: ModelKind;
+  readonly kind: ModelKind | readonly ModelKind[];
   readonly repo?: Repo;
 }
 
@@ -46,7 +46,7 @@ const orderAliasTargets = (alias: ModelAliasRecord): readonly ModelAliasRecord['
 // (unprefixed + prefixed on the same upstream) together when randomizing.
 const buildTargetCandidates = (
   matches: readonly ResolvedUpstreamModelMatch[],
-  kind: ModelKind,
+  kinds: readonly ModelKind[],
   randomizeUpstreams: boolean,
   snapshotFor: (upstream: StoredUpstreamRecord) => UpstreamSnapshot,
 ): { readonly candidates: readonly GatewayModelCandidate[]; readonly sawModel: boolean } => {
@@ -58,7 +58,7 @@ const buildTargetCandidates = (
 
   for (const match of matches) {
     sawModel = true;
-    if (match.model.kind !== kind) continue;
+    if (!kinds.includes(match.model.kind)) continue;
     const upstream = snapshotFor(match.upstream);
     const candidate: GatewayModelCandidate = {
       upstream,
@@ -160,8 +160,10 @@ export const enumerateModelCandidates = async ({
     return snapshot;
   };
 
+  const allowedKinds: readonly ModelKind[] = typeof kind === 'string' ? [kind] : kind;
+
   if (orderedTargets === null) {
-    return buildTargetCandidates(permittedMatches, kind, randomizeUpstreams, snapshotFor);
+    return buildTargetCandidates(permittedMatches, allowedKinds, randomizeUpstreams, snapshotFor);
   }
 
   const matchesByInputId = new Map<string, ResolvedUpstreamModelMatch[]>();
@@ -178,7 +180,7 @@ export const enumerateModelCandidates = async ({
   const flat: GatewayModelCandidate[] = [];
   for (const target of orderedTargets) {
     const targetMatches = matchesByInputId.get(target.target_model_id) ?? [];
-    const result = buildTargetCandidates(targetMatches, kind, randomizeUpstreams, snapshotFor);
+    const result = buildTargetCandidates(targetMatches, allowedKinds, randomizeUpstreams, snapshotFor);
     if (result.sawModel) sawModel = true;
     for (const candidate of result.candidates) {
       flat.push({ ...candidate, rules: target.rules });

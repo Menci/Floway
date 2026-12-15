@@ -280,6 +280,9 @@ export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentP
 
 const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload<TextValue>): IRInputSettings => {
   const config = payload.generationConfig ?? undefined;
+  if (config?.responseModalities?.some(modality => typeof modality === 'string' && modality.toUpperCase() === 'IMAGE')) {
+    throw new TranslateInputException("Cannot translate Gemini GenerateContent responseModalities requiring 'IMAGE' to a chat target.");
+  }
   const thinkingConfig = config?.thinkingConfig ?? undefined;
   const budget = thinkingConfig?.thinkingBudget ?? undefined;
   // A level is what the caller stated, including an empty one: it is an open

@@ -6,6 +6,7 @@ import {
   encodeHttpStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
+  GATEWAY_TARGET_REQUEST,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -19,9 +20,29 @@ import {
 import { openaiImagesUsageOptions } from '../lib/usage.ts';
 import { createEncodeOpenAIImagesResponseStage } from '../stages/encode-protocol-response.ts';
 import { parseOpenAIImagesGenerationsHttpStage } from './stages/parse-http.ts';
-import { compose } from '@floway-dev/pipeline';
+import { compose, optional } from '@floway-dev/pipeline';
 import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
+
+export const openaiImagesGenerationsTarget = compose({
+  name: 'gateway:openai-images-generations:target',
+  spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],
+  request: {
+    ...GATEWAY_TARGET_REQUEST,
+    candidate: optional,
+  },
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [
+    createRecordMeteringStage('openaiImagesGenerations', {
+      operation: 'image_generation',
+      isInBandError: item => isOpenAIImagesErrorEvent(item.event),
+      usage: openaiImagesUsageOptions,
+    }),
+    createDispatchUpstreamStage('openaiImagesGenerations', {
+      unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiImagesGenerations'),
+    }),
+  ],
+});
 
 const openaiImagesGenerationsCore = compose({
   name: 'gateway:openai-images-generations:core',
@@ -38,14 +59,7 @@ const openaiImagesGenerationsCore = compose({
         localApiError(400, `Model ${modelId} does not support the /images/generations endpoint.`, { code: 'model_not_supported' }),
     }),
     runFailoverStage,
-    createRecordMeteringStage('openaiImagesGenerations', {
-      operation: 'image_generation',
-      isInBandError: item => isOpenAIImagesErrorEvent(item.event),
-      usage: openaiImagesUsageOptions,
-    }),
-    createDispatchUpstreamStage('openaiImagesGenerations', {
-      unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiImagesGenerations'),
-    }),
+    openaiImagesGenerationsTarget,
   ],
 });
 

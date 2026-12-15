@@ -70,7 +70,7 @@ export interface GeminiGenerateContentGenerationConfig {
   responseMimeType?: string; responseSchema?: GeminiGenerateContentSchema; responseJsonSchema?: unknown;
   responseModalities?: string[]; responseLogprobs?: boolean; logprobs?: number; mediaResolution?: string;
   thinkingConfig?: GeminiGenerateContentThinkingConfig;
-  imageConfig?: { aspectRatio?: string; imageSize?: string };
+  imageConfig?: { aspectRatio?: string; imageSize?: string; background?: string; imageOutputOptions?: { mimeType?: string; compressionQuality?: number } };
   speechConfig?: { languageCode?: string; voiceConfig?: GeminiGenerateContentVoiceConfig; multiSpeakerVoiceConfig?: { speakerVoiceConfigs: { speaker: string; voiceConfig: GeminiGenerateContentVoiceConfig }[] } };
   enableAffectiveDialog?: boolean; enableEnhancedCivicAnswers?: boolean;
   translationConfig?: { targetLanguageCode: string; echoTargetLanguage?: boolean };
