@@ -1,3 +1,5 @@
+import { gunzipSync } from 'node:zlib';
+
 import { expect, test } from 'vitest';
 
 import { mockModelsResponse, requestAppWithWarmModels, setupAppTest } from '../test-utils/app.ts';
@@ -128,6 +130,32 @@ test('Gemini clients are recognized through x-goog-api-client and the legacy use
         const body = await response.json() as { models?: unknown };
         assertEquals(Array.isArray(body.models), true);
       }
+    },
+  );
+});
+
+test('/v1beta/models compresses Gemini catalog responses when Accept-Encoding allows gzip', async () => {
+  const { apiKey } = await setupAppTest();
+
+  await withMockedFetch(
+    request => {
+      const url = new URL(request.url);
+      if (url.hostname === 'mock-upstream.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'gemini-2.5-pro' }]));
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const response = await requestAppWithWarmModels('/v1beta/models', {
+        headers: { ...GEMINI_HEADERS(apiKey.key), 'accept-encoding': 'gzip' },
+      });
+      assertEquals(response.status, 200);
+      assertEquals(response.headers.get('content-encoding'), 'gzip');
+      expect(response.headers.get('vary')).toContain('Accept-Encoding');
+      const decoded = JSON.parse(gunzipSync(new Uint8Array(await response.arrayBuffer())).toString('utf8')) as {
+        models: Array<{ name: string }>;
+      };
+      expect(decoded.models.map(model => model.name)).toContain('models/gemini-2.5-pro');
     },
   );
 });

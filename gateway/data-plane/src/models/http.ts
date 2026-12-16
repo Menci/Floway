@@ -16,6 +16,7 @@ import type { PublicModelsResponse } from '@floway-dev/gateway-contracts';
 import {
   clientSettingsFromContext,
   effectiveUpstreamIdsFromContext,
+  encodedJsonResponse,
   gatewayRuntimeBindingsFromContext,
   userFromContext,
   type AuthedContext,
@@ -131,7 +132,7 @@ export const serveModels = async (c: AuthedContext): Promise<Response> => {
     const { repo } = gatewayRuntimeBindingsFromContext(c);
 
     if (isCodexUserAgent(userAgent)) {
-      return Response.json(await loadCodexCatalog(
+      return await encodedJsonResponse(c.req.raw.headers, await loadCodexCatalog(
         userFromContext(c),
         userAgent,
         upstreamIds,
@@ -146,20 +147,20 @@ export const serveModels = async (c: AuthedContext): Promise<Response> => {
       endpoint.search = '';
       endpoint.pathname = endpoint.pathname.replace(/\/(?:v1\/)?models$/, '/v1');
       const baseUrl = configuredEndpoint !== undefined ? `${configuredEndpoint}/v1` : endpoint.toString().replace(/\/$/, '');
-      return Response.json(toPiCatalog(publicCatalog.data, baseUrl, provider));
+      return await encodedJsonResponse(c.req.raw.headers, toPiCatalog(publicCatalog.data, baseUrl, provider));
     }
 
     if (isOmpUserAgent(userAgent)) {
       const url = new URL(c.req.url);
       const root = url.pathname.replace(/\/(?:v1\/)?models$/, '');
-      return Response.json(toOmpCatalog(publicCatalog, configuredEndpoint ?? `${url.origin}${root}`, provider));
+      return await encodedJsonResponse(c.req.raw.headers, toOmpCatalog(publicCatalog, configuredEndpoint ?? `${url.origin}${root}`, provider));
     }
 
-    if (isTypeSafeUserAgent(userAgent)) return Response.json(toTypeSafeCatalog(publicCatalog));
+    if (isTypeSafeUserAgent(userAgent)) return await encodedJsonResponse(c.req.raw.headers, toTypeSafeCatalog(publicCatalog));
 
     // Model discovery uses claude-code/<version>; inference uses claude-cli/*.
     // Match the discovery UA when selecting Claude Code's catalog format.
-    return Response.json(isClaudeCodeUserAgent(userAgent)
+    return await encodedJsonResponse(c.req.raw.headers, isClaudeCodeUserAgent(userAgent)
       ? toClaudeCodeCatalog(publicCatalog)
       : publicCatalog);
   } catch (e) {
