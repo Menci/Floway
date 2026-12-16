@@ -2,6 +2,7 @@ import { DurableObjectChannelBroker, type ExecutionDurableObjectNamespace } from
 import { createCloudflareExternalResourceFetcher } from './external-resource-fetcher.ts';
 import { cloudflareFetch } from './fetch.ts';
 import { cloudflareHttpContentDecoders } from './http-content-decoders.ts';
+import { cloudflareHttpContentEncoders } from './http-content-encoders.ts';
 import { createCloudflareImageProcessor, type ImagesBinding } from './image-processor.ts';
 import { KvImageCacheStore, type KvNamespace } from './kv-image-cache-store.ts';
 import { R2FileStore, type R2BucketLike } from './r2-file-store.ts';
@@ -14,6 +15,7 @@ import {
   initEnv,
   initExternalResourceFetcher,
   initFetch,
+  initHttpContentEncoders,
   initFileStore,
   initImageCacheStore,
   initRuntimeKind,
@@ -46,6 +48,7 @@ export const initCloudflareStaticPlatform = (): void => {
   initTimingSafeEqual(timingSafeEqual);
   initExternalResourceFetcher(cloudflareExternalResourceFetcher);
   initFetch(cloudflareFetch, cloudflareHttpContentDecoders);
+  initHttpContentEncoders(cloudflareHttpContentEncoders);
   initSocketDial(cloudflareSocketDial);
 };
 

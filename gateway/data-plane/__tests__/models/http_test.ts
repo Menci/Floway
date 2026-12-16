@@ -1,8 +1,11 @@
-import { test } from 'vitest';
+import { gunzipSync, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
+
+import { expect, test } from 'vitest';
 
 import type { OmpModel } from '../../src/models/omp-catalog.ts';
 import { buildMockUpstreamRecord, mockModelsResponse, requestAppWithWarmModels, setupAppTest } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
+import { getHttpContentEncoders, initHttpContentEncoders } from '@floway-dev/platform';
 import { jsonResponse, withMockedFetch, assertEquals } from '@floway-dev/test-utils';
 import type { ModelKind } from '@floway-dev/upstream-shared';
 
@@ -482,6 +485,65 @@ test('the TypeSafe SDK user agent receives the { models } catalog its parsers re
       // epoch sentinel rather than omitting the key.
       assertEquals(body.models[0].description, 'jev-1.13');
       assertEquals(body.models[0].release_date, '1970-01-01');
+    },
+  );
+});
+
+test('/azure-api.codex/models and /v1/models compress responses according to Accept-Encoding', async () => {
+  const { apiKey } = await setupAppTest();
+
+  await withMockedFetch(
+    request => {
+      const url = new URL(request.url);
+      if (url.hostname === 'mock-upstream.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-5.4', endpoints: { openaiResponses: {} } }]));
+      }
+      if (url.hostname === 'raw.githubusercontent.com') {
+        return new Response('not found', { status: 404 });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const plain = await requestAppWithWarmModels('/v1/models', {
+        headers: { 'x-api-key': apiKey.key },
+      });
+      assertEquals(plain.status, 200);
+      assertEquals(plain.headers.get('content-encoding'), null);
+      expect(plain.headers.get('vary')).toContain('Accept-Encoding');
+      const plainBody = await plain.json();
+
+      const gzipped = await requestAppWithWarmModels('/v1/models', {
+        headers: { 'x-api-key': apiKey.key, 'accept-encoding': 'gzip' },
+      });
+      assertEquals(gzipped.status, 200);
+      assertEquals(gzipped.headers.get('content-encoding'), 'gzip');
+      expect(gzipped.headers.get('vary')).toContain('Accept-Encoding');
+      const gzippedBytes = new Uint8Array(await gzipped.arrayBuffer());
+      assertEquals(gzipped.headers.get('content-length'), String(gzippedBytes.byteLength));
+      expect(JSON.parse(gunzipSync(gzippedBytes).toString('utf8'))).toEqual(plainBody);
+
+      const previousEncoders = getHttpContentEncoders();
+      initHttpContentEncoders(new Map([
+        ['zstd', async bytes => new Uint8Array(zstdCompressSync(bytes))],
+      ]));
+      try {
+        const codexZstd = await requestAppWithWarmModels('/azure-api.codex/models?client_version=0.177.4', {
+          headers: {
+            'x-api-key': apiKey.key,
+            'user-agent': 'codex_cli_rs/0.177.4 (Linux; x86_64)',
+            'accept-encoding': 'gzip, zstd',
+          },
+        });
+        assertEquals(codexZstd.status, 200);
+        assertEquals(codexZstd.headers.get('content-encoding'), 'zstd');
+        expect(codexZstd.headers.get('vary')).toContain('Accept-Encoding');
+        const zstdBytes = new Uint8Array(await codexZstd.arrayBuffer());
+        assertEquals(codexZstd.headers.get('content-length'), String(zstdBytes.byteLength));
+        const decoded = JSON.parse(zstdDecompressSync(zstdBytes).toString('utf8')) as { models: Array<{ slug: string }> };
+        expect(decoded.models.some(model => model.slug === 'gpt-5.4')).toBe(true);
+      } finally {
+        initHttpContentEncoders(previousEncoders);
+      }
     },
   );
 });

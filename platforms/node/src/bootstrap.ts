@@ -3,6 +3,7 @@ import { createNodeExternalResourceFetcher } from './external-resource-fetcher.t
 import { nodeFetch } from './fetch.ts';
 import { FsFileStore } from './fs-file-store.ts';
 import { nodeHttpContentDecoders } from './http-content-decoders.ts';
+import { nodeHttpContentEncoders } from './http-content-encoders.ts';
 import { createNodeSqliteDatabase } from './node-sqlite-database.ts';
 import { createSharpImageProcessor } from './sharp-image-processor.ts';
 import { nodeSocketDial } from './socket-dial.ts';
@@ -16,6 +17,7 @@ import {
   initEnv,
   initExternalResourceFetcher,
   initFetch,
+  initHttpContentEncoders,
   initFileStore,
   initImageCacheStore,
   initRuntimeKind,
@@ -30,6 +32,7 @@ export const bootstrapNodePlatform = () => {
   const externalResourceFetcher = createNodeExternalResourceFetcher();
   initExternalResourceFetcher(externalResourceFetcher);
   initFetch(nodeFetch, nodeHttpContentDecoders);
+  initHttpContentEncoders(nodeHttpContentEncoders);
 
   const filesDir = getEnvOptional('FLOWAY_FILES_DIR', './data/files');
   const dbPath = getEnvOptional('FLOWAY_DB_PATH', './data/floway.db');
