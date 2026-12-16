@@ -8,7 +8,9 @@ export const VERTEX_CHAT_ENDPOINT_KEYS = [
   'geminiGenerateContent',
 ] as const;
 
-const VERTEX_ENDPOINT_SET = new Set<string>(VERTEX_CHAT_ENDPOINT_KEYS);
+const VERTEX_ENDPOINT_KEYS = [...VERTEX_CHAT_ENDPOINT_KEYS, 'decision'] as const;
+
+const VERTEX_ENDPOINT_SET = new Set<string>(VERTEX_ENDPOINT_KEYS);
 
 export const isVertexEndpointKey = (key: string): boolean => VERTEX_ENDPOINT_SET.has(key);
 
@@ -50,13 +52,27 @@ export const assertAnthropicPublisher = (upstreamModelId: string): string => {
 };
 
 export const assertVertexManualModel = (model: Pick<UpstreamModelConfig, 'upstreamModelId' | 'kind' | 'endpoints'>): void => {
-  assertVertexModelId(model.upstreamModelId);
+  const { publisher } = assertVertexModelId(model.upstreamModelId);
   const unsupported = Object.keys(model.endpoints).filter(key => !isVertexEndpointKey(key));
   if (unsupported.length > 0) {
-    throw new Error(`model ${model.upstreamModelId} declares ${unsupported.join(', ')}; Vertex AI serves only ${VERTEX_CHAT_ENDPOINT_KEYS.join(', ')}`);
+    throw new Error(`model ${model.upstreamModelId} declares ${unsupported.join(', ')}; Vertex AI serves only ${VERTEX_ENDPOINT_KEYS.join(', ')}`);
+  }
+  if (model.kind === 'decision') {
+    if (model.endpoints.decision === undefined || Object.keys(model.endpoints).length !== 1) {
+      throw new Error(`decision model ${model.upstreamModelId} must declare the decision endpoint alone`);
+    }
+    // The Decisions API names its model in the body, where a publisher prefix
+    // has no meaning.
+    if (publisher !== undefined) {
+      throw new Error(`decision model ${model.upstreamModelId} must be a bare model id`);
+    }
+    return;
   }
   if (model.kind !== 'chat') {
-    throw new Error(`model ${model.upstreamModelId} has kind ${model.kind}; Vertex AI serves only chat models`);
+    throw new Error(`model ${model.upstreamModelId} has kind ${model.kind}; Vertex AI serves only chat and decision models`);
+  }
+  if (model.endpoints.decision !== undefined) {
+    throw new Error(`chat model ${model.upstreamModelId} declares decision; only a decision model declares the decision endpoint`);
   }
   if (model.endpoints.anthropicMessages !== undefined) {
     assertAnthropicPublisher(model.upstreamModelId);

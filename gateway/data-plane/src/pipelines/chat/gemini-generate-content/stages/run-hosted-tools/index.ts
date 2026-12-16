@@ -22,7 +22,7 @@ import {
   type StageScope,
   type StreamReader,
 } from '@floway-dev/pipeline';
-import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
+import { isJsonObject, type GoogleRpcErrorResponse, type TextValue } from '@floway-dev/protocols/common';
 import {
   appendGeminiGenerateContentPart,
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
@@ -32,7 +32,6 @@ import {
   isGeminiGenerateContentTerminalFinishReason,
   type GeminiGenerateContentCandidate,
   type GeminiGenerateContentContent,
-  type GeminiGenerateContentErrorResponse,
   type GeminiGenerateContentFunctionCall,
   type GeminiGenerateContentFunctionDeclaration,
   type GeminiGenerateContentFunctionResponsePart,
@@ -697,7 +696,7 @@ const prepareHostedToolsRequest = async (
   services: GatewayServices,
 ): Promise<
   | { readonly kind: 'inactive' }
-  | { readonly kind: 'error'; readonly error: Err<OperationError<GeminiGenerateContentErrorResponse>> }
+  | { readonly kind: 'error'; readonly error: Err<OperationError<GoogleRpcErrorResponse>> }
   | {
     readonly kind: 'active';
     readonly active: readonly ActiveHostedTool[];
@@ -747,7 +746,7 @@ export const rewriteGeminiGenerateContentHostedToolsPayload = async (
   payload: GeminiGenerateContentPayload<TextValue>,
   model: UpstreamModel,
   services: GatewayServices,
-): Promise<Result<GeminiGenerateContentPayload<TextValue>, OperationError<GeminiGenerateContentErrorResponse>>> => {
+): Promise<Result<GeminiGenerateContentPayload<TextValue>, OperationError<GoogleRpcErrorResponse>>> => {
   const prepared = await prepareHostedToolsRequest(payload, model, services);
   if (prepared.kind === 'inactive') return ok(payload);
   if (prepared.kind === 'error') return prepared.error;

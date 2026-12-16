@@ -1,5 +1,5 @@
 import type { GatewayServices } from '../../common/index.ts';
-import { localApiError } from '../../common/lib/openai-errors.ts';
+import { decisionGatewayError } from '../lib/errors.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import {
   defineStep,
@@ -50,7 +50,8 @@ export const createFilterDecisionCandidatesStage = (sourceProtocol: DecisionProt
       if (viable.length === 0) {
         scope.services.dump?.error('gateway');
         return {
-          response: localApiError(
+          response: decisionGatewayError(
+            sourceProtocol,
             400,
             `Model ${req.candidates[0]!.model.id} does not support this decision request: ${reasons.join('; ')}.`,
           ),

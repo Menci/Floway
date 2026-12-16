@@ -23,6 +23,7 @@ import { openaiResponsesWebSocketTurnPipeline } from './chat/openai-responses/we
 import type { CompiledGatewayHttpRoute, GatewayHttpRoute } from './common/index.ts';
 import { openaiCompletionsRoute } from './completions/openai-completions/index.ts';
 import {
+  geminiDecisionsRoute,
   openAiDecisionsRoute,
   typesafeSystemOneRoute,
 } from './decision/index.ts';
@@ -77,6 +78,7 @@ const compileAllDataPlanePipelines = () => ({
     voyageV1Rerank: compileHttpRoute(voyageV1RerankRoute),
     typesafeSystemOne: compileHttpRoute(typesafeSystemOneRoute),
     openAiDecisions: compileHttpRoute(openAiDecisionsRoute),
+    geminiDecisions: compileHttpRoute(geminiDecisionsRoute),
   },
 });
 

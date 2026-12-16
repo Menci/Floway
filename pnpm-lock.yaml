@@ -1916,6 +1916,9 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../../../libs/protocols
+      '@floway-dev/translate':
+        specifier: workspace:*
+        version: link:../../../libs/translate
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime

@@ -38,9 +38,9 @@ export const modelKindsFor = (upstreamKind: UpstreamKind): readonly ModelKind[] 
 // operator confirms or changes it.
 const INITIAL_RERANK_TARGET: RerankTarget = { protocol: 'cohere-v2' };
 
-// A new decision row starts on the System One contract, which most providers
-// serve; the operator changes the dialect when the target speaks OpenAI
-// Decisions. An upstream that knows its own dialect fills the same default in.
+// A new decision row starts on the System One contract. A custom target keeps
+// the operator's dialect choice, and an upstream that knows its own dialect
+// projects it in place of this default.
 const INITIAL_DECISION_TARGET: DecisionTarget = { protocol: 'typesafe-systemone' };
 
 // Everything a model's kind decides about its own shape, for every place that

@@ -3,6 +3,7 @@ import {
   translatedResponseEdge,
   type GatewayServices,
 } from '../../../common/index.ts';
+import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
 import {
   executeImageResponseTranslation,
   IMAGE_EDIT_TARGET_PREFERENCE,
@@ -10,10 +11,7 @@ import {
   imageTargetPicker,
 } from '../../../image/common/index.ts';
 import { prepareOpenAIImagesEditsUploadFromInline } from '../../../image/openai-images/lib/edit-images.ts';
-import {
-  geminiGenerateContentInputError,
-  geminiGenerateContentRpcErrorPayload,
-} from '../lib/errors.ts';
+import { geminiGenerateContentInputError } from '../lib/errors.ts';
 import {
   defineBranch,
   required,
@@ -75,7 +73,7 @@ const resolvePromptSegments = async (
 const emptyScalarImageError = (head: HttpResponseHead) =>
   protocolError(
     502,
-    geminiGenerateContentRpcErrorPayload(502, 'Image upstream response did not contain inline image data.'),
+    geminiRpcErrorPayload(502, 'Image upstream response did not contain inline image data.'),
     head.headers,
   );
 

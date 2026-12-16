@@ -28,6 +28,7 @@ import {
   splitInclusiveInputTokens,
   type BufferedHttpBody,
   type DecodedProtocolError,
+  type GoogleRpcErrorResponse,
   type OpenAIErrorBodyEx,
   type ProtocolStreamError,
   type SseReadableFrame,
@@ -37,7 +38,6 @@ import {
   decodeGeminiGenerateContentError,
   decodeGeminiGenerateContentStream,
   type GeminiGenerateContentCountTokensResult,
-  type GeminiGenerateContentErrorResponse,
   type GeminiGenerateContentPayload,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
@@ -140,12 +140,12 @@ export interface ProtocolOpMap {
   readonly geminiGenerateContent: {
     readonly request: { payload: GeminiGenerateContentPayload<TextValue> };
     readonly response: Stream<GeminiGenerateContentStreamEvent, OperationStreamError>;
-    readonly error: GeminiGenerateContentErrorResponse;
+    readonly error: GoogleRpcErrorResponse;
   };
   readonly geminiGenerateContentCountTokens: {
     readonly request: { payload: GeminiGenerateContentPayload<TextValue> };
     readonly response: GeminiGenerateContentCountTokensResult;
-    readonly error: GeminiGenerateContentErrorResponse;
+    readonly error: GoogleRpcErrorResponse;
   };
   readonly openaiCompletions: {
     readonly request: { payload: OpenAICompletionsPayload };
@@ -180,7 +180,7 @@ export interface ProtocolOpMap {
   readonly decision: {
     readonly request: { payload: CanonicalDecisionRequest };
     readonly response: CanonicalDecisionResponse;
-    readonly error: OpenAIErrorBodyEx | Record<string, unknown>;
+    readonly error: OpenAIErrorBodyEx | GoogleRpcErrorResponse;
   };
   readonly alphaSearch: {
     readonly request: { payload: OpenAIAlphaSearchPayload };

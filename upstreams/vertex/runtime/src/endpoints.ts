@@ -5,14 +5,14 @@ import { splitVertexModelId } from '@floway-dev/upstream-vertex-shared';
 // https://github.com/anthropics/anthropic-sdk-typescript/blob/f48a849913537142498b8d42eb4dd8f9a20196be/packages/vertex-sdk/src/client.ts
 const MULTI_REGIONS = new Set(['us', 'eu']);
 
-const vertexApiBaseUrl = (location: string): string => {
-  if (location === 'global') return 'https://aiplatform.googleapis.com/v1';
-  if (MULTI_REGIONS.has(location)) return `https://aiplatform.${location}.rep.googleapis.com/v1`;
-  return `https://${location}-aiplatform.googleapis.com/v1`;
+const vertexApiBaseUrl = (location: string, version: 'v1' | 'v1beta1'): string => {
+  if (location === 'global') return `https://aiplatform.googleapis.com/${version}`;
+  if (MULTI_REGIONS.has(location)) return `https://aiplatform.${location}.rep.googleapis.com/${version}`;
+  return `https://${location}-aiplatform.googleapis.com/${version}`;
 };
 
-const locationUrl = (config: VertexUpstreamConfig): string =>
-  `${vertexApiBaseUrl(config.location)}/projects/${config.projectId}/locations/${config.location}`;
+const locationUrl = (config: VertexUpstreamConfig, version: 'v1' | 'v1beta1' = 'v1'): string =>
+  `${vertexApiBaseUrl(config.location, version)}/projects/${config.projectId}/locations/${config.location}`;
 
 // `@` separates a Claude model from its snapshot date in Vertex model ids and
 // is a legal path character, so it is sent as written.
@@ -43,3 +43,10 @@ export const vertexAnthropicCountTokensUrl = (config: VertexUpstreamConfig): str
 // https://docs.cloud.google.com/vertex-ai/generative-ai/docs/migrate/openai/auth-and-credentials
 export const vertexOpenAIChatCompletionsUrl = (config: VertexUpstreamConfig): string =>
   `${locationUrl(config)}/endpoints/openapi/chat/completions`;
+
+// The Decisions API is a location-level collection the GenAI SDK reaches under
+// v1beta1, with the model named in the body.
+// https://github.com/googleapis/js-genai/blob/74ac6ca148de5e7fa5f68b415a052e8a596c9234/src/gaos/google-genai.ts#L278-L286
+// https://github.com/googleapis/js-genai/blob/74ac6ca148de5e7fa5f68b415a052e8a596c9234/src/gaos/funcs/decisions-create.ts#L95
+export const vertexDecisionsUrl = (config: VertexUpstreamConfig): string =>
+  `${locationUrl(config, 'v1beta1')}/decisions`;

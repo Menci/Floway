@@ -3,11 +3,9 @@ import {
   type GatewayServices,
   type InboundHttpResponseValue,
 } from '../../common/index.ts';
+import { decisionErrorBody } from '../lib/errors.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import {
-  type HttpRequestBody,
-  openaiErrorBody,
-} from '@floway-dev/protocols/common';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 import {
   parseDecisionRequest,
@@ -45,7 +43,7 @@ export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =
       } catch (error) {
         scope.services.dump?.error('gateway');
         const message = error instanceof Error ? error.message : String(error);
-        return jsonErrorHttpResponse(400, openaiErrorBody(message));
+        return jsonErrorHttpResponse(400, decisionErrorBody(sourceProtocol, 400, message));
       }
 
       return await scope.next({

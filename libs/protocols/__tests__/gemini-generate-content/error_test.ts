@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest';
 
 import {
   decodeGeminiGenerateContentError,
-  googleRpcHttpStatusCode,
 } from '../../src/gemini-generate-content/error.ts';
 
 describe('decodeGeminiGenerateContentError', () => {
@@ -20,12 +19,5 @@ describe('decodeGeminiGenerateContentError', () => {
     expect(decodeGeminiGenerateContentError({ kind: 'text', text: 'html' })).toBeNull();
     expect(decodeGeminiGenerateContentError({ kind: 'bytes', bytes: new Uint8Array([0xff, 0x00]) })).toBeNull();
     expect(decodeGeminiGenerateContentError({ kind: 'none' })).toBeNull();
-  });
-});
-
-describe('googleRpcHttpStatusCode', () => {
-  test('keeps valid HTTP error status codes and falls back to 500 otherwise', () => {
-    expect(googleRpcHttpStatusCode(429)).toBe(429);
-    expect(googleRpcHttpStatusCode(8)).toBe(500);
   });
 });

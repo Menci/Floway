@@ -1,3 +1,4 @@
+import { decisionGatewayError } from '../lib/errors.ts';
 import {
   defineBranch,
   getHeader,
@@ -22,7 +23,9 @@ import {
 // same-dialect passthrough, `renderDecisionResponse` across dialects). A render
 // failure occurs after the valid 2xx response has already been billed, so it
 // throws `UpstreamContractError` to halt failover and preserve upstream headers
-// on the protocol-native 502 response.
+// on the protocol-native 502 response. A prompt the upstream's input policy
+// blocked evaluated no question, so a client on another dialect reads it as a
+// 400 in its own envelope.
 export const createTranslateDecisionStage = (sourceProtocol: DecisionProtocol) =>
   defineBranch({
     name: `gateway:decision:${sourceProtocol}:translate-response`,
@@ -52,6 +55,18 @@ export const createTranslateDecisionStage = (sourceProtocol: DecisionProtocol) =
       const { head, body: canonical } = res.response.value;
       if (sourceProtocol === decisionTarget.protocol) {
         return { ...res, response: operationOk(head, canonical.raw) };
+      }
+
+      if (canonical.blocked !== undefined) {
+        const { reason, message } = canonical.blocked;
+        return {
+          ...res,
+          response: decisionGatewayError(
+            sourceProtocol,
+            400,
+            `The upstream blocked the prompt under its input policy (${reason}${message === undefined ? '' : `: ${message}`}).`,
+          ),
+        };
       }
 
       try {

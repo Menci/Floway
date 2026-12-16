@@ -1,5 +1,5 @@
 import { useTranslation } from '../../i18n/translation';
-import { type DecisionProtocol, DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
+import { DECISION_PROTOCOLS, type DecisionProtocol, DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import type { DecisionTarget } from '@floway-dev/upstream-shared';
 import { Dropdown, Input, TWO_COLUMN_FORM_CLASS } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
@@ -9,6 +9,7 @@ const { Field, Option } = fluentComponents;
 const PROTOCOL_LABELS: Record<DecisionProtocol, string> = {
   'typesafe-systemone': 'System One',
   'openai-decisions': 'OpenAI Decisions',
+  'gemini-decisions': 'Gemini Decisions',
 };
 
 export function DecisionTargetEditor({ onChange, readOnly, value }: {
@@ -26,8 +27,8 @@ export function DecisionTargetEditor({ onChange, readOnly, value }: {
           value={PROTOCOL_LABELS[value.protocol]}
           onOptionSelect={(_, data) => data.optionValue !== undefined && onChange({ ...value, protocol: data.optionValue as DecisionProtocol })}
         >
-          {Object.entries(PROTOCOL_LABELS).map(([protocol, label]) => (
-            <Option key={protocol} value={protocol}>{label}</Option>
+          {DECISION_PROTOCOLS.map(protocol => (
+            <Option key={protocol} value={protocol}>{PROTOCOL_LABELS[protocol]}</Option>
           ))}
         </Dropdown>
       </Field>

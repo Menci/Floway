@@ -2,16 +2,19 @@ import { parseVertexUpstreamSnapshot, type VertexUpstreamConfig } from '../confi
 import {
   vertexAnthropicCountTokensUrl,
   vertexAnthropicMessagesUrl,
+  vertexDecisionsUrl,
   vertexGeminiUrl,
   vertexOpenAIChatCompletionsUrl,
 } from '../endpoints.ts';
 import { vertexAuthenticateRequestStage } from './stages/authenticate-request.ts';
 import { compose, type HttpHeaders } from '@floway-dev/pipeline';
+import { serializeDecisionRequest } from '@floway-dev/translate/decision';
 import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
   protocolOpSpaces,
+  requireDecisionTarget,
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
@@ -191,6 +194,25 @@ export const vertexPipelines = {
       }),
       vertexAuthenticateRequestStage,
       createDecodeProtocolResponseStage('geminiGenerateContentCountTokens'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+
+  decision: compose({
+    name: `vertex:${PROTOCOL_OPS.decision.slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces.decision],
+    request: UPSTREAM_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      buildVertexHttpRequest('decision', ({ model, payload }, config) => ({
+        method: 'POST',
+        url: vertexDecisionsUrl(config),
+        headers: JSON_HEADERS,
+        body: { kind: 'json', value: serializeDecisionRequest(requireDecisionTarget(model).protocol, model.upstreamModelId, payload) },
+      })),
+      vertexAuthenticateRequestStage,
+      createDecodeProtocolResponseStage('decision'),
       readHttpResponseStage,
       sendHttpStage,
     ],

@@ -362,7 +362,9 @@ export const customPipelines = {
         return {
           url: joinBaseAndPath(config.baseUrl, path),
           method: 'POST',
-          headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+          // The Gemini Decisions API takes its key in `x-goog-api-key`.
+          // https://aistudio.google.com/docs/decisions-api#quickstart
+          headers: applyCustomProtocolHeaders(config, decisionTarget.protocol === 'gemini-decisions' ? 'x-goog-api-key' : 'bearer', headers),
           body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
         };
       }),

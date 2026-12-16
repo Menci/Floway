@@ -287,7 +287,7 @@ describe('decisionRequestIncompatibility', () => {
       state: {
         kind: 'json' as const,
         value: { ref: 'img-0' },
-        images: [{ type: 'image' as const, imageUrl: 'data:image/gif;base64,AAAA' }],
+        images: [{ type: 'image' as const, source: { data: 'AAAA', mimeType: 'image/gif' } }],
       },
     };
     const jsonReason = decisionRequestIncompatibility('typesafe-systemone', jsonStateWithBadImage);
@@ -326,4 +326,500 @@ describe('number token fidelity', () => {
     expect(JSON.stringify(renderDecisionResponse('openai-decisions', response))).toContain('"probability":1.0');
   });
 
+});
+
+describe('Gemini Decisions ingress', () => {
+  const geminiRequest = {
+    model: 'gemini-decision-1',
+    input: 'The blue mug I ordered on Monday arrived cracked on Wednesday.',
+    questions: {
+      is_damaged: {
+        type: 'noul',
+        instructions: 'Did the item arrive damaged?',
+        criteria: { true_description: 'The item is broken.', false_description: 'The item is intact.' },
+      },
+      queue: {
+        type: 'choice',
+        instructions: 'Which support queue should handle this message?',
+        criteria: { billing: 'Payment, invoice, or refund questions.', replacements: '', general: 'Product questions.' },
+      },
+      severity: {
+        type: 'score',
+        instructions: 'How severe is the damage?',
+        criteria: ['Cosmetic', 'Workaround available', 'Fully blocked'],
+      },
+    },
+  };
+
+  test('reads the documented request into the canonical form', () => {
+    const { model, request } = parseDecisionRequest('gemini-decisions', geminiRequest);
+    expect(model).toBe('gemini-decision-1');
+    expect(request.sourceProtocol).toBe('gemini-decisions');
+    expect(request.state).toEqual({ kind: 'text', value: 'The blue mug I ordered on Monday arrived cracked on Wednesday.' });
+    expect(request.questions).toEqual([
+      {
+        type: 'noul',
+        name: 'is_damaged',
+        instructions: { kind: 'text', value: 'Did the item arrive damaged?' },
+        criteria: { true: 'The item is broken.', false: 'The item is intact.' },
+      },
+      {
+        type: 'choice',
+        name: 'queue',
+        instructions: { kind: 'text', value: 'Which support queue should handle this message?' },
+        options: [
+          { value: 'billing', description: 'Payment, invoice, or refund questions.' },
+          { value: 'replacements' },
+          { value: 'general', description: 'Product questions.' },
+        ],
+      },
+      {
+        type: 'score',
+        name: 'severity',
+        instructions: { kind: 'text', value: 'How severe is the damage?' },
+        levels: [{ label: 'Cosmetic' }, { label: 'Workaround available' }, { label: 'Fully blocked' }],
+      },
+    ]);
+  });
+
+  test('joins adjacent text blocks and keeps every media block in order', () => {
+    const parsed = parseDecisionRequest('gemini-decisions', {
+      model: 'gemini-decision-1',
+      input: [
+        { type: 'text', text: 'Order ' },
+        { type: 'text', text: '#8821\n' },
+        { type: 'image', data: 'AAAA', mime_type: 'image/png' },
+        { type: 'audio', uri: 'https://example.com/call.mp3', mime_type: 'audio/mpeg' },
+        { type: 'video', uri: 'https://example.com/clip.mp4', mime_type: 'video/mp4' },
+        { type: 'document', data: 'BBBB', mime_type: 'application/pdf' },
+      ],
+      questions: { q: { type: 'noul', instructions: [{ type: 'text', text: 'Is it ' }, { type: 'text', text: 'damaged?' }] } },
+    });
+    expect(parsed.request.state).toEqual({
+      kind: 'parts',
+      parts: [
+        { type: 'text', text: 'Order #8821\n' },
+        { type: 'image', source: { data: 'AAAA', mimeType: 'image/png' } },
+        { type: 'audio', source: { uri: 'https://example.com/call.mp3' } },
+        { type: 'video', source: { uri: 'https://example.com/clip.mp4' } },
+        { type: 'document', source: { data: 'BBBB', mimeType: 'application/pdf' } },
+      ],
+    });
+    expect(parsed.request.questions[0]!.instructions).toEqual({ kind: 'text', value: 'Is it damaged?' });
+  });
+
+  test('reads a single content block as input', () => {
+    const parsed = parseDecisionRequest('gemini-decisions', {
+      model: 'm',
+      input: { type: 'text', text: 'only block' },
+      questions: { q: { type: 'noul', instructions: 'i' } },
+    });
+    expect(parsed.request.state).toEqual({ kind: 'text', value: 'only block' });
+  });
+
+  test('enforces the documented key and count limits', () => {
+    const noul = (instructions: unknown) => ({ type: 'noul', instructions });
+    expect(() => parseDecisionRequest('gemini-decisions', { model: 'm', input: 'x', questions: { 'bad key': noul('i') } })).toThrow();
+    expect(() => parseDecisionRequest('gemini-decisions', { model: 'm', input: 'x', questions: { q: { type: 'noul' } } })).toThrow();
+    expect(() => parseDecisionRequest('gemini-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: { q: { type: 'choice', instructions: 'i', criteria: { ' lead': 'a', ok: 'b' } } },
+    })).toThrow();
+    expect(() => parseDecisionRequest('gemini-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: { q: { type: 'score', instructions: 'i', criteria: ['only one'] } },
+    })).toThrow();
+
+    const levels = Array.from({ length: 255 }, (_, index) => `level ${index}`);
+    const wide = parseDecisionRequest('gemini-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: { q: { type: 'score', instructions: 'i', criteria: levels } },
+    });
+    expect(wide.request.questions[0]).toMatchObject({ levels: levels.map(label => ({ label })) });
+    expect(() => parseDecisionRequest('gemini-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: { q: { type: 'score', instructions: 'i', criteria: [...levels, 'one too many'] } },
+    })).toThrow();
+
+    expect(() => parseDecisionRequest('gemini-decisions', { ...geminiRequest, stream: true })).toThrow();
+    expect(() => parseDecisionRequest('gemini-decisions', { model: 'm', input: [{ type: 'thought', text: 'x' }], questions: { q: noul('i') } })).toThrow();
+    expect(() => parseDecisionRequest('gemini-decisions', { model: 'm', input: '', questions: { q: noul('i') } })).toThrow();
+    expect(() => parseDecisionRequest('gemini-decisions', { model: 'm', input: [{ type: 'image', data: 'AAAA' }], questions: { q: noul('i') } })).toThrow();
+  });
+});
+
+describe('decision request serialization to Gemini', () => {
+
+  test('the Gemini dialect maps a System One request onto input and question criteria', () => {
+    const parsed = parseDecisionRequest('typesafe-systemone', {
+      model: 'jev-1.13',
+      state: { order: { id: '8821' } },
+      questions: {
+        is_bug: { type: 'noul', instructions: 'Is it a bug?', criteria: { true: 'It is a bug.' } },
+        team: { type: 'choice', instructions: 'Team?', criteria: { billing: 'Charges', other: null } },
+        severity: { type: 'score', instructions: 'Severity?', criteria: ['Low', 'High'] },
+      },
+    });
+    expect(serializeDecisionRequest('gemini-decisions', 'gemini-decision-1', parsed.request)).toEqual({
+      model: 'gemini-decision-1',
+      input: { type: 'text', text: '{"order":{"id":"8821"}}' },
+      questions: {
+        is_bug: { type: 'noul', instructions: 'Is it a bug?', criteria: { true_description: 'It is a bug.' } },
+        team: { type: 'choice', instructions: 'Team?', criteria: { billing: 'Charges', other: '' } },
+        severity: { type: 'score', instructions: 'Severity?', criteria: ['Low', 'High'] },
+      },
+    });
+  });
+
+  test('the Gemini dialect renders OpenAI parts as content blocks and typed options as option IDs', () => {
+    const parsed = parseDecisionRequest('openai-decisions', {
+      model: 'gpt-6-luna',
+      input: [{
+        role: 'user',
+        content: [
+          { type: 'input_text', text: 'Inspect this.' },
+          { type: 'input_image', image_url: 'data:image/png;base64,AAAA', detail: 'high' },
+          { type: 'input_image', image_url: 'https://example.com/photo.png' },
+          { type: 'input_json', data: { tier: 'Gold' } },
+        ],
+      }],
+      questions: [
+        { type: 'predicate', name: 'damaged', instructions: [{ type: 'input_text', text: 'Is it ' }, { type: 'input_text', text: 'damaged?' }] },
+        { type: 'choice', name: 'flag', instructions: 'Flag?', choices: [{ value: true }, { value: 'other', description: 'Anything else.' }] },
+      ],
+    });
+    expect(serializeDecisionRequest('gemini-decisions', 'gemini-decision-1', parsed.request)).toEqual({
+      model: 'gemini-decision-1',
+      input: [
+        { type: 'text', text: 'Inspect this.' },
+        { type: 'image', data: 'AAAA', mime_type: 'image/png' },
+        { type: 'image', uri: 'https://example.com/photo.png' },
+        { type: 'text', text: '{"tier":"Gold"}' },
+      ],
+      questions: {
+        damaged: { type: 'noul', instructions: [{ type: 'text', text: 'Is it ' }, { type: 'text', text: 'damaged?' }] },
+        flag: { type: 'choice', instructions: 'Flag?', criteria: { true: '', other: 'Anything else.' } },
+      },
+    });
+  });
+});
+
+describe('decisionRequestIncompatibility across three dialects', () => {
+  const geminiAudio = parseDecisionRequest('gemini-decisions', {
+    model: 'm',
+    input: [
+      { type: 'text', text: 'Call recording.' },
+      { type: 'audio', uri: 'https://example.com/call.mp3', mime_type: 'audio/mpeg' },
+    ],
+    questions: { q: { type: 'noul', instructions: 'Is the caller angry?' } },
+  }).request;
+
+  test('Gemini-only media stays on Gemini', () => {
+    expect(decisionRequestIncompatibility('gemini-decisions', geminiAudio)).toBeNull();
+    expect(decisionRequestIncompatibility('typesafe-systemone', geminiAudio)).toContain('audio evidence cannot reach a System One target');
+    expect(decisionRequestIncompatibility('openai-decisions', geminiAudio)).toContain('audio evidence cannot reach an OpenAI Decisions target');
+  });
+
+  test('Gemini requires instructions and text-only question instructions', () => {
+    const noInstructions = parseDecisionRequest('typesafe-systemone', {
+      model: 'm',
+      state: 's',
+      questions: { q: { type: 'noul', criteria: { true: 'yes' } } },
+    }).request;
+    expect(decisionRequestIncompatibility('gemini-decisions', noInstructions)).toContain('no instructions');
+
+    const imageInstructions = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: [{
+        type: 'predicate',
+        name: 'q',
+        instructions: [{ type: 'input_text', text: 'Compare:' }, { type: 'input_image', image_url: 'data:image/png;base64,AAAA' }],
+      }],
+    }).request;
+    expect(decisionRequestIncompatibility('gemini-decisions', imageInstructions)).toContain('image instructions');
+    expect(decisionRequestIncompatibility('openai-decisions', imageInstructions)).toBeNull();
+  });
+
+  test('a rubric wider than ten levels cannot reach OpenAI Decisions', () => {
+    const parsed = parseDecisionRequest('gemini-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: { q: { type: 'score', instructions: 'i', criteria: Array.from({ length: 11 }, (_, index) => `level ${index}`) } },
+    }).request;
+    expect(decisionRequestIncompatibility('openai-decisions', parsed)).toContain('11 levels');
+    expect(decisionRequestIncompatibility('typesafe-systemone', parsed)).toBeNull();
+    expect(decisionRequestIncompatibility('gemini-decisions', parsed)).toBeNull();
+  });
+
+  test('a typed choice collision blocks both string-keyed dialects', () => {
+    const parsed = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: [{ type: 'choice', name: 'q', instructions: 'i', choices: [{ value: true }, { value: 'true' }] }],
+    }).request;
+    expect(decisionRequestIncompatibility('gemini-decisions', parsed)).toContain('collapse to the same Gemini option ID');
+    expect(() => serializeDecisionRequest('gemini-decisions', 'raw', parsed)).toThrow();
+  });
+});
+
+describe('decision response translation to and from Gemini', () => {
+  const geminiBody = {
+    answers: {
+      is_damaged: { type: 'noul', noul: 0.99, confidence: 0.99 },
+      queue: { type: 'choice', choice: 'billing', confidence: 0.93, probabilities: { billing: 0.95, other: 0.05 } },
+      severity: {
+        type: 'score',
+        score: 1.1,
+        confidence: 0.55,
+        legend: { '0': 'Cosmetic', '2': 'Blocked' },
+        probabilities: { '0': 0.1, '2': 0.9 },
+      },
+    },
+    usage: { total_input_tokens: 1200, total_cached_tokens: 1000, total_output_tokens: 0, total_tokens: 1200 },
+  };
+
+  test('parses the Gemini answers map and its total_* usage', () => {
+    const response = parseDecisionResponse('gemini-decisions', geminiBody);
+    expect(response.answers).toEqual([
+      { type: 'noul', name: 'is_damaged', noul: 0.99 },
+      {
+        type: 'choice',
+        name: 'queue',
+        choice: 'billing',
+        confidence: 0.93,
+        probabilities: [{ value: 'billing', probability: 0.95 }, { value: 'other', probability: 0.05 }],
+      },
+      {
+        type: 'score',
+        name: 'severity',
+        score: 1.1,
+        confidence: 0.55,
+        probabilities: [{ value: 0, label: 'Cosmetic', probability: 0.1 }, { value: 2, label: 'Blocked', probability: 0.9 }],
+        legend: { '0': 'Cosmetic', '2': 'Blocked' },
+      },
+    ]);
+    expect(response.usage).toEqual({ inputTokens: 1200, cachedTokens: 1000, outputTokens: 0 });
+  });
+
+  test('renders a System One response for Gemini with the documented noul confidence', () => {
+    const response = parseDecisionResponse('typesafe-systemone', {
+      model: 'jev-1.13',
+      answers: {
+        is_bug: { type: 'noul', noul: 0.92 },
+        team: { type: 'choice', choice: 'billing', confidence: 0.93, probabilities: { billing: 0.95, other: 0.05 } },
+        sev: {
+          type: 'score',
+          score: 1.1,
+          confidence: 0.55,
+          probabilities: { '0': 0.1, '2': 0.9 },
+          legend: { '0': 'Cosmetic', '2': 'Blocked' },
+        },
+      },
+      usage: { input_tokens: 12, output_tokens: 1 },
+    });
+    expect(renderDecisionResponse('gemini-decisions', response)).toEqual({
+      answers: {
+        is_bug: { type: 'noul', noul: 0.92, confidence: 0.92 },
+        team: { type: 'choice', choice: 'billing', confidence: 0.93, probabilities: { billing: 0.95, other: 0.05 } },
+        sev: {
+          type: 'score',
+          score: 1.1,
+          confidence: 0.55,
+          probabilities: { '0': 0.1, '2': 0.9 },
+          legend: { '0': 'Cosmetic', '2': 'Blocked' },
+        },
+      },
+      usage: { total_input_tokens: 12, total_output_tokens: 1 },
+    });
+  });
+
+  test('a blocked prompt is Gemini-only', () => {
+    const blocked = parseDecisionResponse('gemini-decisions', {
+      answers: {},
+      prompt_feedback: { block_reason: 'safety', block_reason_message: 'Request blocked due to safety violations.' },
+    });
+    expect(blocked.blocked).toEqual({ reason: 'safety', message: 'Request blocked due to safety violations.' });
+    expect(renderDecisionResponse('gemini-decisions', blocked)).toEqual({
+      answers: {},
+      prompt_feedback: { block_reason: 'safety', block_reason_message: 'Request blocked due to safety violations.' },
+    });
+    expect(() => renderDecisionResponse('typesafe-systemone', blocked)).toThrow();
+    expect(() => renderDecisionResponse('openai-decisions', blocked)).toThrow();
+  });
+
+  test('Gemini cannot express a refusal', () => {
+    const response = parseDecisionResponse('openai-decisions', { answers: [{ type: 'refusal', name: 'private' }] });
+    expect(() => renderDecisionResponse('gemini-decisions', response)).toThrow();
+  });
+
+  test('a raw-number parse keeps a probability lexeme through a Gemini render', () => {
+    const body = parseJSONWithRawNumbers('{"answers":{"q":{"type":"noul","noul":1.0,"confidence":1.0}}}') as Record<string, unknown>;
+    const response = parseDecisionResponse('gemini-decisions', body);
+    expect(JSON.stringify(renderDecisionResponse('gemini-decisions', response))).toContain('"noul":1.0');
+  });
+});
+
+describe('cross-dialect fidelity', () => {
+  test('a System One image instruction is a content mix for OpenAI and inexpressible for Gemini', () => {
+    const request = parseDecisionRequest('typesafe-systemone', {
+      model: 'm',
+      state: 'hello',
+      assets: { photo: { type: 'image', format: 'png', data_base64: 'AAAA' } },
+      questions: { q: { type: 'noul', instructions: 'photo' } },
+    }).request;
+    expect(decisionRequestIncompatibility('gemini-decisions', request)).toContain('image instructions');
+    expect(serializeDecisionRequest('openai-decisions', 'raw', request)).toMatchObject({
+      questions: [{ type: 'predicate', name: 'q', instructions: [{ type: 'input_image', image_url: 'data:image/png;base64,AAAA' }] }],
+    });
+  });
+
+  test('a System One asset referenced from criteria cannot leave System One', () => {
+    const request = parseDecisionRequest('typesafe-systemone', {
+      model: 'm',
+      state: 'hello',
+      assets: { thumb: { type: 'image', format: 'png', data_base64: 'AAAA' } },
+      questions: { q: { type: 'choice', instructions: 'Which?', criteria: { up: 'thumb', down: 'no' } } },
+    }).request;
+    expect(request.uncarriedAssetReferences).toEqual([{ question: 'q', reference: 'thumb' }]);
+    expect(decisionRequestIncompatibility('typesafe-systemone', request)).toBeNull();
+    expect(decisionRequestIncompatibility('openai-decisions', request)).toContain('references the image asset "thumb"');
+    expect(decisionRequestIncompatibility('gemini-decisions', request)).toContain('references the image asset "thumb"');
+  });
+
+  test('a structured System One instruction reaches OpenAI as its JSON text', () => {
+    const request = parseDecisionRequest('typesafe-systemone', {
+      model: 'm',
+      state: 's',
+      questions: { q: { type: 'noul', instructions: { rule: 'be strict' } } },
+    }).request;
+    expect(serializeDecisionRequest('openai-decisions', 'raw', request)).toMatchObject({
+      questions: [{ type: 'predicate', name: 'q', instructions: '{"rule":"be strict"}' }],
+    });
+  });
+
+  test('noul criteria cannot reach OpenAI Decisions', () => {
+    const request = parseDecisionRequest('gemini-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: { q: { type: 'noul', instructions: 'Is it a defect?', criteria: { true_description: 'broken', false_description: 'preference' } } },
+    }).request;
+    expect(decisionRequestIncompatibility('openai-decisions', request)).toContain('defines noul criteria');
+    expect(decisionRequestIncompatibility('typesafe-systemone', request)).toBeNull();
+  });
+
+  test('an OpenAI level description travels with its label as a structured level', () => {
+    const request = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: [{ type: 'score', name: 'sev', instructions: 'How severe?', levels: [{ label: 'low', description: 'nothing happens' }, { label: 'high' }] }],
+    }).request;
+    expect(serializeDecisionRequest('typesafe-systemone', 'raw', request)).toMatchObject({
+      questions: { sev: { criteria: [{ label: 'low', description: 'nothing happens' }, 'high'] } },
+    });
+    expect(serializeDecisionRequest('gemini-decisions', 'raw', request)).toMatchObject({
+      questions: { sev: { criteria: ['{"label":"low","description":"nothing happens"}', 'high'] } },
+    });
+  });
+
+  test('a parameterized data URL keeps its media type and a non-base64 one is refused', () => {
+    const request = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png;charset=utf-8;base64,AAAA' }] }],
+      questions: [{ type: 'predicate', name: 'q', instructions: 'i' }],
+    }).request;
+    expect(serializeDecisionRequest('gemini-decisions', 'raw', request)).toMatchObject({
+      input: [{ type: 'image', data: 'AAAA', mime_type: 'image/png' }],
+    });
+    expect(() => parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png,raw' }] }],
+      questions: [{ type: 'predicate', name: 'q', instructions: 'i' }],
+    })).toThrow();
+  });
+
+  test('a non-HTTP image URI cannot reach a Gemini target', () => {
+    const request = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'gs://bucket/photo.png' }] }],
+      questions: [{ type: 'predicate', name: 'q', instructions: 'i' }],
+    }).request;
+    expect(decisionRequestIncompatibility('gemini-decisions', request)).toContain('cannot reach a Gemini Decisions target');
+  });
+
+  test('the Gemini target applies the key and non-empty rules Gemini enforces', () => {
+    const incompatibility = (request: unknown) =>
+      decisionRequestIncompatibility('gemini-decisions', parseDecisionRequest('typesafe-systemone', request).request);
+    expect(incompatibility({ model: 'm', state: 's', questions: { 'Is it damaged?': { type: 'noul', instructions: 'i' } } })).toContain('is not a Gemini question key');
+    expect(incompatibility({ model: 'm', state: 's', questions: { q: { type: 'choice', instructions: 'i', criteria: { ' lead': 'a', ok: 'b' } } } })).toContain('is not a Gemini option ID');
+    expect(incompatibility({ model: 'm', state: 's', questions: { q: { type: 'score', instructions: 'i', criteria: ['', 'high'] } } })).toContain('empty level');
+    expect(incompatibility({ model: 'm', state: '', questions: { q: { type: 'noul', instructions: 'i' } } })).toContain('empty text input');
+  });
+
+  test('an option or answer keyed __proto__ survives every dialect', () => {
+    const request = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: 'x',
+      questions: [{ type: 'choice', name: 'q', instructions: 'i', choices: [{ value: '__proto__', description: 'a' }, { value: 'b', description: 'c' }] }],
+    }).request;
+    for (const protocol of ['typesafe-systemone', 'gemini-decisions'] as const) {
+      const wire = serializeDecisionRequest(protocol, 'raw', request) as { questions: { q: { criteria: object } } };
+      expect(Object.keys(wire.questions.q.criteria)).toEqual(['__proto__', 'b']);
+    }
+
+    const body = parseJSONWithRawNumbers('{"answers":{"__proto__":{"type":"noul","noul":0.5,"confidence":0.5},"q":{"type":"noul","noul":0.5,"confidence":0.5}}}') as Record<string, unknown>;
+    const answers = renderDecisionResponse('typesafe-systemone', parseDecisionResponse('gemini-decisions', body)).answers as object;
+    expect(Object.keys(answers)).toEqual(['__proto__', 'q']);
+  });
+
+  test('a probability map keeps every source number token and rejects a non-number', () => {
+    const body = parseJSONWithRawNumbers('{"answers":{"sev":{"type":"score","score":1.10,"confidence":0.55,"legend":{"0":"a","1":"b"},"probabilities":{"0":0.0,"1":1.0}}}}') as Record<string, unknown>;
+    const response = parseDecisionResponse('gemini-decisions', body);
+    expect(JSON.stringify(renderDecisionResponse('typesafe-systemone', response))).toContain('"probabilities":{"0":0.0,"1":1.0}');
+    expect(JSON.stringify(renderDecisionResponse('openai-decisions', response)))
+      .toContain('"probabilities":[{"value":0,"label":"a","probability":0.0},{"value":1,"label":"b","probability":1.0}]');
+    expect(() => parseDecisionResponse('gemini-decisions', {
+      answers: { q: { type: 'choice', choice: 'a', confidence: 0.5, probabilities: { a: 'x' } } },
+    })).toThrow();
+  });
+
+  test('a Gemini score answer must carry its legend', () => {
+    const score = { type: 'score', score: 1, confidence: 0.5, probabilities: { '0': 1 } };
+    expect(() => parseDecisionResponse('gemini-decisions', { answers: { q: score } })).toThrow();
+    expect(parseDecisionResponse('typesafe-systemone', { answers: { q: score } }).answers).toHaveLength(1);
+  });
+
+  test('the derived noul confidence is the decimal complement', () => {
+    const response = parseDecisionResponse('typesafe-systemone', { answers: { q: { type: 'noul', noul: 0.07 } } });
+    expect(renderDecisionResponse('gemini-decisions', response)).toEqual({
+      answers: { q: { type: 'noul', noul: 0.07, confidence: 0.93 } },
+    });
+  });
+
+  test('a blocked prompt cannot carry answers', () => {
+    expect(() => parseDecisionResponse('gemini-decisions', {
+      answers: { q: { type: 'noul', noul: 0.5, confidence: 0.5 } },
+      prompt_feedback: { block_reason: 'safety' },
+    })).toThrow();
+  });
+
+  test('each dialect reads only its own usage names, and System One keeps its cached details', () => {
+    expect(parseDecisionResponse('typesafe-systemone', { answers: {}, usage: { total_input_tokens: 5 } }).usage).toEqual({});
+    expect(parseDecisionResponse('gemini-decisions', { answers: {}, usage: { input_tokens: 5 } }).usage).toEqual({});
+    expect(parseDecisionResponse('typesafe-systemone', {
+      answers: {},
+      usage: { input_tokens: 1200, input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 100 }, output_tokens: 1 },
+    }).usage).toEqual({ inputTokens: 1200, cachedTokens: 1000, cacheWriteTokens: 100, outputTokens: 1 });
+  });
+
+  test('the derived noul confidence stays finite for an extremely small probability', () => {
+    const response = parseDecisionResponse('typesafe-systemone', { answers: { q: { type: 'noul', noul: 1e-320 } } });
+    expect(renderDecisionResponse('gemini-decisions', response)).toEqual({
+      answers: { q: { type: 'noul', noul: 1e-320, confidence: 1 } },
+    });
+  });
 });

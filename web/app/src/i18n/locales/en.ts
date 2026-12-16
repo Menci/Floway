@@ -1200,6 +1200,7 @@ const en = {
         voyageRerank: 'Voyage Rerank',
         typesafeSystemOne: 'System One decisions',
         openAiDecisions: 'OpenAI Decisions',
+        geminiDecisions: 'Gemini Decisions',
         codexSearch: 'Codex alpha search',
       },
     },

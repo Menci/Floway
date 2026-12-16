@@ -1,13 +1,16 @@
 import type { IRErrorPayload } from '../../../ir/output/error.ts';
 import { errorDetailsOf } from '../../../shared/api-error.ts';
 import { isContextExceededError } from '../../../shared/context-window-error.ts';
-import { geminiGenerateContentStatusForHttpStatus, type GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/gemini-generate-content';
+import {
+  googleRpcStatusForHttpStatus,
+  type GoogleRpcErrorResponse,
+} from '@floway-dev/protocols/common';
 
 /**
  * HTTP failures supply an upstream status; streaming failures derive a code from the error kind.
  * Context overflow selects our local 400 code.
  */
-export const geminiGenerateContentErrorFromIR = (error: IRErrorPayload, httpStatus?: number): GeminiGenerateContentErrorResponse['error'] => {
+export const geminiGenerateContentErrorFromIR = (error: IRErrorPayload, httpStatus?: number): GoogleRpcErrorResponse['error'] => {
   const details = errorDetailsOf(error, ['message']);
   // Preserve unmodeled diagnostic fields in a chosen Struct Any inside details.
   // https://protobuf.dev/reference/protobuf/google.protobuf/#struct
@@ -23,5 +26,5 @@ export const geminiGenerateContentErrorFromIR = (error: IRErrorPayload, httpStat
           : error.type === 'permission_error' ? 403
             : error.type === 'not_found_error' ? 404
               : error.type === 'overloaded_error' ? 503 : 500;
-  return { code, status: geminiGenerateContentStatusForHttpStatus(code) ?? 'UNKNOWN', message: error.message, ...extension };
+  return { code, status: googleRpcStatusForHttpStatus(code) ?? 'UNKNOWN', message: error.message, ...extension };
 };

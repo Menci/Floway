@@ -3,10 +3,8 @@ import {
   createEncodeInboundProtocolResponseStage,
   type GatewayServices,
 } from '../../../common/index.ts';
-import {
-  internalGeminiGenerateContentErrorPayload,
-  renderGeminiGenerateContentError,
-} from '../lib/errors.ts';
+import { internalGeminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
+import { renderGeminiGenerateContentError } from '../lib/errors.ts';
 import {
   eventFrame,
   sseRawFrame,
@@ -29,7 +27,7 @@ const encodeGeminiSseFailure = (
   error: unknown,
   dump: GatewayServices['dump'],
 ): SseWritableFrame => {
-  const payload = internalGeminiGenerateContentErrorPayload(500, toInternalDebugError(error));
+  const payload = internalGeminiRpcErrorPayload(500, toInternalDebugError(error));
   const frame = eventFrame<GeminiGenerateContentStreamEvent>(payload);
   dump?.frame(frame);
   return geminiGenerateContentProtocolFrameToSSEFrame(frame)!;

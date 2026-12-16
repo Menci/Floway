@@ -3,7 +3,7 @@ import {
   type GatewayServices,
   type InboundHttpResponseValue,
 } from '../../../../common/index.ts';
-import { geminiGenerateContentRpcErrorPayload } from '../../lib/errors.ts';
+import { geminiRpcErrorPayload } from '../../../../common/lib/gemini-errors.ts';
 import { parseGeminiJsonObjectBody } from '../../lib/parse-http.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
@@ -58,7 +58,7 @@ export const parseGeminiGenerateContentCountTokensHttpStage = defineStep({
     const bodyParsed = parseGeminiJsonObjectBody(rawBody);
     if (!bodyParsed.ok) {
       scope.services.dump?.error('gateway');
-      const errorPayload = geminiGenerateContentRpcErrorPayload(400, bodyParsed.message);
+      const errorPayload = geminiRpcErrorPayload(400, bodyParsed.message);
       return jsonErrorHttpResponse(errorPayload.error.code, errorPayload);
     }
 

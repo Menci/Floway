@@ -23,18 +23,18 @@ import {
 import {
   doneFrame,
   eventFrame,
+  googleRpcHttpStatusCode,
   isImageMediaType,
   mediaTypeEssence,
+  type GoogleRpcErrorResponse,
   type ProtocolFrame,
   type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   createGeminiGenerateContentEventAccumulator,
   geminiGenerateContentPartKind,
-  googleRpcHttpStatusCode,
   isGeminiGenerateContentErrorEvent,
   type GeminiGenerateContentCandidate,
-  type GeminiGenerateContentErrorResponse,
   type GeminiGenerateContentImageConfig,
   type GeminiGenerateContentImageOutputOptions,
   type GeminiGenerateContentModalityTokenCount,
@@ -659,7 +659,7 @@ export const readGeminiGenerateContentImageError = (body: unknown): IRErrorPaylo
 export const writeGeminiGenerateContentImageError = (
   error: IRErrorPayload,
   status: number,
-): { readonly status: number; readonly body: GeminiGenerateContentErrorResponse } => {
+): { readonly status: number; readonly body: GoogleRpcErrorResponse } => {
   const restated = geminiGenerateContentErrorFromIR(error, status);
   return { status: restated.code, body: { error: restated } };
 };
