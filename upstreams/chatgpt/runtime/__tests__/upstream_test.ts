@@ -110,6 +110,18 @@ describe('chatgptUpstreamRegistration', () => {
     expect(models[1].upstreamData).toEqual({ useResponsesLite: true });
     expect(models[2]).toMatchObject({ kind: 'image', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } });
     expect(models[0].options.openaiResponsesStore).toBe('force-false');
+    expect(models[0].options.openaiResponsesWebSearch).toBe('native');
+    expect(models[1].options.openaiResponsesWebSearch).toBe('shim');
+  });
+
+  test.each(['native', 'shim'] as const)('respects an explicit %s web search mode on both Responses variants', async mode => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(modelsResponse());
+    const models = await chatgptUpstreamRegistration.getModels(
+      { ...baseRecord, optionOverrides: { openaiResponsesWebSearch: mode } },
+      { fetcher: directFetcher, repo: runtimeRepo },
+    );
+    expect(models[0].options.openaiResponsesWebSearch).toBe(mode);
+    expect(models[1].options.openaiResponsesWebSearch).toBe(mode);
   });
 
   test('getModels mints an access token when none is cached, then fetches the catalog', async () => {
