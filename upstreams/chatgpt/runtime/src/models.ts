@@ -260,6 +260,13 @@ export const getChatGPTModels = async (
   assertChatGPTUpstreamState(record.state);
   const accountIdentity = record.config.accounts[0];
   const resolvedOptions = resolveEffectiveOptions(CHATGPT_DEFAULT_OPTIONS, [record.optionOverrides]);
+  // Lite accepts client-executed tool schemas. Default hosted search to Floway's
+  // shim while keeping an explicit upstream search mode authoritative.
+  // https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/core/src/tools/spec_plan.rs#L931-L941
+  const liteOptions = resolveEffectiveOptions(CHATGPT_DEFAULT_OPTIONS, [
+    { openaiResponsesWebSearch: 'shim' },
+    record.optionOverrides,
+  ]);
   const { fetcher, repo } = options;
 
   // A model-list refresh is the first thing a brand-new ChatGPT upstream does,
@@ -308,7 +315,7 @@ export const getChatGPTModels = async (
   // Surface every model the upstream returns, including ones whose ChatGPT-side
   // `visibility` is `hide` (e.g. codex-auto-review). Operators can still
   // dispatch to them through Floway and toggle them per-upstream as needed.
-  const models = raw.map(r => chatgptRawToUpstreamModel(r, resolvedOptions));
+  const models = raw.map(r => chatgptRawToUpstreamModel(r, r.use_responses_lite ? liteOptions : resolvedOptions));
   if (chatgptPlanSupportsImages(access.planType ?? accountIdentity.planType ?? undefined)) {
     models.push(chatgptImageUpstreamModel(resolvedOptions));
   }
