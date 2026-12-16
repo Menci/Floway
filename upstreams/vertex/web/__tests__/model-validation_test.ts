@@ -64,6 +64,13 @@ describe('Vertex AI manual model validation', () => {
     ]);
 
     expect(validateVertexManualModel(
+      { upstreamModelId: 'gemini-decision-1', kind: 'decision', endpoints: { decision: {} }, decisionTarget: { protocol: 'gemini-decisions' } },
+      true,
+    )).toEqual([
+      { field: 'decisionTarget', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionTargetUnexpected' },
+    ]);
+
+    expect(validateVertexManualModel(
       { upstreamModelId: 'google/gemini-2.5-pro', kind: 'chat', endpoints: { anthropicMessages: {} } },
       true,
     )).toEqual([

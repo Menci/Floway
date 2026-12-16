@@ -742,6 +742,15 @@ describe('cross-dialect fidelity', () => {
     })).toThrow();
   });
 
+  test('a non-HTTP image URI cannot reach a Gemini target', () => {
+    const request = parseDecisionRequest('openai-decisions', {
+      model: 'm',
+      input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'gs://bucket/photo.png' }] }],
+      questions: [{ type: 'predicate', name: 'q', instructions: 'i' }],
+    }).request;
+    expect(decisionRequestIncompatibility('gemini-decisions', request)).toContain('cannot reach a Gemini Decisions target');
+  });
+
   test('the Gemini target applies the key and non-empty rules Gemini enforces', () => {
     const incompatibility = (request: unknown) =>
       decisionRequestIncompatibility('gemini-decisions', parseDecisionRequest('typesafe-systemone', request).request);
@@ -798,8 +807,19 @@ describe('cross-dialect fidelity', () => {
     })).toThrow();
   });
 
-  test('each dialect reads only its own usage names', () => {
+  test('each dialect reads only its own usage names, and System One keeps its cached details', () => {
     expect(parseDecisionResponse('typesafe-systemone', { answers: {}, usage: { total_input_tokens: 5 } }).usage).toEqual({});
     expect(parseDecisionResponse('gemini-decisions', { answers: {}, usage: { input_tokens: 5 } }).usage).toEqual({});
+    expect(parseDecisionResponse('typesafe-systemone', {
+      answers: {},
+      usage: { input_tokens: 1200, input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 100 }, output_tokens: 1 },
+    }).usage).toEqual({ inputTokens: 1200, cachedTokens: 1000, cacheWriteTokens: 100, outputTokens: 1 });
+  });
+
+  test('the derived noul confidence stays finite for an extremely small probability', () => {
+    const response = parseDecisionResponse('typesafe-systemone', { answers: { q: { type: 'noul', noul: 1e-320 } } });
+    expect(renderDecisionResponse('gemini-decisions', response)).toEqual({
+      answers: { q: { type: 'noul', noul: 1e-320, confidence: 1 } },
+    });
   });
 });

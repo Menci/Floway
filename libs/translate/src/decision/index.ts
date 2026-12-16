@@ -1,11 +1,12 @@
 import { parseJsonNumber, readFiniteJsonNumber, type JsonNumber } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 
-// A decision request carries evidence and typed questions. Every dialect can
-// hold text, JSON, and images, so the canonical form keeps all three; Gemini
-// Decisions also reads audio, video, and documents, which it alone can
-// express. A System One target additionally gates images behind a vendor
-// header this gateway sends only through a custom upstream's ingress rules.
+// A decision request carries evidence and typed questions. OpenAI Decisions
+// and System One hold text, JSON, and images, and Gemini Decisions holds text
+// and images with structured JSON sent as text; the canonical form keeps text,
+// JSON, and images, and Gemini alone also reads audio, video, and documents. A
+// System One target additionally gates images behind a vendor header this
+// gateway sends only through a custom upstream's ingress rules.
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
 // https://docs.typesafe.ai/images
 // https://aistudio.google.com/docs/decisions-api#input
@@ -20,9 +21,8 @@ interface DecisionJsonPart {
 }
 
 // Inline bytes name their media type, which a data URL and a System One asset
-// both need; a URI stands for itself. Each dialect's own hint for how much
-// detail to spend on a medium stays in the wire body, since no two dialects
-// define the same one.
+// both need. Each dialect's own hint for how much detail to spend on a medium
+// stays in `raw`, since no two dialects define the same one.
 type DecisionMediaSource = { data: string; mimeType: string } | { uri: string };
 
 interface DecisionMediaPart {
@@ -143,7 +143,7 @@ interface DecisionChoiceAnswer {
   type: 'choice';
   name: string;
   choice: string | boolean;
-  // Both dialects mark these required on a Choice answer.
+  // Every dialect marks these required on a Choice answer.
   confidence: JsonNumber;
   // One entry per supplied option, summing to 1.
   probabilities: readonly { value: string | boolean; probability: JsonNumber }[];
@@ -153,10 +153,10 @@ interface DecisionScoreAnswer {
   type: 'score';
   name: string;
   score: JsonNumber;
-  // Both dialects mark these required on a Score answer.
+  // Every dialect marks these required on a Score answer.
   confidence: JsonNumber;
-  // Level label keyed by level number. Every System One answer carries it; the
-  // OpenAI shape has no separate legend and inlines each label instead.
+  // Level label keyed by level number. Every System One and Gemini answer
+  // carries it; the OpenAI shape inlines each label instead.
   // System One echoes each level's criteria value verbatim, so a structured
   // criteria comes back structured.
   legend?: Record<string, DecisionEntry>;
@@ -181,9 +181,8 @@ export interface CanonicalDecisionResponse {
   model?: string;
   answers: readonly DecisionAnswer[];
   // The upstream's input policy rejected the prompt, so it evaluated no
-  // question. Only Gemini Decisions has this answer-less response: its guide
-  // answers a blocked prompt with an HTTP 400 error, and its reference
-  // documents `prompt_feedback.block_reason` as the in-body signal.
+  // question. Only Gemini Decisions reports this in the body, as
+  // `prompt_feedback.block_reason`.
   // https://aistudio.google.com/api-reference/decisions#Resource:PromptFeedback
   // https://aistudio.google.com/docs/decisions-api#request
   blocked?: { reason: string; message?: string };
@@ -246,7 +245,6 @@ const typesafeSystemOneAssetImage = (reference: string, assets: unknown): Decisi
   return { type: 'image', source: { data, mimeType: `image/${format === 'jpg' ? 'jpeg' : format}` } };
 };
 
-// Every asset a value references, in encounter order.
 const walkAssetImages = (value: unknown, assets: unknown, visit: (reference: string, image: DecisionMediaPart) => void): void => {
   if (typeof value === 'string') {
     const image = typesafeSystemOneAssetImage(value, assets);
@@ -257,7 +255,7 @@ const walkAssetImages = (value: unknown, assets: unknown, visit: (reference: str
   if (isRecord(value)) { for (const item of Object.values(value)) walkAssetImages(item, assets, visit); }
 };
 
-// The images a structured value references, deduplicated.
+// One image per distinct reference.
 const collectAssetImages = (value: unknown, assets: unknown): DecisionMediaPart[] => {
   const found: DecisionMediaPart[] = [];
   const seen = new Set<string>();
@@ -280,8 +278,8 @@ const systemOneImageFormat = (mimeType: string): 'png' | 'jpg' | undefined => {
   return subtype === 'png' ? 'png' : subtype === 'jpeg' || subtype === 'jpg' ? 'jpg' : undefined;
 };
 
-// Inline PNG or JPEG bytes become a System One asset. A URI has no asset
-// form — the contract holds images by value only.
+// System One holds images by value only: inline PNG or JPEG bytes become an
+// asset, and a URI has no asset form.
 const systemOneAsset = (part: DecisionMediaPart, index: number): SystemOneImageAssetResult => {
   if (part.type !== 'image') return { ok: false, reason: `${part.type} evidence cannot reach a System One target` };
   if (!('data' in part.source)) {
@@ -299,8 +297,9 @@ const systemOneAsset = (part: DecisionMediaPart, index: number): SystemOneImageA
 const isImageDetail = (value: unknown): value is 'low' | 'high' | 'auto' | 'original' =>
   value === 'low' || value === 'high' || value === 'auto' || value === 'original';
 
-// OpenAI takes a base64 data URL or a publicly accessible HTTP(S) URL; file
-// IDs and other URI schemes are not supported.
+// OpenAI's image contract allows a base64 data URL or a publicly accessible
+// HTTP(S) URL; cross-dialect serialization enforces that subset, and file IDs
+// and other URI schemes are not supported.
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
 const openAIImageSource = (imageUrl: string, field: string): DecisionMediaSource => {
   if (!imageUrl.startsWith('data:')) return { uri: imageUrl };
@@ -486,7 +485,7 @@ const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisio
     raw: value,
     state,
     questions,
-    ...(uncarried.length === 0 ? {} : { uncarriedAssetReferences: uncarried }),
+    uncarriedAssetReferences: uncarried,
   };
 };
 
@@ -556,7 +555,7 @@ const parseOpenAIDecisionsRequest = (value: Record<string, unknown>): CanonicalD
 const GEMINI_TOP_LEVEL_FIELDS = new Set(['model', 'input', 'questions']);
 
 // Question keys are caller-chosen identifiers the model never sees.
-// https://aistudio.google.com/docs/decisions-api#limits
+// https://aistudio.google.com/docs/decisions-api#request
 const GEMINI_QUESTION_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 
 const isGeminiMediaType = (value: unknown): value is DecisionMediaPart['type'] =>
@@ -625,7 +624,7 @@ const geminiInputState = (input: unknown): DecisionState => {
     else parts.push({ type: 'text', text });
   }
   const only = parts[0];
-  if (parts.length === 1 && only?.type === 'text') {
+  if (parts.length === 1 && only.type === 'text') {
     if (only.text === '') throw new Error('input must not be empty');
     return { kind: 'text', value: only.text };
   }
@@ -633,7 +632,7 @@ const geminiInputState = (input: unknown): DecisionState => {
 };
 
 // Instructions are text only, and at least one content block is required.
-// https://aistudio.google.com/docs/decisions-api#request
+// https://aistudio.google.com/api-reference/decisions#Resource:Question
 const geminiInstructions = (value: unknown, field: string): string => {
   if (value === undefined || value === null) throw new Error(`${field} is required`);
   if (typeof value === 'string') return value;
@@ -660,6 +659,7 @@ const geminiChoiceOptions = (value: unknown, field: string): readonly DecisionCh
     if (!isGeminiOptionKey(key)) throw new Error(`${field} key ${JSON.stringify(key)} is not a Gemini option ID`);
     if (typeof description !== 'string') throw new Error(`${field}.${key} must be a string`);
     // An empty description states that the option ID explains itself.
+    // https://aistudio.google.com/docs/decisions-api#choice
     return description === '' ? { value: key } : { value: key, description };
   });
   return bounded(options, field, CHOICE_OPTION_MIN, CHOICE_OPTION_MAX);
@@ -742,8 +742,6 @@ const typesafeSystemOneCarrier = (): SystemOneCarrier => {
   };
 };
 
-// A content mix is lowered into assets; structured instructions are data the
-// model reads as given.
 const typesafeSystemOneInstructionsValue = (instructions: DecisionInstructions, carrier: SystemOneCarrier): unknown => {
   if (instructions.kind === 'text') return instructions.value;
   if (instructions.kind === 'json') return instructions.value;
@@ -782,8 +780,6 @@ const serializeSystemOne = (model: string, request: CanonicalDecisionRequest): R
       }];
     }
     if (question.type === 'choice') {
-      const collision = choiceKeyCollision(question, 'System One label');
-      if (collision !== null) throw new Error(collision);
       return [question.name, {
         type: 'choice',
         ...instructions,
@@ -826,8 +822,7 @@ const openAIContentParts = (parts: readonly DecisionContentPart[]): readonly Rec
     return { type: 'input_image', image_url: openAIImageUrl(part, index) };
   });
 
-// A content mix becomes OpenAI parts; a structured instruction has no OpenAI
-// form, so it is sent as its JSON text.
+// A structured instruction has no OpenAI form, so it is sent as its JSON text.
 const openAIInstructionsValue = (instructions: DecisionInstructions): unknown => {
   if (instructions.kind === 'text') return instructions.value;
   if (instructions.kind === 'json') return JSON.stringify(instructions.value);
@@ -982,8 +977,6 @@ const serializeGeminiDecisions = (model: string, request: CanonicalDecisionReque
       return [question.name, { type: 'noul', instructions, ...(criteria === undefined ? {} : { criteria }) }];
     }
     if (question.type === 'choice') {
-      const collision = choiceKeyCollision(question, 'Gemini option ID');
-      if (collision !== null) throw new Error(collision);
       return [question.name, {
         type: 'choice',
         instructions,
@@ -1037,6 +1030,15 @@ export const decisionRequestIncompatibility = (
       return `the request has ${request.questions.length} questions, and Gemini Decisions allows at most ${GEMINI_QUESTION_MAX}`;
     }
     if (request.state.kind === 'text' && request.state.value === '') return 'empty text input cannot reach a Gemini Decisions target';
+    // A Gemini media block carries either inline bytes or a URI. The
+    // canonical URI form comes from an OpenAI image URL, which accepts HTTP(S)
+    // URLs and files, and only the former is a Gemini-acceptable URI.
+    for (const part of stateParts(request.state)) {
+      if (part.type === 'text' || part.type === 'json' || !('uri' in part.source)) continue;
+      if (!/^https?:\/\//i.test(part.source.uri)) {
+        return `${part.type} URI ${JSON.stringify(part.source.uri)} cannot reach a Gemini Decisions target`;
+      }
+    }
     for (const question of request.questions) {
       if (!GEMINI_QUESTION_KEY.test(question.name)) return `question name ${JSON.stringify(question.name)} is not a Gemini question key`;
       if (question.instructions === undefined) return geminiMissingInstructions(question);
@@ -1080,8 +1082,6 @@ export const serializeDecisionRequest = (protocol: DecisionProtocol, model: stri
 
 // --- response parsing -----------------------------------------------------
 
-const optionalNumber = (value: unknown): number | undefined => readFiniteJsonNumber(value);
-
 // `Object.fromEntries` defines each key as its own property, so a key such as
 // `__proto__` survives instead of reaching the inherited setter.
 const requiredNumberRecord = (value: unknown, field: string): Record<string, JsonNumber> => {
@@ -1102,13 +1102,13 @@ const legendEntry = (legend: Record<string, DecisionEntry> | undefined, level: s
 // required on Choice and Score answers, so a missing one is a broken response
 // rather than an answer without detail; Gemini marks `confidence` required on
 // a Noul answer too, where the canonical form has no place for it, and marks
-// `legend` required on a Score answer. System One also carries a separate
-// `legend`; the OpenAI shape inlines each label instead.
+// `legend` required on a Score answer. System One also carries it; the OpenAI
+// shape inlines each label instead.
 // https://aistudio.google.com/api-reference/decisions#Resource:Answer
-const mapAnswer = (name: string, value: unknown, required: { readonly noulConfidence: boolean; readonly legend: boolean }): DecisionAnswer => {
+const mapAnswer = (name: string, value: unknown, protocol: 'typesafe-systemone' | 'gemini-decisions'): DecisionAnswer => {
   if (!isRecord(value)) throw new Error(`answers.${name} must be an object`);
   if (value.type === 'noul') {
-    if (required.noulConfidence) finiteNumber(value.confidence, `answers.${name}.confidence`);
+    if (protocol === 'gemini-decisions') finiteNumber(value.confidence, `answers.${name}.confidence`);
     return { type: 'noul', name, noul: finiteNumber(value.noul, `answers.${name}.noul`) };
   }
   const confidence = finiteNumber(value.confidence, `answers.${name}.confidence`);
@@ -1125,8 +1125,8 @@ const mapAnswer = (name: string, value: unknown, required: { readonly noulConfid
   }
   if (value.type === 'score') {
     const score = finiteNumber(value.score, `answers.${name}.score`);
-    if (required.legend && !isRecord(value.legend)) throw new Error(`answers.${name}.legend must be an object`);
     const legend = entryRecord(value.legend);
+    if (protocol === 'gemini-decisions' && legend === undefined) throw new Error(`answers.${name}.legend must be an object`);
     const record = requiredNumberRecord(value.probabilities, `answers.${name}.probabilities`);
     return {
       type: 'score',
@@ -1154,7 +1154,7 @@ const parseSystemOneResponse = (body: Record<string, unknown>, usage: DecisionUs
   return {
     raw: body,
     ...(typeof body.model === 'string' ? { model: body.model } : {}),
-    answers: Object.entries(body.answers).map(([name, entry]) => mapAnswer(name, entry, { noulConfidence: false, legend: false })),
+    answers: Object.entries(body.answers).map(([name, entry]) => mapAnswer(name, entry, 'typesafe-systemone')),
     usage,
   };
 };
@@ -1180,7 +1180,7 @@ const parseGeminiDecisionsResponse = (body: Record<string, unknown>, usage: Deci
   if (!isRecord(body.answers)) throw new Error('answers must be an object keyed by question name');
   return {
     raw: body,
-    answers: Object.entries(body.answers).map(([name, entry]) => mapAnswer(name, entry, { noulConfidence: true, legend: true })),
+    answers: Object.entries(body.answers).map(([name, entry]) => mapAnswer(name, entry, 'gemini-decisions')),
     usage,
   };
 };
@@ -1261,31 +1261,31 @@ const parseOpenAIDecisionsResponse = (body: Record<string, unknown>, usage: Deci
   };
 };
 
-// System One and OpenAI carry `input_tokens` and `output_tokens`; OpenAI
-// Decisions also reports `input_tokens_details.{cached_tokens,
+// System One and OpenAI carry `input_tokens` and `output_tokens`, and an
+// upstream may also report `input_tokens_details.{cached_tokens,
 // cache_write_tokens}` as subsets of `input_tokens`. Gemini Decisions reports
 // `total_input_tokens`, `total_cached_tokens`, and `total_output_tokens` on
-// the same inclusive basis. Each dialect's reader takes only its own names.
+// the same inclusive basis.
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
 // https://aistudio.google.com/api-reference/decisions#Resource:CreateDecisionResponse
 const parseDecisionUsage = (protocol: DecisionProtocol, body: Record<string, unknown>): DecisionUsage => {
   if (!isRecord(body.usage)) return {};
   const { usage } = body;
   if (protocol === 'gemini-decisions') {
-    const inputTokens = optionalNumber(usage.total_input_tokens);
-    const cachedTokens = optionalNumber(usage.total_cached_tokens);
-    const outputTokens = optionalNumber(usage.total_output_tokens);
+    const inputTokens = readFiniteJsonNumber(usage.total_input_tokens);
+    const cachedTokens = readFiniteJsonNumber(usage.total_cached_tokens);
+    const outputTokens = readFiniteJsonNumber(usage.total_output_tokens);
     return {
       ...(inputTokens === undefined ? {} : { inputTokens }),
       ...(cachedTokens === undefined ? {} : { cachedTokens }),
       ...(outputTokens === undefined ? {} : { outputTokens }),
     };
   }
-  const inputTokens = optionalNumber(usage.input_tokens);
-  const outputTokens = optionalNumber(usage.output_tokens);
-  const inputDetails = protocol === 'openai-decisions' && isRecord(usage.input_tokens_details) ? usage.input_tokens_details : undefined;
-  const cachedTokens = optionalNumber(inputDetails?.cached_tokens);
-  const cacheWriteTokens = optionalNumber(inputDetails?.cache_write_tokens);
+  const inputTokens = readFiniteJsonNumber(usage.input_tokens);
+  const outputTokens = readFiniteJsonNumber(usage.output_tokens);
+  const inputDetails = isRecord(usage.input_tokens_details) ? usage.input_tokens_details : undefined;
+  const cachedTokens = readFiniteJsonNumber(inputDetails?.cached_tokens);
+  const cacheWriteTokens = readFiniteJsonNumber(inputDetails?.cache_write_tokens);
   return {
     ...(inputTokens === undefined ? {} : { inputTokens }),
     ...(cachedTokens === undefined ? {} : { cachedTokens }),
@@ -1398,12 +1398,14 @@ const renderOpenAIDecisionsResponse = (response: CanonicalDecisionResponse): Rec
 // The complement of a probability in decimal: binary floating point turns
 // 1 - 0.07 into 0.9299999999999999.
 const decimalComplement = (probability: number): number => {
+  if (probability <= 0) return 1;
+  if (probability >= 1) return 1 - probability;
   const [mantissa, exponent = '0'] = probability.toString().split('e');
   const [whole, fraction = ''] = mantissa.split('.');
-  const digits = BigInt(whole + fraction);
-  const scale = Number(exponent) - fraction.length;
-  const unit = 10n ** BigInt(Math.abs(scale));
-  return Number(unit - (scale >= 0 ? digits * unit * unit : digits)) / Number(unit);
+  const places = fraction.length - Number(exponent);
+  const numerator = 10n ** BigInt(places) - BigInt(`${whole}${fraction}`);
+  const text = numerator.toString().padStart(places + 1, '0');
+  return Number(`${text.slice(0, -places)}.${text.slice(-places)}`);
 };
 
 const renderGeminiDecisionsResponse = (response: CanonicalDecisionResponse): Record<string, unknown> => {

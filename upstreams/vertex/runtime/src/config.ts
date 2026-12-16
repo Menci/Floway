@@ -78,7 +78,7 @@ export const validateVertexManualModels = (value: unknown): UpstreamModelConfig[
   if (models.length === 0) throw new Error('Malformed vertex upstream config: models must be a non-empty array');
   // Vertex AI serves decision models through its own Decisions API, a fixed
   // dialect, so an operator-supplied target could only contradict the provider.
-  if (models.some(model => model.decisionTarget !== undefined)) {
+  if (models.some(model => model.kind === 'decision' && model.decisionTarget !== undefined)) {
     throw new Error('Malformed vertex upstream config: decision target is not configurable on this upstream');
   }
   for (const model of models) {

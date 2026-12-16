@@ -4,7 +4,6 @@ import type { ModelValidationIssue, UpstreamTranslator } from '@floway-dev/upstr
 
 const stripInlineCode = (text: string): string => text.replace(/`([^`]+)`/g, '$1');
 
-// A decision model is served by the decision endpoint alone.
 const isVertexDecisionModel = (model: UpstreamModelConfig): boolean =>
   model.kind === 'decision' && model.endpoints.decision !== undefined && Object.keys(model.endpoints).length === 1;
 
@@ -16,6 +15,9 @@ export const validateVertexManualModel = (
   const validVertexId = hasUpstreamModelId && isValidVertexModelId(model.upstreamModelId);
   if (hasUpstreamModelId && !validVertexId) {
     issues.push({ field: 'upstreamModelId', message: 'upstreamVendors.vertex.modelsEditor.vertexModelIdInvalid' });
+  }
+  if (model.kind === 'decision' && model.decisionTarget !== undefined) {
+    issues.push({ field: 'decisionTarget', message: 'upstreamVendors.vertex.modelsEditor.vertexDecisionTargetUnexpected' });
   }
   if (model.kind !== 'chat' && model.kind !== 'decision') {
     issues.push({ field: 'configuration', message: 'upstreamVendors.vertex.modelsEditor.vertexModelKinds' });
@@ -45,6 +47,9 @@ const vertexModelError = (
     });
   if (!isValidVertexModelId(model.upstreamModelId)) {
     return itemError('upstreamModelId', t('upstreamVendors.vertex.modelsEditor.vertexModelIdInvalid'));
+  }
+  if (model.kind === 'decision' && model.decisionTarget !== undefined) {
+    return itemError('decisionTarget', t('upstreamVendors.vertex.modelsEditor.vertexDecisionTargetUnexpected'));
   }
   if (model.kind !== 'chat' && model.kind !== 'decision') {
     return itemError('kind', t('upstreamVendors.vertex.modelsEditor.vertexModelKinds'));

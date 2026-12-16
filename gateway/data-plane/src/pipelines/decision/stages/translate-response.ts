@@ -24,8 +24,8 @@ import {
 // failure occurs after the valid 2xx response has already been billed, so it
 // throws `UpstreamContractError` to halt failover and preserve upstream headers
 // on the protocol-native 502 response. A prompt the upstream's input policy
-// blocked evaluated no question, which Gemini answers with an HTTP 400, so a
-// client on another dialect reads that as a 400 in its own envelope.
+// blocked evaluated no question, so a client on another dialect reads it as a
+// 400 in its own envelope.
 export const createTranslateDecisionStage = (sourceProtocol: DecisionProtocol) =>
   defineBranch({
     name: `gateway:decision:${sourceProtocol}:translate-response`,

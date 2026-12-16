@@ -931,8 +931,8 @@ describe('pipelines/decision', () => {
       body: JSON.stringify({ model: 'public-decision', input: 'x', questions: { q: { type: 'noul' } } }),
     });
     expect(malformed.status).toBe(400);
-    expect(await malformed.json()).toMatchObject({
-      error: { code: 400, status: 'INVALID_ARGUMENT', message: expect.stringContaining('questions.q.instructions is required') },
+    expect(await malformed.json()).toEqual({
+      error: { code: 400, status: 'INVALID_ARGUMENT', message: 'questions.q.instructions is required' },
     });
 
     const missing = await app.request('http://localhost/decision', {
@@ -940,7 +940,7 @@ describe('pipelines/decision', () => {
       body: JSON.stringify({ model: 'unknown-model', input: 'x', questions: { q: { type: 'noul', instructions: 'i' } } }),
     });
     expect(missing.status).toBe(404);
-    expect(await missing.json()).toMatchObject({
+    expect(await missing.json()).toEqual({
       error: { code: 404, status: 'NOT_FOUND', message: 'Model unknown-model is not available on any configured upstream.' },
     });
 

@@ -8,7 +8,7 @@
 // a map of `noul`/`choice`/`score` questions; the Gemini Developer API serves
 // it at /v1beta/decisions and Vertex AI at its location's /decisions. One model
 // serves exactly one dialect: Copilot answers 400
-// `no_available_model_endpoints` when the model is called over the other one.
+// `no_available_model_endpoints` when the model is called over a different one.
 export const DECISION_PROTOCOLS = ['typesafe-systemone', 'openai-decisions', 'gemini-decisions'] as const;
 export type DecisionProtocol = typeof DECISION_PROTOCOLS[number];
 
@@ -21,7 +21,7 @@ export const DEFAULT_DECISION_PATHS: Readonly<Record<DecisionProtocol, string>> 
   // decisions endpoint lives under /openai/v1.
   // https://developers.openai.com/api/docs/guides/decisions
   'openai-decisions': '/v1/decisions',
-  // Gemini Decisions API, which is served under /v1beta/ only.
+  // Gemini Decisions on the Gemini Developer API, which serves it under /v1beta/.
   // https://aistudio.google.com/api-reference/decisions
   'gemini-decisions': '/v1beta/decisions',
 };

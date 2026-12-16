@@ -13,14 +13,18 @@ import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 import type { OperationError, ProtocolError } from '@floway-dev/upstream';
 
 // A Gemini Decisions client reads gateway-generated failures in Google's RPC
-// error envelope. System One defines no error shape and reads the OpenAI one.
+// error envelope. System One's own errors carry a `detail` body; this gateway
+// answers System One clients in the OpenAI envelope.
+// https://docs.typesafe.ai/api/errors
 export const decisionErrorBody = (
   sourceProtocol: DecisionProtocol,
   status: number,
   message: string,
   extra?: OpenAIErrorExtra,
 ): ProtocolError<'decision'> =>
-  sourceProtocol === 'gemini-decisions' ? geminiRpcErrorPayload(status, message, { ...extra }) : openaiErrorBody(message, 'invalid_request_error', extra);
+  sourceProtocol === 'gemini-decisions'
+    ? geminiRpcErrorPayload(status, message, extra === undefined ? undefined : { ...extra })
+    : openaiErrorBody(message, 'invalid_request_error', extra);
 
 export const decisionGatewayError = (
   sourceProtocol: DecisionProtocol,
@@ -55,7 +59,11 @@ const renderSystemOneHostError: HostErrorRenderer = error => {
   }
 };
 
-export const renderDecisionHostError = (sourceProtocol: DecisionProtocol): HostErrorRenderer =>
-  sourceProtocol === 'gemini-decisions'
-    ? renderGeminiHostError(panicHttpStatus)
-    : sourceProtocol === 'openai-decisions' ? renderOpenAIHostError : renderSystemOneHostError;
+export const renderDecisionHostError = (sourceProtocol: DecisionProtocol): HostErrorRenderer => {
+  switch (sourceProtocol) {
+  case 'gemini-decisions': return renderGeminiHostError(panicHttpStatus);
+  case 'openai-decisions': return renderOpenAIHostError;
+  case 'typesafe-systemone': return renderSystemOneHostError;
+  default: sourceProtocol satisfies never; throw new Error(`Unhandled decision protocol: ${sourceProtocol as string}`);
+  }
+};
