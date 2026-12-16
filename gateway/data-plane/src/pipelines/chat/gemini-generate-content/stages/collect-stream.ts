@@ -7,12 +7,14 @@ import {
 } from '../../../common/index.ts';
 import { internalGeminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
 import { ok } from '@floway-dev/pipeline';
-import { eventFrame } from '@floway-dev/protocols/common';
+import {
+  eventFrame,
+  googleRpcHttpStatusCode,
+  type GoogleRpcErrorResponse,
+} from '@floway-dev/protocols/common';
 import {
   createGeminiGenerateContentEventAccumulator,
-  googleRpcHttpStatusCode,
   isGeminiGenerateContentErrorEvent,
-  type GeminiGenerateContentErrorResponse,
   type GeminiGenerateContentPart,
   type GeminiGenerateContentResult,
   type GeminiGenerateContentStreamEvent,
@@ -74,7 +76,7 @@ const createGeminiGenerateContentCollector = (
   dump: GatewayServices['dump'],
 ): StreamCollector<GeminiGenerateContentStreamEvent, GeminiGenerateContentResult> => {
   const accumulator = createGeminiGenerateContentEventAccumulator();
-  let errorEvent: GeminiGenerateContentErrorResponse | null = null;
+  let errorEvent: GoogleRpcErrorResponse | null = null;
 
   return {
     push: event => {

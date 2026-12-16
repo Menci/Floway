@@ -2,7 +2,7 @@ import { type InternalModel, loadModelListingCatalog, type ModelListingRepo, mer
 import type { User } from '@floway-dev/gateway-repo';
 import { type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext, gatewayRuntimeBindingsFromContext } from '@floway-dev/gateway-runtime';
 import type { ModelPricing } from '@floway-dev/pricing';
-import { geminiGenerateContentStatusForHttpStatus } from '@floway-dev/protocols/gemini-generate-content';
+import { googleRpcStatusForHttpStatus } from '@floway-dev/protocols/common';
 import { hasImageEndpoint } from '@floway-dev/upstream-shared';
 
 type GeminiGenerationMethod = 'generateContent' | 'streamGenerateContent' | 'countTokens';
@@ -46,7 +46,7 @@ const toGeminiModel = (model: InternalModel): GeminiModel => {
 
 const geminiError = (status: number, message: string): Response =>
   Response.json(
-    { error: { code: status, message, status: geminiGenerateContentStatusForHttpStatus(status) } },
+    { error: { code: status, message, status: googleRpcStatusForHttpStatus(status) } },
     { status: status as 400 | 404 | 500 | 502 },
   );
 

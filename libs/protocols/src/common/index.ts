@@ -42,11 +42,14 @@ export {
   isOpenAIErrorBody,
   openaiErrorBody,
   type DecodedProtocolError,
+  type GoogleRpcErrorResponse,
   type OpenAIErrorBody,
   type OpenAIErrorBodyEx,
   type OpenAIErrorDetail,
   type OpenAIErrorDetailEx,
   type OpenAIErrorExtra,
+  googleRpcHttpStatusCode,
+  googleRpcStatusForHttpStatus,
 } from './error.ts';
 export { captureExtras } from './reassemble-extras.ts';
 export type { OpenWire } from './open-wire.ts';

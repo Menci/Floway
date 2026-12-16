@@ -8,8 +8,8 @@ import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
 import { deleteHeader, type Err } from '@floway-dev/pipeline';
 import {
   googleRpcHttpStatusCode,
-  type GeminiGenerateContentErrorResponse,
-} from '@floway-dev/protocols/gemini-generate-content';
+  type GoogleRpcErrorResponse,
+} from '@floway-dev/protocols/common';
 import type { TranslateInputError } from '@floway-dev/translate';
 import type { OperationError } from '@floway-dev/upstream';
 
@@ -17,14 +17,14 @@ export const geminiGenerateContentGatewayError = (
   status: number,
   message: string,
   extension?: Record<string, unknown>,
-): Err<OperationError<GeminiGenerateContentErrorResponse>> => protocolError(
+): Err<OperationError<GoogleRpcErrorResponse>> => protocolError(
   googleRpcHttpStatusCode(status),
   geminiRpcErrorPayload(status, message, extension),
 );
 
 export const geminiGenerateContentInputError = (
   error: TranslateInputError,
-): Err<OperationError<GeminiGenerateContentErrorResponse>> => {
+): Err<OperationError<GoogleRpcErrorResponse>> => {
   const fields = {
     ...(error.param === undefined ? {} : { param: error.param }),
     ...(error.code === undefined ? {} : { code: error.code }),
@@ -38,12 +38,12 @@ export const geminiGenerateContentInputError = (
 
 export const geminiGenerateContentMissingModelError = (
   modelId: string,
-): Err<OperationError<GeminiGenerateContentErrorResponse>> =>
+): Err<OperationError<GoogleRpcErrorResponse>> =>
   geminiGenerateContentGatewayError(404, `Model ${modelId} is not available on any configured upstream.`);
 
 export const geminiGenerateContentUnsupportedModelError = (
   endpoint: 'generate' | 'countTokens',
-) => (modelId: string): Err<OperationError<GeminiGenerateContentErrorResponse>> =>
+) => (modelId: string): Err<OperationError<GoogleRpcErrorResponse>> =>
   geminiGenerateContentGatewayError(
     400,
     `Model ${modelId} does not support ${endpoint === 'countTokens' ? 'countTokens' : 'the Gemini generateContent endpoint'}.`,
@@ -51,16 +51,16 @@ export const geminiGenerateContentUnsupportedModelError = (
 
 export const geminiGenerateContentRoutingUnavailableError = (
   message: string,
-): Err<OperationError<GeminiGenerateContentErrorResponse>> =>
+): Err<OperationError<GoogleRpcErrorResponse>> =>
   geminiGenerateContentGatewayError(400, message);
 
 const renderGeminiGenerateContentHttpErrorBody = (
   error: HttpOperationError,
-): { readonly status: number; readonly body: GeminiGenerateContentErrorResponse } => {
+): { readonly status: number; readonly body: GoogleRpcErrorResponse } => {
   if (error.kind === 'protocol') {
     return {
       status: error.head.status,
-      body: error.error as GeminiGenerateContentErrorResponse,
+      body: error.error as GoogleRpcErrorResponse,
     };
   }
   const status = googleRpcHttpStatusCode(error.head.status);
@@ -104,5 +104,5 @@ export const renderGeminiGenerateContentError = (
 
 export const operationErrorToGeminiGenerateContentErrorEvent = (
   error: HttpOperationError,
-): GeminiGenerateContentErrorResponse =>
+): GoogleRpcErrorResponse =>
   renderGeminiGenerateContentHttpErrorBody(error).body;

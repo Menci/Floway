@@ -6,13 +6,13 @@ import {
 import type { HostErrorRenderer } from './errors.ts';
 import { jsonErrorHttpResponse } from './http-response.ts';
 import {
-  geminiGenerateContentStatusForHttpStatus,
+  googleRpcStatusForHttpStatus,
   googleRpcHttpStatusCode,
-  type GeminiGenerateContentErrorResponse,
-} from '@floway-dev/protocols/gemini-generate-content';
+  type GoogleRpcErrorResponse,
+} from '@floway-dev/protocols/common';
 
 const gatewayErrorStatus = (status: number): string =>
-  geminiGenerateContentStatusForHttpStatus(status) ?? 'INTERNAL';
+  googleRpcStatusForHttpStatus(status) ?? 'INTERNAL';
 
 // The Google RPC status envelope every Gemini surface answers with.
 // https://ai.google.dev/api/rest/v1beta/Status
@@ -20,7 +20,7 @@ export const geminiRpcErrorPayload = (
   status: number,
   message: string,
   extension?: Record<string, unknown>,
-): GeminiGenerateContentErrorResponse => {
+): GoogleRpcErrorResponse => {
   const code = googleRpcHttpStatusCode(status);
   return {
     error: {
@@ -40,7 +40,7 @@ export const geminiRpcErrorPayload = (
 export const internalGeminiRpcErrorPayload = (
   status: number,
   error: InternalDebugError,
-): GeminiGenerateContentErrorResponse => {
+): GoogleRpcErrorResponse => {
   const code = googleRpcHttpStatusCode(status);
   const { stack, ...fields } = internalDebugErrorFields(error);
   return {

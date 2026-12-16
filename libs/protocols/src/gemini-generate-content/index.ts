@@ -1,3 +1,4 @@
+import type { GoogleRpcErrorResponse } from '../common/error.ts';
 import type { TextValue } from '../common/lazy-text.ts';
 
 // Gemini Developer REST wire types plus shared Vertex AI GenerateContent extensions
@@ -145,13 +146,10 @@ export interface GeminiGenerateContentCountTokensResult {
   cacheTokensDetails?: GeminiGenerateContentModalityTokenCount[];
   [key: string]: unknown;
 }
-export interface GeminiGenerateContentErrorResponse { error: { code: number; message: string; status: string; details?: Record<string, unknown>[] } }
-export type GeminiGenerateContentStreamEvent = GeminiGenerateContentResult | GeminiGenerateContentErrorResponse;
+export type GeminiGenerateContentStreamEvent = GeminiGenerateContentResult | GoogleRpcErrorResponse;
 
 export {
   decodeGeminiGenerateContentError,
-  geminiGenerateContentStatusForHttpStatus,
-  googleRpcHttpStatusCode,
   isGeminiGenerateContentErrorEvent,
 } from './error.ts';
 export { GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, GEMINI_GENERATE_CONTENT_RESULT_KEYS } from './field-keys.ts';

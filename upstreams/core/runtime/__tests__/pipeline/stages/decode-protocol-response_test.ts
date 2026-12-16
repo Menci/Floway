@@ -1153,7 +1153,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }
     }
 
-    // 4. GeminiGenerateContentErrorResponse: direct object, [{ error }] array unwrap, and RPC status normalization
+    // 4. GoogleRpcErrorResponse: direct object, [{ error }] array unwrap, and RPC status normalization
     const geminiPipeline = defaultPipelines.geminiGenerateContent;
 
     // Direct object with matching status (429)
