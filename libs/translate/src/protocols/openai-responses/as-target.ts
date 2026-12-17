@@ -4,7 +4,7 @@ import { assignCallIds, type PendingCall } from '../../composition/request/call-
 import { readOpenAIResponsesErrorBody } from './as-target/error.ts';
 import { readOpenAIResponsesEvents } from './as-target/events.ts';
 import { openaiResponsesPayloadFromSegments } from './as-target/segmented-request.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { CanonicalOpenAIResponsesPayload, CanonicalOpenAIResponsesInputItem, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 type ResponsesRestoredAssistantTurn = readonly CanonicalOpenAIResponsesInputItem<TextValue>[];

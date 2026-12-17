@@ -9,7 +9,7 @@ import {
   encodeBase64,
   encodeBase64url,
   encodeHex,
-} from '../../src/common/base-encoding.ts';
+} from '../src/base-encoding.ts';
 
 describe('base encoding', () => {
   test('implements the Web decoder policy for whitespace and omitted padding', () => {

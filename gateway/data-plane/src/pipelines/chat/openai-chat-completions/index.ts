@@ -38,8 +38,8 @@ import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts';
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { openaiChatCompletionsTarget } from './target.ts';
+import { encodeHex } from '@floway-dev/json-shared';
 import { compose, defineSpace } from '@floway-dev/pipeline';
-import { encodeHex } from '@floway-dev/protocols/common';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 

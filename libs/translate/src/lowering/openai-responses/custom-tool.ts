@@ -10,7 +10,7 @@ import type {
   LoweringStreamRestorer,
   LowerRequestResult,
 } from '../types.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,

@@ -7,8 +7,8 @@ import {
 import { applyCustomProtocolHeaders } from './lib/headers.ts';
 import { customFilterInboundHeadersStage } from './stages/filter-inbound-headers.ts';
 import { customNormalizeGeminiModelStage } from './stages/normalize-gemini-model.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { compose, required } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';

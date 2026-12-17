@@ -12,13 +12,13 @@ import {
   shouldRunWebSearchShim,
   type ActiveAnthropicMessagesWebSearchBackend,
 } from '../lib/web-search-shim.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
   service,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import {
   operationOk,
   type ProtocolOperationResult,

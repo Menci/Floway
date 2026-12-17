@@ -1,5 +1,5 @@
 import type { IRJSONObject } from '../../ir/common/json.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 
 export type ContentReferenceSegment = number | [hashIndex: number, start: number, endExclusive: number];
 

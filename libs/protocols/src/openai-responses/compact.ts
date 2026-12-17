@@ -1,4 +1,3 @@
-import type { TextValue } from '../common/lazy-text.ts';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCompactionItem,
@@ -9,6 +8,7 @@ import type {
   OpenAIResponsesPromptCacheRetention,
   OpenAIResponsesResultEx,
 } from './index.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 
 export interface OpenAIResponsesCompactPayloadEx {
   input?: string | OpenAIResponsesRequestInputItem[] | null;

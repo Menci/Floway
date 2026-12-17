@@ -20,13 +20,13 @@ import {
 import { openaiCompletionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAICompletionsResponseStage } from './stages/encode-protocol-response.ts';
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
+import { encodeHex } from '@floway-dev/json-shared';
 import {
   compose,
   defineSpace,
   defineStep,
   required,
 } from '@floway-dev/pipeline';
-import { encodeHex } from '@floway-dev/protocols/common';
 import {
   isOpenAICompletionsErrorEvent,
   type OpenAICompletionsPayload,

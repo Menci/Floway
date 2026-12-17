@@ -1,8 +1,4 @@
-import {
-  isJsonObject,
-  openaiErrorPayloadMessage,
-  type ProtocolFrame,
-} from '../common/index.ts';
+import { openaiErrorPayloadMessage, type ProtocolFrame } from '../common/index.ts';
 import {
   isOpenAIImagesCompletedEvent,
   isOpenAIImagesErrorEvent,
@@ -11,6 +7,7 @@ import {
   type OpenAIImagesStreamEvent,
   type OpenAIImagesUsageEx,
 } from './index.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 export interface OpenAIImagesEventAccumulator {
   readonly accept: (event: OpenAIImagesStreamEvent) => void;

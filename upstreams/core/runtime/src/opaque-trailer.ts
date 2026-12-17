@@ -3,7 +3,7 @@ import {
   decodeCanonicalBase64url,
   encodeBase64,
   encodeBase64url,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 
 export type OpaqueValueOrigin = 'raw' | 'base64' | 'base64url';
 

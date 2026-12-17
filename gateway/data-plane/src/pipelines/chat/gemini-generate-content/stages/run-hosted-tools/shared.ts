@@ -6,7 +6,7 @@ import type {
   HostedToolHistoryExpansion,
   HostedToolHistoryInvocation,
 } from './index.ts';
-import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import type {
   GeminiGenerateContentFunctionResponsePart,
   GeminiGenerateContentGroundingChunk,

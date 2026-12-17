@@ -8,6 +8,7 @@ import {
   openaiErrorHttpStatus,
   openaiInternalErrorPayload,
 } from '../../../common/lib/openai-errors.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import {
   defineStep,
   isStream,
@@ -17,7 +18,6 @@ import {
   type Err,
 } from '@floway-dev/pipeline';
 import {
-  isJsonObject,
   openaiErrorBody,
   openaiErrorPayloadMessage,
   type OpenAIErrorBodyEx,

@@ -3,7 +3,7 @@ import { geminiGenerateContentErrorFromIR } from './as-source/error.ts';
 import { writeGeminiGenerateContentEvents } from './as-source/events.ts';
 import { readGeminiGenerateContentRequest } from './as-source/input-to.ts';
 import { collectGeminiGenerateContentReplayContents, findGeminiGenerateContentSidecarOccurrences, verifyGeminiGenerateContentTurnDigest } from './as-source/round-trip.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { GeminiGenerateContentPayload, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 
 export const geminiGenerateContentSourceProtocol: SourceProtocol<

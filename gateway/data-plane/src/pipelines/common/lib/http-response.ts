@@ -3,6 +3,7 @@ import type {
   InboundHttpResponseValue,
 } from '../space.ts';
 import { filterResponseHeaders } from './errors.ts';
+import { encodeJsonBody } from '@floway-dev/json-shared';
 import {
   carryResources,
   getHeader,
@@ -10,7 +11,6 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import {
-  encodeJsonBody,
   isJsonMediaType,
   type BufferedHttpBody,
   type SseWritableFrame,

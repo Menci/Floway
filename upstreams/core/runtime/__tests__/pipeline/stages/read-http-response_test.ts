@@ -10,8 +10,9 @@ import {
   stubUpstreamSnapshot,
 } from '../helpers.ts';
 import { HttpTransportError } from '@floway-dev/http';
+import { isRawNumber } from '@floway-dev/json-shared';
 import { compose, getHeader, isStream, optional, required, type Result } from '@floway-dev/pipeline';
-import { isRawNumber, type SseReadableFrame } from '@floway-dev/protocols/common';
+import { type SseReadableFrame } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 

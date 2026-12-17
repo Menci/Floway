@@ -2,12 +2,12 @@ import type { UpstreamTranslationMeta } from '../space.ts';
 import { protocolError } from './errors.ts';
 import { serializeBufferedHttpResponseBody } from './http-response.ts';
 import type { DumpTargetApi } from '@floway-dev/gateway-contracts';
+import { encodeJsonBody } from '@floway-dev/json-shared';
 import {
   err,
   headersToPlainEntries,
   type Err,
 } from '@floway-dev/pipeline';
-import { encodeJsonBody } from '@floway-dev/protocols/common';
 import type { TranslateTrip } from '@floway-dev/translate';
 import {
   formatBufferedBodySnippet,

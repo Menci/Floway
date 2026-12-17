@@ -24,6 +24,7 @@
     "@floway-dev/gateway-access-control": "workspace:*",
     "@floway-dev/gateway-agent-setup": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
+    "@floway-dev/json-shared": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/poly-hash": "workspace:*",
     "@floway-dev/pricing": "workspace:*",

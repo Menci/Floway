@@ -1,4 +1,4 @@
-import { parseJsonNumber, readFiniteJsonNumber, type JsonNumber } from '@floway-dev/protocols/common';
+import { parseJsonNumber, readFiniteJsonNumber, type JsonNumber } from '@floway-dev/json-shared';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 
 // A decision request carries evidence and typed questions. OpenAI Decisions

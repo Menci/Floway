@@ -1,4 +1,4 @@
-import { encodeHex, type TextValue } from '@floway-dev/protocols/common';
+import { encodeHex, type TextValue } from '@floway-dev/json-shared';
 import type {
   CanonicalOpenAIResponsesInputItem,
   OpenAIResponsesAssistantInputContent,

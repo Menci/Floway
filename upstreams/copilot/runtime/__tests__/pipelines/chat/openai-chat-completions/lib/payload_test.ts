@@ -5,7 +5,6 @@ import {
   compressChatCompletionsInlineImages,
   splitGeminiToolCallContent,
 } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/payload.ts';
-import type { ImageProcessor } from '@floway-dev/platform';
 import {
   createLazyText,
   encodeBase64,
@@ -14,7 +13,8 @@ import {
   lazy,
   type LazyTextBlobStore,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import type { ImageProcessor } from '@floway-dev/platform';
 import type {
   OpenAIChatCompletionsAssistantMessageEx,
   OpenAIChatCompletionsMessage,

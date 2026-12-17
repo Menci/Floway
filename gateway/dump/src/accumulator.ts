@@ -26,7 +26,8 @@ import {
   type UsageQuantities,
 } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { decodeForgivingBase64, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { decodeForgivingBase64 } from '@floway-dev/json-shared';
+import { type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { HttpCapture } from '@floway-dev/upstream';
 
 export interface DumpUpstreamLookup {

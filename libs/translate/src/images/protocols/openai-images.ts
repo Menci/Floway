@@ -19,10 +19,10 @@ import {
   type ImageOutputFormat,
   type ImageResponseFormat,
 } from '../canonical.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import {
   doneFrame,
   eventFrame,
-  isJsonObject,
   type OpenAIErrorBodyEx,
   type ProtocolFrame,
   type UploadedFile,

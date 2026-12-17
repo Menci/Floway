@@ -35,6 +35,7 @@ import {
   parseUpstreamKind,
   SPILLED_FILE_STAGE_GRACE_MS,
 } from '@floway-dev/gateway-repo';
+import { decodeForgivingBase64 } from '@floway-dev/json-shared';
 import {
   createGunzipTransform,
   createGzipTransform,
@@ -42,7 +43,6 @@ import {
   type FileStore,
   type SqlDatabase,
 } from '@floway-dev/platform';
-import { decodeForgivingBase64 } from '@floway-dev/protocols/common';
 
 // Bodies live at `dumps/v1/{keyId}/{YYYYMMDDHH}/{recordId}-{uniqueSuffix}.{req|resp}.gz`.
 // The hour segment remains useful for operator inspection; lifecycle and

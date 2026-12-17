@@ -5,8 +5,9 @@ import {
   type HttpOperationError,
 } from '../../../common/index.ts';
 import { localApiError } from '../../../common/lib/openai-errors.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import type { Err } from '@floway-dev/pipeline';
-import { isJsonObject, type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
+import { type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import type {
   OpenAIResponsesErrorBodyEx,
   OpenAIResponsesStreamEventEx,

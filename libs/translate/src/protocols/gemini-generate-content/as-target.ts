@@ -9,7 +9,7 @@ import type { GeminiGenerateContentInputAssistantTurn } from './as-target/assist
 import { readGeminiGenerateContentErrorBody } from './as-target/error.ts';
 import { readGeminiGenerateContentEvents } from './as-target/events.ts';
 import { geminiGenerateContentPayloadFromIR, type GeminiGenerateContentMatchedCall } from './as-target/input-from.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { GeminiGenerateContentPayload, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 
 interface GenerateContentTargetContext extends ToolNameContext {

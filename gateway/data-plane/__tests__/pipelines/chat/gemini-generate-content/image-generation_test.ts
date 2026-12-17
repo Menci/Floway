@@ -16,6 +16,7 @@ import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
+import { encodeBase64 } from '@floway-dev/json-shared';
 import {
   createHostScope,
   createStream,
@@ -24,11 +25,7 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  encodeBase64,
-  serializeSseFrame,
-  type HttpRequestBody,
-} from '@floway-dev/protocols/common';
+import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentResult,
   GeminiGenerateContentStreamEvent,

@@ -11,13 +11,13 @@ import {
 } from '../../../common/index.ts';
 import { geminiGenerateContentInputError } from '../../lib/errors.ts';
 import { rewriteGeminiGenerateContentHostedToolsPayload } from '../../stages/run-hosted-tools/index.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineBranch,
   required,
   service,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentCountTokensResult,
   GeminiGenerateContentPayload,

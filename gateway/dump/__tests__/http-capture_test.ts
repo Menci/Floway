@@ -2,8 +2,8 @@ import { expect, test } from 'vitest';
 
 import { createHttpCapture } from '../src/http-capture.ts';
 import type { DumpCapture } from '@floway-dev/gateway-contracts';
+import { encodeJsonBody } from '@floway-dev/json-shared';
 import { compose, optional, required, secret } from '@floway-dev/pipeline';
-import { encodeJsonBody } from '@floway-dev/protocols/common';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
   sendHttpStage,

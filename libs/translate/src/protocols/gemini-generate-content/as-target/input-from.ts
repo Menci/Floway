@@ -25,7 +25,7 @@ import {
   isTextValueNonEmpty,
   parseJSONWithRawNumbers,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 import type {
   GeminiGenerateContentBlob,
   GeminiGenerateContentContent,

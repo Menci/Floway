@@ -1,5 +1,5 @@
 import { unwrapCopilotItemId, wrapCopilotItemId } from './item-id-carrier.ts';
-import { encodeHex, type TextValue } from '@floway-dev/protocols/common';
+import { encodeHex, type TextValue } from '@floway-dev/json-shared';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesInputItem,

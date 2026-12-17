@@ -5,6 +5,7 @@ import {
   type ResponseResourceSources,
 } from '../lib/response-resource.ts';
 import { httpSessionWritesState } from '../lib/session/store.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -13,7 +14,6 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesStreamEventEx,

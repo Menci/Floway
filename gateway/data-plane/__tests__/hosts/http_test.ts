@@ -24,6 +24,7 @@ import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import { initBackgroundSchedulerResolver, type AuthVars } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';
+import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -38,7 +39,6 @@ import {
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   isLazyUploadedFile,
-  parseJSONWithRawNumbers,
   sseFrame,
   sseRawFrame,
   type HttpRequestBody,

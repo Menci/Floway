@@ -1,8 +1,6 @@
 import type { ProtocolOperationError } from '../ops.ts';
-import {
-  isOpenAIErrorBody,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
+import { isOpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   advanceOpenAIResponsesCanonicalHistory,
   createOpenAIResponsesCanonicalHistoryCursor,

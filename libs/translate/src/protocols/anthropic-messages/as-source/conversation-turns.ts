@@ -1,5 +1,5 @@
+import type { TextValue } from '@floway-dev/json-shared';
 import type { AnthropicMessagesAssistantMessage, AnthropicMessagesMessage } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 
 export type AnthropicMessagesConversationTurn =
   | { role: 'assistant'; items: AnthropicMessagesAssistantMessage<TextValue>[] }

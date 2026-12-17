@@ -2,7 +2,7 @@ import type { WebSearchConfig } from './types.ts';
 import { WEB_SEARCH_BACKEND_NAMES, isWebSearchBackendName } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { Repo } from '@floway-dev/gateway-repo';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 export const DEFAULT_WEB_SEARCH_CONFIG: WebSearchConfig = {
   backend: 'disabled',

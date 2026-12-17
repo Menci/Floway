@@ -7,18 +7,18 @@ import {
 } from '../../../src/index.ts';
 import { runPipeline, stubUpstreamServices } from '../helpers.ts';
 import {
-  compose,
-  defineTerminal,
-  required,
-} from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import {
   createLazyText,
   encodeHex,
   lazy,
   type LazyTextBlobStore,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import {
+  compose,
+  defineTerminal,
+  required,
+} from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
 const makeStore = (): { readonly store: LazyTextBlobStore; readonly put: (key: string, bytes: Uint8Array) => void } => {

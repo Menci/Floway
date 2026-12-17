@@ -26,7 +26,8 @@ import {
   writeOpenAIImagesGenerationsPayload,
   type ParsedOpenAIImagesRequest,
 } from './protocols/openai-images.ts';
-import type { TextValue, UploadedFile } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
+import type { UploadedFile } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,

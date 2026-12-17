@@ -5,9 +5,9 @@ import {
   normalizeEmptyToolsToolChoice,
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import type { TextValue } from '@floway-dev/json-shared';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Target-side request shaping: stateless, infallible, and `services`-free

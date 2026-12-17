@@ -1,20 +1,22 @@
 import {
-  decodeForgivingBase64,
-  encodeBase64,
   isImageMediaType,
-  isLazyText,
   isLazyUploadedFile,
-  lazy,
-  matchInlineDataUrlPrefix,
   mediaTypeEssence,
   parseBase64ImageDataUrl,
-  strictBinaryLazyBase64DecodedByteLength,
   type HttpMultipartPart,
   type HttpRequestBody,
-  type TextValue,
   type UploadedFile,
 } from '../common/index.ts';
 import type { OpenAIImageEditReference } from './index.ts';
+import {
+  decodeForgivingBase64,
+  encodeBase64,
+  isLazyText,
+  lazy,
+  matchInlineDataUrlPrefix,
+  strictBinaryLazyBase64DecodedByteLength,
+  type TextValue,
+} from '@floway-dev/json-shared';
 
 // Each source stores one authoritative representation. Multipart requires
 // upload-like sources with no extra reference fields plus scalar parameters;

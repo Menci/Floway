@@ -1,5 +1,6 @@
 import type { SidecarCodec } from './round-trip/codec.ts';
-import type { LazyTextBlobStore, ProtocolFrame } from '@floway-dev/protocols/common';
+import type { LazyTextBlobStore } from '@floway-dev/json-shared';
+import type { ProtocolFrame } from '@floway-dev/protocols/common';
 
 export interface TranslateOptions {
   readonly sidecarCodec: SidecarCodec;

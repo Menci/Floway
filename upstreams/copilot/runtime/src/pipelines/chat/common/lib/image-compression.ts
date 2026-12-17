@@ -1,3 +1,4 @@
+import { decodeForgivingBase64, encodeBase64 } from '@floway-dev/json-shared';
 import {
   dimensionsFromBytes,
   fitWithin,
@@ -5,7 +6,7 @@ import {
   type ImageSizeCalculator,
   type SizeCaps,
 } from '@floway-dev/platform';
-import { decodeForgivingBase64, encodeBase64, parseBase64ImageDataUrl } from '@floway-dev/protocols/common';
+import { parseBase64ImageDataUrl } from '@floway-dev/protocols/common';
 
 const compressBase64ImageToWebp = async (
   base64: string,

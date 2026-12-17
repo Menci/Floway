@@ -1,4 +1,4 @@
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { OpenAIChatCompletionsAssistantMessage, OpenAIChatCompletionsAssistantMessageEx, OpenAIChatCompletionsMessage } from '@floway-dev/protocols/openai-chat-completions';
 
 export type OpenAIChatCompletionsConversationMessage = OpenAIChatCompletionsMessage<TextValue> | OpenAIChatCompletionsAssistantMessageEx<TextValue>;

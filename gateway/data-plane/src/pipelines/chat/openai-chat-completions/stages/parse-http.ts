@@ -3,9 +3,9 @@ import {
   type GatewayServices,
   type InboundHttpResponseValue,
 } from '../../../common/index.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
-  isJsonObject,
   openaiErrorBody,
   type HttpRequestBody,
   type OpenAIErrorExtra,

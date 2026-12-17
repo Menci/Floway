@@ -17,6 +17,7 @@ import type { AnthropicMessagesInputAssistantTurnState, AnthropicMessagesInputAs
 import { anthropicMessagesErrorFromIR } from './error.ts';
 import { collectAnthropicMessagesTextPlacements, computeAnthropicMessagesTurnDigest, createAnthropicMessagesSidecarBlock } from './round-trip.ts';
 import { usageFromIR } from './usage.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import {
   generateAnthropicId,
   createAnthropicMessagesEventAccumulator,
@@ -26,7 +27,7 @@ import {
   type AnthropicMessagesStreamEventEx,
   type AnthropicMessagesUsage,
 } from '@floway-dev/protocols/anthropic-messages';
-import { isJsonObject, eventFrame, type EventFrame } from '@floway-dev/protocols/common';
+import { eventFrame, type EventFrame } from '@floway-dev/protocols/common';
 
 interface MessagesUnit {
   readonly path: IRPath;

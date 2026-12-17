@@ -11,12 +11,6 @@ import {
   stripEagerInputStreaming,
   stripKnownSpeed,
 } from '../../../../../src/pipelines/chat/anthropic-messages/lib/payload.ts';
-import type { ImageDimensions, ImageProcessor } from '@floway-dev/platform';
-import type {
-  AnthropicMessagesImageBlock,
-  AnthropicMessagesPayload,
-  AnthropicMessagesToolResultBlock,
-} from '@floway-dev/protocols/anthropic-messages';
 import {
   createLazyText,
   encodeBase64,
@@ -24,7 +18,13 @@ import {
   isLazyText,
   type LazyTextBlobStore,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import type { ImageDimensions, ImageProcessor } from '@floway-dev/platform';
+import type {
+  AnthropicMessagesImageBlock,
+  AnthropicMessagesPayload,
+  AnthropicMessagesToolResultBlock,
+} from '@floway-dev/protocols/anthropic-messages';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
 const spyProcessor = (): { processor: ImageProcessor; inputs: Uint8Array[]; targets: (ImageDimensions | null)[] } => {

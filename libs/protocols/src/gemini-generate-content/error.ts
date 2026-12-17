@@ -1,7 +1,7 @@
 import type { DecodedProtocolError, GoogleRpcErrorResponse } from '../common/error.ts';
-import { isJsonObject } from '../common/json.ts';
 import type { BufferedHttpBody } from '../common/request-body.ts';
 import type { GeminiGenerateContentStreamEvent } from './index.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 // Official Google GenAI SDKs treat a GenerateContent chunk as an error only
 // when `error` is a non-null object; relays may emit `"error": null` alongside

@@ -7,17 +7,16 @@
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
 
 import { HttpBodySourceError, type ReplayableBody } from '@floway-dev/http';
-import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
 import {
   decodeCanonicalBase64,
   encodeBase64,
   encodeHex,
-  isLazyUploadedFile,
   type ExternalBlobRef,
-  type HttpMultipartPart,
   type LazyText,
   type LazyTextBlobStore,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
+import { isLazyUploadedFile, type HttpMultipartPart } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 const CRLF = textEncoder.encode('\r\n');

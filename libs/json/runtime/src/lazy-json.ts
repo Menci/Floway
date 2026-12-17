@@ -1,5 +1,4 @@
 import { HttpBodySourceError, type ReplayableBody } from '@floway-dev/http';
-import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
 import {
   encodeBase64,
   isLazyText,
@@ -7,7 +6,8 @@ import {
   type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
 
 const LAZY_JSON_PREFETCH_WINDOW = 4;
 

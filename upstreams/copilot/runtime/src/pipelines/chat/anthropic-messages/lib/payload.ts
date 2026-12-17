@@ -1,5 +1,11 @@
 import { stripClaudeDateSuffix } from '../../../../model-name.ts';
 import { memoizedBase64Compressor } from '../../common/lib/image-compression.ts';
+import {
+  isTextValue,
+  unspillLazyText,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import { fitWithin, type ImageProcessor, type ImageSizeCalculator, type SizeCaps } from '@floway-dev/platform';
 import {
   PROMPT_TOO_LONG_MESSAGE,
@@ -13,12 +19,6 @@ import {
   type AnthropicMessagesThinkingDisplay,
   type AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
-import {
-  isTextValue,
-  unspillLazyText,
-  type LazyTextBlobStore,
-  type TextValue,
-} from '@floway-dev/protocols/common';
 import {
   formatBufferedBodySnippet,
   type ProtocolOperationError,

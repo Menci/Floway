@@ -29,6 +29,7 @@ import {
   type ProtocolStreamEvent,
 } from '../ops.ts';
 import type { ProtocolOperationResult, UpstreamServices } from '../space.ts';
+import { unspillAllLazyText, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -39,12 +40,7 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  unspillAllLazyText,
-  isEventStreamMediaType,
-  type BufferedHttpBody,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { isEventStreamMediaType, type BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   openaiResponsesCompactionToEvents,
   type CanonicalOpenAIResponsesPayload,

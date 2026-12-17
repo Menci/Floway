@@ -3,7 +3,7 @@ import type { IRInputTurnWithCallIds } from '../composition/request/call-ids.ts'
 import type { IRInputRequestHeader, IRInputTool } from '../ir/input/types.ts';
 import { TranslateInputException } from './input-error.ts';
 import { isPlainJSONObject, parseJSONObject, sameJSONValue } from './json/object.ts';
-import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 
 const ENVELOPE_KEY = 'arguments';
 const ENVELOPE_POINTER = `#/properties/${ENVELOPE_KEY}`;

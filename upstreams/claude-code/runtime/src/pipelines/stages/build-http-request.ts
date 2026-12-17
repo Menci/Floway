@@ -1,6 +1,7 @@
 import { isClaudeCodeShapedRequest } from '../../detection.ts';
 import { pickClaudeCodeHeaders } from '../../headers.ts';
 import { applyClaudeCodeMimicry } from '../lib/mimicry.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   hasHeader,
@@ -12,7 +13,7 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { HttpRequestBody, TextValue } from '@floway-dev/protocols/common';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   PROTOCOL_OPS,
   type UpstreamModel,

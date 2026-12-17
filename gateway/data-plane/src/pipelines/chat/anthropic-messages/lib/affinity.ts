@@ -14,12 +14,12 @@ import {
   type DecodedAffinityBlob,
   type OpaqueBlobIngressAction,
 } from '../../common/index.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import type {
   AnthropicMessagesAssistantInputContentBlock,
   AnthropicMessagesMessage,
   AnthropicMessagesPayload,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/upstream-shared';
 
 interface AnthropicMessagesBlobLocation {

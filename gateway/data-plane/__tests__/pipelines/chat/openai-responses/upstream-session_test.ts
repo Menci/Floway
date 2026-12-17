@@ -12,6 +12,7 @@ import { invokeHttpEntry, seedUpstreamModel } from './fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
+import { encodeBase64, isLazyText, type TextValue } from '@floway-dev/json-shared';
 import { createStream, ok, type Result } from '@floway-dev/pipeline';
 import {
   type AnthropicMessagesPayload,
@@ -19,7 +20,6 @@ import {
   createAnthropicMessagesUsage,
   toAnthropicMessagesUsageDeltaEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { encodeBase64, isLazyText, type TextValue } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,

@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { v4, v7 } from 'uuid';
 
-import { jsonByteChunks } from '@floway-dev/protocols/common';
+import { jsonByteChunks } from '@floway-dev/json-shared';
 
 const textEncoder = new TextEncoder();
 
