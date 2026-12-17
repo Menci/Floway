@@ -24,6 +24,7 @@
   "devDependencies": {
     "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/http": "workspace:*",
+    "@floway-dev/json-shared": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/test-utils": "workspace:*"
   }

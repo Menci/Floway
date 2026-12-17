@@ -8,7 +8,7 @@ import {
   urlScheme,
 } from '../../src/shared/data-url.ts';
 import { TranslateInputException } from '../../src/shared/input-error.ts';
-import { createLazyText, isLazyText } from '@floway-dev/protocols/common';
+import { createLazyText, isLazyText } from '@floway-dev/json-shared';
 
 const fakeBlob = (encoding: 'utf8' | 'base64-binary' = 'base64-binary') => ({
   fileKey: 'blobs/test.bin',

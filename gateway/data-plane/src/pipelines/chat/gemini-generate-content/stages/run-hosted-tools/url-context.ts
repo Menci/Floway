@@ -11,7 +11,7 @@ import {
   type PerQueryResultEntry,
 } from './shared.ts';
 import { extractUrlHostname } from '@floway-dev/gateway-web-search';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/json-shared';
 import type {
   GeminiGenerateContentCandidate,
   GeminiGenerateContentFunctionDeclaration,

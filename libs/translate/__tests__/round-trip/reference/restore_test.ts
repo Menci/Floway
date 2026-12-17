@@ -14,7 +14,7 @@ import {
   unspillAllLazyText,
   type LazyTextBlobStore,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 
 const encoder = new TextEncoder();
 

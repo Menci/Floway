@@ -11,8 +11,8 @@ import {
   stripOpenAIResponsesPromptCacheKey,
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import type { TextValue } from '@floway-dev/json-shared';
 import { defineStep, required } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { OpenAIResponsesAction, UpstreamModel } from '@floway-dev/upstream';
 

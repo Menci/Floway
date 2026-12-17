@@ -1,4 +1,4 @@
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 export const CLIENT_SETTINGS_OVERRIDE_SCOPES = ['global', 'user', 'key'] as const;
 

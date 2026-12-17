@@ -1,7 +1,7 @@
 import { createParser } from 'eventsource-parser';
 
-import { isJsonObject } from './json.ts';
 import { type SseFrame, type SseRawFrame, type SseReadableFrame, sseFrame, sseRawFrame } from './sse.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 export type ParsedTargetStreamFrame<TEvent> =
   | { type: 'done' }

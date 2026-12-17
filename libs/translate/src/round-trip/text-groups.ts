@@ -1,4 +1,4 @@
-import { concatTextValues, type TextValue } from '@floway-dev/protocols/common';
+import { concatTextValues, type TextValue } from '@floway-dev/json-shared';
 
 export interface TextContribution<Channel extends string, TText extends TextValue = string> {
   readonly channel: Channel;

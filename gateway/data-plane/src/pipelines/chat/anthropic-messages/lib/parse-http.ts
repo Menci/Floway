@@ -1,4 +1,5 @@
 import { anthropicMessagesErrorBody } from './errors.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import {
   deleteHeader,
   getHeaders,
@@ -8,7 +9,7 @@ import {
   type AnthropicMessagesPayload,
   parseAnthropicBetaHeader,
 } from '@floway-dev/protocols/anthropic-messages';
-import { isJsonObject, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { type HttpRequestBody } from '@floway-dev/protocols/common';
 
 // Reject `anthropic_beta` / `betas` in the body; the Anthropic Messages protocol
 // carries them via the `anthropic-beta` HTTP header.

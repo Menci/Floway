@@ -9,8 +9,8 @@ import {
   withStubResponses,
 } from './fixtures.ts';
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { ok } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCompactionResultEx,

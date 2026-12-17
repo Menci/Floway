@@ -1,10 +1,5 @@
 import type { LowerRequestResult } from '../types.ts';
-import {
-  concatTextValues,
-  isTextValue,
-  lazy,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { concatTextValues, isTextValue, lazy, type TextValue } from '@floway-dev/json-shared';
 import {
   isCodexAudioReference,
   type CanonicalOpenAIResponsesInputItem,

@@ -1,5 +1,5 @@
 import { chatTargetPicker } from '../../common/index.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 

@@ -7,8 +7,8 @@ import {
   openaiErrorPayloadMessage,
   type SseFrame,
   type SseReadableFrame,
-  type TextValue,
 } from '../common/index.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 
 // JSON payload accepted by POST /v1/images/generations. Field set follows
 // OpenAI's reference for gpt-image-* and legacy dall-e-* (dall-e is

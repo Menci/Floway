@@ -9,7 +9,8 @@ import {
   type StoredDumpResponseBody,
   type StoredDumpUpstreamResponse,
 } from '@floway-dev/gateway-contracts';
-import { encodeBase64, isTextualMediaType } from '@floway-dev/protocols/common';
+import { encodeBase64 } from '@floway-dev/json-shared';
+import { isTextualMediaType } from '@floway-dev/protocols/common';
 
 const contentTypeOf = (headers: ReadonlyArray<readonly [string, string]>): string =>
   headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '';

@@ -1,5 +1,10 @@
 import { expect, test } from 'vitest';
 
+import { type UploadedFile } from '../../src/common/index.ts';
+import {
+  serializeOpenAIImagesEditsJsonPayload,
+  serializeOpenAIImagesEditsRequest,
+} from '../../src/openai-images/edits-request.ts';
 import {
   createLazyText,
   encodeBase64,
@@ -7,12 +12,7 @@ import {
   isLazyText,
   type ExternalBlobRef,
   type LazyText,
-  type UploadedFile,
-} from '../../src/common/index.ts';
-import {
-  serializeOpenAIImagesEditsJsonPayload,
-  serializeOpenAIImagesEditsRequest,
-} from '../../src/openai-images/edits-request.ts';
+} from '@floway-dev/json-shared';
 
 const textEncoder = new TextEncoder();
 

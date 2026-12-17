@@ -6,7 +6,7 @@ import { invokeHttpEntry, seedUpstreamModel, withStubResponses } from '../../ope
 import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
-import { isLazyText, type TextValue } from '@floway-dev/protocols/common';
+import { isLazyText, type TextValue } from '@floway-dev/json-shared';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { assertEquals, MemoryFileStore } from '@floway-dev/test-utils';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';

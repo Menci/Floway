@@ -1,5 +1,5 @@
 import type { LazyRestoreSchema, ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule } from '../../../round-trip/reference/types.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import { toOpenAIChatCompletionsInputAssistantMessage, type OpenAIChatCompletionsAssistantOutputMessageEx, type OpenAIChatCompletionsAssistantMessageEx } from '@floway-dev/protocols/openai-chat-completions';
 
 type OpenAIChatCompletionsAssistantRule = {

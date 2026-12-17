@@ -5,8 +5,8 @@ import {
   stripImageGenerationFromPayload,
   stripServiceTier,
 } from '../../../../../src/pipelines/chat/openai-responses/lib/payload.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { ImageProcessor } from '@floway-dev/platform';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,

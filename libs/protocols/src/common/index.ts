@@ -1,8 +1,6 @@
-export * from './base-encoding.ts';
 export * from './media-type.ts';
 export * from './service-tier.ts';
 export * from './usage.ts';
-export * from './lazy-text.ts';
 export * from './openai-stream.ts';
 export * from './sse.ts';
 export * from './parse-sse.ts';
@@ -12,23 +10,9 @@ export {
 } from './decode-stream.ts';
 
 export {
-  isJsonObject,
-  isRawNumber,
-  jsonInteger,
-  parseJsonNumber,
-  parseJSONWithRawNumbers,
-  readFiniteJsonNumber,
-  type JsonNumber,
-  type JsonObject,
-} from './json.ts';
-export {
   isBase64ImageDataUrl,
   parseBase64ImageDataUrl,
 } from './image-data-url.ts';
-export {
-  encodeJsonBody,
-  jsonByteChunks,
-} from './json-encode.ts';
 export {
   isLazyUploadedFile,
   type BufferedHttpBody,

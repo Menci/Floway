@@ -20,6 +20,7 @@ import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { HttpTransportError } from '@floway-dev/http';
+import { createLazyText, isLazyText } from '@floway-dev/json-shared';
 import {
   createHostScope,
   createStream,
@@ -31,7 +32,7 @@ import {
 import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { createLazyText, isLazyText, serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsStreamEventEx,

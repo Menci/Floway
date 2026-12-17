@@ -1,7 +1,7 @@
-import { isJsonObject } from '../common/json.ts';
 import { captureExtras } from '../common/reassemble-extras.ts';
 import { isOpenAIChatCompletionsErrorEvent, openaiChatCompletionsErrorPayloadMessage } from './errors.ts';
 import type { OpenAIChatCompletionsChoiceNonStreaming, OpenAIChatCompletionsChoiceNonStreamingEx, OpenAIChatCompletionsDelta, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsAssistantOutputMessageEx, OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsResultEx, OpenAIChatCompletionsStreamEventEx, OpenAIChatCompletionsToolCall, OpenAIChatCompletionsAudio, OpenAIChatCompletionsLogprobs } from './index.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 // OpenAI-compatible relays (e.g. SenseNova) can serialize an unset streaming
 // `finish_reason` as `""` instead of `null`; official SDKs and gateways treat

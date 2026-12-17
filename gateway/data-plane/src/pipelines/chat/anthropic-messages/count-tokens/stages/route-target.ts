@@ -12,6 +12,7 @@ import {
   anthropicMessagesErrorBody,
   anthropicMessagesInputError,
 } from '../../lib/errors.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineBranch,
   required,
@@ -21,7 +22,6 @@ import type {
   AnthropicMessagesCountTokensResultEx,
   AnthropicMessagesPayload,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/translate';
 import type {

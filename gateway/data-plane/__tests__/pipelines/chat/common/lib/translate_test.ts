@@ -21,6 +21,7 @@ import {
   makeTestCandidate,
 } from '../../../common/test-fixtures.ts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -38,7 +39,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { eventFrame, openaiErrorBody, type ProtocolFrame, type TextValue } from '@floway-dev/protocols/common';
+import { eventFrame, openaiErrorBody, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,

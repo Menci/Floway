@@ -5,7 +5,7 @@ import {
   lazy,
   type LazyText,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 
 const DATA_URL = /^data:([^,]*),([\s\S]*)$/i;
 const DATA_URL_HEADER = /^data:([^,]*)$/i;

@@ -19,6 +19,7 @@ import type {
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { partitionAnthropicMessagesTurns, type AnthropicMessagesConversationTurn } from './conversation-turns.ts';
 import type { AnthropicMessagesSourceAssistantTurn } from './round-trip.ts';
+import { isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
   AnthropicMessagesAssistantInputContentBlock,
   AnthropicMessagesClientTool,
@@ -31,12 +32,7 @@ import type {
   AnthropicMessagesToolResultBlock,
   AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
-import {
-  FAST_SERVICE_TIER,
-  isTextValue,
-  isTextValueNonEmpty,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { FAST_SERVICE_TIER } from '@floway-dev/protocols/common';
 
 const imageMedia = (source: AnthropicMessagesImageBlock<TextValue>['source']): IRInputMedia => {
   switch (source.type) {

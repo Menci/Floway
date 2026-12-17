@@ -1,10 +1,10 @@
+import type { LazyTextBlobStore } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
   service,
 } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
-import type { LazyTextBlobStore } from '@floway-dev/protocols/common';
 import type {
   UpstreamModel,
   UpstreamServices,

@@ -20,7 +20,7 @@ import {
   type WebSearchBackendErrorResult,
 } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 const TAVILY_SEARCH_URL = 'https://api.tavily.com/search';
 // Tavily Extract batches multiple URLs in one POST so the shim's

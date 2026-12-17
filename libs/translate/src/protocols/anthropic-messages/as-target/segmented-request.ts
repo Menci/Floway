@@ -5,8 +5,8 @@ import type { IRInputRequestHeader } from '../../../ir/input/types.ts';
 import type { TranslateOptions } from '../../../types.ts';
 import { applyLastMessageCacheBreakpoint, applyLastSystemCacheBreakpoint, applyLastToolCacheBreakpoint } from './cache-breakpoints.ts';
 import { anthropicMessagesConversationFromIR, anthropicMessagesHeaderFromIR } from './input-from.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { AnthropicMessagesMessage, AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 
 /**
  * Preserve restored native Messages turns verbatim and compute request-wide fields once.

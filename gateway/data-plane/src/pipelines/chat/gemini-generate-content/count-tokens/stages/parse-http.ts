@@ -5,11 +5,9 @@ import {
 } from '../../../../common/index.ts';
 import { geminiRpcErrorPayload } from '../../../../common/lib/gemini-errors.ts';
 import { parseGeminiJsonObjectBody } from '../../lib/parse-http.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import {
-  isJsonObject,
-  type HttpRequestBody,
-} from '@floway-dev/protocols/common';
+import { type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentContent,
   GeminiGenerateContentPayload,

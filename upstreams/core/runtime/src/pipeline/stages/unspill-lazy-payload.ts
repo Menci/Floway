@@ -1,11 +1,11 @@
 import type { ProtocolOp, ProtocolOpMap } from '../ops.ts';
 import type { UpstreamServices } from '../space.ts';
+import { unspillAllLazyText, type UnspilledText } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
   service,
 } from '@floway-dev/pipeline';
-import { unspillAllLazyText, type UnspilledText } from '@floway-dev/protocols/common';
 
 // Unspills every `LazyText` value in `req.payload`, updating both `payload` and
 // the pure-string `'payload.unspilled'` slot to the same object reference so

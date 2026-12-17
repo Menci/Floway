@@ -29,6 +29,7 @@ import {
   makeTestCandidate,
   TEST_SERVER_SECRET,
 } from '../../../common/test-fixtures.ts';
+import { decodeHex } from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -43,7 +44,6 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { decodeHex } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentCountTokensResult,
   GeminiGenerateContentPayload,

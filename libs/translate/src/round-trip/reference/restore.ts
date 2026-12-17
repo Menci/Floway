@@ -15,7 +15,7 @@ import {
   unspillLazyText,
   type LazyTextBlobStore,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 
 export type RestoreResult<T> =
   | { ok: true; value: T }

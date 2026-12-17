@@ -7,7 +7,7 @@ import {
   decodeForgivingBase64,
   encodeBase64,
   encodeBase64url,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 import { SidecarTaggedValue, type SidecarCodec } from '@floway-dev/translate';
 
 export enum SidecarDomain {

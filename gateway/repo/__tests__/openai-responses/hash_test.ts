@@ -4,11 +4,7 @@ import {
   createInternalOpenAIResponsesHasher,
   createOpenAIResponsesContentHasher,
 } from '../../src/openai-responses/hash.ts';
-import {
-  createLazyText,
-  encodeBase64,
-  parseJSONWithRawNumbers,
-} from '@floway-dev/protocols/common';
+import { createLazyText, encodeBase64, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 import { writeValueToHashStream } from '@floway-dev/protocols/openai-responses';
 
 const SECRET_A = 'aa'.repeat(32);

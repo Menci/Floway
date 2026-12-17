@@ -3,13 +3,13 @@
 // Prompt-cache keys are a separate mechanism.
 // https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching
 
+import { isTextValue, type TextValue } from '@floway-dev/json-shared';
 import type {
   AnthropicMessagesCacheControl,
   AnthropicMessagesMessage,
   AnthropicMessagesTextBlockParam,
   AnthropicMessagesTool,
 } from '@floway-dev/protocols/anthropic-messages';
-import { isTextValue, type TextValue } from '@floway-dev/protocols/common';
 
 const ephemeralCacheControl = (): AnthropicMessagesCacheControl => ({ type: 'ephemeral' });
 

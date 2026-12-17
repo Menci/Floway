@@ -27,9 +27,9 @@ import {
   type UpstreamRegistration,
 } from '../src/registry.ts';
 import { STUB_UPSTREAM_OPTIONS } from './testing.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { compose, required, type HttpHeaders } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/pricing';
-import type { TextValue } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';

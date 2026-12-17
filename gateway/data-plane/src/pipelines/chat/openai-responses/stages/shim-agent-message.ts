@@ -1,6 +1,6 @@
 import { openaiResponsesInputError } from '../lib/errors.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { defineStep, required } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesAgentMessages } from '@floway-dev/translate/lowering';
 import type {

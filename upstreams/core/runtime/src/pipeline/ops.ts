@@ -8,6 +8,7 @@ import {
   type HttpTransportFailure,
 } from '../http/types.ts';
 import { transportError, type OperationError } from './error.ts';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import {
   getHeader,
   ok,
@@ -24,7 +25,6 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import {
   decodeOpenAIError,
-  isJsonObject,
   splitInclusiveInputTokens,
   type BufferedHttpBody,
   type DecodedProtocolError,
@@ -32,7 +32,6 @@ import {
   type OpenAIErrorBodyEx,
   type ProtocolStreamError,
   type SseReadableFrame,
-  type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   decodeGeminiGenerateContentError,

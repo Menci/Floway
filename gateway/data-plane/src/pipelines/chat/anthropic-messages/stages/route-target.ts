@@ -5,13 +5,13 @@ import {
 import { executePairwiseTranslation } from '../../common/index.ts';
 import { anthropicMessagesInputError } from '../lib/errors.ts';
 import { anthropicMessagesGenerateTargetPicker } from '../lib/shape.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineBranch,
   required,
   service,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';

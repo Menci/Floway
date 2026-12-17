@@ -20,7 +20,7 @@ import {
   validateWebSearchQuery,
 } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 // https://learn.microsoft.com/en-us/web-iq/reference/web-search
 const MICROSOFT_WEB_IQ_SEARCH_URL = 'https://api.microsoft.ai/v3/search/web';

@@ -12,13 +12,13 @@ import {
   type HostErrorRenderer,
   type HttpOperationError,
 } from '../../../common/index.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import type { Err } from '@floway-dev/pipeline';
 import {
   generateAnthropicId,
   type AnthropicErrorBodyEx,
   type AnthropicMessagesErrorEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { isJsonObject } from '@floway-dev/protocols/common';
 import type { TranslateInputError } from '@floway-dev/translate';
 import type { OperationError } from '@floway-dev/upstream';
 

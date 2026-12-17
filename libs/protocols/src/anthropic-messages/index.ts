@@ -1,9 +1,9 @@
-import type { TextValue } from '../common/lazy-text.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 import type { ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
 import type * as Beta from './sdk-beta.ts';
 import type * as Native from './sdk-stable.ts';
 import type { AnthropicMessagesUsage, AnthropicMessagesUsageDelta, AnthropicMessagesUsageDeltaEx } from './usage.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 
 export { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS, ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
 

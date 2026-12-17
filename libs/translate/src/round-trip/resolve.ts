@@ -9,7 +9,7 @@ import {
   type LazyTextBlobStore,
   type TextValue,
   type UnspilledText,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 
 export interface SidecarOccurrence<Turn> {
   readonly data: string;

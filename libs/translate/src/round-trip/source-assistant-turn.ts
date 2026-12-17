@@ -2,7 +2,7 @@ import type { AnthropicMessagesSourceAssistantTurn } from '../protocols/anthropi
 import type { GeminiGenerateContentSourceAssistantTurn } from '../protocols/gemini-generate-content/as-source/round-trip.ts';
 import type { OpenAIChatCompletionsSourceAssistantTurn } from '../protocols/openai-chat-completions/as-source/round-trip.ts';
 import type { OpenAIResponsesSourceAssistantTurn } from '../protocols/openai-responses/as-source/round-trip.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 
 /**
  * Source sidecars authenticate the source's native assistant structure.

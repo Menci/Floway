@@ -10,6 +10,7 @@ import {
   seedUpstreamModel,
   withStubResponses,
 } from '../fixtures.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compose,
   createStream,
@@ -18,7 +19,6 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCustomTool,

@@ -1,5 +1,5 @@
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { jsonInteger } from '@floway-dev/protocols/common';
+import { jsonInteger } from '@floway-dev/json-shared';
 import type { GeminiGenerateContentFunctionDeclaration, GeminiGenerateContentGenerationConfig, GeminiGenerateContentSchema } from '@floway-dev/protocols/gemini-generate-content';
 
 const types: Readonly<Record<string, string>> = { STRING: 'string', NUMBER: 'number', INTEGER: 'integer', BOOLEAN: 'boolean', ARRAY: 'array', OBJECT: 'object', NULL: 'null' };

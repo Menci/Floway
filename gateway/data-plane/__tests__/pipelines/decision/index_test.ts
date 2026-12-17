@@ -15,12 +15,9 @@ import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
+import { encodeJsonBody, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import { modelPricing, type ModelPricing, tokenPricingEntry } from '@floway-dev/pricing';
-import {
-  encodeJsonBody,
-  parseJSONWithRawNumbers,
-} from '@floway-dev/protocols/common';
 import type {
   DecisionProtocol,
 } from '@floway-dev/protocols/decision';

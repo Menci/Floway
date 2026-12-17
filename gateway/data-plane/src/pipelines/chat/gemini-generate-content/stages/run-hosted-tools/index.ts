@@ -10,6 +10,7 @@ import {
 import { sumGeminiGenerateContentUsage } from '../../lib/usage.ts';
 import { googleSearchHostedTool } from './google-search.ts';
 import { urlContextHostedTool } from './url-context.ts';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -22,7 +23,7 @@ import {
   type StageScope,
   type StreamReader,
 } from '@floway-dev/pipeline';
-import { isJsonObject, type GoogleRpcErrorResponse, type TextValue } from '@floway-dev/protocols/common';
+import { type GoogleRpcErrorResponse } from '@floway-dev/protocols/common';
 import {
   appendGeminiGenerateContentPart,
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,

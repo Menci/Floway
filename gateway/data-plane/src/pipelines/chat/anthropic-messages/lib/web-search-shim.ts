@@ -7,6 +7,7 @@ import type {
   WebSearchBackendRequest,
   WebSearchBackendResult,
 } from '@floway-dev/gateway-web-search';
+import { isJsonObject, isTextValue, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -36,7 +37,6 @@ import {
   type AnthropicMessagesWebSearchResultBlock,
   type AnthropicMessagesWebSearchToolResultError,
 } from '@floway-dev/protocols/anthropic-messages';
-import { isJsonObject, isTextValue, type TextValue } from '@floway-dev/protocols/common';
 import type {
   OperationError,
   OperationStreamError,

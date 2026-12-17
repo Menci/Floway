@@ -7,13 +7,13 @@ import {
   prepareStoredOpenAIResponsesPayload,
   writePreparedStoredOpenAIResponsesPayload,
 } from '../../src/openai-responses/payload.ts';
-import { initFileStore } from '@floway-dev/platform';
 import {
   encodeBase64,
   isLazyText,
   unspillAllLazyText,
   type LazyText,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import { initFileStore } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const SPILL_HASHER = createInternalOpenAIResponsesHasher('33'.repeat(32));

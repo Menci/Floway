@@ -15,12 +15,12 @@ import {
   type FetchInit,
   type ReplayableBody,
 } from '@floway-dev/http';
+import type { LazyTextBlobStore } from '@floway-dev/json-shared';
 import {
   headersFromWebHeaders,
   unwrapSecret,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import type { LazyTextBlobStore } from '@floway-dev/protocols/common';
 
 const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
   headers.map(([name, value]): [string, string] => [name, unwrapSecret(value)]);

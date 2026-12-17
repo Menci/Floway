@@ -1,6 +1,6 @@
 import { logWarn } from './log.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 
 // Decide whether an inbound /v1/messages request is already shaped like a
 // real Claude Code session and can pass through unmodified, or whether it

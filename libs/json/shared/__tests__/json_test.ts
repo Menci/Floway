@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { parseJSONWithRawNumbers, parsePartialJSONWithRawNumbers } from '../../src/common/json.ts';
+import { parseJSONWithRawNumbers, parsePartialJSONWithRawNumbers } from '../src/json.ts';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
 test('parseJSONWithRawNumbers preserves every number token that would serialize differently', () => {

@@ -1,10 +1,17 @@
-import { createLazyJsonReplayableBody } from './lazy-json.ts';
 import { encodeMultipartBody } from './multipart.ts';
 import {
   UpstreamContractError,
   type HttpResponseHead,
 } from './types.ts';
 import type { ReplayableBody } from '@floway-dev/http';
+import { createLazyJsonReplayableBody } from '@floway-dev/json';
+import {
+  containsLazyText,
+  isJsonObject,
+  jsonByteChunks,
+  parseJSONWithRawNumbers,
+  type LazyTextBlobStore,
+} from '@floway-dev/json-shared';
 import {
   err,
   getHeader,
@@ -15,14 +22,9 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  containsLazyText,
   isJsonMediaType,
-  isJsonObject,
-  jsonByteChunks,
-  parseJSONWithRawNumbers,
   type BufferedHttpBody,
   type HttpRequestBody,
-  type LazyTextBlobStore,
 } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();

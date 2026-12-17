@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@floway-dev/http": "workspace:*",
+    "@floway-dev/json-shared": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/translate": "workspace:*",

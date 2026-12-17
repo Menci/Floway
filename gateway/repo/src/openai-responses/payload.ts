@@ -3,7 +3,6 @@ import {
   validateStoredOpenAIResponsesBlobHash,
   type OpenAIResponsesSpillHasher,
 } from './hash.ts';
-import { getFileStore, gunzipBytes, gzipBytes, sha256Hex, type FileStore } from '@floway-dev/platform';
 import {
   createLazyText,
   decodeCanonicalBase64,
@@ -18,7 +17,8 @@ import {
   type ExternalBlobRef,
   type LazyText,
   type LazyTextChunk,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import { getFileStore, gunzipBytes, gzipBytes, sha256Hex, type FileStore } from '@floway-dev/platform';
 
 export const BLOB_SPILL_THRESHOLD_BYTES = 32 * 1024;
 

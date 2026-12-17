@@ -29,6 +29,23 @@ import type {
   HostedToolSlotReturn,
 } from './index.ts';
 import {
+  createLazyText,
+  decodeForgivingBase64,
+  encodeHex,
+  isJsonObject,
+  isLazyText,
+  isTextValue,
+  isTextValueNonEmpty,
+  lazy,
+  matchInlineDataUrlPrefix,
+  strictBinaryLazyBase64DecodedByteLength,
+  unspillLazyFields,
+  type ExternalBlobRef,
+  type LazyText,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/json-shared';
+import {
   getHeader,
   isStream,
   type HttpHeaders,
@@ -36,24 +53,9 @@ import {
 } from '@floway-dev/pipeline';
 import { sleep, dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
 import {
-  createLazyText,
-  decodeForgivingBase64,
-  encodeHex,
   isImageMediaType,
-  isJsonObject,
-  isLazyText,
-  isTextValue,
-  isTextValueNonEmpty,
-  lazy,
-  matchInlineDataUrlPrefix,
   mediaTypeEssence,
-  strictBinaryLazyBase64DecodedByteLength,
-  unspillLazyFields,
-  type ExternalBlobRef,
-  type LazyText,
-  type LazyTextBlobStore,
   type OpenAIErrorBodyEx,
-  type TextValue,
   type UploadedFile,
 } from '@floway-dev/protocols/common';
 import {

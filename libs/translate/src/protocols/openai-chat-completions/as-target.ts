@@ -7,7 +7,7 @@ import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
 import { readOpenAIChatCompletionsErrorBody } from './as-target/error.ts';
 import { readOpenAIChatCompletionsEvents } from './as-target/events.ts';
 import { openaiChatCompletionsPayloadFromSegments } from './as-target/segmented-request.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 
 type ChatRestoredAssistantTurn = InputAssistantTurnFor<'openaiChatCompletions', TextValue>;

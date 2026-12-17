@@ -53,8 +53,8 @@ import { runGeminiGenerateContentHostedToolsStage } from './stages/run-hosted-to
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
+import { encodeBase64url } from '@floway-dev/json-shared';
 import { compose, optional, required } from '@floway-dev/pipeline';
-import { encodeBase64url } from '@floway-dev/protocols/common';
 import {
   geminiGenerateContentWantsImageOutput,
   hasGeminiGenerateContentInlineInputImages,

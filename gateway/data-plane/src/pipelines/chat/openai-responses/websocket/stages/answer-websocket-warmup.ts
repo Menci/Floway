@@ -4,6 +4,7 @@ import {
   meteredIdentity,
   type GatewayServices,
 } from '../../../../common/index.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -12,7 +13,6 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import {
   openaiResponsesResultToEvents,
   type CanonicalOpenAIResponsesPayload,

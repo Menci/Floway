@@ -1,3 +1,4 @@
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -14,7 +15,6 @@ import {
   generateAnthropicId,
   toAnthropicMessagesUsageDelta,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import {
   operationOk,
   type OperationStreamError,

@@ -23,8 +23,7 @@ import {
   type LazyTextBlobStore,
   type UnspilledText,
   type TextValue,
-} from '../../src/common/index.ts';
-import type { CanonicalOpenAIResponsesPayload } from '../../src/openai-responses/index.ts';
+} from '../src/index.ts';
 
 const textEncoder = new TextEncoder();
 
@@ -230,8 +229,6 @@ describe('LazyText pure-data rope', () => {
     expect(await unspillAllLazyText(lazyUtf8, undefined, sharedCache)).toBe(`<tag>${utf8Text}</tag>`);
     expect(getSpy).toHaveBeenCalledTimes(2);
 
-    expectTypeOf<UnspilledText<CanonicalOpenAIResponsesPayload<TextValue>>>()
-      .toExtend<CanonicalOpenAIResponsesPayload>();
     expectTypeOf<UnspilledText<[LazyText, number, Uint8Array]>>()
       .toEqualTypeOf<[string, number, Uint8Array]>();
     expectTypeOf<UnspilledText<readonly [TextValue, boolean]>>()

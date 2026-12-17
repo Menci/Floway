@@ -35,7 +35,8 @@ import {
   type WebSearchFilters,
   type WebSearchOperation,
 } from '@floway-dev/gateway-web-search';
-import { isJsonObject, type OpenAIErrorBodyEx, type TextValue } from '@floway-dev/protocols/common';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
+import { type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesToolEntries,
   createRandomOpenAIResponsesItemId,

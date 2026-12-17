@@ -7,6 +7,7 @@ import {
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWebSocketSession,
 } from './store.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -15,7 +16,7 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { OpenAIErrorBodyEx, TextValue } from '@floway-dev/protocols/common';
+import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
