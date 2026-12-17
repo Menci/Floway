@@ -3,6 +3,7 @@ import {
   injectChatGPTDefaultInstructions,
   stripChatGPTUnsupportedFields,
 } from '../lib/payload.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
@@ -15,19 +16,19 @@ export const chatgptOpenAIResponsesShapePayloadStage = defineStep({
   name: 'chatgpt:shape-openai-responses-payload',
   request: {
     needs: {
-      'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
     },
     provides: {
-      'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
   },
   execute: async (req, scope) => {
-    const stripped = stripChatGPTUnsupportedFields(req['payload.unspilled']);
+    const stripped = stripChatGPTUnsupportedFields(req.payload);
     const shaped = injectChatGPTDefaultInstructions(stripped, req['chatgpt.responsesContext'].responsesLite);
     return await scope.next({
       ...req,
-      'payload.unspilled': shaped,
+      payload: shaped,
     });
   },
 });

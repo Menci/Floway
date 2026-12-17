@@ -5,12 +5,17 @@ import {
   CHATGPT_RESPONSES_LITE_HEADER,
   CHATGPT_USER_AGENT,
 } from '../../../constants.ts';
-import { sha256JsonUuid, uuidV7 } from '../../../ids.ts';
+import { contentSessionId, uuidV7 } from '../../../ids.ts';
 import {
   findChatGPTAccountIndex,
   readChatGPTUpstreamState,
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
+import {
+  isTextValue,
+  isTextValueNonEmpty,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import {
   getHeader,
   type Err,
@@ -18,7 +23,10 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
-import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+import type {
+  CanonicalOpenAIResponsesInputItem,
+  IncrementalByteHasher,
+} from '@floway-dev/protocols/openai-responses';
 import {
   protocolError,
   type OperationError,
@@ -158,13 +166,13 @@ export const IDENTITY_MIRRORED_CLIENT_METADATA_KEYS = new Set<string>([
 // https://github.com/openai/codex/blob/a16863f8704831d13e041ed7dba2c4a57a2a940b/codex-rs/core/src/responses_metadata.rs#L291-L300
 const HEADER_OMITTED_TURN_METADATA_KEYS = new Set<string>(['tool_namespaces_info']);
 
-const isUserMessageItem = (item: CanonicalOpenAIResponsesInputItem): boolean =>
+const isUserMessageItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean =>
   item.type === 'message' && item.role === 'user';
 
 const seedUpToFirstUserMessage = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
-): readonly CanonicalOpenAIResponsesInputItem[] | null => {
-  const collected: CanonicalOpenAIResponsesInputItem[] = [];
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
+): readonly CanonicalOpenAIResponsesInputItem<TextValue>[] | null => {
+  const collected: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
   for (const item of input) {
     collected.push(item);
     if (isUserMessageItem(item)) return collected;
@@ -178,31 +186,35 @@ const seedUpToFirstUserMessage = (
 // default instructions are injected so Standard and Lite models derive
 // identical session IDs for identical caller inputs.
 const deriveSessionIdFromInput = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
+  prefixHasher: IncrementalByteHasher | undefined,
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   instructions: unknown,
 ): string | null => {
   const seed = seedUpToFirstUserMessage(input);
   if (seed === null) return null;
-  const instructionsText = typeof instructions === 'string' ? instructions : '';
-  // U+0001 keeps the instructions and JSON seed components unambiguous in the
-  // hash input.
-  return sha256JsonUuid(seed, `${instructionsText}\u0001`);
+  if (prefixHasher === undefined) {
+    throw new Error('Deriving a ChatGPT session id requires the caller-scoped responses session hasher');
+  }
+  // An absent and an empty `instructions` derive the same id.
+  const caller = isTextValue(instructions) && isTextValueNonEmpty(instructions) ? instructions : null;
+  return contentSessionId(prefixHasher, [caller, seed]);
 };
 
 export const buildChatGPTRequestIdentity = (args: {
   readonly headers: HttpHeaders;
   readonly openaiDeviceId: string;
-  readonly input: readonly CanonicalOpenAIResponsesInputItem[];
+  readonly input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
   readonly instructions: unknown;
   readonly clientMetadata: Record<string, unknown>;
   readonly clientTurnMetadata: Record<string, unknown> | null;
+  readonly prefixHasher: IncrementalByteHasher | undefined;
 }): ChatGPTRequestIdentity => {
-  const { headers, openaiDeviceId, input, instructions, clientMetadata, clientTurnMetadata } = args;
+  const { headers, openaiDeviceId, input, instructions, clientMetadata, clientTurnMetadata, prefixHasher } = args;
   const sessionId = stringField(clientMetadata, 'session_id')
     ?? stringField(clientTurnMetadata, 'session_id')
     ?? trimHeader(headers, 'session-id')
     ?? trimHeader(headers, 'session_id')
-    ?? deriveSessionIdFromInput(input, instructions)
+    ?? deriveSessionIdFromInput(prefixHasher, input, instructions)
     ?? uuidV7();
   const threadId = stringField(clientMetadata, 'thread_id')
     ?? stringField(clientTurnMetadata, 'thread_id')

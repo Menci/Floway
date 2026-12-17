@@ -3,6 +3,7 @@ import {
   IDENTITY_MIRRORED_CLIENT_METADATA_KEYS,
   type ChatGPTRequestIdentity,
 } from '../../../common/lib/codex-request.ts';
+import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import {
   toCompactPayloadShape,
   type CanonicalOpenAIResponsesPayload,
@@ -19,13 +20,13 @@ const CHATGPT_COMPACT_EXTENSION_FIELDS = ['tools', 'parallel_tool_calls', 'reaso
 // in a tagged developer input item, when the caller supplies one.
 // https://github.com/im4codes/imcodes/blob/5f769d933dfd679e3a4d670183b0384a1baf62cd/src/agent/providers/codex-sdk.ts#L560-L579
 // https://github.com/openai/codex/blob/0462dcc062b822bb8fff16cc31ce6eeab69823b9/codex-rs/core/src/client.rs#L902-L938
-export const injectChatGPTDefaultInstructions = (
-  payload: CanonicalOpenAIResponsesPayload,
+export const injectChatGPTDefaultInstructions = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
   responsesLite: boolean,
-): CanonicalOpenAIResponsesPayload => {
+): CanonicalOpenAIResponsesPayload<TText> => {
   const instructions = payload.instructions;
-  if (!responsesLite && (instructions === undefined || instructions === null || instructions === '')) {
-    return { ...payload, instructions: "You're a helpful assistant." };
+  if (!responsesLite && (instructions === undefined || instructions === null || !isTextValueNonEmpty(instructions))) {
+    return { ...payload, instructions: "You're a helpful assistant." as TText };
   }
   return payload;
 };
@@ -35,9 +36,9 @@ export const injectChatGPTDefaultInstructions = (
 // fields that the ChatGPT-subscription path does not honor. Source-protocol
 // translators legitimately set max_output_tokens / temperature / top_p, so we
 // strip them at the ChatGPT boundary rather than at translation time.
-export const stripChatGPTUnsupportedFields = (
-  payload: CanonicalOpenAIResponsesPayload,
-): CanonicalOpenAIResponsesPayload => {
+export const stripChatGPTUnsupportedFields = <TText extends TextValue = string>(
+  payload: CanonicalOpenAIResponsesPayload<TText>,
+): CanonicalOpenAIResponsesPayload<TText> => {
   const {
     max_output_tokens: _maxOutputTokens,
     temperature: _temperature,
@@ -55,7 +56,7 @@ export const stripChatGPTUnsupportedFields = (
 };
 
 export const buildChatGPTOpenAIResponsesBody = (
-  wire: CanonicalOpenAIResponsesPayload,
+  wire: CanonicalOpenAIResponsesPayload<TextValue>,
   upstreamModelId: string,
   identity: ChatGPTRequestIdentity,
   turnMetadataJson: string,
@@ -80,7 +81,7 @@ export const buildChatGPTOpenAIResponsesBody = (
 };
 
 export const buildChatGPTOpenAIResponsesCompactBody = (
-  wire: CanonicalOpenAIResponsesPayload,
+  wire: CanonicalOpenAIResponsesPayload<TextValue>,
   upstreamModelId: string,
 ): Record<string, unknown> => {
   const body: Record<string, unknown> = { ...toCompactPayloadShape(wire), model: upstreamModelId };

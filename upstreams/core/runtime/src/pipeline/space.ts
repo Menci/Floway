@@ -13,7 +13,7 @@ import type {
   ProtocolResponse,
 } from './ops.ts';
 import type { Fetcher } from '@floway-dev/http';
-import type { LazyTextBlobStore, UnspilledText } from '@floway-dev/json-shared';
+import type { LazyTextBlobStore } from '@floway-dev/json-shared';
 import {
   defineSpace,
   optional,
@@ -77,10 +77,7 @@ interface ProtocolOpResponseSlot<Op extends ProtocolOp> {
 export const upstreamSpace: Space<UpstreamRequest, UpstreamResponse, UpstreamServices> =
   defineSpace<UpstreamRequest, UpstreamResponse, UpstreamServices>();
 
-type ProtocolOpSpaceRequest<Op extends ProtocolOp> =
-  ProtocolOpMap[Op]['request'] & {
-    'payload.unspilled': UnspilledText<ProtocolOpMap[Op]['request']['payload']>;
-  };
+type ProtocolOpSpaceRequest<Op extends ProtocolOp> = ProtocolOpMap[Op]['request'];
 
 type ProtocolOpSpaceMap = {
   readonly [Op in ProtocolOp]: Space<ProtocolOpSpaceRequest<Op>, ProtocolOpResponseSlot<Op>>;

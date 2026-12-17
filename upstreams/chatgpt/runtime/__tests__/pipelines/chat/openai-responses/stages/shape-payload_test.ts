@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { chatgptOpenAIResponsesShapePayloadStage } from '../../../../../src/pipelines/chat/openai-responses/stages/shape-payload.ts';
 import type { ChatGPTResponsesRequestContext } from '../../../../../src/pipelines/common/lib/codex-request.ts';
 import { chatgptResponsesContextSpace } from '../../../../../src/pipelines/index.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compose,
   defineTerminal,
@@ -28,24 +29,24 @@ const makeContext = (responsesLite: boolean): ChatGPTResponsesRequestContext => 
 });
 
 const runShape = async (
-  payload: CanonicalOpenAIResponsesPayload,
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
   responsesLite: boolean,
-): Promise<CanonicalOpenAIResponsesPayload> => {
-  let observed: CanonicalOpenAIResponsesPayload | undefined;
+): Promise<CanonicalOpenAIResponsesPayload<TextValue>> => {
+  let observed: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
 
   const pipeline = compose({
     name: 'test:chatgpt-shape-payload',
     spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
-    request: { 'payload.unspilled': required, 'chatgpt.responsesContext': required },
+    request: { payload: required, 'chatgpt.responsesContext': required },
     response: {},
     stages: [
       chatgptOpenAIResponsesShapePayloadStage,
       defineTerminal({
         name: 'test:capture-payload',
-        request: { 'payload.unspilled': required<CanonicalOpenAIResponsesPayload>() },
+        request: { payload: required<CanonicalOpenAIResponsesPayload<TextValue>>() },
         response: {},
         execute: async req => {
-          observed = req['payload.unspilled'];
+          observed = req.payload;
           return {};
         },
       }),
@@ -54,7 +55,7 @@ const runShape = async (
 
   await runPipeline(
     pipeline,
-    { 'payload.unspilled': payload, 'chatgpt.responsesContext': makeContext(responsesLite) },
+    { payload, 'chatgpt.responsesContext': makeContext(responsesLite) },
     stubUpstreamServices(),
   );
 

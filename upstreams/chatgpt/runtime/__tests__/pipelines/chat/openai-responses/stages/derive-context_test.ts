@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import { CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY } from '../../../../../src/constants.ts';
 import { chatgptOpenAIResponsesDeriveContextStage } from '../../../../../src/pipelines/chat/openai-responses/stages/derive-context.ts';
@@ -12,7 +12,7 @@ import {
 } from '../../../../../src/pipelines/index.ts';
 import {
   createLazyText,
-  encodeHex,
+  isLazyText,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/json-shared';
@@ -25,11 +25,10 @@ import {
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { MemoryFileStore, runPipeline } from '@floway-dev/test-utils';
 import {
-  createUnspillPayloadStage,
   protocolOpSpaces,
   upstreamSpace,
 } from '@floway-dev/upstream';
-import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
+import { stubUpstreamModel, stubUpstreamResponsesSession, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const activeAccount: ChatGPTActiveAccount = {
   identity: { email: 'a@b.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'plus' },
@@ -63,12 +62,13 @@ const runDeriveContext = async (args: {
   readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly headers: HttpHeaders;
   readonly fileStore?: LazyTextBlobStore;
+  readonly withoutHasher?: boolean;
 }): Promise<{
   readonly context: ChatGPTResponsesRequestContext;
-  readonly payload: CanonicalOpenAIResponsesPayload;
+  readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
 }> => {
   let observedContext: ChatGPTResponsesRequestContext | undefined;
-  let observedPayload: CanonicalOpenAIResponsesPayload | undefined;
+  let observedPayload: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
 
   const pipeline = compose({
     name: 'test:chatgpt-derive-context',
@@ -86,17 +86,16 @@ const runDeriveContext = async (args: {
     },
     response: {},
     stages: [
-      createUnspillPayloadStage('openaiResponses', 'test:chatgpt-unspill-lazy-payload'),
       chatgptOpenAIResponsesDeriveContextStage,
       defineTerminal({
         name: 'test:capture-context',
         request: {
-          'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
+          payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
           'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
         },
         response: {},
         execute: async req => {
-          observedPayload = req['payload.unspilled'];
+          observedPayload = req.payload;
           observedContext = req['chatgpt.responsesContext'];
           return {};
         },
@@ -112,7 +111,10 @@ const runDeriveContext = async (args: {
       'chatgpt.account': activeAccount,
       'outbound.http.headers': args.headers,
     },
-    stubUpstreamServices(args.fileStore === undefined ? {} : { fileStore: args.fileStore }),
+    stubUpstreamServices({
+      ...(args.fileStore === undefined ? {} : { fileStore: args.fileStore }),
+      ...(args.withoutHasher === true ? {} : { responsesSession: stubUpstreamResponsesSession() }),
+    }),
   );
 
   if (observedContext === undefined || observedPayload === undefined) throw new Error('expected derived context');
@@ -160,54 +162,52 @@ describe('chatgptOpenAIResponsesDeriveContextStage', () => {
     expect(context.clientMetadata).toEqual({ retained: 'yes' });
   });
 
-  test('unspills hydrated LazyText inputs into payload.unspilled before deriving sessionId so Turn 2 matches Turn 1 without BigInt serialization error', async () => {
-    const promptBody = 'hydrated lazy prompt body with unicode 中文';
-    const bytes = new TextEncoder().encode(promptBody);
-    const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+  test('derives the session id from LazyText through stored digests without reading any blob', async () => {
     const fileStore = new MemoryFileStore();
-    await fileStore.put('blob-chatgpt-seed', bytes);
-
-    const lazyText = createLazyText([
+    const getSpy = vi.spyOn(fileStore, 'get');
+    const getStreamSpy = vi.spyOn(fileStore, 'getStream');
+    const lazyBlob = (key: string, byteLength: number, textHash: string): TextValue => createLazyText([
       { kind: 'inline', text: 'prefix: ' },
       {
         kind: 'blob',
         blob: {
-          fileKey: 'blob-chatgpt-seed',
+          fileKey: key,
           encoding: 'utf8',
-          rawByteLength: bytes.byteLength,
-          textByteLength: bytes.byteLength,
-          jsonEscapedByteLength: bytes.byteLength,
-          sha256,
+          rawByteLength: byteLength,
+          textByteLength: byteLength,
+          jsonEscapedByteLength: byteLength,
+          sha256: 'unused',
+          textHash,
         },
       },
     ]);
-
-    const turn1 = await runDeriveContext({
-      model: standardModel,
-      payload: {
-        input: [{ type: 'message', role: 'user', content: `prefix: ${promptBody}` }],
-      },
-      headers: [],
+    const payload = (seedHash: string): CanonicalOpenAIResponsesPayload<TextValue> => ({
+      input: [
+        { type: 'message', role: 'user', content: lazyBlob('blob-seed', 40_000, seedHash) },
+        { type: 'message', role: 'assistant', content: 'reply 1' },
+        { type: 'message', role: 'user', content: lazyBlob('blob-later', 40_000, 'later-digest') },
+      ],
     });
 
-    const turn2 = await runDeriveContext({
-      model: standardModel,
-      payload: {
-        input: [
-          { type: 'message', role: 'user', content: lazyText },
-          { type: 'message', role: 'assistant', content: 'reply 1' },
-          { type: 'message', role: 'user', content: 'turn 2' },
-        ],
-      },
-      headers: [],
-      fileStore,
-    });
+    const first = await runDeriveContext({ model: standardModel, payload: payload('seed-digest'), headers: [], fileStore });
+    const again = await runDeriveContext({ model: standardModel, payload: payload('seed-digest'), headers: [], fileStore });
+    const otherContent = await runDeriveContext({ model: standardModel, payload: payload('other-digest'), headers: [], fileStore });
 
-    expect(turn2.context.identity.sessionId).toBe(turn1.context.identity.sessionId);
-    expect(turn2.payload.input[0]).toEqual({
-      type: 'message',
-      role: 'user',
-      content: `prefix: ${promptBody}`,
-    });
+    expect(first.context.identity.sessionId).toBe(again.context.identity.sessionId);
+    expect(first.context.identity.sessionId).not.toBe(otherContent.context.identity.sessionId);
+    expect(isLazyText((first.payload.input[0] as { content: unknown }).content)).toBe(true);
+    expect(isLazyText((first.payload.input[2] as { content: unknown }).content)).toBe(true);
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(getStreamSpy).not.toHaveBeenCalled();
+  });
+
+  test('an explicit session id needs no hasher, and deriving one without a hasher fails', async () => {
+    const payload: CanonicalOpenAIResponsesPayload = { input: [{ type: 'message', role: 'user', content: 'hi' }] };
+
+    const explicit = await runDeriveContext({ model: standardModel, payload, headers: [['session-id', 'explicit-sess']], withoutHasher: true });
+    expect(explicit.context.identity.sessionId).toBe('explicit-sess');
+
+    await expect(runDeriveContext({ model: standardModel, payload, headers: [], withoutHasher: true }))
+      .rejects.toThrow('requires the caller-scoped responses session hasher');
   });
 });

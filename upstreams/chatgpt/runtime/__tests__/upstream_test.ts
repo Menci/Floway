@@ -12,7 +12,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
-import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
+import { stubUpstreamModel, stubUpstreamResponsesSession, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const farFutureMs = Date.now() + 24 * 60 * 60 * 1000;
 
@@ -176,7 +176,7 @@ describe('chatgptUpstreamRegistration', () => {
         },
         action: 'generate',
       },
-      stubUpstreamServices({ repo: runtimeRepo }),
+      stubUpstreamServices({ repo: runtimeRepo, responsesSession: stubUpstreamResponsesSession() }),
       {
         onResponse: async (res, host) => {
           if (res.response.ok) {
@@ -230,7 +230,7 @@ describe('chatgptUpstreamRegistration', () => {
           parameters: { prompt: 'make it blue' },
         },
       },
-      stubUpstreamServices({ repo: runtimeRepo }),
+      stubUpstreamServices({ repo: runtimeRepo, responsesSession: stubUpstreamResponsesSession() }),
     );
 
     expect(response.response.ok).toBe(true);

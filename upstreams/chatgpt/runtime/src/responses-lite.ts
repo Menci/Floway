@@ -1,5 +1,9 @@
 import { v5 as uuidV5 } from 'uuid';
 
+import {
+  isLazyText,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import { ok, type Result } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -10,8 +14,8 @@ import type {
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
-export interface ChatGPTResponsesLiteRequest {
-  body: CanonicalOpenAIResponsesPayload;
+export interface ChatGPTResponsesLiteRequest<TText extends TextValue = string> {
+  body: CanonicalOpenAIResponsesPayload<TText>;
   movedFields: {
     tools?: OpenAIResponsesTool[];
     instructions?: string;
@@ -127,12 +131,14 @@ const removeInputImageDetails = <T extends { type: string }>(parts: T[]): T[] =>
     ? parts.map(removeInputImageDetail)
     : parts;
 
-const removeLiteImageDetail = (item: CanonicalOpenAIResponsesInputItem): CanonicalOpenAIResponsesInputItem => {
+const removeLiteImageDetail = <TText extends TextValue>(
+  item: CanonicalOpenAIResponsesInputItem<TText>,
+): CanonicalOpenAIResponsesInputItem<TText> => {
   if (item.type === 'message' && Array.isArray(item.content)) {
     const content = removeInputImageDetails(item.content);
     // The role conditions `content`'s shape, so an assistant turn keeps its
     // refusal arm while a client role cannot gain one here.
-    return content === item.content ? item : { ...item, content } as CanonicalOpenAIResponsesInputItem;
+    return content === item.content ? item : { ...item, content } as CanonicalOpenAIResponsesInputItem<TText>;
   }
   if ((item.type === 'function_call_output' || item.type === 'custom_tool_call_output') && Array.isArray(item.output)) {
     const output = removeInputImageDetails(item.output);
@@ -141,20 +147,23 @@ const removeLiteImageDetail = (item: CanonicalOpenAIResponsesInputItem): Canonic
   return item;
 };
 
-const extractMovedFields = (
-  body: CanonicalOpenAIResponsesPayload,
-): ChatGPTResponsesLiteRequest['movedFields'] => ({
-  ...(Array.isArray(body.tools) ? { tools: body.tools } : {}),
+const extractMovedFields = <TText extends TextValue>(
+  body: CanonicalOpenAIResponsesPayload<TText>,
+): ChatGPTResponsesLiteRequest<TText>['movedFields'] => ({
+  ...(Array.isArray(body.tools) ? { tools: body.tools as OpenAIResponsesTool[] } : {}),
   ...(typeof body.instructions === 'string' && body.instructions.length > 0 ? { instructions: body.instructions } : {}),
 });
 
-export const encodeChatGPTResponsesLiteRequest = (
-  body: CanonicalOpenAIResponsesPayload,
+export const encodeChatGPTResponsesLiteRequest = <TText extends TextValue = string>(
+  body: CanonicalOpenAIResponsesPayload<TText>,
   threadId: string,
-): ChatGPTResponsesLiteRequest => {
-  const next: CanonicalOpenAIResponsesPayload = { ...body };
-  const topLevelTools = Array.isArray(body.tools) ? body.tools : [];
-  const input: CanonicalOpenAIResponsesInputItem[] = [...body.input];
+): ChatGPTResponsesLiteRequest<TText> => {
+  if (isLazyText(body.instructions)) {
+    throw new TypeError('Responses Lite requires unspilled instructions before encoding');
+  }
+  const next: CanonicalOpenAIResponsesPayload<TText> = { ...body };
+  const topLevelTools = Array.isArray(body.tools) ? body.tools as OpenAIResponsesTool[] : [];
+  const input: CanonicalOpenAIResponsesInputItem<TText>[] = [...body.input];
   const threadNamespace = uuidV5(threadId, UUID_NAMESPACE_OID);
 
   // Existing `additional_tools` items are positional Responses input. A new
@@ -163,11 +172,17 @@ export const encodeChatGPTResponsesLiteRequest = (
   // `additional_tools` item is present.
   // https://developers.openai.com/api/docs/guides/tools-tool-search#add-tools-at-a-specific-point-in-the-input
   const needsToolsPrefix = Array.isArray(body.tools) || !body.input.some(isAdditionalToolsItem);
-  if (needsToolsPrefix) input.unshift(makeAdditionalToolsItem(toolsForLite(topLevelTools), threadNamespace));
+  if (needsToolsPrefix) {
+    input.unshift(makeAdditionalToolsItem(toolsForLite(topLevelTools), threadNamespace) as CanonicalOpenAIResponsesInputItem<TText>);
+  }
   if (Array.isArray(body.tools) || body.tools === null) delete next.tools;
 
   if (typeof body.instructions === 'string' && body.instructions.length > 0) {
-    input.splice(needsToolsPrefix ? 1 : 0, 0, makeBaseInstructionsMessage(body.instructions, threadNamespace));
+    input.splice(
+      needsToolsPrefix ? 1 : 0,
+      0,
+      makeBaseInstructionsMessage(body.instructions, threadNamespace) as CanonicalOpenAIResponsesInputItem<TText>,
+    );
     delete next.instructions;
   } else if (body.instructions === undefined || body.instructions === null || body.instructions === '') {
     delete next.instructions;

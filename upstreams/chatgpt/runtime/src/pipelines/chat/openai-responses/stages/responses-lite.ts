@@ -4,9 +4,17 @@ import {
 } from '../../../../responses-lite.ts';
 import type { ChatGPTResponsesRequestContext } from '../../../common/lib/codex-request.ts';
 import {
+  containsLazyText,
+  isLazyText,
+  unspillAllLazyText,
+  unspillLazyText,
+  type TextValue,
+} from '@floway-dev/json-shared';
+import {
   createStream,
   defineStep,
   required,
+  service,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
@@ -14,6 +22,7 @@ import {
   PROTOCOL_OPS,
   type OpenAIResponsesAction,
   type ProtocolOperationResult,
+  type UpstreamServices,
 } from '@floway-dev/upstream';
 
 // Responses Lite membrane for `/codex/responses` and `/codex/responses/compact`:
@@ -22,14 +31,15 @@ import {
 // because compaction responses carry no top-level snapshot fields.
 export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
   name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:apply-responses-lite`,
+  services: service<UpstreamServices>(),
   request: {
     needs: {
-      'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       action: required<OpenAIResponsesAction>(),
       'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
     },
     provides: {
-      'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     },
   },
   response: {
@@ -46,10 +56,27 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
       return await scope.next(req);
     }
 
-    const encoded = encodeChatGPTResponsesLiteRequest(req['payload.unspilled'], context.identity.threadId);
+    let payload = req.payload;
+    if (isLazyText(payload.instructions) || containsLazyText(payload.tools)) {
+      const [instructions, tools] = await Promise.all([
+        isLazyText(payload.instructions)
+          ? unspillLazyText(payload.instructions, scope.services.fileStore)
+          : Promise.resolve(payload.instructions),
+        containsLazyText(payload.tools)
+          ? unspillAllLazyText(payload.tools, scope.services.fileStore)
+          : Promise.resolve(payload.tools),
+      ]);
+      payload = {
+        ...payload,
+        ...(instructions === undefined ? {} : { instructions }),
+        ...(tools === undefined ? {} : { tools }),
+      };
+    }
+
+    const encoded = encodeChatGPTResponsesLiteRequest(payload, context.identity.threadId);
     const res = await scope.next({
       ...req,
-      'payload.unspilled': encoded.body,
+      payload: encoded.body,
     });
     if (req.action === 'compact' || !res.response.ok || Object.keys(encoded.movedFields).length === 0) {
       return res;
