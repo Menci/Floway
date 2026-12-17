@@ -19,7 +19,7 @@ import {
 } from '../../src/pipelines/common/index.ts';
 import { renderOpenAIHostError } from '../../src/pipelines/common/lib/openai-errors.ts';
 import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from '../pipelines/common/test-fixtures.ts';
-import { resolveClientSettings } from '@floway-dev/gateway-contracts';
+import { resolveClientSettings, type DumpWriteBody } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import { initBackgroundSchedulerResolver, type AuthVars } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
@@ -45,6 +45,11 @@ import {
 } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
+
+const readDumpWriteBodyText = async (body: DumpWriteBody | undefined): Promise<string> => {
+  if (body === undefined) throw new Error('expected captured dump body');
+  return await new Response(body.open()).text();
+};
 
 const mountAuthedTestRoute = (
   handler: (c: Parameters<typeof servePipelineHttp>[0]) => Promise<Response>,
@@ -185,11 +190,11 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(env.dumpStubs.stored).toHaveLength(1);
     const stored = env.dumpStubs.stored[0]!.record;
     expect(stored.meta.responseBytes).toBe(expectedWire.length);
-    expect(stored.capture?.response).toEqual({
-      body: { encoding: 'utf8', data: expectedWire },
-      complete: true,
-      error: null,
-    });
+    const capturedResponse = stored.capture?.response;
+    expect(capturedResponse?.complete).toBe(true);
+    expect(capturedResponse?.error).toBeNull();
+    expect(capturedResponse?.body.byteLength).toBe(expectedWire.length);
+    expect(await readDumpWriteBodyText(capturedResponse?.body)).toBe(expectedWire);
   });
 
   it('strips bodies on 204/304 responses and renders pre-header panics via the provided renderHostError', async () => {
@@ -462,11 +467,11 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(abortRes.status).toBe(200);
     expect(await abortRes.text()).toBe('part-1');
     await Promise.allSettled(abortBg);
-    expect(abortEnv.dumpStubs.stored[0]?.record.capture?.response).toEqual({
-      body: { encoding: 'utf8', data: 'part-1' },
-      complete: false,
-      error: 'Stream aborted',
-    });
+    const abortCaptured = abortEnv.dumpStubs.stored[0]?.record.capture?.response;
+    expect(abortCaptured?.complete).toBe(false);
+    expect(abortCaptured?.error).toBe('Stream aborted');
+    expect(abortCaptured?.body.byteLength).toBe('part-1'.length);
+    expect(await readDumpWriteBodyText(abortCaptured?.body)).toBe('part-1');
 
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
