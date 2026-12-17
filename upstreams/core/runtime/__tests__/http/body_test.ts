@@ -193,6 +193,32 @@ describe('serializeHttpRequestBody', () => {
     expect(direct.contentLength).toBe(11);
     expect(await readReplayableBody(direct)).toEqual(textEncoder.encode('{"ok":true}'));
   });
+
+  test('streams plain large inline JSON strings in bounded chunks without fileStore and matches exact contentLength', async () => {
+    const largeAudio = 'A'.repeat(512 * 1024);
+    const largeEscaped = `${'x'.repeat(32 * 1024 - 1)}😀\n"\\中文\ud800${'y'.repeat(128 * 1024)}`;
+    const payload = {
+      input: [
+        { role: 'user', content: largeEscaped },
+        { role: 'user', audio: largeAudio },
+      ],
+    };
+
+    const body = jsonReplayableBody(payload);
+    const expected = encodeJsonBody(payload);
+    expect(body.contentLength).toBe(expected.byteLength);
+
+    const chunks: Uint8Array[] = [];
+    const reader = body.open().getReader();
+    for (;;) {
+      const step = await reader.read();
+      if (step.done) break;
+      chunks.push(step.value);
+    }
+    expect(Math.max(...chunks.map(chunk => chunk.byteLength))).toBeLessThanOrEqual(256 * 1024);
+    expect(chunks.length).toBeGreaterThan(15);
+    expect(await readReplayableBody(body)).toEqual(expected);
+  });
 });
 
 describe('streaming LazyText JSON ReplayableBody', () => {

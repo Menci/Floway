@@ -26,8 +26,11 @@ export {
   parseBase64ImageDataUrl,
 } from './image-data-url.ts';
 export {
+  emitJsonStringContentBytes,
   encodeJsonBody,
   jsonByteChunks,
+  jsonEscapedStringUtf8ByteLength,
+  sliceEndOutsideSurrogatePair,
 } from './json-encode.ts';
 export {
   isLazyUploadedFile,
