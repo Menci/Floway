@@ -388,6 +388,12 @@ class MemoryOpenAIResponsesStatefulBacking {
     return Promise.resolve(snapshot === undefined ? null : cloneStoredOpenAIResponsesSnapshot(snapshot));
   }
 
+  // A connection keeps only its most recent response addressable, and the
+  // items that response references. A newer snapshot therefore replaces every
+  // older one of the same API key, which releases items that only older
+  // snapshots (or an abandoned turn) referenced, such as everything before a
+  // compaction.
+  // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L125-L127
   insertSnapshot(snapshot: StoredOpenAIResponsesSnapshot): Promise<void> {
     const quantized = {
       ...snapshot,
@@ -395,15 +401,29 @@ class MemoryOpenAIResponsesStatefulBacking {
     };
     const key = scopedOpenAIResponsesKey(quantized.apiKeyId, quantized.id);
     const existing = this.snapshots.get(key);
-    if (existing === undefined || quantized.refreshedAt > existing.refreshedAt) {
-      this.snapshots.set(key, cloneStoredOpenAIResponsesSnapshot(quantized));
+    if (existing !== undefined && quantized.refreshedAt <= existing.refreshedAt) return Promise.resolve();
+    for (const [otherKey, other] of this.snapshots) {
+      if (other.apiKeyId === quantized.apiKeyId) this.snapshots.delete(otherKey);
     }
+    this.snapshots.set(key, cloneStoredOpenAIResponsesSnapshot(quantized));
+    this.pruneUnreferencedItems();
     return Promise.resolve();
   }
 
   // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L127
   evictSnapshot(apiKeyId: string, id: string): void {
     this.snapshots.delete(scopedOpenAIResponsesKey(apiKeyId, id));
+    this.pruneUnreferencedItems();
+  }
+
+  private pruneUnreferencedItems(): void {
+    const referenced = new Set<string>();
+    for (const snapshot of this.snapshots.values()) {
+      for (const itemId of snapshot.itemIds) referenced.add(scopedOpenAIResponsesKey(snapshot.apiKeyId, itemId));
+    }
+    for (const key of this.items.keys()) {
+      if (!referenced.has(key)) this.items.delete(key);
+    }
   }
 }
 
