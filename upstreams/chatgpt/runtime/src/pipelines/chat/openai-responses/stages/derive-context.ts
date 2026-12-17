@@ -10,10 +10,12 @@ import {
 import {
   defineStep,
   required,
+  service,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel, UpstreamServices } from '@floway-dev/upstream';
 
 // Inbound hint headers consumed when deriving Codex session identity and turn
 // metadata for `/codex/responses` and `/codex/responses/compact`.
@@ -27,15 +29,17 @@ export const CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS = [
 ] as const;
 
 // Derives deterministic Codex session identity, cleaned client metadata, turn
-// metadata overrides, and Lite mode from the caller's unspilled payload and
-// filtered hint headers. Runs ahead of Standard default-instruction injection
-// so Standard and Lite models hash identically when instructions are omitted.
+// metadata overrides, and Lite mode from the caller's payload and filtered
+// hint headers without unspilling `LazyText` blobs into heap memory. Runs
+// ahead of Standard default-instruction injection so Standard and Lite models
+// hash identically when instructions are omitted.
 export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
   name: 'chatgpt:derive-openai-responses-context',
+  services: service<UpstreamServices>(),
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       'chatgpt.account': required<ChatGPTActiveAccount>(),
       'outbound.http.headers': required<HttpHeaders>(),
     },
@@ -44,7 +48,7 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const payload = req['payload.unspilled'];
+    const payload = req.payload;
     const headers = req['outbound.http.headers'];
     const responsesLite = chatgptModelUsesResponsesLite(req.model);
 
@@ -52,13 +56,14 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
     delete clientMetadata[CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY];
     const clientTurnMetadata = callerTurnMetadata(headers, clientMetadata);
 
-    const identity = buildChatGPTRequestIdentity({
+    const identity = await buildChatGPTRequestIdentity({
       headers,
       openaiDeviceId: req['chatgpt.account'].account.openaiDeviceId,
       input: payload.input,
       instructions: payload.instructions,
       clientMetadata,
       clientTurnMetadata,
+      ...(scope.services.fileStore === undefined ? {} : { fileStore: scope.services.fileStore }),
     });
 
     return await scope.next({

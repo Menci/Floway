@@ -42,13 +42,11 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import { serializeOpenAIImagesEditsJsonPayload } from '@floway-dev/protocols/openai-images';
-import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   createBuildHttpRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   createFilterInboundHeadersStage,
-  createUnspillPayloadStage,
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
@@ -125,18 +123,16 @@ export const chatgptPipelines = {
         allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
       }),
       chatgptLoadAccountStage,
-      createUnspillPayloadStage('openaiResponses', `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:unspill-lazy-payload`),
       chatgptOpenAIResponsesDeriveContextStage,
       chatgptOpenAIResponsesShapePayloadStage,
       chatgptOpenAIResponsesLiteMembraneStage,
       createBuildHttpRequestStage('openaiResponses', {
         name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
         needs: {
-          'payload.unspilled': required<CanonicalOpenAIResponsesPayload>(),
           'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
         },
-        consumes: ['payload.unspilled', 'chatgpt.responsesContext'],
-        build: ({ model, action, 'payload.unspilled': payload, 'chatgpt.responsesContext': context }) => {
+        consumes: ['chatgpt.responsesContext'],
+        build: ({ model, action, payload, 'chatgpt.responsesContext': context }) => {
           const isCompact = action === 'compact';
           const turnMetadata = buildChatGPTTurnMetadataJson(
             context.identity,

@@ -17,13 +17,20 @@ import type {
 } from '../../src/state.ts';
 import { createUpstreamStateRepoStub } from '../upstream-state-repo.ts';
 import { getHeader, isStream, type HttpHeaders } from '@floway-dev/pipeline';
+import {
+  createLazyText,
+  encodeBase64,
+  encodeHex,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   OpenAIResponsesCompactionItemEx,
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { readJsonRequest, runPipeline, testFetcher } from '@floway-dev/test-utils';
+import { MemoryFileStore, readJsonRequest, runPipeline, testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   UpstreamContractError,
@@ -133,6 +140,7 @@ const runOp = async <Op extends ChatGPTOp>(
   args: Omit<UpstreamPipelineRequest<Op>, 'upstream' | 'inbound.http.headers'> & {
     readonly headers?: HttpHeaders;
     readonly capturedRequests?: HttpCaptureRequest[];
+    readonly fileStore?: LazyTextBlobStore;
   },
 ): Promise<{
   readonly response: OperationResponse<Op>;
@@ -156,7 +164,7 @@ const runOp = async <Op extends ChatGPTOp>(
   const pipelineMap: UpstreamPipelineMap = chatgptPipelines;
   const pipeline = pipelineMap[op];
   if (pipeline === undefined) throw new Error(`Missing ChatGPT pipeline for ${op}`);
-  const { headers, capturedRequests: _capturedRequests, ...rest } = args;
+  const { headers, capturedRequests: _capturedRequests, fileStore, ...rest } = args;
   const request = {
     ...rest,
     'inbound.http.headers': headers ?? [],
@@ -172,6 +180,7 @@ const runOp = async <Op extends ChatGPTOp>(
         ...(capture === undefined ? {} : { capture }),
       },
       repo: runtimeRepo,
+      ...(fileStore === undefined ? {} : { fileStore }),
     }),
     {
       onResponse: async (res, host) => {
@@ -638,6 +647,108 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
     expect(stored?.premium.data.ratelimited_until).toBe(
       new Date(Date.parse(stored!.premium.data.observed_at) + 3600 * 1000).toISOString(),
     );
+  });
+
+  test('streams LazyText blobs end-to-end without calling fileStore.get across Standard and Lite models', async () => {
+    const audioBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x01, 0x02, 0x03, 0xfe, 0xff]);
+    const audioBase64 = encodeBase64(audioBytes);
+    const audioSha = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', audioBytes)));
+    const fileStore = new MemoryFileStore();
+    await fileStore.put('blob-audio-1', audioBytes);
+    const getSpy = vi.spyOn(fileStore, 'get');
+    const getStreamSpy = vi.spyOn(fileStore, 'getStream');
+
+    const lazyAudio = createLazyText([
+      {
+        kind: 'blob',
+        blob: {
+          fileKey: 'blob-audio-1',
+          encoding: 'base64-binary',
+          rawByteLength: audioBytes.byteLength,
+          textByteLength: audioBase64.length,
+          jsonEscapedByteLength: audioBase64.length,
+          sha256: audioSha,
+        },
+      },
+    ]);
+
+    const lazyInput = [
+      {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text: 'transcribe this audio' },
+          { type: 'input_audio', input_audio: { data: lazyAudio, format: 'wav' } },
+        ],
+      },
+    ] as unknown as CanonicalOpenAIResponsesInputItem<TextValue>[];
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(sseResponse())
+      .mockResolvedValueOnce(sseEventsResponse([
+        {
+          type: 'response.completed',
+          response: {
+            id: 'resp_lite_lazy',
+            object: 'response',
+            model: liteModel.id,
+            status: 'completed',
+            output: [],
+            error: null,
+            incomplete_details: null,
+          },
+        },
+      ]));
+
+    const std = await runOp('openaiResponses', {
+      model,
+      action: 'generate',
+      headers: [['session-id', 'sess-lazy-std']],
+      payload: { input: lazyInput, stream: true },
+      fileStore,
+    });
+    expect(std.response.response.ok).toBe(true);
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    // The mock fetch returns without consuming init.body, so blob streaming starts only when the body stream is read.
+    expect(getStreamSpy).toHaveBeenCalledTimes(0);
+    const stdWire = await readJsonRequest(fetchSpy.mock.calls[0]![1] as RequestInit) as Record<string, unknown>;
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    expect(getStreamSpy).toHaveBeenCalledTimes(1);
+    expect(stdWire.input).toEqual([
+      {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text: 'transcribe this audio' },
+          { type: 'input_audio', input_audio: { data: audioBase64, format: 'wav' } },
+        ],
+      },
+    ]);
+
+    getStreamSpy.mockClear();
+    const lite = await runOp('openaiResponses', {
+      model: liteModel,
+      action: 'generate',
+      payload: { input: lazyInput, instructions: 'Base rules', stream: true },
+      fileStore,
+    });
+    expect(lite.response.response.ok).toBe(true);
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    // Once during deriveSessionIdFromInput (no session-id header and seed has LazyText).
+    expect(getStreamSpy).toHaveBeenCalledTimes(1);
+    const liteWire = await readJsonRequest(fetchSpy.mock.calls[1]![1] as RequestInit) as { input: unknown[] };
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    // Second read streams the outbound JSON request body.
+    expect(getStreamSpy).toHaveBeenCalledTimes(2);
+    // Lite prepends synthetic items for tools and instructions and keeps caller input items verbatim.
+    expect(liteWire.input.at(-1)).toEqual({
+      type: 'message',
+      role: 'user',
+      content: [
+        { type: 'input_text', text: 'transcribe this audio' },
+        { type: 'input_audio', input_audio: { data: audioBase64, format: 'wav' } },
+      ],
+    });
   });
 });
 

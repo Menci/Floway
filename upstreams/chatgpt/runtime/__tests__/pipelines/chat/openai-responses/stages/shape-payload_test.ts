@@ -8,6 +8,7 @@ import {
   defineTerminal,
   required,
 } from '@floway-dev/pipeline';
+import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { runPipeline } from '@floway-dev/test-utils';
 import { protocolOpSpaces } from '@floway-dev/upstream';
@@ -28,24 +29,24 @@ const makeContext = (responsesLite: boolean): ChatGPTResponsesRequestContext => 
 });
 
 const runShape = async (
-  payload: CanonicalOpenAIResponsesPayload,
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
   responsesLite: boolean,
-): Promise<CanonicalOpenAIResponsesPayload> => {
-  let observed: CanonicalOpenAIResponsesPayload | undefined;
+): Promise<CanonicalOpenAIResponsesPayload<TextValue>> => {
+  let observed: CanonicalOpenAIResponsesPayload<TextValue> | undefined;
 
   const pipeline = compose({
     name: 'test:chatgpt-shape-payload',
     spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
-    request: { 'payload.unspilled': required, 'chatgpt.responsesContext': required },
+    request: { payload: required, 'chatgpt.responsesContext': required },
     response: {},
     stages: [
       chatgptOpenAIResponsesShapePayloadStage,
       defineTerminal({
         name: 'test:capture-payload',
-        request: { 'payload.unspilled': required<CanonicalOpenAIResponsesPayload>() },
+        request: { payload: required<CanonicalOpenAIResponsesPayload<TextValue>>() },
         response: {},
         execute: async req => {
-          observed = req['payload.unspilled'];
+          observed = req.payload;
           return {};
         },
       }),
@@ -54,7 +55,7 @@ const runShape = async (
 
   await runPipeline(
     pipeline,
-    { 'payload.unspilled': payload, 'chatgpt.responsesContext': makeContext(responsesLite) },
+    { payload, 'chatgpt.responsesContext': makeContext(responsesLite) },
     stubUpstreamServices(),
   );
 

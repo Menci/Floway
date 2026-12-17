@@ -23,7 +23,7 @@ import {
   type Result,
   type Space,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody, LazyTextBlobStore, UnspilledText } from '@floway-dev/protocols/common';
+import type { HttpRequestBody, LazyTextBlobStore } from '@floway-dev/protocols/common';
 import type { UpstreamSnapshot, UpstreamModel } from '@floway-dev/upstream-shared';
 
 // Direct HTTP service composition: `fetcher(upstream)` provides pure
@@ -76,10 +76,7 @@ interface ProtocolOpResponseSlot<Op extends ProtocolOp> {
 export const upstreamSpace: Space<UpstreamRequest, UpstreamResponse, UpstreamServices> =
   defineSpace<UpstreamRequest, UpstreamResponse, UpstreamServices>();
 
-type ProtocolOpSpaceRequest<Op extends ProtocolOp> =
-  ProtocolOpMap[Op]['request'] & {
-    'payload.unspilled': UnspilledText<ProtocolOpMap[Op]['request']['payload']>;
-  };
+type ProtocolOpSpaceRequest<Op extends ProtocolOp> = ProtocolOpMap[Op]['request'];
 
 type ProtocolOpSpaceMap = {
   readonly [Op in ProtocolOp]: Space<ProtocolOpSpaceRequest<Op>, ProtocolOpResponseSlot<Op>>;

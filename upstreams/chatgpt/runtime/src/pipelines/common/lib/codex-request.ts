@@ -5,7 +5,7 @@ import {
   CHATGPT_RESPONSES_LITE_HEADER,
   CHATGPT_USER_AGENT,
 } from '../../../constants.ts';
-import { sha256JsonUuid, uuidV7 } from '../../../ids.ts';
+import { sha256JsonUuidAsync, uuidV7 } from '../../../ids.ts';
 import {
   findChatGPTAccountIndex,
   readChatGPTUpstreamState,
@@ -17,7 +17,13 @@ import {
   type HttpHeaderEntry,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
+import {
+  isLazyText,
+  unspillLazyText,
+  type LazyTextBlobStore,
+  type OpenAIErrorBodyEx,
+  type TextValue,
+} from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 import {
   protocolError,
@@ -158,13 +164,13 @@ export const IDENTITY_MIRRORED_CLIENT_METADATA_KEYS = new Set<string>([
 // https://github.com/openai/codex/blob/a16863f8704831d13e041ed7dba2c4a57a2a940b/codex-rs/core/src/responses_metadata.rs#L291-L300
 const HEADER_OMITTED_TURN_METADATA_KEYS = new Set<string>(['tool_namespaces_info']);
 
-const isUserMessageItem = (item: CanonicalOpenAIResponsesInputItem): boolean =>
+const isUserMessageItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean =>
   item.type === 'message' && item.role === 'user';
 
 const seedUpToFirstUserMessage = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
-): readonly CanonicalOpenAIResponsesInputItem[] | null => {
-  const collected: CanonicalOpenAIResponsesInputItem[] = [];
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
+): readonly CanonicalOpenAIResponsesInputItem<TextValue>[] | null => {
+  const collected: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
   for (const item of input) {
     collected.push(item);
     if (isUserMessageItem(item)) return collected;
@@ -177,32 +183,38 @@ const seedUpToFirstUserMessage = (
 // a stable session id for chatgpt.com prompt caching. Runs BEFORE Standard
 // default instructions are injected so Standard and Lite models derive
 // identical session IDs for identical caller inputs.
-const deriveSessionIdFromInput = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
+const deriveSessionIdFromInput = async (
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   instructions: unknown,
-): string | null => {
+  fileStore?: LazyTextBlobStore,
+): Promise<string | null> => {
   const seed = seedUpToFirstUserMessage(input);
   if (seed === null) return null;
-  const instructionsText = typeof instructions === 'string' ? instructions : '';
+  const instructionsText = typeof instructions === 'string'
+    ? instructions
+    : isLazyText(instructions)
+      ? await unspillLazyText(instructions, fileStore)
+      : '';
   // U+0001 keeps the instructions and JSON seed components unambiguous in the
   // hash input.
-  return sha256JsonUuid(seed, `${instructionsText}\u0001`);
+  return await sha256JsonUuidAsync(seed, `${instructionsText}\u0001`, fileStore);
 };
 
-export const buildChatGPTRequestIdentity = (args: {
+export const buildChatGPTRequestIdentity = async (args: {
   readonly headers: HttpHeaders;
   readonly openaiDeviceId: string;
-  readonly input: readonly CanonicalOpenAIResponsesInputItem[];
+  readonly input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
   readonly instructions: unknown;
   readonly clientMetadata: Record<string, unknown>;
   readonly clientTurnMetadata: Record<string, unknown> | null;
-}): ChatGPTRequestIdentity => {
-  const { headers, openaiDeviceId, input, instructions, clientMetadata, clientTurnMetadata } = args;
+  readonly fileStore?: LazyTextBlobStore;
+}): Promise<ChatGPTRequestIdentity> => {
+  const { headers, openaiDeviceId, input, instructions, clientMetadata, clientTurnMetadata, fileStore } = args;
   const sessionId = stringField(clientMetadata, 'session_id')
     ?? stringField(clientTurnMetadata, 'session_id')
     ?? trimHeader(headers, 'session-id')
     ?? trimHeader(headers, 'session_id')
-    ?? deriveSessionIdFromInput(input, instructions)
+    ?? await deriveSessionIdFromInput(input, instructions, fileStore)
     ?? uuidV7();
   const threadId = stringField(clientMetadata, 'thread_id')
     ?? stringField(clientTurnMetadata, 'thread_id')
