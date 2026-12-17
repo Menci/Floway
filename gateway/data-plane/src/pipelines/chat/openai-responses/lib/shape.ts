@@ -1,5 +1,5 @@
 import { chatTargetPicker } from '../../common/index.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   collectOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,

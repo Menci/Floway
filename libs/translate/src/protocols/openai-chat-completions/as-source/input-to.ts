@@ -20,11 +20,7 @@ import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
 import { partitionOpenAIChatCompletionsTurns, type OpenAIChatCompletionsConversationMessage, type OpenAIChatCompletionsConversationTurn } from './conversation-turns.ts';
 import type { OpenAIChatCompletionsSourceAssistantTurn } from './round-trip.ts';
-import {
-  isTextValue,
-  isTextValueNonEmpty,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
   OpenAIChatCompletionsNamedToolChoice,
   OpenAIChatCompletionsPayloadEx,

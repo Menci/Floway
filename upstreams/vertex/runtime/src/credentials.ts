@@ -1,6 +1,7 @@
 import { readVertexUpstreamState, type VertexAccessTokenEntry, type VertexUpstreamState } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { decodeForgivingBase64, encodeBase64url, type BufferedHttpBody } from '@floway-dev/protocols/common';
+import { decodeForgivingBase64, encodeBase64url } from '@floway-dev/json-shared';
+import { type BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   createOAuthFlightRegistry,
   formatBufferedBodySnippet,

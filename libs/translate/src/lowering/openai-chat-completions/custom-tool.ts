@@ -10,7 +10,7 @@ import type {
   LoweringStreamRestorer,
   LowerRequestResult,
 } from '../types.ts';
-import { isJsonObject, isLazyText, type TextValue } from '@floway-dev/protocols/common';
+import { isJsonObject, isLazyText, type TextValue } from '@floway-dev/json-shared';
 import {
   isOpenAIChatCompletionsErrorEvent,
   isOpenAIChatCompletionsTerminalFinishReason,

@@ -6,8 +6,9 @@ import {
 } from './auth.ts';
 import type { CopilotModelsResponse } from './types.ts';
 import type { Fetcher } from '@floway-dev/http';
+import { encodeJsonBody } from '@floway-dev/json-shared';
 import { hasHeader, headersToPlainEntries, setHeader } from '@floway-dev/pipeline';
-import { encodeJsonBody, type BufferedHttpBody } from '@floway-dev/protocols/common';
+import { type BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   fetchUpstreamModels,
   type UpstreamRuntimeRepo,

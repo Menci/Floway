@@ -4,6 +4,7 @@ import {
   createStampResponseIdStage,
   protocolError,
 } from '../../../../src/pipelines/common/index.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -16,7 +17,6 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import {
   isOpenAIChatCompletionsErrorEvent,
   type OpenAIChatCompletionsPayloadEx,

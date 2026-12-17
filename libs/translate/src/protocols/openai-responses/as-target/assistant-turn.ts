@@ -1,5 +1,5 @@
 import type { LazyRestoreSchema, ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule } from '../../../round-trip/reference/types.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import { toOpenAIResponsesInputItem, type OpenAIResponsesOutputItemEx, type CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
 type OpenAIResponsesItemRule<T> = T extends { type: 'message' }

@@ -1,9 +1,9 @@
-import { isRawNumber } from '../common/json.ts';
 import {
+  isRawNumber,
   isLazyText,
   type ExternalBlobRef,
   type TextValue,
-} from '../common/lazy-text.ts';
+} from '@floway-dev/json-shared';
 
 const TAG_NULL = 0x00;
 const TAG_FALSE = 0x01;

@@ -1,8 +1,8 @@
 import type { GatewayServices } from '../../../common/index.ts';
 import { overrideAnthropicMessagesCacheTtl } from '../lib/cache-ttl.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 
 export const overrideAnthropicMessagesCacheTtlStage = defineStep({
   name: 'gateway:anthropic-messages:override-cache-ttl',

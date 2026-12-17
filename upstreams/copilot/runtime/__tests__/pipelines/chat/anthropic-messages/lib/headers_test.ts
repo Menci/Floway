@@ -10,9 +10,9 @@ import {
   deriveAnthropicMessagesWireHeaders,
   normalizeCopilotAnthropicBeta,
 } from '../../../../../src/pipelines/chat/anthropic-messages/lib/headers.ts';
+import { createLazyText, type TextValue } from '@floway-dev/json-shared';
 import { getHeader, hasHeader } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { createLazyText, type TextValue } from '@floway-dev/protocols/common';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const COMPACT_LAST_MESSAGE_TEXT =

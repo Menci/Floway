@@ -1,4 +1,4 @@
-import { encodeHex } from '../common/base-encoding.ts';
+import { encodeHex } from '@floway-dev/json-shared';
 
 // These are only the OpenAI Responses item types Floway itself can create, not a
 // catalog or validator for provider-returned item IDs.

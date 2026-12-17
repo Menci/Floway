@@ -1,6 +1,6 @@
 import type { DecodedProtocolError } from '../common/error.ts';
-import { isJsonObject } from '../common/json.ts';
 import type { BufferedHttpBody } from '../common/request-body.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 export interface AnthropicErrorDetail {
   readonly type: string;

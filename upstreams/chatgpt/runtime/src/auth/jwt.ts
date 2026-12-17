@@ -5,7 +5,7 @@
 // an OAuth id_token has all of them, a sub2api export may have none, and an
 // access token may not be a JWT at all.
 
-import { decodeCanonicalBase64url } from '@floway-dev/protocols/common';
+import { decodeCanonicalBase64url } from '@floway-dev/json-shared';
 import { isObject } from '@floway-dev/upstream-chatgpt-shared';
 
 export interface ChatGPTTokenClaims {

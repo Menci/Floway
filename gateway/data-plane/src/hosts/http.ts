@@ -25,6 +25,7 @@ import {
   type AuthedContext,
   type AuthFailure,
 } from '@floway-dev/gateway-runtime';
+import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 import {
   createHostScope,
   filterHeaders,
@@ -36,7 +37,6 @@ import {
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import {
   isMultipartFormDataMediaType,
-  parseJSONWithRawNumbers,
   serializeSseFrame,
   type HttpMultipartPart,
   type HttpRequestBody,

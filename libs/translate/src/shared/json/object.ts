@@ -1,6 +1,6 @@
 import type { IRJSONObject } from '../../ir/common/json.ts';
 import { rawJSON } from './raw-json.ts';
-import { isJsonObject, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import { isJsonObject, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 
 export const isPlainJSONObject = (value: unknown): value is IRJSONObject => isJsonObject(value) && !rawJSON.isRawJSON(value);
 

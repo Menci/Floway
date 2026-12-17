@@ -1,4 +1,4 @@
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 
 // Input Fit IR contains cross-protocol request semantics; authenticated native replay bypasses it.
 // Coverage comments name the source protocols that can populate each type or field.

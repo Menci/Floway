@@ -1,8 +1,5 @@
-import {
-  isBase64ImageDataUrl,
-  isJsonObject,
-  type HttpRequestBody,
-} from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/json-shared';
+import { isBase64ImageDataUrl, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   OpenAIImageEditReference,
   OpenAIImagesEditsRequest,

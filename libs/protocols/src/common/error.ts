@@ -1,5 +1,5 @@
-import { isJsonObject } from './json.ts';
 import type { BufferedHttpBody } from './request-body.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 export interface DecodedProtocolError<TError> {
   readonly error: TError;

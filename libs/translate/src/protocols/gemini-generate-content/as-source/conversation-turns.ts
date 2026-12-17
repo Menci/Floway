@@ -1,4 +1,4 @@
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   geminiGenerateContentPartKind,
   type GeminiGenerateContentContent,

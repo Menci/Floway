@@ -7,13 +7,10 @@ import {
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { UsageQuantities } from '@floway-dev/gateway-contracts';
+import { isRawNumber, readFiniteJsonNumber } from '@floway-dev/json-shared';
 import { getHeader } from '@floway-dev/pipeline';
 import { parseDecimalString } from '@floway-dev/pricing';
-import {
-  isJsonMediaType,
-  isRawNumber,
-  readFiniteJsonNumber,
-} from '@floway-dev/protocols/common';
+import { isJsonMediaType } from '@floway-dev/protocols/common';
 import { isOpenAIAudioTranscriptionDoneEvent } from '@floway-dev/protocols/openai-audio';
 
 // OpenAI transcription responses discriminate usage by `type`. Token-based

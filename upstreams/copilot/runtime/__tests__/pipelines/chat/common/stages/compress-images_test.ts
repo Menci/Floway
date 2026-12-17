@@ -5,10 +5,10 @@ import { createCopilotCompressImagesStage } from '../../../../../src/pipelines/c
 import { compressChatCompletionsInlineImages } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/payload.ts';
 import { compressResponsesPayload } from '../../../../../src/pipelines/chat/openai-responses/lib/payload.ts';
 import { stubCopilotServices } from '../../../../helpers.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { runPipeline } from '@floway-dev/test-utils';

@@ -3,7 +3,7 @@ import type { ReplayContent } from '../../../round-trip/reference/types.ts';
 import type { SidecarOccurrence } from '../../../round-trip/resolve.ts';
 import { collectTextGroups, collectTextPlacementIndex, collectTextValueGroups, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
 import { createTurnDigestComputer, createTurnDigestVerifier } from '../../../round-trip/turn-digest.ts';
-import { isTextValue, type TextValue } from '@floway-dev/protocols/common';
+import { isTextValue, type TextValue } from '@floway-dev/json-shared';
 import type {
   OpenAIChatCompletionsAssistantContentPart,
   OpenAIChatCompletionsAssistantExtensions,

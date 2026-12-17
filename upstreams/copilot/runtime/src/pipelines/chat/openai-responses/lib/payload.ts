@@ -2,14 +2,14 @@ import {
   memoizedDataUrlCompressor,
   targetSizeForOpenAIResponsesChat,
 } from '../../common/lib/image-compression.ts';
-import type { ImageProcessor } from '@floway-dev/platform';
 import {
-  isBase64ImageDataUrl,
   isTextValue,
   unspillLazyText,
   type LazyTextBlobStore,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import type { ImageProcessor } from '@floway-dev/platform';
+import { isBase64ImageDataUrl } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,

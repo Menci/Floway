@@ -2,7 +2,12 @@ import { decode, encode, Tag } from 'cbor-x';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createSidecarCodecFactory, encodeCBORValue, SidecarDomain } from '../../../../../src/pipelines/chat/common/lib/sidecar-codec.ts';
-import { decodeForgivingBase64, decodeHex, encodeBase64, encodeBase64url } from '@floway-dev/protocols/common';
+import {
+  decodeForgivingBase64,
+  decodeHex,
+  encodeBase64,
+  encodeBase64url,
+} from '@floway-dev/json-shared';
 import { SidecarTaggedValue } from '@floway-dev/translate';
 
 const secret = '11'.repeat(32);

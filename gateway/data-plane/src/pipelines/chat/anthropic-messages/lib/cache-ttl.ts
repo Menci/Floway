@@ -1,6 +1,6 @@
 import type { AnthropicMessagesCacheTtl } from '@floway-dev/gateway-contracts';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 
 // https://github.com/anthropics/anthropic-sdk-typescript/blob/3f13f60335f8bcf91a782785f4f16e4267c999ad/src/resources/beta/beta.ts#L1109
 // https://platform.claude.com/docs/en/build-with-claude/prompt-caching#1-hour-cache-duration

@@ -21,6 +21,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@floway-dev/json-shared": "workspace:*",
     "content-type": "^3.1.1",
     "eventsource-parser": "^4.1.3"
   },

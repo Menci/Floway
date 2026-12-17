@@ -9,21 +9,23 @@ import {
   unspillLazyImageBytes,
   type GatewayServices,
 } from '../../../common/index.ts';
-import type { ImageProcessor } from '@floway-dev/platform';
 import {
   decodeForgivingBase64,
   encodeBase64,
-  isImageMediaType,
   isLazyText,
-  isLazyUploadedFile,
   matchInlineDataUrlPrefix,
-  mediaTypeEssence,
-  parseBase64ImageDataUrl,
   strictBinaryLazyBase64DecodedByteLength,
   unspillLazyText,
   type LazyText,
   type LazyTextBlobStore,
   type TextValue,
+} from '@floway-dev/json-shared';
+import type { ImageProcessor } from '@floway-dev/platform';
+import {
+  isImageMediaType,
+  isLazyUploadedFile,
+  mediaTypeEssence,
+  parseBase64ImageDataUrl,
   type UploadedFile,
 } from '@floway-dev/protocols/common';
 import type { OpenAIImagesEditsSource } from '@floway-dev/protocols/openai-images';

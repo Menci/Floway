@@ -14,11 +14,7 @@ import {
   type DecodedAffinityBlob,
   type OpaqueBlobIngressAction,
 } from '../../common/index.ts';
-import {
-  isTextValue,
-  isTextValueNonEmpty,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
   OpenAIChatCompletionsAssistantMessageEx,
   OpenAIChatCompletionsEncryptedReasoningDetail,

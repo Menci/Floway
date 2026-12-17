@@ -13,7 +13,8 @@ import { TranslateInputException } from '../shared/input-error.ts';
 import type { TranslateOptions, Translator } from '../types.ts';
 import { resolveReading } from './reading.ts';
 import type { SourceReading, RestoredAssistantTurn } from './reading.ts';
-import type { ProtocolFrame, TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
+import type { ProtocolFrame } from '@floway-dev/protocols/common';
 
 export interface SourceProtocol<Name extends AssistantTurnProtocol, Payload, Event> {
   readonly name: Name;

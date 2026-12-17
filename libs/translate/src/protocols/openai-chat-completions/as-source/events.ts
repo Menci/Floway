@@ -12,7 +12,8 @@ import { toOpenAIChatCompletionsInputAssistantTurn, type OpenAIChatCompletionsOu
 import { openaiChatCompletionsErrorFromIR } from './error.ts';
 import { collectOpenAIChatCompletionsTextPlacements, computeOpenAIChatCompletionsTurnDigest, createOpenAIChatCompletionsSidecarDetails } from './round-trip.ts';
 import { usageFromIR } from './usage.ts';
-import { isJsonObject, doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/json-shared';
+import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   type OpenAIChatCompletionsAnnotation,
   type OpenAIChatCompletionsAssistantDeltaEx,

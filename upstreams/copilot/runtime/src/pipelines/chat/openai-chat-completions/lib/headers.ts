@@ -1,5 +1,5 @@
+import type { TextValue } from '@floway-dev/json-shared';
 import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsMessageEx } from '@floway-dev/protocols/openai-chat-completions';
 
 // Copilot's `/chat/completions` requires `copilot-vision-request: true` when

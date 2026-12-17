@@ -12,12 +12,6 @@ import {
   IDENTITY_BLOCK,
 } from './system-blocks.ts';
 import {
-  ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
-  type AnthropicMessagesMessage,
-  type AnthropicMessagesPayload,
-  type AnthropicMessagesTextBlockParam,
-} from '@floway-dev/protocols/anthropic-messages';
-import {
   concatTextValues,
   isLazyText,
   isTextValue,
@@ -26,7 +20,13 @@ import {
   unspillLazyText,
   type LazyTextBlobStore,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import {
+  ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
+  type AnthropicMessagesMessage,
+  type AnthropicMessagesPayload,
+  type AnthropicMessagesTextBlockParam,
+} from '@floway-dev/protocols/anthropic-messages';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Synthetic assistant turn closing the hoisted user/assistant pair so

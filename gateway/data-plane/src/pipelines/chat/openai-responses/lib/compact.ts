@@ -6,6 +6,7 @@ import {
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../common/lib/base64url-json.ts';
 import { completeUsage } from './response-resource.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -15,7 +16,6 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
   createRandomOpenAIResponsesItemId,

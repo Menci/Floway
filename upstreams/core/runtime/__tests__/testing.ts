@@ -11,7 +11,7 @@ import type {
   UpstreamSnapshot,
 } from '../src/index.ts';
 import { directFetcher } from '@floway-dev/http';
-import type { ExternalBlobRef } from '@floway-dev/protocols/common';
+import type { ExternalBlobRef } from '@floway-dev/json-shared';
 import type {
   IncrementalByteHasher,
   IncrementalHashCheckpoint,

@@ -6,7 +6,7 @@
 // slot remains forward-compatible with a native-compaction upstream's own
 // opaque content.
 
-import { decodeForgivingBase64url, encodeBase64url } from '@floway-dev/protocols/common';
+import { decodeForgivingBase64url, encodeBase64url } from '@floway-dev/json-shared';
 
 const base64UrlToBytes = (value: string): Uint8Array | null => {
   try {

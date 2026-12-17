@@ -7,7 +7,7 @@ import {
   type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 
 export type EditMime = 'image/png' | 'image/jpeg' | 'image/webp';
 

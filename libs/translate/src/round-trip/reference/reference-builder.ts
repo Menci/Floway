@@ -5,7 +5,7 @@ import type { InputAssistantTurnByProtocol, InputAssistantTurnFor } from '../inp
 import type { TextPlacement, TextPlacementIndex } from '../text-groups.ts';
 import { type InputAssistantTurnStateFor } from './assistant-turn-types.ts';
 import { ContentReference, type ContentReferenceSegment } from './types.ts';
-import { encodeHex } from '@floway-dev/protocols/common';
+import { encodeHex } from '@floway-dev/json-shared';
 
 const fieldStatePhase: unique symbol = Symbol('ReferenceFieldStatePhase');
 

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { isBase64ImageDataUrl, parseBase64ImageDataUrl } from '../../src/common/image-data-url.ts';
-import { createLazyText, lazy, type ExternalBlobRef } from '../../src/common/lazy-text.ts';
+import { createLazyText, lazy, type ExternalBlobRef } from '@floway-dev/json-shared';
 
 test('parseBase64ImageDataUrl normalizes valid image media types', () => {
   expect(parseBase64ImageDataUrl('data:IMAGE/PNG;charset=binary;base64,AQID')).toEqual({

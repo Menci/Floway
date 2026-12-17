@@ -7,7 +7,7 @@ import {
   parseServerSecret,
   type ServerSecretDomain,
 } from '../src/server-secret.ts';
-import { decodeHex } from '@floway-dev/protocols/common';
+import { decodeHex } from '@floway-dev/json-shared';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 test('parseServerSecret accepts only the canonical serialized form', () => {

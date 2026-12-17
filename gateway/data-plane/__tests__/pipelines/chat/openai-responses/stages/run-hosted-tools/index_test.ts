@@ -16,15 +16,9 @@ import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { isReplayableBody, readReplayableBody } from '@floway-dev/http';
+import { encodeBase64, isLazyText, type LazyText, type TextValue } from '@floway-dev/json-shared';
 import { createHostScope, createStream, err, ok, type Result } from '@floway-dev/pipeline';
-import {
-  encodeBase64,
-  isLazyText,
-  isLazyUploadedFile,
-  sseFrame,
-  type LazyText,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { isLazyUploadedFile, sseFrame } from '@floway-dev/protocols/common';
 import {
   serializeOpenAIImagesEditsJsonPayload,
   type OpenAIImagesEditsRequest,

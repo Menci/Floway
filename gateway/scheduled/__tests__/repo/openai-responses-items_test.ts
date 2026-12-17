@@ -10,12 +10,8 @@ import {
 } from '@floway-dev/gateway-repo';
 import type { ApiKey, Repo, StoredOpenAIResponsesItem } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, InMemoryRepo, prepareStoredOpenAIResponsesPayload } from '@floway-dev/gateway-repo/testing';
+import { encodeBase64, isLazyText, unspillAllLazyText } from '@floway-dev/json-shared';
 import { gzipBytes, initFileStore, sha256Hex } from '@floway-dev/platform';
-import {
-  encodeBase64,
-  isLazyText,
-  unspillAllLazyText,
-} from '@floway-dev/protocols/common';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const RETENTION_SECONDS = 24 * 60 * 60;

@@ -1,10 +1,3 @@
-import { isJsonObject } from '../common/json.ts';
-import {
-  concatTextValues,
-  isTextValue,
-  isTextValueNonEmpty,
-  type TextValue,
-} from '../common/lazy-text.ts';
 import {
   isJsonOmittedValue,
   writeArrayStartToHashStream,
@@ -19,6 +12,13 @@ import {
   type IncrementalHashStream,
 } from './hash-framing.ts';
 import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
+import {
+  isJsonObject,
+  concatTextValues,
+  isTextValue,
+  isTextValueNonEmpty,
+  type TextValue,
+} from '@floway-dev/json-shared';
 
 const checkpointWith = (
   hasher: IncrementalByteHasher,

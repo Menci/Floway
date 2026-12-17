@@ -1,10 +1,8 @@
 import type { IRErrorPayload } from '../ir/output/error.ts';
 import { TranslateInputException } from '../shared/input-error.ts';
 import type { ApiErrorTranslator, TranslateInputError } from '../types.ts';
-import {
-  mediaTypeEssence,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
+import { mediaTypeEssence } from '@floway-dev/protocols/common';
 
 export type ImageOperation = 'generate' | 'edit';
 export type ImageBackground = 'auto' | 'transparent' | 'opaque';

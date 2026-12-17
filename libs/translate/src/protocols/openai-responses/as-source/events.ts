@@ -18,7 +18,8 @@ import { openaiResponsesErrorEventOf } from './error.ts';
 import { createRandomOpenAIResponsesResponseId } from './response-id.ts';
 import { collectOpenAIResponsesTextPlacements, computeOpenAIResponsesTurnDigest, createOpenAIResponsesSidecarItem } from './round-trip.ts';
 import { usageFromIR } from './usage.ts';
-import { isJsonObject, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/json-shared';
+import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesPayload,

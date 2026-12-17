@@ -1,5 +1,5 @@
 import type { StoredOpenAIResponsesItem, StoredOpenAIResponsesSnapshot } from '../types.ts';
-import { isLazyText, isRawNumber } from '@floway-dev/protocols/common';
+import { isLazyText, isRawNumber } from '@floway-dev/json-shared';
 
 // Deep-clones JSON object/array structure while sharing immutable `LazyText`
 // and `JSON.rawJSON` leaves by reference (`structuredClone` strips Symbol

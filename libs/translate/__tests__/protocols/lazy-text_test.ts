@@ -4,25 +4,23 @@ import { createTurnDigestComputer, createTurnDigestVerifier } from '../../src/ro
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { requireTrip } from './require-trip.ts';
 import {
-  createAnthropicMessagesUsage,
-  toAnthropicMessagesUsageDeltaEx,
-  type AnthropicMessagesPayload,
-  type AnthropicMessagesStreamEventEx,
-} from '@floway-dev/protocols/anthropic-messages';
-import {
   createLazyText,
-  doneFrame,
   encodeBase64,
   encodeHex,
-  eventFrame,
   isLazyText,
   lazy,
   unspillAllLazyText,
   type LazyText,
   type LazyTextBlobStore,
-  type ProtocolFrame,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import {
+  createAnthropicMessagesUsage,
+  toAnthropicMessagesUsageDeltaEx,
+  type AnthropicMessagesPayload,
+  type AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
+import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type {

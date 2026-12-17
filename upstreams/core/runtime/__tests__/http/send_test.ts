@@ -10,8 +10,8 @@ import {
   isReplayableBody,
   readReplayableBody,
 } from '@floway-dev/http';
+import { createLazyText, encodeHex, type LazyTextBlobStore } from '@floway-dev/json-shared';
 import { getHeaders, isSecret, secret } from '@floway-dev/pipeline';
-import { createLazyText, encodeHex, type LazyTextBlobStore } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 

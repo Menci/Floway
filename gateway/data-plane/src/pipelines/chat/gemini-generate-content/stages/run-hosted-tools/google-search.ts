@@ -26,9 +26,9 @@ import {
   type WebSearchBackendResult,
   type WebSearchImageResult,
 } from '@floway-dev/gateway-web-search';
+import { encodeBase64, isJsonObject, readFiniteJsonNumber } from '@floway-dev/json-shared';
 import type { StageScope } from '@floway-dev/pipeline';
 import { dimensionsFromBytes, fitWithin, type ImageProcessor } from '@floway-dev/platform';
-import { encodeBase64, isJsonObject, readFiniteJsonNumber } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentCandidate,
   GeminiGenerateContentFunctionDeclaration,

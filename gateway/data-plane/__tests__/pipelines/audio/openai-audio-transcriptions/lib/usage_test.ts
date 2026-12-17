@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { openaiAudioTranscriptionUsageMeasurement } from '../../../../../src/pipelines/audio/openai-audio-transcriptions/lib/usage.ts';
-import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 test('audio transcription usage preserves duration seconds as a base-unit metric', () => {

@@ -1,5 +1,5 @@
 import type { GoogleRpcErrorResponse } from '../common/error.ts';
-import type { TextValue } from '../common/lazy-text.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 
 // Gemini Developer REST wire types plus shared Vertex AI GenerateContent extensions
 // (such as `labels`, `googleSearch.excludeDomains`, and `groundingChunks[].web.domain`).

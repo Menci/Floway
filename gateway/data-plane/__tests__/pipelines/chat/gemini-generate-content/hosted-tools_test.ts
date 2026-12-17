@@ -20,6 +20,11 @@ import type {
   WebSearchImageBackendResult,
 } from '@floway-dev/gateway-web-search';
 import {
+  decodeCanonicalBase64,
+  parseJSONWithRawNumbers,
+  type TextValue,
+} from '@floway-dev/json-shared';
+import {
   createHostScope,
   createStream,
   err,
@@ -29,13 +34,7 @@ import {
 import type {
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import {
-  decodeCanonicalBase64,
-  parseJSONWithRawNumbers,
-  serializeSseFrame,
-  type HttpRequestBody,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentResult,

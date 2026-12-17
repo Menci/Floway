@@ -1,5 +1,5 @@
-import { matchInlineDataUrlPrefix, type TextValue } from './lazy-text.ts';
 import { isImageMediaType, mediaTypeEssence } from './media-type.ts';
+import { matchInlineDataUrlPrefix, type TextValue } from '@floway-dev/json-shared';
 
 const BASE64_DATA_URL = /^data:([^;,]+)(?:;[^,;]*)*;base64,(.*)$/is;
 

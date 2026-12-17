@@ -1,5 +1,6 @@
 import { deriveServerSecretSubkey } from '../server-secret.ts';
 import type { StoredOpenAIResponsesItem } from '../types.ts';
+import type { ExternalBlobRef } from '@floway-dev/json-shared';
 import {
   createPolyHasher,
   derivePolyHashKey,
@@ -11,7 +12,6 @@ import {
   type PolyHashDigest,
   type PolyHashKey,
 } from '@floway-dev/poly-hash';
-import type { ExternalBlobRef } from '@floway-dev/protocols/common';
 import {
   writeValueToHashStream,
   type IncrementalByteHasher,

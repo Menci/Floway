@@ -2,7 +2,7 @@ import type { AnthropicMessagesInputAssistantTurn } from '../protocols/anthropic
 import type { GeminiGenerateContentInputAssistantTurn } from '../protocols/gemini-generate-content/as-target/assistant-turn.ts';
 import type { OpenAIChatCompletionsInputAssistantTurn } from '../protocols/openai-chat-completions/as-target/assistant-turn.ts';
 import type { OpenAIResponsesInputAssistantTurn } from '../protocols/openai-responses/as-target/assistant-turn.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 
 export interface InputAssistantTurnByProtocol<TText extends TextValue = string> {
   openaiChatCompletions: OpenAIChatCompletionsInputAssistantTurn<TText>;

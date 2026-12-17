@@ -4,8 +4,8 @@ import {
   encodeJsonBody,
   jsonByteChunks,
   jsonEscapedStringUtf8ByteLength,
-} from '../../src/common/json-encode.ts';
-import { jsonInteger } from '../../src/common/json.ts';
+} from '../src/json-encode.ts';
+import { jsonInteger } from '../src/json.ts';
 
 const textDecoder = new TextDecoder();
 

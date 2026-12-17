@@ -1,9 +1,9 @@
 import { rawModelFor } from '../../../../models.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
