@@ -56,6 +56,3 @@ export const validateDumpStreamEvents = (events: DumpStreamEvent[], context: str
     throw new Error(`Invalid ${context}${detail}`, { cause });
   }
 };
-
-export const decodeDumpStreamEvents = (text: string, context: string): DumpStreamEvent[] =>
-  parseJson(text, context, dumpStreamEventsSchema);

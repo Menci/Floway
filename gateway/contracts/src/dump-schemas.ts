@@ -74,36 +74,48 @@ const rawBodySchema = z.object({
   data: z.string(),
 }).strict();
 
-const rawCaptureSchema = z.object({
-  body: rawBodySchema,
-  complete: z.boolean(),
-  error: z.string().nullable(),
+// A body persisted inside a capture frame: its bytes follow the frame header,
+// so the header only records how to present them and how many there are.
+const frameBodySchema = z.object({
+  encoding: z.enum(['utf8', 'base64']),
+  byteLength: z.number().int().nonnegative(),
 }).strict();
 
-export const dumpCaptureSchema = z.object({
-  exchanges: z.array(z.object({
-    upstreamId: z.string(),
-    request: z.object({
-      url: z.string(),
-      method: z.string(),
-      headers: dumpHeadersSchema,
-      body: rawBodySchema,
-    }).strict(),
-    response: rawCaptureSchema.extend({ status: z.number(), headers: dumpHeadersSchema }).nullable(),
+const captureSchema = <TBody extends z.ZodType>(bodySchema: TBody) => {
+  const rawCaptureSchema = z.object({
+    body: bodySchema,
+    complete: z.boolean(),
     error: z.string().nullable(),
-  }).strict()),
-  response: rawCaptureSchema.exactOptional(),
-}).strict();
+  }).strict();
+  return z.object({
+    exchanges: z.array(z.object({
+      upstreamId: z.string(),
+      request: z.object({
+        url: z.string(),
+        method: z.string(),
+        headers: dumpHeadersSchema,
+        body: bodySchema,
+      }).strict(),
+      response: rawCaptureSchema.extend({ status: z.number(), headers: dumpHeadersSchema }).nullable(),
+      error: z.string().nullable(),
+    }).strict()),
+    response: rawCaptureSchema.exactOptional(),
+  }).strict();
+};
 
-export const dumpCaptureEnvelopeSchema = z.object({
-  version: z.literal(1),
-  capture: dumpCaptureSchema,
+export const dumpCaptureSchema = captureSchema(rawBodySchema);
+
+// First line of a capture file. The bodies it describes follow in document
+// order: every exchange's request then response body, the final response body,
+// then the upstream view's body.
+export const dumpCaptureFrameSchema = z.object({
+  capture: captureSchema(frameBodySchema),
   upstream: z.object({
     status: z.number().nullable(),
     headers: dumpHeadersSchema,
     body: z.discriminatedUnion('type', [
-      z.object({ type: z.literal('stream'), events: dumpStreamEventsSchema }).strict(),
-      z.object({ type: z.literal('bytes'), body: rawBodySchema }).strict(),
+      z.object({ type: z.literal('stream'), byteLength: z.number().int().nonnegative() }).strict(),
+      z.object({ type: z.literal('bytes'), body: frameBodySchema }).strict(),
       z.object({ type: z.literal('none') }).strict(),
     ]),
   }).exactOptional(),

@@ -1,10 +1,11 @@
-import type { Context } from 'hono';
+import type { Context, TypedResponse } from 'hono';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 
 import { ownedKeyForUser } from './shared/owned-key.ts';
-import { getDumpBroker, getDumpStore, dumpRecordToWire } from '@floway-dev/gateway-dump';
+import type { DumpRecord } from '@floway-dev/gateway-contracts';
+import { getDumpBroker, getDumpStore } from '@floway-dev/gateway-dump';
 import { zValidator } from '@floway-dev/gateway-runtime';
 
 const LIST_LIMIT_DEFAULT = 100;
@@ -44,9 +45,11 @@ export const dumpRoutes = new Hono()
   .get('/keys/:keyId/records/:recordId', async c => {
     const owned = await ownedKey(c);
     if (owned.id === null) return c.json({ error: owned.error }, 404);
-    const record = await getDumpStore().get(owned.id, c.req.param('recordId')!);
-    if (!record) return c.json({ error: 'Record not found' }, 404);
-    return c.json(dumpRecordToWire(record));
+    const wire = await getDumpStore().openWireStream(owned.id, c.req.param('recordId')!);
+    if (!wire) return c.json({ error: 'Record not found' }, 404);
+    // The body is `DumpRecord` JSON streamed from storage; the cast keeps the
+    // RPC client typed.
+    return c.newResponse(wire, 200, { 'content-type': 'application/json' }) as Response & TypedResponse<DumpRecord, 200, 'json'>;
   })
   .get('/keys/:keyId/stream', zValidator('query', listQuery), async c => {
     const { q, failures } = c.req.valid('query');

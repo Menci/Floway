@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 
 import { createHttpCapture } from '../src/http-capture.ts';
-import type { DumpCapture } from '@floway-dev/gateway-contracts';
+import { readStreamBytes } from '../src/stream.ts';
+import type { DumpWriteBody, DumpWriteExchange } from '@floway-dev/gateway-contracts';
 import { encodeJsonBody } from '@floway-dev/json-shared';
 import { compose, optional, required, secret } from '@floway-dev/pipeline';
 import { runPipeline } from '@floway-dev/test-utils';
@@ -18,6 +19,9 @@ const makeTestUpstreamServices = (http: UpstreamHttpService): UpstreamServices =
   stubUpstreamServices({ http });
 
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+const bodyBytes = async (body: DumpWriteBody | undefined): Promise<Uint8Array> => await readStreamBytes(body!.open());
+const bodyText = async (body: DumpWriteBody | undefined): Promise<string> => new TextDecoder().decode(await bodyBytes(body));
 
 const sendHttpPipeline = compose({
   name: 'test:http-capture:send-http',
@@ -36,8 +40,8 @@ const sendHttpPipeline = compose({
   stages: [sendHttpStage],
 });
 
-test('redacts sealed Secret headers at rest while preserving repeated header line order', () => {
-  const exchanges: DumpCapture['exchanges'] = [];
+test('redacts sealed Secret headers at rest while preserving repeated header line order', async () => {
+  const exchanges: DumpWriteExchange[] = [];
   const { capture } = createHttpCapture(exchanges);
 
   const recorder = capture({
@@ -77,11 +81,12 @@ test('redacts sealed Secret headers at rest while preserving repeated header lin
     ['x-token', '[redacted]'],
   ]);
   expect(exchanges[0]?.response?.complete).toBe(true);
-  expect(exchanges[0]?.response?.body).toEqual({ encoding: 'utf8', data: 'data: hello\n\n' });
+  expect(await bodyText(exchanges[0]?.response?.body)).toBe('data: hello\n\n');
+  expect(exchanges[0]?.response?.body.byteLength).toBe(13);
 });
 
-test('defensively copies request and response body buffers so caller mutations cannot corrupt stored dump data', () => {
-  const exchanges: DumpCapture['exchanges'] = [];
+test('defensively copies request and response body buffers so caller mutations cannot corrupt stored dump data', async () => {
+  const exchanges: DumpWriteExchange[] = [];
   const { capture } = createHttpCapture(exchanges);
 
   const reqBuf = utf8('{"hello":"world"}');
@@ -103,12 +108,12 @@ test('defensively copies request and response body buffers so caller mutations c
   chunk.fill(0x21);
   recorder.finish();
 
-  expect(exchanges[0]?.request.body).toEqual({ encoding: 'utf8', data: '{"hello":"world"}' });
-  expect(exchanges[0]?.response?.body).toEqual({ encoding: 'utf8', data: 'immutable-chunk' });
+  expect(await bodyText(exchanges[0]?.request.body)).toBe('{"hello":"world"}');
+  expect(await bodyText(exchanges[0]?.response?.body)).toBe('immutable-chunk');
 });
 
 test('integrates with sendHttpStage across success, streaming errors, dial failures, and binary bytes', async () => {
-  const exchanges: DumpCapture['exchanges'] = [];
+  const exchanges: DumpWriteExchange[] = [];
   const { capture, finalize } = createHttpCapture(exchanges);
   const upstream = stubUpstreamSnapshot({ id: 'up_capture' });
 
@@ -174,8 +179,8 @@ test('integrates with sendHttpStage across success, streaming errors, dial failu
   expect(exchanges[1]?.response).toMatchObject({
     status: 200,
     complete: false,
-    body: { encoding: 'utf8', data: 'data: partial\n' },
   });
+  expect(await bodyText(exchanges[1]?.response?.body)).toBe('data: partial\n');
   expect(exchanges[1]?.response?.error).toContain('socket reset');
 
   // 3. Binary bytes captured without lossy UTF-8 decoding.
@@ -210,16 +215,13 @@ test('integrates with sendHttpStage across success, streaming errors, dial failu
   );
   expect(binaryChunksOk).toBe(true);
   await finalize();
-  expect(exchanges[1]?.request.body).toEqual({ encoding: 'utf8', data: '{"ok":true}' });
-  expect(exchanges[2]?.response).toMatchObject({
-    status: 200,
-    complete: true,
-    body: { encoding: 'base64', data: '/4A=' },
-  });
+  expect(await bodyText(exchanges[1]?.request.body)).toBe('{"ok":true}');
+  expect(exchanges[2]?.response).toMatchObject({ status: 200, complete: true });
+  expect(Array.from(await bodyBytes(exchanges[2]?.response?.body))).toEqual([255, 128]);
 });
 
-test('streams ReplayableBody request capture through gzip and finalizes textual and binary wire bodies', async () => {
-  const exchanges: DumpCapture['exchanges'] = [];
+test('streams ReplayableBody request capture through gzip and finalizes the raw request bytes', async () => {
+  const exchanges: DumpWriteExchange[] = [];
   const { capture, finalize } = createHttpCapture(exchanges);
   const upstream = stubUpstreamSnapshot({ id: 'up_stream_capture' });
 
@@ -289,7 +291,9 @@ test('streams ReplayableBody request capture through gzip and finalizes textual 
 
   expect(sawReplayableJson).toBe(true);
   expect(wireJsonText).toBe(JSON.stringify(jsonPayload));
-  expect(exchanges[0]?.request.body).toEqual({ encoding: 'utf8', data: wireJsonText });
-  expect(exchanges[1]?.request.body).toEqual({ encoding: 'base64', data: '/4ABAgM=' });
+  expect(await bodyText(exchanges[0]?.request.body)).toBe(wireJsonText);
+  expect(exchanges[0]?.request.body.byteLength).toBe(utf8(wireJsonText).byteLength);
+  expect(Array.from(await bodyBytes(exchanges[1]?.request.body))).toEqual([0xff, 0x80, 0x01, 0x02, 0x03]);
+  expect(exchanges[1]?.request.body.byteLength).toBe(5);
   expect(exchanges[2]?.error).toContain('request stream broke');
 });

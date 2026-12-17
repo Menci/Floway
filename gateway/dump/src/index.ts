@@ -10,4 +10,3 @@ export {
   notifyDisabledBestEffort,
 } from './registry.ts';
 export type { DumpStore } from './store-contract.ts';
-export { dumpRecordToWire } from './wire.ts';

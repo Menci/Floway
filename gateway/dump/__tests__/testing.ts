@@ -1,6 +1,6 @@
 import type { DumpBroker } from '../src/broker.ts';
 import type { DumpStore } from '../src/store-contract.ts';
-import type { DumpMetadata, DumpRecordId, StoredDumpRecord } from '@floway-dev/gateway-contracts';
+import type { DumpMetadata, DumpRecordId } from '@floway-dev/gateway-contracts';
 
 export * from './test-fixtures.ts';
 
@@ -10,7 +10,7 @@ export const createNoopDumpStore = (): DumpStore => ({
   },
   async put(): Promise<void> { /* noop */ },
   async list(): Promise<DumpMetadata[]> { return []; },
-  async get(_keyId: string, _id: DumpRecordId): Promise<StoredDumpRecord | null> { return null; },
+  async openWireStream(_keyId: string, _id: DumpRecordId): Promise<ReadableStream<Uint8Array> | null> { return null; },
   async deleteExpiredBatch(): Promise<number> { return 0; },
   async findOldestCreatedAt(): Promise<number | null> { return null; },
 });

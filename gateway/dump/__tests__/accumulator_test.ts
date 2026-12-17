@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 
 import { DumpAccumulator, type DumpUpstreamLookup } from '../src/accumulator.ts';
 import { initDumpBroker, initDumpStore } from '../src/registry.ts';
+import { readStreamBytes } from '../src/stream.ts';
 import { installDumpStubs } from './test-fixtures.ts';
 import type { DumpUpstreamRef } from '@floway-dev/gateway-contracts';
 
@@ -245,8 +246,6 @@ test('DumpAccumulator awaits streaming httpCapture request bodies before persist
   await writePromise;
 
   expect(stubs.stored).toHaveLength(1);
-  expect(stubs.stored[0]!.record.capture?.exchanges[0]?.request.body).toEqual({
-    encoding: 'utf8',
-    data: '{"part":1,"part":2}',
-  });
+  const capturedBody = stubs.stored[0]!.record.capture?.exchanges[0]?.request.body;
+  expect(textDecoder.decode(await readStreamBytes(capturedBody!.open()))).toBe('{"part":1,"part":2}');
 });

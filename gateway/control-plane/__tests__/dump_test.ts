@@ -1,7 +1,7 @@
 import { test, vi } from 'vitest';
 
 import { requestApp, setupAppTest } from './test-utils/app.ts';
-import type { DumpMetadata, StoredDumpRecord } from '@floway-dev/gateway-contracts';
+import type { DumpMetadata, DumpWriteRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import type { DumpStore } from '@floway-dev/gateway-dump';
 import { fakeMeta as baseFakeMeta, fakeRecord as baseFakeRecord, installDumpStubs } from '@floway-dev/gateway-dump/testing';
@@ -10,7 +10,7 @@ import { assertEquals, assertExists } from '@floway-dev/test-utils';
 const fakeMeta = (id: string, completedAt: number): DumpMetadata =>
   baseFakeMeta({ id, completedAt, startedAt: completedAt - 1 });
 
-const fakeRecord = (id: string, completedAt: number): StoredDumpRecord =>
+const fakeRecord = (id: string, completedAt: number): DumpWriteRecord =>
   baseFakeRecord({ id, completedAt, startedAt: completedAt - 1 });
 
 test('GET /api/dump/keys/:keyId/records 404s when the key has no retention', async () => {
@@ -147,4 +147,20 @@ test('GET /api/dump/keys/:keyId/stream delivers a frame appended between snapsho
   // was armed before the publish, so the buffered-subscribe path delivered
   // it.
   assertEquals((parseSseFrame(appended).data as { id: string }).id, '01HZZ0000000000000000000A2');
+});
+
+test('GET /api/dump/keys/:keyId/records/:recordId streams the stored record as JSON', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  stubs.seed(apiKey.id, fakeRecord('01HZZ0000000000000000000A1', 1000));
+  const request = { headers: { 'x-api-key': apiKey.key } };
+
+  const found = await requestApp(`/api/dump/keys/${apiKey.id}/records/01HZZ0000000000000000000A1`, request);
+  assertEquals(found.status, 200);
+  assertEquals(found.headers.get('content-type'), 'application/json');
+  assertEquals((await found.json() as { meta: { id: string } }).meta.id, '01HZZ0000000000000000000A1');
+
+  const missing = await requestApp(`/api/dump/keys/${apiKey.id}/records/unknown`, request);
+  assertEquals(missing.status, 404);
 });
