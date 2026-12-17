@@ -4,11 +4,9 @@ import {
   type HttpResponseHead,
 } from './types.ts';
 import type { ReplayableBody } from '@floway-dev/http';
-import { createLazyJsonReplayableBody } from '@floway-dev/json';
+import { jsonReplayableBody } from '@floway-dev/json';
 import {
-  containsLazyText,
   isJsonObject,
-  jsonByteChunks,
   parseJSONWithRawNumbers,
   type LazyTextBlobStore,
 } from '@floway-dev/json-shared';
@@ -38,49 +36,6 @@ const toOwnedBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy;
-};
-
-export const jsonReplayableBody = (
-  value: unknown,
-  fileStore?: LazyTextBlobStore,
-): ReplayableBody => {
-  if (containsLazyText(value)) {
-    if (fileStore === undefined) {
-      throw new Error('Cannot serialize LazyText JSON body without a fileStore');
-    }
-    return createLazyJsonReplayableBody(value, fileStore);
-  }
-  let contentLength = 0;
-  for (const chunk of jsonByteChunks(value)) {
-    contentLength += chunk.byteLength;
-    if (!Number.isSafeInteger(contentLength)) {
-      throw new RangeError('JSON body exceeds safe content length');
-    }
-  }
-  return {
-    contentLength,
-    open: () => {
-      const iterator = jsonByteChunks(value);
-      return new ReadableStream<Uint8Array>({
-        pull(controller) {
-          while (true) {
-            const step = iterator.next();
-            if (step.done) {
-              controller.close();
-              return;
-            }
-            if (step.value.byteLength > 0) {
-              controller.enqueue(step.value);
-              return;
-            }
-          }
-        },
-        cancel() {
-          iterator.return(undefined);
-        },
-      });
-    },
-  };
 };
 
 export const formatBufferedBodySnippet = (

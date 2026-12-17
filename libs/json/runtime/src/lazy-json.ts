@@ -1,8 +1,11 @@
 import { HttpBodySourceError, type ReplayableBody } from '@floway-dev/http';
 import {
+  emitJsonStringContentBytes,
   encodeBase64,
   isLazyText,
   isRawNumber,
+  jsonEscapedStringUtf8ByteLength,
+  sliceEndOutsideSurrogatePair,
   type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
@@ -11,7 +14,6 @@ import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
 
 const LAZY_JSON_PREFETCH_WINDOW = 4;
 
-const JSON_STRING_ESCAPE_CHUNK_CHARS = 32 * 1024;
 // Strings without quotes, backslashes, ASCII control chars, or UTF-16 surrogates
 // need no JSON escaping and can be framed directly without copying multi-MB values.
 const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f\ud800-\udfff]/;
@@ -35,68 +37,9 @@ interface LazyJsonPlan {
   readonly contentLength: number;
 }
 
-const utf8ByteLength = (text: string): number => {
-  let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) {
-      bytes += 1;
-    } else if (code < 0x800) {
-      bytes += 2;
-    } else if (
-      code >= 0xd800
-      && code <= 0xdbff
-      && i + 1 < text.length
-      && text.charCodeAt(i + 1) >= 0xdc00
-      && text.charCodeAt(i + 1) <= 0xdfff
-    ) {
-      bytes += 4;
-      i += 1;
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
-};
-
-const sliceEndOutsideSurrogatePair = (text: string, offset: number, maxChars: number): number => {
-  let end = Math.min(text.length, offset + maxChars);
-  if (end < text.length) {
-    const lastCode = text.charCodeAt(end - 1);
-    const nextCode = text.charCodeAt(end);
-    if (lastCode >= 0xd800 && lastCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
-      end += 1;
-    }
-  }
-  return end;
-};
-
-// Streams JSON-escaped string content (excluding surrounding quotes) in fixed
-// slices while keeping UTF-16 surrogate pairs intact across slice boundaries.
-const writeJsonStringContent = (
-  value: string,
-  write: (chunk: string) => void,
-): void => {
-  if (value.length === 0) return;
-  if (!NEEDS_JSON_ESCAPE_PATTERN.test(value)) {
-    write(value);
-    return;
-  }
-  if (value.length < JSON_STRING_ESCAPE_CHUNK_CHARS) {
-    write(JSON.stringify(value).slice(1, -1));
-    return;
-  }
-  for (let offset = 0; offset < value.length;) {
-    const end = sliceEndOutsideSurrogatePair(value, offset, JSON_STRING_ESCAPE_CHUNK_CHARS);
-    const escaped = JSON.stringify(value.slice(offset, end));
-    write(escaped.slice(1, -1));
-    offset = end;
-  }
-};
-
-// Mirrors `@discoveryjs/json-ext`'s `replaceValue` (used by `jsonByteChunks`)
-// so `toJSON`, omitted functions/symbols, and boxed primitives match byte-for-byte.
-const replaceJsonValue = (raw: unknown): unknown => {
+// Mirrors `jsonByteChunks`'s `replaceJsonValue` so `toJSON`, omitted
+// functions/symbols, and boxed primitives match byte-for-byte.
+const replaceJsonValue = (raw: unknown, key: string): unknown => {
   let value = raw;
   if (
     value !== null
@@ -105,7 +48,7 @@ const replaceJsonValue = (raw: unknown): unknown => {
     && !isRawNumber(value)
     && typeof (value as { toJSON?: unknown }).toJSON === 'function'
   ) {
-    value = (value as { toJSON: () => unknown }).toJSON();
+    value = (value as { toJSON: (propertyKey: string) => unknown }).toJSON(key);
   }
   if (typeof value === 'function' || typeof value === 'symbol') {
     return undefined;
@@ -165,17 +108,11 @@ const compileLazyJsonPlan = (rootValue: unknown): LazyJsonPlan => {
     if (text.length === 0) return;
     if (text.length >= LARGE_INLINE_STRING_THRESHOLD_CHARS) {
       flushLiteral();
-      let escapedBytes = 0;
-      writeJsonStringContent(text, part => {
-        escapedBytes += utf8ByteLength(part);
-      });
-      addLength(escapedBytes);
+      addLength(jsonEscapedStringUtf8ByteLength(text));
       segments.push({ kind: 'inline-string-content', text });
       return;
     }
-    writeJsonStringContent(text, part => {
-      appendLiteral(part);
-    });
+    appendLiteral(NEEDS_JSON_ESCAPE_PATTERN.test(text) ? JSON.stringify(text).slice(1, -1) : text);
   };
 
   const appendLazyText = (lazy: LazyText): void => {
@@ -238,7 +175,7 @@ const compileLazyJsonPlan = (rootValue: unknown): LazyJsonPlan => {
         appendLiteral('[');
         for (let i = 0; i < value.length; i += 1) {
           if (i > 0) appendLiteral(',');
-          visitReplaced(replaceJsonValue(value[i]));
+          visitReplaced(replaceJsonValue(value[i], String(i)));
         }
         appendLiteral(']');
         return;
@@ -249,7 +186,7 @@ const compileLazyJsonPlan = (rootValue: unknown): LazyJsonPlan => {
       appendLiteral('{');
       let first = true;
       for (const key of keys) {
-        const entry = replaceJsonValue(record[key]);
+        const entry = replaceJsonValue(record[key], key);
         if (entry === undefined) continue;
         if (!first) appendLiteral(',');
         first = false;
@@ -264,7 +201,7 @@ const compileLazyJsonPlan = (rootValue: unknown): LazyJsonPlan => {
     }
   };
 
-  visitReplaced(replaceJsonValue(rootValue));
+  visitReplaced(replaceJsonValue(rootValue, ''));
   flushLiteral();
 
   return { segments, blobRefs, contentLength };
@@ -317,25 +254,6 @@ const cancelStreamQuietly = async (
   }
 };
 
-const emitUtf8EscapedText = (
-  text: string,
-  onBytes: (bytes: Uint8Array) => void,
-): void => {
-  writeJsonStringContent(text, part => {
-    if (part.length <= UTF8_ENCODE_SLICE_CHARS) {
-      const encoded = textEncoder.encode(part);
-      if (encoded.byteLength > 0) onBytes(encoded);
-      return;
-    }
-    for (let offset = 0; offset < part.length;) {
-      const end = sliceEndOutsideSurrogatePair(part, offset, UTF8_ENCODE_SLICE_CHARS);
-      const encoded = textEncoder.encode(part.slice(offset, end));
-      if (encoded.byteLength > 0) onBytes(encoded);
-      offset = end;
-    }
-  });
-};
-
 const emitBase64Chunk = (
   blobState: ActiveBlobState,
   chunk: Uint8Array,
@@ -384,9 +302,9 @@ const emitBase64Chunk = (
   blobState.base64RemainderLen = tailLen;
 };
 
-const openLazyJsonStream = (
+const openJsonStream = (
   plan: LazyJsonPlan,
-  fileStore: LazyTextBlobStore,
+  fileStore?: LazyTextBlobStore,
 ): ReadableStream<Uint8Array> => {
   let segmentIndex = 0;
   let closed = false;
@@ -426,7 +344,7 @@ const openLazyJsonStream = (
     let settled: PrefetchOutcome | null = null;
     let rawPromise: Promise<ReadableStream<Uint8Array> | null>;
     try {
-      rawPromise = fileStore.getStream(blob.fileKey);
+      rawPromise = fileStore!.getStream(blob.fileKey);
     } catch (error) {
       settled = { ok: false, error };
       return {
@@ -540,7 +458,7 @@ const openLazyJsonStream = (
 
     const tailChunks: Uint8Array[] = [];
     if (utf8Tail.length > 0) {
-      emitUtf8EscapedText(utf8Tail, bytes => {
+      emitJsonStringContentBytes(utf8Tail, bytes => {
         blobState.emittedBytes += bytes.byteLength;
         tailChunks.push(bytes);
       });
@@ -577,7 +495,7 @@ const openLazyJsonStream = (
             if (end >= activeInlineString.text.length) {
               activeInlineString = null;
             }
-            emitUtf8EscapedText(slice, enqueuePending);
+            emitJsonStringContentBytes(slice, enqueuePending);
             continue;
           }
 
@@ -621,7 +539,7 @@ const openLazyJsonStream = (
                 );
               }
               if (decoded.length > 0) {
-                emitUtf8EscapedText(decoded, bytes => {
+                emitJsonStringContentBytes(decoded, bytes => {
                   emitVerifiedBlobBytes(blobState, bytes);
                 });
               }
@@ -709,13 +627,16 @@ const openLazyJsonStream = (
   }, { highWaterMark: 0 });
 };
 
-export const createLazyJsonReplayableBody = (
+export const jsonReplayableBody = (
   value: unknown,
-  fileStore: LazyTextBlobStore,
+  fileStore?: LazyTextBlobStore,
 ): ReplayableBody => {
   const plan = compileLazyJsonPlan(value);
+  if (plan.blobRefs.length > 0 && fileStore === undefined) {
+    throw new Error('Cannot serialize LazyText JSON body without a fileStore');
+  }
   return {
     contentLength: plan.contentLength,
-    open: () => openLazyJsonStream(plan, fileStore),
+    open: () => openJsonStream(plan, fileStore),
   };
 };

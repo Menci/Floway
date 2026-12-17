@@ -12,6 +12,9 @@ export {
   type JsonObject,
 } from './json.ts';
 export {
+  emitJsonStringContentBytes,
   encodeJsonBody,
   jsonByteChunks,
+  jsonEscapedStringUtf8ByteLength,
+  sliceEndOutsideSurrogatePair,
 } from './json-encode.ts';

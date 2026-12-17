@@ -188,7 +188,6 @@ overrides:
 packageExtensionsChecksum: sha256-SQzjETAOI+XtldXXjNK89fO5ih8PFhtiHq5gOBvYFsg=
 
 patchedDependencies:
-  '@discoveryjs/json-ext@1.1.0': 481fc61758af35cca4b19ff47a4f7515c1750ef5fef628a5e2e80fb602f3e4bd
   '@fluentui/react-charts@9.3.30': 6085e78582f7ec53dcc0e17c372736fc8ca6eb19cae0e2c76d2d3cddf0cc5e6e
   '@fluentui/react-utilities@9.27.1': bf299219a9ecf9831d0bda3ff4510167adcd94fd387a60ebd4c9a35b35ba62cc
   '@hono/node-server@2.1.12': 7ca41b3e2dbe391976ba563e89e3c4bcd938e1357e926b2a91b39c7a449b8f62
@@ -774,10 +773,6 @@ importers:
         version: link:../../platform
 
   libs/json/shared:
-    dependencies:
-      '@discoveryjs/json-ext':
-        specifier: 1.1.0
-        version: 1.1.0(patch_hash=481fc61758af35cca4b19ff47a4f7515c1750ef5fef628a5e2e80fb602f3e4bd)
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
@@ -2732,10 +2727,6 @@ packages:
     engines: {node: '>=20.19.0'}
     peerDependencies:
       postcss: ^8.4
-
-  '@discoveryjs/json-ext@1.1.0':
-    resolution: {integrity: sha512-Xc3VhU02wqZ1HvHRJUwL09HkZSTvidqY5Ya0NXBSYOxAp+Ln9dcJr9fySI+CkONzP3PekQo9WdzCv0PGER/mOA==}
-    engines: {node: '>=14.17.0'}
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
@@ -7469,8 +7460,6 @@ snapshots:
   '@csstools/utilities@3.0.0(postcss@8.5.35)':
     dependencies:
       postcss: 8.5.35
-
-  '@discoveryjs/json-ext@1.1.0(patch_hash=481fc61758af35cca4b19ff47a4f7515c1750ef5fef628a5e2e80fb602f3e4bd)': {}
 
   '@emnapi/runtime@1.11.3':
     dependencies:

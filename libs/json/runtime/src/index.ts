@@ -1,1 +1,1 @@
-export { createLazyJsonReplayableBody } from './lazy-json.ts';
+export { jsonReplayableBody } from './lazy-json.ts';

@@ -63,8 +63,6 @@ allowBuilds:
 # https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/charts/react-charts/library/src/utilities/utilities.ts#L2232-L2265
 # https://github.com/d3/d3/blob/ca958d45217b4c15332d971b935451a6d4c978f4/docs/d3-scale/time.md#L111-L124
 # https://www.w3.org/TR/SVG2/shapes.html#RectElement
-# Raw JSON integer tokens must survive streaming serialization.
-# https://tc39.es/proposal-json-parse-with-source/#sec-json.rawjson
 # Signed sidecars preserve lone-surrogate strings and keys with CBOR Tag 273.
 # https://www.iana.org/assignments/cbor-tags/tags.csv
 # https://github.com/svaarala/cbor-specs/blob/b85ac24ada38c1bdeb8e141be416d8d290dcd41b/cbor-nonutf8-string-tags.rst
@@ -107,7 +105,6 @@ allowBuilds:
 # https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section
 patchedDependencies:
   'cbor-x@1.6.9': patches/cbor-x@1.6.9.patch
-  '@discoveryjs/json-ext@1.1.0': patches/@discoveryjs__json-ext@1.1.0.patch
   '@fluentui/react-charts@9.3.30': patches/@fluentui__react-charts@9.3.30.patch
   '@fluentui/react-utilities@9.27.1': patches/@fluentui__react-utilities@9.27.1.patch
   '@hono/node-server@2.1.12': patches/@hono__node-server@2.1.12.patch

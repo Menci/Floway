@@ -1,6 +1,10 @@
 import { expect, test } from 'vitest';
 
-import { encodeJsonBody, jsonByteChunks } from '../src/json-encode.ts';
+import {
+  encodeJsonBody,
+  jsonByteChunks,
+  jsonEscapedStringUtf8ByteLength,
+} from '../src/json-encode.ts';
 import { jsonInteger } from '../src/json.ts';
 
 const textDecoder = new TextDecoder();
@@ -52,4 +56,36 @@ test('encodeJsonBody rejects circular request values', () => {
   value.self = value;
 
   expect(() => encodeJsonBody(value)).toThrow(TypeError);
+});
+
+test('jsonByteChunks bounds chunk sizes even for a single multi-MB plain or escaped string with surrogate boundaries', () => {
+  const plain = 'A'.repeat(1024 * 1024);
+  const escaped = `${'x'.repeat(32 * 1024 - 1)}😀\n"\\中文\ud800\udc00\ud800\u0000${'y'.repeat(128 * 1024)}`;
+  const value = { plain, escaped };
+
+  const chunks = [...jsonByteChunks(value)];
+  const body = encodeJsonBody(value);
+  const expected = JSON.stringify(value);
+
+  expect(textDecoder.decode(body)).toBe(expected);
+  expect(Math.max(...chunks.map(chunk => chunk.byteLength))).toBeLessThanOrEqual(256 * 1024);
+  expect(chunks.length).toBeGreaterThan(30);
+});
+
+test('jsonEscapedStringUtf8ByteLength matches JSON.stringify UTF-8 byte length across edge cases', () => {
+  const samples = [
+    '',
+    'plain ascii 123',
+    '\u0000\u0008\u0009\u000a\u000c\u000d\u001f"\\',
+    '\uFEFF中文😀👨‍👩‍👧‍👦',
+    '\ud800',
+    '\udc00',
+    'a\ud800b\udc00c\ud83d\ude00d\ud83d',
+    `${'q'.repeat(32 * 1024 - 1)}😀\n"\\`,
+  ];
+  const encoder = new TextEncoder();
+  for (const sample of samples) {
+    const expected = encoder.encode(JSON.stringify(sample).slice(1, -1)).byteLength;
+    expect(jsonEscapedStringUtf8ByteLength(sample)).toBe(expected);
+  }
 });
