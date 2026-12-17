@@ -1,7 +1,7 @@
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-import { decodeHex, encodeHex } from '@floway-dev/protocols/common';
+import { decodeHex, encodeHex } from '@floway-dev/json-shared';
 
 // Closed set of cryptographic purposes allowed to derive subkeys from an
 // API key's root `serverSecret`. Adding a new domain requires registering it

@@ -12,18 +12,18 @@ import {
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
 import {
+  isLazyText,
+  unspillLazyText,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/json-shared';
+import {
   getHeader,
   type Err,
   type HttpHeaderEntry,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import {
-  isLazyText,
-  unspillLazyText,
-  type LazyTextBlobStore,
-  type OpenAIErrorBodyEx,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 import {
   protocolError,

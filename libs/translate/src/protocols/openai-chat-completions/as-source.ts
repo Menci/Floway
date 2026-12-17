@@ -3,7 +3,7 @@ import { openaiChatCompletionsErrorFromIR } from './as-source/error.ts';
 import { writeOpenAIChatCompletionsEvents } from './as-source/events.ts';
 import { readOpenAIChatCompletionsRequest } from './as-source/input-to.ts';
 import { collectOpenAIChatCompletionsReplayContents, findOpenAIChatCompletionsSidecarOccurrences, verifyOpenAIChatCompletionsTurnDigest } from './as-source/round-trip.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 
 /** Chat sidecars authenticate one native assistant message. */

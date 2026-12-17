@@ -1,13 +1,13 @@
 import { CLAUDE_AGENT_USER_AGENT } from '../../../../auth.ts';
 import { copilotPublicModelId } from '../../../../model-name.ts';
 import { deriveSessionInteractionId, parseUserIdMetadata } from './claude-code-metadata.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { deleteHeader, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesMessage,
   AnthropicMessagesPayload,
   AnthropicMessagesTextBlockParam,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 
 // `claude-opus-4-8` remains on the default `vscode-chat` identity: Copilot's
 // WAF returned HTTP 403 (`x-endpoint-integration-forbidden`) for the

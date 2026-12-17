@@ -4,13 +4,13 @@ import {
   normalizeStreamEvent,
   restoreInputItemIds,
 } from '../lib/item-id-membrane.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
   ok,
   required,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,

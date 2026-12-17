@@ -15,8 +15,9 @@ import type { AssistantTurnProtocol, InputAssistantTurnFor } from '../../src/rou
 import { roundTripAssistantTurn, type SidecarRecognition } from '../../src/round-trip/resolve.ts';
 import type { SourceAssistantTurnFor } from '../../src/round-trip/source-assistant-turn.ts';
 import type { TranslateOptions } from '../../src/types.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { ProtocolFrame, TextValue } from '@floway-dev/protocols/common';
+import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';

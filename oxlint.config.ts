@@ -176,6 +176,7 @@ const SERVER_RUNTIME_PACKAGES = [
   '@floway-dev/gateway-scheduled',
   '@floway-dev/gateway-web-search',
   '@floway-dev/http',
+  '@floway-dev/json',
   '@floway-dev/pipeline',
   '@floway-dev/platform',
   '@floway-dev/proxy',
@@ -372,6 +373,7 @@ const WEB_COMMON_SYNTAX_RULES = [
 
 const SERVER_RUNTIME_DIRS = [
   './libs/http',
+  './libs/json/runtime',
   './libs/pipeline',
   './libs/platform',
   './libs/proxy/runtime',

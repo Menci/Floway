@@ -1,10 +1,10 @@
 import { normalizeCopilotAnthropicBeta } from '../lib/headers.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 
 // Filters caller `anthropicBeta` tokens to Copilot's accepted subset and pairs
 // thinking / context-management flags before `attachAnthropicBetaHeaderStage`

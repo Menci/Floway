@@ -6,10 +6,7 @@ import {
 } from '../../src/lowering/index.ts';
 import { lowerOpenAIResponsesAgentMessageContent } from '../../src/lowering/openai-responses/agent-message.ts';
 import { lowerOpenAIResponsesStandaloneToolOutputContent } from '../../src/lowering/openai-responses/standalone-tool-output.ts';
-import {
-  createLazyText,
-  isLazyText,
-} from '@floway-dev/protocols/common';
+import { createLazyText, isLazyText } from '@floway-dev/json-shared';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 

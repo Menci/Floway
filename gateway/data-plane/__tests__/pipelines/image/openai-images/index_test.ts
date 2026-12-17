@@ -15,6 +15,7 @@ import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-r
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
+import { encodeBase64, type TextValue } from '@floway-dev/json-shared';
 import {
   createHostScope,
   createStream,
@@ -23,7 +24,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
-import { encodeBase64, isLazyUploadedFile, type TextValue } from '@floway-dev/protocols/common';
+import { isLazyUploadedFile } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,

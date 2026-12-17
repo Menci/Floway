@@ -14,10 +14,10 @@ import {
   encodeBase64,
   encodeHex,
   type ExternalBlobRef,
-  type HttpMultipartPart,
   type LazyText,
   type LazyTextBlobStore,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import { type HttpMultipartPart } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 

@@ -1,7 +1,8 @@
 import { parseOllamaConfigFromSnapshot, type OllamaUpstreamConfig } from '../config.ts';
 import { ollamaArmProbesStage } from './stages/arm-probes.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { compose, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
-import type { HttpRequestBody, TextValue } from '@floway-dev/protocols/common';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';

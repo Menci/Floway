@@ -1,11 +1,11 @@
 import { chatTargetPicker } from '../../common/index.ts';
+import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
   AnthropicMessagesAssistantMessage,
   AnthropicMessagesMessage,
   AnthropicMessagesPayload,
   AnthropicMessagesSystemMessage,
 } from '@floway-dev/protocols/anthropic-messages';
-import { isTextValueNonEmpty, type TextValue } from '@floway-dev/protocols/common';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
 export const anthropicMessagesGenerateTargetPicker = chatTargetPicker([

@@ -25,6 +25,7 @@ import {
 } from '../../common/lib/affinity.ts';
 import { isOpenAIResponsesCompactShimItem } from './compact.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -32,7 +33,6 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,

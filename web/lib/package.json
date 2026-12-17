@@ -18,6 +18,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@floway-dev/json-shared": "workspace:*",
     "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@jridgewell/trace-mapping": "^0.3.31",

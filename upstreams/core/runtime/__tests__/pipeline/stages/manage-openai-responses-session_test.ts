@@ -34,6 +34,12 @@ import {
   stubUpstreamSnapshot,
 } from '../helpers.ts';
 import {
+  createLazyText,
+  encodeBase64,
+  type ExternalBlobRef,
+  type TextValue,
+} from '@floway-dev/json-shared';
+import {
   compose,
   createStream,
   defineTerminal,
@@ -42,12 +48,6 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  createLazyText,
-  encodeBase64,
-  type ExternalBlobRef,
-  type TextValue,
-} from '@floway-dev/protocols/common';
 import {
   toOpenAIResponsesInputItem,
   writeValueToHashStream,

@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { unwrapCopilotItemId, wrapCopilotItemId } from '../../../../../src/pipelines/chat/openai-responses/lib/item-id-carrier.ts';
 import { copilotOpenAIResponsesItemIdMembraneStage } from '../../../../../src/pipelines/chat/openai-responses/stages/item-id-membrane.ts';
 import { stubCopilotServices } from '../../../../helpers.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compose,
   createStream,
@@ -11,7 +12,6 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,

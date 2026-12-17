@@ -11,18 +11,18 @@ import {
   chatgptResponsesContextSpace,
 } from '../../../../../src/pipelines/index.ts';
 import {
-  compose,
-  defineTerminal,
-  required,
-  type HttpHeaders,
-} from '@floway-dev/pipeline';
-import {
   createLazyText,
   encodeHex,
   isLazyText,
   type LazyTextBlobStore,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import {
+  compose,
+  defineTerminal,
+  required,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { MemoryFileStore, runPipeline } from '@floway-dev/test-utils';
 import {

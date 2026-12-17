@@ -1,8 +1,8 @@
 import type { IRJSONObject } from '../../../ir/common/json.ts';
 import type { LazyRestoreSchema, ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule, JSONRule } from '../../../round-trip/reference/types.ts';
 import type { ToolArgumentsEnvelope } from '../../../shared/tool-schema-envelope.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { AnthropicMessagesAssistantContentBlock } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 
 type AnthropicMessagesTextBlockRule<Block> = Block extends { type: 'text' }
   ? { text: TextRule }

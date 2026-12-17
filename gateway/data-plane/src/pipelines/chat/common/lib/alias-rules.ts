@@ -3,11 +3,12 @@
 // frozen pipeline fact dictionaries remain untouched.
 
 import type { AliasRules } from '@floway-dev/gateway-contracts';
+import type { TextValue } from '@floway-dev/json-shared';
 import type {
   AnthropicMessagesPayload,
   AnthropicMessagesThinkingDisplay,
 } from '@floway-dev/protocols/anthropic-messages';
-import { FAST_SERVICE_TIER, isFastServiceTier, type TextValue } from '@floway-dev/protocols/common';
+import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesPayloadEx } from '@floway-dev/protocols/openai-responses';

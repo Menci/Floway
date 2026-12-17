@@ -2,7 +2,7 @@ import {
   decodeForgivingBase64,
   encodeBase64 as encodeProtocolBase64,
   encodeBase64url as encodeProtocolBase64url,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 
 const ASCII_WHITESPACE = /[\t\n\f\r ]/g;
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

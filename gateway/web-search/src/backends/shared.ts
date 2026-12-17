@@ -1,6 +1,6 @@
 import { DEFAULT_FETCH_PAGE_MAX_BYTES, type WebSearchBackendErrorCode } from '../types.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import { sleep } from '@floway-dev/platform';
-import { isJsonObject } from '@floway-dev/protocols/common';
 
 const discardResponseBody = async (response: Response): Promise<void> => {
   try {

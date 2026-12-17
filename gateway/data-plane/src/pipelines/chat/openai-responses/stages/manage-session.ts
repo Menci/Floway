@@ -5,12 +5,12 @@ import {
   sessionErrorToOperationError,
   wrapOpenAIResponsesSessionOutputStream,
 } from '../lib/session/turn.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
   service,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { operationOk, type ProtocolOperationResult } from '@floway-dev/upstream';
 

@@ -9,7 +9,7 @@ import { roundTripAssistantTurn, type SidecarOccurrence } from '../../src/round-
 import { encodeRoundTripSidecar } from '../../src/round-trip/sidecar.ts';
 import type { RoundTripTurnDigest } from '../../src/round-trip/turn-digest.ts';
 import { createTestSidecarCodec } from './sidecar-codec.ts';
-import type { UnspilledText } from '@floway-dev/protocols/common';
+import type { UnspilledText } from '@floway-dev/json-shared';
 
 const sourceCase = <Turn>(
   source: AssistantTurnProtocol,

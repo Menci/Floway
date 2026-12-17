@@ -8,11 +8,8 @@ import {
 } from '../../../../src/pipelines/common/lib/errors.ts';
 import { jsonResponseHeaders } from '../../../../src/pipelines/common/lib/http-response.ts';
 import { HttpTransportError } from '@floway-dev/http';
-import {
-  encodeJsonBody,
-  openaiErrorBody,
-  parseJSONWithRawNumbers,
-} from '@floway-dev/protocols/common';
+import { encodeJsonBody, parseJSONWithRawNumbers } from '@floway-dev/json-shared';
+import { openaiErrorBody } from '@floway-dev/protocols/common';
 import { ProxyDialError } from '@floway-dev/proxy';
 import { UpstreamContractError } from '@floway-dev/upstream';
 

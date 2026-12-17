@@ -1,4 +1,4 @@
-import type { LazyText } from './lazy-text.ts';
+import type { LazyText } from '@floway-dev/json-shared';
 
 interface EagerUploadedFile {
   readonly name: string;

@@ -27,7 +27,7 @@ import {
   isTextValue,
   isTextValueNonEmpty,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 import {
   geminiGenerateContentPartKind,
   geminiGenerateContentWantsImageOutput,

@@ -9,10 +9,10 @@ import {
   type HttpOperationError,
 } from './errors.ts';
 import { jsonErrorHttpResponse } from './http-response.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import type { Err } from '@floway-dev/pipeline';
 import {
   eventFrame,
-  isJsonObject,
   openaiErrorBody,
   sseFrame,
   type OpenAIErrorBodyEx,

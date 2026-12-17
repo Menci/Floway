@@ -3,7 +3,7 @@ import {
   IDENTITY_MIRRORED_CLIENT_METADATA_KEYS,
   type ChatGPTRequestIdentity,
 } from '../../../common/lib/codex-request.ts';
-import { isTextValueNonEmpty, type TextValue } from '@floway-dev/protocols/common';
+import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import {
   toCompactPayloadShape,
   type CanonicalOpenAIResponsesPayload,

@@ -14,6 +14,7 @@ import {
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -28,7 +29,6 @@ import {
   type StageScope,
   type StreamReader,
 } from '@floway-dev/pipeline';
-import { isJsonObject, type TextValue } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesAssistantInputItem,

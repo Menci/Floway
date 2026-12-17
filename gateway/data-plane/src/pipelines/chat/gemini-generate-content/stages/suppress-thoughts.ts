@@ -1,4 +1,5 @@
 import { geminiGenerateContentGenerateTargetPicker } from '../lib/shape.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -8,7 +9,6 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import {
   isGeminiGenerateContentErrorEvent,
   type GeminiGenerateContentPayload,

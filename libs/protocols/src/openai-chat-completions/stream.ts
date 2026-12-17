@@ -6,11 +6,11 @@ import {
   streamOk,
   type StreamResult,
 } from '../common/decode-stream.ts';
-import { isJsonObject } from '../common/json.ts';
 import type { SseReadableFrame } from '../common/sse.ts';
 import { isOpenAIChatCompletionsErrorEvent } from './errors.ts';
 import type { OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsStreamEventEx } from './index.ts';
 import { isOpenAIChatCompletionsTerminalFinishReason } from './reassemble.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 export interface DecodeOpenAIChatCompletionsStreamOptions {
   signal?: AbortSignal | undefined;

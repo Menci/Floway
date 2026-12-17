@@ -2,12 +2,12 @@ import { test } from 'vitest';
 
 import { buildTargetPayloadFor, pairs } from '../../composition/helpers.ts';
 import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import type {
   AnthropicMessagesAssistantContentBlock,
   AnthropicMessagesPayload,
   AnthropicMessagesToolUseBlock,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { assertEquals, assertFalse, assertRejects } from '@floway-dev/test-utils';
 

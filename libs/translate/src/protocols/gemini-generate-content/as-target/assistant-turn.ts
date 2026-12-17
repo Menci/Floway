@@ -1,7 +1,7 @@
 import type { IRJSONObject } from '../../../ir/common/json.ts';
 import type { LazyRestoreSchema, ReferenceState, ReferenceStateLeaves, ReferenceableValue, TextRule, JSONRule } from '../../../round-trip/reference/types.ts';
 import type { ToolArgumentsEnvelope } from '../../../shared/tool-schema-envelope.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { GeminiGenerateContentContent, GeminiGenerateContentFunctionCall, GeminiGenerateContentPart } from '@floway-dev/protocols/gemini-generate-content';
 
 type GenerateContentPartRule = {

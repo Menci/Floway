@@ -1,8 +1,8 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
+import { isLazyText, isTextValue, type LazyText, type TextValue } from '@floway-dev/json-shared';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
-import { isLazyText, isTextValue, type LazyText, type TextValue } from '@floway-dev/protocols/common';
 
 // Three-block `system` array we send to Anthropic on the re-mimicry path,
 // plus the per-request fingerprint helper that feeds the billing block.

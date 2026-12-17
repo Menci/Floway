@@ -3,11 +3,11 @@ import {
   injectChatGPTDefaultInstructions,
   stripChatGPTUnsupportedFields,
 } from '../lib/payload.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
 // Drops ChatGPT-unsupported OpenAI Responses parameters and injects default

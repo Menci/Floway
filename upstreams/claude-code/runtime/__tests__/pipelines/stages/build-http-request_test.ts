@@ -7,6 +7,14 @@ import {
   claudeCodeAnthropicMessagesBuildHttpRequestStage,
 } from '../../../src/pipelines/stages/build-http-request.ts';
 import {
+  createLazyText,
+  encodeHex,
+  isLazyText,
+  unspillAllLazyText,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/json-shared';
+import {
   compose,
   defineTerminal,
   getHeader,
@@ -14,15 +22,7 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import {
-  createLazyText,
-  encodeHex,
-  isLazyText,
-  unspillAllLazyText,
-  type HttpRequestBody,
-  type LazyTextBlobStore,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { type HttpRequestBody } from '@floway-dev/protocols/common';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,

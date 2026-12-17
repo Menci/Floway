@@ -7,13 +7,13 @@ import {
   type ChatGPTActiveAccount,
   type ChatGPTResponsesRequestContext,
 } from '../../../common/lib/codex-request.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   required,
   service,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel, UpstreamServices } from '@floway-dev/upstream';
 

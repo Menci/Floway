@@ -7,7 +7,7 @@ import {
   unspillLazyFields,
   unspillLazyText,
   type LazyTextBlobStore,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 
 export interface UnspillIRLazyOptions {
   readonly nonCanonicalDataUrls?: boolean;

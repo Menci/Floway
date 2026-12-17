@@ -7,7 +7,7 @@ import {
   renderDecisionResponse,
   serializeDecisionRequest,
 } from '../../src/decision/index.ts';
-import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import { parseJSONWithRawNumbers } from '@floway-dev/json-shared';
 
 const choiceRequest = {
   model: 'microsoft-decision-1',

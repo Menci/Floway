@@ -17,6 +17,7 @@ import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { HttpTransportError } from '@floway-dev/http';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -30,11 +31,7 @@ import {
   type LogEntry,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  serializeSseFrame,
-  type HttpRequestBody,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,

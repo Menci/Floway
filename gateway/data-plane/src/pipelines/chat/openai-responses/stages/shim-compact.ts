@@ -8,12 +8,12 @@ import {
   syntheticStreamFromResult,
 } from '../lib/compact.ts';
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
   optional,
   required,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesResultEx,

@@ -13,6 +13,7 @@ import type {
   ProtocolResponse,
 } from './ops.ts';
 import type { Fetcher } from '@floway-dev/http';
+import type { LazyTextBlobStore } from '@floway-dev/json-shared';
 import {
   defineSpace,
   optional,
@@ -23,7 +24,7 @@ import {
   type Result,
   type Space,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody, LazyTextBlobStore } from '@floway-dev/protocols/common';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import type { UpstreamSnapshot, UpstreamModel } from '@floway-dev/upstream-shared';
 
 // Direct HTTP service composition: `fetcher(upstream)` provides pure

@@ -1,4 +1,4 @@
-import { isLazyText, type TextValue } from '@floway-dev/protocols/common';
+import { isLazyText, type TextValue } from '@floway-dev/json-shared';
 import type {
   CanonicalOpenAIResponsesPayload,
   ClientOpenAIResponsesReasoning,

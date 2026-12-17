@@ -1,8 +1,8 @@
 import type { GatewayServices } from '../../../common/index.ts';
 import { restoreLoweredStream } from '../../common/index.ts';
 import { openaiChatCompletionsInputError } from '../lib/errors.ts';
+import { unspillLazyFields, type TextValue } from '@floway-dev/json-shared';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import { unspillLazyFields, type TextValue } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { lowerOpenAIChatCompletionsCustomTools } from '@floway-dev/translate/lowering';
 import {

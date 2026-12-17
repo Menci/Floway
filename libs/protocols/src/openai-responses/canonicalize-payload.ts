@@ -1,5 +1,5 @@
-import { isTextValue, type TextValue } from '../common/index.ts';
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesEasyInputMessage, CanonicalOpenAIResponsesInputItem, OpenAIResponsesRequestPayloadEx } from './index.ts';
+import { isTextValue, type TextValue } from '@floway-dev/json-shared';
 
 export const isCodexAudioReference = (part: object): part is { audio_url: TextValue; file_id?: never } | { file_id: string; audio_url?: never } =>
   ('audio_url' in part && isTextValue(part.audio_url) && !('file_id' in part))

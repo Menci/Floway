@@ -25,6 +25,7 @@
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/gateway-web-search": "workspace:*",
+    "@floway-dev/json-shared": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/pricing": "workspace:*",
     "@floway-dev/protocols": "workspace:*",

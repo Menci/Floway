@@ -1,5 +1,5 @@
+import { decodeForgivingBase64, encodeBase64 } from '@floway-dev/json-shared';
 import { timingSafeEqual } from '@floway-dev/platform';
-import { decodeForgivingBase64, encodeBase64 } from '@floway-dev/protocols/common';
 
 // Cloudflare Workers' Web Crypto refuses PBKDF2 with iterations above 100k as a
 // CPU-time DoS guard ("Pbkdf2 failed: iteration counts above 100000 are not

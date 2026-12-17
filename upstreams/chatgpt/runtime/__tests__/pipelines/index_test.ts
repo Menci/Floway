@@ -16,14 +16,14 @@ import type {
   ChatGPTUpstreamState,
 } from '../../src/state.ts';
 import { createUpstreamStateRepoStub } from '../upstream-state-repo.ts';
-import { getHeader, isStream, type HttpHeaders } from '@floway-dev/pipeline';
 import {
   createLazyText,
   encodeBase64,
   encodeHex,
   type LazyTextBlobStore,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import { getHeader, isStream, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,
   OpenAIResponsesCompactionItemEx,

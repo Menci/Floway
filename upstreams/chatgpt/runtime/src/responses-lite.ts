@@ -1,10 +1,10 @@
 import { v5 as uuidV5 } from 'uuid';
 
-import { ok, type Result } from '@floway-dev/pipeline';
 import {
   isLazyText,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import { ok, type Result } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesInputAdditionalToolsItem,

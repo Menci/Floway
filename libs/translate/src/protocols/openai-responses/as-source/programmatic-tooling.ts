@@ -1,5 +1,5 @@
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import type { TextValue } from '@floway-dev/protocols/common';
+import type { TextValue } from '@floway-dev/json-shared';
 import type { CanonicalOpenAIResponsesInputItem, CanonicalOpenAIResponsesPayload, OpenAIResponsesPayloadEx } from '@floway-dev/protocols/openai-responses';
 
 export const rejectProgrammaticOpenAIResponsesPayload = (

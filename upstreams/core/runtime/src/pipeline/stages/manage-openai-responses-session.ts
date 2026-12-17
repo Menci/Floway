@@ -19,6 +19,7 @@ import {
 } from '../lib/openai-responses-session.ts';
 import type { OpenAIResponsesAction, OperationStreamError } from '../ops.ts';
 import type { ProtocolOperationResult, UpstreamServices } from '../space.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineStep,
@@ -27,7 +28,6 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
   isOpenAIResponsesCompactionItem,

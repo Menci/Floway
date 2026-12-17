@@ -1,4 +1,4 @@
-import { readFiniteJsonNumber } from '@floway-dev/protocols/common';
+import { readFiniteJsonNumber } from '@floway-dev/json-shared';
 import type { RerankProtocol, RerankSourceProtocol } from '@floway-dev/protocols/rerank';
 
 type RerankInput = string | Record<string, unknown>;

@@ -5,6 +5,13 @@ import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
 import { isDataURL, parseDataURL, urlScheme, type ParsedDataURL } from '../../../shared/data-url.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { type TranslateOptions } from '../../../types.ts';
+import {
+  concatTextValues,
+  isTextValue,
+  isTextValueNonEmpty,
+  parseJSONWithRawNumbers,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import type {
   AnthropicMessagesAssistantInputContentBlock,
   AnthropicMessagesClientTool,
@@ -18,14 +25,7 @@ import type {
   AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
 import { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS } from '@floway-dev/protocols/anthropic-messages';
-import {
-  concatTextValues,
-  isFastServiceTier,
-  isTextValue,
-  isTextValueNonEmpty,
-  parseJSONWithRawNumbers,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { isFastServiceTier } from '@floway-dev/protocols/common';
 
 const requiredMediaType = (media: ParsedDataURL): string => media.media_type ?? 'application/octet-stream';
 

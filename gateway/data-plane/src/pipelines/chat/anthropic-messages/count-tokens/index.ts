@@ -38,9 +38,9 @@ import {
   anthropicMessagesCountTokensTargetPicker,
   routeAnthropicMessagesCountTokensTargetStage,
 } from './stages/route-target.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import { compose, defineStep, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import {
   protocolOpSpaces,
   type ProtocolOperationResult,

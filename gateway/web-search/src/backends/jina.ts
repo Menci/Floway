@@ -19,7 +19,7 @@ import {
   type WebSearchBackendErrorResult,
 } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 const JINA_SEARCH_URL = 'https://s.jina.ai/';
 const JINA_READER_URL = 'https://r.jina.ai/';

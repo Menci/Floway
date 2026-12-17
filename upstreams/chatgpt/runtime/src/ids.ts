@@ -5,7 +5,7 @@ import {
   containsLazyText,
   jsonByteChunks,
   type LazyTextBlobStore,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
 import { jsonReplayableBody } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();

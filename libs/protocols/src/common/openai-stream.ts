@@ -1,4 +1,4 @@
-import { isJsonObject } from './json.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 // Shared OpenAI streaming wire-shape predicates. Both `/v1/chat/completions`
 // and `/v1/completions` emit the same SSE envelope: each content chunk has

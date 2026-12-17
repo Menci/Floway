@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { copilotAnthropicMessagesHandleSpeedStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/handle-speed.ts';
 import { stubCopilotServices } from '../../../../helpers.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compose,
   createStream,
@@ -14,7 +15,6 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { TextValue } from '@floway-dev/protocols/common';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
   operationOk,

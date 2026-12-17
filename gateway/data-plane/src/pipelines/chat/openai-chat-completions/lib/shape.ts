@@ -1,5 +1,5 @@
 import { chatTargetPicker } from '../../common/index.ts';
-import { concatTextValues, isTextValue, type TextValue } from '@floway-dev/protocols/common';
+import { concatTextValues, isTextValue, type TextValue } from '@floway-dev/json-shared';
 import type {
   OpenAIChatCompletionsAssistantDeltaEx,
   OpenAIChatCompletionsMessageEx,

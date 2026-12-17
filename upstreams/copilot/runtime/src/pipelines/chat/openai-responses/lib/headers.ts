@@ -1,5 +1,5 @@
+import type { TextValue } from '@floway-dev/json-shared';
 import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
 const itemHasImage = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean => {

@@ -13,7 +13,6 @@ import {
   isReplayableBody,
   readReplayableBody,
 } from '@floway-dev/http';
-import { getHeader } from '@floway-dev/pipeline';
 import {
   createLazyText,
   encodeBase64,
@@ -24,8 +23,9 @@ import {
   unspillAllLazyText,
   type ExternalBlobRef,
   type LazyTextBlobStore,
-  type UploadedFile,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import { getHeader } from '@floway-dev/pipeline';
+import { type UploadedFile } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });

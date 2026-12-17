@@ -10,11 +10,9 @@ import {
 } from '../../../common/index.ts';
 import type { StreamCompletenessTracker } from '../../common/index.ts';
 import { readJsonNumber } from '../../common/lib/json-number.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
-import {
-  isJsonObject,
-  splitInclusiveInputTokens,
-} from '@floway-dev/protocols/common';
+import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesErrorEvent,
   isOpenAIResponsesTerminalEvent,

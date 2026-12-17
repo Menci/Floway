@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  writeValueToHashStream,
+  type HashByteSink,
+} from '../../src/openai-responses/index.ts';
+import {
   createLazyText,
   encodeHex,
   parseJSONWithRawNumbers,
   type ExternalBlobRef,
-} from '../../src/common/index.ts';
-import {
-  writeValueToHashStream,
-  type HashByteSink,
-} from '../../src/openai-responses/index.ts';
+} from '@floway-dev/json-shared';
 
 const textEncoder = new TextEncoder();
 

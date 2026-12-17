@@ -13,17 +13,17 @@ import {
 import { prepareOpenAIImagesEditsUploadFromInline } from '../../../image/openai-images/lib/edit-images.ts';
 import { geminiGenerateContentInputError } from '../lib/errors.ts';
 import {
-  defineBranch,
-  required,
-  service,
-} from '@floway-dev/pipeline';
-import {
   isLazyText,
   unspillLazyText,
   type LazyTextBlobStore,
   type TextValue,
-  type UploadedFile,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import {
+  defineBranch,
+  required,
+  service,
+} from '@floway-dev/pipeline';
+import { type UploadedFile } from '@floway-dev/protocols/common';
 import {
   geminiGenerateContentWantsImageOutput,
   hasGeminiGenerateContentInlineInputImages,

@@ -20,6 +20,7 @@ import {
   type ImageIRRecord,
   type ImageOutputFormat,
 } from '../canonical.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   doneFrame,
   eventFrame,
@@ -28,7 +29,6 @@ import {
   mediaTypeEssence,
   type GoogleRpcErrorResponse,
   type ProtocolFrame,
-  type TextValue,
 } from '@floway-dev/protocols/common';
 import {
   createGeminiGenerateContentEventAccumulator,

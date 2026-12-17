@@ -26,6 +26,7 @@ import {
 } from '../../../common/test-fixtures.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -36,10 +37,7 @@ import {
   required,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import {
-  openaiErrorBody,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { openaiErrorBody } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { runStepStageContract } from '@floway-dev/test-utils';
 import {

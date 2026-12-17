@@ -1,9 +1,6 @@
-import {
-  isImageMediaType,
-  mediaTypeEssence,
-  type TextValue,
-} from '../common/index.ts';
+import { isImageMediaType, mediaTypeEssence } from '../common/index.ts';
 import type { GeminiGenerateContentPayload } from './index.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 
 export const geminiGenerateContentWantsImageOutput = (
   payload: GeminiGenerateContentPayload<TextValue>,

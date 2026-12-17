@@ -1,4 +1,4 @@
-import { jsonByteChunks } from '@floway-dev/protocols/common';
+import { jsonByteChunks } from '@floway-dev/json-shared';
 
 const STREAM_CHUNK_SIZE = 64 * 1024;
 

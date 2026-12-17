@@ -4,18 +4,18 @@ import {
 } from '../../../../responses-lite.ts';
 import type { ChatGPTResponsesRequestContext } from '../../../common/lib/codex-request.ts';
 import {
-  createStream,
-  defineStep,
-  required,
-  service,
-} from '@floway-dev/pipeline';
-import {
   containsLazyText,
   isLazyText,
   unspillAllLazyText,
   unspillLazyText,
   type TextValue,
-} from '@floway-dev/protocols/common';
+} from '@floway-dev/json-shared';
+import {
+  createStream,
+  defineStep,
+  required,
+  service,
+} from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,

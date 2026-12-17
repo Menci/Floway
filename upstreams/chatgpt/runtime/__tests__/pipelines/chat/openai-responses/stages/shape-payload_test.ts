@@ -3,12 +3,12 @@ import { describe, expect, test } from 'vitest';
 import { chatgptOpenAIResponsesShapePayloadStage } from '../../../../../src/pipelines/chat/openai-responses/stages/shape-payload.ts';
 import type { ChatGPTResponsesRequestContext } from '../../../../../src/pipelines/common/lib/codex-request.ts';
 import { chatgptResponsesContextSpace } from '../../../../../src/pipelines/index.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compose,
   defineTerminal,
   required,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { runPipeline } from '@floway-dev/test-utils';
 import { protocolOpSpaces } from '@floway-dev/upstream';

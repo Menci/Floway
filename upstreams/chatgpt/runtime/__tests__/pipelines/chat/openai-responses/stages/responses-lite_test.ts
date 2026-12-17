@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { chatgptOpenAIResponsesLiteMembraneStage } from '../../../../../src/pipelines/chat/openai-responses/stages/responses-lite.ts';
 import type { ChatGPTResponsesRequestContext } from '../../../../../src/pipelines/common/lib/codex-request.ts';
 import { chatgptResponsesContextSpace } from '../../../../../src/pipelines/index.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   compose,
   createStream,
@@ -12,7 +13,6 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import type { TextValue } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesResultEx,

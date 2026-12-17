@@ -10,16 +10,14 @@ import {
   imageTargetPicker,
 } from '../../common/index.ts';
 import { resolveOpenAIImagesEditsSourcesToInline } from '../lib/edit-images.ts';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineBranch,
   required,
   service,
   type StageScope,
 } from '@floway-dev/pipeline';
-import {
-  eventFrame,
-  type TextValue,
-} from '@floway-dev/protocols/common';
+import { eventFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,

@@ -11,16 +11,14 @@ import {
   openaiInternalErrorPayload,
 } from '../../../common/lib/openai-errors.ts';
 import { completeOpenAIResponsesCompaction } from '../lib/compact.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 import {
   defineStep,
   ok,
   required,
   service,
 } from '@floway-dev/pipeline';
-import {
-  eventFrame,
-  isJsonObject,
-} from '@floway-dev/protocols/common';
+import { eventFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,

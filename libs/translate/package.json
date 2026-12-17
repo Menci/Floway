@@ -29,6 +29,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@floway-dev/json-shared": "workspace:*",
     "@floway-dev/protocols": "workspace:*"
   },
   "devDependencies": {
