@@ -11,5 +11,16 @@ export type { ProxyConfig } from '@floway-dev/proxy-shared';
 export { ProxyDialError } from './dial-error.ts';
 export { ProxyUriError } from '@floway-dev/proxy-shared';
 
-export { runDirectConnectRequest, runProxiedRequest } from './dialer.ts';
-export type { RunDirectConnectRequestOptions, RunProxiedRequestOptions } from './dialer.ts';
+export {
+  runDirectConnectRequest,
+  runDirectConnectWebSocket,
+  runProxiedRequest,
+  runProxiedWebSocket,
+} from './dialer.ts';
+export type {
+  RunDirectConnectRequestOptions,
+  RunDirectConnectWebSocketOptions,
+  RunProxiedRequestOptions,
+  RunProxiedWebSocketOptions,
+  WebSocketConnectRequest,
+} from './dialer.ts';

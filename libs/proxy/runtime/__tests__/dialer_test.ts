@@ -1,8 +1,16 @@
+import { sha1 } from '@noble/hashes/legacy.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { dial, runDirectConnectRequest, runProxiedRequest } from '../src/dialer.ts';
+import {
+  dial,
+  runDirectConnectRequest,
+  runDirectConnectWebSocket,
+  runProxiedRequest,
+  runProxiedWebSocket,
+} from '../src/dialer.ts';
 import { dialSocks5 } from '../src/protocols/socks5.ts';
 import type { DialOptions, DialResult, ProxyRequestTarget, SocketDial } from '../src/types.ts';
+import { WebSocketUpgradeRejectedError } from '@floway-dev/http';
 import type { ProxyConfig } from '@floway-dev/proxy-shared';
 
 const noopStream = (): DialResult => {
@@ -272,5 +280,153 @@ describe('runProxiedRequest — Host header synthesis', () => {
       baseOptions(),
     );
     expect(cap.written()).toContain('Host: [2001:db8::1]:8080\r\n');
+  });
+});
+
+describe('runDirectConnectWebSocket & runProxiedWebSocket', () => {
+  const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+  const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+  const dec = (u: Uint8Array): string => new TextDecoder().decode(u);
+  const base64 = (bytes: Uint8Array): string => {
+    let bin = '';
+    for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]!);
+    return btoa(bin);
+  };
+
+  // Interactive duplex that completes RFC 6455 handshake on the first write
+  // (or sends a custom HTTP response such as a 429 rejection).
+  const makeWsDuplex = (onUpgrade?: (requestText: string, send: (chunk: Uint8Array) => void) => void) => {
+    let writeBuf = new Uint8Array(0);
+    let handshakeHandled = false;
+    let readCtrl!: ReadableStreamDefaultController<Uint8Array>;
+    const send = (chunk: Uint8Array): void => { readCtrl.enqueue(chunk); };
+    const closeReadable = (): void => { try { readCtrl.close(); } catch { /* already closed */ } };
+    const readable = new ReadableStream<Uint8Array>({
+      start(c) { readCtrl = c; },
+    });
+    const writable = new WritableStream<Uint8Array>({
+      write(chunk) {
+        const next = new Uint8Array(writeBuf.byteLength + chunk.byteLength);
+        next.set(writeBuf, 0);
+        next.set(chunk, writeBuf.byteLength);
+        writeBuf = next;
+        if (!handshakeHandled) {
+          const text = dec(writeBuf);
+          const headEnd = text.indexOf('\r\n\r\n');
+          if (headEnd >= 0) {
+            handshakeHandled = true;
+            if (onUpgrade) {
+              onUpgrade(text.slice(0, headEnd), send);
+            } else {
+              const keyMatch = /Sec-WebSocket-Key:\s*([^\r\n]+)/i.exec(text);
+              const accept = base64(sha1(enc(`${keyMatch![1]!.trim()}${WS_GUID}`)));
+              send(enc([
+                'HTTP/1.1 101 Switching Protocols',
+                'Upgrade: websocket',
+                'Connection: Upgrade',
+                `Sec-WebSocket-Accept: ${accept}`,
+                '',
+                '',
+              ].join('\r\n')));
+            }
+          }
+        }
+      },
+    });
+    return { readable, writable, send, closeReadable, writtenText: () => dec(writeBuf) };
+  };
+
+  it('forces ALPN http/1.1 on TLS upgrade, honors Host override, detaches handshake signal, and closes socket on teardown', async () => {
+    const duplex = makeWsDuplex();
+    let closes = 0;
+    const startTls = vi.fn(async () => ({
+      readable: duplex.readable,
+      writable: duplex.writable,
+      alpn: 'http/1.1',
+    }));
+    const socketDial: SocketDial = {
+      connect: async () => ({
+        readable: new ReadableStream<Uint8Array>({ start(c) { c.close(); } }),
+        writable: new WritableStream<Uint8Array>(),
+        close: async () => { closes++; },
+      }),
+      startTls,
+    };
+
+    const handshakeAc = new AbortController();
+    const conn = await runDirectConnectWebSocket(
+      { host: 'api.example.com', port: 443, tls: true },
+      {
+        path: '/v1/responses',
+        headers: [
+          ['Host', 'override.example.com'],
+          ['Authorization', 'Bearer sk-1'],
+        ],
+      },
+      { socketDial, signal: handshakeAc.signal },
+    );
+
+    expect(startTls).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ host: 'api.example.com', alpn: ['http/1.1'] }),
+    );
+    expect(duplex.writtenText()).toContain('GET /v1/responses HTTP/1.1\r\n');
+    expect(duplex.writtenText()).toContain('Host: override.example.com\r\n');
+    expect(duplex.writtenText()).toContain('Authorization: Bearer sk-1\r\n');
+
+    // Aborting the handshake signal after 101 MUST NOT close the reused connection.
+    handshakeAc.abort(new DOMException('turn 1 ended', 'AbortError'));
+    await new Promise(r => setTimeout(r, 0));
+    expect(conn.isOpen).toBe(true);
+    expect(closes).toBe(0);
+
+    await conn.close();
+    expect(conn.isOpen).toBe(false);
+    expect(closes).toBe(1);
+  });
+
+  it('closes the direct socket when the upstream rejects the upgrade with non-101', async () => {
+    const duplex = makeWsDuplex((_req, send) => {
+      send(enc('HTTP/1.1 429 Too Many Requests\r\nContent-Length: 4\r\n\r\nslow'));
+    });
+    let closes = 0;
+    const socketDial: SocketDial = {
+      connect: async () => ({
+        readable: duplex.readable,
+        writable: duplex.writable,
+        close: async () => { closes++; },
+      }),
+      startTls: vi.fn(async () => noopStream()),
+    };
+
+    const err = await runDirectConnectWebSocket(
+      { host: 'api.example.com', port: 80, tls: false },
+      { path: '/ws', headers: [] },
+      { socketDial },
+    ).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(WebSocketUpgradeRejectedError);
+    expect((err as WebSocketUpgradeRejectedError).status).toBe(429);
+    expect(closes).toBe(1);
+  });
+
+  it('synthesizes non-default Host port on runProxiedWebSocket and completes round-trip over proxied stream', async () => {
+    const duplex = makeWsDuplex();
+    vi.mocked(dialSocks5).mockImplementationOnce(async () => ({
+      readable: duplex.readable,
+      writable: duplex.writable,
+    }));
+    const socks: ProxyConfig = { kind: 'socks5', host: 'p', port: 1080, name: 'p' };
+    const conn = await runProxiedWebSocket(
+      socks,
+      { host: 'api.example.com', port: 8443, tls: false },
+      { path: '/v1/responses', headers: [['X-Test', '1']] },
+      baseOptions(),
+    );
+
+    expect(duplex.writtenText()).toContain('Host: api.example.com:8443\r\n');
+    expect(duplex.writtenText()).toContain('X-Test: 1\r\n');
+    expect(conn.isOpen).toBe(true);
+    await conn.close();
   });
 });

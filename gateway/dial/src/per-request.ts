@@ -1,14 +1,17 @@
 import { entryMatchesColo } from './colo-match.ts';
 import { createFetcher } from './fetcher.ts';
 import { loadProxyCatalog, type ProxyCatalog, type ProxyEntry } from './proxy-catalog.ts';
+import { createWebSocketDialer } from './websocket-dialer.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { ProxyRecord, Repo } from '@floway-dev/gateway-repo';
-import type { Fetcher } from '@floway-dev/http';
-import { getFetch, getHttpContentDecoders, getSocketDial } from '@floway-dev/platform';
+import type { Fetcher, WebSocketDialer } from '@floway-dev/http';
+import { getFetch, getHttpContentDecoders, getRuntimeKind, getSocketDial } from '@floway-dev/platform';
 import {
   parseProxyUri,
   runDirectConnectRequest,
+  runDirectConnectWebSocket,
   runProxiedRequest,
+  runProxiedWebSocket,
   type ProxyUriError,
 } from '@floway-dev/proxy';
 import { isDirectFallbackId, normalizeProxyFallbackList, type ProxyFallbackEntry } from '@floway-dev/upstream-shared';
@@ -87,17 +90,27 @@ export interface OnDemandFetcherFactoryOptions {
 
 interface OnDemandFetcherFactory {
   readonly fetcher: (upstream: UpstreamDialTarget) => Fetcher;
+  readonly webSocketDialer: (upstream: UpstreamDialTarget) => WebSocketDialer;
   readonly sharedProxyCatalog: SharedProxyCatalog;
 }
+
+const directWebSocketFetchForRuntime = (): Fetcher | undefined =>
+  getRuntimeKind() === 'cloudflare' ? getFetch() : undefined;
 
 export const createOnDemandFetcherFactory = (
   options: OnDemandFetcherFactoryOptions,
 ): OnDemandFetcherFactory => {
   const sharedProxyCatalog = options.sharedProxyCatalog ?? createSharedProxyCatalog(options.repo);
   const cachedByUpstreamId = new Map<string, Fetcher>();
+  const cachedWsByUpstreamId = new Map<string, WebSocketDialer>();
 
-  const fetcher = (upstream: UpstreamDialTarget): Fetcher => {
-    const existing = cachedByUpstreamId.get(upstream.id);
+  const createLazyUpstreamClient = <T extends (...args: never[]) => Promise<unknown>>(
+    cache: Map<string, T>,
+    build: (upstream: UpstreamDialTarget, proxyById: ReadonlyMap<string, ProxyEntry>) => T,
+    buildErrorClient: (message: string) => T,
+    wrapLazy: (resolveInner: () => Promise<T>) => T,
+  ) => (upstream: UpstreamDialTarget): T => {
+    const existing = cache.get(upstream.id);
     if (existing !== undefined) return existing;
 
     const matched = upstream.proxyFallbackList.filter(entry => entryMatchesColo(entry, options.runtimeLocation));
@@ -106,46 +119,22 @@ export const createOnDemandFetcherFactory = (
     )];
 
     if (referencedProxyIds.length === 0) {
-      const direct = createFetcher({
-        repo: options.repo,
-        upstreamId: upstream.id,
-        fallbackList: [...upstream.proxyFallbackList],
-        runtimeLocation: options.runtimeLocation,
-        proxyById: EMPTY_PROXY_CATALOG.proxyById,
-        runProxied: runProxiedRequest,
-        runDirectFetch: getFetch(),
-        runDirectConnect: runDirectConnectRequest,
-        socketDial: getSocketDial,
-        contentDecoders: getHttpContentDecoders,
-      });
-      cachedByUpstreamId.set(upstream.id, direct);
+      const direct = build(upstream, EMPTY_PROXY_CATALOG.proxyById);
+      cache.set(upstream.id, direct);
       return direct;
     }
 
-    let resolvedPromise: Promise<Fetcher> | null = null;
-    const resolveInner = (): Promise<Fetcher> => {
+    let resolvedPromise: Promise<T> | null = null;
+    const resolveInner = (): Promise<T> => {
       if (resolvedPromise !== null) return resolvedPromise;
       resolvedPromise = sharedProxyCatalog.ensureProxies(referencedProxyIds).then(
         ({ proxyById, parseErrors }) => {
           const bad = matched.find(entry => parseErrors.has(entry.id));
           if (bad !== undefined) {
             const err = parseErrors.get(bad.id)!;
-            return async () => {
-              throw new Error(`upstream ${upstream.id} references malformed proxy ${bad.id}: ${err.message}`);
-            };
+            return buildErrorClient(`upstream ${upstream.id} references malformed proxy ${bad.id}: ${err.message}`);
           }
-          return createFetcher({
-            repo: options.repo,
-            upstreamId: upstream.id,
-            fallbackList: [...upstream.proxyFallbackList],
-            runtimeLocation: options.runtimeLocation,
-            proxyById,
-            runProxied: runProxiedRequest,
-            runDirectFetch: getFetch(),
-            runDirectConnect: runDirectConnectRequest,
-            socketDial: getSocketDial,
-            contentDecoders: getHttpContentDecoders,
-          });
+          return build(upstream, proxyById);
         },
         error => {
           resolvedPromise = null;
@@ -155,15 +144,50 @@ export const createOnDemandFetcherFactory = (
       return resolvedPromise;
     };
 
-    const lazyFetcher: Fetcher = async (url, init) => {
-      const inner = await resolveInner();
-      return await inner(url, init);
-    };
-    cachedByUpstreamId.set(upstream.id, lazyFetcher);
-    return lazyFetcher;
+    const lazy = wrapLazy(resolveInner);
+    cache.set(upstream.id, lazy);
+    return lazy;
   };
 
-  return { fetcher, sharedProxyCatalog };
+  const fetcher = createLazyUpstreamClient<Fetcher>(
+    cachedByUpstreamId,
+    (upstream, proxyById) => createFetcher({
+      repo: options.repo,
+      upstreamId: upstream.id,
+      fallbackList: [...upstream.proxyFallbackList],
+      runtimeLocation: options.runtimeLocation,
+      proxyById,
+      runProxied: runProxiedRequest,
+      runDirectFetch: getFetch(),
+      runDirectConnect: runDirectConnectRequest,
+      socketDial: getSocketDial,
+      contentDecoders: getHttpContentDecoders,
+    }),
+    message => async () => { throw new Error(message); },
+    resolveInner => async (url, init) => await (await resolveInner())(url, init),
+  );
+
+  const webSocketDialer = createLazyUpstreamClient<WebSocketDialer>(
+    cachedWsByUpstreamId,
+    (upstream, proxyById) => {
+      const directFetch = directWebSocketFetchForRuntime();
+      return createWebSocketDialer({
+        repo: options.repo,
+        upstreamId: upstream.id,
+        fallbackList: [...upstream.proxyFallbackList],
+        runtimeLocation: options.runtimeLocation,
+        proxyById,
+        runProxied: runProxiedWebSocket,
+        runDirectConnect: runDirectConnectWebSocket,
+        ...(directFetch !== undefined ? { runDirectFetch: directFetch } : {}),
+        socketDial: getSocketDial,
+      });
+    },
+    message => async () => { throw new Error(message); },
+    resolveInner => async (url, init) => await (await resolveInner())(url, init),
+  );
+
+  return { fetcher, webSocketDialer, sharedProxyCatalog };
 };
 
 // Parse failures on individual proxy rows are isolated to the upstreams that

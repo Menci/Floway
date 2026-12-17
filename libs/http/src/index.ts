@@ -19,7 +19,21 @@
 // sockets, TLS, framing, and transport errors while higher-level redaction and
 // header wrappers (`Secret`, `HttpHeaders`) live in `@floway-dev/pipeline`.
 
-export type { DuplexStream, Fetcher, FetchInit, HttpContentDecoders, HttpRequest, ReplayableBody } from './types.ts';
+export type {
+  DuplexStream,
+  Fetcher,
+  FetchInit,
+  HttpContentDecoders,
+  HttpHeaderLines,
+  HttpRequest,
+  ReplayableBody,
+  WebSocketClientConnection,
+  WebSocketClientMessage,
+  WebSocketCloseInfo,
+  WebSocketConnectInit,
+  WebSocketDialer,
+  WebSocketSendOptions,
+} from './types.ts';
 export { isReplayableBody, readReplayableBody, toRequestInit } from './request-body.ts';
 export { directFetcher } from './direct-fetcher.ts';
 
@@ -28,7 +42,8 @@ export { fetchOnStream } from './fetch-on-stream.ts';
 export { userspaceTls } from './tls.ts';
 export type { TlsStream } from './tls.ts';
 
-export { wsUpgradeAndFrame } from './ws-upgrade.ts';
+export { wrapNativeWebSocket, wsConnectOnStream, wsUpgradeAndFrame } from './ws-upgrade.ts';
+export type { NativeWebSocketLike, WsConnectOptions, WsUpgradeOptions } from './ws-upgrade.ts';
 
 export { signalAbortReason } from './abort.ts';
 
@@ -36,8 +51,10 @@ export {
   findHttpBodySourceError,
   HTTP_TRANSPORT_FAILURE,
   HttpBodySourceError,
+  HttpProtocolError,
   HttpTransportError,
   isFailoverTransportError,
+  WebSocketUpgradeRejectedError,
 } from './errors.ts';
 
 export { STATUS_LINE } from './grammar.ts';

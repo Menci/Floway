@@ -8,7 +8,13 @@
 import { sha1 } from '@noble/hashes/legacy.js';
 import { describe, expect, it } from 'vitest';
 
-import { wsUpgradeAndFrame } from '../src/ws-upgrade.ts';
+import {
+  WebSocketUpgradeRejectedError,
+  type NativeWebSocketLike,
+  type ReplayableBody,
+  type WebSocketClientMessage,
+} from '../src/index.ts';
+import { wrapNativeWebSocket, wsConnectOnStream, wsUpgradeAndFrame } from '../src/ws-upgrade.ts';
 import { makeFakeDuplex } from './test-utils.ts';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -356,5 +362,394 @@ describe('wsUpgradeAndFrame — frame layer round-trip', () => {
     await expect(reader.read()).rejects.toMatchObject({
       code: 'WS_MESSAGE_TOO_LARGE',
     });
+  });
+});
+
+describe('wsConnectOnStream', () => {
+  const completeConnectHandshake = async (
+    fake: ReturnType<typeof makeFakeDuplex>,
+    extraResponseHeaders: readonly string[] = [],
+  ): Promise<ReturnType<typeof parseUpgradeRequest>> => {
+    await new Promise(r => setTimeout(r, 0));
+    const req = parseUpgradeRequest(fake.written());
+    const key = req.headers.get('sec-websocket-key')!;
+    fake.respond([
+      'HTTP/1.1 101 Switching Protocols',
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+      `Sec-WebSocket-Accept: ${buildAcceptHeader(key)}`,
+      ...extraResponseHeaders,
+      '',
+      '',
+    ].join('\r\n'));
+    return req;
+  };
+
+  const readClientFrames = async (
+    fake: ReturnType<typeof makeFakeDuplex>,
+    startOffset: number,
+    expectedCount: number,
+  ): Promise<{ frames: NonNullable<ReturnType<typeof parseClientFrame>>[]; seen: number }> => {
+    const frames: NonNullable<ReturnType<typeof parseClientFrame>>[] = [];
+    let seen = startOffset;
+    while (frames.length < expectedCount) {
+      const f = parseClientFrame(fake.written().subarray(seen));
+      if (f) {
+        frames.push(f);
+        seen += f.consumed;
+        continue;
+      }
+      await new Promise(r => setTimeout(r, 5));
+    }
+    return { frames, seen };
+  };
+
+  it('completes 101 handshake with prefix, custom headers, and repeated response headers', async () => {
+    const fake = makeFakeDuplex();
+    const prefix = enc('PROXY-PREFIX:');
+    const connecting = wsConnectOnStream(fake, {
+      host: 'api.example.com',
+      path: '/v1/responses?mode=ws',
+      headers: [
+        ['Authorization', 'Bearer sk-test'],
+        ['OpenAI-Beta', 'responses_websockets=2026-02-06'],
+      ],
+      prefix,
+    });
+    await new Promise(r => setTimeout(r, 0));
+    const rawWritten = fake.written();
+    expect(dec(rawWritten.subarray(0, prefix.byteLength))).toBe('PROXY-PREFIX:');
+    const req = parseUpgradeRequest(rawWritten.subarray(prefix.byteLength));
+    expect(req.path).toBe('/v1/responses?mode=ws');
+    expect(req.headers.get('host')).toBe('api.example.com');
+    expect(req.headers.get('authorization')).toBe('Bearer sk-test');
+    expect(req.headers.get('openai-beta')).toBe('responses_websockets=2026-02-06');
+
+    const key = req.headers.get('sec-websocket-key')!;
+    fake.respond([
+      'HTTP/1.1 101 Switching Protocols',
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+      `Sec-WebSocket-Accept: ${buildAcceptHeader(key)}`,
+      'Set-Cookie: a=1',
+      'Set-Cookie: b=2',
+      'x-codex-turn-state: sticky-1',
+      '',
+      '',
+    ].join('\r\n'));
+
+    const conn = await connecting;
+    expect(conn.isOpen).toBe(true);
+    expect(conn.responseHeaders).toEqual([
+      ['Upgrade', 'websocket'],
+      ['Connection', 'Upgrade'],
+      ['Sec-WebSocket-Accept', buildAcceptHeader(key)],
+      ['Set-Cookie', 'a=1'],
+      ['Set-Cookie', 'b=2'],
+      ['x-codex-turn-state', 'sticky-1'],
+    ]);
+    await conn.close();
+  });
+
+  it('throws WebSocketUpgradeRejectedError capturing Content-Length, chunked, and unframed rejection bodies', async () => {
+    // 1. Content-Length body across multiple transport chunks.
+    const fakeCl = makeFakeDuplex();
+    const pCl = wsConnectOnStream(fakeCl, { host: 'h', path: '/ws' });
+    await new Promise(r => setTimeout(r, 0));
+    fakeCl.respond('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nContent-Length: 16\r\n\r\n{"error":');
+    fakeCl.respond('"limit"}');
+    const errCl = await pCl.catch((e: unknown) => e);
+    expect(errCl).toBeInstanceOf(WebSocketUpgradeRejectedError);
+    expect(errCl).toMatchObject({ status: 429, statusText: 'Too Many Requests' });
+    expect(dec((errCl as WebSocketUpgradeRejectedError).body)).toBe('{"error":"limit"}'.slice(0, 16));
+    expect((errCl as WebSocketUpgradeRejectedError).headers).toContainEqual(['Retry-After', '5']);
+
+    // 2. Chunked body.
+    const fakeChunked = makeFakeDuplex();
+    const pChunked = wsConnectOnStream(fakeChunked, { host: 'h', path: '/ws' });
+    await new Promise(r => setTimeout(r, 0));
+    fakeChunked.respond('HTTP/1.1 503 Service Unavailable\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n');
+    const errChunked = await pChunked.catch((e: unknown) => e);
+    expect(errChunked).toBeInstanceOf(WebSocketUpgradeRejectedError);
+    expect((errChunked as WebSocketUpgradeRejectedError).status).toBe(503);
+    expect(dec((errChunked as WebSocketUpgradeRejectedError).body)).toBe('hello world');
+
+    // 3. No Content-Length and no Transfer-Encoding: must return immediately without waiting for EOF.
+    const fakeUnframed = makeFakeDuplex();
+    const pUnframed = wsConnectOnStream(fakeUnframed, { host: 'h', path: '/ws' });
+    await new Promise(r => setTimeout(r, 0));
+    fakeUnframed.respond('HTTP/1.1 404 Not Found\r\nConnection: keep-alive\r\n\r\nnot-found');
+    const errUnframed = await pUnframed.catch((e: unknown) => e);
+    expect(errUnframed).toBeInstanceOf(WebSocketUpgradeRejectedError);
+    expect((errUnframed as WebSocketUpgradeRejectedError).status).toBe(404);
+    expect(dec((errUnframed as WebSocketUpgradeRejectedError).body)).toBe('not-found');
+  });
+
+  it('reassembles fragmented UTF-8 text and binary messages and sends both message kinds', async () => {
+    const fake = makeFakeDuplex();
+    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws' });
+    await completeConnectHandshake(fake);
+    const conn = await connecting;
+    const handshakeEnd = fake.written().byteLength;
+
+    // Split a 4-byte UTF-8 emoji across two fragments (valid per RFC 6455 §5.6).
+    const emojiBytes = enc('hi 🚀!');
+    fake.respond(buildServerFrame(0x1, emojiBytes.subarray(0, 5), false));
+    fake.respond(buildServerFrame(0x0, emojiBytes.subarray(5), true));
+    fake.respond(buildServerFrame(0x2, new Uint8Array([1, 2, 3]), true));
+
+    const reader = conn.readable.getReader();
+    const m1 = await reader.read();
+    const m2 = await reader.read();
+    expect(m1.value).toEqual<WebSocketClientMessage>({ kind: 'text', text: 'hi 🚀!' });
+    expect(m2.value).toEqual<WebSocketClientMessage>({ kind: 'binary', bytes: new Uint8Array([1, 2, 3]) });
+    reader.releaseLock();
+
+    await conn.sendText('hello');
+    await conn.sendBinary(new Uint8Array([9, 8]));
+    const { frames } = await readClientFrames(fake, handshakeEnd, 2);
+    expect(frames[0]).toMatchObject({ opcode: 0x1, fin: true });
+    expect(dec(frames[0]!.payload)).toBe('hello');
+    expect(frames[1]).toMatchObject({ opcode: 0x2, fin: true });
+    expect(Array.from(frames[1]!.payload)).toEqual([9, 8]);
+    await conn.close();
+  });
+
+  it('streams ReplayableBody and large strings as bounded RFC 6455 fragments without trailing empty frames', async () => {
+    const fake = makeFakeDuplex();
+    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws', maxFragmentBytes: 8 });
+    await completeConnectHandshake(fake);
+    const conn = await connecting;
+    let seen = fake.written().byteLength;
+
+    // Exact multiple (16 bytes = 2 fragments of 8 bytes, no 0-byte trailing frame).
+    const bodyBytes = enc('0123456789abcdef');
+    const replayable: ReplayableBody = {
+      contentLength: bodyBytes.byteLength,
+      open: () => new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(bodyBytes.subarray(0, 5));
+          c.enqueue(bodyBytes.subarray(5, 11));
+          c.enqueue(bodyBytes.subarray(11));
+          c.close();
+        },
+      }),
+    };
+    await conn.sendText(replayable);
+    const streamed = await readClientFrames(fake, seen, 2);
+    seen = streamed.seen;
+    expect(streamed.frames.map(f => ({ opcode: f.opcode, fin: f.fin, text: dec(f.payload) }))).toEqual([
+      { opcode: 0x1, fin: false, text: '01234567' },
+      { opcode: 0x0, fin: true, text: '89abcdef' },
+    ]);
+
+    // String with surrogate pair (4-byte UTF-8) spanning the 8-byte boundary.
+    const textWithEmoji = 'abcdef🚀gh';
+    await conn.sendText(textWithEmoji);
+    const stringFrames = await readClientFrames(fake, seen, 2);
+    expect(stringFrames.frames[0]!.opcode).toBe(0x1);
+    expect(stringFrames.frames[0]!.fin).toBe(false);
+    expect(stringFrames.frames[0]!.payload.byteLength).toBeLessThanOrEqual(8);
+    expect(stringFrames.frames.at(-1)!.fin).toBe(true);
+    const reassembled = new Uint8Array(
+      stringFrames.frames.reduce((sum, f) => sum + f.payload.byteLength, 0),
+    );
+    let offset = 0;
+    for (const f of stringFrames.frames) {
+      reassembled.set(f.payload, offset);
+      offset += f.payload.byteLength;
+    }
+    expect(dec(reassembled)).toBe(textWithEmoji);
+    await conn.close();
+  });
+
+  it('interleaves server Ping→Pong while idle and mid-fragmented send', async () => {
+    const fake = makeFakeDuplex();
+    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws', maxFragmentBytes: 4 });
+    await completeConnectHandshake(fake);
+    const conn = await connecting;
+    let seen = fake.written().byteLength;
+
+    // Ping while idle (no active consumer reader).
+    fake.respond(buildServerFrame(0x9, enc('idle-ping')));
+    const idlePong = await readClientFrames(fake, seen, 1);
+    seen = idlePong.seen;
+    expect(idlePong.frames[0]!.opcode).toBe(0xa);
+    expect(dec(idlePong.frames[0]!.payload)).toBe('idle-ping');
+
+    // Ping arriving between fragments of a slow streaming sendText.
+    let pushSecondChunk!: () => void;
+    const slowStream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(enc('12345')); // Forces first 4-byte FIN=0 fragment immediately.
+        pushSecondChunk = () => {
+          c.enqueue(enc('678'));
+          c.close();
+        };
+      },
+    });
+    const sendPromise = conn.sendText(slowStream);
+    const firstFrag = await readClientFrames(fake, seen, 1);
+    seen = firstFrag.seen;
+    expect(firstFrag.frames[0]).toMatchObject({ opcode: 0x1, fin: false });
+    expect(dec(firstFrag.frames[0]!.payload)).toBe('1234');
+
+    fake.respond(buildServerFrame(0x9, enc('mid')));
+    const midPong = await readClientFrames(fake, seen, 1);
+    seen = midPong.seen;
+    expect(midPong.frames[0]).toMatchObject({ opcode: 0xa, fin: true });
+    expect(dec(midPong.frames[0]!.payload)).toBe('mid');
+
+    pushSecondChunk();
+    await sendPromise;
+    const finalFrag = await readClientFrames(fake, seen, 1);
+    expect(finalFrag.frames[0]).toMatchObject({ opcode: 0x0, fin: true });
+    expect(dec(finalFrag.frames[0]!.payload)).toBe('5678');
+    await conn.close();
+  });
+
+  it('rejects invalid UTF-8 text frames with close code 1007 per RFC 6455 §8.1', async () => {
+    const fake = makeFakeDuplex();
+    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws' });
+    await completeConnectHandshake(fake);
+    const conn = await connecting;
+    const handshakeEnd = fake.written().byteLength;
+
+    fake.respond(buildServerFrame(0x1, new Uint8Array([0xff, 0xfe]), true));
+    await expect(conn.readable.getReader().read()).rejects.toMatchObject({
+      name: 'HttpProtocolError',
+      code: 'BAD_HEADERS',
+    });
+    const { frames } = await readClientFrames(fake, handshakeEnd, 1);
+    expect(frames[0]!.opcode).toBe(0x8);
+    expect((frames[0]!.payload[0]! << 8) | frames[0]!.payload[1]!).toBe(1007);
+    expect(conn.isOpen).toBe(false);
+  });
+
+  it('surfaces peer close code/reason and abnormal EOF (1006)', async () => {
+    const fakeClean = makeFakeDuplex();
+    const connClean = await (async () => {
+      const p = wsConnectOnStream(fakeClean, { host: 'h', path: '/ws' });
+      await completeConnectHandshake(fakeClean);
+      return await p;
+    })();
+    const closePayload = new Uint8Array(2 + 6);
+    closePayload[0] = (1008 >> 8) & 0xff;
+    closePayload[1] = 1008 & 0xff;
+    closePayload.set(enc('policy'), 2);
+    fakeClean.respond(buildServerFrame(0x8, closePayload, true));
+    const cleanInfo = await connClean.closed;
+    expect(cleanInfo).toEqual({ code: 1008, reason: 'policy', wasClean: true });
+    expect(connClean.closeInfo).toEqual(cleanInfo);
+    expect(connClean.isOpen).toBe(false);
+
+    const fakeEof = makeFakeDuplex();
+    const connEof = await (async () => {
+      const p = wsConnectOnStream(fakeEof, { host: 'h', path: '/ws' });
+      await completeConnectHandshake(fakeEof);
+      return await p;
+    })();
+    fakeEof.endResponse();
+    const eofInfo = await connEof.closed;
+    expect(eofInfo).toMatchObject({ code: 1006, wasClean: false });
+    expect(connEof.isOpen).toBe(false);
+  });
+
+  it('tears down the socket when aborted after transmitting a FIN=0 fragment', async () => {
+    const fake = makeFakeDuplex();
+    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws', maxFragmentBytes: 4 });
+    await completeConnectHandshake(fake);
+    const conn = await connecting;
+    const handshakeEnd = fake.written().byteLength;
+
+    const ac = new AbortController();
+    const slowStream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(enc('12345')); // Emits first FIN=0 fragment, then waits.
+      },
+    });
+    const sending = conn.sendText(slowStream, { signal: ac.signal });
+    await readClientFrames(fake, handshakeEnd, 1);
+    ac.abort(new DOMException('turn cancelled', 'AbortError'));
+    await expect(sending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(conn.isOpen).toBe(false);
+    expect((await conn.closed).wasClean).toBe(false);
+  });
+});
+
+describe('wrapNativeWebSocket', () => {
+  const createFakeNativeSocket = () => {
+    const listeners = new Map<string, Set<(event: unknown) => void>>();
+    const sent: (string | ArrayBuffer | ArrayBufferView)[] = [];
+    const closedCalls: { code?: number; reason?: string }[] = [];
+    let readyState = 1;
+
+    const ws: NativeWebSocketLike = {
+      get readyState() { return readyState; },
+      send(data) { sent.push(data); },
+      close(code?: number, reason?: string) {
+        readyState = 3;
+        closedCalls.push({ ...(code !== undefined ? { code } : {}), ...(reason !== undefined ? { reason } : {}) });
+      },
+      addEventListener(type, listener) {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(listener as (event: unknown) => void);
+      },
+      removeEventListener(type, listener) {
+        listeners.get(type)?.delete(listener as (event: unknown) => void);
+      },
+    };
+    const emit = (type: string, event: unknown): void => {
+      for (const listener of [...(listeners.get(type) ?? [])]) listener(event);
+    };
+    return { ws, sent, closedCalls, emit };
+  };
+
+  it('bridges text/binary messages, ReplayableBody sends, close info, and UTF-8-safe abort reasons', async () => {
+    const fake = createFakeNativeSocket();
+    const conn = wrapNativeWebSocket(fake.ws, [['x-edge', 'cf']]);
+    expect(conn.responseHeaders).toEqual([['x-edge', 'cf']]);
+    expect(conn.isOpen).toBe(true);
+
+    fake.emit('message', { data: '{"type":"response.created"}' });
+    fake.emit('message', { data: new Uint8Array([4, 5]).buffer });
+    const reader = conn.readable.getReader();
+    expect((await reader.read()).value).toEqual({ kind: 'text', text: '{"type":"response.created"}' });
+    expect((await reader.read()).value).toEqual({ kind: 'binary', bytes: new Uint8Array([4, 5]) });
+    reader.releaseLock();
+
+    const replayable: ReplayableBody = {
+      contentLength: 9,
+      open: () => new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(enc('{"a":'));
+          c.enqueue(enc('true}'));
+          c.close();
+        },
+      }),
+    };
+    await conn.sendText(replayable);
+    await conn.sendBinary(new Uint8Array([7]));
+    expect(fake.sent).toEqual(['{"a":true}', new Uint8Array([7])]);
+
+    // Multi-byte reason must truncate cleanly on UTF-8 byte boundary (<= 123 bytes).
+    await conn.abort(new Error('\u{1F4A9}'.repeat(50)));
+    expect(conn.isOpen).toBe(false);
+    expect(fake.closedCalls).toHaveLength(1);
+    expect(fake.closedCalls[0]!.code).toBe(1011);
+    expect(enc(fake.closedCalls[0]!.reason!).byteLength).toBeLessThanOrEqual(123);
+  });
+
+  it('propagates native close events to closed promise and readable EOF', async () => {
+    const fake = createFakeNativeSocket();
+    const conn = wrapNativeWebSocket(fake.ws, []);
+    fake.emit('close', { code: 1001, reason: 'going away', wasClean: true });
+    expect(await conn.closed).toEqual({ code: 1001, reason: 'going away', wasClean: true });
+    expect((await conn.readable.getReader().read()).done).toBe(true);
+    expect(conn.isOpen).toBe(false);
   });
 });

@@ -88,3 +88,56 @@ export interface RawHttpResponse {
   headerLines: HttpHeaderLines;
   body: ReadableStream<Uint8Array>;
 }
+
+export type WebSocketClientMessage =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'binary'; readonly bytes: Uint8Array };
+
+export interface WebSocketCloseInfo {
+  readonly code: number;
+  readonly reason: string;
+  readonly wasClean: boolean;
+}
+
+export interface WebSocketSendOptions {
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface WebSocketClientConnection {
+  /** Handshake 101 response header lines in wire order. */
+  readonly responseHeaders: HttpHeaderLines;
+  /** Incoming reassembled WebSocket messages. Closes cleanly on normal or peer close; errors on protocol/transport faults. */
+  readonly readable: ReadableStream<WebSocketClientMessage>;
+  /**
+   * Send one text message. Strings and streaming UTF-8 byte sources are sent
+   * as RFC 6455 fragmented text frames on stream-backed transports so large
+   * payloads never materialize into one contiguous buffer.
+   */
+  sendText(
+    payload: string | ReplayableBody | ReadableStream<Uint8Array>,
+    options?: WebSocketSendOptions,
+  ): Promise<void>;
+  /** Send one binary message. */
+  sendBinary(payload: Uint8Array, options?: WebSocketSendOptions): Promise<void>;
+  /** True while the connection has not entered closing/closed state. */
+  readonly isOpen: boolean;
+  /** Close metadata once closed; null while still open. */
+  readonly closeInfo: WebSocketCloseInfo | null;
+  /** Resolves once the connection closes (never rejects). */
+  readonly closed: Promise<WebSocketCloseInfo>;
+  /** Send a close frame and tear down the underlying transport. Idempotent. */
+  close(code?: number, reason?: string): Promise<void>;
+  /** Immediately abort the connection without waiting for a graceful close. Idempotent. */
+  abort(reason?: unknown): Promise<void>;
+}
+
+export interface WebSocketConnectInit {
+  readonly headers?: HttpHeaderLines;
+  readonly subprotocols?: readonly string[];
+  readonly signal?: AbortSignal | undefined;
+}
+
+export type WebSocketDialer = (
+  url: string,
+  init?: WebSocketConnectInit,
+) => Promise<WebSocketClientConnection>;

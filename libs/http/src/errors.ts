@@ -1,3 +1,5 @@
+import type { HttpHeaderLines } from './types.ts';
+
 // Errors raised when an HTTP/1.1 message, a WebSocket handshake, or a WebSocket
 // frame is malformed, smuggling-shaped, or over a DoS cap. Transport errors
 // propagate as the underlying error.
@@ -37,6 +39,27 @@ export class HttpProtocolError extends Error {
     super(message, opts);
     this.code = code;
     this.rfc = opts?.rfc;
+  }
+}
+
+export class WebSocketUpgradeRejectedError extends Error {
+  override readonly name = 'WebSocketUpgradeRejectedError';
+  readonly status: number;
+  readonly statusText: string;
+  readonly headers: HttpHeaderLines;
+  readonly body: Uint8Array;
+
+  constructor(init: {
+    readonly status: number;
+    readonly statusText: string;
+    readonly headers: HttpHeaderLines;
+    readonly body: Uint8Array;
+  }) {
+    super(`WebSocket upgrade rejected with HTTP ${init.status}${init.statusText ? ` ${init.statusText}` : ''}`);
+    this.status = init.status;
+    this.statusText = init.statusText;
+    this.headers = init.headers;
+    this.body = init.body;
   }
 }
 
