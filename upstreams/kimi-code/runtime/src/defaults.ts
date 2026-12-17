@@ -34,6 +34,7 @@ export const KIMI_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesStandaloneToolOutput: 'shim',
   openaiResponsesNullUnresolvedFunctionCallNamespace: true,
   openaiResponsesStore: 'preserve',
+  openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'shim',

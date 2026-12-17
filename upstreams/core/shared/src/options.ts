@@ -44,7 +44,18 @@ export type UpstreamOptionSpec =
     readonly minLength?: number;
     readonly maxLength?: number;
     readonly group: UpstreamOptionGroupId;
+  }
+  | {
+    readonly kind: 'presetOrString';
+    readonly presets: readonly [string, ...string[]];
+    readonly minLength?: number;
+    readonly maxLength?: number;
+    readonly group: UpstreamOptionGroupId;
   };
+
+export type PresetOrStringOptionValue<P extends string = string> =
+  | { readonly preset: P }
+  | { readonly value: string };
 
 export const UPSTREAM_OPTION_SPECS = {
   // General
@@ -140,6 +151,12 @@ export const UPSTREAM_OPTION_SPECS = {
     values: ['preserve', 'force-false'] as const,
     group: 'openaiResponses',
   },
+  openaiResponsesPersistentEffort: {
+    kind: 'presetOrString',
+    presets: ['off', 'default', 'highest'] as const,
+    minLength: 1,
+    group: 'openaiResponses',
+  },
 
   // Anthropic Messages
   anthropicMessagesWebSearch: {
@@ -174,7 +191,9 @@ type ValueOfOptionSpec<S extends UpstreamOptionSpec> =
     : S extends { readonly kind: 'enum'; readonly values: readonly (infer V extends string)[] } ? V
     : S extends { readonly kind: 'number' } ? number
     : S extends { readonly kind: 'string' } ? string
-    : never;
+    : S extends { readonly kind: 'presetOrString'; readonly presets: readonly (infer P extends string)[] }
+      ? PresetOrStringOptionValue<P>
+      : never;
 
 // Complete resolved value map for every option. Every upstream registration
 // declares a full `UpstreamOptionDefaults` so adding a new option to the
@@ -226,6 +245,25 @@ export const describeOptionValueError = (spec: UpstreamOptionSpec, value: unknow
     if (spec.minLength !== undefined && value.length < spec.minLength) return `must be at least ${spec.minLength} characters`;
     if (spec.maxLength !== undefined && value.length > spec.maxLength) return `must be at most ${spec.maxLength} characters`;
     return null;
+  case 'presetOrString': {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      return `must be { preset: ${spec.presets.join(' | ')} } or { value: string }`;
+    }
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length === 1 && keys[0] === 'preset') {
+      return typeof record.preset === 'string' && (spec.presets as readonly string[]).includes(record.preset)
+        ? null
+        : `preset must be one of ${spec.presets.join(', ')}`;
+    }
+    if (keys.length === 1 && keys[0] === 'value') {
+      if (typeof record.value !== 'string') return 'value must be a string';
+      if (spec.minLength !== undefined && record.value.trim().length < spec.minLength) return `value must be at least ${spec.minLength} characters`;
+      if (spec.maxLength !== undefined && record.value.length > spec.maxLength) return `value must be at most ${spec.maxLength} characters`;
+      return null;
+    }
+    return `must be { preset: ${spec.presets.join(' | ')} } or { value: string }`;
+  }
   }
 };
 
@@ -252,9 +290,15 @@ export const validateOptionOverridesRecord = (
       unknown.push(id);
       continue;
     }
-    const reason = describeOptionValueError(UPSTREAM_OPTION_SPECS[id], entry);
+    const spec = UPSTREAM_OPTION_SPECS[id];
+    const reason = describeOptionValueError(spec, entry);
     if (reason !== null) throw new Error(msg.invalidValue(id, reason));
-    result[id] = entry;
+    if (spec.kind === 'presetOrString') {
+      const record = entry as PresetOrStringOptionValue;
+      result[id] = 'preset' in record ? { preset: record.preset } : { value: record.value };
+    } else {
+      result[id] = entry;
+    }
   }
   if (unknown.length > 0) throw new Error(msg.unknownIds(unknown));
   const sorted: Record<string, unknown> = {};

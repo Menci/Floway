@@ -26,10 +26,16 @@ export interface CatalogModel {
   slug: string;
   auto_review_model_override?: string | null;
   context_window?: number | null;
+  experimental_supported_tools?: string[];
   input_modalities?: string[];
   max_context_window?: number | null;
   minimal_client_version?: string | null;
-  model_messages?: { instructions_template?: string | null; [key: string]: unknown } | null;
+  model_messages?: {
+    instructions_template?: string | null;
+    persistent_instructions?: string | null;
+    persistent_turn_budget?: Record<string, unknown> | null;
+    [key: string]: unknown;
+  } | null;
   multi_agent_version?: string | null;
   supported_reasoning_levels?: CodexReasoningLevel[];
   service_tiers?: CodexServiceTier[];
@@ -47,6 +53,12 @@ export interface CodexReasoningLevel {
   description: string;
 }
 
+export interface CodexPersistentProfile {
+  readonly reasoningLevel: CodexReasoningLevel;
+  readonly instructions?: string;
+  readonly turnBudget?: Record<string, unknown>;
+}
+
 export interface CodexCatalog {
   models: CatalogModel[];
 }
@@ -55,6 +67,7 @@ export interface CodexCatalogCapabilities {
   clientVersion?: string;
   audioInput?: true;
   ultraReasoningLevel?: CodexReasoningLevel;
+  persistentProfile?: CodexPersistentProfile;
 }
 
 export interface CodexCatalogResolution {
@@ -79,6 +92,39 @@ const bundled = bundledCatalog as unknown as CodexCatalog;
 // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/models-manager/models.json
 export const bundledModelBySlug: ReadonlyMap<string, CatalogModel> = new Map(bundled.models.map(model => [model.slug.toLowerCase(), model]));
 
+const persistentProfileFromCatalog = (
+  catalog: CodexCatalog,
+): { readonly profile: CodexPersistentProfile; readonly minimalClientVersion?: string } | undefined => {
+  for (const model of catalog.models) {
+    const reasoningLevel = model.supported_reasoning_levels?.find(level => level.effort === 'persistent');
+    if (reasoningLevel === undefined) continue;
+    const instructions = typeof model.model_messages?.persistent_instructions === 'string'
+      && model.model_messages.persistent_instructions.length > 0
+      ? model.model_messages.persistent_instructions
+      : undefined;
+    const rawBudget = model.model_messages?.persistent_turn_budget;
+    const turnBudget = rawBudget !== null && rawBudget !== undefined && typeof rawBudget === 'object'
+      ? rawBudget
+      : undefined;
+    const minimalClientVersion = typeof model.minimal_client_version === 'string' && model.minimal_client_version.length > 0
+      ? model.minimal_client_version
+      : undefined;
+    return {
+      profile: {
+        reasoningLevel,
+        ...(instructions === undefined ? {} : { instructions }),
+        ...(turnBudget === undefined ? {} : { turnBudget }),
+      },
+      ...(minimalClientVersion === undefined ? {} : { minimalClientVersion }),
+    };
+  }
+  return undefined;
+};
+
+const bundledPersistent = persistentProfileFromCatalog(bundled);
+
+export const bundledPersistentProfile: CodexPersistentProfile | undefined = bundledPersistent?.profile;
+
 // Catalog minimums name stable releases. A prerelease of the same version
 // precedes the stable release, but satisfies earlier minimums.
 export const meetsCodexMinimum = (version: string, minimum: string): boolean => {
@@ -89,18 +135,34 @@ export const meetsCodexMinimum = (version: string, minimum: string): boolean => 
   return patch > minPatch || (patch === minPatch && !version.includes('-'));
 };
 
-// The exact client-version catalog establishes support for v2 Ultra semantics.
-// The bundled catalog is shared across client versions and leaves this capability unset.
+// Local Codex dev builds identify as `0.0.0`.
+// https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/models-manager/models.json#L49-L76
+export const supportsBundledPersistent = (version: string): boolean =>
+  bundledPersistent !== undefined && (
+    version === '0.0.0'
+    || version.startsWith('0.0.0-')
+    || meetsCodexMinimum(version, bundledPersistent.minimalClientVersion ?? '0.177.0')
+  );
+
+// The exact client-version catalog establishes support for v2 Ultra and Persistent semantics.
+// The bundled catalog is shared across client versions and leaves these capabilities unset.
 // https://github.com/openai/codex/blob/2deed3fb9c00c74dac3d177ea700d6fb7a94539d/codex-rs/models-manager/models.json#L19-L58
+// https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/models-manager/models.json#L49-L76
 // https://github.com/openai/codex/blob/2deed3fb9c00c74dac3d177ea700d6fb7a94539d/codex-rs/core/src/session/multi_agents.rs#L39-L54
 // https://github.com/openai/codex/blob/2deed3fb9c00c74dac3d177ea700d6fb7a94539d/codex-rs/core/src/client.rs#L175-L180
 const capabilitiesFromExactCatalog = (catalog: CodexCatalog): CodexCatalogCapabilities => {
+  const capabilities: CodexCatalogCapabilities = {};
   for (const model of catalog.models) {
     if (model.multi_agent_version !== 'v2') continue;
     const ultraReasoningLevel = model.supported_reasoning_levels?.find(level => level.effort === 'ultra');
-    if (ultraReasoningLevel !== undefined) return { ultraReasoningLevel };
+    if (ultraReasoningLevel !== undefined) {
+      capabilities.ultraReasoningLevel = ultraReasoningLevel;
+      break;
+    }
   }
-  return {};
+  const persistent = persistentProfileFromCatalog(catalog);
+  if (persistent !== undefined) capabilities.persistentProfile = persistent.profile;
+  return capabilities;
 };
 
 const bundledFallback = (): CodexCatalogResolution => ({ catalog: bundled, capabilities: {} });

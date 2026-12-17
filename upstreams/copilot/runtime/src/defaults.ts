@@ -31,6 +31,7 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // `400 {"error":{"message":"store is not
   // supported","code":"unsupported_value","param":"store"}}`.
   openaiResponsesStore: 'force-false',
+  openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'shim',

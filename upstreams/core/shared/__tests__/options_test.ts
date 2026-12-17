@@ -27,6 +27,7 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesImageGeneration: 'shim',
   openaiResponsesNullUnresolvedFunctionCallNamespace: true,
   openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesPersistentEffort: { preset: 'off' },
   openaiResponsesStore: 'preserve',
   openaiResponsesWebSearch: 'shim',
   streamItemSerialization: 'auto',
@@ -93,6 +94,21 @@ describe('upstream options', () => {
     expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'a')).toBe('must be at least 2 characters');
     expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'abcde')).toBe('must be at most 4 characters');
     expect(describeOptionValueError({ kind: 'string', group: 'general' }, 123)).toBe('must be a string');
+    const presetSpec = { kind: 'presetOrString', presets: ['off', 'default', 'highest'], minLength: 1, group: 'openaiResponses' } as const;
+    expect(describeOptionValueError(presetSpec, { preset: 'highest' })).toBeNull();
+    expect(describeOptionValueError(presetSpec, { value: 'default' })).toBeNull();
+    expect(describeOptionValueError(presetSpec, { preset: 'unknown' })).toBe('preset must be one of off, default, highest');
+    expect(describeOptionValueError(presetSpec, { value: '   ' })).toBe('value must be at least 1 characters');
+    expect(describeOptionValueError(presetSpec, { preset: 'off', value: 'xhigh' })).toMatch(/must be \{ preset:/);
+    expect(describeOptionValueError(presetSpec, 'highest')).toMatch(/must be \{ preset:/);
+    expect(parseOptionOverridesWire({ openaiResponsesPersistentEffort: { preset: 'highest' } })).toEqual({
+      openaiResponsesPersistentEffort: { preset: 'highest' },
+    });
+    expect(parseOptionOverridesWire({ openaiResponsesPersistentEffort: { value: 'default' } })).toEqual({
+      openaiResponsesPersistentEffort: { value: 'default' },
+    });
+    expect(() => parseOptionOverridesWire({ openaiResponsesPersistentEffort: 'highest' })).toThrow(/option_overrides\.openaiResponsesPersistentEffort must be/);
+    expect(() => parseOptionOverridesWire({ openaiResponsesPersistentEffort: { value: '   ' } })).toThrow(/option_overrides\.openaiResponsesPersistentEffort value must be at least 1 characters/);
   });
 
   test('normalizeOptionOverrides preserves explicit overrides that equal the default', () => {
