@@ -12,7 +12,6 @@ import {
 } from '../../../../../src/pipelines/index.ts';
 import {
   createLazyText,
-  encodeHex,
   isLazyText,
   type LazyTextBlobStore,
   type TextValue,
@@ -29,7 +28,7 @@ import {
   protocolOpSpaces,
   upstreamSpace,
 } from '@floway-dev/upstream';
-import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
+import { stubUpstreamModel, stubUpstreamResponsesSession, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const activeAccount: ChatGPTActiveAccount = {
   identity: { email: 'a@b.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'plus' },
@@ -63,6 +62,7 @@ const runDeriveContext = async (args: {
   readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly headers: HttpHeaders;
   readonly fileStore?: LazyTextBlobStore;
+  readonly withoutHasher?: boolean;
 }): Promise<{
   readonly context: ChatGPTResponsesRequestContext;
   readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
@@ -111,7 +111,10 @@ const runDeriveContext = async (args: {
       'chatgpt.account': activeAccount,
       'outbound.http.headers': args.headers,
     },
-    stubUpstreamServices(args.fileStore === undefined ? {} : { fileStore: args.fileStore }),
+    stubUpstreamServices({
+      ...(args.fileStore === undefined ? {} : { fileStore: args.fileStore }),
+      ...(args.withoutHasher === true ? {} : { responsesSession: stubUpstreamResponsesSession() }),
+    }),
   );
 
   if (observedContext === undefined || observedPayload === undefined) throw new Error('expected derived context');
@@ -159,90 +162,52 @@ describe('chatgptOpenAIResponsesDeriveContextStage', () => {
     expect(context.clientMetadata).toEqual({ retained: 'yes' });
   });
 
-  test('derives identical sessionId for LazyText seed via streaming hash without unspilling payload or reading later-turn blobs', async () => {
-    const promptBody = 'hydrated lazy prompt body with unicode 中文';
-    const bytes = new TextEncoder().encode(promptBody);
-    const sha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
-    const laterBytes = new TextEncoder().encode('later turn audio blob');
-    const laterSha256 = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', laterBytes)));
+  test('derives the session id from LazyText through stored digests without reading any blob', async () => {
     const fileStore = new MemoryFileStore();
-    await fileStore.put('blob-chatgpt-seed', bytes);
-    await fileStore.put('blob-chatgpt-later', laterBytes);
     const getSpy = vi.spyOn(fileStore, 'get');
     const getStreamSpy = vi.spyOn(fileStore, 'getStream');
-
-    const lazyText = createLazyText([
+    const lazyBlob = (key: string, byteLength: number, textHash: string): TextValue => createLazyText([
       { kind: 'inline', text: 'prefix: ' },
       {
         kind: 'blob',
         blob: {
-          fileKey: 'blob-chatgpt-seed',
+          fileKey: key,
           encoding: 'utf8',
-          rawByteLength: bytes.byteLength,
-          textByteLength: bytes.byteLength,
-          jsonEscapedByteLength: bytes.byteLength,
-          sha256,
+          rawByteLength: byteLength,
+          textByteLength: byteLength,
+          jsonEscapedByteLength: byteLength,
+          sha256: 'unused',
+          textHash,
         },
       },
     ]);
-    const laterLazyText = createLazyText([
-      {
-        kind: 'blob',
-        blob: {
-          fileKey: 'blob-chatgpt-later',
-          encoding: 'utf8',
-          rawByteLength: laterBytes.byteLength,
-          textByteLength: laterBytes.byteLength,
-          jsonEscapedByteLength: laterBytes.byteLength,
-          sha256: laterSha256,
-        },
-      },
-    ]);
-
-    const turn1 = await runDeriveContext({
-      model: standardModel,
-      payload: {
-        input: [{ type: 'message', role: 'user', content: `prefix: ${promptBody}` }],
-      },
-      headers: [],
+    const payload = (seedHash: string): CanonicalOpenAIResponsesPayload<TextValue> => ({
+      input: [
+        { type: 'message', role: 'user', content: lazyBlob('blob-seed', 40_000, seedHash) },
+        { type: 'message', role: 'assistant', content: 'reply 1' },
+        { type: 'message', role: 'user', content: lazyBlob('blob-later', 40_000, 'later-digest') },
+      ],
     });
 
-    const turn2 = await runDeriveContext({
-      model: standardModel,
-      payload: {
-        input: [
-          { type: 'message', role: 'user', content: lazyText },
-          { type: 'message', role: 'assistant', content: 'reply 1' },
-          { type: 'message', role: 'user', content: laterLazyText },
-        ],
-      },
-      headers: [],
-      fileStore,
-    });
+    const first = await runDeriveContext({ model: standardModel, payload: payload('seed-digest'), headers: [], fileStore });
+    const again = await runDeriveContext({ model: standardModel, payload: payload('seed-digest'), headers: [], fileStore });
+    const otherContent = await runDeriveContext({ model: standardModel, payload: payload('other-digest'), headers: [], fileStore });
 
-    expect(turn2.context.identity.sessionId).toBe(turn1.context.identity.sessionId);
-    expect(turn2.payload.input[0]).toEqual({
-      type: 'message',
-      role: 'user',
-      content: lazyText,
-    });
-    expect(isLazyText((turn2.payload.input[0] as { content: unknown }).content)).toBe(true);
-    expect(isLazyText((turn2.payload.input[2] as { content: unknown }).content)).toBe(true);
-    expect(getSpy).toHaveBeenCalledTimes(0);
-    expect(getStreamSpy).toHaveBeenCalledTimes(1);
-    expect(getStreamSpy).toHaveBeenCalledWith('blob-chatgpt-seed');
+    expect(first.context.identity.sessionId).toBe(again.context.identity.sessionId);
+    expect(first.context.identity.sessionId).not.toBe(otherContent.context.identity.sessionId);
+    expect(isLazyText((first.payload.input[0] as { content: unknown }).content)).toBe(true);
+    expect(isLazyText((first.payload.input[2] as { content: unknown }).content)).toBe(true);
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(getStreamSpy).not.toHaveBeenCalled();
+  });
 
-    getStreamSpy.mockClear();
-    const withHeader = await runDeriveContext({
-      model: standardModel,
-      payload: {
-        input: [{ type: 'message', role: 'user', content: lazyText }],
-      },
-      headers: [['session-id', 'explicit-sess']],
-      fileStore,
-    });
-    expect(withHeader.context.identity.sessionId).toBe('explicit-sess');
-    expect(getSpy).toHaveBeenCalledTimes(0);
-    expect(getStreamSpy).toHaveBeenCalledTimes(0);
+  test('an explicit session id needs no hasher, and deriving one without a hasher fails', async () => {
+    const payload: CanonicalOpenAIResponsesPayload = { input: [{ type: 'message', role: 'user', content: 'hi' }] };
+
+    const explicit = await runDeriveContext({ model: standardModel, payload, headers: [['session-id', 'explicit-sess']], withoutHasher: true });
+    expect(explicit.context.identity.sessionId).toBe('explicit-sess');
+
+    await expect(runDeriveContext({ model: standardModel, payload, headers: [], withoutHasher: true }))
+      .rejects.toThrow('requires the caller-scoped responses session hasher');
   });
 });

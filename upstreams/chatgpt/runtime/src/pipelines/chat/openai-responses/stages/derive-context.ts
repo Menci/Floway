@@ -30,7 +30,7 @@ export const CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS = [
 
 // Derives deterministic Codex session identity, cleaned client metadata, turn
 // metadata overrides, and Lite mode from the caller's payload and filtered
-// hint headers without unspilling `LazyText` blobs into heap memory. Runs
+// hint headers without reading `LazyText` blobs. Runs
 // ahead of Standard default-instruction injection so Standard and Lite models
 // hash identically when instructions are omitted.
 export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
@@ -56,14 +56,14 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
     delete clientMetadata[CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY];
     const clientTurnMetadata = callerTurnMetadata(headers, clientMetadata);
 
-    const identity = await buildChatGPTRequestIdentity({
+    const identity = buildChatGPTRequestIdentity({
       headers,
       openaiDeviceId: req['chatgpt.account'].account.openaiDeviceId,
       input: payload.input,
       instructions: payload.instructions,
       clientMetadata,
       clientTurnMetadata,
-      ...(scope.services.fileStore === undefined ? {} : { fileStore: scope.services.fileStore }),
+      prefixHasher: scope.services.responsesSession?.prefixHasher,
     });
 
     return await scope.next({

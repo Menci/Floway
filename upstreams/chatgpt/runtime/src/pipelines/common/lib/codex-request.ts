@@ -5,16 +5,15 @@ import {
   CHATGPT_RESPONSES_LITE_HEADER,
   CHATGPT_USER_AGENT,
 } from '../../../constants.ts';
-import { sha256JsonUuidAsync, uuidV7 } from '../../../ids.ts';
+import { contentSessionId, uuidV7 } from '../../../ids.ts';
 import {
   findChatGPTAccountIndex,
   readChatGPTUpstreamState,
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
 import {
-  isLazyText,
-  unspillLazyText,
-  type LazyTextBlobStore,
+  isTextValue,
+  isTextValueNonEmpty,
   type TextValue,
 } from '@floway-dev/json-shared';
 import {
@@ -24,7 +23,10 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
-import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+import type {
+  CanonicalOpenAIResponsesInputItem,
+  IncrementalByteHasher,
+} from '@floway-dev/protocols/openai-responses';
 import {
   protocolError,
   type OperationError,
@@ -183,38 +185,36 @@ const seedUpToFirstUserMessage = (
 // a stable session id for chatgpt.com prompt caching. Runs BEFORE Standard
 // default instructions are injected so Standard and Lite models derive
 // identical session IDs for identical caller inputs.
-const deriveSessionIdFromInput = async (
+const deriveSessionIdFromInput = (
+  prefixHasher: IncrementalByteHasher | undefined,
   input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   instructions: unknown,
-  fileStore?: LazyTextBlobStore,
-): Promise<string | null> => {
+): string | null => {
   const seed = seedUpToFirstUserMessage(input);
   if (seed === null) return null;
-  const instructionsText = typeof instructions === 'string'
-    ? instructions
-    : isLazyText(instructions)
-      ? await unspillLazyText(instructions, fileStore)
-      : '';
-  // U+0001 keeps the instructions and JSON seed components unambiguous in the
-  // hash input.
-  return await sha256JsonUuidAsync(seed, `${instructionsText}\u0001`, fileStore);
+  if (prefixHasher === undefined) {
+    throw new Error('Deriving a ChatGPT session id requires the caller-scoped responses session hasher');
+  }
+  // An absent and an empty `instructions` derive the same id.
+  const caller = isTextValue(instructions) && isTextValueNonEmpty(instructions) ? instructions : null;
+  return contentSessionId(prefixHasher, [caller, seed]);
 };
 
-export const buildChatGPTRequestIdentity = async (args: {
+export const buildChatGPTRequestIdentity = (args: {
   readonly headers: HttpHeaders;
   readonly openaiDeviceId: string;
   readonly input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
   readonly instructions: unknown;
   readonly clientMetadata: Record<string, unknown>;
   readonly clientTurnMetadata: Record<string, unknown> | null;
-  readonly fileStore?: LazyTextBlobStore;
-}): Promise<ChatGPTRequestIdentity> => {
-  const { headers, openaiDeviceId, input, instructions, clientMetadata, clientTurnMetadata, fileStore } = args;
+  readonly prefixHasher: IncrementalByteHasher | undefined;
+}): ChatGPTRequestIdentity => {
+  const { headers, openaiDeviceId, input, instructions, clientMetadata, clientTurnMetadata, prefixHasher } = args;
   const sessionId = stringField(clientMetadata, 'session_id')
     ?? stringField(clientTurnMetadata, 'session_id')
     ?? trimHeader(headers, 'session-id')
     ?? trimHeader(headers, 'session_id')
-    ?? await deriveSessionIdFromInput(input, instructions, fileStore)
+    ?? deriveSessionIdFromInput(prefixHasher, input, instructions)
     ?? uuidV7();
   const threadId = stringField(clientMetadata, 'thread_id')
     ?? stringField(clientTurnMetadata, 'thread_id')

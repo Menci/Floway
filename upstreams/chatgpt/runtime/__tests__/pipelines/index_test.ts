@@ -41,7 +41,12 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
-import { stubUpstreamModel, stubUpstreamServices, type UpstreamPipelineRequest } from '@floway-dev/upstream/testing';
+import {
+  stubUpstreamModel,
+  stubUpstreamResponsesSession,
+  stubUpstreamServices,
+  type UpstreamPipelineRequest,
+} from '@floway-dev/upstream/testing';
 
 type ChatGPTOp = keyof typeof chatgptPipelines;
 
@@ -180,6 +185,7 @@ const runOp = async <Op extends ChatGPTOp>(
         ...(capture === undefined ? {} : { capture }),
       },
       repo: runtimeRepo,
+      responsesSession: stubUpstreamResponsesSession(),
       ...(fileStore === undefined ? {} : { fileStore }),
     }),
     {
@@ -668,6 +674,7 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
           textByteLength: audioBase64.length,
           jsonEscapedByteLength: audioBase64.length,
           sha256: audioSha,
+          textHash: 'audio-digest',
         },
       },
     ]);
@@ -734,12 +741,12 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
     });
     expect(lite.response.response.ok).toBe(true);
     expect(getSpy).toHaveBeenCalledTimes(0);
-    // Once during deriveSessionIdFromInput (no session-id header and seed has LazyText).
-    expect(getStreamSpy).toHaveBeenCalledTimes(1);
+    // The derived session id combines the stored digest, so no blob is read before the body is.
+    expect(getStreamSpy).toHaveBeenCalledTimes(0);
     const liteWire = await readJsonRequest(fetchSpy.mock.calls[1]![1] as RequestInit) as { input: unknown[] };
     expect(getSpy).toHaveBeenCalledTimes(0);
-    // Second read streams the outbound JSON request body.
-    expect(getStreamSpy).toHaveBeenCalledTimes(2);
+    // The only read streams the outbound JSON request body.
+    expect(getStreamSpy).toHaveBeenCalledTimes(1);
     // Lite prepends synthetic items for tools and instructions and keeps caller input items verbatim.
     expect(liteWire.input.at(-1)).toEqual({
       type: 'message',

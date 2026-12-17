@@ -1189,9 +1189,6 @@ importers:
       '@floway-dev/upstream-chatgpt-shared':
         specifier: workspace:*
         version: link:../shared
-      '@noble/hashes':
-        specifier: ^2.5.0
-        version: 2.5.0
       uuid:
         specifier: ^14.0.3
         version: 14.0.3

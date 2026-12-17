@@ -1,54 +1,24 @@
-import { sha256 } from '@noble/hashes/sha2.js';
-import { v4, v7 } from 'uuid';
+import { parse, v4, v5, v7 } from 'uuid';
 
-import {
-  containsLazyText,
-  jsonByteChunks,
-  type LazyTextBlobStore,
-} from '@floway-dev/json-shared';
-import { jsonReplayableBody } from '@floway-dev/upstream';
+import { writeValueToHashStream, type IncrementalByteHasher } from '@floway-dev/protocols/openai-responses';
 
 const textEncoder = new TextEncoder();
 
-const sha256Json = (value: unknown, prefix = ''): Uint8Array => {
-  const hash = sha256.create();
-  if (prefix.length > 0) hash.update(textEncoder.encode(prefix));
-  for (const chunk of jsonByteChunks(value)) hash.update(chunk);
-  return hash.digest();
+// Fixed namespace and hash domain keep session ids distinct from every other
+// value the caller's keyed hasher produces.
+const SESSION_ID_NAMESPACE = '3f6d8a52-91b4-4c0e-8d2a-7e5b0c1f9a64';
+const SESSION_ID_HASH_DOMAIN = textEncoder.encode('floway:chatgpt-session-id:v1\n');
+
+// A stable UUIDv4-shaped opaque id for stateless callers that replay their
+// history, where we intentionally do not mimic Codex's random persisted ids.
+// The caller's keyed PolyHash combines `LazyText` blobs through their stored
+// digests, so spilled and inline text of the same content give the same id and
+// no blob is read.
+export const contentSessionId = (hasher: IncrementalByteHasher, value: unknown): string => {
+  const stream = hasher.create();
+  stream.writeBytes(SESSION_ID_HASH_DOMAIN);
+  writeValueToHashStream(value, stream);
+  return v4({ random: parse(v5(stream.finalize(), SESSION_ID_NAMESPACE)) });
 };
-
-const sha256JsonAsync = async (
-  value: unknown,
-  prefix: string,
-  fileStore?: LazyTextBlobStore,
-): Promise<Uint8Array> => {
-  if (!containsLazyText(value)) return sha256Json(value, prefix);
-  const hash = sha256.create();
-  if (prefix.length > 0) hash.update(textEncoder.encode(prefix));
-  const reader = jsonReplayableBody(value, fileStore).open().getReader();
-  try {
-    for (;;) {
-      const { value: chunk, done } = await reader.read();
-      if (done) break;
-      if (chunk.byteLength > 0) hash.update(chunk);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return hash.digest();
-};
-
-// Format SHA-256 digests as UUIDv4-shaped opaque identifiers for Floway-owned
-// stable ids where we intentionally do not mimic Codex's random persisted device id.
-const digestUuid = (digest: Uint8Array): string => v4({ random: digest });
-
-export const sha256JsonUuid = (value: unknown, prefix: string): string =>
-  digestUuid(sha256Json(value, prefix));
-
-export const sha256JsonUuidAsync = async (
-  value: unknown,
-  prefix: string,
-  fileStore?: LazyTextBlobStore,
-): Promise<string> => digestUuid(await sha256JsonAsync(value, prefix, fileStore));
 
 export const uuidV7 = (): string => v7();

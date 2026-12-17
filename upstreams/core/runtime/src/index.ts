@@ -12,7 +12,6 @@ export type {
 export {
   decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
-  jsonReplayableBody,
   parseBufferedHttpBody,
 } from './http/body.ts';
 

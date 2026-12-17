@@ -10,6 +10,7 @@ import type {
   UpstreamServices,
   UpstreamSnapshot,
 } from '../src/index.ts';
+import type { UpstreamResponsesSessionStore } from '../src/responses-session.ts';
 import { directFetcher } from '@floway-dev/http';
 import type { ExternalBlobRef } from '@floway-dev/json-shared';
 import type {
@@ -77,6 +78,15 @@ export const stubUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}):
   config: {},
   proxyFallbackList: [],
   ...overrides,
+});
+
+// A caller-scoped session store that remembers nothing; for tests that only need
+// the keyed hasher the host hands to upstreams.
+export const stubUpstreamResponsesSession = (secret = 'test-secret'): UpstreamResponsesSessionStore => ({
+  prefixHasher: stubIncrementalByteHasher(secret),
+  lookupLongestPrefix: async () => null,
+  upsert: async () => {},
+  deleteAncestors: async () => 0,
 });
 
 export const stubUpstreamServices = (

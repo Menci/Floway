@@ -20,7 +20,6 @@
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
     "@floway-dev/upstream-chatgpt-shared": "workspace:*",
-    "@noble/hashes": "^2.5.0",
     "uuid": "^14.0.3"
   },
   "devDependencies": {
