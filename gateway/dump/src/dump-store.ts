@@ -1,7 +1,8 @@
+import { encodeCaptureFrame, openCaptureFrame, type OpenedCaptureFrame } from './capture-frame.ts';
+import { renderDumpRecordWire, type BodySource } from './record-wire.ts';
 import {
   decodeDumpBodyDescriptor,
   decodeDumpHeaders,
-  decodeDumpStreamEvents,
   decodePersistedDumpMetadata,
   encodeDumpBodyDescriptor,
   encodeDumpHeaders,
@@ -12,30 +13,22 @@ import {
 import type { DumpListOptions, DumpStore } from './store-contract.ts';
 import {
   bytesToStream,
+  iterableToStream,
   jsonToStream,
-  readStreamBytes,
-  readStreamText,
 } from './stream.ts';
-import { upstreamResponseToWire } from './wire.ts';
+import { contentTypeOf } from './wire.ts';
 import type {
   DumpMetadata,
   DumpRecordId,
   DumpUpstreamRef,
   DumpWriteRecord,
   PreparedDumpRequestBody,
-  StoredDumpRecord,
-  StoredDumpRequest,
-  StoredDumpResponse,
-  StoredDumpResponseBody,
-  StoredDumpUpstreamResponse,
 } from '@floway-dev/gateway-contracts';
-import { dumpCaptureEnvelopeSchema } from '@floway-dev/gateway-contracts';
 import {
   parseUpstreamHue,
   parseUpstreamKind,
   SPILLED_FILE_STAGE_GRACE_MS,
 } from '@floway-dev/gateway-repo';
-import { decodeForgivingBase64 } from '@floway-dev/json-shared';
 import {
   createGunzipTransform,
   createGzipTransform,
@@ -145,12 +138,6 @@ const fetchBodyStream = async (
   return gzStream.pipeThrough(createGunzipTransform());
 };
 
-const fetchBody = async (files: FileStore, descriptor: DumpBodyDescriptor): Promise<Uint8Array> =>
-  await readStreamBytes(await fetchBodyStream(files, descriptor));
-
-const fetchBodyText = async (files: FileStore, descriptor: DumpBodyDescriptor): Promise<string> =>
-  await readStreamText(await fetchBodyStream(files, descriptor));
-
 export class FileDumpStore implements DumpStore {
   constructor(private readonly db: SqlDatabase, private readonly files: FileStore) {}
 
@@ -222,9 +209,14 @@ export class FileDumpStore implements DumpStore {
 
     let upstreamDescriptor: DumpBodyDescriptor | null = null;
     if (record.capture !== undefined) {
-      const upstream = record.response.upstream;
-      const envelope = dumpCaptureEnvelopeSchema.parse({ version: 1, capture: record.capture, ...(upstream === undefined ? {} : { upstream: upstreamResponseToWire(upstream) }) });
-      upstreamDescriptor = await putJsonBody(this.files, upstreamFileKey!, envelope, 'capture');
+      const frame = await encodeCaptureFrame(
+        record.capture,
+        contentTypeOf(record.response.headers),
+        record.response.upstream,
+        `dump record ${record.meta.id}`,
+      );
+      await putGzipStream(this.files, upstreamFileKey!, frame);
+      upstreamDescriptor = { key: upstreamFileKey!, type: 'capture' };
     } else if (upstreamBody !== undefined) {
       if (upstreamBody.type === 'bytes') {
         if (upstreamBody.body.byteLength > 0) {
@@ -300,7 +292,7 @@ export class FileDumpStore implements DumpStore {
     }));
   }
 
-  async get(keyId: string, recordId: DumpRecordId): Promise<StoredDumpRecord | null> {
+  async openWireStream(keyId: string, recordId: DumpRecordId): Promise<ReadableStream<Uint8Array> | null> {
     const row = await this.db.prepare(
       'SELECT d.id, d.upstream_id, u.name AS upstream_name, u.kind AS upstream_kind, u.hue AS upstream_hue, '
       + 'd.meta_json, d.request_headers_json, d.response_headers_json, d.request_body_descriptor, d.response_body_descriptor, d.response_upstream_body_descriptor '
@@ -314,86 +306,39 @@ export class FileDumpStore implements DumpStore {
       ...decodePersistedDumpMetadata(row.meta_json, `dump record ${recordId} metadata`),
       upstream: hydrateUpstream(row),
     };
-    const requestHeaders = decodeDumpHeaders(row.request_headers_json, `dump record ${recordId} request headers`);
-    const requestDescriptor = row.request_body_descriptor === null
-      ? null
-      : decodeDumpBodyDescriptor(row.request_body_descriptor, `dump record ${recordId} request body descriptor`);
-    const responseHeaders = row.response_headers_json === null
-      ? null
-      : decodeDumpHeaders(row.response_headers_json, `dump record ${recordId} response headers`);
-    const responseDescriptor = row.response_body_descriptor === null
-      ? null
-      : decodeDumpBodyDescriptor(row.response_body_descriptor, `dump record ${recordId} response body descriptor`);
-    const upstreamDescriptor = row.response_upstream_body_descriptor === null
-      ? null
-      : decodeDumpBodyDescriptor(row.response_upstream_body_descriptor, `dump record ${recordId} upstream response body descriptor`);
-
-    const request: StoredDumpRequest = {
-      method: meta.method,
-      path: meta.path,
-      headers: requestHeaders,
-      body: requestDescriptor ? await fetchBody(this.files, requestDescriptor) : new Uint8Array(),
+    const sourceOf = (descriptor: DumpBodyDescriptor): BodySource => () => fetchBodyStream(this.files, descriptor);
+    const bodyOf = (text: string | null, context: string) => {
+      if (text === null) return null;
+      const descriptor = decodeDumpBodyDescriptor(text, context);
+      return { descriptor, open: sourceOf(descriptor) };
     };
+    const requestBody = bodyOf(row.request_body_descriptor, `dump record ${recordId} request body descriptor`);
+    const responseBody = bodyOf(row.response_body_descriptor, `dump record ${recordId} response body descriptor`);
+    const upstreamBody = bodyOf(row.response_upstream_body_descriptor, `dump record ${recordId} upstream response body descriptor`);
 
-    // Headers null iff `type: 'none'`; a null descriptor with headers is a
-    // legitimate empty-body `bytes` response (nothing to gzip), reconstructed
-    // here from a zero-length buffer so the discriminator round-trips.
-    let responseBody: StoredDumpResponseBody;
-    if (responseHeaders === null) {
-      responseBody = { type: 'none' };
-    } else if (responseDescriptor === null) {
-      responseBody = { type: 'bytes', body: new Uint8Array() };
-    } else if (responseDescriptor.type === 'events') {
-      const text = await fetchBodyText(this.files, responseDescriptor);
-      responseBody = {
-        type: 'stream',
-        events: decodeDumpStreamEvents(text, `dump record ${recordId} response events at key=${responseDescriptor.key}`),
-      };
-    } else {
-      responseBody = { type: 'bytes', body: await fetchBody(this.files, responseDescriptor) };
-    }
+    // A capture frame carries the upstream view too. Opening it here surfaces a
+    // missing or corrupt file before the response starts.
+    const captureFrame: OpenedCaptureFrame | null = upstreamBody?.descriptor.type === 'capture'
+      ? await openCaptureFrame(await upstreamBody.open())
+      : null;
 
-    // The pre-translation upstream body, when a descriptor was persisted.
-    // Same rehydration rules as the downstream body; absent on native turns
-    // and on records written before the upstream column existed (NULL).
-    let upstream: StoredDumpUpstreamResponse | undefined;
-    let capture: StoredDumpRecord['capture'];
-    if (upstreamDescriptor?.type === 'capture') {
-      const envelope = dumpCaptureEnvelopeSchema.parse(JSON.parse(await fetchBodyText(this.files, upstreamDescriptor)));
-      capture = envelope.capture;
-      const stored = envelope.upstream;
-      if (stored !== undefined) {
-        upstream = {
-          ...stored, body: stored.body.type === 'bytes'
-            ? { type: 'bytes', body: stored.body.body.encoding === 'utf8' ? new TextEncoder().encode(stored.body.body.data) : decodeForgivingBase64(stored.body.body.data) }
-            : stored.body,
-        };
-      }
-    } else if (upstreamDescriptor !== null) {
-      let upstreamBody: StoredDumpResponseBody;
-      if (upstreamDescriptor.type === 'events') {
-        const text = await fetchBodyText(this.files, upstreamDescriptor);
-        upstreamBody = {
-          type: 'stream',
-          events: decodeDumpStreamEvents(text, `dump record ${recordId} upstream response events at key=${upstreamDescriptor.key}`),
-        };
-      } else {
-        upstreamBody = { type: 'bytes', body: await fetchBody(this.files, upstreamDescriptor) };
-      }
-      // Upstream headers/status were not persisted separately (the bytes case
-      // carries an api-error envelope the dashboard renders as a body, not as
-      // a headered response). An empty header set + null status is the honest
-      // representation for what was captured.
-      upstream = { status: null, headers: [], body: upstreamBody };
-    }
-
-    const response: StoredDumpResponse = {
-      status: meta.status,
-      headers: responseHeaders ?? [],
-      body: responseBody,
-      ...(upstream !== undefined ? { upstream } : {}),
-    };
-    return { meta, request, response, ...(capture === undefined ? {} : { capture }) };
+    return iterableToStream(renderDumpRecordWire({
+      meta,
+      requestHeaders: decodeDumpHeaders(row.request_headers_json, `dump record ${recordId} request headers`),
+      requestBody: requestBody?.open ?? null,
+      // Headers are null iff the record has no response; a null descriptor with
+      // headers is a legitimate empty-body response (nothing to gzip).
+      responseHeaders: row.response_headers_json === null
+        ? null
+        : decodeDumpHeaders(row.response_headers_json, `dump record ${recordId} response headers`),
+      responseBody: responseBody === null
+        ? null
+        : { type: responseBody.descriptor.type === 'events' ? 'events' : 'bytes', open: responseBody.open },
+      captureFrame,
+      upstreamBody: upstreamBody === null || captureFrame !== null
+        ? null
+        : { type: upstreamBody.descriptor.type === 'events' ? 'events' : 'bytes', open: upstreamBody.open },
+    }));
   }
 
   async deleteExpiredBatch(keyId: string, now: number, limit: number): Promise<number> {

@@ -1,130 +1,77 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
-import { dumpRecordToWire, encodeBodyForWire, encodeBodyStreamForWire } from '../src/wire.ts';
-import type { StoredDumpRecord } from '@floway-dev/gateway-contracts';
-import { assertEquals } from '@floway-dev/test-utils';
+import { readChunks, readStreamBytes } from '../src/stream.ts';
+import { chooseBodyEncoding, renderBody, renderOpenBody } from '../src/wire.ts';
+import type { DumpBody } from '@floway-dev/gateway-contracts';
 
-const baseStored = (overrides: Partial<StoredDumpRecord> = {}): StoredDumpRecord => ({
-  meta: {
-    id: 'rec',
-    startedAt: 0,
-    completedAt: 1,
-    method: 'POST',
-    path: '/v1/x',
-    status: 200,
-    upstream: null,
-    model: null,
-    inputTokens: null,
-    outputTokens: null,
-    requestBytes: 0,
-    responseBytes: 0,
-    durationMs: 1,
-    error: null,
-  },
-  request: { method: 'POST', path: '/v1/x', headers: [], body: new Uint8Array() },
-  response: { status: 200, headers: [], body: { type: 'none' } },
-  ...overrides,
-});
-
-test('dumpRecordToWire recognizes structured textual suffixes without accepting near matches', () => {
-  const structured = dumpRecordToWire(baseStored({
-    request: {
-      method: 'POST',
-      path: '/v1/x',
-      headers: [['content-type', 'Application/Problem+JSON; charset=utf-8']],
-      body: new TextEncoder().encode('{"error":"bad"}'),
+const streamFrom = (chunks: readonly Uint8Array[]) => (): ReadableStream<Uint8Array> => {
+  let i = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (i >= chunks.length) { controller.close(); return; }
+      controller.enqueue(chunks[i]!);
+      i += 1;
     },
-  }));
-  assertEquals(structured.request.body.encoding, 'utf8');
+  });
+};
 
-  const nearMatch = dumpRecordToWire(baseStored({
-    request: {
-      method: 'POST',
-      path: '/v1/x',
-      headers: [['content-type', 'application/jsonish']],
-      body: new TextEncoder().encode('{"not":"json"}'),
-    },
-  }));
-  assertEquals(nearMatch.request.body.encoding, 'base64');
+const collect = async (chunks: AsyncIterable<Uint8Array>): Promise<string> => {
+  const parts: Uint8Array[] = [];
+  for await (const chunk of chunks) parts.push(chunk);
+  return new TextDecoder().decode(await readStreamBytes(streamFrom(parts)()));
+};
+
+const renderOpen = async (bytes: Uint8Array, contentType: string): Promise<DumpBody> =>
+  JSON.parse(await collect(renderOpenBody(streamFrom([bytes]), contentType))) as DumpBody;
+
+test('recognizes structured textual suffixes without accepting near matches', async () => {
+  const body = new TextEncoder().encode('{"error":"bad"}');
+  expect(await chooseBodyEncoding(streamFrom([body]), 'Application/Problem+JSON; charset=utf-8')).toBe('utf8');
+  expect(await chooseBodyEncoding(streamFrom([body]), 'application/jsonish')).toBe('base64');
 });
 
 // A content-type that claims to be text but carries bytes that do not decode
 // as UTF-8 falls through to base64 so the wire never silently corrupts.
-test('dumpRecordToWire falls back to base64 when textual content-type carries non-UTF-8 bytes', () => {
+test('falls back to base64 when a textual content-type carries non-UTF-8 bytes', async () => {
   const bytes = new Uint8Array([0xFF, 0xFE, 0xFD]);
-  const wire = dumpRecordToWire(baseStored({
-    request: {
-      method: 'POST',
-      path: '/v1/x',
-      headers: [['content-type', 'text/plain']],
-      body: bytes,
-    },
-  }));
-  assertEquals(wire.request.body.encoding, 'base64');
-  const binary = atob(wire.request.body.data);
-  assertEquals(Array.from(binary, c => c.charCodeAt(0)), [0xFF, 0xFE, 0xFD]);
+  expect(await chooseBodyEncoding(streamFrom([bytes]), 'text/plain')).toBe('base64');
+  const wire = await renderOpen(bytes, 'text/plain');
+  expect(wire.encoding).toBe('base64');
+  expect(Array.from(atob(wire.data), c => c.charCodeAt(0))).toEqual([0xFF, 0xFE, 0xFD]);
 });
 
-test('dumpRecordToWire redacts upstream credentials from exchange and legacy headers', () => {
-  const wire = dumpRecordToWire(baseStored({
-    capture: {
-      exchanges: [{
-        upstreamId: 'u',
-        request: {
-          url: 'https://upstream.test',
-          method: 'POST',
-          headers: [['authorization', 'Bearer secret'], ['content-type', 'application/json']],
-          body: { encoding: 'utf8', data: '{}' },
-        },
-        response: { status: 200, headers: [['x-api-key', 'secret'], ['x-request-id', 'trace']], body: { encoding: 'utf8', data: '{}' }, complete: true, error: null },
-        error: null,
-      }],
-      response: { body: { encoding: 'utf8', data: '{}' }, complete: true, error: null },
-    },
-    response: {
-      status: 200,
-      headers: [],
-      body: { type: 'none' },
-      upstream: { status: 200, headers: [['set-cookie', 'secret']], body: { type: 'none' } },
-    },
-  }));
-
-  assertEquals(wire.capture?.exchanges[0]?.request.headers, [['authorization', '[redacted]'], ['content-type', 'application/json']]);
-  assertEquals(wire.capture?.exchanges[0]?.response?.headers, [['x-api-key', '[redacted]'], ['x-request-id', 'trace']]);
-  assertEquals(wire.response.upstream?.headers, [['set-cookie', '[redacted]']]);
+test('rejects a UTF-8 sequence that is cut off at the end of the body', async () => {
+  const emoji = new TextEncoder().encode('🌍');
+  expect(await chooseBodyEncoding(streamFrom([emoji.subarray(0, 3)]), 'text/plain')).toBe('base64');
 });
 
-test('encodeBodyStreamForWire matches encodeBodyForWire across split multi-byte UTF-8 and irregular binary chunks', async () => {
-  const streamFrom = (chunks: readonly Uint8Array[]) => (): ReadableStream<Uint8Array> => {
-    let i = 0;
-    return new ReadableStream<Uint8Array>({
-      pull(controller) {
-        if (i >= chunks.length) { controller.close(); return; }
-        controller.enqueue(chunks[i]!);
-        i += 1;
-      },
-    });
-  };
+test('renders the same wire body whatever the chunk boundaries are', async () => {
+  const utf8Bytes = new TextEncoder().encode('hello 🌍 "quoted" \\ line\nbreak \u0001 中文');
+  const expectedText = JSON.stringify({ encoding: 'utf8', data: new TextDecoder().decode(utf8Bytes) });
+  for (const split of [1, 2, 3, 7, utf8Bytes.byteLength]) {
+    const chunks: Uint8Array[] = [];
+    for (let offset = 0; offset < utf8Bytes.byteLength; offset += split) chunks.push(utf8Bytes.subarray(offset, offset + split));
+    expect(await collect(renderBody('utf8', readChunks(streamFrom(chunks)())))).toBe(expectedText);
+  }
 
-  // Multi-byte UTF-8 emoji split across chunk boundary.
-  const utf8Bytes = new TextEncoder().encode('hello 🌍 world');
-  const splitUtf8 = await encodeBodyStreamForWire(
-    streamFrom([utf8Bytes.subarray(0, 8), utf8Bytes.subarray(8)]),
-    'application/json',
-  );
-  assertEquals(splitUtf8, encodeBodyForWire(utf8Bytes, 'application/json'));
+  // Irregular binary chunks exercise carry bridging and aligned slices.
+  const binary = Uint8Array.from({ length: 200_000 }, (_, i) => (i * 31 + 7) & 0xff);
+  const expectedBinary = JSON.stringify({ encoding: 'base64', data: Buffer.from(binary).toString('base64') });
+  const irregular = [1, 1, 2, 5, 49_152, 49_153, 1, 100_000];
+  const chunks: Uint8Array[] = [];
+  let offset = 0;
+  for (const size of irregular) {
+    chunks.push(binary.subarray(offset, offset + size));
+    offset += size;
+  }
+  chunks.push(binary.subarray(offset));
+  expect(await collect(renderBody('base64', readChunks(streamFrom(chunks)())))).toBe(expectedBinary);
+});
 
-  // Irregular 1/1/2/5-byte binary chunks exercise carry bridging and aligned slices.
-  const binary = new Uint8Array([0xff, 0xfe, 0xfd, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]);
-  const streamedBinary = await encodeBodyStreamForWire(
-    streamFrom([
-      binary.subarray(0, 1),
-      binary.subarray(1, 2),
-      binary.subarray(2, 4),
-      binary.subarray(4, 9),
-      binary.subarray(9),
-    ]),
-    'text/plain',
-  );
-  assertEquals(streamedBinary, encodeBodyForWire(binary, 'text/plain'));
+test('renders a body larger than one slice in bounded chunks', async () => {
+  const big = new TextEncoder().encode(`${'abc"\n'.repeat(60_000)}tail`);
+  const sizes: number[] = [];
+  for await (const chunk of renderBody('utf8', readChunks(streamFrom([big])()))) sizes.push(chunk.byteLength);
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(2 * 48 * 1024 + 64);
+  expect(sizes.length).toBeGreaterThan(5);
 });

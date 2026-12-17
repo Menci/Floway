@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 
 import { collectSpilledFiles } from '../../src/spilled-files.ts';
-import type { DumpWriteRecord } from '@floway-dev/gateway-contracts';
+import type { DumpRecord, DumpWriteBody, DumpWriteRecord } from '@floway-dev/gateway-contracts';
 import { FileDumpStore } from '@floway-dev/gateway-dump';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb, mapRunChangeCount } from '@floway-dev/gateway-repo/testing';
@@ -27,6 +27,19 @@ const openDb = async (): Promise<SqlDatabase> => {
 };
 
 const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s);
+
+const writeBody = (text: string): DumpWriteBody => {
+  const bytes = utf8(text);
+  return {
+    byteLength: bytes.byteLength,
+    open: () => new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close(); } }),
+  };
+};
+
+const readWire = async (store: FileDumpStore, id: string): Promise<DumpRecord | null> => {
+  const stream = await store.openWireStream('key_x', id);
+  return stream === null ? null : await new Response(stream).json() as DumpRecord;
+};
 
 const requestBody = utf8('{"hello":"world"}');
 
@@ -70,9 +83,9 @@ test('FileDumpStore prepares request gzip before terminal persistence', async ()
   assertEquals(prepared.decodedByteLength, raw.byteLength);
   assertEquals(prepared.bytes.byteLength < raw.byteLength, true);
   await store.put('key_x', record);
-  const fetched = await store.get('key_x', record.meta.id);
+  const fetched = await readWire(store, record.meta.id);
   assertExists(fetched);
-  assertEquals(Array.from(fetched.request.body), Array.from(raw));
+  assertEquals(fetched.request.body, { encoding: 'utf8', data: new TextDecoder().decode(raw) });
 });
 
 test('FileDumpStore applies retention immediately and retires exact expired files', async () => {
@@ -151,7 +164,7 @@ test('a record-ID race leaves only the losing write\'s uniquely keyed files coll
   await collectSpilledFiles(Date.now() + 60 * 60 * 1000 + 1);
   expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'staged'").first<{ count: number }>())?.count).toBe(0);
   expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'owned'").first<{ count: number }>())?.count).toBe(2);
-  assertExists(await store.get('key_x', record.meta.id));
+  assertExists(await readWire(store, record.meta.id));
 });
 
 test('FileDumpStore round-trips raw exchanges and parsed events in one owned spill', async () => {
@@ -160,14 +173,17 @@ test('FileDumpStore round-trips raw exchanges and parsed events in one owned spi
   const store = new FileDumpStore(db, files);
   const record = baseRecord('raw-exchange', Date.now());
   record.capture = {
-    exchanges: [{ upstreamId: 'u', request: { url: 'https://u.test', method: 'POST', headers: [], body: { encoding: 'utf8', data: '{"model":"upstream"}' } }, response: { status: 200, headers: [['content-type', 'text/event-stream']], body: { encoding: 'utf8', data: 'data: {broken\n' }, complete: false, error: 'socket reset' }, error: null }],
-    response: { body: { encoding: 'utf8', data: 'downstream' }, complete: true, error: null },
+    exchanges: [{ upstreamId: 'u', request: { url: 'https://u.test', method: 'POST', headers: [], body: writeBody('{"model":"upstream"}') }, response: { status: 200, headers: [['content-type', 'text/event-stream']], body: writeBody('data: {broken\n'), complete: false, error: 'socket reset' }, error: null }],
+    response: { body: writeBody('downstream'), complete: true, error: null },
   };
   record.response = { ...record.response, upstream: { status: 200, headers: [['x-trace', 'upstream']], body: { type: 'stream', events: [{ ts: 0, frame: { type: 'done' } }] } } };
   await store.put('key_x', record);
-  const stored = await store.get('key_x', record.meta.id);
-  expect(stored?.capture).toEqual(record.capture);
-  expect(stored?.response.upstream).toEqual(record.response.upstream);
+  const wire = await readWire(store, record.meta.id);
+  expect(wire?.capture).toEqual({
+    exchanges: [{ upstreamId: 'u', request: { url: 'https://u.test', method: 'POST', headers: [], body: { encoding: 'base64', data: 'eyJtb2RlbCI6InVwc3RyZWFtIn0=' } }, response: { status: 200, headers: [['content-type', 'text/event-stream']], body: { encoding: 'utf8', data: 'data: {broken\n' }, complete: false, error: 'socket reset' }, error: null }],
+    response: { body: { encoding: 'utf8', data: 'downstream' }, complete: true, error: null },
+  });
+  expect(wire?.response.upstream).toEqual({ status: 200, headers: [['x-trace', 'upstream']], body: { type: 'stream', events: [{ ts: 0, frame: { type: 'done' } }] } });
   const spill = await db.prepare("SELECT file_key, state FROM spilled_files WHERE owner_kind = 'dump-response-upstream'").first<{ file_key: string; state: string }>();
   expect(spill?.state).toBe('owned');
   await db.prepare('DELETE FROM dump_records WHERE id = ?').bind(record.meta.id).run();
@@ -206,24 +222,85 @@ test('FileDumpStore streams gzip writes through putStream and gunzip reads throu
   record.capture = {
     exchanges: [{
       upstreamId: 'up_1',
-      request: { url: 'https://up.test/v1/chat', method: 'POST', headers: [], body: { encoding: 'utf8', data: '{"prompt":"hello"}' } },
-      response: { status: 200, headers: [], body: { encoding: 'utf8', data: 'data: hi\n\n' }, complete: true, error: null },
+      request: { url: 'https://up.test/v1/chat', method: 'POST', headers: [], body: writeBody('{"prompt":"hello"}') },
+      response: { status: 200, headers: [], body: writeBody('data: hi\n\n'), complete: true, error: null },
       error: null,
     }],
   };
 
   await store.put('key_x', record);
-  // Request (identity), response (stream events), and capture envelope all stream via putStream.
+  // Request (identity), response (stream events), and capture frame all stream via putStream.
   expect(putStreamSpy).toHaveBeenCalledTimes(3);
 
-  const loaded = await store.get('key_x', record.meta.id);
-  expect(getStreamSpy).toHaveBeenCalledTimes(3);
-  expect(loaded?.request.body).toEqual(requestBody);
-  expect(loaded?.response.body).toEqual(record.response.body);
-  expect(loaded?.capture).toEqual(record.capture);
+  const loaded = await readWire(store, record.meta.id);
+  // A textual request body is read twice (encoding check, then copy); the events file and the capture frame once.
+  expect(getStreamSpy).toHaveBeenCalledTimes(4);
+  expect(loaded?.request.body).toEqual({ encoding: 'utf8', data: '{"hello":"world"}' });
+  expect(loaded?.response.body).toEqual({ type: 'stream', events: [{ ts: 5, frame: { type: 'event', event: { text: 'hi' } } }, { ts: 10, frame: { type: 'done' } }] });
+  expect(loaded?.capture?.exchanges[0]?.request.body).toEqual({ encoding: 'base64', data: 'eyJwcm9tcHQiOiJoZWxsbyJ9' });
+  expect(loaded?.capture?.exchanges[0]?.response?.body).toEqual({ encoding: 'base64', data: 'ZGF0YTogaGkKCg==' });
 
   // Missing file key from getStream surfaces an explicit error.
   const firstKey = putStreamSpy.mock.calls[0]![0];
   await files.deleteKeys([firstKey]);
-  await expect(store.get('key_x', record.meta.id)).rejects.toThrow(firstKey);
+  await expect(readWire(store, record.meta.id)).rejects.toThrow(firstKey);
+});
+
+test('FileDumpStore streams the wire record for every response shape', async () => {
+  const db = await openDb();
+  const store = new FileDumpStore(db, new MemoryFileStore());
+  const now = Date.now();
+
+  const none = baseRecord('wire-none', now);
+  none.response = { status: 502, headers: [], body: { type: 'none' } };
+  const empty = baseRecord('wire-empty', now);
+  empty.response = { status: 204, headers: [['content-type', 'application/json']], body: { type: 'bytes', body: new Uint8Array() } };
+  const binary = baseRecord('wire-binary', now);
+  binary.response = {
+    status: 200,
+    headers: [['content-type', 'application/octet-stream']],
+    body: { type: 'bytes', body: new Uint8Array([0xff, 0x00]) },
+    upstream: { status: 400, headers: [], body: { type: 'bytes', body: utf8('{"e":1}') } },
+  };
+  for (const record of [none, empty, binary]) await store.put('key_x', record);
+
+  expect((await readWire(store, 'wire-none'))?.response).toEqual({ status: 200, headers: [], body: { type: 'none' } });
+  expect((await readWire(store, 'wire-empty'))?.response.body).toEqual({ type: 'bytes', body: { encoding: 'utf8', data: '' } });
+  const wire = await readWire(store, 'wire-binary');
+  expect(wire?.response.body).toEqual({ type: 'bytes', body: { encoding: 'base64', data: '/wA=' } });
+  // The upstream view of a record without a capture keeps neither status nor headers.
+  expect(wire?.response.upstream).toEqual({ status: null, headers: [], body: { type: 'bytes', body: { encoding: 'base64', data: 'eyJlIjoxfQ==' } } });
+  expect(wire?.meta).toEqual({ ...binary.meta, upstream: null });
+  expect(wire?.request).toEqual({ method: 'POST', path: '/v1/x', headers: [['content-type', 'application/json']], body: { encoding: 'utf8', data: '{"hello":"world"}' } });
+
+  expect(await store.openWireStream('key_x', 'missing')).toBeNull();
+  expect(await store.openWireStream('other-key', 'wire-none')).toBeNull();
+});
+
+test('FileDumpStore streams a multi-megabyte captured body in bounded chunks', async () => {
+  const db = await openDb();
+  const store = new FileDumpStore(db, new MemoryFileStore());
+  const bytes = Uint8Array.from({ length: 6 * 1024 * 1024 }, (_, i) => (i * 131 + 17) & 0xff);
+  const record = baseRecord('wire-large', Date.now());
+  record.capture = {
+    exchanges: [{
+      upstreamId: 'u',
+      request: {
+        url: 'https://u.test',
+        method: 'POST',
+        headers: [['content-type', 'application/octet-stream']],
+        body: { byteLength: bytes.byteLength, open: () => new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close(); } }) },
+      },
+      response: null,
+      error: null,
+    }],
+  };
+  await store.put('key_x', record);
+
+  const stream = await store.openWireStream('key_x', record.meta.id);
+  const parts: Uint8Array[] = [];
+  for await (const chunk of stream!) parts.push(chunk);
+  expect(Math.max(...parts.map(part => part.byteLength))).toBeLessThanOrEqual(80 * 1024);
+  const wire = JSON.parse(Buffer.concat(parts).toString('utf8')) as DumpRecord;
+  expect(wire.capture?.exchanges[0]?.request.body).toEqual({ encoding: 'base64', data: Buffer.from(bytes).toString('base64') });
 });

@@ -1,6 +1,7 @@
 import type { DumpBroker } from '../src/broker.ts';
 import type { DumpStore } from '../src/store-contract.ts';
-import type { DumpMetadata, StoredDumpRecord } from '@floway-dev/gateway-contracts';
+import { jsonToStream } from '../src/stream.ts';
+import type { DumpMetadata, DumpWriteRecord } from '@floway-dev/gateway-contracts';
 
 export const fakeMeta = (overrides: Partial<DumpMetadata> = {}): DumpMetadata => ({
   id: 'test-id',
@@ -20,26 +21,26 @@ export const fakeMeta = (overrides: Partial<DumpMetadata> = {}): DumpMetadata =>
   ...overrides,
 });
 
-export const fakeRecord = (overrides: Partial<DumpMetadata> = {}): StoredDumpRecord => ({
+export const fakeRecord = (overrides: Partial<DumpMetadata> = {}): DumpWriteRecord => ({
   meta: fakeMeta(overrides),
-  request: { method: 'POST', path: '/v1/x', headers: [], body: new Uint8Array() },
+  request: { method: 'POST', path: '/v1/x', headers: [], body: { encoding: 'identity', bytes: new Uint8Array(), decodedByteLength: 0 } },
   response: { status: 200, headers: [], body: { type: 'none' } },
 });
 
 type DumpStubFailMethod =
   | 'put'
   | 'list'
-  | 'get'
+  | 'openWireStream'
   | 'publish'
   | 'closeChannel';
 
 export interface DumpStubHandle {
   store: DumpStore;
   broker: DumpBroker;
-  stored: ReadonlyArray<{ keyId: string; record: StoredDumpRecord }>;
+  stored: ReadonlyArray<{ keyId: string; record: DumpWriteRecord }>;
   published: ReadonlyArray<{ keyId: string; meta: DumpMetadata }>;
   closedChannels: ReadonlyArray<{ keyId: string; reason: string }>;
-  seed: (keyId: string, record: StoredDumpRecord) => void;
+  seed: (keyId: string, record: DumpWriteRecord) => void;
   failOn: (method: DumpStubFailMethod, err: Error) => void;
 }
 
@@ -47,9 +48,9 @@ export const installDumpStubs = (
   initStore: (store: DumpStore) => void,
   initBroker: (broker: DumpBroker) => void,
 ): DumpStubHandle => {
-  const records = new Map<string, StoredDumpRecord[]>();
+  const records = new Map<string, DumpWriteRecord[]>();
   const subscribers = new Map<string, Array<(meta: DumpMetadata | null) => void>>();
-  const stored: Array<{ keyId: string; record: StoredDumpRecord }> = [];
+  const stored: Array<{ keyId: string; record: DumpWriteRecord }> = [];
   const published: Array<{ keyId: string; meta: DumpMetadata }> = [];
   const closedChannels: Array<{ keyId: string; reason: string }> = [];
   const throws: Partial<Record<DumpStubFailMethod, Error>> = {};
@@ -60,14 +61,9 @@ export const installDumpStubs = (
     },
     async put(keyId, record) {
       if (throws.put) throw throws.put;
-      if (record.request.body.encoding !== 'identity') throw new Error('dump test stub expected identity request body');
-      const storedRecord: StoredDumpRecord = {
-        ...record,
-        request: { ...record.request, body: record.request.body.bytes },
-      };
-      stored.push({ keyId, record: storedRecord });
+      stored.push({ keyId, record });
       const list = records.get(keyId) ?? [];
-      list.unshift(storedRecord);
+      list.unshift(record);
       records.set(keyId, list);
     },
     async list(keyId, opts) {
@@ -80,9 +76,10 @@ export const installDumpStubs = (
       }
       return list.slice(start, start + opts.limit).map(r => r.meta);
     },
-    async get(keyId, id) {
-      if (throws.get) throw throws.get;
-      return (records.get(keyId) ?? []).find(r => r.meta.id === id) ?? null;
+    async openWireStream(keyId, id) {
+      if (throws.openWireStream) throw throws.openWireStream;
+      const record = (records.get(keyId) ?? []).find(r => r.meta.id === id);
+      return record === undefined ? null : jsonToStream({ meta: record.meta });
     },
     async deleteExpiredBatch() { return 0; },
     async findOldestCreatedAt() { return null; },

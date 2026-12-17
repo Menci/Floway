@@ -1,11 +1,10 @@
 // Per-API-key request-dump types. Three shapes split by lifecycle:
 //
 //   - the write shape (`DumpWrite*`) carries a request body prepared while the
-//     upstream is running, so persistence does not need the original bytes;
-//   - the storage/read shape (`Stored*`, with `body: Uint8Array`) is what the
-//     store rehydrates and what flows in-process to the dashboard's reader;
+//     upstream is running and captured bodies behind re-openable streams, so
+//     persistence never needs the original bytes in one buffer;
 //   - the wire shape (`Dump*`, with `body: DumpBody`) is the JSON-friendly
-//     view served to the dashboard by `dumpRecordToWire`.
+//     view the control plane streams to the dashboard.
 //
 // `DumpMetadata` and `DumpStreamEvent` are body-free and shared verbatim.
 
@@ -45,15 +44,26 @@ export type DumpMetadata = z.infer<typeof dumpMetadataSchema>;
 // based on `meta.path`.
 export type DumpStreamEvent = z.infer<typeof dumpStreamEventSchema>;
 
-// --- Storage shape (in-process, never serialized) ---
+// --- Write shape (in-process, never serialized) ---
 
-export interface StoredDumpRequest {
-  method: string;
-  path: string;
-  // Captured verbatim with no redaction: the dump only surfaces to the
-  // owning API key's operator, who already holds the key.
-  headers: Array<[string, string]>;
-  body: Uint8Array;
+// A captured body: raw bytes behind a stream that can be opened more than
+// once, so persistence can inspect and then copy it without materializing it.
+export interface DumpWriteBody {
+  readonly byteLength: number;
+  readonly open: () => ReadableStream<Uint8Array>;
+}
+
+type DumpCaptureExchange = DumpCapture['exchanges'][number];
+type DumpCaptureResponse = NonNullable<DumpCaptureExchange['response']>;
+
+export type DumpWriteExchange = Omit<DumpCaptureExchange, 'request' | 'response'> & {
+  request: Omit<DumpCaptureExchange['request'], 'body'> & { body: DumpWriteBody };
+  response: (Omit<DumpCaptureResponse, 'body'> & { body: DumpWriteBody }) | null;
+};
+
+export interface DumpWriteCapture {
+  exchanges: DumpWriteExchange[];
+  response?: Omit<NonNullable<DumpCapture['response']>, 'body'> & { body: DumpWriteBody };
 }
 
 export type PreparedDumpRequestBody = {
@@ -96,15 +106,8 @@ export interface StoredDumpResponse {
   readonly upstream?: StoredDumpUpstreamResponse;
 }
 
-export type StoredDumpRecord = {
-  capture?: DumpCapture;
-  meta: DumpMetadata;
-  request: StoredDumpRequest;
-  response: StoredDumpResponse;
-};
-
 export type DumpWriteRecord = {
-  capture?: DumpCapture;
+  capture?: DumpWriteCapture;
   meta: DumpMetadata;
   request: DumpWriteRequest;
   response: StoredDumpResponse;

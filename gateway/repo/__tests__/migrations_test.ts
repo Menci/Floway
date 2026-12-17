@@ -66,3 +66,33 @@ test('migration 0115 renames legacy *.Audit access permissions while preserving 
     ['self', { 'Permission.View': false }],
   ]);
 });
+
+test('migration 0116 retires capture dump records and their files while keeping other dump records', async () => {
+  const db = await createSqlJsDatabase();
+  for (const [filename, sql] of migrationSqlByFilename) {
+    if (filename === '0116_retire_inline_dump_captures.sql') break;
+    db.run(sql);
+  }
+  const insert = (id: string, upstreamDescriptor: string | null): void => {
+    // A dump row may only reference files that were staged for it first.
+    if (upstreamDescriptor !== null) {
+      db.run(
+        `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
+         VALUES (json_extract('${upstreamDescriptor}', '$.key'), 'dump-response-upstream', json_array('key_x', '${id}'), 'staged', 0)`,
+      );
+    }
+    db.run(
+      `INSERT INTO dump_records (key_id, id, created_at, upstream_id, meta_json, request_headers_json, response_headers_json, request_body_descriptor, response_body_descriptor, response_upstream_body_descriptor)
+       VALUES ('key_x', '${id}', 1, NULL, '{}', '[]', NULL, NULL, NULL, ${upstreamDescriptor === null ? 'NULL' : `'${upstreamDescriptor}'`})`,
+    );
+  };
+  insert('captured', '{"key":"dumps/v1/captured.resp.up.gz","type":"capture"}');
+  insert('events', '{"key":"dumps/v1/events.resp.up.gz","type":"events"}');
+  insert('plain', null);
+  db.run(migrationSqlByFilename.find(([filename]) => filename === '0116_retire_inline_dump_captures.sql')![1]);
+
+  const [records] = db.exec('SELECT id FROM dump_records ORDER BY id');
+  assertEquals(records!.values.map(([id]) => id), ['events', 'plain']);
+  const [files] = db.exec('SELECT file_key, state FROM spilled_files');
+  assertEquals(files!.values, [['dumps/v1/captured.resp.up.gz', 'retired'], ['dumps/v1/events.resp.up.gz', 'owned']]);
+});

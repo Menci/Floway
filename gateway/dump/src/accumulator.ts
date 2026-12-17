@@ -6,18 +6,17 @@ import type { DumpBroker } from './broker.ts';
 import { createHttpCapture } from './http-capture.ts';
 import { getDumpBroker, getDumpStore } from './registry.ts';
 import type { DumpStore } from './store-contract.ts';
+import { bytesToStream, readStreamBytes } from './stream.ts';
 import { ulid } from './ulid.ts';
-import { encodeBodyForWire } from './wire.ts';
 import {
   outputTokenQuantity,
   sumInputTokenQuantities,
-  type DumpBody,
-  type DumpCapture,
   type DumpErrorMeta,
   type DumpMetadata,
   type DumpStreamEvent,
   type DumpTargetApi,
   type DumpUpstreamRef,
+  type DumpWriteExchange,
   type DumpWriteRecord,
   type PreparedDumpRequestBody,
   type StoredDumpResponseBody,
@@ -26,7 +25,6 @@ import {
   type UsageQuantities,
 } from '@floway-dev/gateway-contracts';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { decodeForgivingBase64 } from '@floway-dev/json-shared';
 import { type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { HttpCapture } from '@floway-dev/upstream';
 
@@ -62,15 +60,10 @@ interface DumpAccumulatorBindings {
   readonly dumpBroker?: DumpBroker;
 }
 
-const textEncoder = new TextEncoder();
-
 const oneLineError = (err: unknown): string => {
   const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
   return msg.length > 500 ? `${msg.slice(0, 497)}…` : msg;
 };
-
-const decodeWireBodyBytes = (body: DumpBody): Uint8Array =>
-  body.encoding === 'utf8' ? textEncoder.encode(body.data) : decodeForgivingBase64(body.data);
 
 const resolveUpstreamRef = async (repo: DumpUpstreamLookup, id: string | null): Promise<DumpUpstreamRef | null> => {
   if (!id) return null;
@@ -84,7 +77,7 @@ const resolveUpstreamRef = async (repo: DumpUpstreamLookup, id: string | null): 
 // candidate, and `ttftMs` is retained solely when the host archives a streamed
 // response (`streamed: true`).
 export class DumpAccumulator {
-  readonly exchanges: DumpCapture['exchanges'] = [];
+  readonly exchanges: DumpWriteExchange[] = [];
   private readonly httpCaptureSession = createHttpCapture(this.exchanges);
   readonly httpCapture: HttpCapture = this.httpCaptureSession.capture;
   private readonly events: DumpStreamEvent[] = [];
@@ -273,7 +266,7 @@ export class DumpAccumulator {
       targetApi: this.upstreamTargetApi,
     };
 
-    const upstream = this.buildTranslatedUpstreamView();
+    const upstream = await this.buildTranslatedUpstreamView();
 
     // Commit the row before publishing so subscribers fetching detail off the meta frame find it.
     const record: DumpWriteRecord = {
@@ -281,7 +274,7 @@ export class DumpAccumulator {
         exchanges: this.exchanges,
         ...(response.rawCaptured ? {
           response: {
-            body: encodeBodyForWire(response.bytes, response.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? ''),
+            body: { byteLength: response.bytes.byteLength, open: () => bytesToStream(response.bytes) },
             complete: response.streamError === null,
             error: response.streamError,
           },
@@ -307,7 +300,7 @@ export class DumpAccumulator {
 
   // --- private: persist ---
 
-  private buildTranslatedUpstreamView(): StoredDumpUpstreamResponse | undefined {
+  private async buildTranslatedUpstreamView(): Promise<StoredDumpUpstreamResponse | undefined> {
     // Native turns omit `record.response.upstream` and keep `meta.targetApi` null.
     if (this.upstreamTargetApi === null) return undefined;
 
@@ -337,7 +330,7 @@ export class DumpAccumulator {
     }
 
     if (winningResponse !== null) {
-      const bytes = decodeWireBodyBytes(winningResponse.body);
+      const bytes = await readStreamBytes(winningResponse.body.open());
       return {
         status: winningResponse.status,
         headers: winningResponse.headers,
