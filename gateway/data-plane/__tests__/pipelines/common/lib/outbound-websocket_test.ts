@@ -51,7 +51,7 @@ const makeMockConnection = (id: string) => {
 };
 
 describe('createOutboundWebSocketSlot', () => {
-  it('reuses active socket for matching key, closes previous socket on upstream switch, and closes stale socket on HTTP-only reconcile', async () => {
+  it('reuses active socket for matching target and closes previous socket on upstream switch, version reload, or protocol op switch', async () => {
     let nowMs = 1_000;
     const created: ReturnType<typeof makeMockConnection>[] = [];
     const slot = createOutboundWebSocketSlot({
@@ -64,12 +64,14 @@ describe('createOutboundWebSocketSlot', () => {
     });
 
     const upA = stubUpstreamSnapshot({ id: 'up_a', version: 1 });
+    const upAv2 = stubUpstreamSnapshot({ id: 'up_a', version: 2 });
     const upB = stubUpstreamSnapshot({ id: 'up_b', version: 1 });
+    const upHttp = stubUpstreamSnapshot({ id: 'up_http', version: 1 });
     const signal = new AbortController().signal;
 
-    // Turn 1: opens socket for up_a, marks active, writes opaque state, reconcile keeps it open.
-    const turn1 = slot.createTurnView();
-    const h1 = await turn1.service.acquire({
+    // Dispatch 1: opens socket for up_a v1 openaiResponses, writes opaque state.
+    await slot.dispatch.prepareForDispatch({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
+    const h1 = await slot.service.acquire({
       upstream: upA,
       connectionKey: 'key_a',
       url: 'wss://a.example/v1/responses',
@@ -77,16 +79,14 @@ describe('createOutboundWebSocketSlot', () => {
       signal,
     });
     expect(h1.reused).toBe(false);
-    h1.markTurnActive();
-    turn1.service.setState(h1.generation, { responseId: 'resp_1' });
-    await turn1.reconcile();
+    slot.service.setState(h1.generation, { responseId: 'resp_1' });
     expect(created).toHaveLength(1);
     expect(created[0]!.connection.isOpen).toBe(true);
 
-    // Turn 2: reuses up_a socket and sees opaque state.
-    const turn2 = slot.createTurnView();
-    expect(turn2.service.peekState('key_a')?.state).toEqual({ responseId: 'resp_1' });
-    const h2 = await turn2.service.acquire({
+    // Dispatch 2: same target reuses up_a socket and sees opaque state.
+    await slot.dispatch.prepareForDispatch({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
+    expect(slot.service.peekState('key_a')?.state).toEqual({ responseId: 'resp_1' });
+    const h2 = await slot.service.acquire({
       upstream: upA,
       connectionKey: 'key_a',
       url: 'wss://a.example/v1/responses',
@@ -95,52 +95,63 @@ describe('createOutboundWebSocketSlot', () => {
     });
     expect(h2.reused).toBe(true);
     expect(h2.generation).toBe(h1.generation);
-    h2.markTurnActive();
-    await turn2.reconcile();
     expect(created).toHaveLength(1);
 
-    // Turn 3: switches to up_b -> immediately closes up_a's socket before opening up_b's.
-    const turn3 = slot.createTurnView();
-    const h3 = await turn3.service.acquire({
-      upstream: upB,
-      connectionKey: 'key_b',
-      url: 'wss://b.example/v1/responses',
-      headers: [],
-      signal,
-    });
+    // Dispatch 3: same target falling back to HTTP (e.g. oversized message) keeps the live socket open.
+    await slot.dispatch.prepareForDispatch({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
+    expect(created[0]!.connection.isOpen).toBe(true);
+
+    // Dispatch 4: switching to a different protocol op on the same upstream closes the held socket.
+    await slot.dispatch.prepareForDispatch({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiChatCompletions' });
     expect(created[0]!.connection.isOpen).toBe(false);
     expect(created[0]!.closeCalls()).toBe(1);
-    expect(created).toHaveLength(2);
-    expect(h3.reused).toBe(false);
-    h3.markTurnActive();
-    await turn3.reconcile();
-    expect(created[1]!.connection.isOpen).toBe(true);
 
-    // Turn 4: fails over to an HTTP-only upstream (does not mark up_b active) -> reconcile closes stale up_b socket.
-    const turn4 = slot.createTurnView();
-    await turn4.reconcile();
-    expect(created[1]!.connection.isOpen).toBe(false);
-    expect(created[1]!.closeCalls()).toBe(1);
-
-    // Cooldown expires cleanly based on clock.
-    turn4.service.markHttpFallbackCooldown('key_b', 60_000);
-    expect(turn4.service.isHttpFallbackCoolingDown('key_b')).toBe(true);
-    nowMs += 60_000;
-    expect(turn4.service.isHttpFallbackCoolingDown('key_b')).toBe(false);
-
-    // closeAll tears down active socket and rejects further acquires.
-    const turn5 = slot.createTurnView();
-    await turn5.service.acquire({
+    // Dispatch 5: open again on up_a v1, then reload up_a to v2 -> closes v1 socket before entering v2.
+    await slot.dispatch.prepareForDispatch({ upstreamId: upA.id, upstreamVersion: upA.version, op: 'openaiResponses' });
+    await slot.service.acquire({
       upstream: upA,
       connectionKey: 'key_a',
       url: 'wss://a.example/v1/responses',
       headers: [],
       signal,
     });
+    expect(created[1]!.connection.isOpen).toBe(true);
+    await slot.dispatch.prepareForDispatch({ upstreamId: upAv2.id, upstreamVersion: upAv2.version, op: 'openaiResponses' });
+    expect(created[1]!.connection.isOpen).toBe(false);
+    expect(created[1]!.closeCalls()).toBe(1);
+
+    // Dispatch 6: switching from WS upstream up_b to a black-box non-WS upstream closes up_b's socket before calling it.
+    await slot.dispatch.prepareForDispatch({ upstreamId: upB.id, upstreamVersion: upB.version, op: 'openaiResponses' });
+    await slot.service.acquire({
+      upstream: upB,
+      connectionKey: 'key_b',
+      url: 'wss://b.example/v1/responses',
+      headers: [],
+      signal,
+    });
     expect(created[2]!.connection.isOpen).toBe(true);
-    await slot.closeAll();
+    await slot.dispatch.prepareForDispatch({ upstreamId: upHttp.id, upstreamVersion: upHttp.version, op: 'openaiResponses' });
     expect(created[2]!.connection.isOpen).toBe(false);
-    await expect(turn5.service.acquire({
+    expect(created[2]!.closeCalls()).toBe(1);
+
+    // Cooldown expires cleanly based on clock.
+    slot.service.markHttpFallbackCooldown('key_b', 60_000);
+    expect(slot.service.isHttpFallbackCoolingDown('key_b')).toBe(true);
+    nowMs += 60_000;
+    expect(slot.service.isHttpFallbackCoolingDown('key_b')).toBe(false);
+
+    // closeAll tears down active socket and rejects further acquires.
+    await slot.service.acquire({
+      upstream: upA,
+      connectionKey: 'key_a',
+      url: 'wss://a.example/v1/responses',
+      headers: [],
+      signal,
+    });
+    expect(created[3]!.connection.isOpen).toBe(true);
+    await slot.closeAll();
+    expect(created[3]!.connection.isOpen).toBe(false);
+    await expect(slot.service.acquire({
       upstream: upA,
       connectionKey: 'key_a',
       url: 'wss://a.example/v1/responses',
@@ -149,11 +160,10 @@ describe('createOutboundWebSocketSlot', () => {
     })).rejects.toThrow(/closed/i);
   });
 
-  it('omits ws from subRequestServices() so sub-requests always use HTTP', () => {
+  it('omits ws and wsDispatch from subRequestServices() so sub-requests never touch parent WS state', () => {
     const slot = createOutboundWebSocketSlot({
       webSocketDialer: () => async () => makeMockConnection('unused').connection,
     });
-    const turn = slot.createTurnView();
     const repo = new InMemoryRepo();
     const bindings: GatewayRuntimeBindings = {
       repo,
@@ -191,10 +201,13 @@ describe('createOutboundWebSocketSlot', () => {
       runtimeLocation: 'TEST',
       bindings,
       dump: null,
-      ws: turn.service,
+      ws: slot.service,
+      wsDispatch: slot.dispatch,
     });
 
-    expect(parent.ws).toBe(turn.service);
+    expect(parent.ws).toBe(slot.service);
+    expect(parent.wsDispatch).toBe(slot.dispatch);
     expect(parent.subRequestServices().ws).toBeUndefined();
+    expect(parent.subRequestServices().wsDispatch).toBeUndefined();
   });
 });

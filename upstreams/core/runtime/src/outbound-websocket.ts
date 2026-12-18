@@ -7,7 +7,6 @@ export interface OutboundWebSocketHandle {
   readonly connectionKey: string;
   readonly generation: number;
   readonly reused: boolean;
-  readonly markTurnActive: () => void;
   readonly discard: (reason?: unknown) => Promise<void>;
 }
 

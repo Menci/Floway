@@ -134,7 +134,7 @@ export const azurePipelines = {
         ws: compose({
           name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
           spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-          request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
+          request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'outbound.ws.connectionKey': required },
           response: OPERATION_RESPONSE,
           stages: [
             createSendOpenAIResponsesWebSocketStage({
@@ -143,7 +143,6 @@ export const azurePipelines = {
               // `response.interrupt` frames after deployment binding, so fall
               // back to immediate hard cancellation instead of waiting for an ACK.
               supportsGracefulInterrupt: false,
-              resolveScopeKey: ({ upstream }) => azureResponsesScopeKey(upstream),
               build: ({ upstream, model, payload }) => {
                 const config = parseAzureConfigFromSnapshot(upstream);
                 return {

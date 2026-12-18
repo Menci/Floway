@@ -1,9 +1,10 @@
 export { createAsyncMessageQueue } from './lib/async-queue.ts';
 export {
   createOutboundWebSocketSlot,
+  type OutboundWebSocketDispatchControl,
+  type OutboundWebSocketDispatchTarget,
   type OutboundWebSocketSlot,
   type OutboundWebSocketSlotOptions,
-  type OutboundWebSocketTurnView,
 } from './lib/outbound-websocket.ts';
 export {
   defineHttpRoute,

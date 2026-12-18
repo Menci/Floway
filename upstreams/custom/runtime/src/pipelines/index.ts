@@ -139,13 +139,16 @@ export const customPipelines = {
         ws: compose({
           name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
           spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-          request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'outbound.http.headers': required },
+          request: {
+            ...UPSTREAM_OPENAI_RESPONSES_REQUEST,
+            'outbound.http.headers': required,
+            'outbound.ws.connectionKey': required,
+          },
           response: OPERATION_RESPONSE,
           stages: [
             createSendOpenAIResponsesWebSocketStage({
               name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
               supportsGracefulInterrupt: true,
-              resolveScopeKey: ({ upstream }) => customResponsesScopeKey(upstream),
               build: ({ upstream, model, payload, headers }) => {
                 const config = parseCustomConfigFromSnapshot(upstream);
                 return {

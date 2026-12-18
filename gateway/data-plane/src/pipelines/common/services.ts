@@ -1,3 +1,4 @@
+import type { OutboundWebSocketDispatchControl } from './lib/outbound-websocket.ts';
 import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import {
   createOnDemandFetcherFactory,
@@ -73,6 +74,7 @@ export interface GatewayServices extends UpstreamServices {
   readonly fileStore: FileStore;
   readonly imageProcessor: ImageProcessor;
   readonly dump: DumpAccumulator | null;
+  readonly wsDispatch?: OutboundWebSocketDispatchControl;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
   readonly subRequestServices: () => GatewayServices;
@@ -90,7 +92,6 @@ export interface GatewayWebSocketServices {
     readonly startedAt: number;
     readonly gracefulInterrupt?: GracefulInterruptControl;
   }) => GatewayServices;
-  readonly finishTurn?: (options: { readonly dispatchedUpstream: boolean }) => Promise<void>;
   readonly persistTurnDump: (
     dump: DumpAccumulator,
     status: number,
@@ -107,6 +108,7 @@ export const createGatewayServices = (options: {
   readonly httpCapture?: HttpCapture;
   readonly sharedProxyCatalog?: SharedProxyCatalog;
   readonly ws?: UpstreamWebSocketService;
+  readonly wsDispatch?: OutboundWebSocketDispatchControl;
   readonly gracefulInterrupt?: GracefulInterruptControl;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
@@ -157,6 +159,7 @@ export const createGatewayServices = (options: {
       () => responsesContentHasherFor(auth).incrementalHasher,
     ),
     ...(options.ws !== undefined ? { ws: options.ws } : {}),
+    ...(options.wsDispatch !== undefined ? { wsDispatch: options.wsDispatch } : {}),
     ...(options.gracefulInterrupt !== undefined ? { gracefulInterrupt: options.gracefulInterrupt } : {}),
     gatewayRepo: bindings.repo,
     fileStore: bindings.fileStore,

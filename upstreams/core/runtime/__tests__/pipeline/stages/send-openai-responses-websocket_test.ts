@@ -25,8 +25,8 @@ import {
   WebSocketUpgradeRejectedError,
   type HttpHeaderLines,
   type WebSocketClientConnection,
-  type WebSocketClientMessage,
   type WebSocketCloseInfo,
+  type WebSocketMessage,
 } from '@floway-dev/http';
 import { compose, getHeader, required } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
@@ -45,7 +45,7 @@ const createFakeWsConnection = (
   options: { readonly failSendWith?: Error; readonly onSend?: (text: string) => void } = {},
 ): FakeWsController => {
   const sentTexts: string[] = [];
-  let controller!: ReadableStreamDefaultController<WebSocketClientMessage>;
+  let controller!: ReadableStreamDefaultController<WebSocketMessage>;
   let open = true;
   let closeInfo: WebSocketCloseInfo | null = null;
   let closedCalls = 0;
@@ -62,7 +62,7 @@ const createFakeWsConnection = (
     try { controller.close(); } catch { /* already closed */ }
   };
 
-  const readable = new ReadableStream<WebSocketClientMessage>({
+  const readable = new ReadableStream<WebSocketMessage>({
     start(c) { controller = c; },
   });
 
@@ -138,13 +138,12 @@ const createStubWsService = (
 
 const makeHandle = (
   fake: FakeWsController,
-  overrides: { readonly reused?: boolean; readonly onMarkTurnActive?: () => void; readonly onDiscard?: () => void } = {},
+  overrides: { readonly reused?: boolean; readonly onDiscard?: () => void } = {},
 ): OutboundWebSocketHandle => ({
   connection: fake.connection,
   connectionKey: JSON.stringify(['up_1', 1, 'scope-1']),
   generation: 1,
   reused: overrides.reused ?? false,
-  markTurnActive: () => overrides.onMarkTurnActive?.(),
   discard: async reason => {
     overrides.onDiscard?.();
     await fake.connection.abort(reason);
@@ -157,11 +156,14 @@ const buildPipeline = (
   compose({
     name: 'test:send-openai-responses-websocket',
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-    request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'outbound.http.headers': required },
+    request: {
+      ...UPSTREAM_OPENAI_RESPONSES_REQUEST,
+      'outbound.http.headers': required,
+      'outbound.ws.connectionKey': required,
+    },
     response: OPERATION_RESPONSE,
     stages: [
       createSendOpenAIResponsesWebSocketStage({
-        resolveScopeKey: () => 'scope-1',
         build: ({ headers, model, payload }) => ({
           url: 'wss://api.example.com/v1/responses',
           headers,
@@ -178,6 +180,7 @@ const baseReq = {
   action: 'generate' as const,
   payload: { input: [] },
   'outbound.http.headers': [['Authorization', 'Bearer sk-1']] as const,
+  'outbound.ws.connectionKey': JSON.stringify(['up_1', 1, 'scope-1']),
 };
 
 describe('createSendOpenAIResponsesWebSocketStage', () => {
@@ -188,7 +191,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
       ['x-codex-primary-used-percent', '15'],
     ]);
     const controlEvents: string[] = [];
-    let markedActive = 0;
     let discarded = 0;
     let reused = false;
 
@@ -208,7 +210,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
 
     const ws = createStubWsService(async () => makeHandle(fake, {
       reused,
-      onMarkTurnActive: () => { markedActive++; },
       onDiscard: () => { discarded++; },
     }));
 
@@ -264,7 +265,6 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     expect(turn1.events.map(e => e.sequence_number)).toEqual([0, 1, 2]);
     expect(controlEvents).toEqual(['codex.rate_limits']);
     expect(fake.connection.isOpen).toBe(true);
-    expect(markedActive).toBe(1);
     expect(discarded).toBe(0);
     expect(captured).toHaveLength(1);
     expect(captured[0]!.method).toBe('WS');

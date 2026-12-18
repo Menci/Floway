@@ -174,6 +174,11 @@ const CHATGPT_RESPONSES_TRANSPORT_REQUEST = {
   'chatgpt.responsesContext': required,
 } as const;
 
+const CHATGPT_RESPONSES_WS_REQUEST = {
+  ...CHATGPT_RESPONSES_TRANSPORT_REQUEST,
+  'outbound.ws.connectionKey': required,
+} as const;
+
 export const chatgptPipelines = {
   openaiResponses: compose({
     name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}`,
@@ -210,7 +215,7 @@ export const chatgptPipelines = {
         ws: compose({
           name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
           spaces: CHATGPT_RESPONSES_TRANSPORT_SPACES,
-          request: CHATGPT_RESPONSES_TRANSPORT_REQUEST,
+          request: CHATGPT_RESPONSES_WS_REQUEST,
           response: OPERATION_RESPONSE,
           stages: [
             chatgptOpenAIResponsesRestoreResponsesOutputStage,
@@ -219,8 +224,6 @@ export const chatgptPipelines = {
               needs: {
                 'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
               },
-              resolveScopeKey: ({ upstream, 'chatgpt.responsesContext': context }) =>
-                chatgptResponsesScopeKey(chatgptResponsesAccountId(upstream), context.responsesLite),
               build: ({ model, payload, headers, 'chatgpt.responsesContext': context }) => ({
                 url: toWebSocketUrl(`${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_RESPONSES_PATH}`),
                 headers: [

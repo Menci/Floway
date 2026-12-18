@@ -122,9 +122,7 @@ export { sendHttpStage } from './pipeline/stages/send-http.ts';
 export { createSendOpenAIResponsesWebSocketStage } from './pipeline/stages/send-openai-responses-websocket.ts';
 export type {
   OpenAIResponsesWebSocketBuildInput,
-  OpenAIResponsesWebSocketControlInput,
   OpenAIResponsesWebSocketRequest,
-  OpenAIResponsesWebSocketScopeInput,
   SendOpenAIResponsesWebSocketStageOptions,
   WebSocketControlEventHandler,
 } from './pipeline/stages/send-openai-responses-websocket.ts';

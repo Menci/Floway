@@ -52,6 +52,7 @@ interface UpstreamRequest {
   'outbound.http.method': string;
   'outbound.http.headers': HttpHeaders;
   'outbound.http.body': HttpRequestBody;
+  'outbound.ws.connectionKey': string;
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
 }

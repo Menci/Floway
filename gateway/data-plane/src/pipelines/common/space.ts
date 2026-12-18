@@ -1,6 +1,7 @@
 import type { GatewayAuth, GatewayServices, GatewayWebSocketServices } from './services.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import type { DumpTargetApi, MeteredModelIdentity, UsageQuantities } from '@floway-dev/gateway-contracts';
+import type { WebSocketMessage } from '@floway-dev/http';
 import {
   defineSpace,
   optional,
@@ -81,10 +82,7 @@ export interface InboundHttpResponse {
   'inbound.http.response': InboundHttpResponseValue;
 }
 
-// Protocol-agnostic RFC 6455 WebSocket message payload (text or binary).
-export type WebSocketMessage =
-  | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'binary'; readonly bytes: Uint8Array };
+export type { WebSocketMessage };
 
 // Full-duplex WebSocket connection boundary: one upgrade maps to one pipeline
 // run whose request carries the HTTP upgrade handshake metadata plus inbound

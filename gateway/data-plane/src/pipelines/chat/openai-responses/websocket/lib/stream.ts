@@ -43,7 +43,6 @@ export interface ActiveOpenAIResponsesTurnState {
   created: boolean;
   interrupted: boolean;
   terminal: boolean;
-  interruptWaitWarning?: ReturnType<typeof setTimeout> | undefined;
   requestInterrupt?: ((eventId: string | undefined) => void) | undefined;
   cancelUpstream?: (() => void) | undefined;
 }
@@ -126,6 +125,7 @@ export const deliverWebSocketTurnStream = async (options: {
   let interruptAcceptedEmitted = false;
   let hardAborted = false;
   let gracefulTimer: ReturnType<typeof setTimeout> | undefined;
+  let interruptWaitWarning: ReturnType<typeof setTimeout> | undefined;
 
   const clearGracefulTimer = (): void => {
     if (gracefulTimer !== undefined) {
@@ -135,9 +135,9 @@ export const deliverWebSocketTurnStream = async (options: {
   };
 
   const clearInterruptWarning = (): void => {
-    if (turn.interruptWaitWarning !== undefined) {
-      clearTimeout(turn.interruptWaitWarning);
-      turn.interruptWaitWarning = undefined;
+    if (interruptWaitWarning !== undefined) {
+      clearTimeout(interruptWaitWarning);
+      interruptWaitWarning = undefined;
     }
   };
 
@@ -157,7 +157,7 @@ export const deliverWebSocketTurnStream = async (options: {
     hardAborted = true;
     emitInterruptAccepted();
     const interruptRequestedAt = Date.now();
-    turn.interruptWaitWarning = setTimeout(() => {
+    interruptWaitWarning = setTimeout(() => {
       console.warn('Floway: Responses WebSocket interrupt is still waiting for the upstream stream to stop after abort', {
         responseId: turn.responseId,
         model: requestedModelId,

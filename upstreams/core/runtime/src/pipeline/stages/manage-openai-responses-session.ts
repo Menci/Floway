@@ -603,7 +603,7 @@ export const createManageOpenAIResponsesSessionBranch = <
     ? baseNeeds
     : { ...baseNeeds, ...options.needs }) as typeof baseNeeds & ExtraNeeds;
 
-  const armContract = {
+  const httpArmContract = {
     request: {
       provides: {
         payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
@@ -619,13 +619,23 @@ export const createManageOpenAIResponsesSessionBranch = <
     },
   };
 
+  const wsArmContract = {
+    request: {
+      provides: {
+        payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+        'outbound.ws.connectionKey': required<string>(),
+      },
+    },
+    response: httpArmContract.response,
+  };
+
   return defineBranch({
     name: options.name,
     services: service<UpstreamServices>(),
     request: requestNeeds,
     to: {
-      ws: armContract,
-      http: armContract,
+      ws: wsArmContract,
+      http: httpArmContract,
     },
     execute: async (req, scope) => {
       const reqRecord = req as Record<string, unknown>;
@@ -637,7 +647,6 @@ export const createManageOpenAIResponsesSessionBranch = <
       type BranchHttpReq = Parameters<typeof scope.to.http>[0];
       type BranchWsReq = Parameters<typeof scope.to.ws>[0];
       const callHttp = (nextReq: unknown) => scope.to.http(nextReq as BranchHttpReq);
-      const callWs = (nextReq: unknown) => scope.to.ws(nextReq as BranchWsReq);
 
       if (action !== 'generate') {
         return await callHttp(req);
@@ -667,6 +676,8 @@ export const createManageOpenAIResponsesSessionBranch = <
 
       const scopeKey = options.resolveScopeKey(branchInput);
       const connectionKey = openAIResponsesWebSocketConnectionKey(upstream, scopeKey);
+      const callWs = (nextReq: Record<string, unknown>) =>
+        scope.to.ws({ ...nextReq, 'outbound.ws.connectionKey': connectionKey } as BranchWsReq);
 
       const externalState = hasExternalStateReference(payload);
       const canRead = !externalState && payload.input.length > 0;

@@ -76,7 +76,6 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
   let dump: DumpAccumulator | null = null;
   let apiKeyId: string | undefined;
   let previousResponseId: string | undefined;
-  let dispatchedUpstream = false;
 
   const evictPreviousSnapshot = (): void => {
     if (apiKeyId === undefined || previousResponseId === undefined) return;
@@ -151,7 +150,6 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       stored: store.writesDurableState,
     };
 
-    dispatchedUpstream = hydratedPayload.generate !== false;
     const turnCall = ctx.scope.run(
       getCompiledDataPlane().openaiResponsesWebSocketTurn,
       {
@@ -224,7 +222,5 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       dump.failed(error);
       ctx.scope.services.persistTurnDump(dump, status);
     }
-  } finally {
-    await ctx.scope.services.finishTurn?.({ dispatchedUpstream });
   }
 };

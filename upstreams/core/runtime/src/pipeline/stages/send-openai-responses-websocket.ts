@@ -19,15 +19,19 @@ import {
 import {
   abortedError,
   operationOk,
-  protocolError,
-  rawError,
   transportError,
 } from '../error.ts';
-import { openAIResponsesWebSocketConnectionKey } from '../lib/openai-responses-session.ts';
+import {
+  decodeOpenAIResponsesErrorBody,
+  extractUpstreamResponseId,
+  handshakeHeadersForFirstTurn,
+  isTerminalFrameEvent,
+  parseJsonObjectFrame,
+  parsePreStreamErrorFrame,
+} from '../lib/openai-responses-websocket.ts';
 import {
   PROTOCOL_OPS,
   type OperationStreamError,
-  type ProtocolOperationError,
 } from '../ops.ts';
 import type { ProtocolOperationResult, UpstreamServices } from '../space.ts';
 import {
@@ -38,9 +42,9 @@ import {
   WebSocketUpgradeRejectedError,
   type HttpHeaderLines,
   type ReplayableBody,
-  type WebSocketClientMessage,
+  type WebSocketMessage,
 } from '@floway-dev/http';
-import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
+import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
   defineTerminal,
@@ -50,8 +54,6 @@ import {
   optional,
   required,
   service,
-  setHeader,
-  type HttpHeaderEntry,
   type HttpHeaders,
   type OptionalSlot,
   type PickTypedSpec,
@@ -61,12 +63,8 @@ import {
   type Stream,
   type TypedKeySpec,
 } from '@floway-dev/pipeline';
-import type {
-  BufferedHttpBody,
-  HttpRequestBody,
-} from '@floway-dev/protocols/common';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
-  isOpenAIResponsesTerminalEvent,
   normalizeOpenAIResponsesStreamEvents,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesStreamEventEx,
@@ -76,38 +74,13 @@ import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream-share
 
 const utf8Encoder = new TextEncoder();
 
-// RFC 6455 / HTTP hop-by-hop response headers from the 101 upgrade handshake
-// that must not leak onto the turn response head.
-const UPGRADE_HANDSHAKE_STRIPPED_RESPONSE_HEADERS = new Set([
-  'connection',
-  'content-encoding',
-  'content-length',
-  'content-type',
-  'keep-alive',
-  'sec-websocket-accept',
-  'sec-websocket-extensions',
-  'sec-websocket-protocol',
-  'transfer-encoding',
-  'upgrade',
-]);
-
 export interface OpenAIResponsesWebSocketRequest {
   readonly url: string;
   readonly headers: HttpHeaders;
   readonly message: HttpRequestBody;
 }
 
-export type WebSocketControlEventHandler = (
-  event: Record<string, unknown>,
-  rawText: string,
-) => boolean;
-
-export type OpenAIResponsesWebSocketScopeInput<
-  ExtraNeeds extends TypedKeySpec = Record<never, never>,
-> = {
-  readonly upstream: UpstreamSnapshot;
-  readonly model: UpstreamModel;
-} & PickTypedSpec<ExtraNeeds>;
+export type WebSocketControlEventHandler = (event: Record<string, unknown>) => boolean;
 
 export type OpenAIResponsesWebSocketBuildInput<
   ExtraNeeds extends TypedKeySpec = Record<never, never>,
@@ -118,22 +91,11 @@ export type OpenAIResponsesWebSocketBuildInput<
   readonly headers: HttpHeaders;
 } & PickTypedSpec<ExtraNeeds>;
 
-export type OpenAIResponsesWebSocketControlInput<
-  ExtraNeeds extends TypedKeySpec = Record<never, never>,
-> = {
-  readonly upstream: UpstreamSnapshot;
-  readonly model: UpstreamModel;
-  readonly url: string;
-  readonly headers: HttpHeaders;
-  readonly connectionKey: string;
-} & PickTypedSpec<ExtraNeeds>;
-
 export interface SendOpenAIResponsesWebSocketStageOptions<
   ExtraNeeds extends TypedKeySpec = Record<never, never>,
 > {
   readonly name?: string;
   readonly needs?: ExtraNeeds;
-  readonly resolveScopeKey: (input: OpenAIResponsesWebSocketScopeInput<ExtraNeeds>) => string;
   readonly build: (input: OpenAIResponsesWebSocketBuildInput<ExtraNeeds>) => OpenAIResponsesWebSocketRequest;
   readonly resolveMaxMessageBytes?: (responseHeaders: HttpHeaderLines) => number | null;
   /**
@@ -143,7 +105,7 @@ export interface SendOpenAIResponsesWebSocketStageOptions<
    * emitting it into the Responses stream.
    */
   readonly createControlEventHandler?: (
-    input: OpenAIResponsesWebSocketControlInput<ExtraNeeds>,
+    input: { readonly upstream: UpstreamSnapshot },
     scope: StageScope<UpstreamServices>,
   ) => WebSocketControlEventHandler | null;
   /**
@@ -155,141 +117,6 @@ export interface SendOpenAIResponsesWebSocketStageOptions<
   readonly supportsGracefulInterrupt?: boolean;
 }
 
-const isTerminalFrameEvent = (event: Record<string, unknown>): boolean =>
-  event.type === 'error'
-  || (typeof event.type === 'string' && isOpenAIResponsesTerminalEvent(event as unknown as OpenAIResponsesStreamEventEx));
-
-const extractUpstreamResponseId = (event: Record<string, unknown>): string | null => {
-  if (!isJsonObject(event.response)) return null;
-  return typeof event.response.id === 'string' && event.response.id.length > 0
-    ? event.response.id
-    : null;
-};
-
-const extractJsonRecordHeaders = (value: unknown): [string, string][] => {
-  if (!isJsonObject(value)) return [];
-  const out: [string, string][] = [];
-  for (const [key, raw] of Object.entries(value)) {
-    if (typeof raw === 'string') {
-      out.push([key, raw]);
-    } else if (typeof raw === 'number' || typeof raw === 'boolean') {
-      out.push([key, String(raw)]);
-    } else if (Array.isArray(raw)) {
-      for (const item of raw) {
-        if (typeof item === 'string') out.push([key, item]);
-      }
-    }
-  }
-  return out;
-};
-
-const inferErrorStatusFromCode = (code: string | null): number | null => {
-  if (code === null) return null;
-  if (
-    code === 'previous_response_not_found'
-    || code === 'websocket_connection_limit_reached'
-    || code === 'websocket_message_too_large'
-    || code === 'invalid_request_error'
-    || code === 'unsupported_parameter'
-  ) {
-    return 400;
-  }
-  if (code === 'rate_limit_exceeded') return 429;
-  return null;
-};
-
-const parsePreStreamErrorFrame = (
-  parsed: Record<string, unknown>,
-  rawText: string,
-): {
-  readonly head: HttpResponseHead;
-  readonly body: BufferedHttpBody;
-  readonly captureText: string;
-} => {
-  const nestedError = isJsonObject(parsed.error) ? parsed.error : null;
-  const code = typeof nestedError?.code === 'string'
-    ? nestedError.code
-    : typeof parsed.code === 'string'
-      ? parsed.code
-      : null;
-
-  const rawStatus = typeof parsed.status === 'number'
-    ? parsed.status
-    : typeof parsed.status_code === 'number'
-      ? parsed.status_code
-      : null;
-  const status = rawStatus !== null && Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599
-    ? rawStatus
-    : (inferErrorStatusFromCode(code) ?? 500);
-
-  const rawHeaders: [string, string][] = [
-    ...extractJsonRecordHeaders(parsed.headers),
-    ...extractJsonRecordHeaders(nestedError?.headers),
-  ];
-  const headers: HttpHeaders = setHeader(rawHeaders, 'content-type', 'application/json');
-
-  let normalizedObject: Record<string, unknown> = parsed;
-  let captureText = rawText;
-  if (nestedError !== null && typeof nestedError.message !== 'string') {
-    normalizedObject = {
-      ...parsed,
-      error: { ...nestedError, message: code ?? 'WebSocket request failed' },
-    };
-    captureText = JSON.stringify(normalizedObject);
-  } else if (nestedError === null && typeof parsed.message !== 'string') {
-    normalizedObject = {
-      ...parsed,
-      message: code ?? 'WebSocket request failed',
-    };
-    captureText = JSON.stringify(normalizedObject);
-  }
-
-  return {
-    head: { status, headers },
-    body: { kind: 'json', value: normalizedObject },
-    captureText,
-  };
-};
-
-const decodeOpenAIResponsesErrorBody = (
-  head: HttpResponseHead,
-  body: BufferedHttpBody,
-): Result<never, ProtocolOperationError<'openaiResponses'>> => {
-  const decoded = PROTOCOL_OPS.openaiResponses.decodeError?.(body) ?? null;
-  return decoded === null
-    ? rawError(head, body)
-    : protocolError(head.status, decoded.error, head.headers);
-};
-
-const handshakeHeadersForFirstTurn = (responseHeaders: HttpHeaderLines): HttpHeaders => {
-  const entries: HttpHeaderEntry[] = [];
-  for (const [name, value] of responseHeaders) {
-    if (UPGRADE_HANDSHAKE_STRIPPED_RESPONSE_HEADERS.has(name.toLowerCase())) continue;
-    entries.push([name, value]);
-  }
-  return entries;
-};
-
-const parseJsonObjectFrame = (
-  text: string,
-): Result<Record<string, unknown>, { readonly message: string; readonly cause?: unknown }> => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text) as unknown;
-  } catch (error) {
-    return err({
-      message: `Malformed upstream OpenAI Responses WebSocket JSON: ${text}`,
-      cause: error,
-    });
-  }
-  if (!isJsonObject(parsed)) {
-    return err({
-      message: 'Malformed upstream OpenAI Responses WebSocket JSON: expected JSON object',
-    });
-  }
-  return ok(parsed);
-};
-
 // Module-level stream wrapper isolates the streaming closure from `execute` so
 // request payloads remain eligible for GC as soon as the stage returns.
 // Parses each WebSocket text frame strictly once and feeds it straight into
@@ -297,7 +124,7 @@ const parseJsonObjectFrame = (
 const createOpenAIResponsesWebSocketEventStream = (
   scope: StageScope<UpstreamServices>,
   handle: OutboundWebSocketHandle,
-  reader: ReadableStreamDefaultReader<WebSocketClientMessage>,
+  reader: ReadableStreamDefaultReader<WebSocketMessage>,
   firstFrame: ParsedOpenAIResponsesEventFrame,
   firstIsTerminal: boolean,
   controlEventHandler: WebSocketControlEventHandler | null,
@@ -428,7 +255,7 @@ const createOpenAIResponsesWebSocketEventStream = (
         yield ok(firstFrame);
 
         while (true) {
-          let step: ReadableStreamReadResult<WebSocketClientMessage>;
+          let step: ReadableStreamReadResult<WebSocketMessage>;
           try {
             step = await reader.read();
           } catch (error) {
@@ -541,7 +368,7 @@ const createOpenAIResponsesWebSocketEventStream = (
             }
           }
 
-          if (controlEventHandler?.(parsed, message.text) === true) continue;
+          if (controlEventHandler?.(parsed) === true) continue;
 
           if (recorder !== undefined) {
             recorder.recordChunk(utf8Encoder.encode(`${message.text}\n`));
@@ -593,10 +420,10 @@ const createOpenAIResponsesWebSocketEventStream = (
 };
 
 const readFirstMessageWithAbort = async (
-  reader: ReadableStreamDefaultReader<WebSocketClientMessage>,
+  reader: ReadableStreamDefaultReader<WebSocketMessage>,
   handle: OutboundWebSocketHandle,
   signal: AbortSignal,
-): Promise<ReadableStreamReadResult<WebSocketClientMessage>> => {
+): Promise<ReadableStreamReadResult<WebSocketMessage>> => {
   if (signal.aborted) {
     throw signal.reason ?? new DOMException('Aborted', 'AbortError');
   }
@@ -616,6 +443,7 @@ type SendOpenAIResponsesWebSocketBaseNeeds = {
   readonly model: RequiredSlot<UpstreamModel>;
   readonly payload: RequiredSlot<CanonicalOpenAIResponsesPayload<TextValue>>;
   readonly 'outbound.http.headers': OptionalSlot<HttpHeaders>;
+  readonly 'outbound.ws.connectionKey': RequiredSlot<string>;
 };
 
 // Protocol-owned OpenAI Responses WebSocket turn terminal.
@@ -635,6 +463,7 @@ export const createSendOpenAIResponsesWebSocketStage = <
     model: required<UpstreamModel>(),
     payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     'outbound.http.headers': optional<HttpHeaders>(),
+    'outbound.ws.connectionKey': required<string>(),
   } as unknown as SendOpenAIResponsesWebSocketBaseNeeds;
   const needs = (options.needs === undefined
     ? baseNeeds
@@ -663,6 +492,7 @@ export const createSendOpenAIResponsesWebSocketStage = <
       const model = reqRecord.model as UpstreamModel;
       const payload = reqRecord.payload as CanonicalOpenAIResponsesPayload<TextValue>;
       const inboundHeaders = (reqRecord['outbound.http.headers'] as HttpHeaders | undefined) ?? [];
+      const connectionKey = reqRecord['outbound.ws.connectionKey'] as string;
 
       const extraFields: Record<string, unknown> = {};
       for (const key of extraNeedKeys) {
@@ -670,13 +500,6 @@ export const createSendOpenAIResponsesWebSocketStage = <
           extraFields[key] = reqRecord[key];
         }
       }
-
-      const scopeKey = options.resolveScopeKey({
-        upstream,
-        model,
-        ...extraFields,
-      } as OpenAIResponsesWebSocketScopeInput<ExtraNeeds>);
-      const connectionKey = openAIResponsesWebSocketConnectionKey(upstream, scopeKey);
 
       const built = options.build({
         upstream,
@@ -687,17 +510,7 @@ export const createSendOpenAIResponsesWebSocketStage = <
       } as OpenAIResponsesWebSocketBuildInput<ExtraNeeds>);
       const { url, headers, message: messageBody } = built;
 
-      const controlEventHandler = options.createControlEventHandler?.(
-        {
-          upstream,
-          model,
-          url,
-          headers,
-          connectionKey,
-          ...extraFields,
-        } as OpenAIResponsesWebSocketControlInput<ExtraNeeds>,
-        scope,
-      ) ?? null;
+      const controlEventHandler = options.createControlEventHandler?.({ upstream }, scope) ?? null;
 
       const serialized = serializeHttpRequestBody(messageBody, headers, scope.services.fileStore);
       if (serialized.body === undefined) {
@@ -875,7 +688,7 @@ export const createSendOpenAIResponsesWebSocketStage = <
 
       try {
         while (true) {
-          let step: ReadableStreamReadResult<WebSocketClientMessage>;
+          let step: ReadableStreamReadResult<WebSocketMessage>;
           try {
             step = await readFirstMessageWithAbort(reader, handle, scope.signal);
           } catch (error) {
@@ -980,13 +793,12 @@ export const createSendOpenAIResponsesWebSocketStage = <
             };
           }
 
-          if (controlEventHandler?.(parsed, message.text) === true) {
+          if (controlEventHandler?.(parsed) === true) {
             continue;
           }
 
-          // First protocol stream event arrived: commit turn ownership of the
-          // socket and transfer `reader` custody into the event stream.
-          handle.markTurnActive();
+          // First protocol stream event arrived: transfer `reader` custody
+          // into the event stream.
           const head: HttpResponseHead = {
             status: 200,
             headers: handle.reused

@@ -1210,47 +1210,71 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     const connectionKey = JSON.stringify([upstream.id, upstream.version, scopeKey]);
     const egress = createInMemoryWsService();
 
-    const makeArmTerminal = (transport: 'ws' | 'http') =>
-      defineTerminal({
-        name: `test:branch:${transport}`,
-        request: {
-          payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-        },
-        response: {
-          response: required<ProtocolOperationResult<'openaiResponses'>>(),
-        },
-        execute: async (req, scope) => {
-          const index = calls.length;
-          calls.push({ transport, payload: structuredClone(req.payload) });
-          if (transport === 'ws') {
-            egress.activateSocket(connectionKey);
-          }
-          const handled = transport === 'ws' ? options.onWs(req.payload, index) : options.onHttp(req.payload, index);
-          if (handled.kind === 'error') {
-            return { response: err(handled.error) };
-          }
-          const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
-            for (const event of handled.events) yield ok(event);
-          })());
-          return {
-            response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
-          };
-        },
-      });
+    const runArm = (
+      transport: 'ws' | 'http',
+      payload: CanonicalOpenAIResponsesPayload<TextValue>,
+      scope: Parameters<typeof createStream>[0],
+    ) => {
+      const index = calls.length;
+      calls.push({ transport, payload: structuredClone(payload) });
+      const handled = transport === 'ws' ? options.onWs(payload, index) : options.onHttp(payload, index);
+      if (handled.kind === 'error') {
+        return { response: err(handled.error) };
+      }
+      const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+        for (const event of handled.events) yield ok(event);
+      })());
+      return {
+        response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
+      };
+    };
 
     const wsSub = compose({
       name: 'test:branch:ws-sub',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-      request: { upstream: required, model: required, payload: required, action: required },
+      request: {
+        upstream: required,
+        model: required,
+        payload: required,
+        action: required,
+        'outbound.ws.connectionKey': required,
+      },
       response: { response: required },
-      stages: [makeArmTerminal('ws')],
+      stages: [
+        defineTerminal({
+          name: 'test:branch:ws',
+          request: {
+            payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+            'outbound.ws.connectionKey': required<string>(),
+          },
+          response: {
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
+          },
+          execute: async (req, scope) => {
+            expect(req['outbound.ws.connectionKey']).toBe(connectionKey);
+            egress.activateSocket(req['outbound.ws.connectionKey']);
+            return runArm('ws', req.payload, scope);
+          },
+        }),
+      ],
     });
     const httpSub = compose({
       name: 'test:branch:http-sub',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: { upstream: required, model: required, payload: required, action: required },
       response: { response: required },
-      stages: [makeArmTerminal('http')],
+      stages: [
+        defineTerminal({
+          name: 'test:branch:http',
+          request: {
+            payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+          },
+          response: {
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
+          },
+          execute: async (req, scope) => runArm('http', req.payload, scope),
+        }),
+      ],
     });
 
     const pipeline = compose({

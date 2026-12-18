@@ -3,8 +3,6 @@ import {
   createGatewayServices,
   createOutboundWebSocketSlot,
   toOwnedBytes,
-  wsBinaryMessage,
-  wsTextMessage,
   type GatewayWebSocketServices,
   type InboundWebSocketRequest,
   type InboundWebSocketResponse,
@@ -26,6 +24,7 @@ import {
   type WebSocketSocket,
 } from '@floway-dev/gateway-runtime';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
+import { toWebSocketMessage } from '@floway-dev/http';
 import {
   createHostScope,
   createStream,
@@ -36,15 +35,6 @@ import {
   type Result,
   type StreamReader,
 } from '@floway-dev/pipeline';
-
-const rawDataToWebSocketMessage = (data: unknown): WebSocketMessage => {
-  if (typeof data === 'string') return wsTextMessage(data);
-  if (data instanceof ArrayBuffer) return wsBinaryMessage(new Uint8Array(data));
-  if (ArrayBuffer.isView(data)) {
-    return wsBinaryMessage(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-  }
-  throw new TypeError(`Unsupported WebSocket message data: ${typeof data}`);
-};
 
 // Protocol-agnostic WebSocket host: one upgrade maps to one `host.run(...)`
 // call returning handshake headers and the outbound message stream on
@@ -99,7 +89,6 @@ export const servePipelineWebSocket = async (
     webSocketDialer: upstream => connectionDialFactory.webSocketDialer(upstream),
   });
   const connectionLocalWebSearch = createLocalWebSearchService({ repo: bindings.repo });
-  let pendingTurnReconcile: (() => Promise<void>) | null = null;
 
   // Connection-scoped lifecycle promise registered once while the 101 fetch
   // handler is active so Cloudflare Workers waitUntil survives after upgrade.
@@ -136,7 +125,6 @@ export const servePipelineWebSocket = async (
     closed = true;
     inboundChannel.close();
     connectionAbortController.abort();
-    pendingTurnReconcile = null;
     void connectionOutboundWebSocket.closeAll();
     if (resolveSocketReady !== null) {
       const resolve = resolveSocketReady;
@@ -179,8 +167,6 @@ export const servePipelineWebSocket = async (
               dumpBroker: bindings.dumpBroker,
             },
           );
-      const turnOutboundWs = connectionOutboundWebSocket.createTurnView();
-      pendingTurnReconcile = turnOutboundWs.reconcile;
       return createGatewayServices({
         auth,
         startedAt,
@@ -188,17 +174,11 @@ export const servePipelineWebSocket = async (
         bindings,
         dump,
         sharedProxyCatalog: connectionProxyCatalog,
-        ws: turnOutboundWs.service,
+        ws: connectionOutboundWebSocket.service,
+        wsDispatch: connectionOutboundWebSocket.dispatch,
         ...(gracefulInterrupt !== undefined ? { gracefulInterrupt } : {}),
         localWebSearch: connectionLocalWebSearch,
       });
-    },
-    finishTurn: async ({ dispatchedUpstream }) => {
-      const reconcile = pendingTurnReconcile;
-      pendingTurnReconcile = null;
-      if (dispatchedUpstream && reconcile !== null) {
-        await reconcile();
-      }
     },
     persistTurnDump: (dump, status, headers = []) => {
       const task = (async () => {
@@ -308,7 +288,7 @@ export const servePipelineWebSocket = async (
     onMessage: (event, socket) => {
       bindSocket(socket);
       if (closed) return;
-      inboundChannel.push(rawDataToWebSocketMessage(event.data));
+      inboundChannel.push(toWebSocketMessage(event.data));
     },
     onClose: () => {
       closeConnection();

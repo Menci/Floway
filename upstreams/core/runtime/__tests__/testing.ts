@@ -18,8 +18,8 @@ import {
   readReplayableBody,
   type HttpHeaderLines,
   type WebSocketClientConnection,
-  type WebSocketClientMessage,
   type WebSocketCloseInfo,
+  type WebSocketMessage,
 } from '@floway-dev/http';
 import type { ExternalBlobRef } from '@floway-dev/json-shared';
 import { unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
@@ -227,7 +227,6 @@ export const createTestWebSocketService = (options: {
           connectionKey: entry.connectionKey,
           generation: entry.generation,
           reused: true,
-          markTurnActive: () => {},
           discard: async () => {
             if (active?.generation === entry.generation) active = null;
             await entry.connection.close();
@@ -249,7 +248,7 @@ export const createTestWebSocketService = (options: {
       dials.push(attempt);
       await options.onDial?.(attempt);
 
-      let controller!: ReadableStreamDefaultController<WebSocketClientMessage>;
+      let controller!: ReadableStreamDefaultController<WebSocketMessage>;
       let open = true;
       let closeInfo: WebSocketCloseInfo | null = null;
       let resolveClosed!: (info: WebSocketCloseInfo) => void;
@@ -269,7 +268,7 @@ export const createTestWebSocketService = (options: {
 
       const connection: WebSocketClientConnection = {
         responseHeaders: options.responseHeaders ?? [],
-        readable: new ReadableStream<WebSocketClientMessage>({ start(c) { controller = c; } }),
+        readable: new ReadableStream<WebSocketMessage>({ start(c) { controller = c; } }),
         async sendText(payload) {
           if (!open) throw new Error('WebSocket closed');
           const text = typeof payload === 'string'
@@ -297,7 +296,6 @@ export const createTestWebSocketService = (options: {
         connectionKey: input.connectionKey,
         generation,
         reused: false,
-        markTurnActive: () => {},
         discard: async () => {
           if (active?.generation === generation) active = null;
           await connection.close();

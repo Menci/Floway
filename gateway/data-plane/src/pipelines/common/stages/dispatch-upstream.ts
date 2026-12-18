@@ -108,6 +108,7 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
       },
     }),
     execute: async (req, scope) => {
+      let res: UpstreamDispatchTestResponse<Op>;
       if (testOverrides !== null) {
         const handler = testOverrides.get(req.upstream.kind)?.[op] as
           | UpstreamDispatchTestHandler<Op>
@@ -115,17 +116,24 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
         if (handler === undefined) {
           return { response: options.unsupportedUpstreamError(req.upstream.kind) };
         }
-        const res = await handler(req as UpstreamDispatchTestRequest<Op>, scope);
-        if (!res.response.ok) {
-          scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
+        await scope.services.wsDispatch?.prepareForDispatch({
+          upstreamId: req.upstream.id,
+          upstreamVersion: req.upstream.version,
+          op,
+        });
+        res = await handler(req as UpstreamDispatchTestRequest<Op>, scope);
+      } else {
+        const target = scope.to[req.upstream.kind];
+        if (target === undefined) {
+          return { response: options.unsupportedUpstreamError(req.upstream.kind) };
         }
-        return res;
+        await scope.services.wsDispatch?.prepareForDispatch({
+          upstreamId: req.upstream.id,
+          upstreamVersion: req.upstream.version,
+          op,
+        });
+        res = await target(req);
       }
-      const target = scope.to[req.upstream.kind];
-      if (target === undefined) {
-        return { response: options.unsupportedUpstreamError(req.upstream.kind) };
-      }
-      const res = await target(req);
       if (!res.response.ok) {
         scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
       }
