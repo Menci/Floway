@@ -1,9 +1,7 @@
 import type { InfoButtonProps } from '@fluentui/react-components';
 
 import { Switch } from './fluent-form-controls';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { InfoButton } = fluentComponents;
+import { InfoButton } from '@floway-dev/web-winui';
 
 // A switch with an optional info popover. The info button sits outside the
 // Switch rather than inside its label, because a Switch injects `htmlFor` into

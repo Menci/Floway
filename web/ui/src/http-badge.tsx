@@ -1,9 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { StatusBadge, type BadgeTone } from './status-badge';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles } = fluentComponents;
+import { makeStyles } from '@floway-dev/web-winui';
 
 // Monospace, but at the badge's own Caption size: the app's mono ramp shrinks a
 // pixel to sit inside prose, and a badge label has none beside it. The width

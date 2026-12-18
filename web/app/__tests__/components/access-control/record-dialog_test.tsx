@@ -61,6 +61,7 @@ test('new records start at the root slash and reject an incomplete scope inline'
   expect(screen.getByRole('group', { name: i18n.t('permissions.fields.scope') }).textContent).toBe('/');
   expect(screen.getByRole<HTMLInputElement>('combobox', { name: i18n.t('permissions.fields.principal') }).value).toBe('alice');
   expect(screen.queryByText(i18n.t('permissions.scope.kinds.upstream'))).toBeNull();
+  expect(screen.queryByRole('textbox', { name: 'JSON', hidden: true })).toBeNull();
 
   await act(async () => { screen.getByRole('button', { name: i18n.t('permissions.actions.save') }).click(); });
 
@@ -104,7 +105,7 @@ test('opening and switching scope renders final inherited permission fields imme
   observer.observe(screen.getByRole('dialog'), { childList: true, subtree: true, attributes: true });
 
   fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'JSON' }), { target: { value: JSON.stringify({ kind: 'groups' }) } });
+  fireEvent.change(await screen.findByRole('textbox', { name: 'JSON' }), { target: { value: JSON.stringify({ kind: 'groups' }) } });
   observer.disconnect();
 
   expect(fields()).toEqual(['Permission.View']);
@@ -119,7 +120,7 @@ test('maps invalid scope JSON, invalid scope objects, and invalid model regexes 
   await renderDialog({ record });
 
   fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
-  const jsonInput = screen.getByRole('textbox', { name: 'JSON' });
+  const jsonInput = await screen.findByRole('textbox', { name: 'JSON' });
   const save = screen.getByRole('button', { name: i18n.t('permissions.actions.save') });
 
   fireEvent.change(jsonInput, { target: { value: '{not json' } });
@@ -148,7 +149,10 @@ test.each(['Visual', 'JSON'])('locks the complete %s form through a save and res
   let finish!: (response: Response) => void;
   vi.stubGlobal('fetch', vi.fn(async () => await new Promise<Response>(resolve => { finish = resolve; })));
   await renderDialog({ record });
-  if (mode === 'JSON') fireEvent.click(screen.getByRole('tab', { name: mode }));
+  if (mode === 'JSON') {
+    fireEvent.click(screen.getByRole('tab', { name: mode }));
+    await screen.findByRole('textbox', { name: 'JSON' });
+  }
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save rule' })); });
   const principal = screen.getByRole<HTMLInputElement>('combobox', { name: 'Applies to' });
   expect(principal.disabled).toBe(true);

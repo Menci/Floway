@@ -19,9 +19,7 @@ import { useEditorTranslation } from './use-editor-t';
 import { supportedLanguages, type SupportedLanguage } from '@floway-dev/web-i18n';
 import { copyToClipboard, Textarea } from '@floway-dev/web-ui';
 import { ScrollArea, useScrollAreaHost } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Label, Tooltip, mergeClasses, useMergedRefs } = fluentComponents;
+import { Button, Label, Tooltip, mergeClasses, useMergedRefs } from '@floway-dev/web-winui';
 
 function CandidateKeyListbox({
   activeKey,

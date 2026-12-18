@@ -1,21 +1,14 @@
+import {
+  PAGE_LEAVE_ANIMATION,
+  SLIDE_BACK_LEAVE_ANIMATION,
+  SLIDE_FORWARD_LEAVE_ANIMATION,
+} from './motion';
+
 // WinUI 3 page transitions drawn over leaving and arriving frames stacked in
 // one grid cell: EntranceNavigationTransitionInfo (top-level NavigationView
 // page refresh) and SlideNavigationTransitionInfo (horizontal FromRight / back).
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/phone/lib/ThemeTransitions.cpp#L1543-L1594
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/phone/lib/ThemeTransitions.cpp#L3141-L3247
-
-// The leave-leg animation names that own how long each outgoing frame stays
-// mounted: web/app/src/components/page-frames.tsx drops a leaving frame when
-// its own leave animation finishes.
-export const PAGE_LEAVE_ANIMATION = 'floway-page-leave';
-export const SLIDE_FORWARD_LEAVE_ANIMATION = 'floway-slide-forward-leave';
-export const SLIDE_BACK_LEAVE_ANIMATION = 'floway-slide-back-leave';
-
-export const PAGE_LEAVE_ANIMATIONS = new Set<string>([
-  PAGE_LEAVE_ANIMATION,
-  SLIDE_FORWARD_LEAVE_ANIMATION,
-  SLIDE_BACK_LEAVE_ANIMATION,
-]);
 
 export const pageTransitionCss = `
   /* EntranceNavigationTransitionInfo: strictly sequential so the entering

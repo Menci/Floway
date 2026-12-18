@@ -5,9 +5,7 @@ import { highlight, prismTokenStyles } from './prism';
 import { ScrollArea } from './scroll-area';
 import { useTranslation } from './translation';
 import { copyOutcomeIcon, useCopyLabel, type CopyOutcome } from './use-copy-to-clipboard';
-import { fluentComponents, monoTextStyle } from '@floway-dev/web-winui';
-
-const { Button, makeStyles, mergeClasses } = fluentComponents;
+import { Button, makeStyles, mergeClasses, monoTextStyle } from '@floway-dev/web-winui';
 
 // The two fills come from the Expander, WinUI's one surface that stacks a strip
 // above a content region in a single frame. Deliberately not the Expander's own
@@ -64,15 +62,10 @@ const useStyles = makeStyles({
     padding: '12px',
     tabSize: '2',
   },
-  // Prism marks one token "table", which the utility sheet would otherwise lay
-  // out as a table.
   // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L5
   // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L209
   code: {
     ...prismTokenStyles,
-    '& .token.table': {
-      display: 'inline',
-    },
     color: 'var(--winui-text-fill-primary)',
     whiteSpace: 'pre',
   },
@@ -98,8 +91,8 @@ export function CodeBlock({ code, collapsed = false, copyOutcome, disabled = fal
   const styles = useStyles();
   const copyLabel = useCopyLabel();
   const highlighted = useMemo(
-    () => highlight(code, language),
-    [code, language],
+    () => (collapsed ? '' : highlight(code, language)),
+    [code, collapsed, language],
   );
 
   return (

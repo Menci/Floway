@@ -3,10 +3,9 @@ import { useState } from 'react';
 import { expect, test } from 'vitest';
 
 import { TagCombobox } from '../src/tag-combobox';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { Tag } from '@floway-dev/web-winui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-const { Tag } = fluentComponents;
 const options = ['Alpha', 'Beta', 'Gamma'].map(label => ({ label, value: label }));
 
 function Picker() {

@@ -1,9 +1,7 @@
 import type { CSSProperties } from 'react';
 
 import { alphaColor, blendHex, readableTone } from '@floway-dev/web-lib';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles } = fluentComponents;
+import { makeStyles } from '@floway-dev/web-winui';
 
 /** A hue that reads the same in both schemes, or one stated per scheme. */
 export type BadgeHue = string | { light: string; dark: string };

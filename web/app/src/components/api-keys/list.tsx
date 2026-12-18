@@ -19,9 +19,7 @@ import {
   useRouteAddress,
   type ClipboardCopy,
 } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Button,
   Menu,
   MenuItem,
@@ -32,7 +30,7 @@ const {
   Tooltip,
   makeStyles,
   mergeClasses,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 const RELATIVE_REFRESH_MS = 30_000;
 

@@ -1,9 +1,10 @@
-import * as monaco from 'monaco-editor';
+import 'monaco-editor/languages/definitions/yaml/register';
 import { configureMonacoYaml } from 'monaco-yaml';
 import { useEffect, useRef } from 'react';
 
 import YamlWorker from './models-yaml.worker.ts?worker';
 import { DARK_SCHEME_QUERY, useMediaQuery } from '@floway-dev/web-lib';
+import * as monaco from '@floway-dev/web-ui/monaco';
 import { registerMonacoWorker } from '@floway-dev/web-ui/monaco-workers';
 import { monoEditorFont } from '@floway-dev/web-winui';
 

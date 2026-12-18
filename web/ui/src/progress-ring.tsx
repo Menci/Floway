@@ -1,6 +1,4 @@
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles, mergeClasses } = fluentComponents;
+import { makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 // WinUI's ProgressRing in its determinate state. The arc paints
 // ProgressRingForegroundThemeBrush -- AccentFillColorDefaultBrush in the light

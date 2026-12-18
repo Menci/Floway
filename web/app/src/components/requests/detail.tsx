@@ -13,11 +13,17 @@ import type { DumpRecord, DumpResponseBody } from '@floway-dev/gateway-contracts
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration } from '@floway-dev/web-lib';
 import { DialogShell, EmptyStateLine, Dropdown, HttpMethodBadge, HttpStatusBadge, TIGHT_STACK_CLASS, TWO_COLUMN_FORM_CLASS, OutcomeMessageBar, PANEL_BAND_CLASS, TooltipIconButton, copyOutcomeIcon, useCopyLabel, useCopyToClipboard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
+import {
+  Button,
+  DialogActions,
+  DialogTitle,
+  Option,
+  Spinner,
+  Text,
+  Tooltip,
+} from '@floway-dev/web-winui';
 
 const BodyEditor = lazy(() => import('@floway-dev/web-ui/body-editor'));
-const { Button, DialogActions, DialogTitle, Option, Spinner, Text, Tooltip } = fluentComponents;
-
 type Source = 'request' | 'upstreamRequest' | 'upstreamResponse' | 'response';
 
 function CopyButton({ text }: { text: string }) {
@@ -62,18 +68,29 @@ export function RequestDetailPanel({ collected, upstreamCollected, error, record
   if (!shown.recordId) return <EmptyStateLine className="p-4">{t('requests.selectPrompt')}</EmptyStateLine>;
   if (shown.error) return <OutcomeMessageBar className="!m-4">{shown.error}</OutcomeMessageBar>;
   if (!shown.record) return null;
-  return <RecordDetail key={shown.record.meta.id} record={shown.record} collected={shown.collected} upstreamCollected={shown.upstreamCollected} />;
+  return <RecordDetail record={shown.record} collected={shown.collected} upstreamCollected={shown.upstreamCollected} />;
 }
 
 function RecordDetail({ record, collected, upstreamCollected }: { record: DumpRecord; collected: CollectedStream | null; upstreamCollected: CollectedStream | null }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const upstreamRegistration = useUpstreamWebRegistration(record.meta.upstream?.kind ?? null);
+  const exchanges = record.capture?.exchanges ?? [];
+  const defaultIndex = Math.max(0, exchanges.length - 1);
+  // Keep RecordDetail mounted across record switches so BodyEditor reuses its
+  // Monaco instance; reset per-record view state synchronously on id change.
+  const [prevRecordId, setPrevRecordId] = useState(record.meta.id);
   const [source, setSource] = useState<Source>('response');
   const [view, setView] = useState('collected');
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const exchanges = record.capture?.exchanges ?? [];
-  const [index, setIndex] = useState(Math.max(0, exchanges.length - 1));
+  const [index, setIndex] = useState(defaultIndex);
+  if (prevRecordId !== record.meta.id) {
+    setPrevRecordId(record.meta.id);
+    setSource('response');
+    setView('collected');
+    setDetailsOpen(false);
+    setIndex(defaultIndex);
+  }
   const upstream = source === 'upstreamRequest' || source === 'upstreamResponse';
   const request = source === 'request' || source === 'upstreamRequest';
   const exchange = upstream ? exchanges[index] : undefined;
@@ -152,7 +169,7 @@ function RecordDetail({ record, collected, upstreamCollected }: { record: DumpRe
     </div>
     <div className="flex-1 min-h-0">
       {view === 'events' && body.type === 'stream'
-        ? <EventList key={`${source}-${index}`} events={body.events} kind={kind} toolbarStart={toolbar} />
+        ? <EventList key={`${record.meta.id}-${source}-${index}`} events={body.events} kind={kind} toolbarStart={toolbar} />
         : <Suspense fallback={<Spinner />}><BodyEditor
             text={displayed.text} json={displayed.isJson} label={labels[source]}
             emptyText={upstream && !exchange && !legacy ? t('requests.noUpstreamCapture') : t('requests.emptyBody')}
@@ -183,7 +200,7 @@ function RecordDetail({ record, collected, upstreamCollected }: { record: DumpRe
       )}
       {upstream && !exchange && !legacy && <EmptyStateLine>{t('requests.noUpstreamCapture')}</EmptyStateLine>}
       <div className="flex items-center justify-between gap-2"><Text weight="semibold">{t('requests.headers', { count: String(headers.length) })}</Text><CopyButton text={redactHeaderPairs(headers).map(([name, value]) => `${name}: ${value}`).join('\n')} /></div>
-      <HeaderTable key={`${source}-${index}`} headers={headers} revealable={!upstream} />
+      <HeaderTable key={`${record.meta.id}-${source}-${index}`} headers={headers} revealable={!upstream} />
     </DialogShell>
   </div>;
 }

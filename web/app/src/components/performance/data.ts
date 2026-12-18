@@ -123,10 +123,10 @@ const addCount = (previous: number, delta: number): number => {
   return count;
 };
 
-const addHistogram = (accumulator: HistogramBucket[], delta: readonly HistogramBucket[]): void => {
+const addHistogram = (accumulator: Map<number, HistogramBucket>, delta: readonly HistogramBucket[]): void => {
   for (const bucket of delta) {
-    const existing = accumulator.find(value => value.lower === bucket.lower);
-    if (existing === undefined) accumulator.push({ ...bucket });
+    const existing = accumulator.get(bucket.lower);
+    if (existing === undefined) accumulator.set(bucket.lower, { ...bucket });
     else {
       if (existing.upper !== bucket.upper) throw new Error('Performance slices disagree on histogram bounds');
       existing.count = addCount(existing.count, bucket.count);
@@ -144,16 +144,22 @@ const compareKeyGroup = (left: string, right: string, keyNames: ReadonlyMap<stri
   );
 };
 
+type AccumulatedRow = Counters & {
+  bucket: string;
+  ttft: Map<number, HistogramBucket>;
+  tpot: Map<number, HistogramBucket>;
+};
+
 const sumDecodedRows = (
   items: Iterable<{ bucket: string; row: DecodedRow }>,
   keyNames?: ReadonlyMap<string, string>,
 ): PerformanceDisplayRecord[] => {
-  const sums = new Map<string, DecodedRow & { bucket: string }>();
+  const sums = new Map<string, AccumulatedRow>();
   for (const { bucket, row } of items) {
-    const key = JSON.stringify([bucket, row.group]);
+    const key = `${bucket}\0${row.group}`;
     let target = sums.get(key);
     if (target === undefined) {
-      target = { bucket, group: row.group, requests: 0, errors: 0, ttftSamples: 0, tpotSamples: 0, neutral: 0, ttft: [], tpot: [] };
+      target = { bucket, group: row.group, requests: 0, errors: 0, ttftSamples: 0, tpotSamples: 0, neutral: 0, ttft: new Map(), tpot: new Map() };
       sums.set(key, target);
     }
     target.requests = addCount(target.requests, row.requests);
@@ -164,11 +170,19 @@ const sumDecodedRows = (
     addHistogram(target.ttft, row.ttft);
     addHistogram(target.tpot, row.tpot);
   }
-  return [...sums.values()].map(({ ttft, tpot, ...counters }) => ({
-    ...counters,
-    ttftMsP50: percentileFromBuckets(ttft, 0.5), ttftMsP95: percentileFromBuckets(ttft, 0.95), ttftMsP99: percentileFromBuckets(ttft, 0.99),
-    tpotUsP50: percentileFromBuckets(tpot, 0.5), tpotUsP95: percentileFromBuckets(tpot, 0.95), tpotUsP99: percentileFromBuckets(tpot, 0.99),
-  })).sort((a, b) => a.bucket.localeCompare(b.bucket) || (
+  return [...sums.values()].map(({ ttft, tpot, ...counters }) => {
+    const ttftBuckets = [...ttft.values()];
+    const tpotBuckets = [...tpot.values()];
+    return {
+      ...counters,
+      ttftMsP50: percentileFromBuckets(ttftBuckets, 0.5),
+      ttftMsP95: percentileFromBuckets(ttftBuckets, 0.95),
+      ttftMsP99: percentileFromBuckets(ttftBuckets, 0.99),
+      tpotUsP50: percentileFromBuckets(tpotBuckets, 0.5),
+      tpotUsP95: percentileFromBuckets(tpotBuckets, 0.95),
+      tpotUsP99: percentileFromBuckets(tpotBuckets, 0.99),
+    };
+  }).sort((a, b) => a.bucket.localeCompare(b.bucket) || (
     keyNames !== undefined ? compareKeyGroup(a.group, b.group, keyNames) : a.group.localeCompare(b.group)
   ));
 };

@@ -1,9 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, type FocusEventHandler, type InputHTMLAttributes, type Ref } from 'react';
 
 import { highlight, prismTokenStyles } from './prism';
-import { fluentComponents, monoTextStyle } from '@floway-dev/web-winui';
-
-const { makeStyles, mergeClasses, shorthands, useFieldControlProps_unstable, useMergedRefs } = fluentComponents;
+import {
+  makeStyles,
+  mergeClasses,
+  shorthands,
+  useFieldControlProps_unstable,
+  useMergedRefs,
+  monoTextStyle,
+} from '@floway-dev/web-winui';
 
 // WinUI 3 TextBox surface with a Prism regex highlight layer aligned behind a
 // transparent native `<input>`. Both layers share identical monospace metrics

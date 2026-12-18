@@ -1,86 +1,11 @@
-import {
-  findCredential,
-  planLabel as claudeCodePlanLabel,
-  quotaWindows,
-  rateLimitedUntil,
-  WINDOW_MINUTES,
-  type ClaudeCodeRecord,
-} from './account';
-import claudeIconUrl from './assets/claude-color.svg?no-inline';
+import type { ClaudeCodeRecord } from './account';
 import { ClaudeCodeConfig } from './config-section';
-import { resolveUpstreamMetricDisplays } from '@floway-dev/upstream-claude-code-shared';
-import {
-  blockedSignal,
-  defineUpstreamWebRegistration,
-  meterDetail,
-  shortAccountId,
-  shownPercent,
-  windowLengthLabel,
-  type UpstreamSignal,
-} from '@floway-dev/upstream-web';
-
-const CLAUDE_CODE_METRIC_LABEL_KEYS = [
-  'monitoring.upstreams.series.extraUsage',
-  'monitoring.upstreams.series.namedRemaining',
-  'monitoring.upstreams.series.namedUsage',
-  'monitoring.upstreams.series.remaining',
-  'monitoring.upstreams.series.usage',
-] as const;
+import { claudeCodeWebMeta } from './meta';
+import { defineUpstreamWebRegistration } from '@floway-dev/upstream-web';
 
 export const claudeCodeWebRegistration = defineUpstreamWebRegistration<ClaudeCodeRecord>()({
-  kind: 'claude-code',
-  catalogMode: 'remote',
-  defaultName: 'Claude Code',
+  ...claudeCodeWebMeta,
+  // Stated literally alongside the spread because tools/plugin-sdk scans src/index.ts statically for displayName.
   displayName: 'Claude Code',
-  icon: { kind: 'svg', url: claudeIconUrl, maskSize: '80% 80%' },
-  isOAuth: true,
-  supportsUsageRefresh: true,
-  formatSummary: (record, t) => {
-    const account = record.config.accounts[0];
-    if (!account) return t('upstreamWeb.summary.noAccount');
-    return account.email ?? shortAccountId(account.accountUuid);
-  },
-  formatPlanLabel: record => {
-    const account = record.config.accounts[0];
-    return account ? claudeCodePlanLabel(account) : null;
-  },
-  buildSignals: (record, { locale, now, quotaDisplay, t }) => {
-    const lookup = findCredential(record);
-    const credential = lookup.kind === 'present' ? lookup.credential : null;
-    const windows: UpstreamSignal[] = quotaWindows(credential).map(row => {
-      const length = windowLengthLabel(WINDOW_MINUTES[row.key], locale);
-      // Anthropic reports the Sonnet allowance as a second window of the same
-      // length, so the model it covers is what tells the two apart.
-      const label = row.key === 'sevenDaySonnet' ? `${length} Sonnet` : length;
-      return {
-        key: row.key,
-        percent: row.percent,
-        value: shownPercent(t, row.percent, quotaDisplay),
-        label,
-        detail: meterDetail(t, label, row.percent, quotaDisplay, row.resetAt, row.fetchedAt, locale),
-      };
-    });
-
-    const until = rateLimitedUntil(credential?.quotaSnapshot, now);
-    return until === null ? windows : windows.concat(blockedSignal(until, t, locale, now));
-  },
-  usageRefreshRequirement: (_config, state) => ({
-    disabled: !state.accounts.some(account => account.tokenKind === 'oauth'),
-    hintKey: 'upstreamVendors.claude-code.usageRefreshRequirement',
-  }),
-  cloneForCopy: (_source, base) => ({
-    ...base,
-    kind: 'claude-code',
-    config: { accounts: [] },
-    state: { accounts: [] },
-  }),
-  prepareFormConfig: record => structuredClone(record.config),
-  validateForm: (values, mode, ctx) => {
-    if (mode === 'create' && values.config.accounts.length === 0) {
-      ctx.addIssue({ code: 'custom', message: 'upstreamWeb.editor.validation.credential', path: ['config'] });
-    }
-  },
-  resolveMetricDisplays: resolveUpstreamMetricDisplays,
-  metricLabelKeys: CLAUDE_CODE_METRIC_LABEL_KEYS,
   ConfigSection: ClaudeCodeConfig,
 });

@@ -1,11 +1,9 @@
 import type { FieldProps } from '@fluentui/react-components';
 import { describe, expect, it } from 'vitest';
 
-import { fluentComponents } from '../src/fluent';
+import { Field, Input } from '../src/fluent';
 import { fieldHorizontalRootAtom, fieldSuccessIconAtom } from '../src/winui/controls/field.css';
 import { renderInApp } from './testing/render';
-
-const { Field, Input } = fluentComponents;
 
 const renderField = (props: Partial<FieldProps>, selector: string) =>
   renderInApp(

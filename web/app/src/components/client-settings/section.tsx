@@ -16,9 +16,7 @@ import type {
   ResolvedClientSettings,
 } from '@floway-dev/gateway-contracts';
 import { OutcomeMessageBar, useOutcomeToasts } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button } = fluentComponents;
+import { Button } from '@floway-dev/web-winui';
 
 export function ClientSettingsSection({
   codexPreview,

@@ -1,20 +1,5 @@
 import { type RouteConfig, index, route } from '@react-router/dev/routes';
 
-import { LEGACY_REDIRECT_RULES } from './routes/legacy-redirects.ts';
-
-const legacyRedirectRoute = (path: string) =>
-  route(path, 'routes/legacy-redirects.tsx', { id: `routes/legacy-redirects-${path.replace(/[^\w]+/g, '-')}` });
-
-const rootLegacyRoutes = LEGACY_REDIRECT_RULES
-  .map(rule => rule.from)
-  .filter(path => !path.startsWith('/dashboard/'))
-  .map(path => legacyRedirectRoute(path.replace(/^\//, '')));
-
-const dashboardLegacyRoutes = LEGACY_REDIRECT_RULES
-  .map(rule => rule.from)
-  .filter(path => path.startsWith('/dashboard/'))
-  .map(path => legacyRedirectRoute(path.slice('/dashboard/'.length)));
-
 // The gallery renders every Fluent control the dashboard uses so the WinUI
 // layer can be judged in one place. It is scaffolding, not a product surface:
 // no navigation entry, no translations, and its copy is English placeholder
@@ -37,7 +22,7 @@ const developmentRoutes =
 
 export default [
   index('routes/home.tsx'),
-  ...rootLegacyRoutes,
+  route('login', 'routes/legacy-redirects.tsx', { id: 'routes/legacy-redirects-login' }),
   route('dashboard', 'routes/dashboard.tsx', [
     index('routes/dashboard-index.tsx'),
     route('playground', 'routes/dashboard-playground.tsx'),
@@ -65,7 +50,9 @@ export default [
     route('admin/backup-restore', 'routes/dashboard-admin-backup-restore.tsx'),
     route('admin/site-settings', 'routes/dashboard-admin-site-settings.tsx'),
     route('settings', 'routes/dashboard-settings.tsx'),
-    ...dashboardLegacyRoutes,
     ...developmentRoutes,
+    // Single catch-all under /dashboard: routes/legacy-redirects.tsx matches
+    // LEGACY_REDIRECT_RULES against the pathname and throws 404 on misses.
+    route('*', 'routes/legacy-redirects.tsx', { id: 'routes/dashboard-legacy-redirects' }),
   ]),
 ] satisfies RouteConfig;

@@ -20,23 +20,21 @@ import type {
 } from 'react';
 
 import { FieldClearIcon } from './field-clear-icon';
+import { MIN_WIDTH_CLASS } from './input';
 import { useScrollAreaHost } from './scroll-area';
 import { useTranslation } from './translation';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Button,
-  Checkbox: FluentCheckbox,
-  Combobox: FluentCombobox,
-  Dropdown: FluentDropdown,
-  Input: FluentInput,
+  Checkbox as FluentCheckbox,
+  Combobox as FluentCombobox,
+  Dropdown as FluentDropdown,
   Option,
-  Switch: FluentSwitch,
-  Textarea: FluentTextarea,
+  Switch as FluentSwitch,
+  Textarea as FluentTextarea,
   Tooltip,
   mergeClasses,
   useMergedRefs,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 // Read-only, as distinct from disabled: the setting is available, this operator
 // just does not set it. Fluent offers it only on a text field, so every control
@@ -55,12 +53,6 @@ interface ClearActionProp {
 // still states aria-readonly. A slot given in Fluent's shorthand form -- an
 // element or a string -- has no props to keep.
 const slotProps = <T,>(slot: T) => (typeof slot === 'object' && slot !== null ? slot : {});
-
-// Fluent's minimum width and the wrapped input's own `min-width: auto` form an
-// intrinsic floor that propagates up through every auto-sized grid track above
-// the control, so a field in a fluid column can push its layout wider than the
-// container. Zeroing both lets the column decide.
-const MIN_WIDTH_CLASS = '!min-w-[0px] [&_input]:!min-w-[0px]';
 
 // A select is only as wide as the value it currently shows, so clearing Fluent's
 // 250px leaves nothing under it. The floor is WinUI's own ComboBoxThemeMinWidth,
@@ -182,12 +174,6 @@ interface ListWidthProp {
 interface EmptyMessageProp {
   emptyMessage?: string | undefined;
 }
-
-export const Input = forwardRef<HTMLInputElement, ComponentProps<typeof FluentInput>>(
-  ({ className, ...props }, ref) => (
-    <FluentInput {...props} className={mergeClasses(className, MIN_WIDTH_CLASS)} ref={ref} />
-  ),
-) as typeof FluentInput;
 
 // WinUI carries one ComboBox style and no variant beside it, so Fluent's
 // underline, filled-darker and filled-lighter fills have nothing to be faithful

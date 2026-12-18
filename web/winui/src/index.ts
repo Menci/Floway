@@ -1,4 +1,4 @@
-export { fluentComponents } from './fluent';
+export * from './fluent';
 export {
   monoCss,
   monoEditorFont,
@@ -23,14 +23,15 @@ export {
   PAGE_ENTER_EASING,
   PAGE_ENTER_MS,
   PAGE_ENTER_OFFSET_PX,
+  PAGE_LEAVE_ANIMATIONS,
   REPOSITION_ANIMATION_MS,
   REPOSITION_EASING,
 } from './winui/motion';
 export { NavSelectionIndicator } from './winui/nav-selection-indicator';
-export { PAGE_LEAVE_ANIMATIONS } from './winui/page-transition.css';
 export {
   FloatingFreezeExemptContext,
   setFloatingSurfaceFreeze,
 } from './winui/floating-freeze';
 export { setOptionTextNormalizer } from './winui/option-text';
+export { EMPTY_THEME } from './winui/empty-theme';
 export { winuiDarkTheme, winuiLightTheme } from './winui/theme';

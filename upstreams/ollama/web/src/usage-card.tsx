@@ -9,9 +9,7 @@ import { createUpstreamApiClient, QuotaProgressRow, UpstreamKindIcon, useQuotaDi
 import { useLocale } from '@floway-dev/web-i18n';
 import { callApi, dateTime } from '@floway-dev/web-lib';
 import { OutcomeMessageBar, ResourceListActions, SECTION_STACK_CLASS, SectionHeader, StatusBadge, useRefresh } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { InfoLabel, Text } = fluentComponents;
+import { InfoLabel, Text } from '@floway-dev/web-winui';
 
 const ollamaApi = createUpstreamApiClient<OllamaControlPlaneRoutes>('ollama');
 type OllamaUsageRefresh = InferResponseType<typeof ollamaApi.usage.$post, 200>;

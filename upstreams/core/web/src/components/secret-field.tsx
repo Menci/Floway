@@ -5,9 +5,7 @@ import { Controller, useFormContext } from 'react-hook-form';
 import { useTranslation } from '../translation';
 import type { UpstreamEditorValues } from '../types';
 import { SecretInput, TooltipIconButton } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Field } = fluentComponents;
+import { Field } from '@floway-dev/web-winui';
 
 type ApiKeyConfigValues = UpstreamEditorValues<{ apiKey?: string | null }>;
 

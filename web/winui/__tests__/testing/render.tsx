@@ -1,10 +1,8 @@
 import { render } from '@testing-library/react';
 import type { PropsWithChildren, ReactNode } from 'react';
 
-import { fluentComponents } from '../../src/fluent';
+import { FluentProvider } from '../../src/fluent';
 import { winuiLightTheme } from '../../src/winui/theme';
-
-const { FluentProvider } = fluentComponents;
 
 const AppWrapper = ({ children }: PropsWithChildren) =>
   <FluentProvider theme={winuiLightTheme}>{children}</FluentProvider>;

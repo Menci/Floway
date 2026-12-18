@@ -2,9 +2,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { useHref, useLinkClickHandler, type NavigateOptions } from 'react-router';
 
 import { pageNavigation } from '@floway-dev/web-lib';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Link } = fluentComponents;
+import { Link } from '@floway-dev/web-winui';
 
 export interface RouteAddress {
   href: string;

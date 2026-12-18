@@ -1,9 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { ExpanderRegion } from './expander-region';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { TableCell, TableRow, makeStyles } from '@floway-dev/web-winui';
 
-const { TableCell, TableRow, makeStyles } = fluentComponents;
 const useStyles = makeStyles({
   row: {
     height: 'auto', backgroundColor: 'transparent',
@@ -17,10 +16,11 @@ export function TableExpansionRow({ children, columns, open, onCollapsed }: { ch
   const row = useRef<HTMLTableRowElement>(null);
   const [expanded, setExpanded] = useState(false);
   useLayoutEffect(() => {
+    if (open === expanded) return;
     row.current!.getBoundingClientRect();
     const frame = requestAnimationFrame(() => setExpanded(open));
     return () => cancelAnimationFrame(frame);
-  }, [open]);
+  }, [expanded, open]);
   return <TableRow className={styles.row} ref={row} data-table-expansion-row style={{ display: children ? undefined : 'none' }}><TableCell colSpan={columns}>
     <ExpanderRegion open={expanded} onCollapsed={onCollapsed}>{children}</ExpanderRegion>
   </TableCell></TableRow>;

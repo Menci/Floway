@@ -7,9 +7,7 @@ import { QuotaProgressRow, shortAccountId, UpstreamKindIcon, useQuotaDisplay, WA
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, useNow } from '@floway-dev/web-lib';
 import { StatusBadge, TruncationTooltip } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text } = fluentComponents;
+import { Text } from '@floway-dev/web-winui';
 
 export function ChatGPTAccountCard({ readOnly = false, record }: {
   readOnly?: boolean | undefined;

@@ -36,11 +36,11 @@ it('shows only the highest-priority metric axis while retaining every curve and 
   };
   const view = renderInApp(<UpstreamMetricsChartSection chart={multi} start={0} end={60_000} />);
   const application = await screen.findByRole('application', { name: 'Seat' });
-  await waitFor(() => expect(view.container.querySelectorAll('.recharts-yAxis-tick-labels')[0]!.textContent).toContain('100%'));
-  const axes = view.container.querySelectorAll('.recharts-yAxis');
+  await waitFor(() => expect(view.container.querySelectorAll('[data-chart-y-axis]')[0]!.textContent).toContain('100%'));
+  const axes = view.container.querySelectorAll('[data-chart-y-axis]');
   expect(axes).toHaveLength(1);
-  expect(view.container.querySelectorAll('.recharts-line-curve')).toHaveLength(3);
-  expect(view.container.querySelectorAll('.recharts-wrapper')).toHaveLength(1);
+  expect(view.container.querySelectorAll('[data-chart-series-curve]')).toHaveLength(3);
+  expect(view.container.querySelectorAll('[data-chart-plot]')).toHaveLength(1);
   expect(view.container.textContent).toContain('100%');
   expect(view.container.textContent).not.toContain('$3.00');
   expect(view.container.textContent).not.toContain('200');
@@ -52,8 +52,8 @@ it('shows only the highest-priority metric axis while retaining every curve and 
   expect(screen.getByRole('status').textContent).toContain('$3.00');
   expect(screen.getByRole('status').textContent).toContain('25%');
   fireEvent.click(legendButton('English meter'));
-  await waitFor(() => expect(view.container.querySelector('.recharts-yAxis-tick-labels')!.textContent).toContain('$3.00'));
-  expect(view.container.querySelector('.recharts-yAxis-tick-labels')!.textContent).not.toContain('%');
+  await waitFor(() => expect(view.container.querySelector('[data-chart-y-axis]')!.textContent).toContain('$3.00'));
+  expect(view.container.querySelector('[data-chart-y-axis]')!.textContent).not.toContain('%');
 });
 
 it('preserves a manual choice while untouched series follow refreshed defaults', async () => {
@@ -85,4 +85,5 @@ it.each([[Number.MIN_VALUE, -Number.MIN_VALUE], [1e308, -1e308]])('renders finit
   const view = renderInApp(<UpstreamMetricsChartSection chart={{ ...chart, entries: [{ ...chart.entries[0]!, unit: 'usd' }], values: new Map([['usage', values.flatMap(value => [{ timestamp: 1_000, value }, { timestamp: 60_000, value }])]]) }} start={0} end={60_000} />);
   await screen.findByRole('application', { name: 'Seat' });
   expect(view.container.innerHTML).not.toContain('Infinity');
+  expect(view.container.innerHTML).not.toContain('NaN');
 });

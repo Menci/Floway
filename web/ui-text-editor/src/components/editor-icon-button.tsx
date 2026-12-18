@@ -1,8 +1,6 @@
 import { createContext, useContext, type MouseEvent, type ReactElement } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Tooltip } = fluentComponents;
+import { Button, Tooltip } from '@floway-dev/web-winui';
 
 // Shares the top-layer portal container inside UiTextEditorOverlay so every
 // Tooltip and Popover rendered by the UI text editor mounts above native/Fluent

@@ -6,9 +6,7 @@ import type { ChartBucket } from '../monitoring/dashboard-time';
 import { hasUsageCallout, UsageChartCallout } from './callout';
 import type { CalloutPoint, UsageChartModel } from './types';
 import { AssumedChartHover, chartHoverPointer, ChartHost, chartMargins, chartPlotWidth, chartTickCount, chartTickValues, FluentChartPointMarkers, formatAxisDate, LinkedChartAssumedHover, nearestChartPoint, useChartFrame, useLinkedChartHover, visibleSeriesData, type ChartHoverPointer } from '@floway-dev/web-charts';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles } = fluentComponents;
+import { makeStyles } from '@floway-dev/web-winui';
 
 // Distinct hues are how a multi-series plot is read, so the series paint is
 // deliberately left in the UA's `forced-color-adjust: preserve-parent-color`

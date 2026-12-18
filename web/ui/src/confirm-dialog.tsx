@@ -1,9 +1,7 @@
 import { DialogShell } from './dialog-shell';
 import { OutcomeMessageBar } from './outcome-message-bar';
 import { useTranslation } from './translation';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, DialogActions, DialogTitle, makeStyles, mergeClasses } = fluentComponents;
+import { Button, DialogActions, DialogTitle, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   // The label is StaticInverted because the fill does not follow the theme.

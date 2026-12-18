@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { createContext, memo, useContext, useMemo } from 'react';
 import type { ComponentProps } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
@@ -7,9 +7,7 @@ import remend from 'remend';
 import { MarkdownLink, markdownRemarkPlugins, markdownUrlTransform } from '@floway-dev/web-ui/markdown';
 import { highlight, prismTokenStyles } from '@floway-dev/web-ui/prism';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles, tokens } = fluentComponents;
+import { makeStyles, tokens } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   root: {
@@ -113,18 +111,22 @@ const useStyles = makeStyles({
   },
 });
 
-type MarkdownCodeProps = ComponentProps<'code'> & { streaming: boolean };
+const StreamingContext = createContext(false);
 
-function MarkdownCode({ children, className, streaming, ...props }: MarkdownCodeProps) {
+function MarkdownCode({ children, className, ...props }: ComponentProps<'code'>) {
+  const streaming = useContext(StreamingContext);
   const match = /language-([\w-]+)/.exec(className ?? '');
+  const language = match?.[1] ?? null;
+  const code = language === null ? '' : String(children).replace(/\n$/, '');
+  const highlighted = useMemo(
+    () => (language === null || streaming ? null : highlight(code, language)),
+    [code, language, streaming],
+  );
+
   // Inline code keeps the surrounding prose's colour and surface, its face
   // and -1px sizing coming from the WinUI monospace rules: WinUI has no
   // inline-code chip.
-  if (!match) return <code {...props}>{children}</code>;
-
-  const language = match[1]!;
-  const code = String(children).replace(/\n$/, '');
-  const highlighted = streaming ? null : highlight(code, language);
+  if (language === null) return <code {...props}>{children}</code>;
 
   return (
     <code
@@ -135,10 +137,49 @@ function MarkdownCode({ children, className, streaming, ...props }: MarkdownCode
   );
 }
 
+function MarkdownBlockquote({ children, ...props }: ComponentProps<'blockquote'>) {
+  const s = useStyles();
+  return <blockquote {...props} className={s.blockquote}>{children}</blockquote>;
+}
+
+const MarkdownImage = () => null;
+
 function MarkdownPre({ children }: ComponentProps<'pre'>) {
   const s = useStyles();
   return <ScrollArea axes="both" className={s.codeBlock}><pre>{children}</pre></ScrollArea>;
 }
+
+function MarkdownTable({ children }: ComponentProps<'table'>) {
+  const s = useStyles();
+  return (
+    <ScrollArea axes="horizontal" className={`winui-focus-rect-within ${s.tableScroll}`}>
+      <table className={s.table}>{children}</table>
+    </ScrollArea>
+  );
+}
+
+function MarkdownTd({ children, ...props }: ComponentProps<'td'>) {
+  const s = useStyles();
+  return <td {...props} className={s.tableCell}>{children}</td>;
+}
+
+function MarkdownTh({ children, ...props }: ComponentProps<'th'>) {
+  const s = useStyles();
+  return <th {...props} className={`${s.tableCell} ${s.tableHeader}`}>{children}</th>;
+}
+
+// Stable module-level component map so flipping `streaming` at stream end does
+// not swap component identities and remount code blocks or tables.
+const MARKDOWN_COMPONENTS: Components = {
+  a: MarkdownLink,
+  blockquote: MarkdownBlockquote,
+  code: MarkdownCode,
+  img: MarkdownImage,
+  pre: MarkdownPre,
+  table: MarkdownTable,
+  td: MarkdownTd,
+  th: MarkdownTh,
+};
 
 interface PlaygroundMarkdownProps {
   content: string;
@@ -151,27 +192,19 @@ export const PlaygroundMarkdown = memo(function PlaygroundMarkdown({ content, st
     () => streaming ? remend(content, { linkMode: 'text-only' }) : content,
     [content, streaming],
   );
-  const components = useMemo<Components>(() => ({
-    a: MarkdownLink,
-    blockquote: ({ children, ...props }) => <blockquote {...props} className={s.blockquote}>{children}</blockquote>,
-    code: props => <MarkdownCode {...props} streaming={streaming} />,
-    img: () => null,
-    pre: MarkdownPre,
-    table: ({ children }) => <ScrollArea axes="horizontal" className={`winui-focus-rect-within ${s.tableScroll}`}><table className={s.table}>{children}</table></ScrollArea>,
-    td: ({ children, ...props }) => <td {...props} className={s.tableCell}>{children}</td>,
-    th: ({ children, ...props }) => <th {...props} className={`${s.tableCell} ${s.tableHeader}`}>{children}</th>,
-  }), [s, streaming]);
 
   return (
     <div className={s.root}>
-      <ReactMarkdown
-        components={components}
-        remarkPlugins={markdownRemarkPlugins}
-        skipHtml
-        urlTransform={markdownUrlTransform}
-      >
-        {renderedContent}
-      </ReactMarkdown>
+      <StreamingContext.Provider value={streaming}>
+        <ReactMarkdown
+          components={MARKDOWN_COMPONENTS}
+          remarkPlugins={markdownRemarkPlugins}
+          skipHtml
+          urlTransform={markdownUrlTransform}
+        >
+          {renderedContent}
+        </ReactMarkdown>
+      </StreamingContext.Provider>
     </div>
   );
 });

@@ -30,9 +30,7 @@ import {
   useFormatRetentionSeconds,
   type RetentionComboboxValue,
 } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text } = fluentComponents;
+import { Text } from '@floway-dev/web-winui';
 
 const OPENAI_RESPONSES_RETENTION_PRESETS = [
   { seconds: 7 * OPENAI_RESPONSES_RETENTION_STEP_SECONDS },

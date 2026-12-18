@@ -3,9 +3,7 @@ import type { ReactNode } from 'react';
 import { useRouteAddress } from './route-link';
 import { TruncationTooltip } from './truncation-tooltip';
 import { slideBackNavigation } from '@floway-dev/web-lib';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { mergeClasses } = fluentComponents;
+import { mergeClasses } from '@floway-dev/web-winui';
 
 export interface BreadcrumbSegment {
   label: string;

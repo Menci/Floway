@@ -25,9 +25,7 @@ import {
   useRouteAddress,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Button,
   Menu,
   MenuItem,
@@ -37,7 +35,7 @@ const {
   Text,
   Tooltip,
   makeStyles,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   metaLink: {

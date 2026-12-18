@@ -1,16 +1,32 @@
+import { gfmFromMarkdown } from 'mdast-util-gfm';
+import { gfm } from 'micromark-extension-gfm';
 import type { ComponentProps } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Components, UrlTransform } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 
-import { fluentComponents } from '@floway-dev/web-winui';
+import { makeStyles } from '@floway-dev/web-winui';
 
-const { makeStyles } = fluentComponents;
+// Parse-only GFM remark plugin: mirrors `remark-gfm` while omitting
+// `gfmToMarkdown` (which pulls in `mdast-util-to-markdown` for serialization
+// that `react-markdown` never performs).
+// https://github.com/remarkjs/remark-gfm/blob/4.0.1/lib/index.js
+function remarkGfmParseOnly(this: { data: () => object }): void {
+  const data = this.data() as {
+    micromarkExtensions?: unknown[];
+    fromMarkdownExtensions?: unknown[];
+  };
+  const micromarkExtensions = (data.micromarkExtensions ??= []);
+  const fromMarkdownExtensions = (data.fromMarkdownExtensions ??= []);
+  micromarkExtensions.push(gfm());
+  fromMarkdownExtensions.push(gfmFromMarkdown());
+}
 
 // One dialect for every piece of markdown the dashboard renders, so a backtick,
 // an emphasis run or a link means the same thing in a chat reply and in
 // operator-facing copy.
-export const markdownRemarkPlugins = [remarkGfm];
+export const markdownRemarkPlugins: NonNullable<ComponentProps<typeof ReactMarkdown>['remarkPlugins']> = [
+  remarkGfmParseOnly,
+];
 
 export const markdownUrlTransform: UrlTransform = url => {
   if (url.startsWith('/') || url.startsWith('#')) return url;

@@ -1,17 +1,24 @@
 import { MoreHorizontalRegular, SearchRegular } from '@fluentui/react-icons';
-import * as monaco from 'monaco-editor';
-import './monaco-workers';
+import 'monaco-editor/languages/features/json/register';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { EmptyStateLine } from './empty-state';
+import * as monaco from './monaco';
 import { PANEL_BAND_CLASS } from './panel';
 import { TooltipIconButton } from './tooltip-icon-button';
 import { useTranslation } from './translation';
 import { copyOutcomeIcon, useCopyLabel, useCopyToClipboard } from './use-copy-to-clipboard';
 import { DARK_SCHEME_QUERY, useMediaQuery } from '@floway-dev/web-lib';
-import { fluentComponents, monoEditorFont } from '@floway-dev/web-winui';
-
-const { Button, Menu, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger } = fluentComponents;
+import {
+  Button,
+  Menu,
+  MenuItem,
+  MenuItemCheckbox,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
+  monoEditorFont,
+} from '@floway-dev/web-winui';
 
 export function BodyEditor({ text, json, label, toolbarStart, emptyText }: { text: string; json: boolean; label: string; toolbarStart?: ReactNode | undefined; emptyText?: string | undefined }) {
   const { t } = useTranslation();

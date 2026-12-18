@@ -6,9 +6,7 @@ import { useTranslation } from './translation';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
 import { EditorSection, type UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { Combobox, Input, TooltipIconButton } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Field, Option, Text } = fluentComponents;
+import { Field, Option, Text } from '@floway-dev/web-winui';
 
 const PASSTHROUGH_OPTION = 'passthrough';
 const EMPTY_OPTION = 'empty';

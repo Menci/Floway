@@ -4,9 +4,7 @@ import type { ReactNode } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import { Checkbox, Input } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Tooltip } = fluentComponents;
+import { Button, Tooltip } from '@floway-dev/web-winui';
 
 // `beside` sits on the search field's row, and `collapsed` leaves the field
 // alone there: the failures switch still applies with the next search.

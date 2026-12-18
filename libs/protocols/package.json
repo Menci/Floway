@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     "./common": { "import": "./src/common/index.ts", "types": "./src/common/index.ts" },
     "./openai-completions": { "import": "./src/openai-completions/index.ts", "types": "./src/openai-completions/index.ts" },

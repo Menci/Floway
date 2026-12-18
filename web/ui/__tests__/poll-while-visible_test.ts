@@ -46,4 +46,32 @@ describe('polling while visible', () => {
 
     expect(poll.mock.calls).toEqual([[{ background: false }]]);
   });
+
+  it('suppresses redundant visibility-return refreshes within the cooldown window', async () => {
+    const poll = vi.fn().mockResolvedValue(undefined);
+    renderHook(() => { usePollWhileVisible(poll, 60_000); });
+
+    await setVisibility('hidden');
+    await setVisibility('visible');
+    expect(poll).toHaveBeenCalledTimes(1);
+
+    await advance(5_000);
+    await setVisibility('hidden');
+    await setVisibility('visible');
+    expect(poll).toHaveBeenCalledTimes(1);
+
+    await advance(5_000);
+    await setVisibility('hidden');
+    await setVisibility('visible');
+    expect(poll).toHaveBeenCalledTimes(2);
+    expect(poll.mock.calls).toEqual([[{ background: false }], [{ background: false }]]);
+
+    // A periodic poll (at t=60s) also resets the visibility-return cooldown.
+    await advance(50_000);
+    expect(poll).toHaveBeenCalledTimes(3);
+    await advance(3_000);
+    await setVisibility('hidden');
+    await setVisibility('visible');
+    expect(poll).toHaveBeenCalledTimes(3);
+  });
 });

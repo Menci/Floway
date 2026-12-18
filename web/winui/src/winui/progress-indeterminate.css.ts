@@ -31,7 +31,11 @@ const TRAVEL_EASING = 'cubic-bezier(0.4, 0, 0.6, 1)';
 
 const keyTime = (ms: number) => `${(ms / LOOP_MS) * 100}%`;
 
-export const progressIndeterminateCss = (first: string, second: string) => `
+export const progressIndeterminateCss = (
+  first: string,
+  second: string,
+  options?: { includeKeyframes?: boolean },
+) => `
 ${first},
 ${second} {
   animation-duration: ${LOOP_MS}ms;
@@ -48,7 +52,7 @@ ${second} {
   animation-name: winui-progress-indeterminate-2;
   width: ${SECOND_WIDTH_PERCENT}%;
 }
-
+${options?.includeKeyframes === false ? '' : `
 @keyframes winui-progress-indeterminate {
   0% {
     animation-timing-function: ${TRAVEL_EASING};
@@ -66,4 +70,4 @@ ${second} {
   }
   100% { transform: translateX(${SECOND_END_PERCENT}%); }
 }
-`;
+`}`;

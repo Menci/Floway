@@ -4,9 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "sideEffects": [
+    "./src/calendar-range.css",
+    "./src/monaco.ts",
     "./src/monaco-workers.ts",
-    "./src/prism.ts",
-    "./src/scroll-area.tsx"
+    "./src/prism.ts"
   ],
   "exports": {
     ".": {
@@ -16,6 +17,10 @@
     "./body-editor": {
       "import": "./src/body-editor.tsx",
       "types": "./src/body-editor.tsx"
+    },
+    "./calendar-range": {
+      "import": "./src/calendar-range.tsx",
+      "types": "./src/calendar-range.tsx"
     },
     "./code-block": {
       "import": "./src/code-block.tsx",
@@ -41,6 +46,10 @@
       "import": "./src/markdown.tsx",
       "types": "./src/markdown.tsx"
     },
+    "./monaco": {
+      "import": "./src/monaco.ts",
+      "types": "./src/monaco.ts"
+    },
     "./monaco-workers": {
       "import": "./src/monaco-workers.ts",
       "types": "./src/monaco-workers.ts"
@@ -48,6 +57,10 @@
     "./prism": {
       "import": "./src/prism.ts",
       "types": "./src/prism.ts"
+    },
+    "./regex-input": {
+      "import": "./src/regex-input.tsx",
+      "types": "./src/regex-input.tsx"
     },
     "./scroll-area": {
       "import": "./src/scroll-area.tsx",
@@ -63,20 +76,19 @@
     "@floway-dev/web-winui": "workspace:*",
     "@fluentui/react-components": "^9.75.3",
     "@fluentui/react-icons": "^2.0.348",
-    "culori": "^4.0.2",
     "imask": "^7.6.1",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0",
     "monaco-editor": "0.58.0",
     "overlayscrollbars": "^2.17.1",
     "prismjs": "^1.30.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
-    "react-router": "8.5.4",
-    "remark-gfm": "^4.0.1"
+    "react-router": "8.5.4"
   },
   "devDependencies": {
     "@testing-library/react": "^16.3.3",
-    "@types/culori": "^4.0.1",
     "@types/prismjs": "^1.26.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

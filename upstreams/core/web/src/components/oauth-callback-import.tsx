@@ -6,9 +6,7 @@ import { useTranslation } from '../translation';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import { type ApiResult, errorMessage } from '@floway-dev/web-lib';
 import { Textarea, OpenLinkLabel, OutcomeMessageBar, TooltipIconButton, copyOutcomeIcon, useCopyLabel, useCopyToClipboard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Field, Link, Spinner, Text } = fluentComponents;
+import { Button, Field, Link, Spinner, Text } from '@floway-dev/web-winui';
 
 export interface OAuthCallbackImportProps {
   readonly kind: UpstreamKind;

@@ -6,9 +6,7 @@ import { isOllamaCloudBaseUrl, type OllamaRecord } from './usage';
 import { OllamaUsageCard } from './usage-card';
 import { ApiKeySecretField, type UpstreamConfigSectionProps, type UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { Input, SwitchSetting } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Field } = fluentComponents;
+import { Field } from '@floway-dev/web-winui';
 
 type OllamaFormValues = UpstreamEditorValues<OllamaRecord['config'], OllamaRecord['state']>;
 

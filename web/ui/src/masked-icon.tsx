@@ -1,8 +1,6 @@
 import type { CSSProperties } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { mergeClasses } = fluentComponents;
+import { mergeClasses } from '@floway-dev/web-winui';
 
 export function MaskedIcon({ className, maskSize = 'contain', url }: { className?: string | undefined; maskSize?: string | undefined; url: string }) {
   const style: CSSProperties = {

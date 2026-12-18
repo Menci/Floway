@@ -1,9 +1,7 @@
 import type { ComponentProps, ReactNode } from 'react';
 
 import { useRouteAddress } from './route-link';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { MenuItem, makeStyles } = fluentComponents;
+import { MenuItem, makeStyles } from '@floway-dev/web-winui';
 
 // Fluent's MenuItem cannot be an anchor. Its hook destructures `as` out of the
 // props before building the root slot, so the element type it renders is always

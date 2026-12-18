@@ -26,15 +26,10 @@ const providerTokens = MONO_TYPE_STEPS.flatMap(step => [
   `  ${monoLineHeightVar(step)}: var(${MONO_RAMP[step].baseLineHeightToken});`,
 ]).join('\n');
 
-const textSizeRules = MONO_TYPE_STEPS.map(step => `[data-winui-text-size='${step}'].font-mono,
-[data-winui-text-size='${step}'][data-winui-font='monospace'],
-code[data-winui-text-size='${step}'],
-kbd[data-winui-text-size='${step}'],
-pre[data-winui-text-size='${step}'],
-samp[data-winui-text-size='${step}'] {
+const textSizeRules = MONO_TYPE_STEPS.map(step => `[data-winui-text-size='${step}']:is(.font-mono, [data-winui-font='monospace'], code, kbd, pre, samp) {
   font-size: var(${monoFontSizeVar(step)}) !important;
   line-height: var(${monoLineHeightVar(step)}) !important;
-}`).join('\n\n');
+}`).join('\n');
 
 // The monospace ramp. WinUI states none, so nothing here transcribes: monospace
 // runs one pixel under whatever the same position would be set at were it not

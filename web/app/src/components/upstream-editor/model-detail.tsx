@@ -32,16 +32,14 @@ import {
   valuesAsOptions,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Button,
   Field,
   MessageBar,
   MessageBarBody,
   Option,
   Text,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 const reasoningPresets = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 

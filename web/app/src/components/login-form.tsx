@@ -1,33 +1,36 @@
-import { zodResolver } from '@hookform/resolvers/zod';
-import { useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { useState, type FormEvent } from 'react';
 import { useFetcher } from 'react-router';
-import { z } from 'zod';
 
 import { Trans, useTranslation } from '../i18n/translation';
 import { FlowayLogo } from './logo';
 import { Input, CONTROL_ROW_CLASS, OutcomeMessageBar, Panel } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { Button, Field } from '@floway-dev/web-winui';
 
-const {
-  Button,
-  Field,
-} = fluentComponents;
+const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]{0,64}$/;
+const MAX_PASSWORD_LENGTH = 1024;
 
-export const loginSchema = z.object({
-  username: z
-    .string()
-    .regex(/^[a-zA-Z0-9_.-]{0,64}$/, 'common.validation.usernamePattern'),
-  password: z
-    .string()
-    .max(1024, 'common.validation.passwordMax'),
-}).superRefine((value, context) => {
-  if (value.username.trim() && !value.password) {
-    context.addIssue({ code: 'custom', message: 'common.validation.passwordRequired', path: ['password'] });
+export interface LoginFormValues {
+  username: string;
+  password: string;
+}
+
+export interface LoginFormErrors {
+  username?: string;
+  password?: string;
+}
+
+export const validateLoginForm = (values: LoginFormValues): LoginFormErrors => {
+  const errors: LoginFormErrors = {};
+  if (!USERNAME_PATTERN.test(values.username)) {
+    errors.username = 'common.validation.usernamePattern';
   }
-});
-
-export type LoginFormValues = z.infer<typeof loginSchema>;
+  if (values.password.length > MAX_PASSWORD_LENGTH) {
+    errors.password = 'common.validation.passwordMax';
+  } else if (values.username.trim() && !values.password) {
+    errors.password = 'common.validation.passwordRequired';
+  }
+  return errors;
+};
 
 export interface LoginActionData {
   ok: false;
@@ -55,19 +58,22 @@ export function LoginForm() {
     setCredentialError(failure?.credentials === true ? failure.error : null);
   }
 
-  const {
-    control,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<LoginFormValues>({
-    resolver: zodResolver(loginSchema),
-    defaultValues: {
-      username: '',
-      password: '',
-    },
-  });
+  const [values, setValues] = useState<LoginFormValues>({ username: '', password: '' });
+  const [errors, setErrors] = useState<LoginFormErrors>({});
+  const [submitted, setSubmitted] = useState(false);
 
-  const onSubmit = (values: LoginFormValues) => {
+  const updateField = (field: keyof LoginFormValues, value: string) => {
+    const next = { ...values, [field]: value };
+    setValues(next);
+    if (submitted) setErrors(validateLoginForm(next));
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSubmitted(true);
+    const nextErrors = validateLoginForm(values);
+    setErrors(nextErrors);
+    if (nextErrors.username || nextErrors.password) return;
     // The submit button stays focusable while in flight (disabledFocusable),
     // so the form's own submission path stays open.
     if (isSubmitting) return;
@@ -80,8 +86,8 @@ export function LoginForm() {
     );
   };
 
-  const usernameError = errors.username?.message;
-  const passwordMessage = errors.password?.message ?? credentialError ?? null;
+  const usernameError = errors.username;
+  const passwordMessage = errors.password ?? credentialError ?? null;
 
   return (
     <Panel className="relative w-[min(440px,100%)]">
@@ -93,45 +99,37 @@ export function LoginForm() {
           stated from the mark to it -- stating 12 here would read as 24. */}
       <form
         className="mx-auto grid w-full max-w-full gap-5"
-        onSubmit={event => void handleSubmit(onSubmit)(event)}
+        onSubmit={handleSubmit}
       >
-        <Controller
-          control={control}
-          name="username"
-          render={({ field }) => (
-            <Field
-              label={t('auth.login.username')}
-              validationMessage={usernameError ? t(usernameError) : undefined}
-              validationState={usernameError ? 'error' : 'none'}
-            >
-              <Input
-                {...field}
-                autoComplete="username"
-                autoFocus
-                disabled={isSubmitting}
-              />
-            </Field>
-          )}
-        />
+        <Field
+          label={t('auth.login.username')}
+          validationMessage={usernameError ? t(usernameError) : undefined}
+          validationState={usernameError ? 'error' : 'none'}
+        >
+          <Input
+            autoComplete="username"
+            autoFocus
+            disabled={isSubmitting}
+            name="username"
+            onChange={(_, data) => updateField('username', data.value)}
+            value={values.username}
+          />
+        </Field>
 
-        <Controller
-          control={control}
-          name="password"
-          render={({ field }) => (
-            <Field
-              label={t('auth.login.password')}
-              validationMessage={passwordMessage === null ? undefined : t(passwordMessage)}
-              validationState={passwordMessage === null ? 'none' : 'error'}
-            >
-              <Input
-                {...field}
-                autoComplete="current-password"
-                disabled={isSubmitting}
-                type="password"
-              />
-            </Field>
-          )}
-        />
+        <Field
+          label={t('auth.login.password')}
+          validationMessage={passwordMessage === null ? undefined : t(passwordMessage)}
+          validationState={passwordMessage === null ? 'none' : 'error'}
+        >
+          <Input
+            autoComplete="current-password"
+            disabled={isSubmitting}
+            name="password"
+            onChange={(_, data) => updateField('password', data.value)}
+            type="password"
+            value={values.password}
+          />
+        </Field>
 
         {/* Full width so the submit sits flush under the fields above it. */}
         <Button

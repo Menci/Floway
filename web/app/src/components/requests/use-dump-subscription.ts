@@ -8,6 +8,7 @@ import type { DumpMetadata } from '@floway-dev/gateway-contracts';
 import { errorMessage } from '@floway-dev/web-lib';
 
 const PAGE_LIMIT = 100;
+const MAX_RECORDS = 2_000;
 
 export interface DumpSubscription {
   records: DumpMetadata[];
@@ -76,7 +77,8 @@ export const useDumpSubscription = (keyId: string | null, initialRecords: DumpMe
         const ids = new Set(snapshot.map(record => record.id));
         const oldest = snapshot.at(-1)?.id;
         const tail = oldest ? current.filter(record => !ids.has(record.id) && record.id < oldest) : [];
-        const next = [...snapshot, ...tail];
+        const combined = [...snapshot, ...tail];
+        const next = combined.length > MAX_RECORDS ? combined.slice(0, MAX_RECORDS) : combined;
         seenRef.current = new Set(next.map(record => record.id));
         return next;
       });
@@ -86,7 +88,12 @@ export const useDumpSubscription = (keyId: string | null, initialRecords: DumpMe
       const record = JSON.parse((raw as MessageEvent).data) as DumpMetadata;
       if (seenRef.current.has(record.id)) return;
       seenRef.current.add(record.id);
-      setRecords(current => [record, ...current]);
+      setRecords(current => {
+        if (current.length < MAX_RECORDS) return [record, ...current];
+        const next = [record, ...current.slice(0, MAX_RECORDS - 1)];
+        for (const dropped of current.slice(MAX_RECORDS - 1)) seenRef.current.delete(dropped.id);
+        return next;
+      });
     });
     source.addEventListener('error', raw => {
       const data = (raw as MessageEvent).data as unknown;

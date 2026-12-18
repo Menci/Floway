@@ -3,9 +3,7 @@ import type { MouseEvent, ReactNode } from 'react';
 
 import { useRouteAddress } from './route-link';
 import { backNavigation } from '@floway-dev/web-lib';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, makeStyles, mergeClasses } = fluentComponents;
+import { Button, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 // NavigationBackButtonNormalStyle has SubtleButtonStyle's state table, which the
 // layer restyles `subtle` onto; `transparent` carries no fill in any state.

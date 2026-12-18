@@ -51,9 +51,7 @@ import {
   useDangerTextClass,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { InfoButton, mergeClasses, Option, Text } = fluentComponents;
+import { InfoButton, mergeClasses, Option, Text } from '@floway-dev/web-winui';
 
 const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
 const INHERIT_OPTION_VALUE = '__inherit__';

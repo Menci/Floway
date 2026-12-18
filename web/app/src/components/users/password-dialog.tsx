@@ -7,9 +7,7 @@ import { api, callApi } from '../../api/client';
 import type { ControlPlaneUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
 import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, DialogActions, DialogTitle, Field } = fluentComponents;
+import { Button, DialogActions, DialogTitle, Field } from '@floway-dev/web-winui';
 
 interface PasswordFormValues {
   password: string;

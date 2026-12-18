@@ -5,9 +5,14 @@ import { useTranslation } from '../../i18n/translation';
 import { downloadRecords } from './export';
 import type { DumpRecord } from '@floway-dev/gateway-contracts';
 import { Checkbox, OutcomeMessageBar } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } = fluentComponents;
+import {
+  Button,
+  Menu,
+  MenuItem,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
+} from '@floway-dev/web-winui';
 
 export function BatchExport({ keyId, selected, loadedIds, onChange }: { keyId: string; selected: Set<string>; loadedIds: string[]; onChange: (ids: Set<string>) => void }) {
   const { t } = useTranslation();

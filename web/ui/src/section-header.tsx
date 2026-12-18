@@ -2,9 +2,7 @@ import type { InfoButtonProps } from '@fluentui/react-components';
 import type { ReactNode } from 'react';
 
 import { HEADER_ROW_CLASS, TIGHT_STACK_CLASS } from './layout';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { InfoButton, Text, mergeClasses } = fluentComponents;
+import { InfoButton, Text, mergeClasses } from '@floway-dev/web-winui';
 
 // Level 2 is WinUI's Subtitle (20px), level 4 its BodyStrong (14px, the WinUI
 // Gallery settings section heading); level 3's 16px is ours, as WinUI steps

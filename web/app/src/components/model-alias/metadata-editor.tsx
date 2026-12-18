@@ -9,9 +9,7 @@ import type { AnnouncedMetadata } from '@floway-dev/gateway-contracts';
 import type { ModelKind } from '@floway-dev/upstream-shared';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import { Dropdown, Input, Switch, SECTION_STACK_CLASS, TWO_COLUMN_FORM_CLASS, SectionHeader } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Field, Option } = fluentComponents;
+import { Field, Option } from '@floway-dev/web-winui';
 
 const numberValue = (value: string) => value === '' ? undefined : Number(value);
 const commaSeparatedValues = (value: string) => value.split(',').map(item => item.trim()).filter(Boolean);

@@ -153,7 +153,6 @@ const PACKAGED_SDK_EXTERNAL_DEPS: readonly ExternalPackageSpec[] = [
   { pkgName: 'react-hook-form', searchBase: 'web/app' },
   { pkgName: 'react-markdown', searchBase: 'web/app' },
   { pkgName: 'react-router', searchBase: 'web/app' },
-  { pkgName: 'remark-gfm', searchBase: 'web/ui' },
 ];
 
 const THIRD_PARTY_TYPES_PACKAGE: Readonly<Record<string, string>> = {

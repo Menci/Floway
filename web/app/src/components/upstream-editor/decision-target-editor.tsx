@@ -2,9 +2,7 @@ import { useTranslation } from '../../i18n/translation';
 import { DECISION_PROTOCOLS, type DecisionProtocol, DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import type { DecisionTarget } from '@floway-dev/upstream-shared';
 import { Dropdown, Input, TWO_COLUMN_FORM_CLASS } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Field, Option } = fluentComponents;
+import { Field, Option } from '@floway-dev/web-winui';
 
 const PROTOCOL_LABELS: Record<DecisionProtocol, string> = {
   'typesafe-systemone': 'System One',

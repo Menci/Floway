@@ -16,9 +16,7 @@ import type {
 import { useIssueText } from '@floway-dev/web-i18n';
 import { issuesFromErrors } from '@floway-dev/web-lib';
 import { Dropdown, Input, Switch, SecretInput } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Field, Option } = fluentComponents;
+import { Field, Option } from '@floway-dev/web-winui';
 
 export type ProxyTestResult =
   | { ok: true; egress_ip: string }

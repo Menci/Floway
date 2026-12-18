@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
+import { makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
-const { makeStyles, mergeClasses } = fluentComponents;
 const useStyles = makeStyles({
   // Expander's open and close, asymmetric in duration as the source is: 333ms
   // opening, 167ms closing. CSS states one duration per property rather than

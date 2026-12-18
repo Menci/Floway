@@ -2,9 +2,14 @@ import { useTranslation } from '../../i18n/translation';
 import { UpstreamBadge } from './upstream-kind-badge';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import { HUE_RAIL_GRADIENT } from '@floway-dev/web-lib';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, ColorSlider, Popover, PopoverSurface, PopoverTrigger, makeStyles } = fluentComponents;
+import {
+  Button,
+  ColorSlider,
+  Popover,
+  PopoverSurface,
+  PopoverTrigger,
+  makeStyles,
+} from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   // Fluent lays the slider out as an inline grid at a 200px minimum, so left

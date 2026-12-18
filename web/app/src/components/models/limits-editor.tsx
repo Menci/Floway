@@ -1,9 +1,7 @@
 import type { TFunction } from '../../i18n/translation';
 import { limitKeysForKind, type ModelLimitKey } from './limits';
 import type { ModelKind, ModelLimits } from '@floway-dev/upstream-shared';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Field, Input } = fluentComponents;
+import { Field, Input } from '@floway-dev/web-winui';
 
 // The three limits the gateway surfaces, in the order every editor states
 // them. Labels are shared because both the upstream editor and the alias

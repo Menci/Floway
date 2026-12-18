@@ -2,9 +2,7 @@ import { useId, type KeyboardEvent } from 'react';
 
 import { refuseToggle } from './fluent-form-controls';
 import { useRouteAddress } from './route-link';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles, tokens } = fluentComponents;
+import { makeStyles, tokens } from '@floway-dev/web-winui';
 
 // A row of mutually exclusive choices, shaped after WinUI's SelectorBar: track,
 // item borders and every item background including the selected one are

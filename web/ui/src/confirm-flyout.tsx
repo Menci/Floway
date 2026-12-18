@@ -3,9 +3,14 @@ import { useId, useState, type ReactElement, type Ref } from 'react';
 
 import { OutcomeMessageBar } from './outcome-message-bar';
 import { useTranslation } from './translation';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Popover, PopoverSurface, PopoverTrigger, Text, Tooltip } = fluentComponents;
+import {
+  Button,
+  Popover,
+  PopoverSurface,
+  PopoverTrigger,
+  Text,
+  Tooltip,
+} from '@floway-dev/web-winui';
 
 // Shared confirmation flyout body so every delete confirmation across tables,
 // overflow menus, and settings cards carries identical geometry, spacing, and

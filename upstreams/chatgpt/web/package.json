@@ -9,6 +9,10 @@
       "import": "./src/index.ts",
       "types": "./src/index.ts"
     },
+    "./config-section": {
+      "import": "./src/config-section.tsx",
+      "types": "./src/config-section.tsx"
+    },
     "./locales/en": {
       "import": "./src/locales/en.ts",
       "types": "./src/locales/en.ts"
@@ -16,6 +20,10 @@
     "./locales/zh-Hans": {
       "import": "./src/locales/zh-Hans.ts",
       "types": "./src/locales/zh-Hans.ts"
+    },
+    "./meta": {
+      "import": "./src/meta.ts",
+      "types": "./src/meta.ts"
     }
   },
   "scripts": {

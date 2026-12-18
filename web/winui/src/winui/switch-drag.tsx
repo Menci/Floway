@@ -10,12 +10,12 @@
 // leaves the decision reading from the unclamped total. That is why the offset
 // below is kept raw and clamped at paint time.
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/dxaml/lib/ToggleSwitch_Partial.cpp#L452-L458
+import { slot as fluentSlot, switchClassNames } from '@fluentui/react-components';
+import type { SwitchProps } from '@fluentui/react-components';
 import * as React from 'react';
 
 import { CONTROL_FASTER_ANIMATION_MS } from './motion';
-import type { FluentComponents, PropCarrier } from './wrap';
-
-type SwitchProps = React.ComponentProps<FluentComponents['Switch']>;
+import type { PropCarrier } from './wrap';
 
 const DRAG_X = '--winui-switch-drag-x';
 const DRAGGING = 'data-winui-switch-dragging';
@@ -50,10 +50,10 @@ const paint = (gesture: Gesture) => {
   gesture.root.style.setProperty(DRAG_X, `${clamped * gesture.sign}px`);
 };
 
-export const withWinuiDrag = (components: FluentComponents): FluentComponents => {
-  const FluentSwitch = components.Switch;
-  const { indicator: indicatorClass, input: inputClass } = components.switchClassNames;
-  const resolveSlotProps = components.slot.resolveShorthand as (value: unknown) => PropCarrier | undefined;
+export const wrapSwitchDrag = <Component,>(FluentSwitchComponent: Component): Component => {
+  const FluentSwitch = FluentSwitchComponent as React.ElementType;
+  const { indicator: indicatorClass, input: inputClass } = switchClassNames;
+  const resolveSlotProps = fluentSlot.resolveShorthand as (value: unknown) => PropCarrier | undefined;
 
   const DraggableSwitch = React.forwardRef<HTMLInputElement, SwitchProps>(({ root, ...props }, ref) => {
     const gestureRef = React.useRef<Gesture | null>(null);
@@ -186,5 +186,5 @@ export const withWinuiDrag = (components: FluentComponents): FluentComponents =>
 
   DraggableSwitch.displayName = 'Switch';
 
-  return { ...components, Switch: DraggableSwitch as FluentComponents['Switch'] };
+  return DraggableSwitch as unknown as Component;
 };

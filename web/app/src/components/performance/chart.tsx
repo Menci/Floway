@@ -7,9 +7,7 @@ import { ChartSection, type ChartSectionOther, type ChartSeries, ChartCalloutTab
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatTokenRate } from '@floway-dev/web-lib';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles } = fluentComponents;
+import { makeStyles } from '@floway-dev/web-winui';
 
 const chartMargins = { top: 16, right: 20, bottom: 42, left: 64 } as const;
 // `yAxisTickCount` is ignored on a log scale, so labels thin out instead of

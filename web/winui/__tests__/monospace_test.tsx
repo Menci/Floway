@@ -1,30 +1,30 @@
 import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 
-import { fluentComponents } from '../src/fluent';
+import {
+  Badge,
+  Button,
+  Combobox,
+  Dropdown,
+  Input,
+  Tag,
+  Text,
+  Textarea,
+} from '../src/fluent';
+import {
+  Body1,
+  Caption1,
+  Caption2,
+  Select,
+  Subtitle1,
+  Title3,
+} from '../src/gallery';
 import { monoCss, monoEditorFont, monoTextStyle } from '../src/monospace';
 import { MONO_RAMP, MONO_TYPE_STEPS, monoFontSizeVar, monoLineHeightVar } from '../src/monospace-scale';
 import { winuiFontAttribute, winuiTextSizeAttribute } from '../src/winui/appearance';
 import { winuiCss } from '../src/winui/index';
 import { winuiDarkTheme, winuiLightTheme } from '../src/winui/theme';
 import { renderInApp } from './testing/render';
-
-const {
-  Badge,
-  Body1,
-  Button,
-  Caption1,
-  Caption2,
-  Combobox,
-  Dropdown,
-  Input,
-  Select,
-  Subtitle1,
-  Tag,
-  Text,
-  Textarea,
-  Title3,
-} = fluentComponents;
 
 const themeTokenValue = (theme: Record<string, string | number>, cssVar: string): number => {
   const key = cssVar.replace(/^--/, '');
@@ -166,12 +166,18 @@ describe('monospace-minus-1px ramp', () => {
         hasNestedInheritGuard = true;
       }
       for (const step of MONO_TYPE_STEPS) {
-        if (
-          important
-          && value === `var(${monoFontSizeVar(step)})`
-          && rule.selectors.includes(`[data-winui-text-size='${step}'].font-mono`)
-          && rule.selectors.includes(`[data-winui-text-size='${step}'][data-winui-font='monospace']`)
-        ) {
+        const prefix = `[data-winui-text-size='${step}']`;
+        const matchesStep = rule.selectors.some(sel => {
+          if (!sel.startsWith(`${prefix}:is(`) || !sel.endsWith(')')) return false;
+          const inner = sel.slice(`${prefix}:is(`.length, -1).split(',').map(part => part.trim());
+          return inner.includes('.font-mono')
+            && inner.includes(`[data-winui-font='monospace']`)
+            && inner.includes('code')
+            && inner.includes('kbd')
+            && inner.includes('pre')
+            && inner.includes('samp');
+        });
+        if (important && value === `var(${monoFontSizeVar(step)})` && matchesStep) {
           stampedSteps.add(step);
         }
       }

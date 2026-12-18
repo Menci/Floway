@@ -3,9 +3,7 @@ import { forwardRef } from 'react';
 import type { ComponentProps, ForwardRefExoticComponent, PropsWithoutRef, RefAttributes } from 'react';
 
 import { listboxRenderer, LISTBOX_POSITIONING } from './fluent-form-controls';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Combobox, makeStyles, mergeClasses } = fluentComponents;
+import { Combobox, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   // The path field owns faceplate and focus chrome; this control reuses

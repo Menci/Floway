@@ -1,4 +1,3 @@
-export const scopeExpressionCss = String.raw`
 /* Compound path editors use the existing TextBox brush and corner tokens.
    Height remains content-driven so wrapped paths keep the same field surface.
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/TextBox_themeresources.xaml#L23-L30
@@ -298,4 +297,3 @@ button.floway-scope-expression-part:focus-visible {
   margin-block-start: calc((var(--lineHeightBase300) - var(--floway-scope-model-icon-size)) / 2);
   width: var(--floway-scope-model-icon-size);
 }
-`;

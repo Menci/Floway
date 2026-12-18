@@ -1,9 +1,7 @@
 import type { SortDirection, TableCellProps, TableHeaderCellProps } from '@fluentui/react-components';
 import type { MouseEvent, ReactNode } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { TableCell, TableHeaderCell, makeStyles, mergeClasses } = fluentComponents;
+import { TableCell, TableHeaderCell, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 // Both declarations are load-bearing: a cell aligns its own text, while a
 // header cell's label sits inside a button that aligns itself.

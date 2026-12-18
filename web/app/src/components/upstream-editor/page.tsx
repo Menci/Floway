@@ -26,13 +26,10 @@ import {
   type UpstreamEditorValues,
 } from './data';
 import { modelsAreValid } from './model-validation';
-import { parseModels } from './models-yaml';
 import { configSectionSearch, isConfigSectionError, UpstreamWorkspace, type ModelsYamlDraft } from './workspace';
 import { canonicalJson, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import { BackNavigationButton, ConfirmDialog, PANE_GAP_CLASS, PINNED_CARD_FILL_CLASS, OutcomeMessageBar, useOutcomeToasts, Panel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Spinner, Text } = fluentComponents;
+import { Button, Spinner, Text } from '@floway-dev/web-winui';
 
 // Where the editor's two panes stop sitting side by side, which every
 // max-[1050px] class below restates: UnoCSS reads class names from the source
@@ -216,6 +213,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     }
     let yamlModelsChanged = false;
     if (modelsYamlDraft !== null) {
+      const { parseModels } = await import('./models-yaml');
       const parsed = parseModels(modelsYamlDraft.text, record.kind);
       if (!parsed.ok) {
         setModelsYamlDraft({ ...modelsYamlDraft, error: parsed.message });

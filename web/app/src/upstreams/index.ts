@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { lazy, useCallback, useMemo, useSyncExternalStore } from 'react';
 
 import { authFetch } from '../api/auth-fetch';
 import {
@@ -18,15 +18,15 @@ import {
 } from '../plugins/loader';
 import { createUpstreamContributionDriver } from '../plugins/upstream-driver';
 import { useUserPreferences } from '../stores/use-preferences';
-import { azureWebRegistration } from '@floway-dev/upstream-azure-web';
-import { chatgptWebRegistration } from '@floway-dev/upstream-chatgpt-web';
-import { claudeCodeWebRegistration } from '@floway-dev/upstream-claude-code-web';
-import { copilotWebRegistration } from '@floway-dev/upstream-copilot-web';
-import { customWebRegistration } from '@floway-dev/upstream-custom-web';
-import { kimiCodeWebRegistration } from '@floway-dev/upstream-kimi-code-web';
-import { ollamaWebRegistration } from '@floway-dev/upstream-ollama-web';
+import { azureWebMeta } from '@floway-dev/upstream-azure-web/meta';
+import { chatgptWebMeta } from '@floway-dev/upstream-chatgpt-web/meta';
+import { claudeCodeWebMeta } from '@floway-dev/upstream-claude-code-web/meta';
+import { copilotWebMeta } from '@floway-dev/upstream-copilot-web/meta';
+import { customWebMeta } from '@floway-dev/upstream-custom-web/meta';
+import { kimiCodeWebMeta } from '@floway-dev/upstream-kimi-code-web/meta';
+import { ollamaWebMeta } from '@floway-dev/upstream-ollama-web/meta';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
-import { vertexWebRegistration } from '@floway-dev/upstream-vertex-web';
+import { vertexWebMeta } from '@floway-dev/upstream-vertex-web/meta';
 import {
   initUpstreamWebRuntime,
   registerUpstreamWebRegistrations,
@@ -34,18 +34,37 @@ import {
   type AnyUpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
 
+const LazyCustomConfig = lazy(() =>
+  import('@floway-dev/upstream-custom-web/config-section').then(module => ({ default: module.CustomConfig })));
+const LazyCustomApiPaths = lazy(() =>
+  import('@floway-dev/upstream-custom-web/config-section').then(module => ({ default: module.CustomApiPaths })));
+const LazyAzureConfig = lazy(() =>
+  import('@floway-dev/upstream-azure-web/config-section').then(module => ({ default: module.AzureConfig })));
+const LazyVertexConfig = lazy(() =>
+  import('@floway-dev/upstream-vertex-web/config-section').then(module => ({ default: module.VertexConfig })));
+const LazyCopilotConfig = lazy(() =>
+  import('@floway-dev/upstream-copilot-web/config-section').then(module => ({ default: module.CopilotConfig })));
+const LazyChatGPTConfig = lazy(() =>
+  import('@floway-dev/upstream-chatgpt-web/config-section').then(module => ({ default: module.ChatGPTConfig })));
+const LazyClaudeCodeConfig = lazy(() =>
+  import('@floway-dev/upstream-claude-code-web/config-section').then(module => ({ default: module.ClaudeCodeConfig })));
+const LazyKimiCodeConfig = lazy(() =>
+  import('@floway-dev/upstream-kimi-code-web/config-section').then(module => ({ default: module.KimiCodeConfig })));
+const LazyOllamaConfig = lazy(() =>
+  import('@floway-dev/upstream-ollama-web/config-section').then(module => ({ default: module.OllamaConfig })));
+
 // Single frontend registration manifest for all built-in upstreams. Order here
 // governs the New Upstream picker order across the dashboard.
-const BUILTIN_UPSTREAM_WEB_REGISTRATIONS = [
-  customWebRegistration,
-  azureWebRegistration,
-  vertexWebRegistration,
-  copilotWebRegistration,
-  chatgptWebRegistration,
-  claudeCodeWebRegistration,
-  kimiCodeWebRegistration,
-  ollamaWebRegistration,
-] as const;
+const BUILTIN_UPSTREAM_WEB_REGISTRATIONS: readonly AnyUpstreamWebRegistration[] = [
+  { ...customWebMeta, ConfigSection: LazyCustomConfig, ApiPathsSection: LazyCustomApiPaths },
+  { ...azureWebMeta, ConfigSection: LazyAzureConfig },
+  { ...vertexWebMeta, ConfigSection: LazyVertexConfig },
+  { ...copilotWebMeta, ConfigSection: LazyCopilotConfig },
+  { ...chatgptWebMeta, ConfigSection: LazyChatGPTConfig },
+  { ...claudeCodeWebMeta, ConfigSection: LazyClaudeCodeConfig },
+  { ...kimiCodeWebMeta, ConfigSection: LazyKimiCodeConfig },
+  { ...ollamaWebMeta, ConfigSection: LazyOllamaConfig },
+];
 
 initUpstreamWebRuntime({
   fetch: authFetch,

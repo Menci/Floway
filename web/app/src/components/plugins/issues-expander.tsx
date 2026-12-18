@@ -4,9 +4,7 @@ import { type TFunction, useTranslation } from '../../i18n/translation';
 import { usePluginSharedStyles } from './styles';
 import type { PluginDiagnosticItem } from '@floway-dev/gateway-plugins-shared';
 import { SettingsExpander, SettingsExpanderItem } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text, makeStyles } = fluentComponents;
+import { Text, makeStyles } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   metaBlock: {

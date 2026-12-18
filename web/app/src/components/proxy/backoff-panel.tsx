@@ -8,9 +8,7 @@ import { UpstreamBadge } from '../upstreams/upstream-kind-badge';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatCountdown, useNow } from '@floway-dev/web-lib';
 import { OutcomeMessageBar, useOutcomeToasts } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Text } = fluentComponents;
+import { Button, Text } from '@floway-dev/web-winui';
 
 export function ProxyBackoffPanel({ backoffs, onReset, proxyId }: {
   backoffs: readonly BackoffRow[];

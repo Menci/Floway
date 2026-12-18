@@ -3,15 +3,11 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": ["./src/overlay.css"],
   "exports": {
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"
-    },
-    "./css": {
-      "import": "./src/css.ts",
-      "types": "./src/css.ts"
     },
     "./locales/en": {
       "import": "./src/locales/en.ts",

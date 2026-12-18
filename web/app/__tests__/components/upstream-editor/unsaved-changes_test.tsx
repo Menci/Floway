@@ -63,9 +63,9 @@ const SidebarProbe = ({ editLevel = 'full', record }: { editLevel?: 'off' | 'mod
   );
 };
 
-it('keeps Full-only values focusable and selectable in a models-only editor', () => {
+it('keeps Full-only values focusable and selectable in a models-only editor', async () => {
   renderInApp(<SidebarProbe editLevel="models" record={customRecord({ enabled: true })} />);
-  const baseUrl = screen.getByDisplayValue('https://api.example.com') as HTMLInputElement;
+  const baseUrl = await screen.findByDisplayValue('https://api.example.com') as HTMLInputElement;
   const name = screen.getByRole('textbox', { name: i18n.t('upstreams.editor.fields.name') }) as HTMLInputElement;
   const prefix = screen.getByRole('textbox', { name: i18n.t('upstreams.editor.sections.prefix') }) as HTMLInputElement;
   expect(baseUrl.readOnly).toBe(true);
@@ -85,8 +85,8 @@ it('keeps Full-only values focusable and selectable in a models-only editor', ()
 
 // The page reads formState.isDirty to decide whether leaving prompts, so each
 // case ends where it started and asks that flag.
-const editAndUndo = (value: string, edited: string) => {
-  fireEvent.change(screen.getByDisplayValue(value), { target: { value: edited } });
+const editAndUndo = async (value: string, edited: string) => {
+  fireEvent.change(await screen.findByDisplayValue(value), { target: { value: edited } });
   fireEvent.change(screen.getByDisplayValue(edited), { target: { value } });
 };
 
@@ -97,15 +97,15 @@ const editAndUndo = (value: string, edited: string) => {
 // editor prompted about unsaved changes on a record that was back at its saved
 // state.
 describe('upstream editor dirtiness across an edit and its undo', () => {
-  it('settles clean when the catalog path is absent from the stored config', () => {
+  it('settles clean when the catalog path is absent from the stored config', async () => {
     renderInApp(<ConfigProbe record={customRecord({ enabled: true })} />);
-    editAndUndo('https://api.example.com', 'https://api.example.com/x');
+    await editAndUndo('https://api.example.com', 'https://api.example.com/x');
     expect(dirty()).toBe('false');
   });
 
-  it('settles clean when a draft ingress header rule is typed and cleared', () => {
+  it('settles clean when a draft ingress header rule is typed and cleared', async () => {
     renderInApp(<ConfigProbe record={customRecord({ enabled: true })} />);
-    const key = screen.getByLabelText(i18n.t('upstreamVendors.custom.editor.headers.keyForRow', { number: 1 }));
+    const key = await screen.findByLabelText(i18n.t('upstreamVendors.custom.editor.headers.keyForRow', { number: 1 }));
     fireEvent.change(key, { target: { value: 'x-route' } });
     expect(dirty()).toBe('true');
     fireEvent.change(key, { target: { value: '' } });

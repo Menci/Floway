@@ -14,9 +14,7 @@ import { SeriesMarker } from './series-marker';
 import { invertedSeries, isolatedSeries, toggledSeries } from './series-selection';
 import { Trans, useTranslation } from './translation';
 import { SectionHeader } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   InteractionTag,
   InteractionTagPrimary,
   InteractionTagSecondary,
@@ -25,7 +23,7 @@ const {
   ToolbarButton,
   ToolbarDivider,
   Tooltip,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 const LISTED_MEMBERS = 8;
 const STRONG_COMPONENTS = { strong: <strong className="font-semibold" /> };

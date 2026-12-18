@@ -11,9 +11,7 @@ import { parsePrincipal, principalKey, principalName } from './principals';
 import type { ScopeExpressionData } from './scope-expression';
 import type { AccessPrincipal } from '@floway-dev/gateway-access-control';
 import { Combobox } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Option, OptionGroup } = fluentComponents;
+import { Option, OptionGroup } from '@floway-dev/web-winui';
 
 export function PrincipalIdentity({ data, principal }: { data: ScopeExpressionData; principal: AccessPrincipal }) {
   const { t } = useTranslation();

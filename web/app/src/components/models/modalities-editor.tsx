@@ -4,9 +4,7 @@ import { useTranslation } from '../../i18n/translation';
 import type { ChatModelInfo } from '@floway-dev/upstream-shared';
 import type { FieldPatch } from '@floway-dev/web-lib';
 import { Switch } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text } = fluentComponents;
+import { Text } from '@floway-dev/web-winui';
 
 export function ModelModalitiesFields({ chat, onChange, disabled = false, readOnly }: {
   chat?: ChatModelInfo | undefined;

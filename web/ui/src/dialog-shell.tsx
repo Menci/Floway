@@ -2,9 +2,7 @@ import type { DialogProps } from '@fluentui/react-components';
 import type { ReactNode } from 'react';
 
 import { ScrollArea } from './scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Dialog, DialogBody, DialogContent, DialogSurface, mergeClasses } = fluentComponents;
+import { Dialog, DialogBody, DialogContent, DialogSurface, mergeClasses } from '@floway-dev/web-winui';
 
 // The measures a dialog can take, each one a rule in
 // ../../winui/controls/dialog.css.ts. The prop's type is read off this record,

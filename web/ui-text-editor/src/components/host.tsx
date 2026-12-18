@@ -1,4 +1,3 @@
-import type { Theme } from '@fluentui/react-components';
 import { lazy, Suspense, useSyncExternalStore } from 'react';
 
 import { isUiTextEditorEnabled } from '../mirror';
@@ -13,7 +12,7 @@ const isServer = () => false;
 // and no markers are injected. When enabled, the lazy overlay starts its DOM
 // observer before activating markers so the initial page needs no navigation
 // and prerendered hydration stays byte-identical.
-export function UiTextEditorHost({ theme }: { theme: Theme }) {
+export function UiTextEditorHost() {
   const hydrated = useSyncExternalStore(subscribeNever, isClient, isServer);
   const enabled = isUiTextEditorEnabled();
 
@@ -21,7 +20,7 @@ export function UiTextEditorHost({ theme }: { theme: Theme }) {
 
   return (
     <Suspense fallback={null}>
-      <LazyUiTextEditorOverlay theme={theme} />
+      <LazyUiTextEditorOverlay />
     </Suspense>
   );
 }

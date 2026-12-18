@@ -10,8 +10,6 @@
 // https://github.com/facebook/react/blob/v19.2.0/packages/react-reconciler/src/ReactChildFiber.js#L287-L294
 import * as React from 'react';
 
-export type FluentComponents = typeof import('@fluentui/react-components');
-
 export type PropCarrier = Record<string, unknown>;
 
 type FluentComponentMetadata = {

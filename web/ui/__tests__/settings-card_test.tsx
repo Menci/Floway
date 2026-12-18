@@ -3,9 +3,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SettingsExpander } from '../src/settings-card';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { FluentProvider, webLightTheme } = fluentComponents;
+import { FluentProvider, winuiLightTheme } from '@floway-dev/web-winui';
 
 const mockRect = (top: number, height: number): DOMRect => ({
   bottom: top + height,
@@ -68,7 +66,7 @@ describe('SettingsExpander', () => {
     function Harness() {
       const [mode, setMode] = useState<'auto' | 'custom'>('auto');
       return (
-        <FluentProvider theme={webLightTheme}>
+        <FluentProvider theme={winuiLightTheme}>
           <div data-testid="scrollport">
             <SettingsExpander
               action={
@@ -139,7 +137,7 @@ describe('SettingsExpander', () => {
 
   it('keeps the track minimum at zero so collapsed content cannot prop the expander open', () => {
     render(
-      <FluentProvider theme={webLightTheme}>
+      <FluentProvider theme={winuiLightTheme}>
         <SettingsExpander header="Options">
           <input aria-label="Option" />
         </SettingsExpander>
@@ -162,7 +160,7 @@ describe('SettingsExpander', () => {
       return 1;
     });
     render(
-      <FluentProvider theme={webLightTheme}>
+      <FluentProvider theme={winuiLightTheme}>
         <div
           data-testid="scrollport"
           ref={node => {

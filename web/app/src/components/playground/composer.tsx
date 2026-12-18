@@ -33,9 +33,7 @@ import {
   bingOnAccentForeground,
 } from './bing-chat-tokens';
 import { Input } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Tooltip, makeStyles, tokens } = fluentComponents;
+import { Button, Tooltip, makeStyles, tokens } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   inputShell: {

@@ -7,9 +7,7 @@ import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import { UpstreamKindIcon } from '@floway-dev/upstream-web';
 import { hueBadgeTone, pageNavigation } from '@floway-dev/web-lib';
 import { Chip, TruncationTooltip, useBadgeHue } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Tooltip, makeStyles, mergeClasses } = fluentComponents;
+import { Tooltip, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   // 7px outer spacing and a 6px icon-label gap, counting the 1px outline.

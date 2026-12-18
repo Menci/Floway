@@ -1,22 +1,23 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { Combobox } from './fluent-form-controls';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Option } = fluentComponents;
+import { Option } from '@floway-dev/web-winui';
 
 export interface MultiselectOption {
   value: string;
   label: string;
 }
 
-const sameValues = (left: readonly string[], right: readonly string[]) =>
-  left.length === right.length && new Set(right).size === right.length && left.every(entry => right.includes(entry));
+const sameValues = (left: readonly string[], right: readonly string[]) => {
+  if (left.length !== right.length) return false;
+  const rightSet = new Set(right);
+  return rightSet.size === right.length && left.every(entry => rightSet.has(entry));
+};
 
 // Values and visible labels stay separate so an id can display and search by a
-// human-readable name. The query exists only while the list is open; every
-// selection and freeform entry passes through the same normalization.
+// human-readable name. The query and option list exist only while the popup is
+// open; every selection and freeform entry passes through the same normalization.
 export function MultiselectCombobox({
   ariaLabel,
   className,
@@ -48,13 +49,18 @@ export function MultiselectCombobox({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const needle = query.trim().toLowerCase();
-  const optionValues = new Set(options.map(option => option.value));
-  const completeOptions = [
-    ...options,
-    ...[...new Set(value)].filter(entry => !optionValues.has(entry)).map(entry => ({ value: entry, label: entry })),
-  ];
-  const visible = completeOptions.filter(option => option.label.toLowerCase().includes(needle) || option.value.toLowerCase().includes(needle));
+  const needle = open ? query.trim().toLowerCase() : '';
+  const visible = useMemo(() => {
+    if (!open) return [];
+    const optionValues = new Set(options.map(option => option.value));
+    const completeOptions = [
+      ...options,
+      ...[...new Set(value)].filter(entry => !optionValues.has(entry)).map(entry => ({ value: entry, label: entry })),
+    ];
+    return needle === ''
+      ? completeOptions
+      : completeOptions.filter(option => option.label.toLowerCase().includes(needle) || option.value.toLowerCase().includes(needle));
+  }, [needle, open, options, value]);
 
   const commit = (next: readonly string[]) => {
     const normalized = [...new Set(next.map(normalizeValue).filter(Boolean))];
@@ -81,8 +87,8 @@ export function MultiselectCombobox({
     selectedOptions={clearLabel && value.length === 0 ? [''] : [...value]}
     value={open ? query : closedLabel}
   >
-    {clearLabel && needle === '' && <Option text={clearLabel} value="">{clearLabel}</Option>}
-    {visible.map(option => <Option key={option.value} text={option.label} value={option.value}>
+    {open && clearLabel && needle === '' && <Option text={clearLabel} value="">{clearLabel}</Option>}
+    {open && visible.map(option => <Option key={option.value} text={option.label} value={option.value}>
       {renderOption ? renderOption(option) : option.label}
     </Option>)}
   </Combobox>;

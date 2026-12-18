@@ -16,9 +16,8 @@ import { ScopeEditor, type ScopeExpressionData } from './scope-expression';
 import { filterScopeValues, scopePermissions } from './values';
 import { accessScopeSchema, type AccessPrincipal, type AccessScope, type AccessValues } from '@floway-dev/gateway-access-control';
 import { DialogShell, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { Button, DialogActions, DialogTitle, Field, type Label, Spinner, Tab, TabList } from '@floway-dev/web-winui';
 
-const { Button, DialogActions, DialogTitle, Field, Tab, TabList } = fluentComponents;
 const JsonEditor = lazy(() => import('@floway-dev/web-ui/json-editor'));
 
 interface FormValues { principal: string }
@@ -39,6 +38,7 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
   const toasts = useOutcomeToasts();
   const [scope, setScope] = useState<AccessScope | null>(record?.scope ?? initialScope ?? null);
   const [scopeMode, setScopeMode] = useState<'visual' | 'json'>('visual');
+  const [jsonTabMounted, setJsonTabMounted] = useState(false);
   const [scopeJson, setScopeJson] = useState(() => JSON.stringify(record?.scope ?? initialScope ?? null, null, 2));
   const [scopeError, setScopeError] = useState<string | null>(null);
   const [values, setValues] = useState<AccessValues>(record?.values ?? {});
@@ -104,7 +104,10 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
   };
   const selectMode = (mode: 'visual' | 'json') => {
     if (mode === 'visual' && scopeMode === 'json' && parseJsonScope() === null) return;
-    if (mode === 'json') setScopeJson(JSON.stringify(scope, null, 2));
+    if (mode === 'json') {
+      setScopeJson(JSON.stringify(scope, null, 2));
+      setJsonTabMounted(true);
+    }
     setScopeMode(mode);
   };
 
@@ -142,7 +145,7 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
     await onSaved();
   };
 
-  const renderScopeHeader: SlotRenderFunction<ComponentProps<typeof fluentComponents.Label>> = (Component, labelProps) => <div className="floway-scope-editor-header" data-scope-editor-header="">
+  const renderScopeHeader: SlotRenderFunction<ComponentProps<typeof Label>> = (Component, labelProps) => <div className="floway-scope-editor-header" data-scope-editor-header="">
     <Component {...labelProps} style={{ ...labelProps.style, paddingBlock: 0, margin: 0 }}>{t('permissions.fields.scope')}</Component>
     <TabList aria-label={t('permissions.fields.scope')} onTabSelect={(_, tab) => selectMode(tab.value === 'json' ? 'json' : 'visual')} selectedValue={scopeMode} size="small">
       <Tab disabled={saving} value="visual">{t('permissions.scope.visual')}</Tab>
@@ -150,7 +153,7 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
     </TabList>
   </div>;
 
-  return <>{discardConfirmation}<Suspense fallback={null}><DialogShell
+  return <>{discardConfirmation}<DialogShell
     actions={<DialogActions>
       <Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button>
       <Button appearance="primary" disabledFocusable={saving} type="submit">{t('permissions.actions.save')}</Button>
@@ -168,7 +171,11 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
 
     <Field className="min-w-0" label={{ children: renderScopeHeader }} validationMessage={scopeError ?? undefined} validationState={scopeError ? 'error' : 'none'}>
       <div className="min-w-0" hidden={scopeMode !== 'visual'}><ScopeEditor className="!w-full" data={data} onChange={changeScope} readOnly={saving} value={scope} /></div>
-      <JsonEditor active={scopeMode === 'json'} invalid={scopeError !== null} label={t('permissions.scope.json')} onChange={changeScopeJson} readOnly={saving} value={scopeJson} />
+      {jsonTabMounted && <div className="min-w-0" hidden={scopeMode !== 'json'}>
+        <Suspense fallback={<div className="flex h-[240px] min-w-0 items-center justify-center border border-solid border-fui-divider rounded"><Spinner label={t('common.loading')} /></div>}>
+          <JsonEditor active={scopeMode === 'json'} invalid={scopeError !== null} label={t('permissions.scope.json')} onChange={changeScopeJson} readOnly={saving} value={scopeJson} />
+        </Suspense>
+      </div>}
     </Field>
 
     {permissions.length > 0 && <PermissionFields
@@ -184,7 +191,7 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
       values={values}
     />}
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
-  </DialogShell></Suspense></>;
+  </DialogShell></>;
 }
 
 const formatScopeValidationError = (error: z.ZodError, t: TFunction): string => {

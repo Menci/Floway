@@ -145,11 +145,25 @@ describe('upstream model workspace field-array transitions', () => {
     fireEvent.click(screen.getByRole('button', { name: models('back') }));
     expect(screen.getByRole('table', { name: models('title') })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: models('editAsYaml') }));
-    const yaml = (await screen.findByLabelText('YAML models') as HTMLTextAreaElement).value;
-    expect(parse(yaml)).toContainEqual(expect.objectContaining({
+    const yamlEditor = await screen.findByLabelText('YAML models') as HTMLTextAreaElement;
+    expect(parse(yamlEditor.value)).toContainEqual(expect.objectContaining({
       upstreamModelId: 'model-new',
       opaqueBlobCompatibilityScope: { bindToUpstream: true },
     }));
+
+    fireEvent.change(yamlEditor, { target: { value: 'not: a-list' } });
+    fireEvent.click(screen.getByRole('button', { name: models('editWithUi') }));
+    expect(await screen.findByText(i18n.t('models.editor.yamlErrors.notArray'))).toBeTruthy();
+    expect(screen.queryByRole('table', { name: models('title') })).toBeNull();
+
+    fireEvent.change(yamlEditor, {
+      target: {
+        value: '- upstreamModelId: yaml-applied\n  publicModelId: yaml-applied\n  kind: chat\n  endpoints:\n    openaiResponses: {}\n',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: models('editWithUi') }));
+    expect(await screen.findByRole('table', { name: models('title') })).toBeTruthy();
+    expect(screen.getByRole('button', { name: i18n.t('models.editor.editNamed', { name: 'yaml-applied' }) })).toBeTruthy();
   });
 
   it('initializes, preserves, and clears original-detail support with image input', () => {

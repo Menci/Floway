@@ -7,7 +7,7 @@ import {
   FlashRegular,
   TimerRegular,
 } from '@fluentui/react-icons';
-import { useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { List } from 'react-window';
 import type { ListImperativeAPI, RowComponentProps } from 'react-window';
@@ -31,10 +31,17 @@ import {
   TruncationTooltip,
 } from '@floway-dev/web-ui';
 import { useScrollAreaHost } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
+import {
+  Option,
+  Text,
+  ToggleButton,
+  Tooltip,
+  makeStyles,
+  mergeClasses,
+} from '@floway-dev/web-winui';
 
-const { Option, Text, ToggleButton, Tooltip, makeStyles, mergeClasses } = fluentComponents;
 const ROW_HEIGHT = 84;
+const LIST_STYLE: CSSProperties = { height: '100%', overflowX: 'hidden' };
 // A phone's width, where the page inset steps down in ../../global.css: the
 // toolbar folds behind a toggle and each row keeps only what fits one line.
 const COMPACT_QUERY = '(max-width: 680px)';
@@ -199,17 +206,100 @@ interface RowProps {
   selectByIndex: (index: number) => void;
 }
 
-function RequestRow({ index, records, style, ...rest }: RowComponentProps<RowProps>) {
-  const record = records[index];
-  if (!record) return null;
-  return <RequestRowContent {...rest} index={index} record={record} records={records} style={style} />;
+interface RequestRowContentProps {
+  addressOfRecord: (recordId: string) => string;
+  compact: boolean;
+  exportChecked: boolean;
+  exportable: boolean;
+  focusable: boolean;
+  index: number;
+  isLast: boolean;
+  now: number;
+  onSelect: (recordId: string) => void;
+  onToggleExport: (id: string) => void;
+  record: DumpMetadata;
+  selectByIndex: (index: number) => void;
+  selected: boolean;
+  style: CSSProperties;
 }
 
-function RequestRowContent({ compact, exportable, exportIds, onToggleExport, addressOfRecord, index, now, onSelect, record, records, selectByIndex, selectedId, style }: RowProps & {
-  index: number;
-  record: DumpMetadata;
-  style: CSSProperties;
-}) {
+const sameStyle = (left: CSSProperties, right: CSSProperties): boolean => {
+  if (left === right) return true;
+  const leftKeys = Object.keys(left) as Array<keyof CSSProperties>;
+  const rightKeys = Object.keys(right) as Array<keyof CSSProperties>;
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every(key => left[key] === right[key]);
+};
+
+const areRowContentPropsEqual = (prev: RequestRowContentProps, next: RequestRowContentProps): boolean =>
+  prev.compact === next.compact
+  && prev.exportable === next.exportable
+  && prev.exportChecked === next.exportChecked
+  && prev.focusable === next.focusable
+  && prev.isLast === next.isLast
+  && prev.selected === next.selected
+  && prev.index === next.index
+  && prev.now === next.now
+  && prev.record === next.record
+  && prev.addressOfRecord === next.addressOfRecord
+  && prev.onSelect === next.onSelect
+  && prev.onToggleExport === next.onToggleExport
+  && prev.selectByIndex === next.selectByIndex
+  && sameStyle(prev.style, next.style);
+
+function RequestRow({
+  addressOfRecord,
+  compact,
+  exportIds,
+  exportable,
+  index,
+  now,
+  onSelect,
+  onToggleExport,
+  records,
+  selectByIndex,
+  selectedId,
+  style,
+}: RowComponentProps<RowProps>) {
+  const record = records[index];
+  if (!record) return null;
+  const selected = selectedId === record.id;
+  return (
+    <RequestRowContent
+      addressOfRecord={addressOfRecord}
+      compact={compact}
+      exportChecked={exportIds.has(record.id)}
+      exportable={exportable}
+      focusable={selected || (selectedId === null && index === 0)}
+      index={index}
+      isLast={index === records.length - 1}
+      now={now}
+      onSelect={onSelect}
+      onToggleExport={onToggleExport}
+      record={record}
+      selectByIndex={selectByIndex}
+      selected={selected}
+      style={style}
+    />
+  );
+}
+
+const RequestRowContent = memo(function RequestRowContent({
+  addressOfRecord,
+  compact,
+  exportChecked,
+  exportable,
+  focusable,
+  index,
+  isLast,
+  now,
+  onSelect,
+  onToggleExport,
+  record,
+  selectByIndex,
+  selected,
+  style,
+}: RequestRowContentProps) {
   const s = useStyles();
   const { t } = useTranslation();
   const locale = useLocale();
@@ -218,13 +308,12 @@ function RequestRowContent({ compact, exportable, exportIds, onToggleExport, add
   const tokens = totalTokens(record);
   const rowError = errorLabel(record.error, t, record.status);
   const StatusIcon = severity === 'success' ? CheckmarkCircleRegular : DismissCircleRegular;
-  const selected = selectedId === record.id;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLAnchorElement>) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       onSelect(record.id);
-    } else if (event.key === 'ArrowDown' && index < records.length - 1) {
+    } else if (event.key === 'ArrowDown' && !isLast) {
       event.preventDefault();
       selectByIndex(index + 1);
     } else if (event.key === 'ArrowUp' && index > 0) {
@@ -235,7 +324,7 @@ function RequestRowContent({ compact, exportable, exportIds, onToggleExport, add
 
   return (
     <div style={style} className={mergeClasses(s.selectionRow, selected && s.selected)}>
-      {exportable && <Checkbox aria-label={t('requests.selectExport')} checked={exportIds.has(record.id)} onChange={() => onToggleExport(record.id)} />}
+      {exportable && <Checkbox aria-label={t('requests.selectExport')} checked={exportChecked} onChange={() => onToggleExport(record.id)} />}
       <a
         {...address}
         aria-selected={selected}
@@ -243,7 +332,7 @@ function RequestRowContent({ compact, exportable, exportIds, onToggleExport, add
         data-record-index={index}
         onKeyDown={handleKeyDown}
         role="option"
-        tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
+        tabIndex={focusable ? 0 : -1}
       >
         <div className="flex items-center gap-2 min-w-0">
           <StatusIcon aria-hidden="true" className={`${s[severity]} block flex-none`} fontSize={22} />
@@ -311,7 +400,7 @@ function RequestRowContent({ compact, exportable, exportIds, onToggleExport, add
       </a>
     </div>
   );
-}
+}, areRowContentPropsEqual);
 
 export function RequestListPanel(props: RequestListProps) {
   const { t } = useTranslation();
@@ -331,13 +420,18 @@ export function RequestListPanel(props: RequestListProps) {
   const selectedKey = sortedApiKeys.find(key => key.id === props.selectedKeyId)!;
 
   const { onRecordChange, records } = props;
+  const recordsRef = useRef(records);
+  useEffect(() => {
+    recordsRef.current = records;
+  }, [records]);
+  const loadedIds = useMemo(() => records.map(record => record.id), [records]);
   const selectByIndex = useCallback((index: number) => {
-    const record = records[index];
+    const record = recordsRef.current[index];
     if (!record) return;
     onRecordChange(record.id);
     listRef?.scrollToRow({ align: 'smart', index });
     window.requestAnimationFrame(() => listRef?.element?.querySelector<HTMLElement>(`[data-record-index="${index}"]`)?.focus());
-  }, [listRef, onRecordChange, records]);
+  }, [listRef, onRecordChange]);
 
   const rowProps = useMemo<RowProps>(() => ({
     compact, exportable,
@@ -377,7 +471,7 @@ export function RequestListPanel(props: RequestListProps) {
           failures={props.failures ?? false}
           onChange={props.onFilterChange}
         />}
-        {exportable && <BatchExport keyId={props.selectedKeyId} selected={exportIds} loadedIds={records.map(record => record.id)} onChange={setExportIds} />}
+        {exportable && <BatchExport keyId={props.selectedKeyId} selected={exportIds} loadedIds={loadedIds} onChange={setExportIds} />}
       </div>
       {props.error && <OutcomeMessageBar className="!m-2" onDismiss={props.onDismissError}>{props.error}</OutcomeMessageBar>}
       {props.records.length === 0 ? (
@@ -398,7 +492,7 @@ export function RequestListPanel(props: RequestListProps) {
             rowCount={props.records.length}
             rowHeight={ROW_HEIGHT}
             rowProps={rowProps}
-            style={{ height: '100%', overflowX: 'hidden' }}
+            style={LIST_STYLE}
           />
         </div>
       )}

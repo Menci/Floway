@@ -11,10 +11,9 @@ export const useElementSize = (element: HTMLElement | null): ElementSize => {
     if (!element) return;
     const update = () => {
       const rect = element.getBoundingClientRect();
-      setSize({
-        width: Math.max(0, Math.floor(rect.width)),
-        height: Math.max(0, Math.floor(rect.height)),
-      });
+      const width = Math.max(0, Math.floor(rect.width));
+      const height = Math.max(0, Math.floor(rect.height));
+      setSize(prev => (prev.width === width && prev.height === height ? prev : { width, height }));
     };
     update();
     const observer = new ResizeObserver(update);

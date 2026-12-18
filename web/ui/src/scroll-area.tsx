@@ -1,13 +1,26 @@
-import { ClickScrollPlugin, OverlayScrollbars } from 'overlayscrollbars';
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import type { PropsWithChildren } from 'react';
-import 'overlayscrollbars/overlayscrollbars.css';
+import type { CSSProperties, PropsWithChildren } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
+import { mergeClasses } from '@floway-dev/web-winui';
 
-const { mergeClasses } = fluentComponents;
+type OverlayScrollbarsFactory = (typeof import('overlayscrollbars'))['OverlayScrollbars'];
 
-OverlayScrollbars.plugin(ClickScrollPlugin);
+let overlayScrollbarsPromise: Promise<OverlayScrollbarsFactory> | null = null;
+
+// Only platforms whose native scrollbars reserve layout width (Windows/Linux
+// classic bars) need OverlayScrollbars. Loading both the JS and stylesheet
+// dynamically keeps macOS, iOS, and mobile browsers from downloading 31 KiB of
+// JS and 14.6 KiB of render-blocking CSS they never initialize.
+const loadOverlayScrollbars = (): Promise<OverlayScrollbarsFactory> => {
+  overlayScrollbarsPromise ??= Promise.all([
+    import('overlayscrollbars'),
+    import('overlayscrollbars/overlayscrollbars.css'),
+  ]).then(([mod]) => {
+    mod.OverlayScrollbars.plugin(mod.ClickScrollPlugin);
+    return mod.OverlayScrollbars;
+  });
+  return overlayScrollbarsPromise;
+};
 
 type ScrollAxes = 'both' | 'horizontal' | 'vertical';
 // `isolate` scopes descendants' stacking indices (such as Fluent's `z-index: 1`
@@ -30,6 +43,7 @@ interface ScrollAreaProps extends PropsWithChildren {
 
 let nativeScrollbarSize = 0;
 let scrollbarProbe: HTMLDivElement | null = null;
+let scrollbarMeasured = false;
 const scrollbarSizeListeners = new Set<() => void>();
 
 // The probe is parked off-page rather than hidden, because an unpainted box is
@@ -60,18 +74,11 @@ const ensureScrollbarProbe = () => {
 function updateNativeScrollbarSize() {
   const probe = ensureScrollbarProbe();
   if (!probe) return;
+  scrollbarMeasured = true;
   const next = Math.max(probe.offsetWidth - probe.clientWidth, probe.offsetHeight - probe.clientHeight);
   if (next === nativeScrollbarSize) return;
   nativeScrollbarSize = next;
   scrollbarSizeListeners.forEach(listener => listener());
-}
-
-// The first ScrollArea must know the answer before React renders it; the
-// listener only covers tooling that imports the module earlier than a browser
-// would.
-if (typeof document !== 'undefined') {
-  if (document.body) updateNativeScrollbarSize();
-  else document.addEventListener('DOMContentLoaded', updateNativeScrollbarSize, { once: true });
 }
 
 const subscribeToScrollbarSize = (listener: () => void) => {
@@ -79,7 +86,12 @@ const subscribeToScrollbarSize = (listener: () => void) => {
   return () => scrollbarSizeListeners.delete(listener);
 };
 
-const getNativeScrollbarSize = () => nativeScrollbarSize;
+const getNativeScrollbarSize = () => {
+  if (!scrollbarMeasured && globalThis.document?.body) {
+    updateNativeScrollbarSize();
+  }
+  return nativeScrollbarSize;
+};
 const getServerScrollbarSize = () => 0;
 
 const useOverlayScrollbarsEnabled = (): boolean => useSyncExternalStore(
@@ -95,15 +107,21 @@ const libraryOverflowFor = (axes: ScrollAxes) => ({
   y: axes === 'horizontal' ? 'hidden' as const : 'scroll' as const,
 });
 
-// The element carries this inline from the first render, before the library has
-// initialised, so `scroll` unconditionally would hand every native scroller a
-// permanent reserved strip for that window.
-const elementOverflowFor = (axes: ScrollAxes, overlayScrollbarsEnabled: boolean) => {
-  const scrollable = overlayScrollbarsEnabled ? 'scroll' as const : 'auto' as const;
-  return {
-    x: axes === 'vertical' ? 'hidden' as const : scrollable,
-    y: axes === 'horizontal' ? 'hidden' as const : scrollable,
-  };
+// Stable viewport style objects per axis/mode so consumers never receive fresh
+// inline style objects on re-renders.
+const VIEWPORT_STYLES: Record<ScrollAxes, Record<'native' | 'overlay', CSSProperties>> = {
+  both: {
+    native: { overflowX: 'auto', overflowY: 'auto' },
+    overlay: { overflowX: 'scroll', overflowY: 'scroll' },
+  },
+  horizontal: {
+    native: { overflowX: 'auto', overflowY: 'hidden' },
+    overlay: { overflowX: 'scroll', overflowY: 'hidden' },
+  },
+  vertical: {
+    native: { overflowX: 'hidden', overflowY: 'auto' },
+    overlay: { overflowX: 'hidden', overflowY: 'scroll' },
+  },
 };
 
 const initializeScrollArea = (
@@ -114,19 +132,27 @@ const initializeScrollArea = (
   overlayScrollbarsEnabled: boolean,
 ) => {
   if (!overlayScrollbarsEnabled) return;
-  const instance = OverlayScrollbars({ target: host, elements: { viewport } }, {
-    overflow: libraryOverflowFor(axes),
-    scrollbars: {
-      autoHide: 'leave',
-      autoHideSuspend: true,
-      clickScroll: true,
-    },
-  }, {
-    initialized(current) {
-      if (noTabIndex) current.elements().viewport.removeAttribute('tabindex');
-    },
+  let disposed = false;
+  let instance: { destroy: () => void } | null = null;
+  void loadOverlayScrollbars().then(OverlayScrollbars => {
+    if (disposed) return;
+    instance = OverlayScrollbars({ target: host, elements: { viewport } }, {
+      overflow: libraryOverflowFor(axes),
+      scrollbars: {
+        autoHide: 'leave',
+        autoHideSuspend: true,
+        clickScroll: true,
+      },
+    }, {
+      initialized(current) {
+        if (noTabIndex) current.elements().viewport.removeAttribute('tabindex');
+      },
+    });
   });
-  return () => instance.destroy();
+  return () => {
+    disposed = true;
+    instance?.destroy();
+  };
 };
 
 interface ScrollAreaHost {
@@ -158,7 +184,6 @@ export const useScrollAreaHost = ({ axes, noTabIndex = false, viewport }: Scroll
     return initializeScrollArea(host, scrollport, axes, noTabIndex, overlayScrollbarsEnabled);
   }, [axes, noTabIndex, overlayScrollbarsEnabled, viewport]);
 
-  const overflow = elementOverflowFor(axes, overlayScrollbarsEnabled);
   return {
     hostProps: {
       className: SCROLL_AREA_HOST_CLASS,
@@ -166,7 +191,7 @@ export const useScrollAreaHost = ({ axes, noTabIndex = false, viewport }: Scroll
       ref: hostRef,
     },
     viewportRef,
-    viewportStyle: { overflowX: overflow.x, overflowY: overflow.y },
+    viewportStyle: VIEWPORT_STYLES[axes][overlayScrollbarsEnabled ? 'overlay' : 'native'],
   };
 };
 

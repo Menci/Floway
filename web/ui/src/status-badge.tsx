@@ -1,9 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { useBadgeHue, type BadgeHue } from './badge-hue';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Badge, makeStyles, mergeClasses } = fluentComponents;
+import { Badge, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 export type BadgeTone = 'accent' | 'danger' | 'neutral' | 'success' | 'warning';
 

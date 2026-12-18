@@ -1,12 +1,10 @@
-import { useSyncExternalStore } from 'react';
+import { lazy, Suspense, useSyncExternalStore } from 'react';
 import {
-  isRouteErrorResponse,
   Links,
   Outlet,
   Scripts,
 } from 'react-router';
 import criticalCss from 'virtual:floway-critical.css?inline';
-import winuiStylesheet from 'virtual:floway-winui.css?url';
 
 import type { Route } from './+types/root';
 import flowayLogoUrl from './assets/floway-blue.svg?no-inline';
@@ -14,17 +12,17 @@ import { DocumentTitleSync } from './components/document-title-sync';
 import { GradientBackground } from './components/gradient-background';
 import { LanguageSync } from './components/language-sync';
 import { NavigationProgress } from './components/navigation-progress';
+import { i18nReady } from './i18n';
 import { useTranslation } from './i18n/translation';
 import { useSiteSettingsStore } from './stores/site-settings-store';
 import { defaultLanguage, htmlLanguageFor } from '@floway-dev/web-i18n';
-import { useSourceMappedStack, DARK_SCHEME_QUERY, useMediaQuery } from '@floway-dev/web-lib';
-import { ErrorShell, ErrorStack, AppLoadingScreen } from '@floway-dev/web-ui';
+import { AppLoadingScreen } from '@floway-dev/web-ui';
 import { UiTextEditorHost } from '@floway-dev/web-ui-text-editor';
-import { fluentComponents, winuiDarkTheme, winuiLightTheme } from '@floway-dev/web-winui';
-import './i18n';
+import { FluentProvider, EMPTY_THEME } from '@floway-dev/web-winui';
 import './global.css';
+import 'virtual:floway-winui.css';
 
-const { Button, FluentProvider, Spinner } = fluentComponents;
+const RootErrorView = lazy(() => import('./components/root-error-view'));
 
 // Fonts are fetched in CORS mode whatever the crossOrigin value, and a preload
 // whose mode disagrees with the real request is fetched twice.
@@ -43,18 +41,20 @@ export const links: Route.LinksFunction = () => [
   { rel: 'preload', as: 'font', type: 'font/ttf', href: SEGOE_UI_VARIABLE_MIRROR_URL, crossOrigin: 'anonymous' },
 ];
 
-const useSystemTheme = () => useMediaQuery(DARK_SCHEME_QUERY) ? winuiDarkTheme : winuiLightTheme;
-
-// The wordmark and document title need the site name before the dashboard
-// paints, and this route mounts once for the whole app.
+// Both the active locale catalog and the site name are fetched before the first
+// route renders, in parallel so the boot screen pays a single round-trip.
 export async function clientLoader() {
-  await useSiteSettingsStore.getState().load();
+  const results = await Promise.allSettled([
+    i18nReady,
+    useSiteSettingsStore.getState().load(),
+  ]);
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason;
+  }
   return null;
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const theme = useSystemTheme();
-
   return (
     <html lang={htmlLanguageFor(defaultLanguage)}>
       <head>
@@ -66,20 +66,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light)" />
         <meta name="theme-color" content="#111111" media="(prefers-color-scheme: dark)" />
         <title>Floway</title>
-        <Links />
-        {/* Inlined because it has to be true before a linked stylesheet can
-            arrive. See ./critical.css.ts. */}
+        {/* Inlined before `<Links />` because it has to be true before the cached
+            stylesheet arrives, and the unified stylesheet emitted by `<Links />`
+            (global.css + virtual:floway-winui.css) must follow it in document
+            order. See ./critical.css.ts. */}
         <style>{criticalCss}</style>
-        {/* Linked by hand rather than through `<Links />`, which renders ahead
-            of anything this component writes: the WinUI layer has to follow the
-            block above, whose spinner rules reach Fluent's class names at the
-            same specificity. */}
-        <link href={winuiStylesheet} rel="stylesheet" />
+        <Links />
       </head>
       <body className="text-[14px]">
-        <FluentProvider theme={theme}>
+        {/* Fluent theme tokens are shipped statically on `:root` inside the
+            cached WinUI stylesheet, so FluentProvider emits no inline 20 KiB
+            `<style>` block during prerender or runtime theme switching. */}
+        <FluentProvider theme={EMPTY_THEME}>
           <LanguageSync />
-          <UiTextEditorHost theme={theme} />
+          <UiTextEditorHost />
           <GradientBackground>{children}</GradientBackground>
         </FluentProvider>
         <Scripts />
@@ -113,58 +113,13 @@ const isServer = () => false;
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const { t } = useTranslation();
   const hydrated = useSyncExternalStore(subscribeNever, isClient, isServer);
-  let message = t('common.errors.unexpectedTitle');
-  let details = t('common.errors.unexpectedDescription');
-  let rawStack: string | undefined;
+  const loadingScreen = <AppLoadingScreen label={t('common.loading')} />;
 
-  if (isRouteErrorResponse(error)) {
-    message = error.status === 404 ? '404' : t('common.errors.title');
-    details =
-      error.status === 404
-        ? t('common.errors.notFound')
-        : error.statusText || details;
-  } else if (error instanceof Error) {
-    details = error.message;
-    rawStack = error.stack;
-  }
-
-  const restoration = useSourceMappedStack(rawStack);
-
-  if (!hydrated) return <AppLoadingScreen label={t('common.loading')} />;
-
-  const stack = restoration.stack;
-  // While the trace is the minified one, the sentence the trace replaced is
-  // given over to saying so. The row is declared on a span of our own: Fluent's
-  // Text carries a `display` atom of the same weight, and Griffel injects at
-  // runtime, so a rule on the Text itself always loses the tie.
-  const note = restoration.status === 'loading'
-    ? (
-        <span className="inline-flex items-center gap-2 align-middle">
-          {/* The message slot is a paragraph, which may hold no `div`. */}
-          <Spinner as="span" size="tiny" />
-          {t('common.errors.sourceMapLoading')}
-        </span>
-      )
-    : restoration.status === 'failed'
-      ? t('common.errors.sourceMapFailed')
-      : undefined;
+  if (!hydrated) return loadingScreen;
 
   return (
-    <ErrorShell
-      action={
-        <>
-          {/* A reload, not a router navigation: whatever failed may have left
-              app state or modules in a shape a navigation would keep. */}
-          <Button appearance="primary" onClick={() => window.location.reload()}>
-            {t('common.errors.refresh')}
-          </Button>
-          <Button onClick={() => window.history.back()}>{t('common.errors.back')}</Button>
-        </>
-      }
-      message={stack ? note : details}
-      title={message}
-    >
-      {stack && <ErrorStack>{stack}</ErrorStack>}
-    </ErrorShell>
+    <Suspense fallback={loadingScreen}>
+      <RootErrorView error={error} />
+    </Suspense>
   );
 }

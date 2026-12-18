@@ -40,6 +40,12 @@ export const flowayUnoConfigBase = {
   rules: [
     ['font-fui-regular', { 'font-weight': 'var(--fontWeightRegular)' }],
     ['font-fui-semibold', { 'font-weight': 'var(--fontWeightSemibold)' }],
+    // Direct single-declaration rules instead of presetWind3's `--un-*` variable
+    // composites so neither the app nor plugins require the 45-variable universal
+    // `--un-*` preflight on `*, ::before, ::after, ::backdrop`.
+    ['tabular-nums', { 'font-variant-numeric': 'tabular-nums' }],
+    ['proportional-nums', { 'font-variant-numeric': 'proportional-nums' }],
+    ['rotate-180', { transform: 'rotate(180deg)' }],
   ] satisfies Array<[string, Record<string, string>]>,
   // `font-mono` belongs to web/winui's monospace stylesheet, not UnoCSS: it
   // scales 1px below the surrounding or stamped type-ramp step and reaches

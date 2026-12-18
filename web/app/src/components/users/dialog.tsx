@@ -10,16 +10,14 @@ import { useTranslation } from '../../i18n/translation';
 import { UserGroupsField } from '../groups/field';
 import type { DirectoryGroupOption } from './directory';
 import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, SettingsCard, SettingsSwitch, useDiscardGuard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Button,
   DialogActions,
   DialogTitle,
   Field,
   MessageBar,
   MessageBarBody,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 interface UserFormValues {
   username: string;

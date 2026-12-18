@@ -6,9 +6,7 @@ import { QuotaProgressRow, useQuotaDisplay } from '@floway-dev/upstream-web';
 import { useLocale } from '@floway-dev/web-i18n';
 import { callApi, dateTime, shortDate } from '@floway-dev/web-lib';
 import { OutcomeMessageBar, ResourceListActions, SECTION_STACK_CLASS, SectionHeader, useRefresh } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text } = fluentComponents;
+import { Text } from '@floway-dev/web-winui';
 
 export function CopilotQuotaCard({ readOnly = false, record }: {
   readOnly?: boolean | undefined;

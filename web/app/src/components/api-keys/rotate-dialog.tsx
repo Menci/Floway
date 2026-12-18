@@ -9,9 +9,7 @@ import { useTranslation } from '../../i18n/translation';
 import { keySourceFields, keyWriteBody, refineKeySource, type KeySourceValues } from './source';
 import { KeySourceControl } from './source-field';
 import { DialogShell, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, DialogActions, DialogTitle, Text } = fluentComponents;
+import { Button, DialogActions, DialogTitle, Text } from '@floway-dev/web-winui';
 
 const rotateSchema = z.object(keySourceFields).superRefine(refineKeySource);
 

@@ -29,7 +29,7 @@ import {
   useUpstreamWebRegistration,
 } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams';
-import { useDashboardOutletContext } from './dashboard';
+import { useDashboardOutletContext } from './dashboard-context';
 import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import { usageUpstreamDimensionValue } from '@floway-dev/gateway-contracts';
@@ -61,9 +61,7 @@ import {
   useReorderList,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Menu,
   MenuList,
   MenuPopover,
@@ -82,7 +80,7 @@ const {
   makeStyles,
   mergeClasses,
   switchClassNames,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   // At a phone's width each row is restacked in place rather than replaced by

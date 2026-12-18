@@ -3,9 +3,7 @@ import { useId } from 'react';
 import { useTranslation } from '../../i18n/translation';
 import type { KeySource } from './source';
 import { ChoiceGroup, useDangerTextClass, Input } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text } = fluentComponents;
+import { Text } from '@floway-dev/web-winui';
 
 export function KeySourceControl({
   customKey,

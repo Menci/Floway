@@ -44,15 +44,7 @@ import {
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
-  MessageBar,
-  MessageBarBody,
-  MessageBarTitle,
-  Text,
-  makeStyles,
-} = fluentComponents;
+import { MessageBar, MessageBarBody, MessageBarTitle, Text, makeStyles } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   inlineLink: {

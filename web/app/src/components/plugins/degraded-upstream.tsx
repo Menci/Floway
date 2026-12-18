@@ -9,9 +9,7 @@ import type { PluginDiagnosticItem } from '@floway-dev/gateway-plugins-shared';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import type { AnyUpstreamWebRegistration, UpstreamConfigSectionProps } from '@floway-dev/upstream-web';
 import { SETTINGS_PAGE_CLASS } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { MessageBar, MessageBarBody, MessageBarTitle } = fluentComponents;
+import { MessageBar, MessageBarBody, MessageBarTitle } from '@floway-dev/web-winui';
 
 function DegradedConfigView({
   config,

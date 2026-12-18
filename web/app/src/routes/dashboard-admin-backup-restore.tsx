@@ -11,15 +11,7 @@ import { requireDashboardAdmin } from './guards';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatCount, dateTime } from '@floway-dev/web-lib';
 import { ConfirmDialog, PageHeader, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, OutcomeMessageBar, useOutcomeToasts, SectionHeader, useDialogInvocation } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
-  Button,
-  Checkbox,
-  Field,
-  Spinner,
-  Text,
-} = fluentComponents;
+import { Button, Checkbox, Field, Spinner, Text } from '@floway-dev/web-winui';
 
 interface ImportErrorState {
   message: string;

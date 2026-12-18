@@ -22,16 +22,14 @@ import { QUOTA_DISPLAYS, type QuotaDisplay } from '@floway-dev/upstream-shared';
 import { browserLanguage, languageNames, normalizeLanguage, supportedLanguages } from '@floway-dev/web-i18n';
 import { PageHeader, DialogShell, Dropdown, Input, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, LocalLanguageZiIcon, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard, SettingsSwitch } from '@floway-dev/web-ui';
 import { getAltKeyLabel, syncUiTextEditorPreference } from '@floway-dev/web-ui-text-editor';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Button,
   DialogActions,
   DialogTitle,
   Field,
   Option,
   Text,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 interface LoaderData {
   clientSettings: ClientSettingsSnapshot | null;

@@ -4,9 +4,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { upstreamWebRegistry } from '../registration';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import { MaskedIcon } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles } = fluentComponents;
+import { makeStyles } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   // A mask over a background-color disappears under forced colours; opting the

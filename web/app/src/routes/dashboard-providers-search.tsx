@@ -14,17 +14,9 @@ import { useUpstreamWebRegistrations } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-search';
 import { requireDashboardAdmin } from './guards';
 import { useDangerTextClass, PageHeader, EmptyStateLine, Dropdown, LISTBOX_POSITIONING, PANEL_STACK_CLASS, TWO_COLUMN_FORM_CLASS, OpenLinkLabel, OutcomeMessageBar, useOutcomeToasts, Panel, SecretInput, SectionHeader, SettingsExpander, SettingsSwitch, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { Button, Field, Link, Option, Text } from '@floway-dev/web-winui';
 
 type SearchConfigTestResult = InferResponseType<typeof api.api['search-config']['test']['$post'], 200>;
-
-const {
-  Button,
-  Field,
-  Link,
-  Option,
-  Text,
-} = fluentComponents;
 
 // `null` is a fetch that failed, distinct from a deployment that genuinely has
 // no upstream: an empty catalog would report passthrough search as impossible.

@@ -160,6 +160,8 @@ const legacyTheme = (theme: Theme): Theme => Object.fromEntries(
   Object.entries(theme).map(([token, value]) => [token, typeof value === 'string' ? toLegacyCssColor(value) : value]),
 ) as unknown as Theme;
 
+export { EMPTY_THEME } from './empty-theme';
+
 export const winuiLightTheme: Theme = legacyTheme({
   ...flowayLightTheme,
   ...palette,

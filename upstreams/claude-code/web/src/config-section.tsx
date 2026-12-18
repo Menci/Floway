@@ -14,9 +14,7 @@ import {
 } from '@floway-dev/upstream-web';
 import { callApi, errorMessage } from '@floway-dev/web-lib';
 import { OutcomeMessageBar, Textarea } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Field, Spinner, Tab, TabList } = fluentComponents;
+import { Button, Field, Spinner, Tab, TabList } from '@floway-dev/web-winui';
 
 export function ClaudeCodeConfig({
   buildPreviewRecord,

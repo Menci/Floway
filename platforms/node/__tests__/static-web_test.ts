@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 
 import { afterEach, expect, test } from 'vitest';
 
@@ -91,6 +92,232 @@ test('preserves gateway 404s and never falls back for missing assets', async () 
 
   const traversal = await fetch(new Request('http://floway.test/%2e%2e%2foutside'));
   expect(traversal.status).toBe(404);
+});
+
+test('blocks Cloudflare metadata files at root with 404 and no SPA fallback', async () => {
+  const dir = await makeDist();
+  await writeFile(join(dir, '_headers'), '/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n');
+  await writeFile(join(dir, '_redirects'), '/old /new 301\n');
+  const fetch = createNodeFetchHandler(async () => new Response('gateway'), { distDir: dir });
+
+  for (const path of ['/_headers', '/_HEADERS', '/%5fheaders', '/./_headers', '/_redirects']) {
+    const response = await fetch(new Request(`http://floway.test${path}`));
+    expect(response.status, path).toBe(404);
+    expect(await response.text(), path).toBe('Not found');
+  }
+});
+
+test('negotiates Brotli and Gzip compression, honors q=0 exclusions, and sets Vary', async () => {
+  const dir = await makeDist();
+  const bundleSource = `export const message = ${JSON.stringify('Floway static asset '.repeat(200))};\n`;
+  await writeFile(join(dir, 'assets', 'bundle.js'), bundleSource);
+  await writeFile(join(dir, 'assets', 'bundle.js.map'), JSON.stringify({ version: 3, sources: Array.from({ length: 100 }, (_, i) => `src/f${i}.ts`) }));
+  const fetch = createNodeFetchHandler(async () => new Response('gateway'), { distDir: dir });
+
+  const brResponse = await fetch(new Request('http://floway.test/assets/bundle.js', {
+    headers: { 'accept-encoding': 'br, gzip' },
+  }));
+  expect(brResponse.status).toBe(200);
+  expect(brResponse.headers.get('content-encoding')).toBe('br');
+  expect(brResponse.headers.get('vary')).toBe('Accept-Encoding');
+  expect(brResponse.headers.get('cache-control')).toBe(STATIC_ASSET_CACHE_CONTROL);
+  const brBytes = new Uint8Array(await brResponse.arrayBuffer());
+  expect(brResponse.headers.get('content-length')).toBe(String(brBytes.byteLength));
+  expect(brotliDecompressSync(brBytes).toString('utf8')).toBe(bundleSource);
+
+  // Repeat request verifies cached compressed bytes remain intact across responses.
+  const cachedBr = await fetch(new Request('http://floway.test/assets/bundle.js', {
+    headers: { 'accept-encoding': 'gzip, br' },
+  }));
+  expect(cachedBr.headers.get('content-encoding')).toBe('br');
+  expect(cachedBr.headers.get('content-length')).toBe(String(brBytes.byteLength));
+  expect(brotliDecompressSync(new Uint8Array(await cachedBr.arrayBuffer())).toString('utf8')).toBe(bundleSource);
+
+  const gzipResponse = await fetch(new Request('http://floway.test/assets/bundle.js', {
+    headers: { 'accept-encoding': 'gzip' },
+  }));
+  expect(gzipResponse.status).toBe(200);
+  expect(gzipResponse.headers.get('content-encoding')).toBe('gzip');
+  expect(gzipResponse.headers.get('vary')).toBe('Accept-Encoding');
+  const gzipBytes = new Uint8Array(await gzipResponse.arrayBuffer());
+  expect(gzipResponse.headers.get('content-length')).toBe(String(gzipBytes.byteLength));
+  expect(gunzipSync(gzipBytes).toString('utf8')).toBe(bundleSource);
+
+  const excludedBr = await fetch(new Request('http://floway.test/assets/bundle.js', {
+    headers: { 'accept-encoding': 'br;q=0, gzip' },
+  }));
+  expect(excludedBr.headers.get('content-encoding')).toBe('gzip');
+  expect(excludedBr.headers.get('vary')).toBe('Accept-Encoding');
+  expect(gunzipSync(new Uint8Array(await excludedBr.arrayBuffer())).toString('utf8')).toBe(bundleSource);
+
+  const identity = await fetch(new Request('http://floway.test/assets/bundle.js', {
+    headers: { 'accept-encoding': 'identity' },
+  }));
+  expect(identity.headers.get('content-encoding')).toBeNull();
+  expect(identity.headers.get('vary')).toBe('Accept-Encoding');
+  expect(identity.headers.get('content-length')).toBe(String(Buffer.byteLength(bundleSource)));
+  expect(await identity.text()).toBe(bundleSource);
+
+  const sourceMap = await fetch(new Request('http://floway.test/assets/bundle.js.map', {
+    headers: { 'accept-encoding': 'br, gzip' },
+  }));
+  expect(sourceMap.headers.get('content-type')).toBe('application/json; charset=utf-8');
+  expect(sourceMap.headers.get('content-encoding')).toBe('br');
+  expect(sourceMap.headers.get('vary')).toBe('Accept-Encoding');
+});
+
+test('skips compression for already-compressed formats and tiny files', async () => {
+  const dir = await makeDist();
+  const fontBytes = Buffer.alloc(4096, 0x57);
+  const pngBytes = Buffer.alloc(4096, 0x89);
+  await writeFile(join(dir, 'assets', 'ui.woff2'), fontBytes);
+  await writeFile(join(dir, 'assets', 'logo.png'), pngBytes);
+  const fetch = createNodeFetchHandler(async () => new Response('gateway'), { distDir: dir });
+
+  for (const [path, expectedBytes, expectedType] of [
+    ['/assets/ui.woff2', fontBytes, 'font/woff2'],
+    ['/assets/logo.png', pngBytes, 'image/png'],
+  ] as const) {
+    const response = await fetch(new Request(`http://floway.test${path}`, {
+      headers: { 'accept-encoding': 'br, gzip' },
+    }));
+    expect(response.status, path).toBe(200);
+    expect(response.headers.get('content-type'), path).toBe(expectedType);
+    expect(response.headers.get('content-encoding'), path).toBeNull();
+    expect(response.headers.get('vary'), path).toBeNull();
+    expect(response.headers.get('content-length'), path).toBe(String(expectedBytes.byteLength));
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(expectedBytes);
+  }
+
+  const tinyJs = await fetch(new Request('http://floway.test/app.js', {
+    headers: { 'accept-encoding': 'br, gzip' },
+  }));
+  expect(tinyJs.headers.get('content-encoding')).toBeNull();
+  expect(await tinyJs.text()).toBe('console.log("app")');
+});
+
+test('varies ETag per content encoding so If-None-Match revalidates accurately', async () => {
+  const dir = await makeDist();
+  const payload = `/* Floway stylesheet */\n${'.panel { color: inherit; }\n'.repeat(120)}`;
+  await writeFile(join(dir, 'assets', 'app.css'), payload);
+  const fetch = createNodeFetchHandler(async () => new Response('gateway'), { distDir: dir });
+
+  const brResponse = await fetch(new Request('http://floway.test/assets/app.css', {
+    headers: { 'accept-encoding': 'br, gzip' },
+  }));
+  const brEtag = brResponse.headers.get('etag')!;
+  expect(brEtag).toMatch(/^W\/"[0-9a-f]+-[0-9a-f]+-br"$/);
+
+  const gzipResponse = await fetch(new Request('http://floway.test/assets/app.css', {
+    headers: { 'accept-encoding': 'gzip' },
+  }));
+  const gzipEtag = gzipResponse.headers.get('etag')!;
+  expect(gzipEtag).toMatch(/^W\/"[0-9a-f]+-[0-9a-f]+-gzip"$/);
+  expect(gzipEtag).not.toBe(brEtag);
+
+  const rawResponse = await fetch(new Request('http://floway.test/assets/app.css', {
+    headers: { 'accept-encoding': 'identity' },
+  }));
+  const rawEtag = rawResponse.headers.get('etag')!;
+  expect(rawEtag).toMatch(/^W\/"[0-9a-f]+-[0-9a-f]+"$/);
+
+  const brNotModified = await fetch(new Request('http://floway.test/assets/app.css', {
+    headers: { 'accept-encoding': 'br, gzip', 'if-none-match': brEtag },
+  }));
+  expect(brNotModified.status).toBe(304);
+  expect(brNotModified.headers.get('etag')).toBe(brEtag);
+  expect(brNotModified.headers.get('vary')).toBe('Accept-Encoding');
+  expect(brNotModified.headers.get('content-encoding')).toBe('br');
+  expect(await brNotModified.text()).toBe('');
+
+  const crossEncoding = await fetch(new Request('http://floway.test/assets/app.css', {
+    headers: { 'accept-encoding': 'gzip', 'if-none-match': brEtag },
+  }));
+  expect(crossEncoding.status).toBe(200);
+  expect(crossEncoding.headers.get('content-encoding')).toBe('gzip');
+  expect(crossEncoding.headers.get('etag')).toBe(gzipEtag);
+  expect(gunzipSync(new Uint8Array(await crossEncoding.arrayBuffer())).toString('utf8')).toBe(payload);
+
+  const crossIdentity = await fetch(new Request('http://floway.test/assets/app.css', {
+    headers: { 'accept-encoding': 'identity', 'if-none-match': brEtag },
+  }));
+  expect(crossIdentity.status).toBe(200);
+  expect(crossIdentity.headers.get('content-encoding')).toBeNull();
+  expect(crossIdentity.headers.get('etag')).toBe(rawEtag);
+  expect(await crossIdentity.text()).toBe(payload);
+});
+
+test('serves HEAD headers without body and refreshes cached SPA index when modified', async () => {
+  const dir = await makeDist();
+  const initialHtml = `<!doctype html><title>Floway v1</title>${'<!-- pad -->'.repeat(120)}`;
+  const indexPath = join(dir, 'index.html');
+  await writeFile(indexPath, initialHtml);
+  const fetch = createNodeFetchHandler(async () => new Response('gateway'), { distDir: dir });
+
+  const head = await fetch(new Request('http://floway.test/dashboard', {
+    method: 'HEAD',
+    headers: { 'accept-encoding': 'br, gzip' },
+  }));
+  expect(head.status).toBe(200);
+  expect(head.headers.get('content-encoding')).toBe('br');
+  expect(head.headers.get('vary')).toBe('Accept-Encoding');
+  expect(head.headers.get('cache-control')).toBe('no-cache');
+  expect(head.headers.get('etag')).toMatch(/-br"$/);
+  const headLength = Number(head.headers.get('content-length'));
+  expect(headLength).toBeGreaterThan(0);
+  expect((await head.arrayBuffer()).byteLength).toBe(0);
+
+  const get = await fetch(new Request('http://floway.test/dashboard', {
+    headers: { 'accept-encoding': 'br, gzip' },
+  }));
+  const body = new Uint8Array(await get.arrayBuffer());
+  expect(body.byteLength).toBe(headLength);
+  expect(brotliDecompressSync(body).toString('utf8')).toBe(initialHtml);
+
+  const updatedHtml = `<!doctype html><title>Floway v2</title>${'<!-- pad -->'.repeat(120)}`;
+  await writeFile(indexPath, updatedHtml);
+  const futureTime = new Date(Date.now() + 5_000);
+  await utimes(indexPath, futureTime, futureTime);
+
+  const refreshed = await fetch(new Request('http://floway.test/dashboard', {
+    headers: { 'accept-encoding': 'br, gzip' },
+  }));
+  expect(brotliDecompressSync(new Uint8Array(await refreshed.arrayBuffer())).toString('utf8')).toBe(updatedHtml);
+});
+
+test('streams compression for large uncached files without buffering into the cache', async () => {
+  const dir = await makeDist();
+  const largePayload = `${'{"source":"app.ts","mappings":"AAAA;AACA"}\n'.repeat(130_000)}`;
+  expect(Buffer.byteLength(largePayload)).toBeGreaterThan(5 * 1024 * 1024);
+  await writeFile(join(dir, 'assets', 'large.js.map'), largePayload);
+  const fetch = createNodeFetchHandler(async () => new Response('gateway'), { distDir: dir });
+
+  const head = await fetch(new Request('http://floway.test/assets/large.js.map', {
+    method: 'HEAD',
+    headers: { 'accept-encoding': 'br, gzip' },
+  }));
+  expect(head.status).toBe(200);
+  expect(head.headers.get('content-encoding')).toBe('br');
+  expect(head.headers.get('vary')).toBe('Accept-Encoding');
+  expect(head.headers.get('content-length')).toBeNull();
+  expect((await head.arrayBuffer()).byteLength).toBe(0);
+
+  const brStream = await fetch(new Request('http://floway.test/assets/large.js.map', {
+    headers: { 'accept-encoding': 'br, gzip' },
+  }));
+  expect(brStream.status).toBe(200);
+  expect(brStream.headers.get('content-encoding')).toBe('br');
+  expect(brStream.headers.get('vary')).toBe('Accept-Encoding');
+  expect(brStream.headers.get('content-length')).toBeNull();
+  expect(brotliDecompressSync(new Uint8Array(await brStream.arrayBuffer())).toString('utf8')).toBe(largePayload);
+
+  const gzipStream = await fetch(new Request('http://floway.test/assets/large.js.map', {
+    headers: { 'accept-encoding': 'gzip' },
+  }));
+  expect(gzipStream.status).toBe(200);
+  expect(gzipStream.headers.get('content-encoding')).toBe('gzip');
+  expect(gzipStream.headers.get('content-length')).toBeNull();
+  expect(gunzipSync(new Uint8Array(await gzipStream.arrayBuffer())).toString('utf8')).toBe(largePayload);
 });
 
 test('resolves the default web dist directory to the workspace web/app/dist/client output', () => {

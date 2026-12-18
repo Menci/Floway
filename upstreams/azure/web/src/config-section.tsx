@@ -4,9 +4,7 @@ import { useTranslation } from './translation';
 import type { AzureDashboardUpstreamRecord } from '@floway-dev/upstream-azure-control-plane';
 import { ApiKeySecretField, type UpstreamConfigSectionProps, type UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { Input } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Field } = fluentComponents;
+import { Field } from '@floway-dev/web-winui';
 
 type AzureFormValues = UpstreamEditorValues<AzureDashboardUpstreamRecord['config'], AzureDashboardUpstreamRecord['state']>;
 

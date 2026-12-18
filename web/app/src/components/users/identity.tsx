@@ -3,9 +3,7 @@ import { PersonRibbon16Regular } from '@fluentui/react-icons';
 import { useTranslation } from '../../i18n/translation';
 import { UserAvatar } from './avatar';
 import { TruncationTooltip } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Tooltip } = fluentComponents;
+import { Tooltip } from '@floway-dev/web-winui';
 
 export function UserIdentity({ isAdmin, username }: { isAdmin: boolean; username: string }) {
   const { t } = useTranslation();

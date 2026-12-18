@@ -12,9 +12,7 @@ import { accountPage, dashboardPages, navGroups } from './pages';
 import { pageNavigation } from '@floway-dev/web-lib';
 import { ConfirmDialog, useDialogInvocation } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { NavSelectionIndicator, fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Button,
   NavDrawer,
   NavDrawerBody,
@@ -23,7 +21,8 @@ const {
   NavItem,
   NavSectionHeader,
   makeStyles,
-} = fluentComponents;
+  NavSelectionIndicator,
+} from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   // 36px is a floor rather than a fixed height, so a two-line label lengthens

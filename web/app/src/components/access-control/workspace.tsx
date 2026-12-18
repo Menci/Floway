@@ -16,9 +16,8 @@ import { RulesTable } from './rules-table';
 import { ScopeEditor, type ScopeExpressionData } from './scope-expression';
 import type { AccessPrincipal, AccessScope } from '@floway-dev/gateway-access-control';
 import { PageHeader, EmptyState, Input, OutcomeMessageBar, useOutcomeToasts, ResourceListActions, ResourceListPanel, SwitchSetting, TooltipIconButton, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { Button, Field, Text } from '@floway-dev/web-winui';
 
-const { Button, Field, Text } = fluentComponents;
 const PAGE_SIZE = 20;
 
 export function PermissionsWorkspace({ admin, initial }: { admin: boolean; initial: PermissionsData }) {

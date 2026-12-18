@@ -2,9 +2,14 @@ import { DismissRegular } from '@fluentui/react-icons';
 import { Children, type ReactNode } from 'react';
 
 import { useTranslation } from './translation';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Tooltip } = fluentComponents;
+import {
+  Button,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  MessageBarTitle,
+  Tooltip,
+} from '@floway-dev/web-winui';
 
 const MessageBarContent = ({ children }: { children: ReactNode }) => {
   const messages = Children.toArray(children);
