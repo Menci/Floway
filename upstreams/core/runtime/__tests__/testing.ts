@@ -3,7 +3,6 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
 import type {
-  OutboundWebSocketConnectionLocalRecord,
   UpstreamModel,
   UpstreamOptionOverrides,
   UpstreamOptionValues,
@@ -203,15 +202,15 @@ export const createTestWebSocketService = (options: {
     readonly connectionKey: string;
     readonly generation: number;
     readonly connection: WebSocketClientConnection;
-    localRecord: OutboundWebSocketConnectionLocalRecord | null;
+    state: unknown;
   } | null = null;
   let nextGen = 1;
   const cooldowns = new Map<string, number>();
 
   const service: UpstreamWebSocketService = {
-    peekLocalRecord: key => (
-      active?.connectionKey === key && active.connection.isOpen && active.localRecord !== null
-        ? { generation: active.generation, record: active.localRecord }
+    peekState: key => (
+      active?.connectionKey === key && active.connection.isOpen && active.state !== undefined && active.state !== null
+        ? { generation: active.generation, state: active.state }
         : null
     ),
     activeGeneration: key => (
@@ -290,7 +289,7 @@ export const createTestWebSocketService = (options: {
       };
 
       const generation = nextGen++;
-      const entry = { connectionKey: input.connectionKey, generation, connection, localRecord: null };
+      const entry = { connectionKey: input.connectionKey, generation, connection, state: null };
       active = entry;
       return {
         connection,
@@ -304,11 +303,11 @@ export const createTestWebSocketService = (options: {
         },
       };
     },
-    setLocalRecord: (gen, record) => {
-      if (active?.generation === gen) active.localRecord = record;
+    setState: (gen, state) => {
+      if (active?.generation === gen) active.state = state;
     },
-    clearLocalRecord: key => {
-      if (active?.connectionKey === key) active.localRecord = null;
+    clearState: key => {
+      if (active?.connectionKey === key) active.state = null;
     },
     discardActive: async key => {
       if (active === null) return;
@@ -319,5 +318,5 @@ export const createTestWebSocketService = (options: {
     },
   };
 
-  return { service, dials, sentBodies, currentLocal: () => active?.localRecord ?? null };
+  return { service, dials, sentBodies, currentState: () => active?.state ?? null };
 };

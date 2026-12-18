@@ -13,7 +13,6 @@ import type {
   ProtocolOpMap,
   ProtocolResponse,
 } from './ops.ts';
-import type { OutboundWebSocketResponse } from './websocket.ts';
 import type { Fetcher } from '@floway-dev/http';
 import type { LazyTextBlobStore } from '@floway-dev/json-shared';
 import {
@@ -51,8 +50,6 @@ interface UpstreamRequest {
   'outbound.http.method': string;
   'outbound.http.headers': HttpHeaders;
   'outbound.http.body': HttpRequestBody;
-  'outbound.ws.connectionKey': string;
-  'outbound.ws.message': HttpRequestBody;
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
 }
@@ -60,11 +57,10 @@ interface UpstreamRequest {
 interface UpstreamResponse {
   'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
   'outbound.http.framed': Result<OutboundHttpFramedResponse, HttpTransportFailure>;
-  'outbound.ws.response': Result<OutboundWebSocketResponse, HttpTransportFailure>;
   // Monotonic `performance.now()` timestamp emitted by `send-http` and
-  // `send-websocket` whenever an outbound dial is initiated (both on response
-  // arrival and on post-dial transport/abort failures; omitted on pre-dial
-  // abort).
+  // protocol WebSocket terminals whenever an outbound dial is initiated (both
+  // on response arrival and on post-dial transport/abort failures; omitted on
+  // pre-dial abort).
   'outbound.dialStartedAt': number;
 }
 
@@ -124,11 +120,6 @@ export const UPSTREAM_ANTHROPIC_REQUEST = {
 export const UPSTREAM_OPENAI_RESPONSES_REQUEST = {
   ...UPSTREAM_REQUEST,
   action: required,
-} as const;
-
-export const UPSTREAM_OPENAI_RESPONSES_WS_REQUEST = {
-  ...UPSTREAM_OPENAI_RESPONSES_REQUEST,
-  'outbound.ws.connectionKey': required,
 } as const;
 
 export const OPERATION_RESPONSE = {

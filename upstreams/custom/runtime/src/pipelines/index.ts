@@ -21,11 +21,10 @@ import {
   attachAnthropicBetaHeaderStage,
   buildOpenAIResponsesWebSocketBody,
   createBuildHttpRequestStage,
-  createBuildWebSocketRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   createManageOpenAIResponsesSessionBranch,
-  decodeOpenAIResponsesWebSocketStage,
+  createSendOpenAIResponsesWebSocketStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -34,11 +33,9 @@ import {
   requireDecisionTarget,
   requireRerankTarget,
   sendHttpStage,
-  sendWebSocketStage,
   toWebSocketUrl,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
-  UPSTREAM_OPENAI_RESPONSES_WS_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
@@ -142,11 +139,12 @@ export const customPipelines = {
         ws: compose({
           name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
           spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-          request: { ...UPSTREAM_OPENAI_RESPONSES_WS_REQUEST, 'outbound.http.headers': required },
+          request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'outbound.http.headers': required },
           response: OPERATION_RESPONSE,
           stages: [
-            createBuildWebSocketRequestStage('openaiResponses', {
-              name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:build-ws-request`,
+            createSendOpenAIResponsesWebSocketStage({
+              name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
+              resolveScopeKey: ({ upstream }) => customResponsesScopeKey(upstream),
               build: ({ upstream, model, payload, headers }) => {
                 const config = parseCustomConfigFromSnapshot(upstream);
                 return {
@@ -159,8 +157,6 @@ export const customPipelines = {
                 };
               },
             }),
-            decodeOpenAIResponsesWebSocketStage,
-            sendWebSocketStage,
           ],
         }),
         http: compose({

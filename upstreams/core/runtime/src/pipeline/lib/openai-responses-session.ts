@@ -23,6 +23,13 @@ const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 export const UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN = 'floway:egress-prefix:v3';
 const UPSTREAM_RESPONSES_REQUEST_PROPS_HASH_DOMAIN = 'floway:egress-request-props:v1';
 
+// Canonical outbound WebSocket slot key shared by session orchestration and
+// OpenAI Responses WebSocket transport so both resolve the same connection.
+export const openAIResponsesWebSocketConnectionKey = (
+  upstream: { readonly id: string; readonly version: number },
+  scopeKey: string,
+): string => JSON.stringify([upstream.id, upstream.version, scopeKey]);
+
 // Non-input request properties excluded when checking whether a WebSocket
 // connection-local continuation (`previous_response_id`) can reuse the last
 // response's request configuration. Mirrors Codex's property-mismatch check

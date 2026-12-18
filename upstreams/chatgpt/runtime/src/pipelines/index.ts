@@ -35,10 +35,7 @@ import {
   type ChatGPTResponsesRequestContext,
 } from './common/lib/codex-request.ts';
 import { chatgptAuthenticateRequestStage } from './common/stages/authenticate-request.ts';
-import {
-  chatgptCaptureQuotaStage,
-  chatgptCaptureWebSocketQuotaStage,
-} from './common/stages/capture-quota.ts';
+import { chatgptCaptureQuotaStage } from './common/stages/capture-quota.ts';
 import { chatgptCheckImagePlanStage } from './common/stages/check-image-plan.ts';
 import { chatgptLoadAccountStage } from './common/stages/load-account.ts';
 import type { HttpHeaderLines } from '@floway-dev/http';
@@ -52,13 +49,11 @@ import {
 import { serializeOpenAIImagesEditsJsonPayload } from '@floway-dev/protocols/openai-images';
 import {
   createBuildHttpRequestStage,
-  createBuildWebSocketRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   createFilterInboundHeadersStage,
   createManageOpenAIResponsesSessionBranch,
-  createSendWebSocketStage,
-  decodeOpenAIResponsesWebSocketStage,
+  createSendOpenAIResponsesWebSocketStage,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
@@ -66,7 +61,6 @@ import {
   sendHttpStage,
   toWebSocketUrl,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
-  UPSTREAM_OPENAI_RESPONSES_WS_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
@@ -201,6 +195,7 @@ export const chatgptPipelines = {
       chatgptOpenAIResponsesShapePayloadStage,
       chatgptOpenAIResponsesLiteMembraneStage,
       chatgptAuthenticateRequestStage,
+      chatgptCaptureQuotaStage,
       createManageOpenAIResponsesSessionBranch({
         name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
         needs: {
@@ -215,20 +210,17 @@ export const chatgptPipelines = {
         ws: compose({
           name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
           spaces: CHATGPT_RESPONSES_TRANSPORT_SPACES,
-          request: {
-            ...UPSTREAM_OPENAI_RESPONSES_WS_REQUEST,
-            'outbound.http.headers': required,
-            'chatgpt.responsesContext': required,
-          },
+          request: CHATGPT_RESPONSES_TRANSPORT_REQUEST,
           response: OPERATION_RESPONSE,
           stages: [
             chatgptOpenAIResponsesRestoreResponsesOutputStage,
-            createBuildWebSocketRequestStage('openaiResponses', {
-              name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:build-ws-request`,
+            createSendOpenAIResponsesWebSocketStage({
+              name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
               needs: {
                 'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
               },
-              consumes: ['chatgpt.responsesContext'],
+              resolveScopeKey: ({ upstream, 'chatgpt.responsesContext': context }) =>
+                chatgptResponsesScopeKey(chatgptResponsesAccountId(upstream), context.responsesLite),
               build: ({ model, payload, headers, 'chatgpt.responsesContext': context }) => ({
                 url: toWebSocketUrl(`${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_RESPONSES_PATH}`),
                 headers: [
@@ -251,11 +243,6 @@ export const chatgptPipelines = {
                   ),
                 },
               }),
-            }),
-            decodeOpenAIResponsesWebSocketStage,
-            chatgptCaptureWebSocketQuotaStage,
-            createSendWebSocketStage({
-              name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
               resolveMaxMessageBytes: parseChatGPTWebSocketMaxMessageBytes,
               createControlEventHandler: ({ upstream }, scope) =>
                 createChatGPTWebSocketControlEventHandler(
@@ -309,7 +296,6 @@ export const chatgptPipelines = {
               },
             }),
             createDecodeOpenAIResponsesStage(),
-            chatgptCaptureQuotaStage,
             readHttpResponseStage,
             chatgptOpenAIResponsesEnsureSseContentTypeStage,
             sendHttpStage,
@@ -369,8 +355,8 @@ export const chatgptPipelines = {
         },
       }),
       chatgptAuthenticateRequestStage,
-      createDecodeProtocolResponseStage('alphaSearch'),
       chatgptCaptureQuotaStage,
+      createDecodeProtocolResponseStage('alphaSearch'),
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -398,8 +384,8 @@ export const chatgptPipelines = {
       ),
       chatgptAuthenticateRequestStage,
       chatgptCheckImagePlanStage,
-      createDecodeProtocolResponseStage('openaiImagesGenerations'),
       chatgptCaptureQuotaStage,
+      createDecodeProtocolResponseStage('openaiImagesGenerations'),
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -427,8 +413,8 @@ export const chatgptPipelines = {
       ),
       chatgptAuthenticateRequestStage,
       chatgptCheckImagePlanStage,
-      createDecodeProtocolResponseStage('openaiImagesEdits'),
       chatgptCaptureQuotaStage,
+      createDecodeProtocolResponseStage('openaiImagesEdits'),
       readHttpResponseStage,
       sendHttpStage,
     ],

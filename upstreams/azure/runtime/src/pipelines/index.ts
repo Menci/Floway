@@ -19,11 +19,10 @@ import {
   attachAnthropicBetaHeaderStage,
   buildOpenAIResponsesWebSocketBody,
   createBuildHttpRequestStage,
-  createBuildWebSocketRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   createManageOpenAIResponsesSessionBranch,
-  decodeOpenAIResponsesWebSocketStage,
+  createSendOpenAIResponsesWebSocketStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -31,11 +30,9 @@ import {
   readHttpResponseStage,
   requireDecisionTarget,
   sendHttpStage,
-  sendWebSocketStage,
   toWebSocketUrl,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
-  UPSTREAM_OPENAI_RESPONSES_WS_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
@@ -137,11 +134,12 @@ export const azurePipelines = {
         ws: compose({
           name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
           spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-          request: UPSTREAM_OPENAI_RESPONSES_WS_REQUEST,
+          request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
           response: OPERATION_RESPONSE,
           stages: [
-            createBuildWebSocketRequestStage('openaiResponses', {
-              name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:build-ws-request`,
+            createSendOpenAIResponsesWebSocketStage({
+              name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
+              resolveScopeKey: ({ upstream }) => azureResponsesScopeKey(upstream),
               build: ({ upstream, model, payload }) => {
                 const config = parseAzureConfigFromSnapshot(upstream);
                 return {
@@ -154,8 +152,6 @@ export const azurePipelines = {
                 };
               },
             }),
-            decodeOpenAIResponsesWebSocketStage,
-            sendWebSocketStage,
           ],
         }),
         http: compose({

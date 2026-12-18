@@ -67,7 +67,7 @@ describe('createOutboundWebSocketSlot', () => {
     const upB = stubUpstreamSnapshot({ id: 'up_b', version: 1 });
     const signal = new AbortController().signal;
 
-    // Turn 1: opens socket for up_a, marks active, writes L1, reconcile keeps it open.
+    // Turn 1: opens socket for up_a, marks active, writes opaque state, reconcile keeps it open.
     const turn1 = slot.createTurnView();
     const h1 = await turn1.service.acquire({
       upstream: upA,
@@ -78,21 +78,14 @@ describe('createOutboundWebSocketSlot', () => {
     });
     expect(h1.reused).toBe(false);
     h1.markTurnActive();
-    turn1.service.setLocalRecord(h1.generation, {
-      scopeKey: 's_a',
-      upstreamModelId: 'm1',
-      requestPropsHash: 'p1',
-      prefixHash: 'h1',
-      responseId: 'resp_1',
-      durable: false,
-    });
+    turn1.service.setState(h1.generation, { responseId: 'resp_1' });
     await turn1.reconcile();
     expect(created).toHaveLength(1);
     expect(created[0]!.connection.isOpen).toBe(true);
 
-    // Turn 2: reuses up_a socket and sees L1.
+    // Turn 2: reuses up_a socket and sees opaque state.
     const turn2 = slot.createTurnView();
-    expect(turn2.service.peekLocalRecord('key_a')?.record.responseId).toBe('resp_1');
+    expect(turn2.service.peekState('key_a')?.state).toEqual({ responseId: 'resp_1' });
     const h2 = await turn2.service.acquire({
       upstream: upA,
       connectionKey: 'key_a',

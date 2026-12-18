@@ -140,15 +140,15 @@ export const COMPILE_ALLOWLIST: ReadonlySet<string> = new Set([
  * latency metering. It MUST NEVER be read to infer error origin, retry
  * eligibility, failover decisions, or any other control-flow branching.
  *
- * Only the outbound dial producers (`send-http`, `send-websocket`), the space
- * declarations, pass-through branch contracts (`dispatch-upstream`,
- * `alpha-search`), and the metering consumer (`record-metering`) may reference
- * this key.
+ * Only the outbound dial producers (`send-http`,
+ * `send-openai-responses-websocket`), the space declarations, pass-through
+ * branch contracts (`dispatch-upstream`, `alpha-search`), and the metering
+ * consumer (`record-metering`) may reference this key.
  * ============================================================================
  */
 export const DIAL_STARTED_AT_ALLOWLIST: ReadonlySet<string> = new Set([
   'upstreams/core/runtime/src/pipeline/stages/send-http.ts',
-  'upstreams/core/runtime/src/pipeline/stages/send-websocket.ts',
+  'upstreams/core/runtime/src/pipeline/stages/send-openai-responses-websocket.ts',
   'upstreams/core/runtime/src/pipeline/space.ts',
   'gateway/data-plane/src/pipelines/common/space.ts',
   'gateway/data-plane/src/pipelines/common/stages/dispatch-upstream.ts',

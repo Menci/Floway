@@ -2,18 +2,6 @@ import type { WebSocketClientConnection } from '@floway-dev/http';
 import type { HttpHeaders } from '@floway-dev/pipeline';
 import type { UpstreamSnapshot } from '@floway-dev/upstream-shared';
 
-// Connection-local L1 cache entry stored on the active outbound WebSocket slot.
-// Tracks both `store: false` and `store: true` turns on the live connection so
-// consecutive turns reuse the upstream connection cache with zero DB RTT.
-export interface OutboundWebSocketConnectionLocalRecord {
-  readonly scopeKey: string;
-  readonly upstreamModelId: string;
-  readonly requestPropsHash: string;
-  readonly prefixHash: string;
-  readonly responseId: string;
-  readonly durable: boolean;
-}
-
 export interface OutboundWebSocketHandle {
   readonly connection: WebSocketClientConnection;
   readonly connectionKey: string;
@@ -32,20 +20,21 @@ export interface OutboundWebSocketAcquireInput {
   readonly signal: AbortSignal;
 }
 
-// Inbound WebSocket-scoped outbound WebSocket service exposed on `UpstreamServices.ws`.
-// Absent on HTTP ingress and `subRequestServices()`, keeping outbound WebSocket
-// reuse scoped strictly to live inbound WebSocket sessions.
+// Protocol-agnostic outbound WebSocket connection-slot service exposed on
+// `UpstreamServices.ws`. Absent on HTTP ingress and `subRequestServices()`,
+// keeping outbound WebSocket reuse scoped strictly to live inbound WebSocket
+// sessions while each protocol owns its own opaque per-connection `state`.
 export interface UpstreamWebSocketService {
-  readonly peekLocalRecord: (connectionKey: string) => {
+  readonly peekState: (connectionKey: string) => {
     readonly generation: number;
-    readonly record: OutboundWebSocketConnectionLocalRecord;
+    readonly state: unknown;
   } | null;
   readonly activeGeneration: (connectionKey: string) => number | null;
   readonly isHttpFallbackCoolingDown: (connectionKey: string) => boolean;
   readonly markHttpFallbackCooldown: (connectionKey: string, durationMs: number) => void;
   readonly acquire: (input: OutboundWebSocketAcquireInput) => Promise<OutboundWebSocketHandle>;
-  readonly setLocalRecord: (generation: number, record: OutboundWebSocketConnectionLocalRecord | null) => void;
-  readonly clearLocalRecord: (connectionKey: string) => void;
+  readonly setState: (generation: number, state: unknown) => void;
+  readonly clearState: (connectionKey: string) => void;
   readonly discardActive: (connectionKey?: string, reason?: unknown) => Promise<void>;
 }
 

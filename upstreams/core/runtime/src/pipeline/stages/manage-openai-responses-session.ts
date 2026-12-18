@@ -1,7 +1,6 @@
 import {
   WebSocketHandshakeRejectedError,
   WebSocketStaleConnectionError,
-  type OutboundWebSocketConnectionLocalRecord,
   type UpstreamWebSocketService,
 } from '../../outbound-websocket.ts';
 import type {
@@ -19,6 +18,7 @@ import {
   extractOpenAIResponsesErrorCode,
   finalizeUpstreamResponsesPrefixHash,
   findLastCompactionIndex,
+  openAIResponsesWebSocketConnectionKey,
   outputItemsToReplayableInputItems,
   scanOpenAIResponsesPrefixCandidates,
   type UpstreamResponsesPrefixCandidate,
@@ -104,6 +104,31 @@ interface UpstreamSessionPrefixWriteContext {
   readonly inputHasCompactionTrigger: boolean;
   readonly retentionSeconds: number;
 }
+
+// Connection-local L1 cache entry stored inside the opaque `UpstreamServices.ws`
+// state slot. Tracks both `store: false` and `store: true` turns on the live
+// WebSocket connection so consecutive turns reuse the upstream connection cache
+// with zero DB RTT.
+interface OpenAIResponsesWebSocketLocalRecord {
+  readonly scopeKey: string;
+  readonly upstreamModelId: string;
+  readonly requestPropsHash: string;
+  readonly prefixHash: string;
+  readonly responseId: string;
+  readonly durable: boolean;
+}
+
+const isOpenAIResponsesWebSocketLocalRecord = (
+  value: unknown,
+): value is OpenAIResponsesWebSocketLocalRecord =>
+  typeof value === 'object'
+  && value !== null
+  && typeof (value as OpenAIResponsesWebSocketLocalRecord).scopeKey === 'string'
+  && typeof (value as OpenAIResponsesWebSocketLocalRecord).upstreamModelId === 'string'
+  && typeof (value as OpenAIResponsesWebSocketLocalRecord).requestPropsHash === 'string'
+  && typeof (value as OpenAIResponsesWebSocketLocalRecord).prefixHash === 'string'
+  && typeof (value as OpenAIResponsesWebSocketLocalRecord).responseId === 'string'
+  && typeof (value as OpenAIResponsesWebSocketLocalRecord).durable === 'boolean';
 
 interface UpstreamSessionLocalWriteTarget {
   readonly ws: UpstreamWebSocketService;
@@ -227,7 +252,7 @@ const wrapUpstreamSessionStream = (
             const chain = buildCompletedPrefixChain(prefixHasher, writeContext, outcome.response);
             if (chain !== null) {
               if (localTarget !== null) {
-                const localRecord: OutboundWebSocketConnectionLocalRecord = {
+                const localRecord: OpenAIResponsesWebSocketLocalRecord = {
                   scopeKey: writeContext.scopeKey,
                   upstreamModelId: writeContext.upstreamModelId,
                   requestPropsHash: localTarget.requestPropsHash,
@@ -235,7 +260,7 @@ const wrapUpstreamSessionStream = (
                   responseId: chain.responseId,
                   durable: localTarget.allowDurableFlag && outcome.response.store !== false,
                 };
-                localTarget.ws.setLocalRecord(localTarget.generation, localRecord);
+                localTarget.ws.setState(localTarget.generation, localRecord);
               }
               if (durableTarget !== null) {
                 const record = buildDurableRecord(chain, writeContext, outcome.response, Date.now());
@@ -513,7 +538,7 @@ export const createManageOpenAIResponsesSessionBranch = <
     ? baseNeeds
     : { ...baseNeeds, ...options.needs }) as typeof baseNeeds & ExtraNeeds;
 
-  const httpArmContract = {
+  const armContract = {
     request: {
       provides: {
         payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
@@ -529,23 +554,13 @@ export const createManageOpenAIResponsesSessionBranch = <
     },
   };
 
-  const wsArmContract = {
-    request: {
-      provides: {
-        payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-        'outbound.ws.connectionKey': required<string>(),
-      },
-    },
-    response: httpArmContract.response,
-  };
-
   return defineBranch({
     name: options.name,
     services: service<UpstreamServices>(),
     request: requestNeeds,
     to: {
-      ws: wsArmContract,
-      http: httpArmContract,
+      ws: armContract,
+      http: armContract,
     },
     execute: async (req, scope) => {
       const reqRecord = req as Record<string, unknown>;
@@ -557,6 +572,7 @@ export const createManageOpenAIResponsesSessionBranch = <
       type BranchHttpReq = Parameters<typeof scope.to.http>[0];
       type BranchWsReq = Parameters<typeof scope.to.ws>[0];
       const callHttp = (nextReq: unknown) => scope.to.http(nextReq as BranchHttpReq);
+      const callWs = (nextReq: unknown) => scope.to.ws(nextReq as BranchWsReq);
 
       if (action !== 'generate') {
         return await callHttp(req);
@@ -585,9 +601,7 @@ export const createManageOpenAIResponsesSessionBranch = <
       }
 
       const scopeKey = options.resolveScopeKey(branchInput);
-      const connectionKey = JSON.stringify([upstream.id, upstream.version, scopeKey]);
-      const callWs = (nextReq: Record<string, unknown>) =>
-        scope.to.ws({ ...nextReq, 'outbound.ws.connectionKey': connectionKey } as BranchWsReq);
+      const connectionKey = openAIResponsesWebSocketConnectionKey(upstream, scopeKey);
 
       const externalState = hasExternalStateReference(payload);
       const canRead = !externalState && payload.input.length > 0;
@@ -646,9 +660,9 @@ export const createManageOpenAIResponsesSessionBranch = <
 
       const resolveL1Continuation = (): ContinuationCandidate | null => {
         if (wsService === undefined || !canRead) return null;
-        const peeked = wsService.peekLocalRecord(connectionKey);
-        if (peeked === null) return null;
-        const { record } = peeked;
+        const peeked = wsService.peekState(connectionKey);
+        if (peeked === null || !isOpenAIResponsesWebSocketLocalRecord(peeked.state)) return null;
+        const record = peeked.state;
         if (record.scopeKey !== scopeKey || record.upstreamModelId !== model.upstreamModelId) {
           return null;
         }
@@ -687,7 +701,7 @@ export const createManageOpenAIResponsesSessionBranch = <
         mismatch: 'not_found' | 'unsupported',
       ): Promise<void> => {
         invalidatedResponseIds.add(continuation.responseId);
-        wsService?.clearLocalRecord(connectionKey);
+        wsService?.clearState(connectionKey);
         if (mismatch === 'unsupported') suppressDurableWrite = true;
         if (continuation.durable && session !== undefined) {
           await session.deleteAncestors(upstream.id, continuation.prefixHash);
@@ -794,7 +808,7 @@ export const createManageOpenAIResponsesSessionBranch = <
           case 'abort':
           case 'rate_limit':
           case 'client_4xx':
-            if (initialContinuation !== null) wsService.clearLocalRecord(connectionKey);
+            if (initialContinuation !== null) wsService.clearState(connectionKey);
             return attempt1Res;
           case 'previous_response_mismatch': {
             scope.cancel(attempt1Call);
@@ -846,7 +860,7 @@ export const createManageOpenAIResponsesSessionBranch = <
             case 'abort':
             case 'rate_limit':
             case 'client_4xx':
-              if (freshContinuation !== null) wsService.clearLocalRecord(connectionKey);
+              if (freshContinuation !== null) wsService.clearState(connectionKey);
               return attempt2Res;
             case 'previous_response_mismatch': {
               scope.cancel(attempt2Call);

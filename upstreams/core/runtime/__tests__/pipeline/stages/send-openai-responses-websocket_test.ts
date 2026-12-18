@@ -7,9 +7,17 @@ import {
   type OutboundWebSocketHandle,
   type UpstreamWebSocketService,
 } from '../../../src/outbound-websocket.ts';
-import { upstreamSpace } from '../../../src/pipeline/space.ts';
-import { createSendWebSocketStage, type SendWebSocketStageOptions } from '../../../src/pipeline/stages/send-websocket.ts';
-import { runPipeline, stubUpstreamServices, stubUpstreamSnapshot } from '../helpers.ts';
+import {
+  OPERATION_RESPONSE,
+  protocolOpSpaces,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
+  upstreamSpace,
+} from '../../../src/pipeline/space.ts';
+import {
+  createSendOpenAIResponsesWebSocketStage,
+  type SendOpenAIResponsesWebSocketStageOptions,
+} from '../../../src/pipeline/stages/send-openai-responses-websocket.ts';
+import { runPipeline, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '../helpers.ts';
 import {
   isReplayableBody,
   readReplayableBody,
@@ -19,7 +27,8 @@ import {
   type WebSocketClientMessage,
   type WebSocketCloseInfo,
 } from '@floway-dev/http';
-import { compose, getHeader, optional, required } from '@floway-dev/pipeline';
+import { compose, getHeader, required } from '@floway-dev/pipeline';
+import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 interface FakeWsController {
   readonly connection: WebSocketClientConnection;
@@ -116,13 +125,13 @@ const createFakeWsConnection = (
 const createStubWsService = (
   acquireImpl: UpstreamWebSocketService['acquire'],
 ): UpstreamWebSocketService => ({
-  peekLocalRecord: () => null,
+  peekState: () => null,
   activeGeneration: () => 1,
   isHttpFallbackCoolingDown: () => false,
   markHttpFallbackCooldown: () => {},
   acquire: acquireImpl,
-  setLocalRecord: () => {},
-  clearLocalRecord: () => {},
+  setState: () => {},
+  clearState: () => {},
   discardActive: async () => {},
 });
 
@@ -131,7 +140,7 @@ const makeHandle = (
   overrides: { readonly reused?: boolean; readonly onMarkTurnActive?: () => void; readonly onDiscard?: () => void } = {},
 ): OutboundWebSocketHandle => ({
   connection: fake.connection,
-  connectionKey: 'k1',
+  connectionKey: JSON.stringify(['up_1', 1, 'scope-1']),
   generation: 1,
   reused: overrides.reused ?? false,
   markTurnActive: () => overrides.onMarkTurnActive?.(),
@@ -141,34 +150,37 @@ const makeHandle = (
   },
 });
 
-const buildPipeline = (stageOptions: SendWebSocketStageOptions = {}) =>
+const buildPipeline = (
+  overrides: Partial<SendOpenAIResponsesWebSocketStageOptions> = {},
+) =>
   compose({
-    name: 'test:send-websocket',
-    spaces: [upstreamSpace],
-    request: {
-      upstream: required,
-      'outbound.http.url': required,
-      'outbound.http.headers': required,
-      'outbound.ws.connectionKey': required,
-      'outbound.ws.message': required,
-    },
-    response: {
-      'outbound.ws.response': required,
-      'outbound.dialStartedAt': optional,
-    },
-    stages: [createSendWebSocketStage(stageOptions)],
+    name: 'test:send-openai-responses-websocket',
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+    request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'outbound.http.headers': required },
+    response: OPERATION_RESPONSE,
+    stages: [
+      createSendOpenAIResponsesWebSocketStage({
+        resolveScopeKey: () => 'scope-1',
+        build: ({ headers, model, payload }) => ({
+          url: 'wss://api.example.com/v1/responses',
+          headers,
+          message: { kind: 'json', value: { type: 'response.create', model: model.upstreamModelId, ...payload } },
+        }),
+        ...overrides,
+      }),
+    ],
   });
 
 const baseReq = {
   upstream: stubUpstreamSnapshot({ id: 'up_1', version: 1 }),
-  'outbound.http.url': 'wss://api.example.com/v1/responses',
+  model: stubUpstreamModel({ upstreamModelId: 'gpt-5' }),
+  action: 'generate' as const,
+  payload: { input: [] },
   'outbound.http.headers': [['Authorization', 'Bearer sk-1']] as const,
-  'outbound.ws.connectionKey': 'k1',
-  'outbound.ws.message': { kind: 'json' as const, value: { type: 'response.create', model: 'gpt-5', input: [] } },
 };
 
-describe('createSendWebSocketStage', () => {
-  it('streams raw text frames, filters control events, preserves first-turn handshake headers only once, captures traffic, and keeps socket open after terminal', async () => {
+describe('createSendOpenAIResponsesWebSocketStage', () => {
+  it('decodes OpenAI Responses events in a single JSON pass, filters control events, preserves first-turn handshake headers only once, captures traffic, and keeps socket open after terminal', async () => {
     const fake = createFakeWsConnection([
       ['Upgrade', 'websocket'],
       ['Connection', 'Upgrade'],
@@ -200,7 +212,7 @@ describe('createSendWebSocketStage', () => {
     }));
 
     const runTurn = async () => {
-      const frames: string[] = [];
+      const events: OpenAIResponsesStreamEventEx[] = [];
       const result = await runPipeline(
         pipeline,
         baseReq,
@@ -222,36 +234,33 @@ describe('createSendWebSocketStage', () => {
         }),
         {
           onResponse: async (res, host) => {
-            const wsRes = res['outbound.ws.response'];
-            if (wsRes.ok && wsRes.value.kind === 'ok') {
-              for await (const frame of host.open(wsRes.value.messages)) {
-                if (frame.ok) frames.push(frame.value);
+            if (res.response.ok) {
+              for await (const item of host.open(res.response.value.body)) {
+                if (item.ok) events.push(item.value);
               }
             }
           },
         },
       );
-      return { result, frames };
+      return { result, events };
     };
 
     // Turn 1 (fresh handshake): control event before response.created + ping + completed.
     fake.pushText(JSON.stringify({ type: 'codex.rate_limits', rate_limits: {} }));
     fake.pushText(JSON.stringify({ type: 'ping' }));
-    fake.pushText(JSON.stringify({ type: 'response.created', response: { id: 'resp_1' } }));
-    fake.pushText(JSON.stringify({ type: 'response.completed', response: { id: 'resp_1', output: [] } }));
+    fake.pushText(JSON.stringify({ type: 'response.created', response: { id: 'resp_1', object: 'response', model: 'gpt-5', status: 'in_progress', output: [], error: null, incomplete_details: null } }));
+    fake.pushText(JSON.stringify({ type: 'response.completed', response: { id: 'resp_1', object: 'response', model: 'gpt-5', status: 'completed', output: [], error: null, incomplete_details: null } }));
     const turn1 = await runTurn();
 
     expect(turn1.result.response['outbound.dialStartedAt']).toBeTypeOf('number');
-    expect(turn1.result.response['outbound.ws.response'].ok).toBe(true);
-    if (turn1.result.response['outbound.ws.response'].ok) {
-      const head = turn1.result.response['outbound.ws.response'].value.head;
+    expect(turn1.result.response.response.ok).toBe(true);
+    if (turn1.result.response.response.ok) {
+      const head = turn1.result.response.response.value.head;
       expect(getHeader(head.headers, 'x-codex-primary-used-percent')).toBe('15');
       expect(getHeader(head.headers, 'upgrade')).toBeUndefined();
     }
-    expect(turn1.frames).toEqual([
-      JSON.stringify({ type: 'response.created', response: { id: 'resp_1' } }),
-      JSON.stringify({ type: 'response.completed', response: { id: 'resp_1', output: [] } }),
-    ]);
+    expect(turn1.events.map(e => e.type)).toEqual(['response.created', 'response.in_progress', 'response.completed']);
+    expect(turn1.events.map(e => e.sequence_number)).toEqual([0, 1, 2]);
     expect(controlEvents).toEqual(['codex.rate_limits']);
     expect(fake.connection.isOpen).toBe(true);
     expect(markedActive).toBe(1);
@@ -262,18 +271,18 @@ describe('createSendWebSocketStage', () => {
 
     // Turn 2 (reused socket): must NOT replay stale 101 handshake headers.
     reused = true;
-    fake.pushText(JSON.stringify({ type: 'response.completed', response: { id: 'resp_2', output: [] } }));
+    fake.pushText(JSON.stringify({ type: 'response.completed', response: { id: 'resp_2', object: 'response', model: 'gpt-5', status: 'completed', output: [], error: null, incomplete_details: null } }));
     const turn2 = await runTurn();
-    if (turn2.result.response['outbound.ws.response'].ok) {
-      const head = turn2.result.response['outbound.ws.response'].value.head;
+    if (turn2.result.response.response.ok) {
+      const head = turn2.result.response.response.value.head;
       expect(getHeader(head.headers, 'x-codex-primary-used-percent')).toBeUndefined();
     }
-    expect(turn2.frames).toEqual([JSON.stringify({ type: 'response.completed', response: { id: 'resp_2', output: [] } })]);
+    expect(turn2.events.map(e => e.type)).toContain('response.completed');
     expect(fake.connection.isOpen).toBe(true);
     expect(discarded).toBe(0);
   });
 
-  it('surfaces pre-stream wrapped error after control events as error-body, keeping socket open for non-401 and discarding on 401', async () => {
+  it('surfaces pre-stream wrapped error after control events as protocol error, keeping socket open for non-401 and discarding on 401', async () => {
     const fake = createFakeWsConnection();
     let discarded = 0;
     const pipeline = buildPipeline({
@@ -298,12 +307,11 @@ describe('createSendWebSocketStage', () => {
       }),
     );
 
-    const wsRes = res.response['outbound.ws.response'];
-    expect(wsRes.ok).toBe(true);
-    if (wsRes.ok) {
-      expect(wsRes.value.kind).toBe('error-body');
-      expect(wsRes.value.head.status).toBe(429);
-      expect(getHeader(wsRes.value.head.headers, 'retry-after')).toBe('12');
+    const opRes = res.response.response;
+    expect(opRes.ok).toBe(false);
+    if (!opRes.ok && (opRes.error.kind === 'protocol' || opRes.error.kind === 'raw')) {
+      expect(opRes.error.head.status).toBe(429);
+      expect(getHeader(opRes.error.head.headers, 'retry-after')).toBe('12');
     }
     expect(fake.connection.isOpen).toBe(true);
     expect(discarded).toBe(0);
@@ -324,17 +332,16 @@ describe('createSendWebSocketStage', () => {
         })),
       }),
     );
-    const wsRes401 = res401.response['outbound.ws.response'];
-    expect(wsRes401.ok).toBe(true);
-    if (wsRes401.ok) {
-      expect(wsRes401.value.kind).toBe('error-body');
-      expect(wsRes401.value.head.status).toBe(401);
+    const opRes401 = res401.response.response;
+    expect(opRes401.ok).toBe(false);
+    if (!opRes401.ok && (opRes401.error.kind === 'protocol' || opRes401.error.kind === 'raw')) {
+      expect(opRes401.error.head.status).toBe(401);
     }
     expect(discarded).toBe(1);
     expect(fake.connection.isOpen).toBe(false);
   });
 
-  it('surfaces 401/429 upgrade rejections as error-body and other non-101 as WebSocketHandshakeRejectedError', async () => {
+  it('surfaces 401/429 upgrade rejections as protocol/raw errors and other non-101 as WebSocketHandshakeRejectedError', async () => {
     const pipeline = buildPipeline();
 
     for (const status of [401, 429] as const) {
@@ -352,11 +359,13 @@ describe('createSendWebSocketStage', () => {
           }),
         }),
       );
-      const wsRes = res.response['outbound.ws.response'];
-      expect(wsRes.ok).toBe(true);
-      if (wsRes.ok) {
-        expect(wsRes.value.kind).toBe('error-body');
-        expect(wsRes.value.head.status).toBe(status);
+      const opRes = res.response.response;
+      expect(opRes.ok).toBe(false);
+      if (!opRes.ok) {
+        expect(opRes.error.kind === 'protocol' || opRes.error.kind === 'raw').toBe(true);
+        if (opRes.error.kind === 'protocol' || opRes.error.kind === 'raw') {
+          expect(opRes.error.head.status).toBe(status);
+        }
       }
     }
 
@@ -374,13 +383,13 @@ describe('createSendWebSocketStage', () => {
         }),
       }),
     );
-    const wsRes404 = res404.response['outbound.ws.response'];
-    expect(wsRes404.ok).toBe(false);
-    if (!wsRes404.ok) {
-      expect(wsRes404.error.kind).toBe('transport');
-      if (wsRes404.error.kind === 'transport') {
-        expect(wsRes404.error.error).toBeInstanceOf(WebSocketHandshakeRejectedError);
-        expect((wsRes404.error.error as WebSocketHandshakeRejectedError).status).toBe(404);
+    const opRes404 = res404.response.response;
+    expect(opRes404.ok).toBe(false);
+    if (!opRes404.ok) {
+      expect(opRes404.error.kind).toBe('transport');
+      if (opRes404.error.kind === 'transport') {
+        expect(opRes404.error.error).toBeInstanceOf(WebSocketHandshakeRejectedError);
+        expect((opRes404.error.error as WebSocketHandshakeRejectedError).status).toBe(404);
       }
     }
   });
@@ -408,11 +417,11 @@ describe('createSendWebSocketStage', () => {
     expect(fake.sentTexts).toHaveLength(0);
     expect(fake.connection.isOpen).toBe(true);
     expect(discarded).toBe(0);
-    const wsRes = res.response['outbound.ws.response'];
-    expect(wsRes.ok).toBe(true);
-    if (wsRes.ok && wsRes.value.kind === 'error-body' && wsRes.value.body.kind === 'json') {
-      expect(wsRes.value.head.status).toBe(400);
-      expect((wsRes.value.body.value as { error: { code: string } }).error.code).toBe('websocket_message_too_large');
+    const opRes = res.response.response;
+    expect(opRes.ok).toBe(false);
+    if (!opRes.ok && opRes.error.kind === 'protocol') {
+      expect(opRes.error.head.status).toBe(400);
+      expect((opRes.error.error as { error: { code: string } }).error.code).toBe('websocket_message_too_large');
     }
   });
 
@@ -433,16 +442,16 @@ describe('createSendWebSocketStage', () => {
       }),
     );
     expect(staleDiscards).toBe(1);
-    const staleWsRes = staleRes.response['outbound.ws.response'];
-    expect(staleWsRes.ok).toBe(false);
-    if (!staleWsRes.ok && staleWsRes.error.kind === 'transport') {
-      expect(staleWsRes.error.error).toBeInstanceOf(WebSocketStaleConnectionError);
+    const staleOpRes = staleRes.response.response;
+    expect(staleOpRes.ok).toBe(false);
+    if (!staleOpRes.ok && staleOpRes.error.kind === 'transport') {
+      expect(staleOpRes.error.error).toBeInstanceOf(WebSocketStaleConnectionError);
     }
 
     // Mid-stream premature EOF after `response.created` must yield a stream error and discard the socket.
     const midFake = createFakeWsConnection([], {
       onSend: () => {
-        midFake.pushText(JSON.stringify({ type: 'response.created', response: { id: 'resp_mid' } }));
+        midFake.pushText(JSON.stringify({ type: 'response.created', response: { id: 'resp_mid', object: 'response', model: 'gpt-5', status: 'in_progress', output: [], error: null, incomplete_details: null } }));
         midFake.endPeer({ code: 1006, reason: 'reset', wasClean: false });
       },
     });
@@ -459,10 +468,9 @@ describe('createSendWebSocketStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          const wsRes = res['outbound.ws.response'];
-          if (wsRes.ok && wsRes.value.kind === 'ok') {
-            for await (const frame of host.open(wsRes.value.messages)) {
-              if (!frame.ok) streamErrors.push(frame.error);
+          if (res.response.ok) {
+            for await (const item of host.open(res.response.value.body)) {
+              if (!item.ok) streamErrors.push(item.error);
             }
           }
         },

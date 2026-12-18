@@ -2,7 +2,6 @@ import type { WebSocketClientConnection, WebSocketDialer } from '@floway-dev/htt
 import { unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   OutboundWebSocketAcquireInput,
-  OutboundWebSocketConnectionLocalRecord,
   OutboundWebSocketHandle,
   UpstreamSnapshot,
   UpstreamWebSocketService,
@@ -27,7 +26,7 @@ interface ActiveSlotEntry {
   readonly connectionKey: string;
   readonly generation: number;
   readonly connection: WebSocketClientConnection;
-  localRecord: OutboundWebSocketConnectionLocalRecord | null;
+  state: unknown;
 }
 
 const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
@@ -102,16 +101,17 @@ export const createOutboundWebSocketSlot = (
     });
 
     const service: UpstreamWebSocketService = {
-      peekLocalRecord: connectionKey => {
+      peekState: connectionKey => {
         if (
           active === null
           || active.connectionKey !== connectionKey
           || !active.connection.isOpen
-          || active.localRecord === null
+          || active.state === undefined
+          || active.state === null
         ) {
           return null;
         }
-        return { generation: active.generation, record: active.localRecord };
+        return { generation: active.generation, state: active.state };
       },
 
       activeGeneration: connectionKey => {
@@ -170,7 +170,7 @@ export const createOutboundWebSocketSlot = (
           connectionKey: input.connectionKey,
           generation,
           connection,
-          localRecord: null,
+          state: null,
         };
         active = entry;
 
@@ -184,14 +184,14 @@ export const createOutboundWebSocketSlot = (
         return makeHandle(entry, false);
       },
 
-      setLocalRecord: (generation, record) => {
+      setState: (generation, state) => {
         if (active === null || active.generation !== generation) return;
-        active.localRecord = record;
+        active.state = state;
       },
 
-      clearLocalRecord: connectionKey => {
+      clearState: connectionKey => {
         if (active === null || active.connectionKey !== connectionKey) return;
-        active.localRecord = null;
+        active.state = null;
       },
 
       discardActive: async (connectionKey?: string, reason?: unknown) => {

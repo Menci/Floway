@@ -1066,7 +1066,9 @@ export { imageGenerationCallLifecycleEvents } from './image-generation-lifecycle
 export { webSearchCallLifecycleEvents } from './web-search-lifecycle.ts';
 export {
   decodeOpenAIResponsesStream,
+  normalizeOpenAIResponsesStreamEvents,
   type DecodeOpenAIResponsesStreamOptions,
+  type ParsedOpenAIResponsesEventFrame,
 } from './stream.ts';
 
 export type {

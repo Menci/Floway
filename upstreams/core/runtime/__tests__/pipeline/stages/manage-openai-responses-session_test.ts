@@ -12,7 +12,6 @@ import {
 import {
   WebSocketHandshakeRejectedError,
   WebSocketStaleConnectionError,
-  type OutboundWebSocketConnectionLocalRecord,
   type UpstreamWebSocketService,
 } from '../../../src/outbound-websocket.ts';
 import {
@@ -1149,31 +1148,33 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
   const createInMemoryWsService = () => {
     let generation = 1;
     let activeKey: string | null = null;
-    let localRecord: OutboundWebSocketConnectionLocalRecord | null = null;
+    let localState: unknown = null;
     const cooldowns = new Map<string, number>();
     const discards: { readonly key?: string; readonly reason?: unknown }[] = [];
     const clearedLocal: string[] = [];
 
     const service: UpstreamWebSocketService = {
-      peekLocalRecord: key => (
-        activeKey === key && localRecord !== null ? { generation, record: localRecord } : null
+      peekState: key => (
+        activeKey === key && localState !== null && localState !== undefined
+          ? { generation, state: localState }
+          : null
       ),
       activeGeneration: key => (activeKey === key ? generation : null),
       isHttpFallbackCoolingDown: key => (cooldowns.get(key) ?? 0) > Date.now(),
       markHttpFallbackCooldown: (key, ms) => { cooldowns.set(key, Date.now() + ms); },
       acquire: async () => { throw new Error('unused in branch unit test'); },
-      setLocalRecord: (gen, record) => {
-        if (gen === generation) localRecord = record;
+      setState: (gen, state) => {
+        if (gen === generation) localState = state;
       },
-      clearLocalRecord: key => {
+      clearState: key => {
         clearedLocal.push(key);
-        if (activeKey === key) localRecord = null;
+        if (activeKey === key) localState = null;
       },
       discardActive: async (key, reason) => {
         discards.push({ ...(key !== undefined ? { key } : {}), ...(reason !== undefined ? { reason } : {}) });
         if (key === undefined || activeKey === key) {
           activeKey = null;
-          localRecord = null;
+          localState = null;
           generation++;
         }
       },
@@ -1184,11 +1185,11 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
       activateSocket: (key: string) => {
         if (activeKey !== key) {
           activeKey = key;
-          localRecord = null;
+          localState = null;
           generation++;
         }
       },
-      currentLocal: () => localRecord,
+      currentLocal: () => localState as { readonly responseId: string; readonly durable: boolean } | null,
       discards,
       clearedLocal,
       cooldowns,
@@ -1214,7 +1215,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
         name: `test:branch:${transport}`,
         request: {
           payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-          ...(transport === 'ws' ? { 'outbound.ws.connectionKey': required<string>() } : {}),
         },
         response: {
           response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -1223,9 +1223,7 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
           const index = calls.length;
           calls.push({ transport, payload: structuredClone(req.payload) });
           if (transport === 'ws') {
-            const passedKey = (req as Record<string, unknown>)['outbound.ws.connectionKey'] as string;
-            expect(passedKey).toBe(connectionKey);
-            egress.activateSocket(passedKey);
+            egress.activateSocket(connectionKey);
           }
           const handled = transport === 'ws' ? options.onWs(req.payload, index) : options.onHttp(req.payload, index);
           if (handled.kind === 'error') {
@@ -1243,13 +1241,7 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     const wsSub = compose({
       name: 'test:branch:ws-sub',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-      request: {
-        upstream: required,
-        model: required,
-        payload: required,
-        action: required,
-        'outbound.ws.connectionKey': required,
-      },
+      request: { upstream: required, model: required, payload: required, action: required },
       response: { response: required },
       stages: [makeArmTerminal('ws')],
     });

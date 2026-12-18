@@ -12,8 +12,20 @@ import {
   WebSocketStaleConnectionError,
   type OutboundWebSocketHandle,
 } from '../../outbound-websocket.ts';
-import type { UpstreamServices } from '../space.ts';
-import type { OutboundWebSocketResponse } from '../websocket.ts';
+import {
+  abortedError,
+  operationOk,
+  protocolError,
+  rawError,
+  transportError,
+} from '../error.ts';
+import { openAIResponsesWebSocketConnectionKey } from '../lib/openai-responses-session.ts';
+import {
+  PROTOCOL_OPS,
+  type OperationStreamError,
+  type ProtocolOperationError,
+} from '../ops.ts';
+import type { ProtocolOperationResult, UpstreamServices } from '../space.ts';
 import {
   findHttpBodySourceError,
   HttpTransportError,
@@ -24,9 +36,8 @@ import {
   type ReplayableBody,
   type WebSocketClientMessage,
 } from '@floway-dev/http';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import {
-  carryResources,
   createStream,
   defineTerminal,
   err,
@@ -38,14 +49,26 @@ import {
   setHeader,
   type HttpHeaderEntry,
   type HttpHeaders,
+  type OptionalSlot,
   type PickTypedSpec,
+  type RequiredSlot,
   type Result,
   type StageScope,
   type Stream,
   type TypedKeySpec,
 } from '@floway-dev/pipeline';
-import type { BufferedHttpBody, HttpRequestBody } from '@floway-dev/protocols/common';
-import type { UpstreamSnapshot } from '@floway-dev/upstream-shared';
+import type {
+  BufferedHttpBody,
+  HttpRequestBody,
+} from '@floway-dev/protocols/common';
+import {
+  isOpenAIResponsesTerminalEvent,
+  normalizeOpenAIResponsesStreamEvents,
+  type CanonicalOpenAIResponsesPayload,
+  type OpenAIResponsesStreamEventEx,
+  type ParsedOpenAIResponsesEventFrame,
+} from '@floway-dev/protocols/openai-responses';
+import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream-shared';
 
 const utf8Encoder = new TextEncoder();
 
@@ -64,44 +87,66 @@ const UPGRADE_HANDSHAKE_STRIPPED_RESPONSE_HEADERS = new Set([
   'upgrade',
 ]);
 
+export interface OpenAIResponsesWebSocketRequest {
+  readonly url: string;
+  readonly headers: HttpHeaders;
+  readonly message: HttpRequestBody;
+}
+
 export type WebSocketControlEventHandler = (
   event: Record<string, unknown>,
   rawText: string,
 ) => boolean;
 
-export type SendWebSocketInput<
+export type OpenAIResponsesWebSocketScopeInput<
   ExtraNeeds extends TypedKeySpec = Record<never, never>,
 > = {
   readonly upstream: UpstreamSnapshot;
+  readonly model: UpstreamModel;
+} & PickTypedSpec<ExtraNeeds>;
+
+export type OpenAIResponsesWebSocketBuildInput<
+  ExtraNeeds extends TypedKeySpec = Record<never, never>,
+> = {
+  readonly upstream: UpstreamSnapshot;
+  readonly model: UpstreamModel;
+  readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
+  readonly headers: HttpHeaders;
+} & PickTypedSpec<ExtraNeeds>;
+
+export type OpenAIResponsesWebSocketControlInput<
+  ExtraNeeds extends TypedKeySpec = Record<never, never>,
+> = {
+  readonly upstream: UpstreamSnapshot;
+  readonly model: UpstreamModel;
   readonly url: string;
   readonly headers: HttpHeaders;
   readonly connectionKey: string;
 } & PickTypedSpec<ExtraNeeds>;
 
-export interface SendWebSocketStageOptions<
+export interface SendOpenAIResponsesWebSocketStageOptions<
   ExtraNeeds extends TypedKeySpec = Record<never, never>,
 > {
   readonly name?: string;
   readonly needs?: ExtraNeeds;
+  readonly resolveScopeKey: (input: OpenAIResponsesWebSocketScopeInput<ExtraNeeds>) => string;
+  readonly build: (input: OpenAIResponsesWebSocketBuildInput<ExtraNeeds>) => OpenAIResponsesWebSocketRequest;
   readonly resolveMaxMessageBytes?: (responseHeaders: HttpHeaderLines) => number | null;
   /**
    * Eagerly construct a per-turn control-event handler (capture only scalars
    * and service handles — never request payloads). Returning `true` consumes a
    * vendor-specific non-protocol frame (e.g. `codex.rate_limits`) without
-   * emitting it into `outbound.ws.response`.
+   * emitting it into the Responses stream.
    */
   readonly createControlEventHandler?: (
-    input: SendWebSocketInput<ExtraNeeds>,
+    input: OpenAIResponsesWebSocketControlInput<ExtraNeeds>,
     scope: StageScope<UpstreamServices>,
   ) => WebSocketControlEventHandler | null;
-  readonly isTerminalEvent?: (type: string) => boolean;
 }
 
-const defaultIsTerminalEvent = (type: string): boolean =>
-  type === 'response.completed'
-  || type === 'response.incomplete'
-  || type === 'response.failed'
-  || type === 'error';
+const isTerminalFrameEvent = (event: Record<string, unknown>): boolean =>
+  event.type === 'error'
+  || (typeof event.type === 'string' && isOpenAIResponsesTerminalEvent(event as unknown as OpenAIResponsesStreamEventEx));
 
 const extractJsonRecordHeaders = (value: unknown): [string, string][] => {
   if (!isJsonObject(value)) return [];
@@ -163,8 +208,7 @@ const parsePreStreamErrorFrame = (
     ...extractJsonRecordHeaders(parsed.headers),
     ...extractJsonRecordHeaders(nestedError?.headers),
   ];
-  let headers: HttpHeaders = rawHeaders;
-  headers = setHeader(headers, 'content-type', 'application/json');
+  const headers: HttpHeaders = setHeader(rawHeaders, 'content-type', 'application/json');
 
   let normalizedObject: Record<string, unknown> = parsed;
   let captureText = rawText;
@@ -189,6 +233,16 @@ const parsePreStreamErrorFrame = (
   };
 };
 
+const decodeOpenAIResponsesErrorBody = (
+  head: HttpResponseHead,
+  body: BufferedHttpBody,
+): Result<never, ProtocolOperationError<'openaiResponses'>> => {
+  const decoded = PROTOCOL_OPS.openaiResponses.decodeError?.(body) ?? null;
+  return decoded === null
+    ? rawError(head, body)
+    : protocolError(head.status, decoded.error, head.headers);
+};
+
 const handshakeHeadersForFirstTurn = (responseHeaders: HttpHeaderLines): HttpHeaders => {
   const entries: HttpHeaderEntry[] = [];
   for (const [name, value] of responseHeaders) {
@@ -198,27 +252,39 @@ const handshakeHeadersForFirstTurn = (responseHeaders: HttpHeaderLines): HttpHea
   return entries;
 };
 
-const tryParseJsonObject = (text: string): Record<string, unknown> | null => {
+const parseJsonObjectFrame = (
+  text: string,
+): Result<Record<string, unknown>, { readonly message: string; readonly cause?: unknown }> => {
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(text) as unknown;
-    return isJsonObject(parsed) ? parsed : null;
-  } catch {
-    return null;
+    parsed = JSON.parse(text) as unknown;
+  } catch (error) {
+    return err({
+      message: `Malformed upstream OpenAI Responses WebSocket JSON: ${text}`,
+      cause: error,
+    });
   }
+  if (!isJsonObject(parsed)) {
+    return err({
+      message: 'Malformed upstream OpenAI Responses WebSocket JSON: expected JSON object',
+    });
+  }
+  return ok(parsed);
 };
 
 // Module-level stream wrapper isolates the streaming closure from `execute` so
 // request payloads remain eligible for GC as soon as the stage returns.
-const createWebSocketMessageStream = (
+// Parses each WebSocket text frame strictly once and feeds it straight into
+// `normalizeOpenAIResponsesStreamEvents`.
+const createOpenAIResponsesWebSocketEventStream = (
   scope: StageScope<UpstreamServices>,
   handle: OutboundWebSocketHandle,
   reader: ReadableStreamDefaultReader<WebSocketClientMessage>,
-  firstRawText: string,
+  firstFrame: ParsedOpenAIResponsesEventFrame,
   firstIsTerminal: boolean,
-  isTerminalEvent: (type: string) => boolean,
   controlEventHandler: WebSocketControlEventHandler | null,
   recorder: HttpCaptureRecorder | undefined,
-): Stream<string, HttpTransportFailure> => {
+): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
   let readerReleased = false;
   const releaseReader = (): void => {
     if (readerReleased) return;
@@ -230,128 +296,158 @@ const createWebSocketMessageStream = (
     }
   };
 
-  return createStream<Result<string, HttpTransportFailure>>(scope, producer => (async function* () {
-    let recorderTerminated = false;
-    const terminateRecorderCancel = (reason?: unknown): void => {
-      if (recorderTerminated) return;
-      recorderTerminated = true;
-      recorder?.cancel(reason);
-    };
-
-    let reachedTerminal = false;
-    let discardedByAbort = false;
-
-    const onAbort = (): void => {
-      discardedByAbort = true;
-      // Aborting mid-turn leaves unread upstream events in flight on the
-      // socket; tear it down so the next turn never reads stale frames.
-      void handle.discard(producer.signal.reason).catch(() => {});
-    };
-
-    if (producer.signal.aborted) {
-      discardedByAbort = true;
-      terminateRecorderCancel(producer.signal.reason);
-      releaseReader();
-      await handle.discard(producer.signal.reason).catch(() => {});
-      yield err(abortedHttpTransportFailure(producer.signal));
-      return;
-    }
-
-    producer.signal.addEventListener('abort', onAbort, { once: true });
-
-    try {
-      if (recorder !== undefined) {
-        recorder.recordChunk(utf8Encoder.encode(`${firstRawText}\n`));
-      }
-      yield ok(firstRawText);
-
-      if (firstIsTerminal) {
-        reachedTerminal = true;
+  return createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, producer => {
+    const rawFrames = (async function* (): AsyncGenerator<
+      Result<ParsedOpenAIResponsesEventFrame, OperationStreamError>,
+      void,
+      void
+    > {
+      let recorderTerminated = false;
+      const terminateRecorderCancel = (reason?: unknown): void => {
+        if (recorderTerminated) return;
         recorderTerminated = true;
-        recorder?.finish();
+        recorder?.cancel(reason);
+      };
+
+      let reachedTerminal = false;
+      let discardedByAbort = false;
+
+      const onAbort = (): void => {
+        discardedByAbort = true;
+        // Aborting mid-turn leaves unread upstream events in flight on the
+        // socket; tear it down so the next turn never reads stale frames.
+        void handle.discard(producer.signal.reason).catch(() => {});
+      };
+
+      if (producer.signal.aborted) {
+        discardedByAbort = true;
+        terminateRecorderCancel(producer.signal.reason);
+        releaseReader();
+        await handle.discard(producer.signal.reason).catch(() => {});
+        yield err(abortedHttpTransportFailure(producer.signal));
         return;
       }
 
-      while (true) {
-        let step: ReadableStreamReadResult<WebSocketClientMessage>;
-        try {
-          step = await reader.read();
-        } catch (error) {
-          if (discardedByAbort || producer.signal.aborted) {
-            discardedByAbort = true;
-            terminateRecorderCancel(producer.signal.reason);
-            yield err(abortedHttpTransportFailure(producer.signal, error));
-            return;
-          }
-          recorderTerminated = true;
-          recorder?.fail(error);
-          yield err({
-            kind: 'transport',
-            error: error instanceof Error ? error : new HttpTransportError(error),
-          });
-          return;
-        }
+      producer.signal.addEventListener('abort', onAbort, { once: true });
 
-        if (step.done) {
-          if (discardedByAbort || producer.signal.aborted) {
-            terminateRecorderCancel(producer.signal.reason);
-            yield err(abortedHttpTransportFailure(producer.signal));
-            return;
-          }
-          const closeInfo = handle.connection.closeInfo;
-          const eofErr = new HttpTransportError(
-            new Error(
-              closeInfo !== null
-                ? `Upstream WebSocket closed before terminal event (code ${closeInfo.code}${closeInfo.reason ? `: ${closeInfo.reason}` : ''})`
-                : 'Upstream WebSocket closed before terminal event',
-            ),
-          );
-          recorderTerminated = true;
-          recorder?.fail(eofErr);
-          yield err({ kind: 'transport', error: eofErr });
-          return;
-        }
-
-        const message = step.value;
-        if (message.kind !== 'text') {
-          const binaryErr = new UpstreamContractError(
-            'Upstream WebSocket emitted unexpected binary frame',
-            { status: 200, contentType: 'application/json', bodySnippet: '<binary>', headers: [] },
-          );
-          recorderTerminated = true;
-          recorder?.fail(binaryErr);
-          yield err({ kind: 'transport', error: binaryErr });
-          return;
-        }
-
-        const parsed = tryParseJsonObject(message.text);
-        const eventType = typeof parsed?.type === 'string' ? parsed.type : null;
-        if (eventType === 'ping') continue;
-        if (parsed !== null && controlEventHandler?.(parsed, message.text) === true) continue;
-
+      try {
         if (recorder !== undefined) {
-          recorder.recordChunk(utf8Encoder.encode(`${message.text}\n`));
+          recorder.recordChunk(utf8Encoder.encode(`${firstFrame.raw}\n`));
         }
-        yield ok(message.text);
-
-        if (eventType !== null && isTerminalEvent(eventType)) {
+        if (firstIsTerminal) {
           reachedTerminal = true;
           recorderTerminated = true;
           recorder?.finish();
+          yield ok(firstFrame);
           return;
         }
+        yield ok(firstFrame);
+
+        while (true) {
+          let step: ReadableStreamReadResult<WebSocketClientMessage>;
+          try {
+            step = await reader.read();
+          } catch (error) {
+            if (discardedByAbort || producer.signal.aborted) {
+              discardedByAbort = true;
+              terminateRecorderCancel(producer.signal.reason);
+              yield err(abortedHttpTransportFailure(producer.signal));
+              return;
+            }
+            recorderTerminated = true;
+            recorder?.fail(error);
+            const failure: HttpTransportFailure = {
+              kind: 'transport',
+              error: error instanceof Error ? error : new HttpTransportError(error),
+            };
+            yield err({ kind: 'transport', error: failure });
+            return;
+          }
+
+          if (step.done) {
+            if (discardedByAbort || producer.signal.aborted) {
+              terminateRecorderCancel(producer.signal.reason);
+              yield err(abortedHttpTransportFailure(producer.signal));
+              return;
+            }
+            const closeInfo = handle.connection.closeInfo;
+            const eofErr = new HttpTransportError(
+              new Error(
+                closeInfo !== null
+                  ? `Upstream WebSocket closed before terminal event (code ${closeInfo.code}${closeInfo.reason ? `: ${closeInfo.reason}` : ''})`
+                  : 'Upstream WebSocket closed before terminal event',
+              ),
+            );
+            recorderTerminated = true;
+            recorder?.fail(eofErr);
+            yield err({ kind: 'transport', error: { kind: 'transport', error: eofErr } });
+            return;
+          }
+
+          const message = step.value;
+          if (message.kind !== 'text') {
+            const binaryErr = new UpstreamContractError(
+              'Upstream WebSocket emitted unexpected binary frame',
+              { status: 200, contentType: 'application/json', bodySnippet: '<binary>', headers: [] },
+            );
+            recorderTerminated = true;
+            recorder?.fail(binaryErr);
+            yield err({ kind: 'transport', error: { kind: 'transport', error: binaryErr } });
+            return;
+          }
+
+          const parsedResult = parseJsonObjectFrame(message.text);
+          if (!parsedResult.ok) {
+            if (discardedByAbort || producer.signal.aborted) {
+              terminateRecorderCancel(producer.signal.reason);
+              yield err(abortedHttpTransportFailure(producer.signal));
+              return;
+            }
+            const parseErr = parsedResult.error;
+            recorderTerminated = true;
+            recorder?.fail(new Error(parseErr.message));
+            yield err({
+              kind: 'parse',
+              message: parseErr.message,
+              raw: message.text,
+              ...(parseErr.cause === undefined ? {} : { cause: parseErr.cause }),
+            });
+            return;
+          }
+
+          const parsed = parsedResult.value;
+          if (parsed.type === 'ping') continue;
+          if (controlEventHandler?.(parsed, message.text) === true) continue;
+
+          if (recorder !== undefined) {
+            recorder.recordChunk(utf8Encoder.encode(`${message.text}\n`));
+          }
+          const isTerminal = isTerminalFrameEvent(parsed);
+          if (isTerminal) {
+            reachedTerminal = true;
+            recorderTerminated = true;
+            recorder?.finish();
+          }
+          yield ok({
+            event: parsed as unknown as OpenAIResponsesStreamEventEx,
+            raw: message.text,
+          });
+          if (isTerminal) return;
+        }
+      } finally {
+        producer.signal.removeEventListener('abort', onAbort);
+        if (!recorderTerminated) {
+          terminateRecorderCancel(discardedByAbort ? producer.signal.reason : undefined);
+        }
+        releaseReader();
+        if (!reachedTerminal) {
+          await handle.discard(discardedByAbort ? producer.signal.reason : 'stream terminated before terminal event').catch(() => {});
+        }
       }
-    } finally {
-      producer.signal.removeEventListener('abort', onAbort);
-      if (!recorderTerminated) {
-        terminateRecorderCancel(discardedByAbort ? producer.signal.reason : undefined);
-      }
-      releaseReader();
-      if (!reachedTerminal) {
-        await handle.discard(discardedByAbort ? producer.signal.reason : 'stream terminated before terminal event').catch(() => {});
-      }
-    }
-  })(), {
+    })();
+
+    return normalizeOpenAIResponsesStreamEvents(rawFrames, { signal: producer.signal });
+  }, {
     onDisposeUnopened: () => {
       const reason = scope.signal.aborted ? scope.signal.reason : 'unopened websocket response disposed';
       recorder?.cancel(reason);
@@ -380,42 +476,46 @@ const readFirstMessageWithAbort = async (
   }
 };
 
-// Outbound WebSocket transport terminal symmetric to `sendHttpStage`.
-// Consumes `outbound.http.{url,headers}` (upgrade handshake) together with
-// `outbound.ws.{connectionKey,message}` and emits structured
-// `outbound.ws.response` + `outbound.dialStartedAt` with no SSE framing
-// round-trip.
-export const createSendWebSocketStage = <
+type SendOpenAIResponsesWebSocketBaseNeeds = {
+  readonly upstream: RequiredSlot<UpstreamSnapshot>;
+  readonly model: RequiredSlot<UpstreamModel>;
+  readonly payload: RequiredSlot<CanonicalOpenAIResponsesPayload<TextValue>>;
+  readonly 'outbound.http.headers': OptionalSlot<HttpHeaders>;
+};
+
+// Protocol-owned OpenAI Responses WebSocket turn terminal.
+// Drives the opaque `UpstreamServices.ws` slot directly through the OpenAI
+// Responses half-duplex turn state machine (1 `response.create` frame -> event
+// stream until terminal) with single-pass JSON parsing.
+export const createSendOpenAIResponsesWebSocketStage = <
   const ExtraNeeds extends TypedKeySpec = Record<never, never>,
 >(
-  options: SendWebSocketStageOptions<ExtraNeeds> = {},
+  options: SendOpenAIResponsesWebSocketStageOptions<ExtraNeeds>,
 ) => {
-  const stageName = options.name ?? 'upstream:send-websocket';
+  const stageName = options.name ?? `upstream:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`;
   const extraNeedKeys = options.needs === undefined ? [] : Object.keys(options.needs);
-  const isTerminalEvent = options.isTerminalEvent ?? defaultIsTerminalEvent;
 
   const baseNeeds = {
-    'outbound.http.url': required<string>(),
-    'outbound.http.headers': required<HttpHeaders>(),
-    'outbound.ws.connectionKey': required<string>(),
-    'outbound.ws.message': required<HttpRequestBody>(),
     upstream: required<UpstreamSnapshot>(),
-  };
+    model: required<UpstreamModel>(),
+    payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+    'outbound.http.headers': optional<HttpHeaders>(),
+  } as unknown as SendOpenAIResponsesWebSocketBaseNeeds;
   const needs = (options.needs === undefined
     ? baseNeeds
-    : { ...baseNeeds, ...options.needs }) as typeof baseNeeds & ExtraNeeds;
+    : { ...baseNeeds, ...options.needs }) as unknown as SendOpenAIResponsesWebSocketBaseNeeds & ExtraNeeds;
 
   return defineTerminal({
     name: stageName,
     services: service<UpstreamServices>(),
     request: needs,
     response: {
-      'outbound.ws.response': required<Result<OutboundWebSocketResponse, HttpTransportFailure>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
       'outbound.dialStartedAt': optional<number>(),
     },
     execute: async (req, scope) => {
       if (scope.signal.aborted) {
-        return { 'outbound.ws.response': err(abortedHttpTransportFailure(scope.signal)) };
+        return { response: abortedError(scope.signal) };
       }
 
       const wsService = scope.services.ws;
@@ -425,24 +525,44 @@ export const createSendWebSocketStage = <
 
       const reqRecord = req as Record<string, unknown>;
       const upstream = reqRecord.upstream as UpstreamSnapshot;
-      const url = reqRecord['outbound.http.url'] as string;
-      const headers = reqRecord['outbound.http.headers'] as HttpHeaders;
-      const connectionKey = reqRecord['outbound.ws.connectionKey'] as string;
-      const messageBody = reqRecord['outbound.ws.message'] as HttpRequestBody;
+      const model = reqRecord.model as UpstreamModel;
+      const payload = reqRecord.payload as CanonicalOpenAIResponsesPayload<TextValue>;
+      const inboundHeaders = (reqRecord['outbound.http.headers'] as HttpHeaders | undefined) ?? [];
 
-      const stageInputRecord: Record<string, unknown> = {
-        upstream,
-        url,
-        headers,
-        connectionKey,
-      };
+      const extraFields: Record<string, unknown> = {};
       for (const key of extraNeedKeys) {
         if (Object.hasOwn(reqRecord, key)) {
-          stageInputRecord[key] = reqRecord[key];
+          extraFields[key] = reqRecord[key];
         }
       }
-      const stageInput = stageInputRecord as SendWebSocketInput<ExtraNeeds>;
-      const controlEventHandler = options.createControlEventHandler?.(stageInput, scope) ?? null;
+
+      const scopeKey = options.resolveScopeKey({
+        upstream,
+        model,
+        ...extraFields,
+      } as OpenAIResponsesWebSocketScopeInput<ExtraNeeds>);
+      const connectionKey = openAIResponsesWebSocketConnectionKey(upstream, scopeKey);
+
+      const built = options.build({
+        upstream,
+        model,
+        payload,
+        headers: inboundHeaders,
+        ...extraFields,
+      } as OpenAIResponsesWebSocketBuildInput<ExtraNeeds>);
+      const { url, headers, message: messageBody } = built;
+
+      const controlEventHandler = options.createControlEventHandler?.(
+        {
+          upstream,
+          model,
+          url,
+          headers,
+          connectionKey,
+          ...extraFields,
+        } as OpenAIResponsesWebSocketControlInput<ExtraNeeds>,
+        scope,
+      ) ?? null;
 
       const serialized = serializeHttpRequestBody(messageBody, headers, scope.services.fileStore);
       if (serialized.body === undefined) {
@@ -490,7 +610,7 @@ export const createSendWebSocketStage = <
           bodyTee?.abortCapture();
           recorder?.cancel(scope.signal.reason);
           return {
-            'outbound.ws.response': err(abortedHttpTransportFailure(scope.signal, error)),
+            response: err(abortedHttpTransportFailure(scope.signal, error)),
             'outbound.dialStartedAt': dialStartedAt,
           };
         }
@@ -502,32 +622,27 @@ export const createSendWebSocketStage = <
           if (error.body.byteLength > 0) recorder?.recordChunk(error.body);
           recorder?.finish();
 
-          // Surface 401 and 429 as error-body responses so upstream auth
-          // refresh, quota capture, and failover see the exact upstream
-          // status and headers.
+          // Surface 401 and 429 as decoded protocol/raw errors so upstream
+          // auth refresh, quota capture, and failover see exact status/headers.
           if (error.status === 401 || error.status === 429) {
             const contentType = getHeader(rejectHead.headers, 'content-type') ?? null;
             return {
-              'outbound.ws.response': ok({
-                kind: 'error-body',
-                head: rejectHead,
-                body: parseBufferedHttpBody(error.body, contentType),
-              }),
+              response: decodeOpenAIResponsesErrorBody(
+                rejectHead,
+                parseBufferedHttpBody(error.body, contentType),
+              ),
               'outbound.dialStartedAt': dialStartedAt,
             };
           }
 
           return {
-            'outbound.ws.response': err({
-              kind: 'transport',
-              error: new WebSocketHandshakeRejectedError({
-                status: error.status,
-                statusText: error.statusText,
-                headers: rejectHeaders,
-                body: error.body,
-                cause: error,
-              }),
-            }),
+            response: transportError(new WebSocketHandshakeRejectedError({
+              status: error.status,
+              statusText: error.statusText,
+              headers: rejectHeaders,
+              body: error.body,
+              cause: error,
+            })),
             'outbound.dialStartedAt': dialStartedAt,
           };
         }
@@ -536,7 +651,7 @@ export const createSendWebSocketStage = <
         recorder?.fail(error);
         if (isFailoverTransportError(error)) {
           return {
-            'outbound.ws.response': err({ kind: 'transport', error }),
+            response: transportError(error),
             'outbound.dialStartedAt': dialStartedAt,
           };
         }
@@ -567,11 +682,7 @@ export const createSendWebSocketStage = <
           recorder.finish();
         }
         return {
-          'outbound.ws.response': ok({
-            kind: 'error-body',
-            head: errorHead,
-            body: { kind: 'json', value: errorPayload },
-          }),
+          response: decodeOpenAIResponsesErrorBody(errorHead, { kind: 'json', value: errorPayload }),
           'outbound.dialStartedAt': dialStartedAt,
         };
       }
@@ -587,7 +698,7 @@ export const createSendWebSocketStage = <
           recorder?.cancel(scope.signal.reason);
           await handle.discard(scope.signal.reason).catch(() => {});
           return {
-            'outbound.ws.response': err(abortedHttpTransportFailure(scope.signal, error)),
+            response: err(abortedHttpTransportFailure(scope.signal, error)),
             'outbound.dialStartedAt': dialStartedAt,
           };
         }
@@ -608,7 +719,7 @@ export const createSendWebSocketStage = <
             )
           : (error instanceof Error ? error : new HttpTransportError(error));
         return {
-          'outbound.ws.response': err({ kind: 'transport', error: transportErr }),
+          response: transportError(transportErr),
           'outbound.dialStartedAt': dialStartedAt,
         };
       }
@@ -638,7 +749,7 @@ export const createSendWebSocketStage = <
             if (scope.signal.aborted) {
               recorder?.cancel(scope.signal.reason);
               return {
-                'outbound.ws.response': err(abortedHttpTransportFailure(scope.signal, error)),
+                response: err(abortedHttpTransportFailure(scope.signal, error)),
                 'outbound.dialStartedAt': dialStartedAt,
               };
             }
@@ -650,7 +761,7 @@ export const createSendWebSocketStage = <
                 )
               : (error instanceof Error ? error : new HttpTransportError(error));
             return {
-              'outbound.ws.response': err({ kind: 'transport', error: transportErr }),
+              response: transportError(transportErr),
               'outbound.dialStartedAt': dialStartedAt,
             };
           }
@@ -661,7 +772,7 @@ export const createSendWebSocketStage = <
             if (scope.signal.aborted) {
               recorder?.cancel(scope.signal.reason);
               return {
-                'outbound.ws.response': err(abortedHttpTransportFailure(scope.signal)),
+                response: err(abortedHttpTransportFailure(scope.signal)),
                 'outbound.dialStartedAt': dialStartedAt,
               };
             }
@@ -674,7 +785,7 @@ export const createSendWebSocketStage = <
               : new HttpTransportError(new Error(message));
             recorder?.fail(eofErr);
             return {
-              'outbound.ws.response': err({ kind: 'transport', error: eofErr }),
+              response: transportError(eofErr),
               'outbound.dialStartedAt': dialStartedAt,
             };
           }
@@ -689,16 +800,30 @@ export const createSendWebSocketStage = <
             recorder?.fail(binaryErr);
             await handle.discard(binaryErr).catch(() => {});
             return {
-              'outbound.ws.response': err({ kind: 'transport', error: binaryErr }),
+              response: transportError(binaryErr),
               'outbound.dialStartedAt': dialStartedAt,
             };
           }
 
-          const parsed = tryParseJsonObject(message.text);
-          const eventType = typeof parsed?.type === 'string' ? parsed.type : null;
-          if (eventType === 'ping') continue;
+          const parsedResult = parseJsonObjectFrame(message.text);
+          if (!parsedResult.ok) {
+            releaseReader();
+            const contractErr = new UpstreamContractError(
+              parsedResult.error.message,
+              { status: 200, contentType: 'application/json', bodySnippet: message.text.slice(0, 1024), headers: [] },
+            );
+            recorder?.fail(contractErr);
+            await handle.discard(contractErr).catch(() => {});
+            return {
+              response: transportError(contractErr),
+              'outbound.dialStartedAt': dialStartedAt,
+            };
+          }
 
-          if (eventType === 'error' && parsed !== null) {
+          const parsed = parsedResult.value;
+          if (parsed.type === 'ping') continue;
+
+          if (parsed.type === 'error') {
             releaseReader();
             const errorFrame = parsePreStreamErrorFrame(parsed, message.text);
             // A 401 error on an open socket invalidates the authenticated
@@ -715,21 +840,17 @@ export const createSendWebSocketStage = <
               recorder.finish();
             }
             return {
-              'outbound.ws.response': ok({
-                kind: 'error-body',
-                head: errorFrame.head,
-                body: errorFrame.body,
-              }),
+              response: decodeOpenAIResponsesErrorBody(errorFrame.head, errorFrame.body),
               'outbound.dialStartedAt': dialStartedAt,
             };
           }
 
-          if (parsed !== null && controlEventHandler?.(parsed, message.text) === true) {
+          if (controlEventHandler?.(parsed, message.text) === true) {
             continue;
           }
 
           // First protocol stream event arrived: commit turn ownership of the
-          // socket and transfer `reader` custody into the message stream.
+          // socket and transfer `reader` custody into the event stream.
           handle.markTurnActive();
           const head: HttpResponseHead = {
             status: 200,
@@ -738,20 +859,22 @@ export const createSendWebSocketStage = <
               : handshakeHeadersForFirstTurn(handle.connection.responseHeaders),
           };
           recorder?.recordResponse(head);
-          const firstIsTerminal = eventType !== null && isTerminalEvent(eventType);
+          const firstIsTerminal = isTerminalFrameEvent(parsed);
           released = true; // Ownership transferred to stream wrapper.
-          const messages = createWebSocketMessageStream(
+          const stream = createOpenAIResponsesWebSocketEventStream(
             scope,
             handle,
             reader,
-            message.text,
+            {
+              event: parsed as unknown as OpenAIResponsesStreamEventEx,
+              raw: message.text,
+            },
             firstIsTerminal,
-            isTerminalEvent,
             controlEventHandler,
             recorder,
           );
           return {
-            'outbound.ws.response': carryResources(ok({ kind: 'ok', head, messages }), messages),
+            response: operationOk(head, stream),
             'outbound.dialStartedAt': dialStartedAt,
           };
         }
@@ -763,5 +886,3 @@ export const createSendWebSocketStage = <
     },
   });
 };
-
-export const sendWebSocketStage = createSendWebSocketStage();
