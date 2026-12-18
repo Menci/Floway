@@ -37,7 +37,7 @@ export const sendHttpStage = defineTerminal({
   },
   response: {
     'outbound.http.raw': required<Result<OutboundHttpRawResponse, HttpTransportFailure>>(),
-    'outbound.http.dialStartedAt': optional<number>(),
+    'outbound.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
     const sent = await sendHttp({
@@ -56,7 +56,7 @@ export const sendHttpStage = defineTerminal({
     if (!sent.ok) {
       return {
         'outbound.http.raw': err(sent.error),
-        ...(sent.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': sent.dialStartedAt }),
+        ...(sent.dialStartedAt === undefined ? {} : { 'outbound.dialStartedAt': sent.dialStartedAt }),
       };
     }
 
@@ -64,7 +64,7 @@ export const sendHttpStage = defineTerminal({
       sent.recorder?.finish();
       return {
         'outbound.http.raw': ok({ head: sent.head, body: null }),
-        'outbound.http.dialStartedAt': sent.dialStartedAt,
+        'outbound.dialStartedAt': sent.dialStartedAt,
       };
     }
 
@@ -165,7 +165,7 @@ export const sendHttpStage = defineTerminal({
 
     return {
       'outbound.http.raw': carryResources(ok({ head: sent.head, body }), body),
-      'outbound.http.dialStartedAt': sent.dialStartedAt,
+      'outbound.dialStartedAt': sent.dialStartedAt,
     };
   },
 });

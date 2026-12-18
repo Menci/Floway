@@ -36,8 +36,8 @@ interface ReplayableBodyTee {
   readonly failCapture: (error: unknown) => void;
 }
 
-// Lockstep tee over a `ReplayableBody` so `sendHttp` preserves streaming wire
-// upload with exact `contentLength` while feeding `HttpCapture` without
+// Lockstep tee over a `ReplayableBody` so outbound sends preserve streaming
+// wire upload with exact `contentLength` while feeding `HttpCapture` without
 // materializing the request body into memory or unbounded `tee()` queues.
 //
 // - When the capture callback locks `captureBody` synchronously, the first
@@ -47,7 +47,7 @@ interface ReplayableBodyTee {
 //   spies), wire streams directly from `source` with zero coordination overhead
 //   and `captureBody` falls back to a lazy stream from `source.open()`.
 // - If the wire stream cancels mid-upload (e.g. proxy fallback) or never pulls
-//   a byte before `fetcher` settles, `captureBody` drains the remaining bytes
+//   a byte before the send settles, `captureBody` drains the remaining bytes
 //   from `source`, late readers on an unpulled wire stream fall back to a fresh
 //   `source.open()`, and any subsequent `wireBody.open()` streams fresh bytes.
 type WireState = 'unopened' | 'open' | 'closed' | 'detached';
@@ -350,6 +350,104 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
   };
 };
 
+type CapturableRequestBody = Uint8Array | ReadableStream<Uint8Array> | ReplayableBody | undefined;
+
+export interface CapturedRequestBody<TBody extends CapturableRequestBody> {
+  readonly wireBody: TBody;
+  readonly recorder: HttpCaptureRecorder | undefined;
+  readonly abort: (reason: unknown) => void;
+  readonly failBodySource: (error: unknown) => void;
+  readonly fail: (error: unknown) => void;
+  readonly completeWithoutUpload: (responseHead: HttpResponseHead, responseBody?: Uint8Array) => void;
+  readonly onResponseStarted: (head: HttpResponseHead) => HttpCaptureRecorder | undefined;
+}
+
+export const beginCapturedRequestBody = <TBody extends CapturableRequestBody>(
+  capture: HttpCapture | undefined,
+  init: {
+    readonly upstreamId: string;
+    readonly url: string;
+    readonly method: string;
+    readonly headers: HttpHeaders;
+    readonly body: TBody;
+  },
+): CapturedRequestBody<TBody> => {
+  let wireBody: TBody = init.body;
+  let recorder: HttpCaptureRecorder | undefined;
+  let bodyTee: ReplayableBodyTee | undefined;
+
+  if (capture !== undefined) {
+    let captureBody: Uint8Array | ReadableStream<Uint8Array> | undefined;
+    if (isReplayableBody(init.body)) {
+      bodyTee = teeReplayableBody(init.body);
+      wireBody = bodyTee.wireBody as TBody;
+      captureBody = bodyTee.captureBody;
+    } else {
+      captureBody = init.body;
+    }
+    recorder = capture({
+      upstreamId: init.upstreamId,
+      url: init.url,
+      method: init.method,
+      headers: init.headers,
+      body: captureBody,
+    });
+    bodyTee?.onCaptureAttached();
+  }
+
+  return {
+    wireBody,
+    recorder,
+    abort: reason => {
+      bodyTee?.abortCapture();
+      recorder?.cancel(reason);
+    },
+    failBodySource: error => {
+      bodyTee?.failCapture(error);
+      recorder?.fail(error);
+    },
+    fail: error => {
+      bodyTee?.detachWire();
+      recorder?.fail(error);
+    },
+    completeWithoutUpload: (responseHead, responseBody) => {
+      bodyTee?.detachUnpulledWire();
+      recorder?.recordResponse(responseHead);
+      if (responseBody !== undefined && responseBody.byteLength > 0) {
+        recorder?.recordChunk(responseBody);
+      }
+      recorder?.finish();
+    },
+    onResponseStarted: head => {
+      bodyTee?.detachUnpulledWire();
+      recorder?.recordResponse(head);
+      let activeTee: ReplayableBodyTee | null = bodyTee?.isWireOpen() ? bodyTee : null;
+      if (recorder === undefined || activeTee === null) {
+        return recorder;
+      }
+      return {
+        recordResponse: recorder.recordResponse,
+        recordChunk: recorder.recordChunk,
+        finish: () => {
+          activeTee?.detachWire();
+          activeTee = null;
+          recorder.finish();
+        },
+        cancel: reason => {
+          activeTee?.detachWire();
+          activeTee = null;
+          recorder.cancel(reason);
+        },
+        fail: error => {
+          activeTee?.detachWire();
+          activeTee = null;
+          recorder.fail(error);
+        },
+      };
+    },
+  };
+};
+
 export interface SendHttpRequest extends OutboundHttpRequest {
   readonly upstreamId: string;
 }
@@ -387,33 +485,19 @@ export const sendHttp = async (
   }
 
   const serialized = serializeHttpRequestBody(req.body, req.headers, options.fileStore);
-  let wireBody: FetchInit['body'] = serialized.body;
-  let recorder: HttpCaptureRecorder | undefined;
-  let bodyTee: ReplayableBodyTee | undefined;
-  if (options.capture !== undefined) {
-    let captureBody: Uint8Array | ReadableStream<Uint8Array> | undefined;
-    if (isReplayableBody(serialized.body)) {
-      bodyTee = teeReplayableBody(serialized.body);
-      wireBody = bodyTee.wireBody;
-      captureBody = bodyTee.captureBody;
-    } else {
-      captureBody = serialized.body;
-    }
-    recorder = options.capture({
-      upstreamId: req.upstreamId,
-      url: req.url,
-      method: req.method,
-      headers: serialized.headers,
-      body: captureBody,
-    });
-    bodyTee?.onCaptureAttached();
-  }
+  const captured = beginCapturedRequestBody(options.capture, {
+    upstreamId: req.upstreamId,
+    url: req.url,
+    method: req.method,
+    headers: serialized.headers,
+    body: serialized.body,
+  });
 
   const init: FetchInit = {
     method: req.method,
     headers: headersToWireLines(serialized.headers),
     signal: options.signal,
-    ...(wireBody === undefined ? {} : { body: wireBody }),
+    ...(captured.wireBody === undefined ? {} : { body: captured.wireBody }),
   };
 
   const dialStartedAt = performance.now();
@@ -422,8 +506,7 @@ export const sendHttp = async (
     response = await options.fetcher(req.url, init);
   } catch (error) {
     if (options.signal.aborted) {
-      bodyTee?.abortCapture();
-      recorder?.cancel(options.signal.reason);
+      captured.abort(options.signal.reason);
       return {
         ok: false,
         error: abortedHttpTransportFailure(options.signal, error),
@@ -432,55 +515,26 @@ export const sendHttp = async (
     }
     const bodySourceError = findHttpBodySourceError(error);
     if (bodySourceError !== null) {
-      bodyTee?.failCapture(bodySourceError);
-      recorder?.fail(bodySourceError);
+      captured.failBodySource(bodySourceError);
       throw bodySourceError;
     }
-    bodyTee?.detachWire();
-    recorder?.fail(error);
+    captured.fail(error);
     if (isFailoverTransportError(error)) {
       return { ok: false, error: { kind: 'transport', error }, dialStartedAt };
     }
     throw error;
   }
 
-  bodyTee?.detachUnpulledWire();
-
   const head: HttpResponseHead = {
     status: response.status,
     headers: headersFromWebHeaders(response.headers),
   };
-  recorder?.recordResponse(head);
-
-  let activeTee: ReplayableBodyTee | null = bodyTee?.isWireOpen() ? bodyTee : null;
-  let resultRecorder: HttpCaptureRecorder | undefined = recorder;
-  if (recorder !== undefined && activeTee !== null) {
-    resultRecorder = {
-      recordResponse: recorder.recordResponse,
-      recordChunk: recorder.recordChunk,
-      finish: () => {
-        activeTee?.detachWire();
-        activeTee = null;
-        recorder.finish();
-      },
-      cancel: reason => {
-        activeTee?.detachWire();
-        activeTee = null;
-        recorder.cancel(reason);
-      },
-      fail: error => {
-        activeTee?.detachWire();
-        activeTee = null;
-        recorder.fail(error);
-      },
-    };
-  }
 
   return {
     ok: true,
     head,
     body: response.body,
-    recorder: resultRecorder,
+    recorder: captured.onResponseStarted(head),
     dialStartedAt,
   };
 };

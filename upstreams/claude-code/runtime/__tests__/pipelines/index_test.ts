@@ -298,7 +298,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     });
 
     const again = await runMessages({ model: fableModel });
-    expect(again.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(again.response['outbound.dialStartedAt']).toBeUndefined();
     expect(again.response.response.ok).toBe(false);
     if (!again.response.response.ok) {
       expect(again.response.response.error.kind).toBe('protocol');
@@ -371,7 +371,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, { error: 'rate_limit_error' }, { 'retry-after': '120' }));
 
     const { response } = await runMessages();
-    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.dialStartedAt']).toBeUndefined();
     expect(response.response.ok).toBe(false);
     if (!response.response.ok) {
       expect(response.response.error.kind).toBe('raw');

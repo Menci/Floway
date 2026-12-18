@@ -442,7 +442,7 @@ describe('createDecodeProtocolResponseStage', () => {
       },
     );
     expect(responsesEventTypes).toEqual(['response.created', 'response.in_progress', 'response.completed']);
-    expect(typeof responsesRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(typeof responsesRun.response['outbound.dialStartedAt']).toBe('number');
 
     // 3. Anthropic Messages: completes immediately on message_stop while HTTP body stays open.
     let anthropicCancelled = false;
@@ -631,7 +631,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       },
     );
-    expect(typeof compactRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(typeof compactRun.response['outbound.dialStartedAt']).toBe('number');
     expect(compactEvents.map(event => (event as { type: string }).type)).toEqual([
       'response.created',
       'response.in_progress',
@@ -1867,7 +1867,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(typeof e1TransportRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(typeof e1TransportRun.response['outbound.dialStartedAt']).toBe('number');
     expect(e1TransportRun.response.response).toEqual({
       ok: false,
       error: { kind: 'transport', error: failoverError },
@@ -1907,7 +1907,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       { signal: preAbortController.signal },
     );
-    expect('outbound.http.dialStartedAt' in e1AbortRun.response).toBe(false);
+    expect('outbound.dialStartedAt' in e1AbortRun.response).toBe(false);
     expect(e1AbortRun.response.response).toEqual({
       ok: false,
       error: { kind: 'aborted', reason: preAbortReason },
@@ -1985,7 +1985,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       { signal: e2AbortController.signal },
     );
-    expect(typeof e2AbortRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(typeof e2AbortRun.response['outbound.dialStartedAt']).toBe('number');
     expect(e2AbortRun.response.response).toEqual({
       ok: false,
       error: { kind: 'aborted', reason: e2AbortReason },

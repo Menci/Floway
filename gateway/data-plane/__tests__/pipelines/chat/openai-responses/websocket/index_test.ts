@@ -6,7 +6,10 @@ import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../../../../../src/pipelines/chat/openai-responses/lib/items.ts';
-import { KEEP_ALIVE_EVENT_TYPE } from '../../../../../src/pipelines/chat/openai-responses/websocket/lib/protocol.ts';
+import {
+  INTERRUPT_GRACEFUL_ACK_TIMEOUT_MS,
+  KEEP_ALIVE_EVENT_TYPE,
+} from '../../../../../src/pipelines/chat/openai-responses/websocket/lib/protocol.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/pipelines/common/index.ts';
 import { getCompiledDataPlane } from '../../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv, makeTestApiKey } from '../../../common/test-fixtures.ts';
@@ -481,5 +484,329 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
 
       await ws.close();
     });
+  });
+
+  it('passes response.interrupt gracefully to an upstream producer, rewrites response_id, preserves real usage, and commits snapshot without aborting the turn', async () => {
+    const apiKey = makeTestApiKey();
+    const env = createTestPipelineEnv({ auth: { apiKey } });
+    await env.repo.apiKeys.save(apiKey);
+    await seedUpstreamModel(env.repo);
+
+    let turnNumber = 0;
+    let producerSignalAborted = false;
+    const seenPayloads: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+
+    await withStubResponses({
+      onGenerate: async ({ payload }, scope) => {
+        turnNumber++;
+        seenPayloads.push(payload);
+        if (turnNumber === 1) {
+          return {
+            response: {
+              kind: 'generator',
+              async *create(producer) {
+                let releaseInterrupt!: () => void;
+                const interruptArrived = new Promise<void>(resolve => { releaseInterrupt = resolve; });
+                const unregister = scope.services.gracefulInterrupt?.register(callbacks => {
+                  callbacks.onAccepted();
+                  releaseInterrupt();
+                });
+                try {
+                  yield ok({
+                    type: 'response.created',
+                    sequence_number: 0,
+                    response: {
+                      id: 'resp_up_graceful',
+                      object: 'response',
+                      model: 'gpt-test',
+                      status: 'in_progress',
+                      output: [],
+                      error: null,
+                      incomplete_details: null,
+                    },
+                  });
+                  yield ok({
+                    type: 'response.output_item.added',
+                    sequence_number: 1,
+                    output_index: 0,
+                    item: {
+                      type: 'message',
+                      id: 'msg_graceful_partial',
+                      role: 'assistant',
+                      status: 'in_progress',
+                      content: [],
+                    },
+                  });
+                  await interruptArrived;
+                  producerSignalAborted = producer.signal.aborted;
+                  yield ok({
+                    type: 'response.output_item.interrupted',
+                    sequence_number: 2,
+                    response_id: 'resp_up_graceful',
+                    item_id: 'msg_graceful_partial',
+                    output_index: 0,
+                  });
+                  yield ok({
+                    type: 'response.incomplete',
+                    sequence_number: 3,
+                    response: {
+                      id: 'resp_up_graceful',
+                      object: 'response',
+                      model: 'gpt-test',
+                      status: 'incomplete',
+                      output: [],
+                      error: null,
+                      incomplete_details: { reason: 'interrupted' },
+                      usage: { input_tokens: 40, output_tokens: 15, total_tokens: 55 },
+                    },
+                  });
+                } finally {
+                  unregister?.();
+                }
+              },
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ text: 'Steered cleanly', messageId: 'msg_steered' }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => {
+      const ws = await openFakeWebSocket({ env });
+      ws.sendClient({
+        type: 'response.create',
+        model: 'gpt-test',
+        store: false,
+        input: 'Start long generation',
+      });
+      await ws.waitFor(() => ws.sent.some(m =>
+        m.type === 'response.output_item.added'
+        && (m.item as { type?: string } | undefined)?.type === 'message'));
+      const createdFrame = ws.sent.find(m => m.type === 'response.created') as { response: { id: string } };
+      const responseId = createdFrame.response.id;
+
+      ws.sendClient({
+        type: 'response.interrupt',
+        event_id: 'evt_graceful_1',
+        response_id: responseId,
+        mode: 'discard_partial_items',
+      });
+
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'response.incomplete'));
+
+      const acceptedIndex = ws.sent.findIndex(m => m.type === 'response.interrupt.accepted');
+      const interruptedItemIndex = ws.sent.findIndex(m => m.type === 'response.output_item.interrupted');
+      const incompleteIndex = ws.sent.findIndex(m => m.type === 'response.incomplete');
+      expect(acceptedIndex).toBeGreaterThan(-1);
+      expect(interruptedItemIndex).toBeGreaterThan(acceptedIndex);
+      expect(incompleteIndex).toBeGreaterThan(interruptedItemIndex);
+
+      const acceptedFrame = ws.sent[acceptedIndex] as { response_id: string; event_id?: string };
+      expect(acceptedFrame.response_id).toBe(responseId);
+      expect(acceptedFrame.event_id).toBe('evt_graceful_1');
+
+      const interruptedItem = ws.sent[interruptedItemIndex] as { response_id: string; item_id: string };
+      expect(interruptedItem.response_id).toBe(responseId);
+      expect(interruptedItem.item_id).toBe('msg_graceful_partial');
+
+      const incompleteFrame = ws.sent[incompleteIndex] as {
+        response: {
+          id: string;
+          incomplete_details: { reason: string };
+          usage: { input_tokens: number; output_tokens: number; total_tokens: number };
+        };
+      };
+      expect(incompleteFrame.response.id).toBe(responseId);
+      expect(incompleteFrame.response.incomplete_details.reason).toBe('interrupted');
+      expect(incompleteFrame.response.usage).toMatchObject({
+        input_tokens: 40,
+        output_tokens: 15,
+        total_tokens: 55,
+      });
+      expect(producerSignalAborted).toBe(false);
+
+      ws.sendClient({
+        type: 'response.create',
+        model: 'gpt-test',
+        store: false,
+        previous_response_id: responseId,
+        input: 'Follow-up steer',
+      });
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
+      await ws.close();
+    });
+
+    const usageRows = await env.repo.usage.listAll();
+    const inputTotal = usageRows.reduce(
+      (sum, row) => sum + Number(row.metrics.find(m => m.metric === 'input_tokens')?.quantity ?? 0),
+      0,
+    );
+    const outputTotal = usageRows.reduce(
+      (sum, row) => sum + Number(row.metrics.find(m => m.metric === 'output_tokens')?.quantity ?? 0),
+      0,
+    );
+    expect(inputTotal).toBe(40 + 12);
+    expect(outputTotal).toBe(15 + 5);
+    expect(seenPayloads).toHaveLength(2);
+    expect(JSON.stringify(seenPayloads[1]!.input)).toContain('Start long generation');
+    expect(JSON.stringify(seenPayloads[1]!.input)).toContain('Follow-up steer');
+  });
+
+  it('escalates graceful interrupt to hard cancel on onRejected or ACK timeout, and emits interrupt.accepted before a racing response.completed', async () => {
+    const apiKey = makeTestApiKey();
+    const env = createTestPipelineEnv({ auth: { apiKey } });
+    await env.repo.apiKeys.save(apiKey);
+    await seedUpstreamModel(env.repo);
+
+    let turn = 0;
+    const abortObserved: boolean[] = [];
+
+    await withStubResponses({
+      onGenerate: async (_args, scope) => {
+        turn++;
+        const currentTurn = turn;
+        return {
+          response: {
+            kind: 'generator',
+            async *create(producer) {
+              let releaseRace!: () => void;
+              const raceTrigger = new Promise<void>(resolve => { releaseRace = resolve; });
+              const unregister = scope.services.gracefulInterrupt?.register(callbacks => {
+                if (currentTurn === 1) {
+                  callbacks.onRejected();
+                } else if (currentTurn === 3) {
+                  // Racing completion: upstream emits response.completed without calling onAccepted.
+                  releaseRace();
+                }
+                // currentTurn === 2 intentionally ignores interrupt to trigger ACK timeout.
+              });
+              try {
+                yield ok({
+                  type: 'response.created',
+                  sequence_number: 0,
+                  response: {
+                    id: `resp_up_esc_${currentTurn}`,
+                    object: 'response',
+                    model: 'gpt-test',
+                    status: 'in_progress',
+                    output: [],
+                    error: null,
+                    incomplete_details: null,
+                  },
+                });
+                yield ok({
+                  type: 'response.output_item.added',
+                  sequence_number: 1,
+                  output_index: 0,
+                  item: {
+                    type: 'message',
+                    id: `msg_esc_${currentTurn}`,
+                    role: 'assistant',
+                    status: 'in_progress',
+                    content: [],
+                  },
+                });
+                if (currentTurn === 3) {
+                  await raceTrigger;
+                  yield ok({
+                    type: 'response.output_item.done',
+                    sequence_number: 2,
+                    output_index: 0,
+                    item: {
+                      type: 'message',
+                      id: 'msg_esc_3',
+                      role: 'assistant',
+                      status: 'completed',
+                      content: [{ type: 'output_text', text: 'Finished just in time', annotations: [] }],
+                    },
+                  });
+                  yield ok({
+                    type: 'response.completed',
+                    sequence_number: 3,
+                    response: {
+                      id: 'resp_up_esc_3',
+                      object: 'response',
+                      model: 'gpt-test',
+                      status: 'completed',
+                      output: [{
+                        type: 'message',
+                        id: 'msg_esc_3',
+                        role: 'assistant',
+                        status: 'completed',
+                        content: [{ type: 'output_text', text: 'Finished just in time', annotations: [] }],
+                      }],
+                      error: null,
+                      incomplete_details: null,
+                      usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 },
+                    },
+                  });
+                  return;
+                }
+                await new Promise<void>(resolve => {
+                  if (producer.signal.aborted) {
+                    resolve();
+                    return;
+                  }
+                  producer.signal.addEventListener('abort', () => resolve(), { once: true });
+                });
+                abortObserved.push(producer.signal.aborted);
+              } finally {
+                unregister?.();
+              }
+            },
+          },
+        };
+      },
+    }, async () => {
+      const ws = await openFakeWebSocket({ env });
+
+      ws.sendClient({ type: 'response.create', model: 'gpt-test', store: false, input: 'Reject me' });
+      await ws.waitFor(() => ws.sent.some(m =>
+        m.type === 'response.output_item.added'
+        && (m.item as { id?: string } | undefined)?.id === 'msg_esc_1'));
+      const id1 = (ws.sent.find(m => m.type === 'response.created') as { response: { id: string } }).response.id;
+      ws.sendClient({ type: 'response.interrupt', response_id: id1, mode: 'discard_partial_items' });
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'response.incomplete'));
+      expect(ws.sent.some(m => m.type === 'response.interrupt.accepted' && m.response_id === id1)).toBe(true);
+      expect(ws.sent.some(m => m.type === 'response.output_item.interrupted' && m.item_id === 'msg_esc_1')).toBe(true);
+
+      const beforeTurn2 = ws.sent.length;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        ws.sendClient({ type: 'response.create', model: 'gpt-test', store: false, input: 'Ignore me' });
+        await ws.waitFor(() => ws.sent.slice(beforeTurn2).some(m =>
+          m.type === 'response.output_item.added'
+          && (m.item as { id?: string } | undefined)?.id === 'msg_esc_2'));
+        const id2 = (ws.sent.slice(beforeTurn2).find(m => m.type === 'response.created') as { response: { id: string } }).response.id;
+        ws.sendClient({ type: 'response.interrupt', response_id: id2, mode: 'discard_partial_items' });
+        await vi.advanceTimersByTimeAsync(INTERRUPT_GRACEFUL_ACK_TIMEOUT_MS);
+        await ws.waitFor(() => ws.sent.slice(beforeTurn2).some(m => m.type === 'response.incomplete'));
+        expect(ws.sent.slice(beforeTurn2).some(m => m.type === 'response.interrupt.accepted' && m.response_id === id2)).toBe(true);
+        expect(ws.sent.slice(beforeTurn2).some(m => m.type === 'response.output_item.interrupted' && m.item_id === 'msg_esc_2')).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      const beforeTurn3 = ws.sent.length;
+      ws.sendClient({ type: 'response.create', model: 'gpt-test', store: false, input: 'Race me' });
+      await ws.waitFor(() => ws.sent.slice(beforeTurn3).some(m =>
+        m.type === 'response.output_item.added'
+        && (m.item as { id?: string } | undefined)?.id === 'msg_esc_3'));
+      const id3 = (ws.sent.slice(beforeTurn3).find(m => m.type === 'response.created') as { response: { id: string } }).response.id;
+      ws.sendClient({ type: 'response.interrupt', response_id: id3, mode: 'discard_partial_items' });
+      await ws.waitFor(() => ws.sent.slice(beforeTurn3).some(m => m.type === 'response.completed'));
+      const turn3Frames = ws.sent.slice(beforeTurn3);
+      const acceptedIdx = turn3Frames.findIndex(m => m.type === 'response.interrupt.accepted' && m.response_id === id3);
+      const completedIdx = turn3Frames.findIndex(m => m.type === 'response.completed');
+      expect(acceptedIdx).toBeGreaterThan(-1);
+      expect(completedIdx).toBeGreaterThan(acceptedIdx);
+
+      await ws.close();
+    });
+
+    expect(abortObserved).toEqual([true, true]);
   });
 });

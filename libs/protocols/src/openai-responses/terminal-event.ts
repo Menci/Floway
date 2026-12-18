@@ -2,8 +2,16 @@ import type { OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from './in
 
 // Streaming errors are followed by the failed response resource.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L419-L444
-export const isOpenAIResponsesTerminalEvent = (event: Pick<OpenAIResponsesStreamEventEx, 'type'>): boolean =>
+export const isOpenAIResponsesTerminalEvent = (event: { readonly type?: unknown }): boolean =>
   event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed';
+
+export const isOpenAIResponsesStreamEvent = (value: unknown): value is OpenAIResponsesStreamEventEx =>
+  value !== null
+  && typeof value === 'object'
+  && !Array.isArray(value)
+  && 'type' in value
+  && typeof value.type === 'string'
+  && value.type.length > 0;
 
 export const isOpenAIResponsesErrorEvent = (value: unknown): value is Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> => {
   if (value === null || typeof value !== 'object' || !('type' in value) || value.type !== 'error') return false;

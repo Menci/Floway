@@ -41,7 +41,7 @@ import {
 } from '@floway-dev/upstream';
 
 describe('target metering stage', () => {
-  it('computes streaming usage, reads TTFT from res["outbound.http.dialStartedAt"], consumes dialStartedAt, and feeds dump', async () => {
+  it('computes streaming usage, reads TTFT from res["outbound.dialStartedAt"], consumes dialStartedAt, and feeds dump', async () => {
     const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
@@ -94,7 +94,7 @@ describe('target metering stage', () => {
           name: 'test:mock-upstream',
           response: {
             response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-            'outbound.http.dialStartedAt': required<number>(),
+            'outbound.dialStartedAt': required<number>(),
           },
           execute: async (_req, scope) => {
             const dialStartedAt = performance.now() - 42;
@@ -117,7 +117,7 @@ describe('target metering stage', () => {
             })());
             return {
               response: operationOk({ status: 200, headers: [['x-upstream-head', 'ok']] }, stream),
-              'outbound.http.dialStartedAt': dialStartedAt,
+              'outbound.dialStartedAt': dialStartedAt,
             };
           },
         }),
@@ -135,7 +135,7 @@ describe('target metering stage', () => {
     }, env.services);
     const res = await call;
 
-    expect('outbound.http.dialStartedAt' in res).toBe(false);
+    expect('outbound.dialStartedAt' in res).toBe(false);
     expect(res.response.ok).toBe(true);
     if (res.response.ok) {
       expect(res.response.value.head).toEqual({ status: 200, headers: [['x-upstream-head', 'ok']] });
@@ -209,7 +209,7 @@ describe('target metering stage', () => {
             name: `test:${mode}`,
             response: {
               response: required<OperationResponse<'openaiAudioTranscriptions'>['response']>(),
-              'outbound.http.dialStartedAt': optional<number>(),
+              'outbound.dialStartedAt': optional<number>(),
             },
             execute: async () => {
               if (mode === 'pre-dial') {
@@ -219,7 +219,7 @@ describe('target metering stage', () => {
               }
               if (mode === 'dialed-http') {
                 return {
-                  'outbound.http.dialStartedAt': performance.now(),
+                  'outbound.dialStartedAt': performance.now(),
                   response: rawError(
                     { status: 503, headers: [] },
                     { kind: 'json', value: { error: { message: 'busy' } } },
@@ -228,19 +228,19 @@ describe('target metering stage', () => {
               }
               if (mode === 'aborted') {
                 return {
-                  'outbound.http.dialStartedAt': performance.now(),
+                  'outbound.dialStartedAt': performance.now(),
                   response: abortedError(),
                 };
               }
               if (mode === 'transport-pre') {
                 const dialErr = new Error('dial refused');
                 return {
-                  'outbound.http.dialStartedAt': performance.now(),
+                  'outbound.dialStartedAt': performance.now(),
                   response: transportError(dialErr),
                 };
               }
               return {
-                'outbound.http.dialStartedAt': performance.now(),
+                'outbound.dialStartedAt': performance.now(),
                 response: transportError(
                   new Error('mid-body reset'),
                   {
@@ -539,7 +539,7 @@ describe('target metering stage', () => {
             name: 'test:err-stream',
             response: {
               response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-              'outbound.http.dialStartedAt': optional<number>(),
+              'outbound.dialStartedAt': optional<number>(),
             },
             execute: async (_req, scope) => {
               const stream = createStream<
@@ -562,7 +562,7 @@ describe('target metering stage', () => {
               })());
               return {
                 response: operationOk({ status: 200, headers: [] }, stream),
-                'outbound.http.dialStartedAt': performance.now() - 25,
+                'outbound.dialStartedAt': performance.now() - 25,
               };
             },
           }),

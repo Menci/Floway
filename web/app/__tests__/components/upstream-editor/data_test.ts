@@ -31,6 +31,7 @@ const record = upstreamRecord('up_custom', {
     ],
     modelsFetch: { enabled: false, authStyle: 'bearer' },
     openaiResponsesRetentionSeconds: 0,
+    openaiResponsesWebSocket: false,
   },
   manual_models: [],
   state: null,
@@ -82,7 +83,8 @@ test('Custom editor round-trips openaiResponsesRetentionSeconds and rejects inva
   };
   const values = valuesFromRecord(customWithRetention);
   expect((values.config as Record<string, unknown>).openaiResponsesRetentionSeconds).toBe(86400);
-  expect((createBody(customWithRetention, values).config as CustomRecord['config']).openaiResponsesRetentionSeconds).toBe(86400);
+  const serialized = createBody(customWithRetention, values).config as CustomRecord['config'];
+  expect(serialized.openaiResponsesRetentionSeconds).toBe(86400);
 
   (values.config as Record<string, unknown>).openaiResponsesRetentionSeconds = 'invalid';
   expect(() => createBody(customWithRetention, values)).toThrow(TypeError);

@@ -133,7 +133,7 @@ describe('pipelines/decision', () => {
             '{"model":"s1","answers":{"is_bug":{"type":"noul","noul":0.500000}},"usage":{"input_tokens":56,"output_tokens":1}}',
           ) as Record<string, unknown>;
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseDecisionResponse(target.protocol, rawResponse),
@@ -189,7 +189,7 @@ describe('pipelines/decision', () => {
         decision: async ({ model }) => {
           const target = requireDecisionTarget(model);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseDecisionResponse(target.protocol, {
@@ -262,7 +262,7 @@ describe('pipelines/decision', () => {
               ] as const,
             };
             return {
-              'outbound.http.dialStartedAt': performance.now(),
+              'outbound.dialStartedAt': performance.now(),
               response: transportError(
                 new UpstreamContractError('Cached tokens (110) exceed input_tokens (100)', {
                   status: 200,
@@ -276,7 +276,7 @@ describe('pipelines/decision', () => {
           }
           const target = requireDecisionTarget(model);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseDecisionResponse(target.protocol, {
@@ -351,7 +351,7 @@ describe('pipelines/decision', () => {
             ] as const,
           };
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: transportError(
               new UpstreamContractError('Decision response body must be valid JSON', {
                 status: 200,
@@ -417,7 +417,7 @@ describe('pipelines/decision', () => {
         decision: async ({ model }) => {
           const target = requireDecisionTarget(model);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseDecisionResponse(target.protocol, rawBody),
@@ -459,7 +459,7 @@ describe('pipelines/decision', () => {
           triedS1Render.push(upstream.id);
           if (upstream.id === 'up_bad') {
             return {
-              'outbound.http.dialStartedAt': performance.now(),
+              'outbound.dialStartedAt': performance.now(),
               response: operationOk(
                 {
                   status: 200,
@@ -478,7 +478,7 @@ describe('pipelines/decision', () => {
             };
           }
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseDecisionResponse(target.protocol, {
@@ -556,7 +556,7 @@ describe('pipelines/decision', () => {
           triedOpenAIRender.push(upstream.id);
           if (upstream.id === 'up_bad') {
             return {
-              'outbound.http.dialStartedAt': performance.now(),
+              'outbound.dialStartedAt': performance.now(),
               response: operationOk(
                 {
                   status: 200,
@@ -578,7 +578,7 @@ describe('pipelines/decision', () => {
           }
           const target = requireDecisionTarget(model);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseDecisionResponse(target.protocol, {
@@ -779,7 +779,7 @@ describe('pipelines/decision', () => {
           const target = requireDecisionTarget(model);
           mixedDispatches.push(upstream.id);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseDecisionResponse(target.protocol, {
@@ -827,7 +827,7 @@ describe('pipelines/decision', () => {
           const target = requireDecisionTarget(model);
           upstreamBody = serializeDecisionRequest(target.protocol, 'raw-decision', payload);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseDecisionResponse(target.protocol, {
@@ -884,7 +884,7 @@ describe('pipelines/decision', () => {
           const target = requireDecisionTarget(model);
           upstreamBody = serializeDecisionRequest(target.protocol, 'raw-decision', payload);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               parseDecisionResponse(target.protocol, {
@@ -997,7 +997,7 @@ describe('pipelines/decision', () => {
     const systemOneRes = await withUpstreamHandlers({
       custom: {
         decision: async ({ model }) => ({
-          'outbound.http.dialStartedAt': performance.now(),
+          'outbound.dialStartedAt': performance.now(),
           response: operationOk(
             { status: 200, headers: [['content-type', 'application/json']] },
             parseDecisionResponse(requireDecisionTarget(model).protocol, blockedBody),
@@ -1019,7 +1019,7 @@ describe('pipelines/decision', () => {
     const geminiRes = await withUpstreamHandlers({
       custom: {
         decision: async ({ model }) => ({
-          'outbound.http.dialStartedAt': performance.now(),
+          'outbound.dialStartedAt': performance.now(),
           response: operationOk(
             { status: 200, headers: [['content-type', 'application/json']] },
             parseDecisionResponse(requireDecisionTarget(model).protocol, blockedBody),

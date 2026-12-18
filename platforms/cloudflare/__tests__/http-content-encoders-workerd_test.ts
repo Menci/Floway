@@ -14,7 +14,7 @@ const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
 const wranglerRequire = createRequire(require.resolve('wrangler/package.json'));
 
-test('Cloudflare encoders round-trip br and zstd in the pinned workerd', async () => {
+test('workerd round-trips Cloudflare codecs and serves catalogs without double compression', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'floway-encoder-workerd-'));
   try {
     const config = parse(await readFile(new URL('../../../wrangler.example.jsonc', import.meta.url), 'utf8')) as {
@@ -23,7 +23,7 @@ test('Cloudflare encoders round-trip br and zstd in the pinned workerd', async (
     };
     await execute(wranglerRequire.resolve('esbuild/bin/esbuild'), [
       fileURLToPath(new URL('./test-utils/http-content-encoders-worker.ts', import.meta.url)),
-      '--bundle', '--format=esm', '--platform=node', `--outfile=${join(directory, 'worker.js')}`,
+      '--bundle', '--format=esm', '--platform=node', '--external:cloudflare:*', `--outfile=${join(directory, 'worker.js')}`,
     ]);
     const configPath = join(directory, 'config.capnp');
     await writeFile(configPath, `using Workerd = import "/workerd/workerd.capnp";
@@ -31,13 +31,14 @@ const config :Workerd.Config = (
   services = [(name = "encoders", worker = (
     compatibilityDate = ${JSON.stringify(config.compatibility_date)},
     compatibilityFlags = ${JSON.stringify(config.compatibility_flags)},
+    bindings = [(name = "CATALOG", service = "encoders")],
     modules = [(name = "worker.js", esModule = embed "worker.js")]
   ))]
 );
 `);
     const { stdout, stderr } = await execute(wranglerRequire.resolve('workerd/bin/workerd'), ['test', configPath], { timeout: 30_000 });
     const output = stdout + stderr;
-    expect(output.match(/\[ PASS \]/g)).toHaveLength(2);
+    expect(output.match(/\[ PASS \]/g), output).toHaveLength(5);
     expect(output).not.toContain('[ FAIL ]');
   } finally {
     await rm(directory, { recursive: true, force: true });

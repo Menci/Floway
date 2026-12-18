@@ -321,7 +321,7 @@ describe('pipeline/* ESLint architecture guardrails', () => {
       {
         filePath: stageFixture,
         code: `
-          export const hadDial = (res: Record<string, unknown>) => 'outbound.http.dialStartedAt' in res;
+          export const hadDial = (res: Record<string, unknown>) => 'outbound.dialStartedAt' in res;
         `,
         ruleId: 'pipeline/dial-started-at-allowlist',
         messageId: 'dialStartedAtNotAllowlisted',
@@ -330,7 +330,7 @@ describe('pipeline/* ESLint architecture guardrails', () => {
       {
         filePath: stageFixture,
         code: `
-          export const key = \`outbound.http.dialStartedAt\`;
+          export const key = \`outbound.dialStartedAt\`;
         `,
         ruleId: 'pipeline/dial-started-at-allowlist',
         messageId: 'dialStartedAtNotAllowlisted',
@@ -618,7 +618,7 @@ describe('pipeline/* ESLint architecture guardrails', () => {
         filePath: 'gateway/data-plane/src/pipelines/common/stages/record-metering.ts',
         code: `
           import { optional } from '@floway-dev/pipeline';
-          export const spec = { 'outbound.http.dialStartedAt': optional<number>() };
+          export const spec = { 'outbound.dialStartedAt': optional<number>() };
         `,
       },
       // Non-protocol comparison inside common/
@@ -650,7 +650,7 @@ describe('pipeline/* ESLint architecture guardrails', () => {
           import { compile, defineSpace } from '@floway-dev/pipeline';
           export const s = defineSpace<{ fn: () => Promise<void> }>();
           export const c = (p: any) => compile(p);
-          export const k = 'outbound.http.dialStartedAt';
+          export const k = 'outbound.dialStartedAt';
           export const isAbortError = () => false;
         `,
       },

@@ -10,13 +10,12 @@ import {
 import {
   operationErrorFromTransportFailure,
   operationOk,
-  protocolError,
-  rawError,
   transportError,
   type OperationError,
 } from '../error.ts';
 import type { OutboundHttpFramedResponse } from '../http.ts';
 import {
+  decodeProtocolErrorBody,
   PROTOCOL_OPS,
   type DecodeProtocolScalarFn,
   type DecodeProtocolStreamFn,
@@ -87,10 +86,7 @@ const decodeFramedResponseOutcome = <Op extends ProtocolOp>(
   }
 
   if (framed.kind === 'error-body') {
-    const decoded = PROTOCOL_OPS[op].decodeError?.(framed.body) ?? null;
-    return decoded === null
-      ? rawError(framed.head, framed.body)
-      : protocolError(framed.head.status, decoded.error, framed.head.headers);
+    return decodeProtocolErrorBody(op, framed.head, framed.body);
   }
 
   return ok(framed);

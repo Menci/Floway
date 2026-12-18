@@ -13,6 +13,7 @@ import {
   PROTOCOL_OPS,
   upstreamRegistry,
   type OperationError,
+  type OperationResponse,
   type ProtocolError,
   type ProtocolOp,
   type ProtocolOperationResult,
@@ -33,7 +34,7 @@ type UpstreamDispatchTestRequest<Op extends ProtocolOp> =
 
 type UpstreamDispatchTestResponse<Op extends ProtocolOp> = {
   readonly response: ProtocolOperationResult<Op>;
-  readonly 'outbound.http.dialStartedAt'?: number;
+  readonly 'outbound.dialStartedAt'?: number;
 };
 
 export type UpstreamDispatchTestHandler<Op extends ProtocolOp = ProtocolOp> = (
@@ -97,35 +98,40 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
     },
     shortCircuit: {
       response: required<ProtocolOperationResult<Op>>(),
-      'outbound.http.dialStartedAt': optional<number>(),
+      'outbound.dialStartedAt': optional<number>(),
     },
     to: dynamic({
       response: {
         needs: {
           response: required<ProtocolOperationResult<Op>>(),
-          'outbound.http.dialStartedAt': optional<number>(),
+          'outbound.dialStartedAt': optional<number>(),
         },
       },
     }),
     execute: async (req, scope) => {
+      let invoke: (() => Promise<Readonly<OperationResponse<Op>>>) | undefined;
       if (testOverrides !== null) {
         const handler = testOverrides.get(req.upstream.kind)?.[op] as
           | UpstreamDispatchTestHandler<Op>
           | undefined;
-        if (handler === undefined) {
-          return { response: options.unsupportedUpstreamError(req.upstream.kind) };
+        if (handler !== undefined) {
+          invoke = () => handler(req as UpstreamDispatchTestRequest<Op>, scope);
         }
-        const res = await handler(req as UpstreamDispatchTestRequest<Op>, scope);
-        if (!res.response.ok) {
-          scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
+      } else {
+        const target = scope.to[req.upstream.kind];
+        if (target !== undefined) {
+          invoke = () => target(req);
         }
-        return res;
       }
-      const target = scope.to[req.upstream.kind];
-      if (target === undefined) {
+      if (invoke === undefined) {
         return { response: options.unsupportedUpstreamError(req.upstream.kind) };
       }
-      const res = await target(req);
+      await scope.services.evictMismatchedOutboundWebSocket?.({
+        upstreamId: req.upstream.id,
+        upstreamVersion: req.upstream.version,
+        op,
+      });
+      const res = await invoke();
       if (!res.response.ok) {
         scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
       }

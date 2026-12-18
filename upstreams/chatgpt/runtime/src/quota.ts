@@ -1,6 +1,6 @@
 import { findChatGPTAccountIndex, readChatGPTUpstreamState, replaceChatGPTAccount, type ChatGPTQuotaSnapshot, type ChatGPTQuotaSnapshotMap } from './state.ts';
 import { recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamStateRepo } from '@floway-dev/upstream';
-import { isUnsafeObjectKey, chatgptMetrics } from '@floway-dev/upstream-chatgpt-shared';
+import { chatgptMetrics, isObject, isUnsafeObjectKey } from '@floway-dev/upstream-chatgpt-shared';
 
 export const CHATGPT_QUOTA_UNKNOWN_ACTIVE_LIMIT = 'unknown';
 
@@ -120,6 +120,63 @@ export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPT
   }
 
   return snapshot;
+};
+
+const resetAtFromUnixSeconds = (value: unknown): string | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return new Date(value * 1000).toISOString();
+};
+
+// Parses WebSocket `codex.rate_limits` control events emitted on reused
+// connections where HTTP response headers are absent after the 101 handshake.
+// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/codex-api/src/rate_limits.rs#L104-L178
+export const parseChatGPTQuotaEvent = (
+  event: Record<string, unknown>,
+  now: Date,
+): ChatGPTQuotaSnapshot | null => {
+  if (event.type !== 'codex.rate_limits') return null;
+  const snapshot: ChatGPTQuotaSnapshot = { observed_at: now.toISOString() };
+
+  const rawLimit = typeof event.metered_limit_name === 'string' && event.metered_limit_name.trim() !== ''
+    ? event.metered_limit_name
+    : typeof event.limit_name === 'string' && event.limit_name.trim() !== ''
+      ? event.limit_name
+      : undefined;
+  if (rawLimit !== undefined) {
+    snapshot.active_limit = rawLimit.trim().toLowerCase().replaceAll('-', '_');
+  }
+  if (typeof event.plan_type === 'string' && event.plan_type.trim() !== '') {
+    snapshot.plan_type = event.plan_type.trim();
+  }
+
+  if (isObject(event.rate_limits)) {
+    for (const key of ['primary', 'secondary'] as const) {
+      const window = event.rate_limits[key];
+      if (!isObject(window) || typeof window.used_percent !== 'number' || !Number.isFinite(window.used_percent)) {
+        continue;
+      }
+      snapshot[`${key}_used_percent`] = window.used_percent;
+      if (typeof window.window_minutes === 'number' && Number.isFinite(window.window_minutes)) {
+        snapshot[`${key}_window_minutes`] = window.window_minutes;
+      }
+      const resetAt = resetAtFromUnixSeconds(window.reset_at);
+      if (resetAt !== undefined) snapshot[`${key}_reset_after_at`] = resetAt;
+    }
+  }
+
+  if (isObject(event.credits)) {
+    if (typeof event.credits.has_credits === 'boolean') {
+      snapshot.credits_has_credits = event.credits.has_credits;
+    }
+    if (typeof event.credits.balance === 'string' && event.credits.balance.trim() !== '') {
+      const balance = Number(event.credits.balance);
+      if (Number.isFinite(balance)) snapshot.credits_balance = balance;
+    } else if (typeof event.credits.balance === 'number' && Number.isFinite(event.credits.balance)) {
+      snapshot.credits_balance = event.credits.balance;
+    }
+  }
+
+  return hasChatGPTQuotaReading(snapshot) ? snapshot : null;
 };
 
 export const hasChatGPTQuotaReading = (snapshot: ChatGPTQuotaSnapshot): boolean => {

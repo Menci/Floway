@@ -6,11 +6,12 @@ import {
   azureResourceRootUrl,
 } from '../endpoint.ts';
 import { anthropicHeaders, openAIHeaders } from './lib/headers.ts';
-import { compose } from '@floway-dev/pipeline';
+import { compose, defineStep, required } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
+  buildOpenAIResponsesWebSocketBody,
   fillEmptyNamespaceDescriptions,
   toCompactPayloadShape,
 } from '@floway-dev/protocols/openai-responses';
@@ -20,7 +21,8 @@ import {
   createBuildHttpRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
-  createManageOpenAIResponsesSessionStage,
+  createManageOpenAIResponsesSessionBranch,
+  createSendOpenAIResponsesWebSocketStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -28,6 +30,7 @@ import {
   readHttpResponseStage,
   requireDecisionTarget,
   sendHttpStage,
+  toWebSocketUrl,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_REQUEST,
@@ -35,12 +38,25 @@ import {
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
   type ProtocolOp,
+  type ProtocolOpMap,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
 
 // Azure OpenAI retains stored Responses API data for 30 days by default.
 // https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/responses
 const AZURE_OPENAI_RESPONSES_RETENTION_SECONDS = 30 * 24 * 60 * 60;
+
+// Azure OpenAI still enforces the former namespace-description minLength.
+// https://github.com/openai/codex/issues/37380
+const azureNormalizeOpenAIResponsesPayloadStage = defineStep({
+  name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:normalize-payload`,
+  request: {
+    needs: { payload: required<ProtocolOpMap['openaiResponses']['request']['payload']>() },
+    provides: { payload: required<ProtocolOpMap['openaiResponses']['request']['payload']>() },
+  },
+  execute: (req, scope) =>
+    scope.next({ ...req, payload: fillEmptyNamespaceDescriptions(req.payload) }),
+});
 
 // gpt-image-2 (released 2026-04-21) and the gpt-image-1 family are exposed
 // only under Azure's preview lifecycle today. We will drop the query suffix
@@ -93,38 +109,72 @@ export const azurePipelines = {
     ],
   }),
 
-  // Azure OpenAI still enforces the former namespace-description minLength.
-  // https://github.com/openai/codex/issues/37380
+  // Azure OpenAI supports WebSocket mode on `wss://<resource>.openai.azure.com/openai/v1/responses`.
+  // https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/websockets
   openaiResponses: compose({
     name: `azure:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      createManageOpenAIResponsesSessionStage({
+      azureNormalizeOpenAIResponsesPayloadStage,
+      createManageOpenAIResponsesSessionBranch({
         name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
-        resolveRetentionSeconds: (_upstream, model) =>
+        resolveRetentionSeconds: ({ model }) =>
           model.options.openaiResponsesStore === 'force-false' ? 0 : AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
-        resolveScopeKey: upstream => azureOpenAiV1Url(parseAzureConfigFromSnapshot(upstream).endpoint, '/responses'),
+        resolveScopeKey: ({ upstream }) =>
+          azureOpenAiV1Url(parseAzureConfigFromSnapshot(upstream).endpoint, '/responses'),
+        resolveWebSocketEnabled: () => true,
+      }).to({
+        ws: compose({
+          name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
+          spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+          request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'outbound.ws.connectionKey': required },
+          response: OPERATION_RESPONSE,
+          stages: [
+            createSendOpenAIResponsesWebSocketStage({
+              name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
+              // Azure OpenAI's Responses WebSocket endpoint silently drops
+              // `response.interrupt` frames after deployment binding, so fall
+              // back to immediate hard cancellation instead of waiting for an ACK.
+              supportsGracefulInterrupt: false,
+              build: ({ upstream, model, payload }) => {
+                const config = parseAzureConfigFromSnapshot(upstream);
+                return {
+                  url: toWebSocketUrl(azureOpenAiV1Url(config.endpoint, '/responses')),
+                  headers: openAIHeaders(config, 'none'),
+                  message: buildOpenAIResponsesWebSocketBody(payload, model.upstreamModelId),
+                };
+              },
+            }),
+          ],
+        }),
+        http: compose({
+          name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:http`,
+          spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+          request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
+          response: OPERATION_RESPONSE,
+          stages: [
+            buildAzureHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
+              const isCompact = action === 'compact';
+              return {
+                url: azureOpenAiV1Url(config.endpoint, isCompact ? '/responses/compact' : '/responses'),
+                method: 'POST',
+                headers: openAIHeaders(config),
+                body: {
+                  kind: 'json',
+                  value: isCompact
+                    ? { ...toCompactPayloadShape(payload), model: model.upstreamModelId }
+                    : { ...payload, stream: true, model: model.upstreamModelId },
+                },
+              };
+            }),
+            createDecodeOpenAIResponsesStage(),
+            readHttpResponseStage,
+            sendHttpStage,
+          ],
+        }),
       }),
-      buildAzureHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
-        const normalized = fillEmptyNamespaceDescriptions(payload);
-        const isCompact = action === 'compact';
-        return {
-          url: azureOpenAiV1Url(config.endpoint, isCompact ? '/responses/compact' : '/responses'),
-          method: 'POST',
-          headers: openAIHeaders(config),
-          body: {
-            kind: 'json',
-            value: isCompact
-              ? { ...toCompactPayloadShape(normalized), model: model.upstreamModelId }
-              : { ...normalized, stream: true, model: model.upstreamModelId },
-          },
-        };
-      }),
-      createDecodeOpenAIResponsesStage(),
-      readHttpResponseStage,
-      sendHttpStage,
     ],
   }),
 

@@ -1,6 +1,7 @@
+import type { OutboundWebSocketDispatchTarget } from './lib/outbound-websocket.ts';
 import type { ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import {
-  createOnDemandFetcherFactory,
+  createOnDemandDialFactory,
   type SharedProxyCatalog,
 } from '@floway-dev/gateway-dial';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
@@ -19,11 +20,13 @@ import type { ExternalResourceFetcher, FileStore, ImageProcessor } from '@floway
 import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-responses';
 import {
   createUpstreamRuntimeRepo,
+  type GracefulInterruptControl,
   type HttpCapture,
   type UpstreamHttpService,
   type UpstreamResponsesSessionStore,
   type UpstreamServices,
   type UpstreamSnapshot,
+  type UpstreamWebSocketService,
 } from '@floway-dev/upstream';
 
 // Per-auth content hasher cache so a parent request and its `subRequestServices()`
@@ -71,6 +74,7 @@ export interface GatewayServices extends UpstreamServices {
   readonly fileStore: FileStore;
   readonly imageProcessor: ImageProcessor;
   readonly dump: DumpAccumulator | null;
+  readonly evictMismatchedOutboundWebSocket?: (target: OutboundWebSocketDispatchTarget) => Promise<void>;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
   readonly subRequestServices: () => GatewayServices;
@@ -86,6 +90,7 @@ export interface GatewayWebSocketServices {
     readonly auth: GatewayAuth;
     readonly requestBytes: Uint8Array;
     readonly startedAt: number;
+    readonly gracefulInterrupt: GracefulInterruptControl;
   }) => GatewayServices;
   readonly persistTurnDump: (
     dump: DumpAccumulator,
@@ -102,6 +107,11 @@ export const createGatewayServices = (options: {
   readonly dump: DumpAccumulator | null;
   readonly httpCapture?: HttpCapture;
   readonly sharedProxyCatalog?: SharedProxyCatalog;
+  readonly outboundWebSocket?: {
+    readonly service: UpstreamWebSocketService;
+    readonly evictMismatched: (target: OutboundWebSocketDispatchTarget) => Promise<void>;
+  };
+  readonly gracefulInterrupt?: GracefulInterruptControl;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
 }): GatewayServices => {
@@ -109,7 +119,7 @@ export const createGatewayServices = (options: {
   const runtimeRepo = createUpstreamRuntimeRepo(bindings.repo);
   const capture = options.httpCapture ?? dump?.httpCapture;
 
-  const fetcherFactory = createOnDemandFetcherFactory({
+  const dialFactory = createOnDemandDialFactory({
     repo: bindings.repo,
     runtimeLocation,
     ...(options.sharedProxyCatalog !== undefined ? { sharedProxyCatalog: options.sharedProxyCatalog } : {}),
@@ -118,7 +128,7 @@ export const createGatewayServices = (options: {
   const externalResourceFetcher = options.externalResourceFetcher ?? bindings.externalResourceFetcher;
   const localWebSearch = options.localWebSearch ?? createLocalWebSearchService({ repo: bindings.repo });
 
-  const fetcher = (upstream: UpstreamSnapshot): Fetcher => fetcherFactory.fetcher(upstream);
+  const fetcher = (upstream: UpstreamSnapshot): Fetcher => dialFactory.fetcher(upstream);
   const http: UpstreamHttpService = capture === undefined
     ? { fetcher }
     : { fetcher, capture };
@@ -134,7 +144,7 @@ export const createGatewayServices = (options: {
       // outbound HTTP exchanges into the parent dump archive.
       dump: null,
       ...(capture !== undefined ? { httpCapture: capture } : {}),
-      sharedProxyCatalog: fetcherFactory.sharedProxyCatalog,
+      sharedProxyCatalog: dialFactory.sharedProxyCatalog,
       externalResourceFetcher,
       localWebSearch,
     });
@@ -150,6 +160,13 @@ export const createGatewayServices = (options: {
       auth.apiKey.id,
       () => responsesContentHasherFor(auth).incrementalHasher,
     ),
+    ...(options.outboundWebSocket !== undefined
+      ? {
+          ws: options.outboundWebSocket.service,
+          evictMismatchedOutboundWebSocket: options.outboundWebSocket.evictMismatched,
+        }
+      : {}),
+    ...(options.gracefulInterrupt !== undefined ? { gracefulInterrupt: options.gracefulInterrupt } : {}),
     gatewayRepo: bindings.repo,
     fileStore: bindings.fileStore,
     imageProcessor: bindings.imageProcessor,

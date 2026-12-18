@@ -253,7 +253,7 @@ describe('UpstreamPluginDriver', () => {
         request: { nonexistentGatewaySlot: required<string>() },
         response: {
           response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
+          'outbound.dialStartedAt': optional<number>(),
         },
         execute: () => Promise.resolve({
           response: operationOk({ status: 200, headers: [] }, { object: 'list', data: [], model: 'm' }),

@@ -1,4 +1,4 @@
-import { getHttpContentEncoders } from '@floway-dev/platform';
+import { createEncodedResponse, getHttpContentEncoders } from '@floway-dev/platform';
 
 const textEncoder = new TextEncoder();
 
@@ -135,7 +135,7 @@ export const encodedJsonResponse = async (
     const encodedBytes = toOwnedBytes(await encoder(rawBytes));
     headers.set('content-encoding', encoding);
     headers.set('content-length', String(encodedBytes.byteLength));
-    return new Response(encodedBytes, responseInit);
+    return createEncodedResponse(encodedBytes, responseInit);
   }
 
   headers.set('content-length', String(rawBytes.byteLength));

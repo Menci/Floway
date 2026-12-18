@@ -32,7 +32,7 @@ const SEND_HTTP_REQUEST_SPEC = {
 
 const SEND_HTTP_RESPONSE_SPEC = {
   'outbound.http.raw': required,
-  'outbound.http.dialStartedAt': optional,
+  'outbound.dialStartedAt': optional,
 } as const;
 
 describe('sendHttpStage', () => {
@@ -83,7 +83,7 @@ describe('sendHttpStage', () => {
         },
       }),
       onResponse: async (res, host) => {
-        expect(typeof res['outbound.http.dialStartedAt']).toBe('number');
+        expect(typeof res['outbound.dialStartedAt']).toBe('number');
         expect(res['outbound.http.raw'].ok).toBe(true);
         if (!res['outbound.http.raw'].ok) return;
 
@@ -440,7 +440,7 @@ describe('sendHttpStage', () => {
       }),
     });
 
-    expect(typeof failoverRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(typeof failoverRun.response['outbound.dialStartedAt']).toBe('number');
     expect(failoverRun.response['outbound.http.raw']).toEqual({
       ok: false,
       error: { kind: 'transport', error: failoverError },
@@ -500,7 +500,7 @@ describe('sendHttpStage', () => {
     });
 
     expect(fetcherCalled).toBe(false);
-    expect('outbound.http.dialStartedAt' in preRun.response).toBe(false);
+    expect('outbound.dialStartedAt' in preRun.response).toBe(false);
     expect(preRun.response['outbound.http.raw']).toEqual({
       ok: false,
       error: { kind: 'aborted', reason: preReason },
@@ -540,7 +540,7 @@ describe('sendHttpStage', () => {
       signal: midController.signal,
     });
 
-    expect(typeof midRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(typeof midRun.response['outbound.dialStartedAt']).toBe('number');
     expect(midRun.response['outbound.http.raw']).toEqual({
       ok: false,
       error: { kind: 'aborted', reason: midReason },
