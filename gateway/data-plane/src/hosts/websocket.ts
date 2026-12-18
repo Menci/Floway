@@ -1,5 +1,6 @@
 import {
   createAsyncMessageQueue,
+  createEgressWebSocketSlot,
   createGatewayServices,
   toOwnedBytes,
   wsBinaryMessage,
@@ -87,13 +88,18 @@ export const servePipelineWebSocket = async (
   });
 
   // Cache stateless/memoized connection-scoped helpers across turns on the
-  // same WebSocket connection so proxy catalog and web-search backend lookups
-  // are shared rather than repeated on every turn.
-  const connectionProxyCatalog = createOnDemandFetcherFactory({
+  // same WebSocket connection so proxy catalog, outbound WebSocket slot, and
+  // web-search backend lookups are shared rather than repeated on every turn.
+  const connectionDialFactory = createOnDemandFetcherFactory({
     repo: bindings.repo,
     runtimeLocation,
-  }).sharedProxyCatalog;
+  });
+  const connectionProxyCatalog = connectionDialFactory.sharedProxyCatalog;
+  const connectionEgressWebSocket = createEgressWebSocketSlot({
+    webSocketDialer: upstream => connectionDialFactory.webSocketDialer(upstream),
+  });
   const connectionLocalWebSearch = createLocalWebSearchService({ repo: bindings.repo });
+  let pendingTurnReconcile: (() => Promise<void>) | null = null;
 
   // Connection-scoped lifecycle promise registered once while the 101 fetch
   // handler is active so Cloudflare Workers waitUntil survives after upgrade.
@@ -130,6 +136,8 @@ export const servePipelineWebSocket = async (
     closed = true;
     inboundChannel.close();
     connectionAbortController.abort();
+    pendingTurnReconcile = null;
+    void connectionEgressWebSocket.closeAll();
     if (resolveSocketReady !== null) {
       const resolve = resolveSocketReady;
       resolveSocketReady = null;
@@ -171,6 +179,8 @@ export const servePipelineWebSocket = async (
               dumpBroker: bindings.dumpBroker,
             },
           );
+      const turnEgress = connectionEgressWebSocket.createTurnView();
+      pendingTurnReconcile = turnEgress.reconcile;
       return createGatewayServices({
         auth,
         startedAt,
@@ -178,8 +188,16 @@ export const servePipelineWebSocket = async (
         bindings,
         dump,
         sharedProxyCatalog: connectionProxyCatalog,
+        egressWebSocket: turnEgress.service,
         localWebSearch: connectionLocalWebSearch,
       });
+    },
+    finishTurn: async ({ dispatchedUpstream }) => {
+      const reconcile = pendingTurnReconcile;
+      pendingTurnReconcile = null;
+      if (dispatchedUpstream && reconcile !== null) {
+        await reconcile();
+      }
     },
     persistTurnDump: (dump, status, headers = []) => {
       const task = (async () => {

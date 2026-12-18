@@ -10,6 +10,18 @@ export type {
 } from '@floway-dev/upstream-shared';
 
 export {
+  toWebSocketUrl,
+  WebSocketHandshakeRejectedError,
+  WebSocketStaleConnectionError,
+} from './egress-websocket.ts';
+export type {
+  EgressConnectionLocalRecord,
+  EgressWebSocketAcquireInput,
+  EgressWebSocketHandle,
+  UpstreamEgressWebSocketService,
+} from './egress-websocket.ts';
+
+export {
   decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
   parseBufferedHttpBody,
@@ -100,6 +112,13 @@ export type { BuildHttpRequestInput } from './pipeline/stages/build-http-request
 
 export { sendHttpStage } from './pipeline/stages/send-http.ts';
 
+export { createSendWebSocketStage } from './pipeline/stages/send-websocket.ts';
+export type {
+  SendWebSocketInput,
+  SendWebSocketStageOptions,
+  WebSocketControlEventHandler,
+} from './pipeline/stages/send-websocket.ts';
+
 export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 
 export {
@@ -108,7 +127,17 @@ export {
 } from './pipeline/stages/decode-protocol-response.ts';
 export type { DecodeOpenAIResponsesCompactFn } from './pipeline/stages/decode-protocol-response.ts';
 
-export { createManageOpenAIResponsesSessionStage } from './pipeline/stages/manage-openai-responses-session.ts';
+export { buildOpenAIResponsesWebSocketBody } from './pipeline/lib/openai-responses-session.ts';
+
+export {
+  createManageOpenAIResponsesSessionBranch,
+  createManageOpenAIResponsesSessionStage,
+} from './pipeline/stages/manage-openai-responses-session.ts';
+export type {
+  ManageOpenAIResponsesSessionBranchInput,
+  ManageOpenAIResponsesSessionBranchOptions,
+  ManageOpenAIResponsesSessionOptions,
+} from './pipeline/stages/manage-openai-responses-session.ts';
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';
 export type {

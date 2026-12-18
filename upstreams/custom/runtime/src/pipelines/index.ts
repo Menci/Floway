@@ -19,10 +19,12 @@ import { serializeDecisionRequest } from '@floway-dev/translate/decision';
 import { serializeRerankRequest } from '@floway-dev/translate/rerank';
 import {
   attachAnthropicBetaHeaderStage,
+  buildOpenAIResponsesWebSocketBody,
   createBuildHttpRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
-  createManageOpenAIResponsesSessionStage,
+  createManageOpenAIResponsesSessionBranch,
+  createSendWebSocketStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -31,6 +33,7 @@ import {
   requireDecisionTarget,
   requireRerankTarget,
   sendHttpStage,
+  toWebSocketUrl,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_REQUEST,
@@ -39,7 +42,19 @@ import {
   type OutboundHttpRequest,
   type ProtocolOp,
   type UpstreamPipelineMap,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+const customResponsesScopeKey = (upstream: UpstreamSnapshot): string => {
+  const config = parseCustomConfigFromSnapshot(upstream);
+  return JSON.stringify([
+    joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
+    config.apiKey,
+  ]);
+};
+
+const customResponsesConnectionKey = (upstream: UpstreamSnapshot): string =>
+  JSON.stringify([upstream.id, upstream.version, customResponsesScopeKey(upstream)]);
 
 const buildCustomHttpRequest = <Op extends ProtocolOp>(
   op: Op,
@@ -115,40 +130,74 @@ export const customPipelines = {
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
-      createManageOpenAIResponsesSessionStage({
+      createManageOpenAIResponsesSessionBranch({
         name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
         resolveRetentionSeconds: (upstream, model) =>
           model.options.openaiResponsesStore === 'force-false'
             ? 0
             : parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
-        resolveScopeKey: upstream => {
-          const config = parseCustomConfigFromSnapshot(upstream);
-          return JSON.stringify([
-            joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
-            config.apiKey,
-          ]);
-        },
+        resolveScopeKey: ({ upstream }) => customResponsesScopeKey(upstream),
+        resolveWebSocketEnabled: upstream => parseCustomConfigFromSnapshot(upstream).openaiResponsesWebSocket,
+        resolveConnectionKey: ({ upstream }) => customResponsesConnectionKey(upstream),
+      }).to({
+        ws: compose({
+          name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
+          spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+          request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'outbound.http.headers': required },
+          response: OPERATION_RESPONSE,
+          stages: [
+            createBuildHttpRequestStage('openaiResponses', {
+              name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:build-ws-request`,
+              build: ({ upstream, model, payload, headers }) => {
+                const config = parseCustomConfigFromSnapshot(upstream);
+                return {
+                  url: toWebSocketUrl(joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses'))),
+                  method: 'WS',
+                  headers: applyCustomProtocolHeaders(config, 'bearer', headers, { bodyKind: 'none' }),
+                  body: {
+                    kind: 'json',
+                    value: buildOpenAIResponsesWebSocketBody(payload, model.upstreamModelId),
+                  },
+                };
+              },
+            }),
+            createDecodeOpenAIResponsesStage(),
+            readHttpResponseStage,
+            createSendWebSocketStage({
+              name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
+              resolveConnectionKey: ({ upstream }) => customResponsesConnectionKey(upstream),
+            }),
+          ],
+        }),
+        http: compose({
+          name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:http`,
+          spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+          request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'outbound.http.headers': required },
+          response: OPERATION_RESPONSE,
+          stages: [
+            buildCustomHttpRequest('openaiResponses', ({ model, payload, headers, action }, config) => {
+              const isCompact = action === 'compact';
+              return {
+                url: joinBaseAndPath(
+                  config.baseUrl,
+                  isCompact ? derivedPathFor(config, '/responses', '/compact') : pathOverrideFor(config, '/responses'),
+                ),
+                method: 'POST',
+                headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+                body: {
+                  kind: 'json',
+                  value: isCompact
+                    ? { ...toCompactPayloadShape(payload), model: model.upstreamModelId }
+                    : { ...payload, stream: true, model: model.upstreamModelId },
+                },
+              };
+            }),
+            createDecodeOpenAIResponsesStage(),
+            readHttpResponseStage,
+            sendHttpStage,
+          ],
+        }),
       }),
-      buildCustomHttpRequest('openaiResponses', ({ model, payload, headers, action }, config) => {
-        const isCompact = action === 'compact';
-        return {
-          url: joinBaseAndPath(
-            config.baseUrl,
-            isCompact ? derivedPathFor(config, '/responses', '/compact') : pathOverrideFor(config, '/responses'),
-          ),
-          method: 'POST',
-          headers: applyCustomProtocolHeaders(config, 'bearer', headers),
-          body: {
-            kind: 'json',
-            value: isCompact
-              ? { ...toCompactPayloadShape(payload), model: model.upstreamModelId }
-              : { ...payload, stream: true, model: model.upstreamModelId },
-          },
-        };
-      }),
-      createDecodeOpenAIResponsesStage(),
-      readHttpResponseStage,
-      sendHttpStage,
     ],
   }),
 

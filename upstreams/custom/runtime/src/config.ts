@@ -94,6 +94,9 @@ export interface CustomUpstreamConfig {
   // Seconds this upstream promises to retain stored Responses API items for
   // `previous_response_id` chaining. Zero disables stateful Responses egress.
   openaiResponsesRetentionSeconds: number;
+  // Whether outbound OpenAI Responses WebSocket egress is enabled for
+  // inbound WebSocket turns routed to this upstream.
+  openaiResponsesWebSocket: boolean;
 }
 
 export type CustomUpstreamRecord = UpstreamRecord & {
@@ -226,6 +229,14 @@ const openaiResponsesRetentionSecondsField = (value: unknown): number => {
   return value;
 };
 
+const openaiResponsesWebSocketField = (value: unknown): boolean => {
+  if (value === undefined) return false;
+  if (typeof value !== 'boolean') {
+    throw new Error('Malformed custom upstream config: openaiResponsesWebSocket must be a boolean');
+  }
+  return value;
+};
+
 export const validateCustomManualModels = (value: unknown): UpstreamModelConfig[] =>
   modelsField(value ?? [], 'custom');
 
@@ -240,6 +251,7 @@ export const parseCustomUpstreamConfig = (config: unknown): CustomUpstreamConfig
     ingressHeadersRules: ingressHeadersRulesField(config.ingressHeadersRules),
     modelsFetch: modelsFetchField(config.modelsFetch),
     openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsField(config.openaiResponsesRetentionSeconds),
+    openaiResponsesWebSocket: openaiResponsesWebSocketField(config.openaiResponsesWebSocket),
   };
 };
 

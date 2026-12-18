@@ -24,6 +24,7 @@ const record = (ingressHeadersRules: { key: string; value: string | null }[]): C
       ingressHeadersRules,
       modelsFetch: { enabled: false, authStyle: 'bearer' },
       openaiResponsesRetentionSeconds: 0,
+      openaiResponsesWebSocket: false,
     },
     manual_models: [],
     state: null,

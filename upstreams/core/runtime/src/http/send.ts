@@ -25,7 +25,7 @@ import {
 const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
   headers.map(([name, value]): [string, string] => [name, unwrapSecret(value)]);
 
-interface ReplayableBodyTee {
+export interface ReplayableBodyTee {
   readonly wireBody: ReplayableBody;
   readonly captureBody: ReadableStream<Uint8Array>;
   readonly onCaptureAttached: () => void;
@@ -53,7 +53,7 @@ interface ReplayableBodyTee {
 type WireState = 'unopened' | 'open' | 'closed' | 'detached';
 type CaptureState = 'active' | 'detached' | 'closed';
 
-const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
+export const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
   let wireState: WireState = 'unopened';
   let wirePulled = false;
   let captureState: CaptureState = 'active';

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
   CHATGPT_CLI_VERSION,
+  CHATGPT_OPENAI_RESPONSES_WS_BETA_HEADER,
   CHATGPT_ORIGINATOR,
   CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY,
   CHATGPT_RESPONSES_LITE_HEADER,
@@ -16,6 +17,7 @@ import type {
   ChatGPTUpstreamState,
 } from '../../src/state.ts';
 import { createUpstreamStateRepoStub } from '../upstream-state-repo.ts';
+import { WebSocketUpgradeRejectedError } from '@floway-dev/http';
 import {
   createLazyText,
   encodeBase64,
@@ -37,11 +39,13 @@ import {
   type HttpCaptureRequest,
   type ProtocolOpMap,
   type UpstreamPipelineMap,
+  type UpstreamEgressWebSocketService,
   type OperationResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 import {
+  createTestEgressWebSocketService,
   stubUpstreamModel,
   stubUpstreamResponsesSession,
   stubUpstreamServices,
@@ -146,6 +150,7 @@ const runOp = async <Op extends ChatGPTOp>(
     readonly headers?: HttpHeaders;
     readonly capturedRequests?: HttpCaptureRequest[];
     readonly fileStore?: LazyTextBlobStore;
+    readonly egressWebSocket?: UpstreamEgressWebSocketService;
   },
 ): Promise<{
   readonly response: OperationResponse<Op>;
@@ -169,7 +174,7 @@ const runOp = async <Op extends ChatGPTOp>(
   const pipelineMap: UpstreamPipelineMap = chatgptPipelines;
   const pipeline = pipelineMap[op];
   if (pipeline === undefined) throw new Error(`Missing ChatGPT pipeline for ${op}`);
-  const { headers, capturedRequests: _capturedRequests, fileStore, ...rest } = args;
+  const { headers, capturedRequests: _capturedRequests, fileStore, egressWebSocket, ...rest } = args;
   const request = {
     ...rest,
     'inbound.http.headers': headers ?? [],
@@ -186,6 +191,7 @@ const runOp = async <Op extends ChatGPTOp>(
       },
       repo: runtimeRepo,
       responsesSession: stubUpstreamResponsesSession(),
+      ...(egressWebSocket === undefined ? {} : { egressWebSocket }),
       ...(fileStore === undefined ? {} : { fileStore }),
     }),
     {
@@ -896,5 +902,175 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     }
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]![0])).toContain('/oauth/token');
+  });
+
+  test('openaiResponses WebSocket sends Codex beta/Lite headers, chains Lite turns without duplicating prefix items, and captures codex.rate_limits', async () => {
+    let turn = 0;
+    const ws = createTestEgressWebSocketService({
+      onSend: (_body, socket) => {
+        turn++;
+        // Emit Codex control events (must be consumed, never forwarded to downstream).
+        socket.pushText(JSON.stringify({
+          type: 'codex.rate_limits',
+          plan_type: 'plus',
+          metered_limit_name: 'codex',
+          rate_limits: { primary: { used_percent: 10 * turn, window_minutes: 300, reset_at: 1_780_621_200 } },
+        }));
+        socket.pushText(JSON.stringify({ type: 'codex.response.metadata', headers: { 'openai-model': 'future-lite-model' } }));
+        socket.pushText(JSON.stringify({
+          type: 'response.output_item.done',
+          output_index: 0,
+          item: {
+            type: 'message',
+            id: `msg_${turn}`,
+            role: 'assistant',
+            status: 'completed',
+            content: [{ type: 'output_text', text: `Lite reply ${turn}`, annotations: [] }],
+          },
+        }));
+        // Simulate Codex omitting closed output items from response.completed so
+        // restore-responses-output must run BELOW manage-session.
+        socket.pushText(JSON.stringify({
+          type: 'response.completed',
+          response: {
+            id: `resp_lite_${turn}`,
+            object: 'response',
+            model: 'future-lite-model',
+            status: 'completed',
+            store: false,
+            output: [],
+            error: null,
+            incomplete_details: null,
+          },
+        }));
+      },
+    });
+
+    const tools = [{ type: 'function' as const, name: 'ping', parameters: { type: 'object', properties: {} } }];
+
+    // Turn 1: Lite model on WS.
+    const t1 = await runOp('openaiResponses', {
+      model: liteModel,
+      action: 'generate',
+      egressWebSocket: ws.service,
+      payload: {
+        instructions: 'Lite system prompt',
+        tools,
+        input: [{ type: 'message', role: 'user', content: 'first' }],
+      },
+    });
+    expect(t1.response.response.ok).toBe(true);
+    expect(t1.events.some(e => (e as { type: string }).type === 'codex.rate_limits')).toBe(false);
+    expect(t1.events.some(e => (e as { type: string }).type === 'codex.response.metadata')).toBe(false);
+    expect(ws.dials).toHaveLength(1);
+    expect(ws.dials[0]!.url).toBe('wss://chatgpt.com/backend-api/codex/responses');
+    const hdrs = new Map(ws.dials[0]!.headers.map(([k, v]) => [k.toLowerCase(), v]));
+    expect(hdrs.get('openai-beta')).toBe(CHATGPT_OPENAI_RESPONSES_WS_BETA_HEADER);
+    expect(hdrs.get(CHATGPT_RESPONSES_LITE_HEADER)).toBe('true');
+    expect(hdrs.get('authorization')).toBe('Bearer at_kv');
+    expect(hdrs.get('chatgpt-account-id')).toBe('acc');
+    expect(hdrs.has('content-type')).toBe(false);
+    expect(ws.sentBodies[0]).toMatchObject({
+      type: 'response.create',
+      model: 'future-lite-model',
+      store: false,
+    });
+    expect('stream' in ws.sentBodies[0]!).toBe(false);
+    expect((ws.sentBodies[0]!.client_metadata as Record<string, unknown>)[CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY]).toBe('true');
+    expect((ws.sentBodies[0]!.input as { type: string }[]).map(i => i.type)).toEqual(['additional_tools', 'message', 'message']);
+    expect(readQuotaEntry()?.codex.data.primary_used_percent).toBe(10);
+
+    // Turn 2: reuses open WS via L1, sending ONLY the new user message without re-inserting Lite prefix items.
+    const t2 = await runOp('openaiResponses', {
+      model: liteModel,
+      action: 'generate',
+      egressWebSocket: ws.service,
+      payload: {
+        instructions: 'Lite system prompt',
+        tools,
+        input: [
+          { type: 'message', role: 'user', content: 'first' },
+          { type: 'message', role: 'assistant', content: 'Lite reply 1' },
+          { type: 'message', role: 'user', content: 'second' },
+        ],
+      },
+    });
+    expect(t2.response.response.ok).toBe(true);
+    expect(ws.dials).toHaveLength(1);
+    expect(ws.sentBodies[1]!.previous_response_id).toBe('resp_lite_1');
+    expect(ws.sentBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'second' }]);
+    expect(readQuotaEntry()?.codex.data.primary_used_percent).toBe(20);
+  });
+
+  test('openaiResponses WebSocket refreshes OAuth token on 401 handshake rejection and falls back to HTTP when exceeding max message bytes', async () => {
+    seedAccount({
+      accessToken: { token: 'at_stale', expiresAt: farFutureMs, refreshedAt: 'old' },
+    });
+
+    // 1. 401 on WS handshake triggers chatgptAuthenticateRequestStage token refresh and retries WS.
+    let dialAttempt = 0;
+    const ws401 = createTestEgressWebSocketService({
+      onDial: () => {
+        dialAttempt++;
+        if (dialAttempt === 1) {
+          throw new WebSocketUpgradeRejectedError({
+            status: 401,
+            statusText: 'Unauthorized',
+            headers: [['content-type', 'application/json']],
+            body: new TextEncoder().encode('{"error":{"message":"expired"}}'),
+          });
+        }
+      },
+      onSend: (_body, socket) => {
+        socket.pushText(JSON.stringify({
+          type: 'response.completed',
+          response: {
+            id: 'resp_after_refresh',
+            object: 'response',
+            model: 'gpt-5.4',
+            status: 'completed',
+            store: false,
+            output: [],
+            error: null,
+            incomplete_details: null,
+          },
+        }));
+      },
+    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(200, {
+      access_token: 'at_fresh',
+      refresh_token: 'rt_v2',
+      id_token: idToken('plus'),
+      expires_in: 600,
+    }));
+
+    const refreshed = await runOp('openaiResponses', {
+      model,
+      action: 'generate',
+      egressWebSocket: ws401.service,
+      payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] },
+    });
+    expect(refreshed.response.response.ok).toBe(true);
+    expect(ws401.dials).toHaveLength(2);
+    expect(ws401.dials[0]!.headers.find(([k]) => k.toLowerCase() === 'authorization')?.[1]).toBe('Bearer at_stale');
+    expect(ws401.dials[1]!.headers.find(([k]) => k.toLowerCase() === 'authorization')?.[1]).toBe('Bearer at_fresh');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Server-advertised x-codex-websocket-max-message-bytes cap falls back cleanly to HTTP.
+    const wsCap = createTestEgressWebSocketService({
+      responseHeaders: [['x-codex-websocket-max-message-bytes', '32']],
+      onSend: () => { throw new Error('oversized payload must not be sent on WS'); },
+    });
+    fetchSpy.mockResolvedValueOnce(sseResponse());
+    const fallback = await runOp('openaiResponses', {
+      model,
+      action: 'generate',
+      egressWebSocket: wsCap.service,
+      payload: { input: [{ type: 'message', role: 'user', content: 'payload exceeding 32 byte limit' }] },
+    });
+    expect(fallback.response.response.ok).toBe(true);
+    expect(wsCap.sentBodies).toHaveLength(0);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(String(fetchSpy.mock.calls[1]![0])).toBe('https://chatgpt.com/backend-api/codex/responses');
   });
 });

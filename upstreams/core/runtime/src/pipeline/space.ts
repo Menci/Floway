@@ -1,3 +1,4 @@
+import type { UpstreamEgressWebSocketService } from '../egress-websocket.ts';
 import type {
   HttpCapture,
   HttpTransportFailure,
@@ -39,6 +40,7 @@ export interface UpstreamServices {
   readonly http: UpstreamHttpService;
   readonly repo: UpstreamRuntimeRepo;
   readonly responsesSession?: UpstreamResponsesSessionStore;
+  readonly egressWebSocket?: UpstreamEgressWebSocketService;
   readonly fileStore?: LazyTextBlobStore;
 }
 

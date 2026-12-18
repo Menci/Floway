@@ -122,6 +122,72 @@ export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPT
   return snapshot;
 };
 
+const isJsonRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const resetAtFromUnixSeconds = (value: unknown): string | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return new Date(value * 1000).toISOString();
+};
+
+// Parses WebSocket `codex.rate_limits` control events emitted on reused
+// connections where HTTP response headers are absent after the 101 handshake.
+// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/codex-api/src/rate_limits.rs#L104-L178
+export const parseChatGPTQuotaEvent = (
+  event: Record<string, unknown>,
+  now: Date,
+): ChatGPTQuotaSnapshot | null => {
+  if (event.type !== 'codex.rate_limits') return null;
+  const snapshot: ChatGPTQuotaSnapshot = { observed_at: now.toISOString() };
+
+  const rawLimit = typeof event.metered_limit_name === 'string' && event.metered_limit_name.trim() !== ''
+    ? event.metered_limit_name
+    : typeof event.limit_name === 'string' && event.limit_name.trim() !== ''
+      ? event.limit_name
+      : undefined;
+  if (rawLimit !== undefined) {
+    snapshot.active_limit = rawLimit.trim().toLowerCase().replaceAll('-', '_');
+  }
+  if (typeof event.plan_type === 'string' && event.plan_type.trim() !== '') {
+    snapshot.plan_type = event.plan_type.trim();
+  }
+
+  if (isJsonRecord(event.rate_limits)) {
+    const primary = event.rate_limits.primary;
+    if (isJsonRecord(primary) && typeof primary.used_percent === 'number' && Number.isFinite(primary.used_percent)) {
+      snapshot.primary_used_percent = primary.used_percent;
+      if (typeof primary.window_minutes === 'number' && Number.isFinite(primary.window_minutes)) {
+        snapshot.primary_window_minutes = primary.window_minutes;
+      }
+      const resetAt = resetAtFromUnixSeconds(primary.reset_at);
+      if (resetAt !== undefined) snapshot.primary_reset_after_at = resetAt;
+    }
+    const secondary = event.rate_limits.secondary;
+    if (isJsonRecord(secondary) && typeof secondary.used_percent === 'number' && Number.isFinite(secondary.used_percent)) {
+      snapshot.secondary_used_percent = secondary.used_percent;
+      if (typeof secondary.window_minutes === 'number' && Number.isFinite(secondary.window_minutes)) {
+        snapshot.secondary_window_minutes = secondary.window_minutes;
+      }
+      const resetAt = resetAtFromUnixSeconds(secondary.reset_at);
+      if (resetAt !== undefined) snapshot.secondary_reset_after_at = resetAt;
+    }
+  }
+
+  if (isJsonRecord(event.credits)) {
+    if (typeof event.credits.has_credits === 'boolean') {
+      snapshot.credits_has_credits = event.credits.has_credits;
+    }
+    if (typeof event.credits.balance === 'string' && event.credits.balance.trim() !== '') {
+      const balance = Number(event.credits.balance);
+      if (Number.isFinite(balance)) snapshot.credits_balance = balance;
+    } else if (typeof event.credits.balance === 'number' && Number.isFinite(event.credits.balance)) {
+      snapshot.credits_balance = event.credits.balance;
+    }
+  }
+
+  return hasChatGPTQuotaReading(snapshot) ? snapshot : null;
+};
+
 export const hasChatGPTQuotaReading = (snapshot: ChatGPTQuotaSnapshot): boolean => {
   const { observed_at: _observationTime, ...reading } = snapshot;
   return Object.keys(reading).length > 0;

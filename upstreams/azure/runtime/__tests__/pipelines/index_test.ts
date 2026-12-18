@@ -6,7 +6,9 @@ import { getHeader, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import { jsonResponse, runPipeline } from '@floway-dev/test-utils';
 import type { HttpCaptureRequest } from '@floway-dev/upstream';
 import {
+  createTestEgressWebSocketService,
   stubUpstreamModel,
+  stubUpstreamResponsesSession,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/upstream/testing';
@@ -123,5 +125,87 @@ describe('azurePipelines', () => {
       }),
     )).rejects.toThrow('Expected azure upstream record, got custom');
     expect(fetched).toBe(false);
+  });
+
+  test('openaiResponses uses wss://<resource>/openai/v1/responses on WS ingress with L1 continuation and keeps compact on HTTP', async () => {
+    let seq = 0;
+    const ws = createTestEgressWebSocketService({
+      onSend: (_body, socket) => {
+        seq++;
+        socket.pushText(JSON.stringify({
+          type: 'response.completed',
+          sequence_number: 0,
+          response: {
+            id: `resp_az_${seq}`,
+            object: 'response',
+            model: 'gpt-5',
+            status: 'completed',
+            output: [{
+              type: 'message',
+              id: `msg_${seq}`,
+              role: 'assistant',
+              status: 'completed',
+              content: [{ type: 'output_text', text: `Az ${seq}`, annotations: [] }],
+            }],
+            error: null,
+            incomplete_details: null,
+          },
+        }));
+      },
+    });
+    const httpCalls: string[] = [];
+    const services = stubUpstreamServices({
+      egressWebSocket: ws.service,
+      responsesSession: stubUpstreamResponsesSession('az-ws-secret'),
+      http: {
+        fetcher: () => async url => {
+          httpCalls.push(url);
+          return jsonResponse({ id: 'cmp_1', object: 'response.compaction', created_at: 1, output: [] });
+        },
+      },
+    });
+    const upstream = azureSnapshot('https://myres.openai.azure.com');
+    const model = stubUpstreamModel({ upstreamModelId: 'gpt-5-deploy' });
+
+    const runTurn = async (
+      input: { readonly type: 'message'; readonly role: 'user' | 'assistant'; readonly content: string }[],
+      action: 'generate' | 'compact' = 'generate',
+    ) => {
+      await runPipeline(
+        azurePipelines.openaiResponses,
+        { upstream, model, action, payload: { input, stream: true } },
+        services,
+        {
+          onResponse: async (res, host) => {
+            if (res.response.ok) {
+              for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+            }
+          },
+        },
+      );
+    };
+
+    // Turn 1: dials wss:// with sealed api-key, omits content-type & stream, sends type: "response.create".
+    await runTurn([{ type: 'message', role: 'user', content: 'hello' }]);
+    expect(ws.dials).toHaveLength(1);
+    expect(ws.dials[0]!.url).toBe('wss://myres.openai.azure.com/openai/v1/responses');
+    expect(ws.dials[0]!.headers.find(([k]) => k.toLowerCase() === 'api-key')?.[1]).toBe('az-key');
+    expect(ws.dials[0]!.headers.find(([k]) => k.toLowerCase() === 'content-type')).toBeUndefined();
+    expect(ws.sentBodies[0]).toMatchObject({ type: 'response.create', model: 'gpt-5-deploy' });
+    expect('stream' in ws.sentBodies[0]!).toBe(false);
+
+    // Turn 2: reuses the open WS socket and sends delta via L1 previous_response_id.
+    await runTurn([
+      { type: 'message', role: 'user', content: 'hello' },
+      { type: 'message', role: 'assistant', content: 'Az 1' },
+      { type: 'message', role: 'user', content: 'follow-up' },
+    ]);
+    expect(ws.dials).toHaveLength(1);
+    expect(ws.sentBodies[1]!.previous_response_id).toBe('resp_az_1');
+    expect(ws.sentBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'follow-up' }]);
+
+    // Compact action stays on HTTP even when egressWebSocket is present.
+    await runTurn([{ type: 'message', role: 'user', content: 'compact me' }], 'compact');
+    expect(httpCalls).toEqual(['https://myres.openai.azure.com/openai/v1/responses/compact']);
   });
 });

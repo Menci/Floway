@@ -12,6 +12,7 @@ export const customWebEn = {
       defaultEndpoints: 'Default LLM endpoints',
       pathOverrides: 'Path overrides',
       openaiResponsesRetention: 'OpenAI Responses retention',
+      openaiResponsesWebSocket: 'OpenAI Responses WebSocket',
     },
     auth: {
       bearer: 'Bearer Auth',
@@ -19,6 +20,7 @@ export const customWebEn = {
     pathOverridesHint: 'Leave an entry blank to use its default /v1 path.',
     openaiResponsesRetentionHint: 'How long this upstream keeps OpenAI Responses for `previous_response_id` chaining. Leave disabled if the upstream does not retain responses.',
     openaiResponsesRetentionOff: 'Disabled',
+    openaiResponsesWebSocketHint: 'Use WebSocket mode when forwarding OpenAI Responses WebSocket turns to this upstream. Enable only if the upstream supports OpenAI Responses over WebSocket.',
     headers: {
       title: 'Upstream request headers',
       description: 'Controls how each header is sent to this upstream. Passthrough keeps the client’s value; an empty or custom value is sent on every request.',

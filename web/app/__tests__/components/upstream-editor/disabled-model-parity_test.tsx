@@ -44,6 +44,7 @@ const customRecord = upstreamRecord('up_custom', {
     ingressHeadersRules: [],
     modelsFetch: { enabled: false, authStyle: 'bearer' },
     openaiResponsesRetentionSeconds: 0,
+    openaiResponsesWebSocket: false,
   },
   manual_models: [listed('model-a')],
   state: null,

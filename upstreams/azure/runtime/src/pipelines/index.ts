@@ -17,10 +17,12 @@ import {
 import { serializeDecisionRequest } from '@floway-dev/translate/decision';
 import {
   attachAnthropicBetaHeaderStage,
+  buildOpenAIResponsesWebSocketBody,
   createBuildHttpRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
-  createManageOpenAIResponsesSessionStage,
+  createManageOpenAIResponsesSessionBranch,
+  createSendWebSocketStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -28,6 +30,7 @@ import {
   readHttpResponseStage,
   requireDecisionTarget,
   sendHttpStage,
+  toWebSocketUrl,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_REQUEST,
@@ -36,11 +39,18 @@ import {
   type OutboundHttpRequest,
   type ProtocolOp,
   type UpstreamPipelineMap,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Azure OpenAI retains stored Responses API data for 30 days by default.
 // https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/responses
 const AZURE_OPENAI_RESPONSES_RETENTION_SECONDS = 30 * 24 * 60 * 60;
+
+const azureResponsesScopeKey = (upstream: UpstreamSnapshot): string =>
+  azureOpenAiV1Url(parseAzureConfigFromSnapshot(upstream).endpoint, '/responses');
+
+const azureResponsesConnectionKey = (upstream: UpstreamSnapshot): string =>
+  JSON.stringify([upstream.id, upstream.version, azureResponsesScopeKey(upstream)]);
 
 // gpt-image-2 (released 2026-04-21) and the gpt-image-1 family are exposed
 // only under Azure's preview lifecycle today. We will drop the query suffix
@@ -95,36 +105,79 @@ export const azurePipelines = {
 
   // Azure OpenAI still enforces the former namespace-description minLength.
   // https://github.com/openai/codex/issues/37380
+  // Azure OpenAI supports WebSocket mode on `wss://<resource>.openai.azure.com/openai/v1/responses`.
+  // https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses#websocket-mode
   openaiResponses: compose({
     name: `azure:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      createManageOpenAIResponsesSessionStage({
+      createManageOpenAIResponsesSessionBranch({
         name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
         resolveRetentionSeconds: (_upstream, model) =>
           model.options.openaiResponsesStore === 'force-false' ? 0 : AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
-        resolveScopeKey: upstream => azureOpenAiV1Url(parseAzureConfigFromSnapshot(upstream).endpoint, '/responses'),
+        resolveScopeKey: ({ upstream }) => azureResponsesScopeKey(upstream),
+        resolveWebSocketEnabled: () => true,
+        resolveConnectionKey: ({ upstream }) => azureResponsesConnectionKey(upstream),
+      }).to({
+        ws: compose({
+          name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
+          spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+          request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
+          response: OPERATION_RESPONSE,
+          stages: [
+            createBuildHttpRequestStage('openaiResponses', {
+              name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:build-ws-request`,
+              build: ({ upstream, model, payload }) => {
+                const config = parseAzureConfigFromSnapshot(upstream);
+                const normalized = fillEmptyNamespaceDescriptions(payload);
+                return {
+                  url: toWebSocketUrl(azureOpenAiV1Url(config.endpoint, '/responses')),
+                  method: 'WS',
+                  headers: openAIHeaders(config, 'none'),
+                  body: {
+                    kind: 'json',
+                    value: buildOpenAIResponsesWebSocketBody(normalized, model.upstreamModelId),
+                  },
+                };
+              },
+            }),
+            createDecodeOpenAIResponsesStage(),
+            readHttpResponseStage,
+            createSendWebSocketStage({
+              name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
+              resolveConnectionKey: ({ upstream }) => azureResponsesConnectionKey(upstream),
+            }),
+          ],
+        }),
+        http: compose({
+          name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:http`,
+          spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+          request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
+          response: OPERATION_RESPONSE,
+          stages: [
+            buildAzureHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
+              const normalized = fillEmptyNamespaceDescriptions(payload);
+              const isCompact = action === 'compact';
+              return {
+                url: azureOpenAiV1Url(config.endpoint, isCompact ? '/responses/compact' : '/responses'),
+                method: 'POST',
+                headers: openAIHeaders(config),
+                body: {
+                  kind: 'json',
+                  value: isCompact
+                    ? { ...toCompactPayloadShape(normalized), model: model.upstreamModelId }
+                    : { ...normalized, stream: true, model: model.upstreamModelId },
+                },
+              };
+            }),
+            createDecodeOpenAIResponsesStage(),
+            readHttpResponseStage,
+            sendHttpStage,
+          ],
+        }),
       }),
-      buildAzureHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
-        const normalized = fillEmptyNamespaceDescriptions(payload);
-        const isCompact = action === 'compact';
-        return {
-          url: azureOpenAiV1Url(config.endpoint, isCompact ? '/responses/compact' : '/responses'),
-          method: 'POST',
-          headers: openAIHeaders(config),
-          body: {
-            kind: 'json',
-            value: isCompact
-              ? { ...toCompactPayloadShape(normalized), model: model.upstreamModelId }
-              : { ...normalized, stream: true, model: model.upstreamModelId },
-          },
-        };
-      }),
-      createDecodeOpenAIResponsesStage(),
-      readHttpResponseStage,
-      sendHttpStage,
     ],
   }),
 

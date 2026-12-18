@@ -20,6 +20,7 @@ import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-respons
 import {
   createUpstreamRuntimeRepo,
   type HttpCapture,
+  type UpstreamEgressWebSocketService,
   type UpstreamHttpService,
   type UpstreamResponsesSessionStore,
   type UpstreamServices,
@@ -87,6 +88,7 @@ export interface GatewayWebSocketServices {
     readonly requestBytes: Uint8Array;
     readonly startedAt: number;
   }) => GatewayServices;
+  readonly finishTurn?: (options: { readonly dispatchedUpstream: boolean }) => Promise<void>;
   readonly persistTurnDump: (
     dump: DumpAccumulator,
     status: number,
@@ -102,6 +104,7 @@ export const createGatewayServices = (options: {
   readonly dump: DumpAccumulator | null;
   readonly httpCapture?: HttpCapture;
   readonly sharedProxyCatalog?: SharedProxyCatalog;
+  readonly egressWebSocket?: UpstreamEgressWebSocketService;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
 }): GatewayServices => {
@@ -150,6 +153,7 @@ export const createGatewayServices = (options: {
       auth.apiKey.id,
       () => responsesContentHasherFor(auth).incrementalHasher,
     ),
+    ...(options.egressWebSocket !== undefined ? { egressWebSocket: options.egressWebSocket } : {}),
     gatewayRepo: bindings.repo,
     fileStore: bindings.fileStore,
     imageProcessor: bindings.imageProcessor,

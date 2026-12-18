@@ -1,3 +1,4 @@
+import { readChatGPTUpstreamSnapshotConfig } from '../config.ts';
 import {
   CHATGPT_ALPHA_SEARCH_PATH,
   CHATGPT_BACKEND_BASE,
@@ -8,11 +9,14 @@ import {
   CHATGPT_OPENAI_RESPONSES_PATH,
   CHATGPT_ORIGINATOR,
   CHATGPT_USER_AGENT,
+  CHATGPT_WEBSOCKET_MAX_MESSAGE_BYTES_HEADER,
 } from '../constants.ts';
 import { uuidV7 } from '../ids.ts';
+import { parseChatGPTQuotaEvent, putChatGPTQuota } from '../quota.ts';
 import {
   buildChatGPTOpenAIResponsesBody,
   buildChatGPTOpenAIResponsesCompactBody,
+  buildChatGPTOpenAIResponsesWebSocketBody,
 } from './chat/openai-responses/lib/payload.ts';
 import {
   CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
@@ -24,6 +28,7 @@ import { chatgptOpenAIResponsesRestoreResponsesOutputStage } from './chat/openai
 import { chatgptOpenAIResponsesShapePayloadStage } from './chat/openai-responses/stages/shape-payload.ts';
 import {
   buildChatGPTTurnMetadataJson,
+  buildCodexWebSocketWireHeaders,
   buildCodexWireHeaders,
   CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA,
   trimHeader,
@@ -35,11 +40,13 @@ import { chatgptAuthenticateRequestStage } from './common/stages/authenticate-re
 import { chatgptCaptureQuotaStage } from './common/stages/capture-quota.ts';
 import { chatgptCheckImagePlanStage } from './common/stages/check-image-plan.ts';
 import { chatgptLoadAccountStage } from './common/stages/load-account.ts';
+import type { HttpHeaderLines } from '@floway-dev/http';
 import {
   compose,
   defineSpace,
   required,
   type HttpHeaders,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import { serializeOpenAIImagesEditsJsonPayload } from '@floway-dev/protocols/openai-images';
 import {
@@ -47,9 +54,12 @@ import {
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   createFilterInboundHeadersStage,
+  createManageOpenAIResponsesSessionBranch,
+  createSendWebSocketStage,
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
+  toWebSocketUrl,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
@@ -57,7 +67,62 @@ import {
   upstreamSpace,
   type BuildHttpRequestInput,
   type UpstreamPipelineMap,
+  type UpstreamServices,
+  type UpstreamSnapshot,
+  type WebSocketControlEventHandler,
 } from '@floway-dev/upstream';
+
+const chatgptResponsesAccountId = (upstream: UpstreamSnapshot): string | null =>
+  readChatGPTUpstreamSnapshotConfig(upstream).accounts[0].chatgptAccountId;
+
+const chatgptResponsesScopeKey = (accountId: string | null, responsesLite: boolean): string =>
+  JSON.stringify([accountId, responsesLite]);
+
+const chatgptResponsesConnectionKey = (
+  upstream: UpstreamSnapshot,
+  accountId: string | null,
+  responsesLite: boolean,
+): string =>
+  JSON.stringify([upstream.id, upstream.version, accountId, responsesLite]);
+
+const parseChatGPTWebSocketMaxMessageBytes = (responseHeaders: HttpHeaderLines): number | null => {
+  for (const [name, value] of responseHeaders) {
+    if (name.toLowerCase() !== CHATGPT_WEBSOCKET_MAX_MESSAGE_BYTES_HEADER) continue;
+    const parsed = Number.parseInt(value.trim(), 10);
+    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+  }
+  return null;
+};
+
+// Consumes Codex-specific WebSocket control/telemetry frames so they never
+// leak into the OpenAI Responses stream, and persists `codex.rate_limits`
+// snapshots via detached background work.
+// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L1229-L1262
+const createChatGPTWebSocketControlEventHandler = (
+  upstreamId: string,
+  accountId: string | null,
+  detach: StageScope<UpstreamServices>['detach'],
+): WebSocketControlEventHandler => (event: Record<string, unknown>) => {
+  const type = event.type;
+  if (type === 'codex.rate_limits') {
+    const snapshot = parseChatGPTQuotaEvent(event, new Date());
+    if (snapshot !== null) {
+      detach(async (services, log) => {
+        try {
+          await putChatGPTQuota(services.repo, upstreamId, accountId, snapshot);
+        } catch (error) {
+          log.warn('ChatGPT WebSocket quota snapshot persistence failed', {
+            upstreamId,
+            accountId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      });
+    }
+    return true;
+  }
+  return type === 'codex.response.metadata' || type === 'responsesapi.websocket_timing';
+};
 
 export const chatgptAccountSpace = defineSpace<{
   'chatgpt.account': ChatGPTActiveAccount;
@@ -126,54 +191,159 @@ export const chatgptPipelines = {
       chatgptOpenAIResponsesDeriveContextStage,
       chatgptOpenAIResponsesShapePayloadStage,
       chatgptOpenAIResponsesLiteMembraneStage,
-      createBuildHttpRequestStage('openaiResponses', {
-        name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
+      createManageOpenAIResponsesSessionBranch({
+        name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
         needs: {
           'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
         },
-        consumes: ['chatgpt.responsesContext'],
-        build: ({ model, action, payload, 'chatgpt.responsesContext': context }) => {
-          const isCompact = action === 'compact';
-          const turnMetadata = buildChatGPTTurnMetadataJson(
-            context.identity,
-            isCompact
-              ? { requestKind: 'compaction' }
-              : payload.input.some(item => item.type === 'compaction_trigger')
-                ? CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA
-                : { requestKind: 'turn' },
-            context.clientTurnMetadata,
-          );
-          return {
-            url: `${CHATGPT_BACKEND_BASE}${isCompact ? CHATGPT_OPENAI_RESPONSES_COMPACT_PATH : CHATGPT_OPENAI_RESPONSES_PATH}`,
-            method: 'POST',
-            headers: buildCodexWireHeaders({
-              accept: isCompact ? 'application/json' : 'text/event-stream',
-              identity: context.identity,
-              turnMetadataJson: turnMetadata.header,
-              responsesLite: context.responsesLite,
+        resolveRetentionSeconds: () => 0,
+        resolveWebSocketEnabled: () => true,
+        resolveWebSocketDurable: () => false,
+        resolveScopeKey: ({ upstream, 'chatgpt.responsesContext': context }) =>
+          chatgptResponsesScopeKey(chatgptResponsesAccountId(upstream), context.responsesLite),
+        resolveConnectionKey: ({ upstream, 'chatgpt.responsesContext': context }) =>
+          chatgptResponsesConnectionKey(upstream, chatgptResponsesAccountId(upstream), context.responsesLite),
+      }).to({
+        ws: compose({
+          name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
+          spaces: [
+            upstreamSpace,
+            protocolOpSpaces.openaiResponses,
+            chatgptAccountSpace,
+            chatgptResponsesContextSpace,
+          ],
+          request: {
+            ...UPSTREAM_OPENAI_RESPONSES_REQUEST,
+            'outbound.http.headers': required,
+            'chatgpt.account': required,
+            'chatgpt.responsesContext': required,
+          },
+          response: OPERATION_RESPONSE,
+          stages: [
+            createBuildHttpRequestStage('openaiResponses', {
+              name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:build-ws-request`,
+              needs: {
+                'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
+              },
+              build: ({ model, payload, 'chatgpt.responsesContext': context }) => {
+                const turnMetadata = buildChatGPTTurnMetadataJson(
+                  context.identity,
+                  payload.input.some(item => item.type === 'compaction_trigger')
+                    ? CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA
+                    : { requestKind: 'turn' },
+                  context.clientTurnMetadata,
+                );
+                return {
+                  url: toWebSocketUrl(`${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_RESPONSES_PATH}`),
+                  method: 'WS',
+                  headers: buildCodexWebSocketWireHeaders({
+                    identity: context.identity,
+                    turnMetadataJson: turnMetadata.header,
+                    responsesLite: context.responsesLite,
+                  }),
+                  body: {
+                    kind: 'json',
+                    value: buildChatGPTOpenAIResponsesWebSocketBody(
+                      payload,
+                      model.id,
+                      context.identity,
+                      turnMetadata.body,
+                      context.clientMetadata,
+                      context.responsesLite,
+                    ),
+                  },
+                };
+              },
             }),
-            body: {
-              kind: 'json',
-              value: isCompact
-                ? buildChatGPTOpenAIResponsesCompactBody(payload, model.id)
-                : buildChatGPTOpenAIResponsesBody(
-                    payload,
-                    model.id,
-                    context.identity,
-                    turnMetadata.body,
-                    context.clientMetadata,
-                  ),
-            },
-          };
-        },
+            chatgptAuthenticateRequestStage,
+            chatgptOpenAIResponsesRestoreResponsesOutputStage,
+            createDecodeOpenAIResponsesStage(),
+            chatgptCaptureQuotaStage,
+            readHttpResponseStage,
+            createSendWebSocketStage({
+              name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
+              needs: {
+                'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
+              },
+              resolveConnectionKey: ({ upstream, 'chatgpt.responsesContext': context }) =>
+                chatgptResponsesConnectionKey(upstream, chatgptResponsesAccountId(upstream), context.responsesLite),
+              resolveMaxMessageBytes: parseChatGPTWebSocketMaxMessageBytes,
+              createControlEventHandler: ({ upstream }, scope) =>
+                createChatGPTWebSocketControlEventHandler(
+                  upstream.id,
+                  chatgptResponsesAccountId(upstream),
+                  worker => scope.detach(worker),
+                ),
+            }),
+          ],
+        }),
+        http: compose({
+          name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:http`,
+          spaces: [
+            upstreamSpace,
+            protocolOpSpaces.openaiResponses,
+            chatgptAccountSpace,
+            chatgptResponsesContextSpace,
+          ],
+          request: {
+            ...UPSTREAM_OPENAI_RESPONSES_REQUEST,
+            'outbound.http.headers': required,
+            'chatgpt.account': required,
+            'chatgpt.responsesContext': required,
+          },
+          response: OPERATION_RESPONSE,
+          stages: [
+            createBuildHttpRequestStage('openaiResponses', {
+              name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
+              needs: {
+                'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
+              },
+              consumes: ['chatgpt.responsesContext'],
+              build: ({ model, action, payload, 'chatgpt.responsesContext': context }) => {
+                const isCompact = action === 'compact';
+                const turnMetadata = buildChatGPTTurnMetadataJson(
+                  context.identity,
+                  isCompact
+                    ? { requestKind: 'compaction' }
+                    : payload.input.some(item => item.type === 'compaction_trigger')
+                      ? CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA
+                      : { requestKind: 'turn' },
+                  context.clientTurnMetadata,
+                );
+                return {
+                  url: `${CHATGPT_BACKEND_BASE}${isCompact ? CHATGPT_OPENAI_RESPONSES_COMPACT_PATH : CHATGPT_OPENAI_RESPONSES_PATH}`,
+                  method: 'POST',
+                  headers: buildCodexWireHeaders({
+                    accept: isCompact ? 'application/json' : 'text/event-stream',
+                    identity: context.identity,
+                    turnMetadataJson: turnMetadata.header,
+                    responsesLite: context.responsesLite,
+                  }),
+                  body: {
+                    kind: 'json',
+                    value: isCompact
+                      ? buildChatGPTOpenAIResponsesCompactBody(payload, model.id)
+                      : buildChatGPTOpenAIResponsesBody(
+                          payload,
+                          model.id,
+                          context.identity,
+                          turnMetadata.body,
+                          context.clientMetadata,
+                        ),
+                  },
+                };
+              },
+            }),
+            chatgptAuthenticateRequestStage,
+            chatgptOpenAIResponsesRestoreResponsesOutputStage,
+            createDecodeOpenAIResponsesStage(),
+            chatgptCaptureQuotaStage,
+            readHttpResponseStage,
+            chatgptOpenAIResponsesEnsureSseContentTypeStage,
+            sendHttpStage,
+          ],
+        }),
       }),
-      chatgptAuthenticateRequestStage,
-      chatgptOpenAIResponsesRestoreResponsesOutputStage,
-      createDecodeOpenAIResponsesStage(),
-      chatgptCaptureQuotaStage,
-      readHttpResponseStage,
-      chatgptOpenAIResponsesEnsureSseContentTypeStage,
-      sendHttpStage,
     ],
   }),
 

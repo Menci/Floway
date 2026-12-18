@@ -147,6 +147,7 @@ export const COMPILE_ALLOWLIST: ReadonlySet<string> = new Set([
  */
 export const DIAL_STARTED_AT_ALLOWLIST: ReadonlySet<string> = new Set([
   'upstreams/core/runtime/src/pipeline/stages/send-http.ts',
+  'upstreams/core/runtime/src/pipeline/stages/send-websocket.ts',
   'upstreams/core/runtime/src/pipeline/space.ts',
   'gateway/data-plane/src/pipelines/common/space.ts',
   'gateway/data-plane/src/pipelines/common/stages/dispatch-upstream.ts',

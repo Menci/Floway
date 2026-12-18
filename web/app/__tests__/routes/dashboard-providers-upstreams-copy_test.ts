@@ -31,6 +31,7 @@ test('delegates copy cloning to the owning registration and resets identity, hue
       ingressHeadersRules: [],
       modelsFetch: { enabled: false, authStyle: 'bearer' },
       openaiResponsesRetentionSeconds: 0,
+      openaiResponsesWebSocket: false,
     },
     manual_models: [],
     state: null,
