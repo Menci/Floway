@@ -5,12 +5,12 @@ import {
   initCloudflareStaticPlatform,
   type CloudflareEnv,
 } from './src/bootstrap.ts';
+import { createSvalPluginServerLoader } from './src/plugin-sval-loader.ts';
 import { syncCloudflarePluginsForRequest } from './src/plugin-sync.ts';
 import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
 import { upgradeCloudflareWebSocket } from './src/websocket.ts';
 import { createApp } from '@floway-dev/gateway';
 import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
-import { createSvalPluginServerLoader } from '@floway-dev/gateway-plugins/sval';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
   initBackgroundSchedulerResolver,
@@ -51,18 +51,22 @@ export default {
       dumpStore: platform.dumpStore,
       dumpBroker: platform.dumpBroker,
     });
-    await syncCloudflarePluginsForRequest(req, repo, platform.fileStore);
-    return await app.fetch(req, env, ctx);
+    return await syncCloudflarePluginsForRequest(req, repo, platform.fileStore, () =>
+      app.fetch(req, env, ctx));
   },
   scheduled(_controller: unknown, env: CloudflareEnv, ctx: ExecutionContext) {
     const { db, fileStore } = createCloudflareRequestRuntime(env);
     const repo = new SqlRepo(db, fileStore);
     initRepo(repo);
     ctx.waitUntil(
-      getPluginManager().syncActivePlugins(repo, fileStore)
-        .then(() => resolveScheduledRuntimeLocation())
-        .then(runtimeLocation =>
-          runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise))),
+      getPluginManager().withPluginLease(
+        undefined,
+        () => ({ repo, fileStore }),
+        async () => {
+          const runtimeLocation = await resolveScheduledRuntimeLocation();
+          await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise));
+        },
+      ),
     );
   },
 };

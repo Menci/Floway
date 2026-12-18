@@ -8,16 +8,21 @@ import { afterEach, describe, expect, test } from 'vitest';
 
 import { createNodePluginServerLoader } from '../src/plugin-server-loader.ts';
 import { createApp } from '@floway-dev/gateway';
-import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
+import {
+  getPluginManager,
+  initPluginServerLoader,
+  resetPluginServerLoaderForTesting,
+} from '@floway-dev/gateway-plugins';
 import type { PluginRuntimeReport, PluginWebRuntimeResponse } from '@floway-dev/gateway-plugins-shared';
 import {
   createAppTestHarness,
   MOCKED_FETCH_EGRESS,
 } from '@floway-dev/gateway-runtime/testing';
 import {
-  BUILTIN_UPSTREAM_VENDORS,
+  buildBuiltinPluginArchive,
   buildPluginArchive,
   checkPluginArchive,
+  discoverBuiltinUpstreamVendors,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
 import { withMockedFetch } from '@floway-dev/test-utils';
@@ -57,11 +62,10 @@ const sseResponse = (events: ReadonlyArray<{ readonly data: string | Record<stri
 const uploadPluginOctetStream = (
   adminKey: string,
   bytes: Uint8Array,
-  method: 'POST' | 'PUT' = 'POST',
   path = '/api/plugins',
 ) =>
   harness.requestApp(path, {
-    method,
+    method: 'POST',
     headers: {
       'x-floway-admin-key': adminKey,
       'content-type': 'application/octet-stream',
@@ -69,19 +73,9 @@ const uploadPluginOctetStream = (
     body: toArrayBuffer(bytes),
   });
 
-const uploadPluginMultipart = (adminKey: string, fileName: string, bytes: Uint8Array) => {
-  const form = new FormData();
-  form.append('file', new Blob([toArrayBuffer(bytes)], { type: 'application/octet-stream' }), fileName);
-  return harness.requestApp('/api/plugins', {
-    method: 'POST',
-    headers: { 'x-floway-admin-key': adminKey },
-    body: form,
-  });
-};
-
 afterEach(async () => {
   getPluginManager().resetForTesting();
-  initPluginServerLoader(null);
+  resetPluginServerLoaderForTesting();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await rm(dir, { recursive: true, force: true });
@@ -94,9 +88,9 @@ describe('Node plugin system end-to-end', () => {
     initPluginServerLoader(createNodePluginServerLoader(cacheDir));
     const { adminKey, adminSession } = await harness.setupAppTest({ upstream: null });
 
-    for (const vendor of BUILTIN_UPSTREAM_VENDORS) {
-      const built = await buildPluginArchive({ builtin: vendor, writeArchive: false });
-      const checked = checkPluginArchive(built.archiveBytes);
+    for (const vendor of discoverBuiltinUpstreamVendors()) {
+      const built = await buildBuiltinPluginArchive(vendor, { writeArchive: false });
+      const checked = await checkPluginArchive(built.archiveBytes);
       expect(checked.errors, vendor).toEqual([]);
       expect(checked.diagnostics, vendor).toEqual([]);
       expect(checked.ok, vendor).toBe(true);
@@ -110,7 +104,6 @@ describe('Node plugin system end-to-end', () => {
       expect(report.status, vendor).toBe('active');
       expect(report.serverStatus, vendor).toBe('active');
       expect(report.webStatus, vendor).toBe('compatible');
-      expect(report.overridesBuiltins, vendor).toEqual([vendor]);
       expect(report.inUse, vendor).toEqual([]);
       expect(upstreamRegistry.getPluginOwner(vendor), vendor).toBe(report.id);
 
@@ -121,6 +114,7 @@ describe('Node plugin system end-to-end', () => {
       const runtime = await runtimeRes.json() as PluginWebRuntimeResponse;
       const webEntry = runtime.plugins.find(entry => entry.id === report.id);
       expect(webEntry?.status, vendor).toBe('compatible');
+      expect(webEntry?.serverStatus, vendor).toBe('active');
       expect(webEntry?.entryUrl, vendor).toBeTruthy();
       expect(webEntry?.styleUrls.length, vendor).toBeGreaterThan(0);
       expect(webEntry?.localeUrls.en, vendor).toBeTruthy();
@@ -148,10 +142,10 @@ describe('Node plugin system end-to-end', () => {
     initPluginServerLoader(createNodePluginServerLoader(cacheDir));
     const { adminKey, apiKey } = await harness.setupAppTest({ upstream: null });
 
-    const customBuilt = await buildPluginArchive({ builtin: 'custom', writeArchive: false });
-    const copilotBuilt = await buildPluginArchive({ builtin: 'copilot', writeArchive: false });
+    const customBuilt = await buildBuiltinPluginArchive('custom', { writeArchive: false });
+    const copilotBuilt = await buildBuiltinPluginArchive('copilot', { writeArchive: false });
 
-    const customInstallRes = await uploadPluginMultipart(adminKey, 'custom.flwplg', customBuilt.archiveBytes);
+    const customInstallRes = await uploadPluginOctetStream(adminKey, customBuilt.archiveBytes);
     expect(customInstallRes.status).toBe(201);
     const customReport = await customInstallRes.json() as PluginRuntimeReport;
     expect(customReport.diagnostics).toEqual([]);
@@ -321,14 +315,13 @@ describe('Node plugin system end-to-end', () => {
       configPath: join(pluginDir, 'floway.plugin.ts'),
       writeArchive: false,
     });
-    expect(checkPluginArchive(builtV1.archiveBytes).ok).toBe(true);
+    expect((await checkPluginArchive(builtV1.archiveBytes)).ok).toBe(true);
 
     const installRes = await uploadPluginOctetStream(adminKey, builtV1.archiveBytes);
     expect(installRes.status).toBe(201);
     const installReport = await installRes.json() as PluginRuntimeReport;
     expect(installReport.diagnostics).toEqual([]);
     expect(installReport.status).toBe('active');
-    expect(installReport.overridesBuiltins).toEqual([]);
     expect(installReport.inUse).toEqual([]);
 
     const createRes = await harness.requestApp('/api/upstreams', {
@@ -396,9 +389,15 @@ describe('Node plugin system end-to-end', () => {
       headers: { 'x-floway-admin-key': adminKey },
     });
     expect(blockedDeleteRes.status).toBe(409);
-    const blockedBody = await blockedDeleteRes.json() as { inUse?: Array<{ kind: string; upstreamId: string }> };
+    const blockedBody = await blockedDeleteRes.json() as {
+      inUse?: Array<{ contributionType: string; contributionId: string; resourceId: string }>;
+    };
     expect(blockedBody.inUse).toEqual([
-      expect.objectContaining({ kind: 'upstream', upstreamId: createdUpstream.id, upstreamKind: 'acme-e2e' }),
+      expect.objectContaining({
+        contributionType: 'upstream',
+        contributionId: 'acme-e2e',
+        resourceId: createdUpstream.id,
+      }),
     ]);
 
     const configPath = join(pluginDir, 'floway.plugin.ts');
@@ -406,17 +405,16 @@ describe('Node plugin system end-to-end', () => {
     await writeFile(configPath, configSrc.replace("version: '0.1.0'", "version: '0.2.0'"), 'utf8');
     const builtV2 = await buildPluginArchive({ configPath, writeArchive: false });
 
-    const upgradeRes = await uploadPluginOctetStream(
-      adminKey,
-      builtV2.archiveBytes,
-      'PUT',
-      '/api/plugins/acme.e2e-upstream',
-    );
+    const upgradeRes = await uploadPluginOctetStream(adminKey, builtV2.archiveBytes);
     expect(upgradeRes.status).toBe(200);
     const upgradeReport = await upgradeRes.json() as PluginRuntimeReport;
     expect(upgradeReport.version).toBe('0.2.0');
     expect(upgradeReport.inUse).toEqual([
-      expect.objectContaining({ kind: 'upstream', upstreamId: createdUpstream.id, upstreamKind: 'acme-e2e' }),
+      expect.objectContaining({
+        contributionType: 'upstream',
+        contributionId: 'acme-e2e',
+        resourceId: createdUpstream.id,
+      }),
     ]);
 
     const disableRes = await harness.requestApp('/api/plugins/acme.e2e-upstream', {

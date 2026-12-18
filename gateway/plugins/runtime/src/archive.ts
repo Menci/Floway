@@ -4,6 +4,7 @@ import { unzipSync } from 'fflate';
 import {
   collectDeclaredWebAssetPaths,
   isValidPluginArchivePath,
+  PLUGIN_ID_PATTERN,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
   readUnsupportedManifestSchemaVersion,
@@ -24,7 +25,14 @@ export interface PluginDisallowedImport {
 export interface PluginEntryScanResult {
   readonly syntaxErrors: readonly string[];
   readonly disallowedImports: readonly PluginDisallowedImport[];
+  readonly hasTopLevelAwait: boolean;
   readonly hasDefaultFactory: boolean;
+}
+
+export interface PluginArchiveRawIdentity {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
 }
 
 export interface UnpackedPluginArchive {
@@ -34,6 +42,10 @@ export interface UnpackedPluginArchive {
   readonly serverSource?: string;
 }
 
+export type UnpackPluginArchiveEntriesResult =
+  | { readonly ok: true; readonly entries: Map<string, Uint8Array> }
+  | { readonly ok: false; readonly error: string };
+
 export type UnpackAndAuditPluginArchiveResult =
   | { readonly ok: true; readonly archive: UnpackedPluginArchive }
   | {
@@ -41,16 +53,16 @@ export type UnpackAndAuditPluginArchiveResult =
     readonly error: string;
     readonly sha256: string;
     readonly manifest?: PluginManifest | null;
-    readonly rawIdentity?: {
-      readonly id: string;
-      readonly name: string;
-      readonly version: string;
-    };
+    readonly rawIdentity?: PluginArchiveRawIdentity | null;
+    readonly rawManifestJson?: string;
     readonly diagnostics: readonly PluginDiagnosticItem[];
   };
 
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const decodeUtf8 = (
   bytes: Uint8Array,
@@ -63,11 +75,24 @@ const decodeUtf8 = (
   }
 };
 
-const extractRawIdentity = (raw: Record<string, unknown>) => ({
-  id: typeof raw.id === 'string' ? raw.id : '',
-  name: typeof raw.name === 'string' ? raw.name : '',
-  version: typeof raw.version === 'string' ? raw.version : '',
-});
+const extractRawIdentity = (raw: unknown): PluginArchiveRawIdentity | null => {
+  if (!isPlainObject(raw)) return null;
+  if (
+    typeof raw.id !== 'string'
+    || !PLUGIN_ID_PATTERN.test(raw.id)
+    || typeof raw.name !== 'string'
+    || raw.name.length === 0
+    || typeof raw.version !== 'string'
+    || raw.version.length === 0
+  ) {
+    return null;
+  }
+  return {
+    id: raw.id,
+    name: raw.name,
+    version: raw.version,
+  };
+};
 
 interface EstreeNodeLike {
   readonly type: string;
@@ -98,6 +123,51 @@ const readStringSourceValue = (node: EstreeNodeLike): string | undefined => {
   return undefined;
 };
 
+const SKIPPED_TLA_SUBTREE_TYPES = new Set([
+  'FunctionDeclaration',
+  'FunctionExpression',
+  'ArrowFunctionExpression',
+  'StaticBlock',
+]);
+
+const AST_METADATA_KEYS = new Set(['type', 'start', 'end', 'loc', 'range']);
+
+const detectTopLevelAwait = (root: unknown): boolean => {
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!isEstreeNode(current)) continue;
+    if (SKIPPED_TLA_SUBTREE_TYPES.has(current.type)) continue;
+    if (
+      current.type === 'AwaitExpression'
+      || (current.type === 'ForOfStatement' && current.await === true)
+      || (current.type === 'VariableDeclaration' && current.kind === 'await using')
+    ) {
+      return true;
+    }
+    if (current.type === 'PropertyDefinition' || current.type === 'MethodDefinition') {
+      // Computed keys and decorators evaluate at class definition time (module top level);
+      // field initializers and method bodies run in nested scopes.
+      if (current.computed === true) stack.push(current.key);
+      if (Array.isArray(current.decorators)) {
+        for (const decorator of current.decorators) stack.push(decorator);
+      }
+      continue;
+    }
+    for (const [key, child] of Object.entries(current)) {
+      if (AST_METADATA_KEYS.has(key)) continue;
+      if (Array.isArray(child)) {
+        for (const item of child) {
+          if (isEstreeNode(item)) stack.push(item);
+        }
+      } else if (isEstreeNode(child)) {
+        stack.push(child);
+      }
+    }
+  }
+  return false;
+};
+
 const requireStringSourceValue = (node: EstreeNodeLike): string => {
   const value = readStringSourceValue(node);
   if (value === undefined) {
@@ -114,6 +184,7 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
     return {
       syntaxErrors: [errorMessage(error)],
       disallowedImports: [],
+      hasTopLevelAwait: false,
       hasDefaultFactory: false,
     };
   }
@@ -170,18 +241,22 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
     }
   }
 
+  const hasTopLevelAwait = detectTopLevelAwait(program);
+
   const hasDefaultFactory = program.body.some(statement =>
     statement.type === 'ExportDefaultDeclaration'
     && (
       statement.declaration.type === 'ArrowFunctionExpression'
       || statement.declaration.type === 'FunctionExpression'
       || statement.declaration.type === 'FunctionDeclaration'
-    ));
+    )
+    && !statement.declaration.async
+    && !statement.declaration.generator);
 
-  return { syntaxErrors: [], disallowedImports, hasDefaultFactory };
+  return { syntaxErrors: [], disallowedImports, hasTopLevelAwait, hasDefaultFactory };
 };
 
-const auditEntryModuleSource = (
+export const auditEntryModuleSource = (
   side: PluginSide,
   entryPath: string,
   source: string,
@@ -198,7 +273,7 @@ const auditEntryModuleSource = (
     }];
   }
 
-  return scan.disallowedImports.map(item => ({
+  const diagnostics: PluginDiagnosticItem[] = scan.disallowedImports.map(item => ({
     side,
     severity: 'error',
     code: 'DISALLOWED_IMPORT',
@@ -206,11 +281,33 @@ const auditEntryModuleSource = (
     ...(item.specifier !== undefined ? { packageName: item.specifier } : {}),
     detail: entryPath,
   }));
+
+  if (scan.hasTopLevelAwait) {
+    diagnostics.push({
+      side,
+      severity: 'error',
+      code: 'LOAD_THROW',
+      message: 'Top-level await is not allowed in plugin entries',
+      detail: entryPath,
+    });
+  }
+
+  if (!scan.hasDefaultFactory) {
+    diagnostics.push({
+      side,
+      severity: 'error',
+      code: 'LOAD_THROW',
+      message: `Plugin ${side} entry "${entryPath}" must default-export a synchronous factory function.`,
+      detail: entryPath,
+    });
+  }
+
+  return diagnostics;
 };
 
 export const unpackPluginArchiveEntries = (
   bytes: Uint8Array,
-): { readonly ok: true; readonly entries: Map<string, Uint8Array> } | { readonly ok: false; readonly error: string } => {
+): UnpackPluginArchiveEntriesResult => {
   let rawEntries: Record<string, Uint8Array>;
   try {
     rawEntries = unzipSync(bytes);
@@ -279,7 +376,8 @@ export const unpackAndAuditPluginArchive = async (
       error: message,
       sha256,
       manifest: null,
-      rawIdentity: extractRawIdentity(rawManifest as Record<string, unknown>),
+      rawIdentity: extractRawIdentity(rawManifest),
+      rawManifestJson: decodedManifest.text,
       diagnostics: [{
         side: 'server',
         severity: 'error',
@@ -329,6 +427,44 @@ export const unpackAndAuditPluginArchive = async (
     }
     if (side === 'server') serverSource = decoded.text;
     auditDiagnostics.push(...auditEntryModuleSource(side, entryPath, decoded.text));
+  }
+
+  if (manifest.web?.locales !== undefined) {
+    for (const [locale, localePath] of Object.entries(manifest.web.locales)) {
+      const decodedLocale = decodeUtf8(entries.get(localePath)!, localePath);
+      if (!decodedLocale.ok) {
+        auditDiagnostics.push({
+          side: 'web',
+          severity: 'error',
+          code: 'LOAD_THROW',
+          message: decodedLocale.error,
+          detail: localePath,
+        });
+        continue;
+      }
+      let parsedLocale: unknown;
+      try {
+        parsedLocale = JSON.parse(decodedLocale.text);
+      } catch (error) {
+        auditDiagnostics.push({
+          side: 'web',
+          severity: 'error',
+          code: 'LOAD_THROW',
+          message: `Invalid JSON in web locale "${locale}" file "${localePath}": ${errorMessage(error)}`,
+          detail: localePath,
+        });
+        continue;
+      }
+      if (!isPlainObject(parsedLocale)) {
+        auditDiagnostics.push({
+          side: 'web',
+          severity: 'error',
+          code: 'LOAD_THROW',
+          message: `Declared web locale "${locale}" file "${localePath}" must contain a JSON object.`,
+          detail: localePath,
+        });
+      }
+    }
   }
 
   if (auditDiagnostics.length > 0) {

@@ -10,8 +10,9 @@ import { parse } from 'jsonc-parser';
 import { describe, expect, test } from 'vitest';
 
 import {
-  BUILTIN_UPSTREAM_VENDORS,
+  buildBuiltinPluginArchive,
   buildPluginArchive,
+  discoverBuiltinUpstreamVendors,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
 
@@ -53,9 +54,8 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
     const directory = await mkdtemp(join(tmpdir(), 'floway-plugins-workerd-'));
     try {
       const archivesBase64: Record<string, string> = {};
-      for (const vendor of BUILTIN_UPSTREAM_VENDORS) {
-        const built = await buildPluginArchive({
-          builtin: vendor,
+      for (const vendor of discoverBuiltinUpstreamVendors()) {
+        const built = await buildBuiltinPluginArchive(vendor, {
           writeArchive: false,
         });
         archivesBase64[vendor] = Buffer.from(built.archiveBytes).toString('base64');

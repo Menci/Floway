@@ -196,7 +196,7 @@ patchedDependencies:
   eventsource-parser@4.1.3: 20d528e0a7370c6cc9f54471983b54d6a6ceb029681c4cb455118df876f32d29
   happy-dom@21.0.4: 133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95
   monaco-worker-manager@2.0.1: b4f78a7a6e3c56ddf39e1f9424356f6bbfd1bef7ca409f2899b95a0cc3fc87d1
-  sval@0.6.12: 9df46cdf85db87ea537c3968002e5b9d23228bd10e079fd039d63bf95360bd01
+  sval@0.6.12: 97631d4fa35d9a48b33bf8ac90326527e75be8062fac7286ae6c89f878d678e8
 
 importers:
 
@@ -293,6 +293,9 @@ importers:
       '@floway-dev/gateway-data-plane':
         specifier: workspace:*
         version: link:../data-plane
+      '@floway-dev/gateway-plugins':
+        specifier: workspace:*
+        version: link:../plugins/runtime
       '@floway-dev/gateway-runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -605,9 +608,6 @@ importers:
 
   gateway/plugins/runtime:
     dependencies:
-      '@floway-dev/gateway-data-plane':
-        specifier: workspace:*
-        version: link:../../data-plane
       '@floway-dev/gateway-plugins-shared':
         specifier: workspace:*
         version: link:../shared
@@ -656,9 +656,6 @@ importers:
       hono:
         specifier: ^5.0.3
         version: 5.0.3
-      sval:
-        specifier: 0.6.12
-        version: 0.6.12(patch_hash=9df46cdf85db87ea537c3968002e5b9d23228bd10e079fd039d63bf95360bd01)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -672,9 +669,6 @@ importers:
 
   gateway/plugins/shared:
     dependencies:
-      '@floway-dev/upstream-shared':
-        specifier: workspace:*
-        version: link:../../../upstreams/core/shared
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -985,6 +979,9 @@ importers:
       '@floway-dev/gateway-plugins':
         specifier: workspace:*
         version: link:../../gateway/plugins/runtime
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../../gateway/plugins/shared
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../../gateway/repo
@@ -1003,10 +1000,10 @@ importers:
       hono:
         specifier: ^5.0.3
         version: 5.0.3
+      sval:
+        specifier: 0.6.12
+        version: 0.6.12(patch_hash=97631d4fa35d9a48b33bf8ac90326527e75be8062fac7286ae6c89f878d678e8)
     devDependencies:
-      '@floway-dev/gateway-plugins-shared':
-        specifier: workspace:*
-        version: link:../../gateway/plugins/shared
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../../libs/pipeline
@@ -1102,64 +1099,6 @@ importers:
         specifier: ^0.2.2
         version: 0.2.2
 
-  tools:
-    dependencies:
-      '@floway-dev/gateway-catalog':
-        specifier: workspace:*
-        version: link:../gateway/catalog
-      '@floway-dev/pricing':
-        specifier: workspace:*
-        version: link:../libs/pricing
-      '@floway-dev/upstream':
-        specifier: workspace:*
-        version: link:../upstreams/core/runtime
-      '@floway-dev/upstream-chatgpt':
-        specifier: workspace:*
-        version: link:../upstreams/chatgpt/runtime
-      '@floway-dev/upstream-claude-code':
-        specifier: workspace:*
-        version: link:../upstreams/claude-code/runtime
-      '@floway-dev/upstream-copilot':
-        specifier: workspace:*
-        version: link:../upstreams/copilot/runtime
-      '@floway-dev/upstream-kimi-code':
-        specifier: workspace:*
-        version: link:../upstreams/kimi-code/runtime
-      '@floway-dev/upstream-ollama':
-        specifier: workspace:*
-        version: link:../upstreams/ollama/runtime
-      fflate:
-        specifier: ^0.8.4
-        version: 0.8.4
-      jsonc-parser:
-        specifier: ^3.3.1
-        version: 3.3.1
-      tsx:
-        specifier: ^4.23.16
-        version: 4.23.16
-      yaml:
-        specifier: ^2.9.1
-        version: 2.9.1
-    devDependencies:
-      '@floway-dev/test-utils':
-        specifier: workspace:*
-        version: link:../libs/test-utils
-      '@types/node':
-        specifier: ^26
-        version: 26.6.12
-      oxc-parser:
-        specifier: ^0.163.0
-        version: 0.163.0
-      typescript:
-        specifier: ^7.0.2
-        version: 7.0.2
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@types/node@26.6.12)(happy-dom@21.0.4(patch_hash=133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95))(vite@8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
-      wrangler:
-        specifier: ^4.173.1
-        version: 4.173.1(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(happy-dom@21.0.4(patch_hash=133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95))(vite@8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
-
   tools/plugin-sdk:
     dependencies:
       '@floway-dev/gateway-plugins':
@@ -1199,6 +1138,64 @@ importers:
       '@types/node':
         specifier: ^26
         version: 26.6.12
+
+  tools/repo:
+    dependencies:
+      '@floway-dev/gateway-catalog':
+        specifier: workspace:*
+        version: link:../../gateway/catalog
+      '@floway-dev/pricing':
+        specifier: workspace:*
+        version: link:../../libs/pricing
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../upstreams/core/runtime
+      '@floway-dev/upstream-chatgpt':
+        specifier: workspace:*
+        version: link:../../upstreams/chatgpt/runtime
+      '@floway-dev/upstream-claude-code':
+        specifier: workspace:*
+        version: link:../../upstreams/claude-code/runtime
+      '@floway-dev/upstream-copilot':
+        specifier: workspace:*
+        version: link:../../upstreams/copilot/runtime
+      '@floway-dev/upstream-kimi-code':
+        specifier: workspace:*
+        version: link:../../upstreams/kimi-code/runtime
+      '@floway-dev/upstream-ollama':
+        specifier: workspace:*
+        version: link:../../upstreams/ollama/runtime
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
+      jsonc-parser:
+        specifier: ^3.3.1
+        version: 3.3.1
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+    devDependencies:
+      '@floway-dev/test-utils':
+        specifier: workspace:*
+        version: link:../../libs/test-utils
+      '@types/node':
+        specifier: ^26
+        version: 26.6.12
+      oxc-parser:
+        specifier: ^0.163.0
+        version: 0.163.0
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(happy-dom@21.0.4(patch_hash=133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95))(vite@8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
+      wrangler:
+        specifier: ^4.173.1
+        version: 4.173.1(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(happy-dom@21.0.4(patch_hash=133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95))(vite@8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
 
   upstreams/azure/control-plane:
     dependencies:
@@ -11987,7 +11984,7 @@ snapshots:
 
   supports-color@11.0.0: {}
 
-  sval@0.6.12(patch_hash=9df46cdf85db87ea537c3968002e5b9d23228bd10e079fd039d63bf95360bd01):
+  sval@0.6.12(patch_hash=97631d4fa35d9a48b33bf8ac90326527e75be8062fac7286ae6c89f878d678e8):
     dependencies:
       acorn: 8.19.2
 

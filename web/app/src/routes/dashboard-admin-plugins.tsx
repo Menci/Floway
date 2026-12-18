@@ -1,14 +1,19 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 
 import { api, callApi } from '../api/client';
 import {
-  downloadPluginArchive,
+  downloadPlugin,
+  togglePluginEnabled,
+  uninstallPlugin,
+  type PluginActionContext,
+} from '../components/plugins/actions';
+import { archiveUploadOptions } from '../components/plugins/archive-io';
+import {
   reloadPlugins,
   usePluginsDataStore,
 } from '../components/plugins/data-store';
 import { PluginInstallDialog, type StagedPluginUpload } from '../components/plugins/install-dialog';
 import { PluginsList } from '../components/plugins/list';
-import { archiveUploadOptions } from '../components/plugins/status';
 import { useTranslation } from '../i18n/translation';
 import { syncWebPlugins } from '../plugins/loader';
 import { requireDashboardAdmin } from './guards';
@@ -16,7 +21,7 @@ import {
   PLUGIN_ARCHIVE_EXTENSION,
   type PluginRuntimeReport,
 } from '@floway-dev/gateway-plugins-shared';
-import { errorMessage } from '@floway-dev/web-lib';
+import { errorMessage, isAbortError } from '@floway-dev/web-lib';
 import {
   EmptyStateLine,
   OutcomeMessageBar,
@@ -36,15 +41,25 @@ export default function DashboardAdminPlugins() {
   const plugins = usePluginsDataStore(state => state.plugins);
   const pageError = usePluginsDataStore(state => state.error);
   const setPageError = usePluginsDataStore(state => state.setError);
-  const patchPluginLocal = usePluginsDataStore(state => state.patchPluginLocal);
   const upsertPluginLocal = usePluginsDataStore(state => state.upsertPluginLocal);
-  const removePluginLocal = usePluginsDataStore(state => state.removePluginLocal);
 
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const [stagedUpload, setStagedUpload] = useState<StagedPluginUpload | null>(null);
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState<string | null>(null);
   const installInputRef = useRef<HTMLInputElement>(null);
+  const validationSeqRef = useRef(0);
+  const validationAbortRef = useRef<AbortController | null>(null);
+
+  const cancelPendingValidation = () => {
+    validationSeqRef.current += 1;
+    validationAbortRef.current?.abort();
+    validationAbortRef.current = null;
+  };
+
+  useEffect(() => () => {
+    cancelPendingValidation();
+  }, []);
 
   const markBusy = (id: string, busy: boolean) => {
     setBusyIds(current => {
@@ -55,6 +70,14 @@ export default function DashboardAdminPlugins() {
     });
   };
 
+  const actionContext: PluginActionContext = {
+    isBusy: id => busyIds.has(id),
+    setBusy: markBusy,
+    onError: setPageError,
+    t,
+    toasts,
+  };
+
   const existingForStaged = stagedUpload?.phase === 'ready' && plugins !== null
     ? plugins.find(item => item.id === stagedUpload.report.id) ?? null
     : null;
@@ -63,10 +86,21 @@ export default function DashboardAdminPlugins() {
     installInputRef.current?.click();
   };
 
+  const closeInstallDialog = () => {
+    cancelPendingValidation();
+    setStagedUpload(null);
+    setCommitError(null);
+  };
+
   const handleInstallFileSelect = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+
+    cancelPendingValidation();
+    const seq = validationSeqRef.current;
+    const controller = new AbortController();
+    validationAbortRef.current = controller;
 
     setPageError(null);
     setCommitError(null);
@@ -74,13 +108,18 @@ export default function DashboardAdminPlugins() {
     try {
       bytes = await file.arrayBuffer();
     } catch (error) {
+      if (validationSeqRef.current !== seq || controller.signal.aborted || isAbortError(error)) return;
       setStagedUpload({ phase: 'error', fileName: file.name, error: errorMessage(error) });
       return;
     }
 
+    if (validationSeqRef.current !== seq || controller.signal.aborted) return;
     setStagedUpload({ phase: 'validating', fileName: file.name });
 
-    const result = await callApi(() => api.api.plugins.validate.$post(undefined, archiveUploadOptions(bytes)));
+    const result = await callApi(() =>
+      api.api.plugins.validate.$post(undefined, archiveUploadOptions(bytes, controller.signal)));
+    if (validationSeqRef.current !== seq || controller.signal.aborted) return;
+
     if (result.error) {
       setStagedUpload({ phase: 'error', fileName: file.name, error: result.error.message });
       return;
@@ -99,15 +138,11 @@ export default function DashboardAdminPlugins() {
       isUpdate ? 'plugins.install.toast.updatePending' : 'plugins.install.toast.pending',
       { name: stagedUpload.report.name },
     ));
-    const result = isUpdate
-      ? await callApi(() => api.api.plugins[':id'].$put(
-          { param: { id: stagedUpload.report.id } },
-          archiveUploadOptions(stagedUpload.bytes),
-        ))
-      : await callApi(() => api.api.plugins.$post(
-          undefined,
-          archiveUploadOptions(stagedUpload.bytes),
-        ));
+    // Unified idempotent install-or-update endpoint (`POST /api/plugins`).
+    const result = await callApi(() => api.api.plugins.$post(
+      undefined,
+      archiveUploadOptions(stagedUpload.bytes),
+    ));
 
     if (result.error) {
       handle.settle();
@@ -130,59 +165,15 @@ export default function DashboardAdminPlugins() {
     ));
   };
 
-  const handleToggleEnabled = async (plugin: PluginRuntimeReport, enabled: boolean) => {
-    if (busyIds.has(plugin.id)) return;
-    markBusy(plugin.id, true);
-    setPageError(null);
-    patchPluginLocal(plugin.id, { enabled });
-    const handle = toasts.start(t('plugins.toast.toggle.pending', { name: plugin.name }));
-    const result = await callApi(() => api.api.plugins[':id'].$patch({
-      param: { id: plugin.id },
-      json: { enabled },
-    }));
-    if (result.error) {
-      handle.settle();
-      markBusy(plugin.id, false);
-      patchPluginLocal(plugin.id, { enabled: plugin.enabled });
-      setPageError(result.error.message);
-      return;
-    }
-    await syncWebPlugins();
-    const refreshed = await reloadPlugins();
-    markBusy(plugin.id, false);
-    if (refreshed.error !== null) {
-      upsertPluginLocal(result.data);
-      setPageError(refreshed.error);
-    }
-    handle.succeed(t(enabled ? 'plugins.toast.toggle.enabled' : 'plugins.toast.toggle.disabled', { name: plugin.name }));
-  };
+  const handleToggleEnabled = (plugin: PluginRuntimeReport, enabled: boolean) =>
+    togglePluginEnabled(plugin, enabled, actionContext);
 
-  const handleDownload = async (plugin: PluginRuntimeReport) => {
-    setPageError(null);
-    const error = await downloadPluginArchive(plugin);
-    if (error !== null) {
-      setPageError(error);
-    }
-  };
+  const handleDownload = (plugin: PluginRuntimeReport) =>
+    downloadPlugin(plugin, actionContext);
 
   const handleUninstall = async (plugin: PluginRuntimeReport): Promise<string | null> => {
-    markBusy(plugin.id, true);
-    const handle = toasts.start(t('plugins.toast.uninstall.pending', { name: plugin.name }));
-    const result = await callApi(() => api.api.plugins[':id'].$delete({ param: { id: plugin.id } }));
-    if (result.error) {
-      markBusy(plugin.id, false);
-      handle.settle();
-      return result.error.message;
-    }
-    await syncWebPlugins();
-    const refreshed = await reloadPlugins();
-    markBusy(plugin.id, false);
-    if (refreshed.error !== null) {
-      removePluginLocal(plugin.id);
-      setPageError(refreshed.error);
-    }
-    handle.succeed(t('plugins.toast.uninstall.success', { name: plugin.name }));
-    return null;
+    const outcome = await uninstallPlugin(plugin, actionContext);
+    return outcome.status === 'error' ? outcome.error : null;
   };
 
   return (
@@ -223,10 +214,7 @@ export default function DashboardAdminPlugins() {
         committing={committing}
         existingPlugin={existingForStaged}
         onChooseAnother={openInstallPicker}
-        onClose={() => {
-          setStagedUpload(null);
-          setCommitError(null);
-        }}
+        onClose={closeInstallDialog}
         onCommit={() => void handleCommitInstall()}
         onDismissCommitError={() => setCommitError(null)}
         staged={stagedUpload}

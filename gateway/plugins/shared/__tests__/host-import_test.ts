@@ -3,7 +3,13 @@ import { describe, expect, test } from 'vitest';
 import {
   createHostImport,
   instantiatePluginFactory,
+  type PluginBaseContext,
+  type PluginModule,
 } from '../src/index.ts';
+
+interface CustomPluginContext extends PluginBaseContext {
+  readonly register: (item: string) => void;
+}
 
 describe('createHostImport', () => {
   test('returns whitelisted module exports and rejects unknown or prototype-inherited keys', () => {
@@ -20,22 +26,33 @@ describe('createHostImport', () => {
 });
 
 describe('instantiatePluginFactory', () => {
-  test('invokes the default factory with hostImport and rejects malformed module exports', () => {
+  test('invokes the default factory with hostImport for generic and base plugin contexts and rejects malformed module exports', () => {
     const hostImport = createHostImport({
       '@floway-dev/upstream': Object.freeze({ marker: 'ok' }),
     });
-    const received: unknown[] = [];
+    const received: string[] = [];
 
-    const plugin = instantiatePluginFactory<string>('server', 'acme', {
+    const customPlugin: PluginModule<CustomPluginContext> = instantiatePluginFactory<CustomPluginContext>('server', 'acme', {
       default: (imp: typeof hostImport) => ({
-        setup(ctx: { registerUpstream: (reg: string) => void }) {
-          ctx.registerUpstream(String(imp('@floway-dev/upstream').marker));
+        setup(ctx: CustomPluginContext) {
+          ctx.register(`${ctx.pluginId}:${String(imp('@floway-dev/upstream').marker)}`);
         },
       }),
     }, hostImport);
 
-    void plugin.setup({ pluginId: 'acme', registerUpstream: reg => received.push(reg) });
-    expect(received).toEqual(['ok']);
+    void customPlugin.setup({ pluginId: 'acme', register: item => received.push(item) });
+    expect(received).toEqual(['acme:ok']);
+
+    const seenIds: string[] = [];
+    const basePlugin: PluginModule = instantiatePluginFactory('web', 'acme', {
+      default: () => ({
+        setup(ctx: PluginBaseContext) {
+          seenIds.push(ctx.pluginId);
+        },
+      }),
+    }, hostImport);
+    void basePlugin.setup({ pluginId: 'acme' });
+    expect(seenIds).toEqual(['acme']);
 
     expect(() => instantiatePluginFactory('server', 'acme', {}, hostImport))
       .toThrow(/default-export a factory function/);

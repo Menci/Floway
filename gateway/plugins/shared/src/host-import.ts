@@ -10,15 +10,14 @@ import type { PluginSide } from './compat.ts';
 
 export type HostImportFn = (specifier: string) => Readonly<Record<string, unknown>>;
 
-export type PluginFactory<TModule = unknown> = (hostImport: HostImportFn) => TModule;
+type PluginFactory<TModule = unknown> = (hostImport: HostImportFn) => TModule;
 
-export interface PluginContext<TUpstream> {
+export interface PluginBaseContext {
   readonly pluginId: string;
-  readonly registerUpstream: (registration: TUpstream) => void;
 }
 
-export interface PluginModule<TUpstream> {
-  readonly setup: (ctx: PluginContext<TUpstream>) => void | Promise<void>;
+export interface PluginModule<TContext extends PluginBaseContext = PluginBaseContext> {
+  readonly setup: (ctx: TContext) => void | Promise<void>;
 }
 
 export const createHostImport = (
@@ -30,12 +29,12 @@ export const createHostImport = (
   return modules[specifier]!;
 };
 
-export const instantiatePluginFactory = <TUpstream>(
+export const instantiatePluginFactory = <TContext extends PluginBaseContext = PluginBaseContext>(
   side: PluginSide,
   pluginId: string,
   mod: unknown,
   hostImport: HostImportFn,
-): PluginModule<TUpstream> => {
+): PluginModule<TContext> => {
   const factory = (mod as { default?: unknown } | null)?.default;
   if (typeof factory !== 'function') {
     throw new Error(`Plugin "${pluginId}" ${side} entry must default-export a factory function`);
@@ -48,7 +47,7 @@ export const instantiatePluginFactory = <TUpstream>(
   ) {
     throw new Error(`Plugin "${pluginId}" ${side} factory must return an object with a setup(ctx) function`);
   }
-  return pluginModule as PluginModule<TUpstream>;
+  return pluginModule as PluginModule<TContext>;
 };
 
 export const HOST_SERVER_MODULE_SPECIFIERS = [

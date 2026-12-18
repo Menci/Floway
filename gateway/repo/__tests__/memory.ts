@@ -62,6 +62,7 @@ import type {
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
   StoredPluginRecord,
+  StoredPluginServerEvaluation,
   StoredUpstreamMeta,
   StoredUpstreamRecord,
   UpstreamCatalogFilter,
@@ -2049,6 +2050,22 @@ class MemoryPluginsRepo implements PluginsRepo {
     return Promise.resolve(record ? { ...record } : null);
   }
 
+  insert(record: StoredPluginRecord): Promise<boolean> {
+    if (this.store.has(record.id)) return Promise.resolve(false);
+    this.store.set(record.id, { ...record });
+    return Promise.resolve(true);
+  }
+
+  update(record: StoredPluginRecord): Promise<boolean> {
+    const existing = this.store.get(record.id);
+    if (!existing) return Promise.resolve(false);
+    this.store.set(record.id, {
+      ...record,
+      createdAt: existing.createdAt,
+    });
+    return Promise.resolve(true);
+  }
+
   upsert(record: StoredPluginRecord): Promise<void> {
     const existing = this.store.get(record.id);
     this.store.set(record.id, {
@@ -2056,6 +2073,22 @@ class MemoryPluginsRepo implements PluginsRepo {
       createdAt: existing ? existing.createdAt : record.createdAt,
     });
     return Promise.resolve();
+  }
+
+  updateServerEvaluation(
+    id: string,
+    sha256: string,
+    evaluation: StoredPluginServerEvaluation,
+  ): Promise<boolean> {
+    const existing = this.store.get(id);
+    if (!existing || existing.sha256 !== sha256) return Promise.resolve(false);
+    this.store.set(id, {
+      ...existing,
+      serverStatus: evaluation.serverStatus,
+      serverDiagnosticsJson: evaluation.serverDiagnosticsJson,
+      serverCompatFingerprint: evaluation.serverCompatFingerprint,
+    });
+    return Promise.resolve(true);
   }
 
   setEnabled(id: string, enabled: boolean, updatedAt: string): Promise<boolean> {

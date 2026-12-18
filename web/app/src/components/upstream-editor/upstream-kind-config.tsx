@@ -1,13 +1,16 @@
 import type { ReactNode } from 'react';
 
 import type { UpstreamRecord } from '../../api/types';
-import { PluginErrorBoundary } from '../../plugins/error-boundary';
-import { upstreamWebRegistry, useUpstreamWebRegistryVersion } from '../../upstreams';
+import { useWebPluginClientState } from '../../plugins/client-state';
+import { upstreamWebRegistry, useUpstreamWebRegistration } from '../../upstreams';
+import { DegradedConfigView } from '../plugins/degraded-upstream';
+import { PluginErrorBoundary } from '../plugins/error-boundary';
 import { isPersisted, previewRecord } from './data';
 
 const wrapPluginSection = (
   record: UpstreamRecord,
   sectionKey: string,
+  pluginSha256: string,
   content: ReactNode,
   configPreview?: unknown,
 ): ReactNode => {
@@ -17,8 +20,7 @@ const wrapPluginSection = (
   return (
     <PluginErrorBoundary
       configPreview={configPreview}
-      key={`${pluginOwner}:${record.kind}:${record.id}:${sectionKey}`}
-      kind={record.kind}
+      key={`${pluginOwner}:${pluginSha256}:${record.kind}:${record.id}:${sectionKey}`}
       pluginId={pluginOwner}
     >
       {content}
@@ -35,11 +37,27 @@ export function UpstreamKindConfigSection({
   record: UpstreamRecord;
   onPatch: (patch: { config?: unknown; state?: unknown }, persisted?: boolean) => void;
 }) {
-  useUpstreamWebRegistryVersion();
-  const ConfigSection = upstreamWebRegistry.get(record.kind).ConfigSection;
+  const registration = useUpstreamWebRegistration(record.kind) ?? upstreamWebRegistry.get(record.kind);
+  const clientState = useWebPluginClientState();
+  const pluginOwner = upstreamWebRegistry.getPluginOwner(record.kind);
+  const clientEntry = pluginOwner !== null ? clientState.plugins[pluginOwner] : undefined;
+
+  if (record.pluginUnavailable === true && !upstreamWebRegistry.isDegraded(record.kind)) {
+    return (
+      <DegradedConfigView
+        config={record.config}
+        diagnostics={clientEntry?.diagnostics ?? []}
+        displayName={registration.displayName}
+        serverUnavailable
+      />
+    );
+  }
+
+  const ConfigSection = registration.ConfigSection;
   return wrapPluginSection(
     record,
     'config',
+    clientEntry?.sha256 ?? '',
     <ConfigSection
       buildPreviewRecord={values => previewRecord(record, values)}
       isPersisted={isPersisted(record)}
@@ -52,8 +70,11 @@ export function UpstreamKindConfigSection({
 }
 
 export function ApiPathsSection({ readOnly, record }: { readOnly: boolean; record: UpstreamRecord }) {
-  useUpstreamWebRegistryVersion();
-  const Section = upstreamWebRegistry.get(record.kind).ApiPathsSection;
+  const registration = useUpstreamWebRegistration(record.kind) ?? upstreamWebRegistry.get(record.kind);
+  const clientState = useWebPluginClientState();
+  const Section = registration.ApiPathsSection;
   if (Section === undefined) return null;
-  return wrapPluginSection(record, 'api-paths', <Section readOnly={readOnly} />);
+  const pluginOwner = upstreamWebRegistry.getPluginOwner(record.kind);
+  const pluginSha256 = pluginOwner !== null ? (clientState.plugins[pluginOwner]?.sha256 ?? '') : '';
+  return wrapPluginSection(record, 'api-paths', pluginSha256, <Section readOnly={readOnly} />);
 }

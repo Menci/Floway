@@ -1812,11 +1812,6 @@ const en = {
       list: {
         ariaLabel: 'Plugins',
         usedBySummary: '{{first}} and {{count, number}} more',
-        tooltipId: 'Plugin ID',
-        tooltipAuthor: 'Author',
-        tooltipDescription: 'Description',
-        tooltipProvides: 'Provides',
-        tooltipUsedBy: 'Used by',
       },
       switcher: {
         placeholder: 'Switch plugin',
@@ -1923,12 +1918,13 @@ const en = {
         upstreamTooltip: 'The plugin for this upstream is disabled or incompatible.',
         bannerTitle: 'Plugin for {{name}} is unavailable',
         bannerDescription: 'The plugin for this upstream is disabled or incompatible. Saved configuration is shown read-only below.',
+        uiUnavailableBannerTitle: 'Settings UI for {{name}} is unavailable',
+        uiUnavailableBannerDescription: 'Traffic continues normally, while connection settings are read-only until this plugin is updated.',
         configPreview: 'Saved configuration',
       },
       errorBoundary: {
         title: 'Plugin UI failed to render',
         description: 'This plugin failed to render its configuration view. Saved configuration is shown read-only below.',
-        configPreview: 'Saved configuration',
       },
     },
     settings: {

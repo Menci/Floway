@@ -10,6 +10,7 @@ import tavilyIconUrl from '../assets/tavily-color.svg';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
 import { eligibleSearchUpstreams, servesChatFor } from '../components/search/eligibility';
 import { useTranslation } from '../i18n/translation';
+import { useUpstreamWebRegistrations } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-search';
 import { requireDashboardAdmin } from './guards';
 import { useDangerTextClass, PageHeader, EmptyStateLine, Dropdown, LISTBOX_POSITIONING, PANEL_STACK_CLASS, TWO_COLUMN_FORM_CLASS, OpenLinkLabel, OutcomeMessageBar, useOutcomeToasts, Panel, SecretInput, SectionHeader, SettingsExpander, SettingsSwitch, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
@@ -115,6 +116,7 @@ function SearchSettings({ config, models, upstreams }: {
   upstreams: UpstreamRecord[];
 }) {
   const { t } = useTranslation();
+  const registrations = useUpstreamWebRegistrations();
   const toasts = useOutcomeToasts();
   const dangerText = useDangerTextClass();
   const [draft, setDraft] = useState<SearchConfig>(config);
@@ -140,7 +142,10 @@ function SearchSettings({ config, models, upstreams }: {
   const activeOption = BACKEND_OPTIONS.find(option => option.value === draft.backend);
   const activeBackendLabel = knownBackendLabel(draft.backend)
     ?? t('search.unavailable', { id: draft.backend });
-  const eligibleUpstreams = useMemo(() => eligibleSearchUpstreams(upstreams, models), [models, upstreams]);
+  const eligibleUpstreams = useMemo(
+    () => eligibleSearchUpstreams(upstreams, models, registrations),
+    [models, registrations, upstreams],
+  );
   const modelsForSelectedUpstream = useMemo(
     () => models.filter(model => servesChatFor(model, draft.passthroughOpenAiSearch.upstreamId)),
     [draft.passthroughOpenAiSearch.upstreamId, models],
@@ -317,7 +322,7 @@ function SearchSettings({ config, models, upstreams }: {
                 {eligibleUpstreams.map(upstream => (
                   <Option key={upstream.id} text={upstream.name} value={upstream.id}>
                     <DescribedOptionLabel
-                      description={t(`upstreamVendors.${upstream.kind}.kind.description`)}
+                      description={t(`upstreamVendors.${upstream.kind}.kind.description`, '') || undefined}
                       label={upstream.name}
                     />
                   </Option>

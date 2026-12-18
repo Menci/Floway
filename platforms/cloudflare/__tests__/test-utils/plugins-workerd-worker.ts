@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import type { ExecutionContext } from 'hono';
 
 import { initCloudflareStaticPlatform } from '../../src/bootstrap.ts';
+import { createSvalPluginServerLoader } from '../../src/plugin-sval-loader.ts';
 import { syncCloudflarePluginsForRequest } from '../../src/plugin-sync.ts';
 import { createApp } from '@floway-dev/gateway';
 import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
-import { createSvalPluginServerLoader } from '@floway-dev/gateway-plugins/sval';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing/memory';
@@ -166,7 +166,7 @@ export const upstreamWorker = {
 
 // --- Subject worker (runs Floway app + patched sval plugin loader inside real workerd) ---
 initCloudflareStaticPlatform();
-initPluginServerLoader(createSvalPluginServerLoader({ maxActivePlugins: 2 }));
+initPluginServerLoader(createSvalPluginServerLoader());
 const pendingBackground = new Set<Promise<unknown>>();
 initBackgroundSchedulerResolver(c => promise => {
   const tracked = promise.finally(() => {
@@ -249,8 +249,8 @@ export const subjectWorker = {
     if ((req as { cf?: unknown }).cf === undefined) {
       Object.defineProperty(req, 'cf', { value: { colo: 'SJC' }, configurable: true });
     }
-    await syncCloudflarePluginsForRequest(req, repo, fileStore);
-    return await app.fetch(req, env, ctx);
+    return await syncCloudflarePluginsForRequest(req, repo, fileStore, () =>
+      app.fetch(req, env, ctx));
   },
 };
 
@@ -315,7 +315,6 @@ export const allBuiltinsLoadAndRollbackInWorkerd = {
       const report = await uploadPlugin(env, archive);
       assert.equal(report.status, 'active', `${vendor} status: ${JSON.stringify(report)}`);
       assert.equal(report.serverStatus, 'active', `${vendor} serverStatus: ${JSON.stringify(report)}`);
-      assert.deepEqual(report.overridesBuiltins, [vendor]);
 
       const stateRes = await env.SUBJECT.fetch(`https://subject.internal/__test/state?kind=${vendor}`);
       const state = await stateRes.json() as { owner: string | null };

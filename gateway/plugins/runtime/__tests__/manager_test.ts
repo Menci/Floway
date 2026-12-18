@@ -1,19 +1,26 @@
 import { strToU8, zipSync } from 'fflate';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 
 import { PluginManager, PluginOperationError } from '../src/manager.ts';
-import { initPluginServerLoader, type PluginServerLoader } from '../src/server-loader.ts';
-import { resetCompiledDataPlaneForTesting } from '@floway-dev/gateway-data-plane/testing';
 import {
+  initPluginServerLoader,
+  resetPluginServerLoaderForTesting,
+  type PluginServerLoader,
+} from '../src/server-loader.ts';
+import {
+  UpstreamPluginDriver,
+  type UpstreamServerPluginContext,
+} from '../src/upstream-driver.ts';
+import {
+  computeServerCompatFingerprint,
+  HOST_COMPAT_TABLE,
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type HostCompatTable,
   type PluginManifest,
 } from '@floway-dev/gateway-plugins-shared';
-import type { Repo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { sha256Hex } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 import { upstreamRegistry, type UpstreamRecord } from '@floway-dev/upstream';
 import {
@@ -106,7 +113,8 @@ const makeManifest = (overrides: Partial<PluginManifest> = {}): PluginManifest =
 });
 
 const createInMemoryLoader = (
-  handlers: Readonly<Record<string, (ctx: { registerUpstream: (reg: AnyUpstreamControlPlaneRegistration) => void }) => void>>,
+  handlers: Readonly<Record<string, (ctx: UpstreamServerPluginContext) => void>>,
+  evictSpy?: (pluginId: string, sha256: string) => void,
 ): PluginServerLoader => ({
   loadServerModule({ pluginId, source }) {
     if (source.includes('__SETUP_THROW__')) {
@@ -119,35 +127,44 @@ const createInMemoryLoader = (
     const handler = handlers[pluginId];
     return Promise.resolve({
       setup(ctx) {
-        handler?.(ctx);
+        handler?.(ctx as UpstreamServerPluginContext);
       },
     });
   },
+  ...(evictSpy !== undefined ? { evictServerModule: evictSpy } : {}),
 });
+
+const buildTestAssetUrl = (pluginId: string, sha256: string, assetPath: string): string =>
+  `/assets/${pluginId}/${sha256}/${assetPath}`;
 
 describe('PluginManager', () => {
   let repo: InMemoryRepo;
   let fileStore: MemoryFileStore;
   let cpRegistry: UpstreamControlPlaneRegistry;
+  let onUpstreamsChanged: ReturnType<typeof vi.fn<() => void>>;
+  let evictSpy: ReturnType<typeof vi.fn<(pluginId: string, sha256: string) => void>>;
   let manager: PluginManager;
 
   beforeEach(() => {
     const builtins = createMockControlPlaneRegistrations();
     installMockUpstreamRegistrations(builtins.map(r => r.runtime));
     cpRegistry = createUpstreamControlPlaneRegistry(builtins);
-    resetCompiledDataPlaneForTesting();
+    onUpstreamsChanged = vi.fn<() => void>();
+    evictSpy = vi.fn<(pluginId: string, sha256: string) => void>();
     repo = new InMemoryRepo();
     fileStore = new MemoryFileStore();
-    manager = new PluginManager(cpRegistry);
+    manager = new PluginManager([new UpstreamPluginDriver(cpRegistry, { onUpstreamsChanged })]);
     initPluginServerLoader(createInMemoryLoader({
       'acme-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),
+      'beta-plugin': ctx => ctx.registerUpstream(makeRegistration('beta')),
       'healthy-plugin': ctx => ctx.registerUpstream(makeRegistration('healthy')),
-    }));
+      'dl-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),
+    }, evictSpy));
   });
 
   afterEach(() => {
     manager.resetForTesting();
-    initPluginServerLoader(null);
+    resetPluginServerLoaderForTesting();
   });
 
   test('validateArchive runs dry-run preflight without mutating live registries or DB', async () => {
@@ -163,41 +180,83 @@ describe('PluginManager', () => {
     expect(await repo.plugins.list()).toEqual([]);
   });
 
-  test('install rejects 409 on duplicate id and activates on success', async () => {
+  test('installOrUpdate handles idempotent create/update, web runtime without upstreams query, and gates disabled/incompatible assets', async () => {
     const bytes = packArchive(makeManifest());
 
     initPluginServerLoader(createInMemoryLoader({
       'acme-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),
-    }));
+    }, evictSpy));
 
-    const installed = await manager.install(bytes, repo, fileStore);
-    expect(installed.status).toBe('active');
+    const first = await manager.installOrUpdate(bytes, repo, fileStore);
+    expect(first.created).toBe(true);
+    expect(first.report.status).toBe('active');
     expect(upstreamRegistry.has('acme')).toBe(true);
     expect(cpRegistry.has('acme')).toBe(true);
 
-    await expect(manager.install(bytes, repo, fileStore)).rejects.toMatchObject({
-      name: 'PluginOperationError',
-      status: 409,
-    });
+    // Re-uploading the same archive is idempotent and returns created: false.
+    const second = await manager.installOrUpdate(bytes, repo, fileStore);
+    expect(second.created).toBe(false);
+    expect(second.report.status).toBe('active');
+    expect(await fileStore.get(`plugins/acme-plugin/${first.report.sha256}.flwplg`)).not.toBeNull();
+    expect(evictSpy).not.toHaveBeenCalled();
 
-    const webRuntime = await manager.getWebRuntimeResponse(repo);
+    const listMetaSpy = vi.spyOn(repo.upstreams, 'listMeta');
+    const webRuntime = await manager.getWebRuntimeResponse(repo, buildTestAssetUrl);
+    expect(listMetaSpy).not.toHaveBeenCalled();
     expect(webRuntime.plugins).toHaveLength(1);
-    expect(webRuntime.plugins[0]!.entryUrl).toBe(`/api/plugins/acme-plugin/${installed.sha256}/assets/web/index.mjs`);
-    expect(webRuntime.plugins[0]!.styleUrls).toEqual([`/api/plugins/acme-plugin/${installed.sha256}/assets/web/styles.css`]);
+    expect(webRuntime.plugins[0]!.serverStatus).toBe('active');
+    expect(webRuntime.plugins[0]!.entryUrl).toBe(`/assets/acme-plugin/${first.report.sha256}/web/index.mjs`);
+    expect(webRuntime.plugins[0]!.styleUrls).toEqual([`/assets/acme-plugin/${first.report.sha256}/web/styles.css`]);
     expect(webRuntime.plugins[0]!.localeUrls).toEqual({
-      en: `/api/plugins/acme-plugin/${installed.sha256}/assets/web/locales/en.json`,
+      en: `/assets/acme-plugin/${first.report.sha256}/web/locales/en.json`,
     });
 
-    const webEntry = await manager.readWebAsset('acme-plugin', installed.sha256, 'web/index.mjs', repo, fileStore);
+    const webEntry = await manager.readWebAsset('acme-plugin', first.report.sha256, 'web/index.mjs', repo, fileStore);
     expect(webEntry?.contentType).toBe('text/javascript; charset=utf-8');
-    expect(await manager.readWebAsset('acme-plugin', installed.sha256, 'server/index.mjs', repo, fileStore)).toBeNull();
-    expect(await manager.readWebAsset('acme-plugin', installed.sha256, 'manifest.json', repo, fileStore)).toBeNull();
+    expect(await manager.readWebAsset('acme-plugin', first.report.sha256, 'server/index.mjs', repo, fileStore)).toBeNull();
+    expect(await manager.readWebAsset('acme-plugin', first.report.sha256, 'manifest.json', repo, fileStore)).toBeNull();
     expect(await manager.readWebAsset('acme-plugin', '0'.repeat(64), 'web/index.mjs', repo, fileStore)).toBeNull();
+
+    // Disabling must block web asset serving immediately.
+    await manager.setEnabled('acme-plugin', false, repo, fileStore);
+    expect(await manager.readWebAsset('acme-plugin', first.report.sha256, 'web/index.mjs', repo, fileStore)).toBeNull();
   });
 
-  test('enforces inUse 409 guard on uninstall and upgrade, and allows uninstall once upstreams are removed', async () => {
+  test('installOrUpdate stores Tier 2 incompatible archives without executing disallowed code, and rejects Tier 1 corrupt archives with 400', async () => {
+    await expect(manager.installOrUpdate(strToU8('not-a-zip'), repo, fileStore)).rejects.toMatchObject({
+      name: 'PluginOperationError',
+      status: 400,
+    });
+
+    const loadSpy = vi.fn(() => Promise.resolve({ setup() {} }));
+    initPluginServerLoader({ loadServerModule: loadSpy });
+
+    const disallowedBytes = packArchive(makeManifest({ id: 'bad-import-plugin' }), {
+      'server/index.mjs': `import fs from 'node:fs';\nexport default () => ({ setup() { void fs; } });`,
+    });
+    const tier2 = await manager.installOrUpdate(disallowedBytes, repo, fileStore);
+    expect(tier2.created).toBe(true);
+    expect(tier2.report.status).toBe('incompatible');
+    expect(tier2.report.serverStatus).toBe('incompatible');
+    expect(tier2.report.diagnostics.some(d => d.code === 'DISALLOWED_IMPORT')).toBe(true);
+    expect(loadSpy).not.toHaveBeenCalled();
+
+    const stored = await repo.plugins.getById('bad-import-plugin');
+    expect(stored?.serverStatus).toBe('incompatible');
+    expect(stored?.serverCompatFingerprint).toBeNull();
+    expect(await manager.readWebAsset('bad-import-plugin', tier2.report.sha256, 'web/index.mjs', repo, fileStore)).toBeNull();
+
+    // Fresh manager (cold cache) still reports Tier 2 archive as incompatible.
+    const coldManager = new PluginManager([new UpstreamPluginDriver(cpRegistry)]);
+    const coldReports = await coldManager.listReports(repo);
+    expect(coldReports[0]?.serverStatus).toBe('incompatible');
+    expect(coldReports[0]?.webStatus).toBe('incompatible');
+    expect(coldReports[0]?.diagnostics.some(d => d.code === 'DISALLOWED_IMPORT')).toBe(true);
+  });
+
+  test('enforces inUse 409 guard on uninstall and update, evicts old modules on upgrade/uninstall, and deletes DB row before deactivating runtime', async () => {
     const v1 = packArchive(makeManifest({ version: '1.0.0' }));
-    const installed = await manager.install(v1, repo, fileStore);
+    const { report: installed } = await manager.installOrUpdate(v1, repo, fileStore);
 
     await saveUpstreamForTest(repo.upstreams, {
       id: 'up_acme',
@@ -231,19 +290,26 @@ describe('PluginManager', () => {
       version: '2.0.0',
       contributions: { upstreams: [{ kind: 'acme-next', displayName: 'Acme Next' }] },
     }));
-    await expect(manager.upgrade('acme-plugin', dropKindV2, repo, fileStore)).rejects.toMatchObject({
+    await expect(manager.installOrUpdate(dropKindV2, repo, fileStore)).rejects.toMatchObject({
       status: 409,
-      inUse: [{ kind: 'upstream', upstreamId: 'up_acme', upstreamName: 'Acme Primary', upstreamKind: 'acme' }],
+      inUse: [{
+        contributionType: 'upstream',
+        contributionId: 'acme',
+        resourceId: 'up_acme',
+        resourceName: 'Acme Primary',
+      }],
     });
 
     const keepKindV2 = packArchive(makeManifest({ version: '2.0.0' }), {
       'server/index.mjs': 'export default () => ({ setup() { /* v2 */ } });',
     });
-    const upgraded = await manager.upgrade('acme-plugin', keepKindV2, repo, fileStore);
+    const { report: upgraded, created } = await manager.installOrUpdate(keepKindV2, repo, fileStore);
+    expect(created).toBe(false);
     expect(upgraded.version).toBe('2.0.0');
     expect(upgraded.sha256).not.toBe(installed.sha256);
     expect(await fileStore.get(`plugins/acme-plugin/${installed.sha256}.flwplg`)).toBeNull();
     expect(await fileStore.get(`plugins/acme-plugin/${upgraded.sha256}.flwplg`)).not.toBeNull();
+    expect(evictSpy).toHaveBeenCalledWith('acme-plugin', installed.sha256);
 
     const disabled = await manager.setEnabled('acme-plugin', false, repo, fileStore);
     expect(disabled.status).toBe('disabled');
@@ -257,9 +323,10 @@ describe('PluginManager', () => {
     await manager.uninstall('acme-plugin', repo, fileStore);
     expect(upstreamRegistry.has('acme')).toBe(false);
     expect(await repo.plugins.getById('acme-plugin')).toBeNull();
+    expect(evictSpy).toHaveBeenCalledWith('acme-plugin', upgraded.sha256);
   });
 
-  test('reports incompatible epoch, missing symbol partial status, and warning drift using hostCompatTable', async () => {
+  test('reports incompatible epoch, missing symbol partial status, warning drift, and persisted server evaluation reconciliation / standby', async () => {
     const customTable: HostCompatTable = {
       hostContractEpoch: 2,
       packages: {
@@ -267,7 +334,10 @@ describe('PluginManager', () => {
         '@floway-dev/upstream-web': { defineUpstreamWebRegistration: 'hash-web-new' },
       },
     };
-    const compatManager = new PluginManager(cpRegistry, { hostCompatTable: customTable });
+    const compatManager = new PluginManager(
+      [new UpstreamPluginDriver(cpRegistry)],
+      { hostCompatTable: customTable },
+    );
 
     const wrongEpoch = packArchive(makeManifest({
       id: 'epoch-old',
@@ -304,16 +374,44 @@ describe('PluginManager', () => {
     expect(driftReport.webStatus).toBe('warning');
     expect(driftReport.status).toBe('active');
     expect(driftReport.diagnostics.filter(d => d.code === 'HOST_SYMBOL_SIGNATURE_CHANGED')).toHaveLength(2);
+
+    // Persisted server evaluation reconciliation: matching fingerprint uses persisted status,
+    // mismatched fingerprint falls back to 'standby'.
+    const manifest = makeManifest({ id: 'standby-plugin' });
+    await repo.plugins.insert({
+      id: 'standby-plugin',
+      name: 'Standby Plugin',
+      version: '1.0.0',
+      sha256: 'a'.repeat(64),
+      archiveKey: `plugins/standby-plugin/${'a'.repeat(64)}.flwplg`,
+      manifestJson: JSON.stringify(manifest),
+      enabled: true,
+      serverStatus: 'active',
+      serverDiagnosticsJson: null,
+      serverCompatFingerprint: computeServerCompatFingerprint(manifest.hostCompat, HOST_COMPAT_TABLE),
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const freshMatching = new PluginManager([new UpstreamPluginDriver(cpRegistry)]);
+    expect((await freshMatching.listReports(repo))[0]?.serverStatus).toBe('active');
+
+    await repo.plugins.updateServerEvaluation('standby-plugin', 'a'.repeat(64), {
+      serverStatus: 'active',
+      serverDiagnosticsJson: null,
+      serverCompatFingerprint: 'stale-fingerprint',
+    });
+    expect((await freshMatching.listReports(repo))[0]?.serverStatus).toBe('standby');
   });
 
-  test('loadAllEnabled isolates broken and missing plugins at boot while activating healthy siblings', async () => {
+  test('loadAllEnabled isolates broken plugins, batches driver commits into a single commitChanges call, and persists server evaluations', async () => {
     const healthyManifest = makeManifest({
       id: 'healthy-plugin',
       contributions: { upstreams: [{ kind: 'healthy', displayName: 'Healthy' }] },
     });
     const healthyBytes = packArchive(healthyManifest);
     await fileStore.put('plugins/healthy-plugin/sha-healthy.flwplg', healthyBytes);
-    await repo.plugins.upsert({
+    await repo.plugins.insert({
       id: 'healthy-plugin',
       name: 'Healthy Plugin',
       version: '1.0.0',
@@ -321,6 +419,30 @@ describe('PluginManager', () => {
       archiveKey: 'plugins/healthy-plugin/sha-healthy.flwplg',
       manifestJson: JSON.stringify(healthyManifest),
       enabled: true,
+      serverStatus: null,
+      serverDiagnosticsJson: null,
+      serverCompatFingerprint: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const acmeManifest = makeManifest({
+      id: 'acme-plugin',
+      contributions: { upstreams: [{ kind: 'acme', displayName: 'Acme' }] },
+    });
+    const acmeBytes = packArchive(acmeManifest);
+    await fileStore.put('plugins/acme-plugin/sha-acme.flwplg', acmeBytes);
+    await repo.plugins.insert({
+      id: 'acme-plugin',
+      name: 'Acme Plugin',
+      version: '1.0.0',
+      sha256: 'sha-acme',
+      archiveKey: 'plugins/acme-plugin/sha-acme.flwplg',
+      manifestJson: JSON.stringify(acmeManifest),
+      enabled: true,
+      serverStatus: null,
+      serverDiagnosticsJson: null,
+      serverCompatFingerprint: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     });
@@ -334,7 +456,7 @@ describe('PluginManager', () => {
       'server/index.mjs': '/* __SETUP_THROW__ */ export default () => ({ setup() {} });',
     });
     await fileStore.put('plugins/crashing-plugin/sha-crash.flwplg', crashingBytes);
-    await repo.plugins.upsert({
+    await repo.plugins.insert({
       id: 'crashing-plugin',
       name: 'Crashing Plugin',
       version: '1.0.0',
@@ -342,6 +464,9 @@ describe('PluginManager', () => {
       archiveKey: 'plugins/crashing-plugin/sha-crash.flwplg',
       manifestJson: JSON.stringify(crashingManifest),
       enabled: true,
+      serverStatus: null,
+      serverDiagnosticsJson: null,
+      serverCompatFingerprint: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     });
@@ -350,7 +475,7 @@ describe('PluginManager', () => {
       id: 'disabled-plugin',
       contributions: { upstreams: [{ kind: 'dormant', displayName: 'Dormant' }] },
     });
-    await repo.plugins.upsert({
+    await repo.plugins.insert({
       id: 'disabled-plugin',
       name: 'Disabled Plugin',
       version: '1.0.0',
@@ -358,126 +483,79 @@ describe('PluginManager', () => {
       archiveKey: 'plugins/disabled-plugin/sha-disabled.flwplg',
       manifestJson: JSON.stringify(disabledManifest),
       enabled: false,
+      serverStatus: null,
+      serverDiagnosticsJson: null,
+      serverCompatFingerprint: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     });
 
+    const listMetaSpy = vi.spyOn(repo.upstreams, 'listMeta');
     const reports = await manager.loadAllEnabled(repo, fileStore);
-    expect(reports).toHaveLength(3);
+    expect(reports).toHaveLength(4);
+    expect(onUpstreamsChanged).toHaveBeenCalledTimes(1);
+    expect(listMetaSpy).toHaveBeenCalledTimes(1);
 
     const byId = new Map(reports.map(r => [r.id, r]));
     expect(byId.get('healthy-plugin')?.status).toBe('active');
+    expect(byId.get('acme-plugin')?.status).toBe('active');
     expect(upstreamRegistry.has('healthy')).toBe(true);
+    expect(upstreamRegistry.has('acme')).toBe(true);
 
     expect(byId.get('crashing-plugin')?.serverStatus).toBe('failed');
     expect(byId.get('crashing-plugin')?.diagnostics.some(d => d.code === 'SETUP_THROW')).toBe(true);
     expect(upstreamRegistry.has('crasher')).toBe(false);
+    expect((await repo.plugins.getById('crashing-plugin'))?.serverStatus).toBe('failed');
+    expect((await repo.plugins.getById('healthy-plugin'))?.serverStatus).toBe('active');
 
     expect(byId.get('disabled-plugin')?.status).toBe('disabled');
     expect(upstreamRegistry.has('dormant')).toBe(false);
   });
 
-  test('bounds active server plugins via LRU eviction, prevents self-eviction, and reconciles external store mutations', async () => {
-    const loadCounts = new Map<string, number>();
-    const baseLoader = createInMemoryLoader({
-      p1: ctx => ctx.registerUpstream(makeRegistration('kind-one', 'p1')),
-      p2: ctx => ctx.registerUpstream(makeRegistration('kind-two', 'p2')),
-      p3: ctx => ctx.registerUpstream(makeRegistration('kind-three', 'p3')),
-    });
-    initPluginServerLoader({
-      maxActivePlugins: 2,
-      loadServerModule: input => {
-        loadCounts.set(input.pluginId, (loadCounts.get(input.pluginId) ?? 0) + 1);
-        return baseLoader.loadServerModule(input);
-      },
-    });
+  test('withPluginLease protects leased plugins from maxActiveServerPlugins LRU eviction', async () => {
+    const cappedManager = new PluginManager(
+      [new UpstreamPluginDriver(cpRegistry)],
+      { activationMode: 'lazy', maxActiveServerPlugins: 1 },
+    );
 
-    const storePlugin = async (id: string, kind: string, version = '1.0.0') => {
-      const manifest = makeManifest({
-        id,
-        version,
-        contributions: { upstreams: [{ kind, displayName: kind.toUpperCase() }] },
+    const acmeBytes = packArchive(makeManifest({
+      id: 'acme-plugin',
+      contributions: { upstreams: [{ kind: 'acme', displayName: 'Acme' }] },
+    }));
+    const betaBytes = packArchive(makeManifest({
+      id: 'beta-plugin',
+      contributions: { upstreams: [{ kind: 'beta', displayName: 'Beta' }] },
+    }));
+
+    const { report: acmeInstall } = await cappedManager.installOrUpdate(acmeBytes, repo, fileStore);
+    const { report: betaInstall } = await cappedManager.installOrUpdate(betaBytes, repo, fileStore);
+    expect(acmeInstall.serverStatus).toBe('standby');
+    expect(betaInstall.serverStatus).toBe('standby');
+    expect(upstreamRegistry.has('acme')).toBe(false);
+    expect(upstreamRegistry.has('beta')).toBe(false);
+
+    // While acme holds an active lease, leasing beta must NOT evict acme.
+    await cappedManager.withPluginLease({ upstreams: ['acme'] }, () => ({ repo, fileStore }), async () => {
+      expect(upstreamRegistry.has('acme')).toBe(true);
+      await cappedManager.withPluginLease({ upstreams: ['beta'] }, () => ({ repo, fileStore }), async () => {
+        expect(upstreamRegistry.has('acme')).toBe(true);
+        expect(upstreamRegistry.has('beta')).toBe(true);
       });
-      const bytes = packArchive(manifest);
-      const sha256 = await sha256Hex(bytes);
-      const archiveKey = `plugins/${id}/${sha256}.flwplg`;
-      await fileStore.put(archiveKey, bytes);
-      await repo.plugins.upsert({
-        id,
-        name: id,
-        version,
-        sha256,
-        archiveKey,
-        manifestJson: JSON.stringify(manifest),
-        enabled: true,
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      });
-    };
+    });
 
-    await storePlugin('p1', 'kind-one');
-    await storePlugin('p2', 'kind-two');
-    await storePlugin('p3', 'kind-three');
+    // After acme lease is released, activating beta again evicts unleased acme.
+    await cappedManager.withPluginLease({ upstreams: ['beta'] }, () => ({ repo, fileStore }), async () => {
+      expect(upstreamRegistry.has('beta')).toBe(true);
+      expect(upstreamRegistry.has('acme')).toBe(false);
+    });
 
-    const coldReports = await manager.listReports(repo);
-    expect(coldReports.every(r => r.serverStatus === 'active')).toBe(true);
-    expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
-
-    await manager.syncActivePlugins(repo, fileStore);
-    expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
-
-    const bindings = () => ({ repo, fileStore });
-    await manager.ensureKindsActive(['kind-one'], bindings);
-    await manager.ensureKindsActive(['kind-two'], bindings);
-    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p1', 'p2']);
-
-    await manager.ensureKindsActive(['kind-one'], bindings);
-    expect(loadCounts.get('p1')).toBe(1);
-
-    await manager.ensureKindsActive(['kind-three'], bindings);
-    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p1', 'p3']);
-    expect(upstreamRegistry.has('kind-two')).toBe(false);
-    expect(upstreamRegistry.has('kind-three')).toBe(true);
-
-    // Requesting both an inactive plugin (p2) and the LRU active plugin (p1)
-    // must promote p1 before loading p2 so p3 is evicted instead of p1.
-    await manager.syncActivePlugins(repo, fileStore, { requiredKinds: ['kind-two', 'kind-one'] });
-    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p1', 'p2']);
-    expect(loadCounts.get('p1')).toBe(1);
-    expect(loadCounts.get('p2')).toBe(2);
-
-    // External sha256 upgrade in another isolate deactivates the stale version and reloads on demand.
-    await storePlugin('p2', 'kind-two', '2.0.0');
-    await manager.reconcileActivePlugins(repo);
-    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p1']);
-    await manager.ensureKindsActive(['kind-two'], bindings);
-    expect(loadCounts.get('p2')).toBe(3);
-
-    // External disable and external delete both deactivate and drop stale state.
-    await repo.plugins.setEnabled('p1', false, '2026-01-02T00:00:00.000Z');
-    await repo.plugins.deleteById('p2');
-    await manager.reconcileActivePlugins(repo);
-    expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
-    expect(upstreamRegistry.has('kind-one')).toBe(false);
-    expect(upstreamRegistry.has('kind-two')).toBe(false);
-
-    // A transient repo failure must not poison subsequent serialized sync calls.
-    const flakyRepo: Pick<Repo, 'plugins' | 'upstreams'> = {
-      upstreams: repo.upstreams,
-      plugins: {
-        ...repo.plugins,
-        list: () => Promise.reject(new Error('transient-d1-error')),
-      },
-    };
-    await expect(manager.reconcileActivePlugins(flakyRepo)).rejects.toThrow('transient-d1-error');
-    await manager.ensureKindsActive(['kind-three'], bindings);
-    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p3']);
+    cappedManager.resetForTesting();
   });
 
   test('readArchive returns stored archive bytes and filename, and validateArchive checks existing plugin upgrades automatically', async () => {
     const v1Manifest = makeManifest({ id: 'dl-plugin', version: '1.2.3' });
     const v1Bytes = packArchive(v1Manifest);
-    await manager.install(v1Bytes, repo, fileStore);
+    await manager.installOrUpdate(v1Bytes, repo, fileStore);
 
     const downloaded = await manager.readArchive('dl-plugin', repo, fileStore);
     expect(downloaded).not.toBeNull();

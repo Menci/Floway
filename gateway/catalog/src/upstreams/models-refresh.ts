@@ -37,15 +37,13 @@ export const listDueModelsRefresh = async (
   const rows = await repo.upstreams.listEnabledModelsCacheRows();
   const due: DueModelsRefreshCandidate[] = [];
   for (const row of rows) {
-    if (!upstreamRegistry.has(row.kind)) continue;
+    if (upstreamRegistry.find(row.kind) === undefined) continue;
     if (row.modelsCache.lastError !== null && modelsRefreshRetryAt(row.modelsCache.lastError) > nowMs) continue;
     if (!isModelsCacheDue(row.modelsCache, nowMs, upstreamRequiresNetworkForModels(row))) continue;
     due.push({ id: row.id, version: row.version });
   }
   return due;
 };
-
-const getUpstreamRegistration = (kind: UpstreamRecord['kind']) => upstreamRegistry.get(kind);
 
 export type ModelsRefreshResult =
   | { readonly kind: 'discovered'; readonly entries: UpstreamModelEntry[]; readonly publication: 'published'; readonly version: number }
@@ -160,7 +158,7 @@ const tagModelEntries = (
   manualModels: readonly UpstreamModelConfig[],
   models: readonly UpstreamModel[],
 ): UpstreamModelEntry[] => {
-  const { catalogMode } = getUpstreamRegistration(kind);
+  const { catalogMode } = upstreamRegistry.get(kind);
   if (catalogMode === 'local-manual') return models.map(model => ({ source: 'manual', model }));
   if (catalogMode === 'remote') return models.map(model => ({ source: 'auto', model }));
   const manualUpstreamIds = new Set(manualModels.map(model => model.upstreamModelId));
@@ -182,7 +180,12 @@ const runSavedRefresh = async (input: {
   const repo = getRepo();
   const record = await repo.upstreams.getById(input.upstreamId);
   if (record === null || record.version !== input.version) return { kind: 'superseded' };
-  if (input.mode === 'automatic' && !upstreamRegistry.has(record.kind)) return { kind: 'not-due' };
+  const registration = upstreamRegistry.find(record.kind);
+  if (registration === undefined) {
+    if (input.mode === 'automatic') return { kind: 'not-due' };
+    upstreamRegistry.get(record.kind);
+    return { kind: 'not-due' };
+  }
 
   const requiresNetwork = upstreamRequiresNetworkForModels(record);
   const now = Date.now();
@@ -193,7 +196,7 @@ const runSavedRefresh = async (input: {
     return { kind: 'backoff' };
   }
 
-  const manualModels = getUpstreamRegistration(record.kind).catalogMode !== 'remote'
+  const manualModels = registration.catalogMode !== 'remote'
     ? await repo.upstreamModels.listManualModels(record.id)
     : [];
 
@@ -207,7 +210,7 @@ const runSavedRefresh = async (input: {
       : localOnlyModelsFetcher;
     const runtimeRepo = createUpstreamRuntimeRepo(repo);
     models = await withRedactedCredentialEcho(fetcher, async trackedFetcher =>
-      [...await getUpstreamRegistration(record.kind).getModels(record, {
+      [...await registration.getModels(record, {
         fetcher: trackedFetcher,
         repo: runtimeRepo,
         manualModels,
@@ -256,7 +259,7 @@ export const scheduleUpstreamModelsRefresh = (
   runtimeLocation: string | null,
   scheduler: BackgroundScheduler,
 ): void => {
-  if (!record.enabled || !upstreamRegistry.has(record.kind) || !upstreamRequiresNetworkForModels(record)) return;
+  if (!record.enabled || upstreamRegistry.find(record.kind) === undefined || !upstreamRequiresNetworkForModels(record)) return;
   scheduler(
     refreshModels({ upstreamId: record.id, version: record.version }, runtimeLocation)
       .catch(error => console.error(`[models-refresh] background refresh failed for ${record.id}`, error)),

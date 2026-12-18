@@ -6,17 +6,20 @@ import type { Repo } from '@floway-dev/gateway-repo';
 import type { FileStore } from '@floway-dev/platform';
 
 describe('syncCloudflarePluginsForRequest', () => {
-  const reconcileActivePlugins = vi.fn<PluginManager['reconcileActivePlugins']>(() => Promise.resolve());
-  const syncActivePlugins = vi.fn<PluginManager['syncActivePlugins']>(() => Promise.resolve());
-  const fakeRepo = {} as Pick<Repo, 'plugins' | 'upstreams'>;
+  const withPluginLease = vi.fn(
+    async <T>(
+      _requirements: Readonly<Record<string, readonly string[]>> | undefined,
+      _resolveBindings: () => { readonly repo: Repo; readonly fileStore: FileStore },
+      fn: () => Promise<T>,
+    ): Promise<T> => await fn(),
+  );
+  const fakeRepo = {} as Repo;
   const fakeFileStore = {} as FileStore;
 
   const installFakeManager = (): void => {
-    reconcileActivePlugins.mockClear();
-    syncActivePlugins.mockClear();
+    withPluginLease.mockClear();
     initPluginManager({
-      reconcileActivePlugins,
-      syncActivePlugins,
+      withPluginLease,
     } as unknown as PluginManager);
   };
 
@@ -43,34 +46,34 @@ describe('syncCloudflarePluginsForRequest', () => {
     ['POST', '/api/upstreams/%E0%A4%A/oauth/start'],
   ])('reconciles without activating plugins for %s %s', async (method, path) => {
     installFakeManager();
-    await syncCloudflarePluginsForRequest(
+    const res = await syncCloudflarePluginsForRequest(
       new Request(`https://example.test${path}`, { method }),
       fakeRepo,
       fakeFileStore,
+      () => Promise.resolve('ok'),
     );
 
-    expect(reconcileActivePlugins).toHaveBeenCalledOnce();
-    expect(reconcileActivePlugins).toHaveBeenCalledWith(fakeRepo);
-    expect(syncActivePlugins).not.toHaveBeenCalled();
+    expect(res).toBe('ok');
+    expect(withPluginLease).toHaveBeenCalledOnce();
+    expect(withPluginLease.mock.calls[0]?.[0]).toEqual({});
+    expect(withPluginLease.mock.calls[0]?.[1]()).toEqual({ repo: fakeRepo, fileStore: fakeFileStore });
   });
 
   test.each([
     ['GET', '/api/upstreams/blueprint?kind=acme', 'acme'],
     ['POST', '/api/upstreams/copilot/oauth/device-login/start', 'copilot'],
     ['POST', '/api/upstreams/my%20vendor/actions/ping', 'my vendor'],
-  ])('activates only the targeted kind for %s %s', async (method, path, expectedKind) => {
+  ])('leases only the targeted kind for %s %s', async (method, path, expectedKind) => {
     installFakeManager();
     await syncCloudflarePluginsForRequest(
       new Request(`https://example.test${path}`, { method }),
       fakeRepo,
       fakeFileStore,
+      () => Promise.resolve(undefined),
     );
 
-    expect(syncActivePlugins).toHaveBeenCalledOnce();
-    expect(syncActivePlugins).toHaveBeenCalledWith(fakeRepo, fakeFileStore, {
-      requiredKinds: [expectedKind],
-    });
-    expect(reconcileActivePlugins).not.toHaveBeenCalled();
+    expect(withPluginLease).toHaveBeenCalledOnce();
+    expect(withPluginLease.mock.calls[0]?.[0]).toEqual({ upstreams: [expectedKind] });
   });
 
   test.each([
@@ -78,16 +81,16 @@ describe('syncCloudflarePluginsForRequest', () => {
     ['GET', '/api/export'],
     ['POST', '/api/upstreams/upstream-123/list-models'],
     ['POST', '/v1/chat/completions'],
-  ])('syncs configured upstream kinds for %s %s', async (method, path) => {
+  ])('leases configured upstream kinds for %s %s', async (method, path) => {
     installFakeManager();
     await syncCloudflarePluginsForRequest(
       new Request(`https://example.test${path}`, { method }),
       fakeRepo,
       fakeFileStore,
+      () => Promise.resolve(undefined),
     );
 
-    expect(syncActivePlugins).toHaveBeenCalledOnce();
-    expect(syncActivePlugins).toHaveBeenCalledWith(fakeRepo, fakeFileStore);
-    expect(reconcileActivePlugins).not.toHaveBeenCalled();
+    expect(withPluginLease).toHaveBeenCalledOnce();
+    expect(withPluginLease.mock.calls[0]?.[0]).toBeUndefined();
   });
 });

@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { serve, upgradeWebSocket } from '@hono/node-server';
@@ -65,7 +67,18 @@ const runtimeBindings: GatewayRuntimeBindings = {
 };
 initGatewayRuntimeBindingsResolver(() => runtimeBindings);
 
-initPluginServerLoader(createNodePluginServerLoader(join(platform.filesDir, '.plugins-runtime')));
+const pluginCacheDir = mkdtempSync(join(tmpdir(), 'floway-plugins-'));
+const cleanupPluginCache = (): void => {
+  rmSync(pluginCacheDir, { recursive: true, force: true });
+};
+process.once('exit', cleanupPluginCache);
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    cleanupPluginCache();
+    process.kill(process.pid, signal);
+  });
+}
+initPluginServerLoader(createNodePluginServerLoader(pluginCacheDir));
 
 const app = createApp();
 await getPluginManager().loadAllEnabled(repo, platform.fileStore);

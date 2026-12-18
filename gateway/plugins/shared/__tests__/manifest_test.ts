@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'vitest';
+import { z } from 'zod';
 
 import {
   HOST_CONTRACT_EPOCH,
   isValidPluginArchivePath,
   parsePluginManifest,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginMetadataFields,
+  readUnsupportedManifestSchemaVersion,
 } from '../src/index.ts';
 
 const validManifest = () => ({
@@ -111,5 +114,52 @@ describe('parsePluginManifest', () => {
       ...validManifest(),
       web: { entry: 'web/index.mjs', locales: { en: 'web\\en.json' } },
     })).toThrow();
+  });
+
+  test('rejects server.entry overlapping with declared web entry, styles, or locales', () => {
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      server: { entry: 'web/index.mjs' },
+    })).toThrow(/Server entry path must not overlap with declared web assets/);
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      server: { entry: 'web/styles.css' },
+    })).toThrow(/Server entry path must not overlap with declared web assets/);
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      server: { entry: 'web/locales/en.json' },
+    })).toThrow(/Server entry path must not overlap with declared web assets/);
+  });
+
+  test('composes pluginMetadataFields cleanly and rejects unknown contribution keys', () => {
+    const customSchema = z.object({ ...pluginMetadataFields }).strict();
+    const parsed = customSchema.parse({
+      id: 'acme.custom-plugin',
+      name: 'Acme',
+      version: '0.1.0',
+      contributions: { upstreams: [{ kind: 'acme-ai', displayName: 'Acme AI' }] },
+    });
+    expect(parsed.id).toBe('acme.custom-plugin');
+    expect(() => customSchema.parse({
+      id: 'acme.custom-plugin',
+      name: 'Acme',
+      version: '0.1.0',
+      contributions: { upstream: [] },
+    })).toThrow();
+  });
+});
+
+describe('readUnsupportedManifestSchemaVersion', () => {
+  test('returns null for current version or non-manifest inputs and stringifies unsupported versions including undefined', () => {
+    expect(readUnsupportedManifestSchemaVersion(null)).toBeNull();
+    expect(readUnsupportedManifestSchemaVersion([])).toBeNull();
+    expect(readUnsupportedManifestSchemaVersion({})).toBeNull();
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION })).toBeNull();
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: undefined })).toBe('undefined');
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: null })).toBe('null');
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: 2 })).toBe('2');
+    expect(readUnsupportedManifestSchemaVersion({ schemaVersion: '1' })).toBe('"1"');
   });
 });

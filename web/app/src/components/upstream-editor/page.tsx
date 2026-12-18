@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { api, callApi } from '../../api/client';
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { upstreamWebRegistry } from '../../upstreams';
+import { useUpstreamWebRegistration } from '../../upstreams';
 import { UpstreamConfigSidebar } from './config-sidebar';
 import {
   canFetchModelCatalog,
@@ -49,6 +49,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
   const rewrite = useEntryRewrite();
   const toasts = useOutcomeToasts();
   const [record, setRecord] = useState(data.record);
+  const registration = useUpstreamWebRegistration(record.kind);
   const editLevel = data.editLevel;
   // View-only access is a read of the record's configuration, not an edit at
   // level `off`; the editor has to withdraw every mutation control either way.
@@ -91,8 +92,8 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     if (values.modelPrefix && !modelPrefixIsValid(values.modelPrefix.prefix)) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.prefixInvalid', path: ['modelPrefix'] });
     if (values.modelPrefix?.addressable.length === 0) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.prefix', path: ['modelPrefix'] });
     if (!modelsAreValid(values.manualModels, record.kind)) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.models', path: ['manualModels'] });
-    upstreamWebRegistry.get(record.kind).validateForm?.(values, data.mode, ctx);
-  }), [data.mode, record.kind]);
+    registration?.validateForm?.(values, data.mode, ctx);
+  }), [data.mode, record.kind, registration]);
   const form = useForm<UpstreamEditorValues>({
     defaultValues: initialValues,
     mode: 'onBlur',
@@ -142,7 +143,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
   }, [hasUnsavedChanges]);
 
   const manualModelsDirty = Boolean(formState.dirtyFields.manualModels);
-  const manualOverridesShadowAuto = upstreamWebRegistry.get(record.kind).manualOverridesShadowAuto?.(record.config) === true;
+  const manualOverridesShadowAuto = registration?.manualOverridesShadowAuto?.(record.config) === true;
   const discoveryInputsDirty = hasUnsavedDiscoveryInputs(formState.dirtyFields)
     || (manualOverridesShadowAuto && manualModelsDirty);
   const oauth = isOAuthUpstream(record);

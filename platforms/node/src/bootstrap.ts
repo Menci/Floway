@@ -50,7 +50,6 @@ export const bootstrapNodePlatform = () => {
   initDumpBroker(dumpBroker);
   return {
     db,
-    filesDir,
     fileStore,
     imageProcessor,
     externalResourceFetcher,

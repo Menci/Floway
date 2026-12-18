@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parse, type ParseError } from 'jsonc-parser';
 
-import { findWranglerConfigMismatches } from '../tools/src/wrangler-config-compare.ts';
+import { findWranglerConfigMismatches } from '../tools/repo/src/wrangler-config-compare.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const EXAMPLE_PATH = resolve(ROOT, 'wrangler.example.jsonc');

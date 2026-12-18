@@ -14,7 +14,7 @@ export const initUpstreamWebRuntime = (runtime: UpstreamWebRuntime): void => {
   currentRuntime = runtime;
 };
 
-export const getUpstreamWebRuntime = (): UpstreamWebRuntime => {
+const getUpstreamWebRuntime = (): UpstreamWebRuntime => {
   if (currentRuntime === null) {
     throw new Error('Upstream web runtime is not initialized — call initUpstreamWebRuntime() first');
   }

@@ -1,8 +1,6 @@
 import {
   ArrowDownload24Regular,
   Delete24Regular,
-  DismissCircle24Regular,
-  ErrorCircle24Regular,
   Info24Regular,
   PuzzlePiece24Regular,
   PuzzlePieceRegular,
@@ -10,22 +8,23 @@ import {
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
-import { api, callApi } from '../../api/client';
 import { useTranslation } from '../../i18n/translation';
 import { mergePluginDiagnostics, useWebPluginClientState } from '../../plugins/client-state';
-import { formatDiagnosticsSummary, PluginDiagnosticsList } from '../../plugins/diagnostics-list';
-import { syncWebPlugins } from '../../plugins/loader';
 import {
-  downloadPluginArchive,
-  reloadPlugins,
-  usePluginsDataStore,
-} from './data-store';
+  downloadPlugin,
+  togglePluginEnabled,
+  uninstallPlugin,
+  type PluginActionContext,
+} from './actions';
+import { usePluginsDataStore } from './data-store';
+import { PluginIssuesExpander } from './issues-expander';
 import {
   describePluginIssue,
+  pluginIssueTone,
   pluginProvidesText,
   pluginUsedBySummary,
-  sortPluginsByName,
 } from './status';
+import { usePluginSharedStyles } from './styles';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import { pageNavigation, slideBackNavigation } from '@floway-dev/web-lib';
 import {
@@ -54,15 +53,6 @@ const {
 } = fluentComponents;
 
 const useStyles = makeStyles({
-  disabledIcon: {
-    color: 'var(--winui-text-fill-secondary)',
-  },
-  criticalIcon: {
-    color: 'var(--winui-system-fill-critical)',
-  },
-  cautionIcon: {
-    color: 'var(--winui-system-fill-caution)',
-  },
   inlineLink: {
     color: 'var(--winui-accent-text-fill-primary)',
     textDecorationLine: 'none',
@@ -79,6 +69,7 @@ export function PluginDetailPage({
 }) {
   const { t } = useTranslation();
   const styles = useStyles();
+  const sharedStyles = usePluginSharedStyles();
   const navigate = useNavigate();
   const toasts = useOutcomeToasts();
   const clientState = useWebPluginClientState();
@@ -88,9 +79,6 @@ export function PluginDetailPage({
   const pickerHasScroll = usePluginsDataStore(state => state.pickerHasScroll);
   const setPickerQuery = usePluginsDataStore(state => state.setPickerQuery);
   const setPickerScrollTop = usePluginsDataStore(state => state.setPickerScrollTop);
-  const patchPluginLocal = usePluginsDataStore(state => state.patchPluginLocal);
-  const upsertPluginLocal = usePluginsDataStore(state => state.upsertPluginLocal);
-  const removePluginLocal = usePluginsDataStore(state => state.removePluginLocal);
   const setStoreError = usePluginsDataStore(state => state.setError);
 
   const [busy, setBusy] = useState(false);
@@ -101,7 +89,6 @@ export function PluginDetailPage({
   const clientEntry = clientState.plugins[plugin.id];
   const issue = describePluginIssue(plugin, clientEntry?.status, t);
   const diagnostics = mergePluginDiagnostics(plugin.diagnostics, clientEntry?.diagnostics ?? []);
-  const hasDiagnosticError = diagnostics.some(item => item.severity === 'error');
   const provides = pluginProvidesText(plugin);
   const usedBy = pluginUsedBySummary(plugin, t);
   const inUse = plugin.inUse.length > 0;
@@ -109,16 +96,16 @@ export function PluginDetailPage({
   const description = plugin.manifest?.description?.trim() ?? '';
 
   const switcherItems = useMemo(() => {
-    const source = sortPluginsByName(storedPlugins ?? [plugin]);
+    const source = storedPlugins ?? [plugin];
     return source.map(item => {
+      const tone = item.enabled ? pluginIssueTone(item, clientState.plugins[item.id]?.status) : null;
       const iconCls = !item.enabled
-        ? styles.disabledIcon
-        : (() => {
-            const itemIssue = describePluginIssue(item, clientState.plugins[item.id]?.status, t);
-            if (itemIssue?.tone === 'critical') return styles.criticalIcon;
-            if (itemIssue?.tone === 'caution') return styles.cautionIcon;
-            return undefined;
-          })();
+        ? sharedStyles.disabledIcon
+        : tone === 'critical'
+          ? sharedStyles.criticalIcon
+          : tone === 'caution'
+            ? sharedStyles.cautionIcon
+            : undefined;
       return {
         id: item.id,
         label: item.name,
@@ -127,68 +114,34 @@ export function PluginDetailPage({
           : <PuzzlePieceRegular />,
       };
     });
-  }, [clientState.plugins, plugin, storedPlugins, styles.cautionIcon, styles.criticalIcon, styles.disabledIcon, t]);
+  }, [clientState.plugins, plugin, sharedStyles.cautionIcon, sharedStyles.criticalIcon, sharedStyles.disabledIcon, storedPlugins]);
+
+  const actionContext: PluginActionContext = {
+    isBusy: () => busy,
+    setBusy: (_id, nextBusy) => setBusy(nextBusy),
+    onError: setError,
+    onStoreError: setStoreError,
+    t,
+    toasts,
+  };
 
   const handleSwitchPlugin = (item: { id: string }) => {
     if (item.id === plugin.id) return;
     void navigate(`/dashboard/admin/plugins/${encodeURIComponent(item.id)}`, pageNavigation);
   };
 
-  const handleToggleEnabled = async (enabled: boolean) => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    patchPluginLocal(plugin.id, { enabled });
-    const handle = toasts.start(t('plugins.toast.toggle.pending', { name: plugin.name }));
-    const result = await callApi(() => api.api.plugins[':id'].$patch({
-      param: { id: plugin.id },
-      json: { enabled },
-    }));
-    if (result.error) {
-      handle.settle();
-      patchPluginLocal(plugin.id, { enabled: plugin.enabled });
-      setError(result.error.message);
-      setBusy(false);
-      return;
-    }
-    await syncWebPlugins();
-    const refreshed = await reloadPlugins();
-    if (refreshed.error !== null) {
-      upsertPluginLocal(result.data);
-      setError(refreshed.error);
-    }
-    setBusy(false);
-    handle.succeed(t(enabled ? 'plugins.toast.toggle.enabled' : 'plugins.toast.toggle.disabled', { name: plugin.name }));
-  };
+  const handleToggleEnabled = (enabled: boolean) =>
+    togglePluginEnabled(plugin, enabled, actionContext);
 
-  const handleDownload = async () => {
-    if (busy) return;
-    setError(null);
-    const downloadError = await downloadPluginArchive(plugin);
-    if (downloadError !== null) {
-      setError(downloadError);
-    }
-  };
+  const handleDownload = () => downloadPlugin(plugin, actionContext);
 
   const handleUninstall = async (): Promise<string | null> => {
-    setBusy(true);
-    const handle = toasts.start(t('plugins.toast.uninstall.pending', { name: plugin.name }));
-    const result = await callApi(() => api.api.plugins[':id'].$delete({ param: { id: plugin.id } }));
-    if (result.error) {
-      handle.settle();
-      setBusy(false);
-      return result.error.message;
+    const outcome = await uninstallPlugin(plugin, actionContext);
+    if (outcome.status === 'ok') {
+      void navigate('/dashboard/admin/plugins', slideBackNavigation);
+      return null;
     }
-    await syncWebPlugins();
-    const refreshed = await reloadPlugins();
-    if (refreshed.error !== null) {
-      removePluginLocal(plugin.id);
-      setStoreError(refreshed.error);
-    }
-    setBusy(false);
-    handle.succeed(t('plugins.toast.uninstall.success', { name: plugin.name }));
-    void navigate('/dashboard/admin/plugins', slideBackNavigation);
-    return null;
+    return outcome.status === 'error' ? outcome.error : null;
   };
 
   return (
@@ -289,13 +242,21 @@ export function PluginDetailPage({
               ) : (
                 <div className="flex flex-wrap justify-end gap-x-3 gap-y-1">
                   {plugin.inUse.map(ref => (
-                    <Link
-                      className={styles.inlineLink}
-                      key={ref.upstreamId}
-                      to={`/dashboard/providers/upstreams/${encodeURIComponent(ref.upstreamId)}`}
-                    >
-                      {ref.upstreamName}
-                    </Link>
+                    ref.contributionType === 'upstreams' || ref.contributionType === 'upstream'
+                      ? (
+                          <Link
+                            className={styles.inlineLink}
+                            key={`${ref.contributionType}:${ref.resourceId}`}
+                            to={`/dashboard/providers/upstreams/${encodeURIComponent(ref.resourceId)}`}
+                          >
+                            {ref.resourceName}
+                          </Link>
+                        )
+                      : (
+                          <Text className="text-fui-fg2" key={`${ref.contributionType}:${ref.resourceId}`} size={300}>
+                            {ref.resourceName}
+                          </Text>
+                        )
                   ))}
                 </div>
               )
@@ -304,17 +265,7 @@ export function PluginDetailPage({
           />
         </SettingsExpander>
 
-        {diagnostics.length > 0 && (
-          <SettingsExpander
-            contentFlush
-            defaultOpen
-            description={formatDiagnosticsSummary(diagnostics, t)}
-            header={t('plugins.detail.issues')}
-            icon={hasDiagnosticError ? <DismissCircle24Regular /> : <ErrorCircle24Regular />}
-          >
-            <PluginDiagnosticsList diagnostics={diagnostics} />
-          </SettingsExpander>
-        )}
+        <PluginIssuesExpander diagnostics={diagnostics} />
 
         <div className={SETTINGS_SECTION_HEADER_CLASS}>
           <SectionHeader level={4} title={t('plugins.detail.sectionActions')} />
@@ -332,7 +283,7 @@ export function PluginDetailPage({
             description={inUse && usedBy ? t('plugins.detail.uninstallUsedBy', { upstreams: usedBy }) : undefined}
             header={t(inUse ? 'plugins.actions.uninstallInUse' : 'plugins.actions.uninstall')}
             icon={<Delete24Regular />}
-            iconClassName={inUse ? styles.disabledIcon : undefined}
+            iconClassName={inUse ? sharedStyles.disabledIcon : undefined}
             onClick={inUse || busy ? undefined : () => setDeleteOpen(true)}
           />
           <ConfirmFlyoutPopover

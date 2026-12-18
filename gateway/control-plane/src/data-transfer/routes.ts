@@ -9,9 +9,8 @@
 // with the same care as a DB backup.
 
 import { EXPORT_VERSION, type exportQuery, type importBody } from '../schemas.ts';
-import { isRecord } from '../shared/field-validators.ts';
 import { saveUpstreams } from '../shared/save-upstreams.ts';
-import { serializeUpstreamFull } from '../upstreams/serialize.ts';
+import { serializeUpstreamForExport } from '../upstreams/serialize.ts';
 import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
 import type {
@@ -21,10 +20,9 @@ import type {
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
-import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { groupNameKey, getRepo } from '@floway-dev/gateway-repo';
 import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
-import { backgroundSchedulerFromContext, type CtxWithJson, type CtxWithQuery, gatewayRuntimeBindingsFromContext, getRuntimeLocation } from '@floway-dev/gateway-runtime';
+import { backgroundSchedulerFromContext, type CtxWithJson, type CtxWithQuery, getRuntimeLocation } from '@floway-dev/gateway-runtime';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigDefault, parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
 import { DIRECT_FALLBACK_IDS, type UpstreamRecord } from '@floway-dev/upstream';
@@ -119,7 +117,6 @@ const normalizeUpstreamOrder = (upstreams: readonly ImportedUpstream[]): Importe
 
 export const createDataTransferRoutes = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
-  pluginManager?: PluginManager,
 ) => {
   const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
     const repo = getRepo();
@@ -144,7 +141,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     ]);
 
     const manualModelsByUpstream = await repo.upstreamModels.listManualModelsByUpstreams(
-      upstreams.filter(u => registry.has(u.kind) && registry.get(u.kind).validateManualModels !== undefined).map(u => u.id),
+      upstreams.map(u => u.id),
     );
 
     const payload: ExportPayload<FullSerializedForUpstreams<Registrations>> = {
@@ -156,7 +153,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
         groups: groups.map(group => ({ ...group, memberIds: memberships.get(group.id) ?? [] })),
         accessRecords: accessRecords.map(({ principal, scope, sortOrder, values }) => ({ principal, scope, sortOrder, values })),
         apiKeys,
-        upstreams: upstreams.map(upstream => serializeUpstreamFull(registry, upstream, manualModelsByUpstream.get(upstream.id) ?? [])),
+        upstreams: upstreams.map(upstream => serializeUpstreamForExport(registry, upstream, manualModelsByUpstream.get(upstream.id) ?? [])),
         proxies: proxies.map(proxy => ({ id: proxy.id, name: proxy.name, url: proxy.url, dial_timeout_seconds: proxy.dialTimeoutSeconds })),
         usage,
         searchUsage: webSearchUsage,
@@ -174,16 +171,6 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
   const importData = async (c: CtxWithJson<typeof importBody>) => {
     const { mode, data: rawData } = c.req.valid('json');
-    if (pluginManager !== undefined && isRecord(rawData) && Array.isArray(rawData.upstreams)) {
-      const importedKinds = [
-        ...new Set(
-          rawData.upstreams
-            .map(entry => (isRecord(entry) && typeof entry.kind === 'string' ? entry.kind : null))
-            .filter((kind): kind is string => kind !== null),
-        ),
-      ];
-      await pluginManager.ensureKindsActive(importedKinds, () => gatewayRuntimeBindingsFromContext(c));
-    }
     const parsed = parseImportData(rawData, registry);
     if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
     const { users, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, clientSettings } = parsed.data;

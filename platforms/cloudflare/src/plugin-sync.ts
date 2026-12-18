@@ -13,18 +13,21 @@ const RECONCILE_ONLY_EXACT_PATHS = new Set([
 
 const UPSTREAM_ACTION_PATH_PATTERN = /^\/api\/upstreams\/([^/]+)\/.+$/;
 
-// Reconciles active plugins against D1 and narrows activation by request path
-// (reconcile-only on non-upstream routes, single-kind on blueprint/action
-// routes, and configured upstream kinds otherwise) to stay within the 128 MB
-// Workers per-isolate memory limit.
+// Reconciles active plugins against D1 and leases only the plugins needed by
+// the request path (reconcile-only on non-upstream routes, single-kind on
+// blueprint/action routes, and configured upstream kinds otherwise) to stay
+// within the 128 MB Workers per-isolate memory limit.
 // https://developers.cloudflare.com/workers/platform/limits/#memory
-export const syncCloudflarePluginsForRequest = async (
+export const syncCloudflarePluginsForRequest = async <T>(
   req: Request,
-  repo: Pick<Repo, 'plugins' | 'upstreams'>,
+  repo: Repo,
   fileStore: FileStore,
-): Promise<void> => {
+  run: () => Promise<T> | T,
+): Promise<T> => {
   const url = new URL(req.url);
   const { pathname } = url;
+  const resolveBindings = () => ({ repo, fileStore });
+  const runAsync = async (): Promise<T> => await run();
 
   if (
     RECONCILE_ONLY_EXACT_PATHS.has(pathname)
@@ -33,18 +36,16 @@ export const syncCloudflarePluginsForRequest = async (
     || pathname.startsWith('/api/keys/')
     || (req.method === 'POST' && (pathname === '/api/upstreams' || pathname === '/api/import'))
   ) {
-    await getPluginManager().reconcileActivePlugins(repo);
-    return;
+    return await getPluginManager().withPluginLease({}, resolveBindings, runAsync);
   }
 
   if (pathname === '/api/upstreams/blueprint') {
     const kind = url.searchParams.get('kind');
-    if (kind) {
-      await getPluginManager().syncActivePlugins(repo, fileStore, { requiredKinds: [kind] });
-    } else {
-      await getPluginManager().reconcileActivePlugins(repo);
-    }
-    return;
+    return await getPluginManager().withPluginLease(
+      kind ? { upstreams: [kind] } : {},
+      resolveBindings,
+      runAsync,
+    );
   }
 
   const actionMatch = UPSTREAM_ACTION_PATH_PATTERN.exec(pathname);
@@ -53,12 +54,10 @@ export const syncCloudflarePluginsForRequest = async (
     try {
       kind = decodeURIComponent(actionMatch[1]!);
     } catch {
-      await getPluginManager().reconcileActivePlugins(repo);
-      return;
+      return await getPluginManager().withPluginLease({}, resolveBindings, runAsync);
     }
-    await getPluginManager().syncActivePlugins(repo, fileStore, { requiredKinds: [kind] });
-    return;
+    return await getPluginManager().withPluginLease({ upstreams: [kind] }, resolveBindings, runAsync);
   }
 
-  await getPluginManager().syncActivePlugins(repo, fileStore);
+  return await getPluginManager().withPluginLease(undefined, resolveBindings, runAsync);
 };
