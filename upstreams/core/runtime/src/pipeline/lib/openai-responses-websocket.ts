@@ -11,7 +11,6 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 
 // RFC 6455 handshake, HTTP hop-by-hop, and representation/framing headers from
 // the 101 upgrade response that must not leak onto the turn response head.
@@ -67,14 +66,9 @@ const inferErrorStatusFromCode = (code: string | null): number | null => {
   return null;
 };
 
-export const parsePreStreamErrorFrame = (
+export const parsePreStreamErrorHead = (
   parsed: Record<string, unknown>,
-  rawText: string,
-): {
-  readonly head: HttpResponseHead;
-  readonly body: BufferedHttpBody;
-  readonly captureText: string;
-} => {
+): HttpResponseHead => {
   const nestedError = isJsonObject(parsed.error) ? parsed.error : null;
   const code = typeof nestedError?.code === 'string'
     ? nestedError.code
@@ -97,27 +91,7 @@ export const parsePreStreamErrorFrame = (
   ];
   const headers: HttpHeaders = setHeader(rawHeaders, 'content-type', 'application/json');
 
-  let normalizedObject: Record<string, unknown> = parsed;
-  let captureText = rawText;
-  if (nestedError !== null && typeof nestedError.message !== 'string') {
-    normalizedObject = {
-      ...parsed,
-      error: { ...nestedError, message: code ?? 'WebSocket request failed' },
-    };
-    captureText = JSON.stringify(normalizedObject);
-  } else if (nestedError === null && typeof parsed.message !== 'string') {
-    normalizedObject = {
-      ...parsed,
-      message: code ?? 'WebSocket request failed',
-    };
-    captureText = JSON.stringify(normalizedObject);
-  }
-
-  return {
-    head: { status, headers },
-    body: { kind: 'json', value: normalizedObject },
-    captureText,
-  };
+  return { status, headers };
 };
 
 export const handshakeHeadersForFirstTurn = (responseHeaders: HttpHeaderLines): HttpHeaders => {

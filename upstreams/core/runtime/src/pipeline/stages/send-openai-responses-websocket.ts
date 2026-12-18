@@ -25,7 +25,7 @@ import {
   extractUpstreamResponseId,
   handshakeHeadersForFirstTurn,
   parseJsonObjectFrame,
-  parsePreStreamErrorFrame,
+  parsePreStreamErrorHead,
 } from '../lib/openai-responses-websocket.ts';
 import {
   decodeProtocolErrorBody,
@@ -687,20 +687,20 @@ export const createSendOpenAIResponsesWebSocketStage = <
 
           if (parsed.type === 'error') {
             releaseReader();
-            const errorFrame = parsePreStreamErrorFrame(parsed, message.text);
+            const errorHead = parsePreStreamErrorHead(parsed);
             // A 401 error on an open socket invalidates the authenticated
             // handshake; tear down the socket so an outer 401 refresh retry
             // reconnects with the refreshed Authorization header.
-            if (errorFrame.head.status === 401) {
+            if (errorHead.status === 401) {
               await handle.discard('upstream websocket returned 401');
             }
             if (recorder !== undefined) {
-              recorder.recordResponse(errorFrame.head);
-              recorder.recordChunk(utf8Encoder.encode(errorFrame.captureText));
+              recorder.recordResponse(errorHead);
+              recorder.recordChunk(utf8Encoder.encode(message.text));
               recorder.finish();
             }
             return {
-              response: decodeProtocolErrorBody('openaiResponses', errorFrame.head, errorFrame.body),
+              response: decodeProtocolErrorBody('openaiResponses', errorHead, { kind: 'json', value: parsed }),
               'outbound.dialStartedAt': dialStartedAt,
             };
           }

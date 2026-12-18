@@ -310,6 +310,44 @@ describe('createSendOpenAIResponsesWebSocketStage', () => {
     expect(fake.connection.isOpen).toBe(true);
     expect(discarded).toBe(0);
 
+    const rawFrameText = JSON.stringify({
+      type: 'error',
+      status: 400,
+      error: { code: 'nonstandard_no_message' },
+    });
+    const rawCapturedChunks: string[] = [];
+    fake.pushText(rawFrameText);
+    const resRaw = await runPipeline(
+      pipeline,
+      baseReq,
+      stubUpstreamServices({
+        ws: createStubWsService(async () => makeHandle(fake, {
+          reused: true,
+          onDiscard: () => { discarded++; },
+        })),
+        http: {
+          fetcher: () => { throw new Error('unused'); },
+          capture: () => ({
+            recordResponse: () => {},
+            recordChunk: chunk => { rawCapturedChunks.push(new TextDecoder().decode(chunk)); },
+            finish: () => {},
+            cancel: () => {},
+            fail: () => {},
+          }),
+        },
+      }),
+    );
+    const opResRaw = resRaw.response.response;
+    expect(opResRaw.ok).toBe(false);
+    if (!opResRaw.ok) {
+      expect(opResRaw.error.kind).toBe('raw');
+      if (opResRaw.error.kind === 'raw') {
+        expect(opResRaw.error.head.status).toBe(400);
+        expect(opResRaw.error.body).toEqual({ kind: 'json', value: JSON.parse(rawFrameText) });
+      }
+    }
+    expect(rawCapturedChunks).toEqual([rawFrameText]);
+
     fake.pushText(JSON.stringify({
       type: 'error',
       status: 401,
