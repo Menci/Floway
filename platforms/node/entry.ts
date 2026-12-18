@@ -36,11 +36,12 @@ const port = Number(getEnvOptional('PORT', '8788'));
 const scheduledRuntimeLocation = getEnvOptional('RUNTIME_LOCATION', 'LOCAL').toUpperCase() || 'LOCAL';
 const hostname = getEnvOptional('HOST', '127.0.0.1');
 
-// Passwordless admin login is a dev-only shortcut (empty ADMIN_KEY on a
-// local instance grants seed-admin access). Refuse to boot the Node
-// target under NODE_ENV=production without ADMIN_KEY so misconfiguration
-// surfaces at start, not at first login. The Cloudflare side gates the
-// same combination per-request via isProductionRequest.
+// Passwordless admin auth is a dev-only shortcut (empty ADMIN_KEY on a
+// local instance grants seed-admin access via POST /auth/login or
+// x-floway-admin-key). Fail at Node startup so a missing production
+// ADMIN_KEY surfaces at boot before the first admin auth request;
+// Cloudflare enforces the same guard per-request in
+// resolveAuthenticatedAdminKey.
 if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_KEY) {
   console.error('FATAL: NODE_ENV=production requires ADMIN_KEY. Passwordless admin login is only allowed on dev instances.');
   process.exit(1);

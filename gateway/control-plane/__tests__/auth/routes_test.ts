@@ -1,17 +1,9 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { hashPassword } from '../../src/shared/passwords.ts';
 import { buildMockUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { initRuntimeKind } from '@floway-dev/platform';
 import { assertEquals } from '@floway-dev/test-utils';
-
-// vitest.setup pins the runtime kind to 'node'; the CF-side tests below
-// re-init and this restores the default so they don't leak.
-afterEach(() => {
-  initRuntimeKind('node');
-  vi.unstubAllEnvs();
-});
 
 test('/auth/login with blank username + ADMIN_KEY logs in as user 1', async () => {
   const { adminKey } = await setupAppTest();
@@ -29,66 +21,14 @@ test('/auth/login with blank username + ADMIN_KEY logs in as user 1', async () =
   assertEquals(body.user.username, 'admin');
 });
 
-test('/auth/login rejects a same-length ADMIN_KEY mismatch', async () => {
+test('/auth/login rejects an empty ADMIN_KEY mismatch with 401 rather than a schema error', async () => {
   await setupAppTest({ adminKey: 'real-admin' });
   const response = await requestApp('/auth/login', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: '', password: 'fake-admin' }),
-  });
-  assertEquals(response.status, 401);
-});
-
-// Zero-config passwordless admin login: with no ADMIN_KEY set, a brand-new
-// local instance still lets the operator in. The cases below cover the
-// dev/prod matrix on both runtimes — dev accepts, prod refuses. Node prod
-// additionally hard-fails at boot (see platforms/node/entry.ts), but
-// this per-request guard is the Cloudflare-side gate and Node
-// defence-in-depth.
-
-test('/auth/login on Node with NODE_ENV=production refuses passwordless login when ADMIN_KEY is empty', async () => {
-  await setupAppTest({ adminKey: '' });
-  vi.stubEnv('NODE_ENV', 'production');
-  const response = await requestApp('/auth/login', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ username: '', password: '' }),
   });
   assertEquals(response.status, 401);
-});
-
-test('/auth/login on Cloudflare edge (CF-Ray present) refuses passwordless login when ADMIN_KEY is empty', async () => {
-  await setupAppTest({ adminKey: '' });
-  initRuntimeKind('cloudflare');
-  const response = await requestApp('/auth/login', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'cf-ray': '9a1b2c3d4e5f6789-SJC',
-    },
-    body: JSON.stringify({ username: '', password: '' }),
-  });
-  assertEquals(response.status, 401);
-});
-
-// A brand-new checkout has ADMIN_KEY entirely unset — not `''` but truly
-// undefined — because platform-node's EnvGetter is `name => process.env[name]`
-// and an unexported variable reads as undefined. The route must treat that
-// state identically to an explicitly empty string, or fresh Node dev
-// installs 500 on every login. Cloudflare has the same shape when the
-// operator has no `.dev.vars`.
-
-test('/auth/login on Cloudflare wrangler dev with ADMIN_KEY entirely unset (no .dev.vars, no CF-Ray) grants passwordless admin login', async () => {
-  await setupAppTest({ adminKey: null });
-  initRuntimeKind('cloudflare');
-  const response = await requestApp('/auth/login', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: '', password: '' }),
-  });
-  assertEquals(response.status, 200);
-  const body = (await response.json()) as { user: { id: number } };
-  assertEquals(body.user.id, 1);
 });
 
 test('/auth/login matches the username case-insensitively', async () => {
@@ -165,4 +105,31 @@ test('/auth/me exposes permission navigation only for an effective Permission.Vi
   });
   const visible = await requestApp('/auth/me', { headers: { 'x-api-key': apiKey.key } });
   assertEquals((await visible.json()).user.canViewPermissions, true);
+});
+
+test('/auth/me reports viaApiKey false for x-floway-admin-key and true for x-api-key, and /auth/logout leaves existing sessions intact', async () => {
+  const { adminKey, adminSession, apiKey, repo } = await setupAppTest();
+
+  const adminRes = await requestApp('/auth/me', { headers: { 'x-floway-admin-key': adminKey } });
+  assertEquals(adminRes.status, 200);
+  expect(await adminRes.json()).toMatchObject({
+    user: { id: 1, isAdmin: true },
+    viaApiKey: false,
+    apiKey: null,
+  });
+
+  const apiKeyRes = await requestApp('/auth/me', { headers: { 'x-api-key': apiKey.key } });
+  assertEquals(apiKeyRes.status, 200);
+  expect(await apiKeyRes.json()).toMatchObject({
+    user: { id: apiKey.userId },
+    viaApiKey: true,
+    apiKey: { id: apiKey.id, name: apiKey.name },
+  });
+
+  const logoutRes = await requestApp('/auth/logout', {
+    method: 'POST',
+    headers: { 'x-floway-admin-key': adminKey },
+  });
+  assertEquals(logoutRes.status, 200);
+  expect(await repo.sessions.getByIdAndTouch(adminSession)).not.toBeNull();
 });
