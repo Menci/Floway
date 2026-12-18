@@ -23,7 +23,6 @@ import { readHttpResponseStage } from '../src/pipeline/stages/read-http-response
 import { sendHttpStage } from '../src/pipeline/stages/send-http.ts';
 import {
   upstreamRegistry,
-  type UpstreamCatalogMode,
   type UpstreamRegistration,
 } from '../src/registry.ts';
 import { STUB_UPSTREAM_OPTIONS } from './testing.ts';
@@ -46,6 +45,7 @@ import {
   requireDecisionTarget,
   requireRerankTarget,
   resolveEffectiveOptions,
+  type UpstreamCatalogMode,
   type UpstreamKind,
   type UpstreamModel,
   type UpstreamModelConfig,

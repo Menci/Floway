@@ -33,7 +33,6 @@ import {
 } from '@floway-dev/pricing';
 import { parseProxyUri } from '@floway-dev/proxy-shared';
 import {
-  ALL_UPSTREAM_KINDS,
   isDirectFallbackId,
   normalizeProxyFallbackList,
   normalizeUpstreamHue,
@@ -137,7 +136,6 @@ const proxyFallbackListSchema = z.array(proxyFallbackEntrySchema, { error: 'prox
   .optional()
   .transform((value): ProxyFallbackEntry[] => normalizeProxyFallbackList(value ?? []));
 
-const upstreamKindSchema = z.enum(ALL_UPSTREAM_KINDS, { error: `kind must be one of ${ALL_UPSTREAM_KINDS.join(', ')}` });
 const finiteSortOrderSchema = z.number({ error: 'sort_order must be a finite number' })
   .finite({ error: 'sort_order must be a finite number' });
 
@@ -154,7 +152,10 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
   if (hasOwn(wire, 'flag_overrides')) {
     throw new Error("legacy 'flag_overrides' field is no longer supported; re-export from the current deployment");
   }
-  const kind = parseValue(upstreamKindSchema, wire.kind);
+  if (typeof wire.kind !== 'string' || !registry.has(wire.kind)) {
+    throw new Error(`kind must be one of ${registry.kinds().join(', ')}`);
+  }
+  const kind = wire.kind;
   const registration = registry.get(kind);
   const enabled = parseValue(z.boolean({ error: 'enabled must be a boolean' }), wire.enabled);
   const sortOrder = Math.floor(parseValue(finiteSortOrderSchema, wire.sort_order));

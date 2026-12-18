@@ -124,8 +124,7 @@ export const resolveUsagePricing = (
   case 'claude-code':
     return staticResolution(pricingForClaudeCodePublicModelId(model), 'upstream:claude-code');
   default:
-    kind satisfies never;
-    throw new Error(`Unhandled upstream kind: ${kind as string}`);
+    throw new Error(`Unhandled upstream kind: ${kind}`);
   }
 };
 

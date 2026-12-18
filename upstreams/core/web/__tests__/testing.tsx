@@ -175,6 +175,7 @@ export const createMockUpstreamWebRegistration = <Kind extends UpstreamKind>(
   overrides: Partial<AnyUpstreamWebRegistration> = {},
 ): AnyUpstreamWebRegistration => ({
   kind,
+  catalogMode: 'hybrid',
   defaultName: `Mock ${kind}`,
   displayName: `Mock ${kind}`,
   icon: { kind: 'component', Component: ServerRegular },

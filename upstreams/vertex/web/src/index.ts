@@ -7,6 +7,7 @@ import { defineUpstreamWebRegistration } from '@floway-dev/upstream-web';
 
 export const vertexWebRegistration = defineUpstreamWebRegistration<VertexDashboardUpstreamRecord>()({
   kind: 'vertex',
+  catalogMode: 'local-manual',
   defaultName: 'Vertex AI',
   displayName: 'Vertex AI',
   icon: { kind: 'svg', url: vertexIconUrl, maskSize: '80% 80%' },

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { createAliasBody } from '../src/schemas.ts';
+import { createAliasBody, updateUpstreamBody } from '../src/schemas.ts';
 import { createUpstreamBody } from './test-utils/app.ts';
 
 const baseLocalManual = {
@@ -96,4 +96,9 @@ test('createUpstreamBody rejects unregistered kinds and missing required registr
   expect(createUpstreamBody.safeParse(valid).success).toBe(true);
   expect(createUpstreamBody.safeParse({ ...valid, config: { apiKey: '' } }).success).toBe(false);
   expect(createUpstreamBody.safeParse({ ...valid, kind: 'unregistered' }).success).toBe(false);
+});
+
+test('updateUpstreamBody validates open upstream kind slugs', () => {
+  expect(updateUpstreamBody.safeParse({ kind: 'acme-ai' }).success).toBe(true);
+  expect(updateUpstreamBody.safeParse({ kind: 'Bad_Kind' }).success).toBe(false);
 });
