@@ -19,10 +19,12 @@ test('Copilot decision models carry vendor input and prompt-caching rates withou
   // Decisions has no service_tier lane, so an unknown tier falls back to Base.
   assertEquals(priceRequest(luna, { serviceTier: 'priority', inputTokens: 1000 }), { selector: {}, rates: lunaBase });
 
-  const msDecision = pricingForCopilotPublicModelId('microsoft-decision-1');
   const msRate = published({ input_tokens: '0.042' });
-  assertEquals(priceRequest(msDecision, { inputTokens: 0 }), { selector: {}, rates: msRate });
-  assertEquals(priceRequest(msDecision, { inputTokens: 300000 }), { selector: {}, rates: msRate });
+  for (const id of ['microsoft-decision-1', 'microsoft-decision-1-1']) {
+    const msDecision = pricingForCopilotPublicModelId(id);
+    assertEquals(priceRequest(msDecision, { inputTokens: 0 }), { selector: {}, rates: msRate });
+    assertEquals(priceRequest(msDecision, { inputTokens: 300000 }), { selector: {}, rates: msRate });
+  }
 });
 
 test('Copilot prices Claude Fable 5.2 at base standard rates without a Fast lane', () => {
