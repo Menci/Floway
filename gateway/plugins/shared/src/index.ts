@@ -1,0 +1,52 @@
+export {
+  isValidPluginArchivePath,
+  pluginArchivePathSchema,
+} from './archive-path.ts';
+export {
+  computePluginOverallStatus,
+  evaluateHostCompatSide,
+  type HostCompatTable,
+  type PluginBrokenContribution,
+  type PluginDiagnosticCode,
+  type PluginDiagnosticItem,
+  type PluginDiagnosticSeverity,
+  type PluginOverallStatus,
+  type PluginRuntimeReport,
+  type PluginServerStatus,
+  type PluginSide,
+  type PluginUsageRef,
+  type PluginWebRuntimeEntry,
+  type PluginWebRuntimeResponse,
+  type PluginWebStatus,
+} from './compat.ts';
+export { HOST_COMPAT_TABLE } from './host-compat.generated.ts';
+export {
+  createHostImport,
+  HOST_SERVER_MODULE_SPECIFIER_SET,
+  HOST_SERVER_MODULE_SPECIFIERS,
+  HOST_WEB_MODULE_SPECIFIER_SET,
+  HOST_WEB_MODULE_SPECIFIERS,
+  type HostImportFn,
+  type HostServerModuleSpecifier,
+  type HostWebModuleSpecifier,
+  type PluginFactory,
+} from './host-import.ts';
+export {
+  HOST_CONTRACT_EPOCH,
+  parsePluginManifest,
+  PLUGIN_ARCHIVE_EXTENSION,
+  PLUGIN_ID_PATTERN,
+  PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginContributionsSchema,
+  pluginHostCompatSchema,
+  pluginManifestSchema,
+  pluginServerEntrySchema,
+  pluginUpstreamContributionSchema,
+  pluginWebEntrySchema,
+  type PluginContributions,
+  type PluginHostCompat,
+  type PluginManifest,
+  type PluginServerEntry,
+  type PluginUpstreamContribution,
+  type PluginWebEntry,
+} from './manifest.ts';

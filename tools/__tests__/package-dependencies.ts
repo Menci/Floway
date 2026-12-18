@@ -51,6 +51,7 @@ const DEFAULT_BUILD_TIME_REPO_FILES = [
 // Packages that must never become reachable through production runtime edges
 // (`dependencies`, `peerDependencies`, `optionalDependencies`) of a shipped app.
 const DEFAULT_DISALLOWED_PROD_PACKAGES = [
+  '@floway-dev/plugin-sdk',
   '@floway-dev/test-utils',
   '@floway-dev/tools',
 ] as const;
@@ -281,15 +282,20 @@ const toDefinitelyTypedPackageName = (packageName: string): string => {
   return `@types/${packageName}`;
 };
 
-const listPackageCodeFiles = (packageAbsDir: string): string[] => {
+const listPackageCodeFiles = (
+  packageAbsDir: string,
+  nestedPackageAbsDirs: ReadonlySet<string>,
+): string[] => {
   const files: string[] = [];
 
   const walk = (currentAbsDir: string, currentRelDir: string): void => {
     for (const entry of readdirSync(currentAbsDir, { withFileTypes: true })) {
       if (entry.isDirectory()) {
         if (IGNORED_DIRS.has(entry.name)) continue;
+        const childAbsDir = join(currentAbsDir, entry.name);
+        if (nestedPackageAbsDirs.has(childAbsDir)) continue;
         walk(
-          join(currentAbsDir, entry.name),
+          childAbsDir,
           currentRelDir === '' ? entry.name : `${currentRelDir}/${entry.name}`,
         );
       } else if (entry.isFile() && CODE_EXTENSIONS.has(extname(entry.name))) {
@@ -401,6 +407,7 @@ export const auditWorkspaceDependencies = (
   const buildTimeRepoFiles = new Set(options.buildTimeRepoFiles ?? DEFAULT_BUILD_TIME_REPO_FILES);
   const disallowedProdPackages = new Set(options.disallowedProdPackages ?? DEFAULT_DISALLOWED_PROD_PACKAGES);
   const packages = loadWorkspacePackages(repoRoot);
+  const allPackageAbsDirs = new Set([...packages.values()].map(pkg => pkg.absDir));
   const issues = new Map<string, DependencyIssue>();
   const prodClosures = new Map<string, Set<string>>();
   let fileCount = 0;
@@ -422,7 +429,7 @@ export const auditWorkspaceDependencies = (
       }
     }
 
-    for (const relFile of listPackageCodeFiles(pkg.absDir)) {
+    for (const relFile of listPackageCodeFiles(pkg.absDir, allPackageAbsDirs)) {
       const role = classifyPackageFile(pkg.relDir, relFile, skippedRepoPrefixes, buildTimeRepoFiles);
       if (role === 'skip') continue;
       fileCount += 1;

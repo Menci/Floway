@@ -39,6 +39,7 @@ import type {
   PerformanceRepo,
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
+  PluginsRepo,
   ProxyBackoffRepo,
   ProxyDialBackoffPolicy,
   ProxyRecord,
@@ -60,6 +61,7 @@ import type {
   SessionsRepo,
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
+  StoredPluginRecord,
   StoredUpstreamMeta,
   StoredUpstreamRecord,
   UpstreamCatalogFilter,
@@ -2031,6 +2033,43 @@ class MemoryScheduledMaintenanceRepo implements ScheduledMaintenanceRepo {
   }
 }
 
+class MemoryPluginsRepo implements PluginsRepo {
+  private readonly store = new Map<string, StoredPluginRecord>();
+
+  list(): Promise<StoredPluginRecord[]> {
+    return Promise.resolve(
+      [...this.store.values()]
+        .map(record => ({ ...record }))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)),
+    );
+  }
+
+  getById(id: string): Promise<StoredPluginRecord | null> {
+    const record = this.store.get(id);
+    return Promise.resolve(record ? { ...record } : null);
+  }
+
+  upsert(record: StoredPluginRecord): Promise<void> {
+    const existing = this.store.get(record.id);
+    this.store.set(record.id, {
+      ...record,
+      createdAt: existing ? existing.createdAt : record.createdAt,
+    });
+    return Promise.resolve();
+  }
+
+  setEnabled(id: string, enabled: boolean, updatedAt: string): Promise<boolean> {
+    const existing = this.store.get(id);
+    if (!existing) return Promise.resolve(false);
+    this.store.set(id, { ...existing, enabled, updatedAt });
+    return Promise.resolve(true);
+  }
+
+  deleteById(id: string): Promise<boolean> {
+    return Promise.resolve(this.store.delete(id));
+  }
+}
+
 class MemoryExpirationSweepsRepo implements ExpirationSweepsRepo {
   private readonly rows = new Map<string, MemoryExpirationSweepRow>();
 
@@ -2467,6 +2506,7 @@ export class InMemoryRepo implements Repo {
   expirationSweeps: ExpirationSweepsRepo;
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
+  plugins: PluginsRepo;
 
   readUserDirectory(): Promise<UserDirectory> {
     const users = this.users.snapshot();
@@ -2517,5 +2557,6 @@ export class InMemoryRepo implements Repo {
     this.upstreamResponsesState = new MemoryUpstreamResponsesStateRepo();
     this.spilledFiles = new MemorySpilledFilesRepo();
     this.agentSetup = new MemoryAgentSetupRepo();
+    this.plugins = new MemoryPluginsRepo();
   }
 }

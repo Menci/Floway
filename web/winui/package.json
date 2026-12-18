@@ -13,6 +13,10 @@
       "import": "./src/css.ts",
       "types": "./src/css.ts"
     },
+    "./unocss-preset": {
+      "import": "./src/unocss-preset.ts",
+      "types": "./src/unocss-preset.ts"
+    },
     "./testing": {
       "import": "./__tests__/testing/index.ts",
       "types": "./__tests__/testing/index.ts"

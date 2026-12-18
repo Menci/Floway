@@ -23,6 +23,7 @@ import { createResolveCandidatesStage } from '../../../src/pipelines/common/stag
 import { runFailoverStage } from '../../../src/pipelines/common/stages/run-failover.ts';
 import {
   getCompiledDataPlane,
+  rebuildCompiledDataPlane,
   resetCompiledDataPlaneForTesting,
 } from '../../../src/pipelines/compiled.ts';
 import {
@@ -963,6 +964,24 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       const fourth = getCompiledDataPlane();
       expect(fourth).toBe(third);
       expect(listSpy.mock.calls.length).toBe(firstCompileListCalls * 2);
+    } finally {
+      listSpy.mockRestore();
+    }
+  });
+
+  it('rebuildCompiledDataPlane swaps the compiled snapshot atomically and preserves the previous snapshot on compile failure', () => {
+    createTestPipelineEnv();
+    const first = getCompiledDataPlane();
+    const rebuilt = rebuildCompiledDataPlane();
+    expect(rebuilt).not.toBe(first);
+    expect(getCompiledDataPlane()).toBe(rebuilt);
+
+    const listSpy = vi.spyOn(upstreamRegistry, 'list').mockImplementation(() => {
+      throw new Error('simulated broken plugin pipeline');
+    });
+    try {
+      expect(() => rebuildCompiledDataPlane()).toThrow(/simulated broken plugin pipeline/);
+      expect(getCompiledDataPlane()).toBe(rebuilt);
     } finally {
       listSpy.mockRestore();
     }

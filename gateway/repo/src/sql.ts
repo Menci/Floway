@@ -6,6 +6,7 @@ import { querySqlPerformanceSlices } from './monitoring/performance-slices-sql.t
 import { querySqlUsageOverview } from './monitoring/usage-overview-sql.ts';
 import { SqlOpenAIResponsesItemsRepo, SqlOpenAIResponsesSnapshotsRepo } from './openai-responses/state-sql.ts';
 import { SqlUpstreamResponsesStateRepo } from './openai-responses/upstream-state-sql.ts';
+import { SqlPluginsRepo } from './plugins.ts';
 import { SqlScheduledMaintenanceRepo } from './scheduled-maintenance-sql.ts';
 import { parseServerSecret } from './server-secret.ts';
 import { generateSessionToken } from './session-tokens.ts';
@@ -29,6 +30,7 @@ import type {
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
   PerformanceRepo,
+  PluginsRepo,
   ProxyBackoffRepo,
   ProxyDialBackoffPolicy,
   ProxyRecord,
@@ -1940,6 +1942,7 @@ export class SqlRepo implements Repo {
   expirationSweeps: ExpirationSweepsRepo;
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
+  plugins: PluginsRepo;
 
   async readUserDirectory(): Promise<UserDirectory> {
     // One SQLite statement gives users, groups and membership the same read
@@ -2005,5 +2008,6 @@ export class SqlRepo implements Repo {
     this.expirationSweeps = new SqlExpirationSweepsRepo(db);
     this.scheduledMaintenance = new SqlScheduledMaintenanceRepo(db);
     this.agentSetup = new SqlAgentSetupRepo(db);
+    this.plugins = new SqlPluginsRepo(db);
   }
 }

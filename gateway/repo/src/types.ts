@@ -675,6 +675,26 @@ export interface UpstreamMetricsRepo {
   query(upstreamId: string, start: number, end: number, step: number): Promise<UpstreamMetricRecord[]>;
 }
 
+export interface StoredPluginRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  readonly sha256: string;
+  readonly archiveKey: string;
+  readonly manifestJson: string;
+  readonly enabled: boolean;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface PluginsRepo {
+  list(): Promise<StoredPluginRecord[]>;
+  getById(id: string): Promise<StoredPluginRecord | null>;
+  upsert(record: StoredPluginRecord): Promise<void>;
+  setEnabled(id: string, enabled: boolean, updatedAt: string): Promise<boolean>;
+  deleteById(id: string): Promise<boolean>;
+}
+
 export interface Repo {
   // Active users, groups and their memberships must share one read snapshot.
   readUserDirectory(): Promise<UserDirectory>;
@@ -703,4 +723,5 @@ export interface Repo {
   expirationSweeps: ExpirationSweepsRepo;
   scheduledMaintenance: ScheduledMaintenanceRepo;
   agentSetup: AgentSetupRepository;
+  plugins: PluginsRepo;
 }

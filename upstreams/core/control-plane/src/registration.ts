@@ -267,8 +267,13 @@ export interface UpstreamControlPlaneRegistry<
   readonly registrations: Registrations;
   get(kind: UpstreamKind): AnyUpstreamControlPlaneRegistration;
   has(kind: string): boolean;
+  isBuiltin(kind: string): boolean;
   list(): readonly AnyUpstreamControlPlaneRegistration[];
   kinds(): readonly UpstreamKind[];
+  setPluginOverlay(pluginId: string, registrations: readonly AnyUpstreamControlPlaneRegistration[]): void;
+  clearPluginOverlay(pluginId: string): void;
+  getPluginOwner(kind: string): string | null;
+  getVersion(): number;
 }
 
 export const createUpstreamControlPlaneRegistry = <
@@ -276,34 +281,128 @@ export const createUpstreamControlPlaneRegistry = <
 >(
   registrations: Registrations,
 ): UpstreamControlPlaneRegistry<Registrations> => {
-  const byKind = new Map<UpstreamKind, AnyUpstreamControlPlaneRegistration>();
+  const builtins = new Map<UpstreamKind, AnyUpstreamControlPlaneRegistration>();
   for (const registration of registrations) {
     assertUpstreamKind(registration.kind);
-    if (byKind.has(registration.kind)) {
+    if (builtins.has(registration.kind)) {
       throw new Error(`Upstream control-plane registration "${registration.kind}" is already registered`);
     }
-    byKind.set(registration.kind, registration);
+    builtins.set(registration.kind, registration);
   }
-  const orderedKinds = [...byKind.keys()];
+  const pluginOverlays = new Map<string, Map<UpstreamKind, AnyUpstreamControlPlaneRegistration>>();
+  let version = 0;
+
+  const findPluginOverlay = (
+    kind: string,
+  ): { readonly pluginId: string; readonly registration: AnyUpstreamControlPlaneRegistration } | null => {
+    for (const [pluginId, overlay] of pluginOverlays) {
+      const registration = overlay.get(kind);
+      if (registration !== undefined) return { pluginId, registration };
+    }
+    return null;
+  };
+
+  const listResolved = (): AnyUpstreamControlPlaneRegistration[] => {
+    const resolved: AnyUpstreamControlPlaneRegistration[] = [];
+    for (const [kind, builtin] of builtins) {
+      resolved.push(findPluginOverlay(kind)?.registration ?? builtin);
+    }
+    for (const overlay of pluginOverlays.values()) {
+      for (const [kind, registration] of overlay) {
+        if (!builtins.has(kind)) resolved.push(registration);
+      }
+    }
+    return resolved;
+  };
+
   return {
     registrations,
     get(kind) {
-      const registration = byKind.get(kind);
+      const pluginMatch = findPluginOverlay(kind);
+      if (pluginMatch !== null) return pluginMatch.registration;
+      const registration = builtins.get(kind);
       if (registration === undefined) {
         throw new Error(`Upstream control-plane registration "${kind}" is not registered`);
       }
       return registration;
     },
     has(kind) {
-      return byKind.has(kind);
+      return findPluginOverlay(kind) !== null || builtins.has(kind);
+    },
+    isBuiltin(kind) {
+      return builtins.has(kind);
     },
     list() {
-      return registrations;
+      return listResolved();
     },
     kinds() {
-      return orderedKinds;
+      return listResolved().map(registration => registration.kind);
+    },
+    setPluginOverlay(pluginId, pluginRegistrations) {
+      if (pluginId.length === 0) {
+        throw new Error('Plugin id must be non-empty when setting control-plane overlay');
+      }
+      const staged = new Map<UpstreamKind, AnyUpstreamControlPlaneRegistration>();
+      for (const registration of pluginRegistrations) {
+        assertUpstreamKind(registration.kind);
+        if (staged.has(registration.kind)) {
+          throw new Error(`Plugin "${pluginId}" registers duplicate control-plane upstream kind "${registration.kind}"`);
+        }
+        for (const [otherPluginId, otherOverlay] of pluginOverlays) {
+          if (otherPluginId !== pluginId && otherOverlay.has(registration.kind)) {
+            throw new Error(
+              `Upstream control-plane kind "${registration.kind}" from plugin "${pluginId}" conflicts with plugin "${otherPluginId}"`,
+            );
+          }
+        }
+        staged.set(registration.kind, registration);
+      }
+      if (staged.size === 0) {
+        if (pluginOverlays.delete(pluginId)) version += 1;
+        return;
+      }
+      pluginOverlays.set(pluginId, staged);
+      version += 1;
+    },
+    clearPluginOverlay(pluginId) {
+      if (pluginOverlays.delete(pluginId)) version += 1;
+    },
+    getPluginOwner(kind) {
+      return findPluginOverlay(kind)?.pluginId ?? null;
+    },
+    getVersion() {
+      return version;
     },
   };
+};
+
+export type CreateUpstreamBodyValidationResult =
+  | { readonly ok: true; readonly data: Record<string, unknown> & { readonly kind: UpstreamKind } }
+  | { readonly ok: false; readonly error: string };
+
+export const validateCreateUpstreamBody = (
+  registry: UpstreamControlPlaneRegistry,
+  rawBody: unknown,
+): CreateUpstreamBodyValidationResult => {
+  if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
+    return { ok: false, error: 'Request body must be a JSON object' };
+  }
+  const kind = (rawBody as { kind?: unknown }).kind;
+  if (typeof kind !== 'string' || !registry.has(kind)) {
+    return { ok: false, error: `kind must be one of: ${registry.kinds().join(', ')}` };
+  }
+  const registration = registry.get(kind);
+  const schema = z.object({
+    kind: z.literal(kind),
+    ...upstreamBaseFields,
+    ...registration.createBodyFields,
+  });
+  const parsed = schema.safeParse(rawBody);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return { ok: false, error: issue?.message ?? 'Invalid input' };
+  }
+  return { ok: true, data: parsed.data as Record<string, unknown> & { readonly kind: UpstreamKind } };
 };
 
 export const buildCreateUpstreamBodySchema = <

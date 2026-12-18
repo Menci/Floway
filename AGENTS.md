@@ -59,9 +59,9 @@
 | Skill | `$fetching-models-pricing` | Researches upstream model pricing. |
 | Skill | `$probing-prod-upstream` | Probes production upstreams only when explicitly requested. |
 | Skill | `$run-local-demo` | Starts, reports, and cleans up local demo instances. |
-| Workspace | `gateway/*`, `gateway/*/*` | Domain-layered gateway packages (`access-control`, `agent-setup/{shared,runtime}`, `app`, `catalog`, `contracts`, `control-plane`, `data-plane`, `dial`, `dump`, `repo`, `runtime`, `scheduled`, `web-search`). |
+| Workspace | `gateway/*`, `gateway/*/*` | Domain-layered gateway packages (`access-control`, `agent-setup/{shared,runtime}`, `app`, `catalog`, `contracts`, `control-plane`, `data-plane`, `dial`, `dump`, `plugins/{shared,runtime}`, `repo`, `runtime`, `scheduled`, `web-search`). |
 | Workspace | `libs/*`, `libs/*/*` | Runtime-independent foundation libraries (`http`, `json/{shared,runtime}`, `pipeline`, `platform`, `poly-hash`, `pricing`, `protocols`, `proxy/{shared,runtime}`, `test-utils`, `translate`). |
 | Workspace | `platforms/*` | Deployment-target entrypoints (`cloudflare`, `node`). |
-| Workspace | `tools` | Repository operation and verification tooling. |
+| Workspace | `tools`, `tools/*` | Repository operation, verification tooling, and the Floway plugin SDK (`plugin-sdk`). |
 | Workspace | `upstreams/*/*` | Upstream contracts (`core/{shared,runtime,control-plane,web}`) and vendor integrations (`<vendor>/{shared,runtime,control-plane,web}`). |
 | Workspace | `web/*` | Layered operator dashboard packages (`app`, `charts`, `i18n`, `lib`, `ui`, `ui-text-editor`, `winui`). |

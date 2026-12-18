@@ -82,10 +82,19 @@ const compileAllDataPlanePipelines = () => ({
   },
 });
 
-type CompiledDataPlane = ReturnType<typeof compileAllDataPlanePipelines>;
+export type CompiledDataPlane = ReturnType<typeof compileAllDataPlanePipelines>;
 
 let cached: CompiledDataPlane | null = null;
 
 export const getCompiledDataPlane = (): CompiledDataPlane => (cached ??= compileAllDataPlanePipelines());
+
+// Compiles a fresh snapshot against the current `upstreamRegistry` and swaps
+// the active singleton only if every pipeline compiles cleanly. If any plugin
+// pipeline fails static compilation, the previously active snapshot stays live.
+export const rebuildCompiledDataPlane = (): CompiledDataPlane => {
+  const next = compileAllDataPlanePipelines();
+  cached = next;
+  return next;
+};
 
 export const resetCompiledDataPlaneForTesting = (): void => { cached = null; };

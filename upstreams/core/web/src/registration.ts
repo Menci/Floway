@@ -100,44 +100,159 @@ export interface UpstreamWebRegistry {
   register(registration: AnyUpstreamWebRegistration): void;
   get(kind: UpstreamKind): AnyUpstreamWebRegistration;
   has(kind: string): boolean;
+  isBuiltin(kind: string): boolean;
   list(): readonly AnyUpstreamWebRegistration[];
   kinds(): readonly UpstreamKind[];
+  setPluginOverlay(pluginId: string, registrations: readonly AnyUpstreamWebRegistration[]): void;
+  clearPluginOverlay(pluginId: string): void;
+  setDegradedFallback(registration: AnyUpstreamWebRegistration): void;
+  clearDegradedFallback(kind: UpstreamKind): void;
+  clearAllPluginStateForTesting(): void;
+  getPluginOwner(kind: string): string | null;
+  subscribe(listener: () => void): () => void;
+  getSnapshotVersion(): number;
 }
 
-const byKind = new Map<UpstreamKind, AnyUpstreamWebRegistration>();
+const builtins = new Map<UpstreamKind, AnyUpstreamWebRegistration>();
+const pluginOverlays = new Map<string, Map<UpstreamKind, AnyUpstreamWebRegistration>>();
+const degradedFallbacks = new Map<UpstreamKind, AnyUpstreamWebRegistration>();
+const listeners = new Set<() => void>();
+let snapshotVersion = 0;
+
+const notifyListeners = (): void => {
+  snapshotVersion += 1;
+  for (const listener of [...listeners]) {
+    listener();
+  }
+};
 
 const insertRegistration = (
   target: Map<UpstreamKind, AnyUpstreamWebRegistration>,
   registration: AnyUpstreamWebRegistration,
-): void => {
+): boolean => {
   assertUpstreamKind(registration.kind);
   const existing = target.get(registration.kind);
-  if (existing === registration) return;
+  if (existing === registration) return false;
   if (existing !== undefined) {
     throw new Error(`Upstream web registration "${registration.kind}" is already registered`);
   }
   target.set(registration.kind, registration);
+  return true;
+};
+
+const findPluginOverlay = (
+  kind: string,
+): { readonly pluginId: string; readonly registration: AnyUpstreamWebRegistration } | null => {
+  for (const [pluginId, overlay] of pluginOverlays) {
+    const registration = overlay.get(kind);
+    if (registration !== undefined) return { pluginId, registration };
+  }
+  return null;
+};
+
+const listResolved = (): AnyUpstreamWebRegistration[] => {
+  const resolved: AnyUpstreamWebRegistration[] = [];
+  const seen = new Set<UpstreamKind>();
+  for (const [kind, builtin] of builtins) {
+    resolved.push(findPluginOverlay(kind)?.registration ?? builtin);
+    seen.add(kind);
+  }
+  for (const overlay of pluginOverlays.values()) {
+    for (const [kind, registration] of overlay) {
+      if (seen.has(kind)) continue;
+      resolved.push(registration);
+      seen.add(kind);
+    }
+  }
+  for (const [kind, fallback] of degradedFallbacks) {
+    if (seen.has(kind)) continue;
+    resolved.push(fallback);
+    seen.add(kind);
+  }
+  return resolved;
 };
 
 export const upstreamWebRegistry: UpstreamWebRegistry = {
   register(registration) {
-    insertRegistration(byKind, registration);
+    if (insertRegistration(builtins, registration)) {
+      notifyListeners();
+    }
   },
   get(kind) {
-    const registration = byKind.get(kind);
-    if (registration === undefined) {
-      throw new Error(`Upstream web registration "${kind}" is not registered`);
-    }
-    return registration;
+    const pluginMatch = findPluginOverlay(kind);
+    if (pluginMatch !== null) return pluginMatch.registration;
+    const builtin = builtins.get(kind);
+    if (builtin !== undefined) return builtin;
+    const fallback = degradedFallbacks.get(kind);
+    if (fallback !== undefined) return fallback;
+    throw new Error(`Upstream web registration "${kind}" is not registered`);
   },
   has(kind) {
-    return byKind.has(kind);
+    return findPluginOverlay(kind) !== null || builtins.has(kind) || degradedFallbacks.has(kind);
+  },
+  isBuiltin(kind) {
+    return builtins.has(kind);
   },
   list() {
-    return [...byKind.values()];
+    return listResolved();
   },
   kinds() {
-    return [...byKind.keys()];
+    return listResolved().map(registration => registration.kind);
+  },
+  setPluginOverlay(pluginId, registrations) {
+    if (pluginId.length === 0) {
+      throw new Error('Plugin id must be non-empty when setting upstreamWebRegistry overlay');
+    }
+    const staged = new Map<UpstreamKind, AnyUpstreamWebRegistration>();
+    for (const registration of registrations) {
+      assertUpstreamKind(registration.kind);
+      if (staged.has(registration.kind)) {
+        throw new Error(`Plugin "${pluginId}" registers duplicate web upstream kind "${registration.kind}"`);
+      }
+      for (const [otherPluginId, otherOverlay] of pluginOverlays) {
+        if (otherPluginId !== pluginId && otherOverlay.has(registration.kind)) {
+          throw new Error(
+            `Upstream web kind "${registration.kind}" from plugin "${pluginId}" conflicts with plugin "${otherPluginId}"`,
+          );
+        }
+      }
+      staged.set(registration.kind, registration);
+    }
+    if (staged.size === 0) {
+      if (pluginOverlays.delete(pluginId)) notifyListeners();
+      return;
+    }
+    pluginOverlays.set(pluginId, staged);
+    notifyListeners();
+  },
+  clearPluginOverlay(pluginId) {
+    if (pluginOverlays.delete(pluginId)) notifyListeners();
+  },
+  setDegradedFallback(registration) {
+    assertUpstreamKind(registration.kind);
+    degradedFallbacks.set(registration.kind, registration);
+    notifyListeners();
+  },
+  clearDegradedFallback(kind) {
+    if (degradedFallbacks.delete(kind)) notifyListeners();
+  },
+  clearAllPluginStateForTesting() {
+    const changed = pluginOverlays.size > 0 || degradedFallbacks.size > 0;
+    pluginOverlays.clear();
+    degradedFallbacks.clear();
+    if (changed) notifyListeners();
+  },
+  getPluginOwner(kind) {
+    return findPluginOverlay(kind)?.pluginId ?? null;
+  },
+  subscribe(listener) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+  getSnapshotVersion() {
+    return snapshotVersion;
   },
 };
 
@@ -145,13 +260,16 @@ export const registerUpstreamWebRegistrations = (registrations: readonly AnyUpst
   for (const registration of registrations) upstreamWebRegistry.register(registration);
 };
 
-export const snapshotUpstreamWebRegistryForTesting = (): readonly AnyUpstreamWebRegistration[] => [...byKind.values()];
+export const snapshotUpstreamWebRegistryForTesting = (): readonly AnyUpstreamWebRegistration[] => [...builtins.values()];
 
 export const replaceUpstreamWebRegistrationsForTesting = (
   registrations: readonly AnyUpstreamWebRegistration[],
 ): void => {
   const next = new Map<UpstreamKind, AnyUpstreamWebRegistration>();
   for (const registration of registrations) insertRegistration(next, registration);
-  byKind.clear();
-  for (const [kind, registration] of next) byKind.set(kind, registration);
+  builtins.clear();
+  pluginOverlays.clear();
+  degradedFallbacks.clear();
+  for (const [kind, registration] of next) builtins.set(kind, registration);
+  notifyListeners();
 };
