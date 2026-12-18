@@ -12,6 +12,7 @@ import {
   type PluginManifest,
 } from '@floway-dev/gateway-plugins-shared';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
+import { sha256Hex } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 import { upstreamRegistry, type UpstreamRecord } from '@floway-dev/upstream';
 import {
@@ -379,5 +380,74 @@ describe('PluginManager', () => {
 
     expect(byId.get('disabled-plugin')?.status).toBe('disabled');
     expect(upstreamRegistry.has('dormant')).toBe(false);
+  });
+
+  test('bounds active server plugins via LRU eviction and syncs lazily across external store mutations', async () => {
+    const evictedIds: string[] = [];
+    const baseLoader = createInMemoryLoader({
+      p1: ctx => ctx.registerUpstream(makeRegistration('kind-one', 'p1')),
+      p2: ctx => ctx.registerUpstream(makeRegistration('kind-two', 'p2')),
+      p3: ctx => ctx.registerUpstream(makeRegistration('kind-three', 'p3')),
+    });
+    initPluginServerLoader({
+      maxActivePlugins: 2,
+      loadServerModule: input => baseLoader.loadServerModule(input),
+      evict: pluginId => {
+        evictedIds.push(pluginId);
+      },
+    });
+
+    const storePlugin = async (id: string, kind: string) => {
+      const manifest = makeManifest({
+        id,
+        contributions: { upstreams: [{ kind, displayName: kind.toUpperCase() }] },
+      });
+      const bytes = packArchive(manifest);
+      const sha256 = await sha256Hex(bytes);
+      const archiveKey = `plugins/${id}/${sha256}.flwplg`;
+      await fileStore.put(archiveKey, bytes);
+      await repo.plugins.upsert({
+        id,
+        name: id,
+        version: '1.0.0',
+        sha256,
+        archiveKey,
+        manifestJson: JSON.stringify(manifest),
+        enabled: true,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      });
+    };
+
+    await storePlugin('p1', 'kind-one');
+    await storePlugin('p2', 'kind-two');
+    await storePlugin('p3', 'kind-three');
+
+    // Baseline report on a lazy-loaded runtime marks compatible unactivated plugins active.
+    const coldReports = await manager.listReports(repo);
+    expect(coldReports.every(r => r.serverStatus === 'active')).toBe(true);
+    expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
+
+    // With no configured upstreams, default sync loads nothing.
+    await manager.syncActivePlugins(repo, fileStore);
+    expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
+
+    // On-demand activation fills the budget [p1, p2], touches p1 -> [p2, p1], then p3 evicts p2.
+    await manager.ensureKindActive('kind-one', repo, fileStore);
+    await manager.ensureKindActive('kind-two', repo, fileStore);
+    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p1', 'p2']);
+
+    await manager.ensureKindActive('kind-one', repo, fileStore);
+    await manager.ensureKindActive('kind-three', repo, fileStore);
+    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p1', 'p3']);
+    expect(evictedIds).toEqual(['p2']);
+    expect(upstreamRegistry.has('kind-two')).toBe(false);
+    expect(upstreamRegistry.has('kind-three')).toBe(true);
+
+    // Simulate external disable in another isolate: reconcileOnly drops p1 without loading p2.
+    await repo.plugins.setEnabled('p1', false, '2026-01-02T00:00:00.000Z');
+    await manager.syncActivePlugins(repo, fileStore, { reconcileOnly: true });
+    expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p3']);
+    expect(upstreamRegistry.has('kind-one')).toBe(false);
   });
 });

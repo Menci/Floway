@@ -2,15 +2,31 @@ import { strFromU8, unzipSync } from 'fflate';
 
 import { scanPluginEntryModule } from '@floway-dev/gateway-plugins/archive';
 import {
+  createDefaultSvalHostImport,
+  evaluateServerModuleExportWithSval,
+  evaluateServerPluginWithSval,
+} from '@floway-dev/gateway-plugins/sval';
+import {
   evaluateHostCompatSide,
   HOST_COMPAT_TABLE,
   isValidPluginArchivePath,
   parsePluginManifest,
   type HostCompatTable,
+  type HostImportFn,
   type PluginDiagnosticItem,
   type PluginManifest,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
+
+export interface PluginArchiveCheckOptions {
+  /**
+   * Host import resolver used when validating the server entry inside the
+   * patched `sval` interpreter. Defaults to the live in-tree host server
+   * modules; pass `null` to validate `sval` module parsing/evaluation without
+   * invoking the factory against host runtime modules.
+   */
+  readonly serverHostImport?: HostImportFn | null;
+}
 
 export interface PluginArchiveCheckResult {
   readonly ok: boolean;
@@ -29,6 +45,7 @@ const auditAndEvaluateSide = (
   entries: Readonly<Record<string, Uint8Array>>,
   manifest: PluginManifest,
   hostTable: HostCompatTable,
+  serverHostImport: HostImportFn | null,
   diagnostics: PluginDiagnosticItem[],
   errors: string[],
 ): void => {
@@ -64,7 +81,8 @@ const auditAndEvaluateSide = (
     });
   }
 
-  if (scan.syntaxErrors.length === 0 && scan.disallowedImports.length === 0 && !scan.hasDefaultFactory) {
+  const hasStaticErrors = scan.syntaxErrors.length > 0 || scan.disallowedImports.length > 0;
+  if (!hasStaticErrors && !scan.hasDefaultFactory) {
     const message = `${side} bundle "${entryPath}" does not export a default factory function.`;
     errors.push(message);
     diagnostics.push({
@@ -76,10 +94,37 @@ const auditAndEvaluateSide = (
   }
 
   const compatDiagnostics = evaluateHostCompatSide(side, manifest.hostCompat, hostTable);
+  let hasCompatError = false;
   for (const diag of compatDiagnostics) {
     diagnostics.push(diag);
     if (diag.severity === 'error') {
+      hasCompatError = true;
       errors.push(diag.message);
+    }
+  }
+
+  if (side === 'server' && !hasStaticErrors && scan.hasDefaultFactory) {
+    try {
+      if (!hasCompatError && serverHostImport !== null) {
+        evaluateServerPluginWithSval({
+          pluginId: manifest.id,
+          source,
+          hostImport: serverHostImport,
+        });
+      } else {
+        evaluateServerModuleExportWithSval(manifest.id, source);
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const message = `Workers sval runtime check failed for "${entryPath}": ${detail}`;
+      errors.push(message);
+      diagnostics.push({
+        side: 'server',
+        severity: 'error',
+        code: 'LOAD_THROW',
+        message,
+        detail,
+      });
     }
   }
 };
@@ -87,6 +132,7 @@ const auditAndEvaluateSide = (
 export const checkPluginArchive = (
   archiveBytes: Uint8Array,
   hostTable: HostCompatTable = HOST_COMPAT_TABLE,
+  options: PluginArchiveCheckOptions = {},
 ): PluginArchiveCheckResult => {
   let entries: Record<string, Uint8Array>;
   try {
@@ -132,6 +178,10 @@ export const checkPluginArchive = (
     return { ok: false, manifest: null, diagnostics, errors, files };
   }
 
+  const serverHostImport = options.serverHostImport === undefined
+    ? createDefaultSvalHostImport()
+    : options.serverHostImport;
+
   if (manifest.server) {
     auditAndEvaluateSide(
       'server',
@@ -139,6 +189,7 @@ export const checkPluginArchive = (
       entries,
       manifest,
       hostTable,
+      serverHostImport,
       diagnostics,
       errors,
     );
@@ -151,6 +202,7 @@ export const checkPluginArchive = (
       entries,
       manifest,
       hostTable,
+      serverHostImport,
       diagnostics,
       errors,
     );

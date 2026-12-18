@@ -28,8 +28,8 @@ import { upstreamMetrics } from './upstream-metrics/routes.ts';
 import { fetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
 import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
-import { initPluginManager, PluginManager } from '@floway-dev/gateway-plugins';
-import { type AuthedContext, type AuthVars, controlPlaneAuthMiddleware, getRuntimeInfo, internalErrorResponse, userFromContext, zValidator } from '@floway-dev/gateway-runtime';
+import { getPluginServerLoader, initPluginManager, PluginManager } from '@floway-dev/gateway-plugins';
+import { type AuthedContext, type AuthVars, controlPlaneAuthMiddleware, gatewayRuntimeBindingsFromContext, getRuntimeInfo, internalErrorResponse, userFromContext, zValidator } from '@floway-dev/gateway-runtime';
 import {
   createUpstreamControlPlaneRegistry,
   validateCreateUpstreamBody,
@@ -169,7 +169,19 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
 
   const dynamicCreateUpstreamBodyValidator = validator(
     'json',
-    (rawBody: z.input<CreateUpstreamBodySchema<Registrations>>, c) => {
+    async (rawBody: z.input<CreateUpstreamBodySchema<Registrations>>, c) => {
+      if (
+        getPluginServerLoader()?.maxActivePlugins !== undefined
+        && typeof rawBody === 'object'
+        && rawBody !== null
+        && !Array.isArray(rawBody)
+      ) {
+        const rawKind = (rawBody as { kind?: unknown }).kind;
+        if (typeof rawKind === 'string') {
+          const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
+          await pluginManager.ensureKindActive(rawKind, repo, fileStore);
+        }
+      }
       const result = validateCreateUpstreamBody(registry, rawBody);
       if (!result.ok) return c.json({ error: result.error }, 400);
       return result.data as unknown as z.output<CreateUpstreamBodySchema<Registrations>>;

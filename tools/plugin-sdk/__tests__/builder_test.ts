@@ -169,5 +169,24 @@ describe('buildPluginArchive (--builtin) & checkPluginArchive', () => {
     const epochCheck = checkPluginArchive(built.archiveBytes, nextEpochTable);
     expect(epochCheck.ok).toBe(false);
     expect(epochCheck.diagnostics.some(d => d.code === 'CONTRACT_EPOCH_MISMATCH')).toBe(true);
+
+    const crashingFactoryServer = {
+      ...entries,
+      'server/index.mjs': strToU8('export default () => { throw new Error("sval-factory-boom"); };\n'),
+    };
+    const svalCrashCheck = checkPluginArchive(zipSync(crashingFactoryServer));
+    expect(svalCrashCheck.ok).toBe(false);
+    expect(svalCrashCheck.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'LOAD_THROW',
+          side: 'server',
+          detail: 'sval-factory-boom',
+        }),
+      ]),
+    );
+
+    const offlineSvalCheck = checkPluginArchive(built.archiveBytes, HOST_COMPAT_TABLE, { serverHostImport: null });
+    expect(offlineSvalCheck.ok).toBe(true);
   });
 });

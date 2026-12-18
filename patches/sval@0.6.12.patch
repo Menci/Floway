@@ -1,0 +1,344 @@
+diff --git a/dist/sval.js b/dist/sval.js
+index 49df5a49abe1cf7643359fb720fdcfeb18581627..5917a4eb0453cb2815d770fae3cfcff59c2598ac 100644
+--- a/dist/sval.js
++++ b/dist/sval.js
+@@ -3631,10 +3631,57 @@ N.acorn = {
+   lineBreakG: jr,
+   nonASCIIwhitespace: si
+ };
++function stripAstLocations(root) {
++  const stack = [root];
++  while (stack.length > 0) {
++    const node = stack.pop();
++    if (!node || typeof node !== "object") continue;
++    if (Array.isArray(node)) {
++      for (let i = 0; i < node.length; i++) stack.push(node[i]);
++      continue;
++    }
++    if ("start" in node) delete node.start;
++    if ("end" in node) delete node.end;
++    if ("loc" in node) delete node.loc;
++    if (node.type === "Literal" && "raw" in node) delete node.raw;
++    for (const key in node) {
++      const child = node[key];
++      if (child && typeof child === "object") stack.push(child);
++    }
++  }
++  return root;
++}
++function hasTopLevelAwait(program) {
++  const stack = [...program.body];
++  while (stack.length > 0) {
++    const node = stack.pop();
++    if (!node || typeof node !== "object") continue;
++    if (Array.isArray(node)) {
++      for (let i = 0; i < node.length; i++) stack.push(node[i]);
++      continue;
++    }
++    if (node.type === "AwaitExpression" || (node.type === "ForOfStatement" && node.await)) {
++      return !0;
++    }
++    if (
++      node.type === "FunctionDeclaration"
++      || node.type === "FunctionExpression"
++      || node.type === "ArrowFunctionExpression"
++      || node.type === "StaticBlock"
++    ) {
++      continue;
++    }
++    for (const key in node) {
++      const child = node[key];
++      if (child && typeof child === "object") stack.push(child);
++    }
++  }
++  return !1;
++}
+ function bs(e, t) {
+-  return N.parse(e, t);
++  return stripAstLocations(N.parse(e, t));
+ }
+-const ve = { RES: void 0 }, k = { RES: void 0 }, C = { LABEL: void 0 }, _ = { LABEL: void 0 }, ut = B("super"), ye = B("supercall"), lt = B("noctor"), Ie = B("clsctor"), ct = B("newtarget"), R = B("private"), F = B("noinit"), $ = B("deadzone"), P = B("optchain"), Ee = B("import"), G = B("exports"), H = B("strict"), ft = B("strict-fn");
++const ve = { RES: void 0 }, k = { RES: void 0 }, genRet = {}, C = { LABEL: void 0 }, _ = { LABEL: void 0 }, ut = B("super"), ye = B("supercall"), lt = B("noctor"), Ie = B("clsctor"), ct = B("newtarget"), R = B("private"), F = B("noinit"), $ = B("deadzone"), P = B("optchain"), Ee = B("import"), G = B("exports"), H = B("strict"), ft = B("strict-fn");
+ class Ke {
+   constructor(t, r) {
+     this.kind = t, this.value = r;
+@@ -3767,8 +3814,15 @@ const vs = "0.6.12", Ss = {
+ function St(e, t = {}) {
+   const { res: r, err: i, ret: s, fullRet: a } = t;
+   return new Promise((n, u) => {
+-    if ("ret" in t)
+-      return n(e.return(s));
++    if ("ret" in t) {
++      let I;
++      try {
++        I = e.return(s);
++      } catch (O) {
++        return u(O);
++      }
++      return f(I), null;
++    }
+     "err" in t ? c(i) : l(r);
+     function l(g) {
+       let I;
+@@ -3789,10 +3843,18 @@ function St(e, t = {}) {
+       f(I);
+     }
+     function f(g) {
+-      if (g.done) return n(a ? g : g.value);
+-      if (g.value !== ve) return n(g);
++      if (g.done) {
++        if (!a) return n(g.value);
++        return n(g.value === genRet ? { value: s, done: !0 } : g);
++      }
++      if (g.value !== ve) {
++        if (a && g.value && typeof g.value.then === "function") {
++          return g.value.then((val) => n({ value: val, done: !1 }), c);
++        }
++        return n(g);
++      }
+       const I = g.value.RES;
+-      return (I && I.then === "function" ? I : Promise.resolve(I)).then(l, c);
++      return (I && typeof I.then === "function" ? I : Promise.resolve(I)).then(l, c);
+     }
+   });
+ }
+@@ -4077,7 +4139,7 @@ function wt(e) {
+     if (!t.computed)
+       return t.property.type === "PrivateIdentifier" ? `${r}.#${t.property.name}` : `${r}.${t.property.name}`;
+     const i = t.property;
+-    return i.type === "Literal" ? `${r}[${i.raw}]` : i.type === "Identifier" ? `${r}[${i.name}]` : r;
++    return i.type === "Literal" ? `${r}[${JSON.stringify(i.value)}]` : i.type === "Identifier" ? `${r}[${i.name}]` : r;
+   } else if (e.type === "Super")
+     return "super";
+   return "(intermediate value)";
+@@ -4237,7 +4299,21 @@ function* qs(e, t) {
+ }
+ function* Ws(e, t) {
+   const r = yield* p(e.argument, t);
+-  return e.delegate ? yield* r : yield r;
++  if (!e.delegate)
++    return yield r;
++  if (r != null && typeof Symbol == "function" && typeof r[Symbol.asyncIterator] == "function") {
++    const iter = r[Symbol.asyncIterator]();
++    let sent, hasSent = !1;
++    for (;;) {
++      ve.RES = hasSent ? iter.next(sent) : iter.next();
++      const step = yield ve;
++      if (step.done)
++        return step.value;
++      sent = yield step.value;
++      hasSent = !0;
++    }
++  }
++  return yield* r;
+ }
+ function* zs(e, t) {
+   return ve.RES = yield* p(e.argument, t), yield ve;
+@@ -4272,7 +4348,7 @@ const Gs = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+   YieldExpression: Ws
+ }, Symbol.toStringTag, { value: "Module" }));
+ function* Mi(e, t, r = {}) {
+-  const { kind: i = "var", hoist: s = !1, onlyBlock: a = !1, feed: n = {} } = r, u = [];
++  const { kind: i, hoist: s = !1, onlyBlock: a = !1, feed: n = {} } = r, u = [];
+   for (let l = 0; l < e.properties.length; l++) {
+     const c = e.properties[l];
+     if (s) {
+@@ -4284,9 +4360,14 @@ function* Mi(e, t, r = {}) {
+           yield* Ae(c, t, { kind: i, hoist: s, onlyBlock: a });
+     } else if (c.type === "Property") {
+       let f;
+-      c.computed ? f = yield* p(c.key, t) : f = c.key.name, u.push(f);
++      c.computed ? f = yield* p(c.key, t) : f = c.key.type === "Literal" ? c.key.value : c.key.name, u.push(f);
+       const g = c.value;
+-      g.type === "Identifier" ? t[i](g.name, n[f]) : yield* W(g, t, { kind: i, feed: n[f] });
++      if (g.type === "Identifier")
++        i ? t[i](g.name, n[f]) : (yield* Re(g, t, { getVar: !0 })).set(n[f]);
++      else if (g.type === "MemberExpression")
++        (yield* qe(g, t, { getVar: !0 })).set(n[f]);
++      else
++        yield* W(g, t, { kind: i, feed: n[f] });
+     } else {
+       const f = z({}, n);
+       for (let g = 0; g < u.length; g++) delete f[u[g]];
+@@ -4318,8 +4399,15 @@ function* Ae(e, t, r = {}) {
+   s ? (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : yield* W(u, t, { kind: i, hoist: s, onlyBlock: a })) : u.type === "Identifier" ? i ? t[i](u.name, n) : (yield* Re(u, t, { getVar: !0 })).set(n) : yield* W(u, t, { kind: i, feed: n });
+ }
+ function* Ui(e, t, r = {}) {
+-  const { kind: i = "var", hoist: s = !1, onlyBlock: a = !1, feed: n = yield* p(e.right, t) } = r, u = e.left;
+-  s ? (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : yield* W(u, t, { kind: i, hoist: s, onlyBlock: a })) : u.type === "Identifier" ? t[i](u.name, n) : yield* W(u, t, { kind: i, feed: n });
++  const { kind: i, hoist: s = !1, onlyBlock: a = !1, feed: n = yield* p(e.right, t) } = r, u = e.left;
++  if (s)
++    (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : yield* W(u, t, { kind: i, hoist: s, onlyBlock: a }));
++  else if (u.type === "Identifier")
++    i ? t[i](u.name, n) : (yield* Re(u, t, { getVar: !0 })).set(n);
++  else if (u.type === "MemberExpression")
++    (yield* qe(u, t, { getVar: !0 })).set(n);
++  else
++    yield* W(u, t, { kind: i, feed: n });
+ }
+ const Hs = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+   __proto__: null,
+@@ -4377,7 +4465,7 @@ function* ce(e, t, r = {}) {
+         break;
+       return u;
+     }
+-    if (u === C || u === k)
++    if (u === C || u === k || u === genRet)
+       return u;
+   }
+ }
+@@ -4477,8 +4565,11 @@ function* ra(e, t) {
+ }
+ function* zi(e, t, r = {}) {
+   let i;
++  let exitedNormally = !1;
++  let threw = !1;
+   try {
+     i = yield* ce(e.block, t);
++    exitedNormally = !0;
+   } catch (s) {
+     if (e.handler) {
+       const a = new V(t), n = e.handler.param;
+@@ -4488,15 +4579,30 @@ function* zi(e, t, r = {}) {
+           a.var(u, s);
+         } else
+           yield* W(n, t, { feed: s });
+-      i = yield* Gi(e.handler, a);
+-    } else
++      try {
++        i = yield* Gi(e.handler, a);
++        exitedNormally = !0;
++      } catch (cErr) {
++        threw = !0;
++        throw cErr;
++      }
++    } else {
++      threw = !0;
+       throw s;
++    }
+   } finally {
+-    e.finalizer && (i = yield* ce(e.finalizer, t));
++    let fin;
++    if (e.finalizer) {
++      fin = yield* ce(e.finalizer, t);
++      if (fin === _ || fin === C || fin === k) i = fin;
++    }
++    if (!exitedNormally && !threw) {
++      return fin === _ || fin === C || fin === k ? fin : genRet;
++    }
+   }
+   if (i === _)
+     return i.LABEL && i.LABEL === r.label ? void 0 : i;
+-  if (i === C || i === k)
++  if (i === C || i === k || i === genRet)
+     return i;
+ }
+ function* Gi(e, t) {
+@@ -5062,7 +5168,7 @@ function Et(e) {
+     if (!t.computed)
+       return t.property.type === "PrivateIdentifier" ? `${r}.#${t.property.name}` : `${r}.${t.property.name}`;
+     const i = t.property;
+-    return i.type === "Literal" ? `${r}[${i.raw}]` : i.type === "Identifier" ? `${r}[${i.name}]` : r;
++    return i.type === "Literal" ? `${r}[${JSON.stringify(i.value)}]` : i.type === "Identifier" ? `${r}[${i.name}]` : r;
+   } else if (e.type === "Super")
+     return "super";
+   return "(intermediate value)";
+@@ -5248,7 +5354,7 @@ const Va = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+   UpdateExpression: ga
+ }, Symbol.toStringTag, { value: "Module" }));
+ function ar(e, t, r = {}) {
+-  const { kind: i = "var", hoist: s = !1, onlyBlock: a = !1, feed: n = {} } = r, u = [];
++  const { kind: i, hoist: s = !1, onlyBlock: a = !1, feed: n = {} } = r, u = [];
+   for (let l = 0; l < e.properties.length; l++) {
+     const c = e.properties[l];
+     if (s) {
+@@ -5260,9 +5366,14 @@ function ar(e, t, r = {}) {
+           Pe(c, t, { kind: i, hoist: s, onlyBlock: a });
+     } else if (c.type === "Property") {
+       let f;
+-      c.computed ? f = d(c.key, t) : f = c.key.name, u.push(f);
++      c.computed ? f = d(c.key, t) : f = c.key.type === "Literal" ? c.key.value : c.key.name, u.push(f);
+       const g = c.value;
+-      g.type === "Identifier" ? t[i](g.name, n[f]) : q(g, t, { kind: i, feed: n[f] });
++      if (g.type === "Identifier")
++        i ? t[i](g.name, n[f]) : xe(g, t, { getVar: !0 }).set(n[f]);
++      else if (g.type === "MemberExpression")
++        ze(g, t, { getVar: !0 }).set(n[f]);
++      else
++        q(g, t, { kind: i, feed: n[f] });
+     } else {
+       const f = z({}, n);
+       for (let g = 0; g < u.length; g++) delete f[u[g]];
+@@ -5294,8 +5405,15 @@ function Pe(e, t, r = {}) {
+   s ? (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : q(u, t, { kind: i, hoist: s, onlyBlock: a })) : u.type === "Identifier" ? i ? t[i](u.name, n) : xe(u, t, { getVar: !0 }).set(n) : q(u, t, { kind: i, feed: n });
+ }
+ function or(e, t, r = {}) {
+-  const { kind: i = "var", hoist: s = !1, onlyBlock: a = !1, feed: n = d(e.right, t) } = r, u = e.left;
+-  s ? (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : q(u, t, { kind: i, hoist: s, onlyBlock: a })) : u.type === "Identifier" ? t[i](u.name, n) : q(u, t, { kind: i, feed: n });
++  const { kind: i, hoist: s = !1, onlyBlock: a = !1, feed: n = d(e.right, t) } = r, u = e.left;
++  if (s)
++    (a || i === "var") && (u.type === "Identifier" ? t[i](u.name, a ? $ : i === "var" ? F : void 0) : q(u, t, { kind: i, hoist: s, onlyBlock: a }));
++  else if (u.type === "Identifier")
++    i ? t[i](u.name, n) : xe(u, t, { getVar: !0 }).set(n);
++  else if (u.type === "MemberExpression")
++    ze(u, t, { getVar: !0 }).set(n);
++  else
++    q(u, t, { kind: i, feed: n });
+ }
+ const Na = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+   __proto__: null,
+@@ -5353,7 +5471,7 @@ function fe(e, t, r = {}) {
+         break;
+       return u;
+     }
+-    if (u === C || u === k)
++    if (u === C || u === k || u === genRet)
+       return u;
+   }
+ }
+@@ -5959,22 +6077,24 @@ function ie(e, t, r = {}) {
+       hoisted: !0
+     })) : (T = yield* p(e.body, v), e.type === "ArrowFunctionExpression" && (k.RES = T, T = k)), T === k)
+       return T.RES;
++    if (T === genRet)
++      return genRet;
+     if (new.target)
+       return v.find("this").get();
+   };
+   let f;
+   e.async && e.generator ? f = function() {
+     const D = c.apply(this, arguments);
+-    let v = Promise.resolve(), T = !1;
+-    const A = (be) => v = v.then(() => St(D, z({ fullRet: !0 }, be))).catch((kr) => {
+-      if (!T)
+-        return T = !0, Promise.reject(kr);
+-    }), j = {
++    let v = Promise.resolve();
++    const A = (be) => {
++      const next = v.then(() => St(D, z({ fullRet: !0 }, be)));
++      return v = next.then(() => void 0, () => void 0), next;
++    }, j = {
+       next: (be) => A({ res: be }),
+       throw: (be) => A({ err: be }),
+       return: (be) => A({ ret: be })
+     };
+-    return typeof Symbol == "function" && (j[Symbol.iterator] = function() {
++    return typeof Symbol == "function" && (j[Symbol.asyncIterator] = function() {
+       return this;
+     }), j;
+   } : e.async ? f = function() {
+@@ -6073,9 +6193,11 @@ const jt = class jt {
+   }
+   run(t) {
+     const r = typeof t == "string" ? this.parse(t) : t, i = this.scope;
+-    this.options.sourceType === "module" && (this.options.ecmaVersion === "latest" || this.options.ecmaVersion >= 13) ? St(function* () {
+-      yield* Mt(r, i), yield* p(r, i);
+-    }()) : (Ft(r, i), d(r, i));
++    if (this.options.sourceType === "module" && (this.options.ecmaVersion === "latest" || this.options.ecmaVersion >= 13) && hasTopLevelAwait(r))
++      return St(function* () {
++        yield* Mt(r, i), yield* p(r, i);
++      }());
++    Ft(r, i), d(r, i);
+   }
+ };
+ jt.version = Ss.version;

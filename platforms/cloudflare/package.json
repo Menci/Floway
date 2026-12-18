@@ -10,6 +10,7 @@
     "@floway-dev/gateway": "workspace:*",
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-dump": "workspace:*",
+    "@floway-dev/gateway-plugins": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/gateway-scheduled": "workspace:*",
@@ -18,9 +19,12 @@
     "hono": "^5.0.3"
   },
   "devDependencies": {
+    "@floway-dev/gateway-plugins-shared": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
+    "@floway-dev/plugin-sdk": "workspace:*",
     "@floway-dev/test-utils": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
+    "@floway-dev/upstream-control-plane": "workspace:*",
     "jsonc-parser": "^3.3.1",
     "wrangler": "^4.173.1"
   }

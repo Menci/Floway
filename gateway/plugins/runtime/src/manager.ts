@@ -64,6 +64,11 @@ export interface PluginManagerOptions {
   readonly hostCompatTable?: HostCompatTable;
 }
 
+export interface SyncActivePluginsOptions {
+  readonly reconcileOnly?: boolean;
+  readonly requiredKinds?: readonly string[];
+}
+
 export interface PluginWebAsset {
   readonly bytes: Uint8Array;
   readonly contentType: string;
@@ -240,6 +245,10 @@ export class PluginManager {
   private readonly hostImport: HostImportFn = createHostImport(HOST_SERVER_MODULES);
   private readonly reports = new Map<string, PluginRuntimeReport>();
   private readonly webAssetCache = new Map<string, ReadonlyMap<string, Uint8Array>>();
+  // Insertion order tracks LRU -> MRU for bounded active server plugins on
+  // memory-constrained runtimes such as Cloudflare Workers.
+  private readonly activeServerSha = new Map<string, string>();
+  private syncChain: Promise<void> = Promise.resolve();
 
   constructor(
     controlPlaneRegistry: UpstreamControlPlaneRegistry,
@@ -265,7 +274,7 @@ export class PluginManager {
         results.push(report);
       } catch (error) {
         // Boot isolation: one throwing plugin must not block startup or siblings.
-        this.upstreamDriver.deactivatePlugin(record.id);
+        this.deactivateServerPlugin(record.id);
         const fallback = this.buildCrashFallbackReport(record, error);
         this.reports.set(record.id, fallback);
         results.push(fallback);
@@ -273,6 +282,30 @@ export class PluginManager {
     }
 
     return results;
+  }
+
+  syncActivePlugins(
+    repo: Pick<Repo, 'plugins' | 'upstreams'>,
+    fileStore: FileStore,
+    options: SyncActivePluginsOptions = {},
+  ): Promise<void> {
+    const run = (): Promise<void> => this.runSyncActivePlugins(repo, fileStore, options);
+    const next = this.syncChain.then(run, run);
+    this.syncChain = next.catch(() => {});
+    return next;
+  }
+
+  async ensureKindActive(
+    kind: string,
+    repo: Pick<Repo, 'plugins' | 'upstreams'>,
+    fileStore: FileStore,
+  ): Promise<void> {
+    if (getPluginServerLoader()?.maxActivePlugins === undefined) return;
+    await this.syncActivePlugins(repo, fileStore, { requiredKinds: [kind] });
+  }
+
+  getActiveServerPluginIdsForTesting(): readonly string[] {
+    return [...this.activeServerSha.keys()];
   }
 
   async validateArchive(
@@ -482,7 +515,7 @@ export class PluginManager {
     const updated: StoredPluginRecord = { ...existing, enabled, updatedAt: now };
 
     if (!enabled) {
-      this.upstreamDriver.deactivatePlugin(pluginId);
+      this.deactivateServerPlugin(pluginId);
       const report = await this.buildDisabledReport(updated, repo);
       this.reports.set(pluginId, report);
       return report;
@@ -515,7 +548,7 @@ export class PluginManager {
       }
     }
 
-    this.upstreamDriver.deactivatePlugin(pluginId);
+    this.deactivateServerPlugin(pluginId);
     this.reports.delete(pluginId);
     this.webAssetCache.delete(this.cacheKey(existing.id, existing.sha256));
 
@@ -646,11 +679,84 @@ export class PluginManager {
   }
 
   resetForTesting(): void {
-    const activeIds = new Set(this.reports.keys());
+    const activeIds = new Set([...this.reports.keys(), ...this.activeServerSha.keys()]);
     this.reports.clear();
     this.webAssetCache.clear();
+    this.syncChain = Promise.resolve();
     for (const pluginId of activeIds) {
-      this.upstreamDriver.deactivatePlugin(pluginId);
+      this.deactivateServerPlugin(pluginId);
+    }
+  }
+
+  private deactivateServerPlugin(pluginId: string): void {
+    this.upstreamDriver.deactivatePlugin(pluginId);
+    this.activeServerSha.delete(pluginId);
+    getPluginServerLoader()?.evict?.(pluginId);
+  }
+
+  private recordActiveServerPlugin(pluginId: string, sha256: string): void {
+    this.activeServerSha.delete(pluginId);
+    this.activeServerSha.set(pluginId, sha256);
+    const maxActive = getPluginServerLoader()?.maxActivePlugins;
+    if (maxActive === undefined) return;
+    while (this.activeServerSha.size > maxActive) {
+      const victimId = this.activeServerSha.keys().next().value;
+      if (victimId === undefined) break;
+      this.deactivateServerPlugin(victimId);
+    }
+  }
+
+  private async runSyncActivePlugins(
+    repo: Pick<Repo, 'plugins' | 'upstreams'>,
+    fileStore: FileStore,
+    options: SyncActivePluginsOptions,
+  ): Promise<void> {
+    const records = await repo.plugins.list();
+    const byId = new Map(records.map(record => [record.id, record]));
+
+    for (const [activeId, activeSha] of [...this.activeServerSha.entries()]) {
+      const record = byId.get(activeId);
+      if (record === undefined || !record.enabled || record.sha256 !== activeSha) {
+        this.deactivateServerPlugin(activeId);
+        if (record === undefined) this.reports.delete(activeId);
+      }
+    }
+
+    if (options.reconcileOnly) return;
+
+    const enabledServerRecords: Array<{ readonly record: StoredPluginRecord; readonly manifest: PluginManifest }> = [];
+    for (const record of records) {
+      if (!record.enabled) continue;
+      const parsed = parseStoredManifest(record.manifestJson);
+      if (parsed.manifest?.server !== undefined) {
+        enabledServerRecords.push({ record, manifest: parsed.manifest });
+      }
+    }
+    if (enabledServerRecords.length === 0) return;
+
+    const neededKinds = options.requiredKinds !== undefined
+      ? new Set(options.requiredKinds)
+      : new Set((await repo.upstreams.list()).map(upstream => upstream.kind));
+    if (neededKinds.size === 0) return;
+
+    for (const { record, manifest } of enabledServerRecords) {
+      const matchesNeededKind = (manifest.contributions.upstreams ?? [])
+        .some(contribution => neededKinds.has(contribution.kind));
+      if (!matchesNeededKind) continue;
+
+      if (this.activeServerSha.get(record.id) === record.sha256) {
+        this.activeServerSha.delete(record.id);
+        this.activeServerSha.set(record.id, record.sha256);
+        continue;
+      }
+
+      try {
+        const report = await this.activateStoredRecord(record, repo, fileStore);
+        this.reports.set(record.id, report);
+      } catch (error) {
+        this.deactivateServerPlugin(record.id);
+        this.reports.set(record.id, this.buildCrashFallbackReport(record, error));
+      }
     }
   }
 
@@ -674,7 +780,17 @@ export class PluginManager {
       assets.set(path, entry);
     }
     if (assets.size > 0) {
-      this.webAssetCache.set(this.cacheKey(pluginId, sha256), assets);
+      const key = this.cacheKey(pluginId, sha256);
+      this.webAssetCache.delete(key);
+      this.webAssetCache.set(key, assets);
+      const maxActive = getPluginServerLoader()?.maxActivePlugins;
+      if (maxActive !== undefined) {
+        while (this.webAssetCache.size > maxActive) {
+          const oldestKey = this.webAssetCache.keys().next().value;
+          if (oldestKey === undefined) break;
+          this.webAssetCache.delete(oldestKey);
+        }
+      }
     }
     return assets;
   }
@@ -705,7 +821,7 @@ export class PluginManager {
     const inUse = storedManifest !== null ? await this.upstreamDriver.inspectUsage(storedManifest, repo) : [];
 
     if (archiveBytes === null) {
-      this.upstreamDriver.deactivatePlugin(record.id);
+      this.deactivateServerPlugin(record.id);
       const serverStatus: PluginServerStatus = storedManifest?.server === undefined && storedManifest !== null
         ? 'not-provided'
         : 'failed';
@@ -732,7 +848,7 @@ export class PluginManager {
 
     const unpacked = await unpackAndAuditPluginArchive(archiveBytes);
     if (!unpacked.ok) {
-      this.upstreamDriver.deactivatePlugin(record.id);
+      this.deactivateServerPlugin(record.id);
       const manifest = unpacked.manifest ?? storedManifest;
       const diagnostics: PluginDiagnosticItem[] = unpacked.diagnostics.length > 0
         ? [...unpacked.diagnostics]
@@ -769,7 +885,7 @@ export class PluginManager {
   ): Promise<ServerEvaluationResult> {
     const { manifest } = archive;
     const deactivateIfLive = (): void => {
-      if (mode === 'activate') this.upstreamDriver.deactivatePlugin(pluginId);
+      if (mode === 'activate') this.deactivateServerPlugin(pluginId);
     };
 
     if (manifest.server === undefined) {
@@ -867,6 +983,13 @@ export class PluginManager {
     const serverStatus: PluginServerStatus = activation.declaredCount > 0 && activation.activeCount === 0
       ? 'failed'
       : 'active';
+    if (mode === 'activate') {
+      if (serverStatus === 'active') {
+        this.recordActiveServerPlugin(pluginId, archive.sha256);
+      } else {
+        this.deactivateServerPlugin(pluginId);
+      }
+    }
 
     return {
       serverStatus,
@@ -952,7 +1075,10 @@ export class PluginManager {
     } else {
       const serverDiags = evaluateHostCompatSide('server', manifest.hostCompat, this.hostCompatTable);
       diagnostics.push(...serverDiags);
-      serverStatus = serverDiags.some(item => item.severity === 'error') ? 'incompatible' : 'failed';
+      const hasError = serverDiags.some(item => item.severity === 'error');
+      serverStatus = hasError
+        ? 'incompatible'
+        : (getPluginServerLoader()?.maxActivePlugins !== undefined ? 'active' : 'failed');
     }
 
     return buildReport(record, {

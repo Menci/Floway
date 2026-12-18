@@ -17,9 +17,13 @@ export interface PluginServerLoadInput {
 }
 
 // Runtime-injected server module loader keeping `gateway/plugins/runtime`
-// free of deployment-specific imports.
+// free of deployment-specific imports. Loaders on memory-constrained runtimes
+// (such as Cloudflare Workers) set `maxActivePlugins` and `evict` so
+// `PluginManager` bounds live plugin count with an LRU cache.
 export interface PluginServerLoader {
+  readonly maxActivePlugins?: number;
   loadServerModule(input: PluginServerLoadInput): Promise<ServerPluginModule>;
+  evict?(pluginId: string): void;
 }
 
 let currentLoader: PluginServerLoader | null = null;

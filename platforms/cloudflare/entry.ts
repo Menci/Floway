@@ -5,9 +5,12 @@ import {
   initCloudflareStaticPlatform,
   type CloudflareEnv,
 } from './src/bootstrap.ts';
+import { syncCloudflarePluginsForRequest } from './src/plugin-sync.ts';
 import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
 import { upgradeCloudflareWebSocket } from './src/websocket.ts';
 import { createApp } from '@floway-dev/gateway';
+import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
+import { createSvalPluginServerLoader } from '@floway-dev/gateway-plugins/sval';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
   initBackgroundSchedulerResolver,
@@ -22,6 +25,7 @@ import { runScheduledMaintenance } from '@floway-dev/gateway-scheduled';
 export { ExecutionDO } from './src/execution-do.ts';
 
 initCloudflareStaticPlatform();
+initPluginServerLoader(createSvalPluginServerLoader());
 initBackgroundSchedulerResolver(c => promise => c.executionCtx.waitUntil(promise));
 initWebSocketUpgradeResolver(upgradeCloudflareWebSocket);
 
@@ -35,7 +39,7 @@ initGatewayRuntimeBindingsResolver(c => {
 const app = createApp();
 
 export default {
-  fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {
+  async fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {
     const platform = createCloudflareRequestRuntime(env);
     const repo = new SqlRepo(platform.db, platform.fileStore);
     initRepo(repo);
@@ -47,14 +51,18 @@ export default {
       dumpStore: platform.dumpStore,
       dumpBroker: platform.dumpBroker,
     });
-    return app.fetch(req, env, ctx);
+    await syncCloudflarePluginsForRequest(req, repo, platform.fileStore);
+    return await app.fetch(req, env, ctx);
   },
   scheduled(_controller: unknown, env: CloudflareEnv, ctx: ExecutionContext) {
     const { db, fileStore } = createCloudflareRequestRuntime(env);
-    initRepo(new SqlRepo(db, fileStore));
+    const repo = new SqlRepo(db, fileStore);
+    initRepo(repo);
     ctx.waitUntil(
-      resolveScheduledRuntimeLocation().then(runtimeLocation =>
-        runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise))),
+      getPluginManager().syncActivePlugins(repo, fileStore)
+        .then(() => resolveScheduledRuntimeLocation())
+        .then(runtimeLocation =>
+          runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise))),
     );
   },
 };

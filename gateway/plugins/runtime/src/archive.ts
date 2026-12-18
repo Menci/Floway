@@ -1,5 +1,5 @@
+import { parse as parseJs, type Program } from 'acorn';
 import { unzipSync } from 'fflate';
-import { parseSync, Visitor } from 'oxc-parser';
 
 import {
   collectDeclaredWebAssetPaths,
@@ -69,67 +69,105 @@ const extractRawIdentity = (raw: Record<string, unknown>) => ({
   version: typeof raw.version === 'string' ? raw.version : '',
 });
 
-const readStaticSpecifier = (
-  node: {
-    readonly type: string;
-    readonly value?: unknown;
-    readonly expressions?: readonly unknown[];
-    readonly quasis?: readonly { readonly value: { readonly cooked: string | null } }[];
-  },
-): string | undefined => {
+interface EstreeNodeLike {
+  readonly type: string;
+  readonly [key: string]: unknown;
+}
+
+const isEstreeNode = (value: unknown): value is EstreeNodeLike =>
+  typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string';
+
+const readStaticSpecifier = (node: unknown): string | undefined => {
+  if (!isEstreeNode(node)) return undefined;
   if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
-  if (node.type === 'TemplateLiteral' && node.expressions?.length === 0 && node.quasis?.length === 1) {
-    return node.quasis[0]?.value.cooked ?? undefined;
+  if (
+    node.type === 'TemplateLiteral'
+    && Array.isArray(node.expressions)
+    && node.expressions.length === 0
+    && Array.isArray(node.quasis)
+    && node.quasis.length === 1
+  ) {
+    const quasi = node.quasis[0] as { value?: { cooked?: string | null } } | undefined;
+    return quasi?.value?.cooked ?? undefined;
+  }
+  return undefined;
+};
+
+const readStringSourceValue = (node: EstreeNodeLike): string | undefined => {
+  const source = node.source;
+  if (isEstreeNode(source) && source.type === 'Literal' && typeof source.value === 'string') {
+    return source.value;
   }
   return undefined;
 };
 
 export const scanPluginEntryModule = (entryPath: string, source: string): PluginEntryScanResult => {
-  const parsed = parseSync(entryPath, source, { lang: 'js', sourceType: 'module' });
-  const syntaxErrors = parsed.errors.map(error => error.message);
-  const disallowedImports: PluginDisallowedImport[] = [];
+  let program: Program;
+  try {
+    program = parseJs(source, { ecmaVersion: 'latest', sourceType: 'module' });
+  } catch (error) {
+    return {
+      syntaxErrors: [errorMessage(error)],
+      disallowedImports: [],
+      hasDefaultFactory: false,
+    };
+  }
 
-  if (syntaxErrors.length === 0) {
-    new Visitor({
-      ImportDeclaration(node) {
-        const specifier = node.source.value;
-        disallowedImports.push({
-          kind: 'static-import',
-          specifier,
-          message: `Disallowed static import from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
-        });
-      },
-      ExportAllDeclaration(node) {
-        const specifier = node.source.value;
-        disallowedImports.push({
-          kind: 'export-all',
-          specifier,
-          message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
-        });
-      },
-      ExportNamedDeclaration(node) {
-        if (!node.source) return;
-        const specifier = node.source.value;
+  const disallowedImports: PluginDisallowedImport[] = [];
+  const stack: unknown[] = [...program.body].reverse();
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (Array.isArray(current)) {
+      for (let i = current.length - 1; i >= 0; i -= 1) stack.push(current[i]);
+      continue;
+    }
+    if (!isEstreeNode(current)) continue;
+
+    if (current.type === 'ImportDeclaration') {
+      const specifier = readStringSourceValue(current) ?? '';
+      disallowedImports.push({
+        kind: 'static-import',
+        specifier,
+        message: `Disallowed static import from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
+      });
+    } else if (current.type === 'ExportAllDeclaration') {
+      const specifier = readStringSourceValue(current) ?? '';
+      disallowedImports.push({
+        kind: 'export-all',
+        specifier,
+        message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
+      });
+    } else if (current.type === 'ExportNamedDeclaration') {
+      const specifier = readStringSourceValue(current);
+      if (specifier !== undefined) {
         disallowedImports.push({
           kind: 'export-named',
           specifier,
           message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
         });
-      },
-      ImportExpression(node) {
-        const specifier = readStaticSpecifier(node.source);
-        disallowedImports.push({
-          kind: 'dynamic-import',
-          ...(specifier !== undefined ? { specifier } : {}),
-          message: specifier !== undefined
-            ? `Disallowed dynamic import("${specifier}") in "${entryPath}". Plugins must not use dynamic import().`
-            : `Disallowed dynamic import() expression in "${entryPath}". Plugins must not use dynamic import().`,
-        });
-      },
-    }).visit(parsed.program);
+      }
+    } else if (current.type === 'ImportExpression') {
+      const specifier = readStaticSpecifier(current.source);
+      disallowedImports.push({
+        kind: 'dynamic-import',
+        ...(specifier !== undefined ? { specifier } : {}),
+        message: specifier !== undefined
+          ? `Disallowed dynamic import("${specifier}") in "${entryPath}". Plugins must not use dynamic import().`
+          : `Disallowed dynamic import() expression in "${entryPath}". Plugins must not use dynamic import().`,
+      });
+    }
+
+    const keys = Object.keys(current);
+    for (let i = keys.length - 1; i >= 0; i -= 1) {
+      const key = keys[i]!;
+      if (key === 'type' || key === 'start' || key === 'end' || key === 'loc') continue;
+      const child = current[key];
+      if (child !== null && typeof child === 'object') stack.push(child);
+    }
   }
 
-  const hasDefaultFactory = syntaxErrors.length === 0 && parsed.program.body.some(statement =>
+  const hasDefaultFactory = program.body.some(statement =>
     statement.type === 'ExportDefaultDeclaration'
     && (
       statement.declaration.type === 'ArrowFunctionExpression'
@@ -137,7 +175,7 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
       || statement.declaration.type === 'FunctionDeclaration'
     ));
 
-  return { syntaxErrors, disallowedImports, hasDefaultFactory };
+  return { syntaxErrors: [], disallowedImports, hasDefaultFactory };
 };
 
 const auditEntryModuleSource = (

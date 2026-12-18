@@ -104,6 +104,25 @@ allowBuilds:
 # observe `onfinish`/`oncancel` without awaiting `finished` (such as
 # `@fluentui/react-motion`) do not raise unhandled AbortError rejections.
 # https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section
+# sval@0.6.12 carries five defects that break ES6+ streaming plugins on Workers:
+#   - `async function*` attaches `Symbol.iterator` instead of `Symbol.asyncIterator`,
+#     causing native `for await` loops to spin on Promise results until V8 OOMs,
+#     and poisons its internal promise queue permanently on rejection.
+#   - `runAsync` checks `awaitValue.then === "function"` (missing `typeof`),
+#     bypasses `finally { await ... }` on `.return()`, and leaves `yield*` unable
+#     to delegate to async iterables.
+#   - `ObjectPattern` and `AssignmentPattern` default `kind` to `"var"`, so
+#     destructuring assignments to existing `let` bindings (`({ a } = obj)`)
+#     throw `Identifier has already been declared` instead of assigning.
+#   - `run()` discards the Promise returned by `runAsync` in ES2022+ module mode
+#     even when a module has no top-level `await`, turning synchronous top-level
+#     errors into unhandled rejections.
+#   - Acorn AST nodes retain `start`/`end`/`loc` and duplicate `Literal.raw`
+#     strings unnecessarily across the interpreter's heap lifetime.
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/share/async.ts
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/evaluate/helper.ts
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/evaluate/pattern.ts
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/index.ts
 patchedDependencies:
   'cbor-x@1.6.9': patches/cbor-x@1.6.9.patch
   '@fluentui/react-charts@9.3.30': patches/@fluentui__react-charts@9.3.30.patch
@@ -113,6 +132,7 @@ patchedDependencies:
   'eventsource-parser@4.1.3': patches/eventsource-parser@4.1.3.patch
   'happy-dom@21.0.4': patches/happy-dom@21.0.4.patch
   'monaco-worker-manager@2.0.1': patches/monaco-worker-manager@2.0.1.patch
+  sval@0.6.12: patches/sval@0.6.12.patch
 
 # eventsource-parser drops a line it cannot read as an SSE field. Some upstreams
 # end a stream that already produced events with a bare JSON error body — no
