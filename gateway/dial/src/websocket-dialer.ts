@@ -2,6 +2,7 @@ import { resolveFallbackPlan, runTwoPassDial, type FallbackDialConfig } from './
 import { runUpstreamTransport } from './transport-error.ts';
 import {
   HttpProtocolError,
+  readBoundedBytes,
   WebSocketUpgradeRejectedError,
   wrapNativeWebSocket,
   type Fetcher,
@@ -76,37 +77,10 @@ const parseWebSocketUrl = (rawUrl: string): {
   };
 };
 
-const readBoundedResponseBody = async (response: Response): Promise<Uint8Array> => {
-  if (response.body === null) return new Uint8Array(0);
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (total < MAX_NATIVE_REJECT_BODY_BYTES) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const remaining = MAX_NATIVE_REJECT_BODY_BYTES - total;
-      const slice = value.byteLength <= remaining ? value : value.subarray(0, remaining);
-      chunks.push(slice);
-      total += slice.byteLength;
-      if (value.byteLength > remaining) break;
-    }
-  } catch {
-    // Best-effort rejection body capture.
-  } finally {
-    try { await reader.cancel(); } catch { /* already closed */ }
-    try { reader.releaseLock(); } catch { /* already released */ }
-  }
-  if (total === 0) return new Uint8Array(0);
-  if (chunks.length === 1) return chunks[0]!;
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
-};
+const readBoundedResponseBody = async (response: Response): Promise<Uint8Array> =>
+  response.body === null
+    ? new Uint8Array(0)
+    : await readBoundedBytes(response.body.getReader(), MAX_NATIVE_REJECT_BODY_BYTES, { cancelOnDone: true });
 
 const connectViaDirectFetch = async (
   runDirectFetch: Fetcher,

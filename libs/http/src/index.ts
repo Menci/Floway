@@ -28,12 +28,13 @@ export type {
   HttpRequest,
   ReplayableBody,
   WebSocketClientConnection,
-  WebSocketClientMessage,
   WebSocketCloseInfo,
   WebSocketConnectInit,
   WebSocketDialer,
+  WebSocketMessage,
   WebSocketSendOptions,
 } from './types.ts';
+export { readBoundedBytes } from './bytes.ts';
 export { isReplayableBody, readReplayableBody, toRequestInit } from './request-body.ts';
 export { directFetcher } from './direct-fetcher.ts';
 
@@ -42,7 +43,12 @@ export { fetchOnStream } from './fetch-on-stream.ts';
 export { userspaceTls } from './tls.ts';
 export type { TlsStream } from './tls.ts';
 
-export { wrapNativeWebSocket, wsConnectOnStream, wsUpgradeAndFrame } from './ws-upgrade.ts';
+export {
+  toWebSocketMessage,
+  wrapNativeWebSocket,
+  wsConnectOnStream,
+  wsUpgradeAndFrame,
+} from './ws-upgrade.ts';
 export type { NativeWebSocketLike, WsConnectOptions, WsUpgradeOptions } from './ws-upgrade.ts';
 
 export { signalAbortReason } from './abort.ts';

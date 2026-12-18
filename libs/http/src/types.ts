@@ -89,7 +89,7 @@ export interface RawHttpResponse {
   body: ReadableStream<Uint8Array>;
 }
 
-export type WebSocketClientMessage =
+export type WebSocketMessage =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'binary'; readonly bytes: Uint8Array };
 
@@ -107,7 +107,7 @@ export interface WebSocketClientConnection {
   /** Handshake 101 response header lines in wire order. */
   readonly responseHeaders: HttpHeaderLines;
   /** Incoming reassembled WebSocket messages. Closes cleanly on normal or peer close; errors on protocol/transport faults. */
-  readonly readable: ReadableStream<WebSocketClientMessage>;
+  readonly readable: ReadableStream<WebSocketMessage>;
   /**
    * Send one text message. Strings and streaming UTF-8 byte sources are sent
    * as RFC 6455 fragmented text frames on stream-backed transports so large
