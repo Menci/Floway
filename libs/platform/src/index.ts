@@ -2,7 +2,13 @@ export type { BackgroundScheduler } from './background.ts';
 export { iterateReadableStream, type ChannelBroker, type ChannelCodec } from './channel-broker.ts';
 export { getEnvOptional, initEnv } from './env.ts';
 export { getExternalResourceFetcher, initExternalResourceFetcher, type ExternalResourceFetcher } from './external-resource-fetcher.ts';
-export { getFetch, getHttpContentDecoders, initFetch, type HttpContentDecoders } from './fetch.ts';
+export {
+  getFetch,
+  getHttpContentDecoders,
+  getWebSocketFetch,
+  initFetch,
+  type HttpContentDecoders,
+} from './fetch.ts';
 export { getHttpContentEncoders, initHttpContentEncoders, type HttpContentEncoder, type HttpContentEncoders } from './http-content-encoders.ts';
 export { getFileStore, initFileStore, type FileStore } from './file-store.ts';
 export { createGunzipTransform, createGzipTransform, gunzipBytes, gzipBytes } from './gzip.ts';

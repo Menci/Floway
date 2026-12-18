@@ -1,6 +1,6 @@
 export {
   createDetachedFetcher,
-  createOnDemandFetcherFactory,
+  createOnDemandDialFactory,
   createPerRequestFetcher,
   createValidatedPerRequestFetcher,
   InvalidProxyConfigurationError,

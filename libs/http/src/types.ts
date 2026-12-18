@@ -88,3 +88,82 @@ export interface RawHttpResponse {
   headerLines: HttpHeaderLines;
   body: ReadableStream<Uint8Array>;
 }
+
+export type WebSocketMessage =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'binary'; readonly bytes: Uint8Array };
+
+export interface WebSocketCloseInfo {
+  readonly code: number;
+  readonly reason: string;
+  readonly wasClean: boolean;
+}
+
+export interface WebSocketSendOptions {
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface WebSocketClientConnection {
+  /** Handshake 101 response headers (wire order on stream-backed transports; Fetch Headers entries on native runtime upgrades). */
+  readonly responseHeaders: HttpHeaderLines;
+  /**
+   * Incoming reassembled WebSocket messages. Closes cleanly on peer/local close,
+   * frame-boundary EOF, or unclean native `close` events (check `closeInfo`/`closed`
+   * for `wasClean`/`code`); errors on protocol/framing errors, mid-frame EOF,
+   * transport read errors, native `error` events, or `abort()`.
+   */
+  readonly readable: ReadableStream<WebSocketMessage>;
+  /**
+   * Send one text message. Strings and streaming UTF-8 byte sources are sent
+   * as RFC 6455 fragmented text frames on stream-backed transports so large
+   * payloads never materialize into one contiguous buffer.
+   */
+  sendText(
+    payload: string | ReplayableBody | ReadableStream<Uint8Array>,
+    options?: WebSocketSendOptions,
+  ): Promise<void>;
+  sendBinary(payload: Uint8Array, options?: WebSocketSendOptions): Promise<void>;
+  readonly isOpen: boolean;
+  readonly closeInfo: WebSocketCloseInfo | null;
+  /** Resolves once the connection closes (never rejects). */
+  readonly closed: Promise<WebSocketCloseInfo>;
+  /** Send a close frame and tear down the underlying transport (never rejects). */
+  close(code?: number, reason?: string): Promise<void>;
+  /** Immediately abort the connection without waiting for a graceful close (never rejects). */
+  abort(reason?: unknown): Promise<void>;
+}
+
+export interface WebSocketConnectInit {
+  readonly headers?: HttpHeaderLines;
+  readonly subprotocols?: readonly string[];
+  readonly signal?: AbortSignal | undefined;
+}
+
+// Structural subset of Web / Cloudflare Workers WebSocket so `libs/http`
+// stays runtime-independent without importing workerd or DOM types.
+export interface NativeWebSocketLike {
+  readonly readyState: number;
+  send(data: string | ArrayBuffer | ArrayBufferView<ArrayBuffer>): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
+  addEventListener(type: 'close', listener: (event: { readonly code: number; readonly reason: string; readonly wasClean: boolean }) => void): void;
+  addEventListener(type: 'error', listener: (event: unknown) => void): void;
+  removeEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
+  removeEventListener(type: 'close', listener: (event: { readonly code: number; readonly reason: string; readonly wasClean: boolean }) => void): void;
+  removeEventListener(type: 'error', listener: (event: unknown) => void): void;
+}
+
+export interface WebSocketUpgradeResponse {
+  readonly status: number;
+  readonly statusText: string;
+  readonly headers: Headers;
+  readonly body: ReadableStream<Uint8Array> | null;
+  readonly webSocket?: (NativeWebSocketLike & { accept(): void }) | null | undefined;
+}
+
+export type WebSocketUpgradeFetcher = (url: string, init: FetchInit) => Promise<WebSocketUpgradeResponse>;
+
+export type WebSocketDialer = (
+  url: string,
+  init?: WebSocketConnectInit,
+) => Promise<WebSocketClientConnection>;

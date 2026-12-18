@@ -1,11 +1,16 @@
-import { findHttpBodySourceError, HttpTransportError, isFailoverTransportError } from '@floway-dev/http';
+import {
+  findHttpBodySourceError,
+  HttpTransportError,
+  isFailoverTransportError,
+  WebSocketUpgradeRejectedError,
+} from '@floway-dev/http';
 import { ProxyDialError } from '@floway-dev/proxy';
 
 // Only rejections from the network call itself are eligible for upstream failover.
-export const runUpstreamTransport = async (
-  run: () => Promise<Response>,
+export const runUpstreamTransport = async <T>(
+  run: () => Promise<T>,
   signal?: AbortSignal | null,
-): Promise<Response> => {
+): Promise<T> => {
   try {
     return await run();
   } catch (error) {
@@ -13,7 +18,12 @@ export const runUpstreamTransport = async (
     if (bodySourceError !== null) {
       throw bodySourceError;
     }
-    if (signal?.aborted || error instanceof ProxyDialError || isFailoverTransportError(error)) {
+    if (
+      signal?.aborted
+      || error instanceof ProxyDialError
+      || error instanceof WebSocketUpgradeRejectedError
+      || isFailoverTransportError(error)
+    ) {
       throw error;
     }
     throw new HttpTransportError(error);

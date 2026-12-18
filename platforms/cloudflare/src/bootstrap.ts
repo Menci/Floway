@@ -47,7 +47,10 @@ export const initCloudflareStaticPlatform = (): void => {
   initRuntimeKind('cloudflare');
   initTimingSafeEqual(timingSafeEqual);
   initExternalResourceFetcher(cloudflareExternalResourceFetcher);
-  initFetch(cloudflareFetch, cloudflareHttpContentDecoders);
+  initFetch(cloudflareFetch, {
+    decoders: cloudflareHttpContentDecoders,
+    webSocketFetch: cloudflareFetch,
+  });
   initHttpContentEncoders(cloudflareHttpContentEncoders);
   initSocketDial(cloudflareSocketDial);
 };
