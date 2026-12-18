@@ -45,6 +45,7 @@ const record = upstreamRecord('up_test', {
     ingressHeadersRules: [],
     modelsFetch: { enabled: false, authStyle: 'bearer' },
     openaiResponsesRetentionSeconds: 0,
+    openaiResponsesWebSocket: false,
   },
   manual_models: [model('model-a'), model('model-b')],
   state: null,

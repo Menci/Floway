@@ -7,7 +7,6 @@ import {
   gatewayWebSocketSpace,
   INBOUND_WS_REQUEST,
   INBOUND_WS_RESPONSE,
-  wsBinaryMessage,
   wsTextMessage,
 } from '../../src/pipelines/common/index.ts';
 import { createTestPipelineEnv, makeTestApiKey } from '../pipelines/common/test-fixtures.ts';
@@ -81,7 +80,7 @@ describe('servePipelineWebSocket (protocol-agnostic host)', () => {
                 if (msg.kind === 'text') {
                   ctx.emit(wsTextMessage(`echo:${msg.text}`));
                 } else {
-                  ctx.emit(wsBinaryMessage(new Uint8Array([...msg.bytes, 0xff])));
+                  ctx.emit({ kind: 'binary', bytes: new Uint8Array([...msg.bytes, 0xff]) });
                 }
               },
             };

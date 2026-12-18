@@ -83,3 +83,16 @@ test('Custom registration validates, serializes, and blueprints openaiResponsesR
   const blueprint = customControlPlaneRegistration.serializeBlueprint(blueprintBase());
   expect(blueprint.config.openaiResponsesRetentionSeconds).toBe(0);
 });
+
+test('Custom registration validates, serializes, and defaults openaiResponsesWebSocket', () => {
+  const registry = createUpstreamControlPlaneRegistry([customControlPlaneRegistration]);
+  expect(validateCreateUpstreamBody(registry, createBody({ openaiResponsesWebSocket: 'yes' })).ok).toBe(false);
+
+  const parsed = validateCreateUpstreamBody(registry, createBody({ openaiResponsesWebSocket: true }));
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  const normalized = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(parsed.data.config as Record<string, unknown>));
+  const stored = buildCustomRecord(normalized as Record<string, unknown>);
+  const redacted = customControlPlaneRegistration.serializeRedacted(serializeBase(stored), stored, []);
+  expect(redacted.config.openaiResponsesWebSocket).toBe(true);
+});

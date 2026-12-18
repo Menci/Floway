@@ -1,18 +1,16 @@
 import {
   createAsyncMessageQueue,
   createGatewayServices,
+  createOutboundWebSocketSlot,
   toOwnedBytes,
-  wsBinaryMessage,
-  wsTextMessage,
   type DataPlaneWithUpstreamKind,
   type GatewayWebSocketServices,
   type InboundWebSocketRequest,
   type InboundWebSocketResponse,
   type ReauthenticateResult,
-  type WebSocketMessage,
 } from '../pipelines/common/index.ts';
 import { stripFlowayAuthHeaders, webHeaderPairs } from './http.ts';
-import { createOnDemandFetcherFactory } from '@floway-dev/gateway-dial';
+import { createOnDemandDialFactory } from '@floway-dev/gateway-dial';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
   apiKeyFromContext,
@@ -26,6 +24,7 @@ import {
   type WebSocketSocket,
 } from '@floway-dev/gateway-runtime';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
+import { toWebSocketMessage, type WebSocketMessage } from '@floway-dev/http';
 import {
   createHostScope,
   createStream,
@@ -36,15 +35,6 @@ import {
   type Result,
   type StreamReader,
 } from '@floway-dev/pipeline';
-
-const rawDataToWebSocketMessage = (data: unknown): WebSocketMessage => {
-  if (typeof data === 'string') return wsTextMessage(data);
-  if (data instanceof ArrayBuffer) return wsBinaryMessage(new Uint8Array(data));
-  if (ArrayBuffer.isView(data)) {
-    return wsBinaryMessage(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-  }
-  throw new TypeError(`Unsupported WebSocket message data: ${typeof data}`);
-};
 
 // Protocol-agnostic WebSocket host: one upgrade maps to one `host.run(...)`
 // call returning handshake headers and the outbound message stream on
@@ -88,13 +78,22 @@ export const servePipelineWebSocket = async (
     resolveSocketReady = resolve;
   });
 
-  // Cache stateless/memoized connection-scoped helpers across turns on the
-  // same WebSocket connection so proxy catalog and web-search backend lookups
-  // are shared rather than repeated on every turn.
-  const connectionProxyCatalog = createOnDemandFetcherFactory({
+  // Connection-scoped services shared across turns on this WebSocket: memoized
+  // proxy catalog and web-search backend lookups, plus the stateful outbound
+  // WebSocket slot. Rebuilding the on-demand dial factory on fresh dials keeps
+  // `proxyFallbackList` aligned with reloaded upstream snapshots while reusing
+  // the connection's proxy catalog.
+  const connectionProxyCatalog = createOnDemandDialFactory({
     repo: bindings.repo,
     runtimeLocation,
   }).sharedProxyCatalog;
+  const connectionOutboundWebSocket = createOutboundWebSocketSlot({
+    webSocketDialer: upstream => createOnDemandDialFactory({
+      repo: bindings.repo,
+      runtimeLocation,
+      sharedProxyCatalog: connectionProxyCatalog,
+    }).webSocketDialer(upstream),
+  });
   const connectionLocalWebSearch = createLocalWebSearchService({ repo: bindings.repo });
 
   // Connection-scoped lifecycle promise registered once while the 101 fetch
@@ -132,6 +131,7 @@ export const servePipelineWebSocket = async (
     closed = true;
     inboundChannel.close();
     connectionAbortController.abort();
+    void connectionOutboundWebSocket.closeAll();
     if (resolveSocketReady !== null) {
       const resolve = resolveSocketReady;
       resolveSocketReady = null;
@@ -157,7 +157,7 @@ export const servePipelineWebSocket = async (
         },
       };
     },
-    createTurnServices: ({ auth, requestBytes, startedAt }) => {
+    createTurnServices: ({ auth, requestBytes, startedAt, gracefulInterrupt }) => {
       const dump = auth.apiKey.dumpRetentionSeconds === null
         ? null
         : new DumpAccumulator(
@@ -184,6 +184,8 @@ export const servePipelineWebSocket = async (
         bindings,
         dump,
         sharedProxyCatalog: connectionProxyCatalog,
+        outboundWebSocket: connectionOutboundWebSocket,
+        gracefulInterrupt,
         localWebSearch: connectionLocalWebSearch,
         ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
       });
@@ -296,7 +298,7 @@ export const servePipelineWebSocket = async (
     onMessage: (event, socket) => {
       bindSocket(socket);
       if (closed) return;
-      inboundChannel.push(rawDataToWebSocketMessage(event.data));
+      inboundChannel.push(toWebSocketMessage(event.data));
     },
     onClose: () => {
       closeConnection();

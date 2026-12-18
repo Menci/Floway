@@ -125,8 +125,6 @@ export interface DialResult {
 }
 
 export interface DialOptions {
-  /** Runtime response codecs used by the HTTP request runners after dialing. */
-  contentDecoders?: HttpContentDecoders | undefined;
   /** Caller-supplied cancellation, threaded through every dial leg. */
   signal?: AbortSignal | undefined;
   /** Per-call dial-stage deadline override (ms). Falls back to
@@ -139,4 +137,9 @@ export interface DialOptions {
    * Required — every dialer needs to open at least one connection.
    */
   socketDial: SocketDial;
+}
+
+export interface HttpDialOptions extends DialOptions {
+  /** Runtime response codecs used by the HTTP request runners after dialing. */
+  contentDecoders?: HttpContentDecoders | undefined;
 }

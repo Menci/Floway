@@ -47,7 +47,7 @@ type UpstreamDispatchTestRequest<Op extends ProtocolOp> =
 
 type UpstreamDispatchTestResponse<Op extends ProtocolOp> = {
   readonly response: ProtocolOperationResult<Op>;
-  readonly 'outbound.http.dialStartedAt'?: number;
+  readonly 'outbound.dialStartedAt'?: number;
 };
 
 export type UpstreamDispatchTestHandler<Op extends ProtocolOp = ProtocolOp> = (
@@ -115,7 +115,7 @@ const buildUpstreamTargetsForOp = <Op extends ProtocolOp>(
 
 // Internal single-op dynamic branch stage used exclusively by `compiled.ts`
 // to build per-op `CompiledUpstreamBranch<Op>` snapshots for lazy plugin
-// activation without duplicating `outbound.http.dialStartedAt` outside this
+// activation without duplicating `outbound.dialStartedAt` outside this
 // allowlisted module.
 export const createUpstreamBranchDispatchStage = <Op extends ProtocolOp>(op: Op) =>
   defineBranch({
@@ -129,13 +129,13 @@ export const createUpstreamBranchDispatchStage = <Op extends ProtocolOp>(op: Op)
     },
     shortCircuit: {
       response: required<ProtocolOperationResult<Op>>(),
-      'outbound.http.dialStartedAt': optional<number>(),
+      'outbound.dialStartedAt': optional<number>(),
     },
     to: dynamic({
       response: {
         needs: {
           response: required<ProtocolOperationResult<Op>>(),
-          'outbound.http.dialStartedAt': optional<number>(),
+          'outbound.dialStartedAt': optional<number>(),
         },
       },
     }),
@@ -182,13 +182,13 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
     },
     shortCircuit: {
       response: required<ProtocolOperationResult<Op>>(),
-      'outbound.http.dialStartedAt': optional<number>(),
+      'outbound.dialStartedAt': optional<number>(),
     },
     to: dynamic({
       response: {
         needs: {
           response: required<ProtocolOperationResult<Op>>(),
-          'outbound.http.dialStartedAt': optional<number>(),
+          'outbound.dialStartedAt': optional<number>(),
         },
       },
     }),
@@ -200,6 +200,11 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
         if (handler === undefined) {
           return { response: options.unsupportedUpstreamError(req.upstream.kind) };
         }
+        await scope.services.evictMismatchedOutboundWebSocket?.({
+          upstreamId: req.upstream.id,
+          upstreamVersion: req.upstream.version,
+          op,
+        });
         const res = await handler(req as UpstreamDispatchTestRequest<Op>, scope);
         if (!res.response.ok) {
           scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
@@ -213,6 +218,11 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
         if (target === undefined) {
           return { response: options.unsupportedUpstreamError(req.upstream.kind) };
         }
+        await scope.services.evictMismatchedOutboundWebSocket?.({
+          upstreamId: req.upstream.id,
+          upstreamVersion: req.upstream.version,
+          op,
+        });
         const res = await target(req);
         if (!res.response.ok) {
           scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
@@ -228,6 +238,11 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
         if (branch === undefined) {
           return { response: options.unsupportedUpstreamError(req.upstream.kind) };
         }
+        await scope.services.evictMismatchedOutboundWebSocket?.({
+          upstreamId: req.upstream.id,
+          upstreamVersion: req.upstream.version,
+          op,
+        });
         const call = scope.run(
           branch.pipeline,
           projectBranchRequest<Op>(req as Record<string, unknown>, branch.requestKeys),
@@ -276,9 +291,9 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
           wrappedStream,
         ) as ProtocolOperationResult<Op>;
         return {
-          ...(res['outbound.http.dialStartedAt'] === undefined
+          ...(res['outbound.dialStartedAt'] === undefined
             ? {}
-            : { 'outbound.http.dialStartedAt': res['outbound.http.dialStartedAt'] }),
+            : { 'outbound.dialStartedAt': res['outbound.dialStartedAt'] }),
           response: wrappedResponse,
         };
       });

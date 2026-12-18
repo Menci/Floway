@@ -11,6 +11,7 @@ import {
   toOpenAIResponsesInputItem,
   writeValueToHashStream,
   type CanonicalOpenAIResponsesInputItem,
+  type CanonicalOpenAIResponsesPayload,
   type IncrementalByteHasher,
   type IncrementalHashCheckpoint,
   type OpenAIResponsesCanonicalHistoryState,
@@ -20,6 +21,44 @@ import {
 const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 
 export const UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN = 'floway:egress-prefix:v3';
+const UPSTREAM_RESPONSES_REQUEST_PROPS_HASH_DOMAIN = 'floway:egress-request-props:v1';
+
+// Request properties excluded when checking whether a WebSocket
+// connection-local continuation (`previous_response_id`) can reuse the last
+// response's request configuration. Mirrors Codex's property-mismatch check
+// while skipping delivery-only and per-turn metadata fields.
+// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/core/src/client.rs#L525-L603
+const REQUEST_PROPS_IGNORED_KEYS = new Set([
+  'input',
+  'previous_response_id',
+  'stream',
+  'stream_options',
+  'background',
+  'generate',
+  'client_metadata',
+  'access_programs',
+  'request_country',
+]);
+
+// Hashes all request properties outside `REQUEST_PROPS_IGNORED_KEYS`
+// (supporting `LazyText` in O(1) via precomputed blob digests) so
+// connection-local L1 continuation resets cleanly when instructions, tools,
+// reasoning, text format, or sampling knobs change.
+export const computeOpenAIResponsesRequestPropsHash = (
+  hasher: IncrementalByteHasher,
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
+): string => {
+  const filtered: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (!REQUEST_PROPS_IGNORED_KEYS.has(key)) {
+      filtered[key] = value;
+    }
+  }
+  const stream = hasher.create();
+  writeValueToHashStream(UPSTREAM_RESPONSES_REQUEST_PROPS_HASH_DOMAIN, stream);
+  writeValueToHashStream(filtered, stream);
+  return stream.finalize();
+};
 
 export type UpstreamResponsesPrefixState = OpenAIResponsesCanonicalHistoryState;
 
@@ -212,4 +251,12 @@ export const classifyOpenAIResponsesPreviousResponseMismatch = (
     return 'not_found';
   }
   return 'none';
+};
+
+export const extractOpenAIResponsesErrorCode = (
+  error: ProtocolOperationError<'openaiResponses'>,
+): string | null => {
+  if (error.kind !== 'protocol') return null;
+  const code = isOpenAIErrorBody(error.error) ? error.error.error.code : error.error.code;
+  return typeof code === 'string' && code.length > 0 ? code : null;
 };

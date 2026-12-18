@@ -307,7 +307,7 @@ describe('chatgptAuthenticateRequestStage', () => {
     );
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(result.response['outbound.dialStartedAt']).toBeUndefined();
     expect(result.response.response.ok).toBe(false);
     if (!result.response.response.ok) {
       expect(result.response.response.error.kind).toBe('raw');
@@ -381,7 +381,7 @@ describe('chatgptAuthenticateRequestStage', () => {
       }),
     );
 
-    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(result.response['outbound.dialStartedAt']).toBeUndefined();
     expect(result.response.response).toEqual(err({ kind: 'transport', error: timeoutErr }));
   });
 
@@ -423,7 +423,7 @@ describe('chatgptAuthenticateRequestStage', () => {
     );
 
     expect(childSignal.aborted).toBe(true);
-    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(result.response['outbound.dialStartedAt']).toBeUndefined();
     expect(result.response.response.ok).toBe(false);
     if (!result.response.response.ok) {
       expect(result.response.response.error.kind).toBe('protocol');
@@ -550,7 +550,7 @@ describe('chatgptAuthenticateRequestStage', () => {
     );
 
     expect(nextSpy).toHaveBeenCalledTimes(1);
-    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(result.response['outbound.dialStartedAt']).toBeUndefined();
     expect(result.response.response).toEqual(err({
       kind: 'protocol',
       head: { status: 403, headers: [] },

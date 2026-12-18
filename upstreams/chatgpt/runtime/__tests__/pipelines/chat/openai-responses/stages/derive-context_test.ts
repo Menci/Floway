@@ -61,6 +61,7 @@ const runDeriveContext = async (args: {
   readonly model: typeof standardModel;
   readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly headers: HttpHeaders;
+  readonly action?: 'generate' | 'compact';
   readonly fileStore?: LazyTextBlobStore;
   readonly withoutHasher?: boolean;
 }): Promise<{
@@ -81,8 +82,9 @@ const runDeriveContext = async (args: {
     request: {
       model: required,
       payload: required,
+      action: required,
       'chatgpt.account': required,
-      'outbound.http.headers': required,
+      'inbound.http.headers': required,
     },
     response: {},
     stages: [
@@ -108,8 +110,9 @@ const runDeriveContext = async (args: {
     {
       model: args.model,
       payload: args.payload,
+      action: args.action ?? 'generate',
       'chatgpt.account': activeAccount,
-      'outbound.http.headers': args.headers,
+      'inbound.http.headers': args.headers,
     },
     stubUpstreamServices({
       ...(args.fileStore === undefined ? {} : { fileStore: args.fileStore }),
@@ -117,7 +120,9 @@ const runDeriveContext = async (args: {
     }),
   );
 
-  if (observedContext === undefined || observedPayload === undefined) throw new Error('expected derived context');
+  if (observedContext === undefined || observedPayload === undefined) {
+    throw new Error('expected derived context');
+  }
   return { context: observedContext, payload: observedPayload };
 };
 
@@ -160,6 +165,11 @@ describe('chatgptOpenAIResponsesDeriveContextStage', () => {
     expect(context.identity.windowId).toBe('thread-override:0');
     expect(context.identity.clientRequestId).toBe('req-1');
     expect(context.clientMetadata).toEqual({ retained: 'yes' });
+    expect(JSON.parse(context.turnMetadata.header)).toMatchObject({
+      session_id: 'sess-under',
+      thread_id: 'thread-override',
+      request_kind: 'turn',
+    });
   });
 
   test('derives the session id from LazyText through stored digests without reading any blob', async () => {

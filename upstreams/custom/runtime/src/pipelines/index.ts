@@ -13,7 +13,7 @@ import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
-import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
+import { buildOpenAIResponsesWebSocketBody, toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import { DEFAULT_RERANK_PATHS } from '@floway-dev/protocols/rerank';
 import { serializeDecisionRequest } from '@floway-dev/translate/decision';
 import { serializeRerankRequest } from '@floway-dev/translate/rerank';
@@ -22,7 +22,8 @@ import {
   createBuildHttpRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
-  createManageOpenAIResponsesSessionStage,
+  createManageOpenAIResponsesSessionBranch,
+  createSendOpenAIResponsesWebSocketStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -31,6 +32,7 @@ import {
   requireDecisionTarget,
   requireRerankTarget,
   sendHttpStage,
+  toWebSocketUrl,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_REQUEST,
@@ -115,40 +117,74 @@ export const customPipelines = {
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
-      createManageOpenAIResponsesSessionStage({
+      createManageOpenAIResponsesSessionBranch({
         name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
-        resolveRetentionSeconds: (upstream, model) =>
+        resolveRetentionSeconds: ({ upstream, model }) =>
           model.options.openaiResponsesStore === 'force-false'
             ? 0
             : parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
-        resolveScopeKey: upstream => {
+        resolveScopeKey: ({ upstream }) => {
           const config = parseCustomConfigFromSnapshot(upstream);
           return JSON.stringify([
             joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
             config.apiKey,
           ]);
         },
-      }),
-      buildCustomHttpRequest('openaiResponses', ({ model, payload, headers, action }, config) => {
-        const isCompact = action === 'compact';
-        return {
-          url: joinBaseAndPath(
-            config.baseUrl,
-            isCompact ? derivedPathFor(config, '/responses', '/compact') : pathOverrideFor(config, '/responses'),
-          ),
-          method: 'POST',
-          headers: applyCustomProtocolHeaders(config, 'bearer', headers),
-          body: {
-            kind: 'json',
-            value: isCompact
-              ? { ...toCompactPayloadShape(payload), model: model.upstreamModelId }
-              : { ...payload, stream: true, model: model.upstreamModelId },
+        resolveWebSocketEnabled: ({ upstream }) => parseCustomConfigFromSnapshot(upstream).openaiResponsesWebSocket,
+      }).to({
+        ws: compose({
+          name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
+          spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+          request: {
+            ...UPSTREAM_OPENAI_RESPONSES_REQUEST,
+            'outbound.http.headers': required,
+            'outbound.ws.connectionKey': required,
           },
-        };
+          response: OPERATION_RESPONSE,
+          stages: [
+            createSendOpenAIResponsesWebSocketStage({
+              name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
+              supportsGracefulInterrupt: true,
+              build: ({ upstream, model, payload, headers }) => {
+                const config = parseCustomConfigFromSnapshot(upstream);
+                return {
+                  url: toWebSocketUrl(joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses'))),
+                  headers: applyCustomProtocolHeaders(config, 'bearer', headers, { bodyKind: 'none' }),
+                  message: buildOpenAIResponsesWebSocketBody(payload, model.upstreamModelId),
+                };
+              },
+            }),
+          ],
+        }),
+        http: compose({
+          name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:http`,
+          spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+          request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'outbound.http.headers': required },
+          response: OPERATION_RESPONSE,
+          stages: [
+            buildCustomHttpRequest('openaiResponses', ({ model, payload, headers, action }, config) => {
+              const isCompact = action === 'compact';
+              return {
+                url: joinBaseAndPath(
+                  config.baseUrl,
+                  isCompact ? derivedPathFor(config, '/responses', '/compact') : pathOverrideFor(config, '/responses'),
+                ),
+                method: 'POST',
+                headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+                body: {
+                  kind: 'json',
+                  value: isCompact
+                    ? { ...toCompactPayloadShape(payload), model: model.upstreamModelId }
+                    : { ...payload, stream: true, model: model.upstreamModelId },
+                },
+              };
+            }),
+            createDecodeOpenAIResponsesStage(),
+            readHttpResponseStage,
+            sendHttpStage,
+          ],
+        }),
       }),
-      createDecodeOpenAIResponsesStage(),
-      readHttpResponseStage,
-      sendHttpStage,
     ],
   }),
 

@@ -9,10 +9,20 @@ import type {
   UpstreamRuntimeRepo,
   UpstreamServices,
   UpstreamSnapshot,
+  UpstreamWebSocketService,
 } from '../src/index.ts';
 import type { UpstreamResponsesSessionStore } from '../src/responses-session.ts';
-import { directFetcher } from '@floway-dev/http';
+import {
+  directFetcher,
+  isReplayableBody,
+  readReplayableBody,
+  type HttpHeaderLines,
+  type WebSocketClientConnection,
+  type WebSocketCloseInfo,
+  type WebSocketMessage,
+} from '@floway-dev/http';
 import type { ExternalBlobRef } from '@floway-dev/json-shared';
+import { unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   IncrementalByteHasher,
   IncrementalHashCheckpoint,
@@ -91,10 +101,12 @@ export const stubUpstreamResponsesSession = (secret = 'test-secret'): UpstreamRe
 });
 
 export const stubUpstreamServices = (
-  overrides: Partial<Pick<UpstreamServices, 'http' | 'repo' | 'responsesSession' | 'fileStore'>> = {},
+  overrides: Partial<Pick<UpstreamServices, 'http' | 'ws' | 'gracefulInterrupt' | 'repo' | 'responsesSession' | 'fileStore'>> = {},
 ) => ({
   http: overrides.http ?? { fetcher: () => directFetcher },
   repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
+  ...(overrides.ws !== undefined ? { ws: overrides.ws } : {}),
+  ...(overrides.gracefulInterrupt !== undefined ? { gracefulInterrupt: overrides.gracefulInterrupt } : {}),
   ...(overrides.responsesSession !== undefined ? { responsesSession: overrides.responsesSession } : {}),
   ...(overrides.fileStore !== undefined ? { fileStore: overrides.fileStore } : {}),
 });
@@ -163,4 +175,141 @@ export const stubIncrementalByteHasher = (
       return finalizeBytes(checkpoint as unknown as Uint8Array);
     },
   };
+};
+
+export interface TestWebSocketDialAttempt {
+  readonly connectionKey: string;
+  readonly url: string;
+  readonly headers: readonly (readonly [string, string])[];
+  readonly rawHeaders: HttpHeaders;
+}
+
+export interface TestWebSocketTurnController {
+  readonly pushText: (text: string) => void;
+  readonly closePeer: (info?: WebSocketCloseInfo) => void;
+}
+
+export const createTestWebSocketService = (options: {
+  readonly responseHeaders?: HttpHeaderLines;
+  readonly onDial?: (attempt: TestWebSocketDialAttempt) => void | Promise<void>;
+  readonly onSend: (
+    body: Record<string, unknown>,
+    socket: TestWebSocketTurnController,
+    attempt: TestWebSocketDialAttempt,
+  ) => void;
+}) => {
+  const dials: TestWebSocketDialAttempt[] = [];
+  const sentBodies: Record<string, unknown>[] = [];
+  let active: {
+    readonly connectionKey: string;
+    readonly generation: number;
+    readonly connection: WebSocketClientConnection;
+    state: object | null;
+  } | null = null;
+  let nextGen = 1;
+  const cooldowns = new Map<string, number>();
+
+  const service: UpstreamWebSocketService = {
+    peekState: key => (
+      active?.connectionKey === key && active.connection.isOpen ? active.state : null
+    ),
+    activeGeneration: key => (
+      active?.connectionKey === key && active.connection.isOpen ? active.generation : null
+    ),
+    isHttpFallbackCoolingDown: key => (cooldowns.get(key) ?? 0) > Date.now(),
+    markHttpFallbackCooldown: (key, ms) => { cooldowns.set(key, Date.now() + ms); },
+    acquire: async input => {
+      if (active !== null && active.connectionKey === input.connectionKey && active.connection.isOpen) {
+        const entry = active;
+        return {
+          connection: entry.connection,
+          reused: true,
+          discard: async () => {
+            if (active?.generation === entry.generation) active = null;
+            await entry.connection.close();
+          },
+        };
+      }
+      if (active !== null) {
+        const prev = active;
+        active = null;
+        await prev.connection.close();
+      }
+
+      const attempt: TestWebSocketDialAttempt = {
+        connectionKey: input.connectionKey,
+        url: input.url,
+        headers: input.headers.map(([k, v]) => [k, unwrapSecret(v)] as const),
+        rawHeaders: input.headers,
+      };
+      dials.push(attempt);
+      await options.onDial?.(attempt);
+
+      let controller!: ReadableStreamDefaultController<WebSocketMessage>;
+      let open = true;
+      let closeInfo: WebSocketCloseInfo | null = null;
+      let resolveClosed!: (info: WebSocketCloseInfo) => void;
+      const closed = new Promise<WebSocketCloseInfo>(resolve => { resolveClosed = resolve; });
+      const finish = (info: WebSocketCloseInfo): void => {
+        if (!open) return;
+        open = false;
+        closeInfo = info;
+        resolveClosed(info);
+        try { controller.close(); } catch { /* already closed */ }
+      };
+
+      const turnController: TestWebSocketTurnController = {
+        pushText: text => controller.enqueue({ kind: 'text', text }),
+        closePeer: (info = { code: 1006, reason: 'eof', wasClean: false }) => finish(info),
+      };
+
+      const connection: WebSocketClientConnection = {
+        responseHeaders: options.responseHeaders ?? [],
+        readable: new ReadableStream<WebSocketMessage>({ start(c) { controller = c; } }),
+        async sendText(payload) {
+          if (!open) throw new Error('WebSocket closed');
+          const text = typeof payload === 'string'
+            ? payload
+            : isReplayableBody(payload)
+              ? new TextDecoder().decode(await readReplayableBody(payload))
+              : await new Response(payload).text();
+          const parsed = JSON.parse(text) as Record<string, unknown>;
+          sentBodies.push(parsed);
+          options.onSend(parsed, turnController, attempt);
+        },
+        async sendBinary() {},
+        get isOpen() { return open; },
+        get closeInfo() { return closeInfo; },
+        closed,
+        async close(code = 1000, reason = '') { finish({ code, reason, wasClean: true }); },
+        async abort(reason?: unknown) { finish({ code: 1011, reason: String(reason ?? ''), wasClean: false }); },
+      };
+
+      const generation = nextGen++;
+      const entry = { connectionKey: input.connectionKey, generation, connection, state: null };
+      active = entry;
+      return {
+        connection,
+        reused: false,
+        discard: async () => {
+          if (active?.generation === generation) active = null;
+          await connection.close();
+        },
+      };
+    },
+    setState: (gen, state) => {
+      if (active?.generation === gen) active.state = state;
+    },
+    clearState: key => {
+      if (active?.connectionKey === key) active.state = null;
+    },
+    discardActive: async key => {
+      if (active === null || active.connectionKey !== key) return;
+      const prev = active;
+      active = null;
+      await prev.connection.close();
+    },
+  };
+
+  return { service, dials, sentBodies, currentState: () => active?.state ?? null };
 };

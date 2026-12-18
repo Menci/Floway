@@ -235,6 +235,7 @@ describe('Built-in .flwplg web bundles end-to-end', () => {
         ingressHeadersRules: [],
         modelsFetch: { enabled: true, authStyle: 'bearer' },
         openaiResponsesRetentionSeconds: 0,
+        openaiResponsesWebSocket: false,
       },
       manual_models: [],
       state: null,

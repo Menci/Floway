@@ -10,6 +10,11 @@ import {
   type ProtocolOperationResult,
 } from '../../../src/index.ts';
 import {
+  WebSocketMessageTooLargeError,
+  WebSocketStaleConnectionError,
+  type UpstreamWebSocketService,
+} from '../../../src/outbound-websocket.ts';
+import {
   advanceUpstreamResponsesPrefixHashMany,
   advanceUpstreamResponsesPrefixStateMany,
   classifyOpenAIResponsesPreviousResponseMismatch,
@@ -21,7 +26,7 @@ import {
   UPSTREAM_RESPONSES_PREFIX_HASH_DOMAIN,
 } from '../../../src/pipeline/lib/openai-responses-session.ts';
 import { protocolOpSpaces, upstreamSpace } from '../../../src/pipeline/space.ts';
-import { createManageOpenAIResponsesSessionStage } from '../../../src/pipeline/stages/manage-openai-responses-session.ts';
+import { createManageOpenAIResponsesSessionBranch } from '../../../src/pipeline/stages/manage-openai-responses-session.ts';
 import type {
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
@@ -33,6 +38,7 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '../helpers.ts';
+import { WebSocketUpgradeRejectedError } from '@floway-dev/http';
 import {
   createLazyText,
   encodeBase64,
@@ -542,7 +548,7 @@ describe('OpenAI Responses upstream-session helpers', () => {
   });
 });
 
-describe('createManageOpenAIResponsesSessionStage', () => {
+describe('createManageOpenAIResponsesSessionBranch (HTTP session mode)', () => {
   type Handler = (payload: CanonicalOpenAIResponsesPayload<TextValue>) =>
     | { readonly kind: 'events'; readonly events: readonly OpenAIResponsesStreamEventEx[] }
     | { readonly kind: 'error'; readonly error: ProtocolOperationError<'openaiResponses'> };
@@ -576,6 +582,39 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       },
     });
 
+    const unreachableWsSub = compose({
+      name: 'test:openai-responses:ws-unreachable',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+      request: {
+        upstream: required,
+        model: required,
+        payload: required,
+        action: required,
+        'outbound.ws.connectionKey': required,
+      },
+      response: { response: required },
+      stages: [
+        defineTerminal({
+          name: 'test:openai-responses:ws-unreachable:terminal',
+          request: {},
+          response: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+          execute: async () => { throw new Error('WebSocket branch disabled'); },
+        }),
+      ],
+    });
+    const httpSub = compose({
+      name: 'test:openai-responses:http',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+      request: {
+        upstream: required,
+        model: required,
+        payload: required,
+        action: required,
+      },
+      response: { response: required },
+      stages: [terminal],
+    });
+
     const pipeline = compose({
       name: 'test:openai-responses:session',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
@@ -589,12 +628,15 @@ describe('createManageOpenAIResponsesSessionStage', () => {
         response: required,
       },
       stages: [
-        createManageOpenAIResponsesSessionStage({
+        createManageOpenAIResponsesSessionBranch({
           name: 'test:openai-responses:manage-session',
           resolveRetentionSeconds: () => options.retentionSeconds ?? 3600,
-          resolveScopeKey: options.resolveScopeKey ?? (snapshot => String((snapshot.config as { scope?: string }).scope ?? 'scope-default')),
-        }),
-        terminal,
+          resolveScopeKey: ({ upstream: snapshot }) =>
+            options.resolveScopeKey
+              ? options.resolveScopeKey(snapshot)
+              : String((snapshot.config as { scope?: string }).scope ?? 'scope-default'),
+          resolveWebSocketEnabled: () => false,
+        }).to({ ws: unreachableWsSub, http: httpSub }),
       ],
     });
 
@@ -1124,5 +1166,737 @@ describe('createManageOpenAIResponsesSessionStage', () => {
       { type: 'message', role: 'user', content: 'next turn' },
     ]);
     expect(lazyScan.candidatesDesc).toEqual(flatScan.candidatesDesc);
+  });
+});
+
+describe('createManageOpenAIResponsesSessionBranch', () => {
+  type ArmOutcome =
+    | { readonly kind: 'events'; readonly events: readonly OpenAIResponsesStreamEventEx[] }
+    | { readonly kind: 'error'; readonly error: ProtocolOperationError<'openaiResponses'> };
+
+  interface RecordedCall {
+    readonly transport: 'ws' | 'http';
+    readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
+  }
+
+  const createInMemoryWsService = () => {
+    let generation = 1;
+    let activeKey: string | null = null;
+    let localState: object | null = null;
+    const cooldowns = new Map<string, number>();
+    const discards: { readonly key: string; readonly reason?: unknown }[] = [];
+    const clearedLocal: string[] = [];
+
+    const service: UpstreamWebSocketService = {
+      peekState: key => (activeKey === key ? localState : null),
+      activeGeneration: key => (activeKey === key ? generation : null),
+      isHttpFallbackCoolingDown: key => (cooldowns.get(key) ?? 0) > Date.now(),
+      markHttpFallbackCooldown: (key, ms) => { cooldowns.set(key, Date.now() + ms); },
+      acquire: async () => { throw new Error('unused in branch unit test'); },
+      setState: (gen, state) => {
+        if (gen === generation) localState = state;
+      },
+      clearState: key => {
+        clearedLocal.push(key);
+        if (activeKey === key) localState = null;
+      },
+      discardActive: async (key, reason) => {
+        discards.push({ key, ...(reason !== undefined ? { reason } : {}) });
+        if (activeKey === key) {
+          activeKey = null;
+          localState = null;
+          generation++;
+        }
+      },
+    };
+
+    return {
+      service,
+      activateSocket: (key: string) => {
+        if (activeKey !== key) {
+          activeKey = key;
+          localState = null;
+          generation++;
+        }
+      },
+      currentLocal: () => localState as { readonly responseId: string; readonly durable: boolean } | null,
+      discards,
+      clearedLocal,
+      cooldowns,
+    };
+  };
+
+  const makeBranchHarness = (options: {
+    readonly retentionSeconds?: number;
+    readonly wsEnabled?: boolean;
+    readonly onWs: (payload: CanonicalOpenAIResponsesPayload<TextValue>, callIndex: number) => ArmOutcome;
+    readonly onHttp: (payload: CanonicalOpenAIResponsesPayload<TextValue>, callIndex: number) => ArmOutcome;
+  }) => {
+    const calls: RecordedCall[] = [];
+    const upstream = stubUpstreamSnapshot({ id: 'up_1', version: 1 });
+    const model = stubUpstreamModel({ upstreamModelId: 'gpt-5-wire' });
+    const scopeKey = 'scope-branch';
+    const connectionKey = JSON.stringify([upstream.id, upstream.version, scopeKey]);
+    const egress = createInMemoryWsService();
+
+    const runArm = (
+      transport: 'ws' | 'http',
+      payload: CanonicalOpenAIResponsesPayload<TextValue>,
+      scope: Parameters<typeof createStream>[0],
+    ) => {
+      const index = calls.length;
+      calls.push({ transport, payload: structuredClone(payload) });
+      const handled = transport === 'ws' ? options.onWs(payload, index) : options.onHttp(payload, index);
+      if (handled.kind === 'error') {
+        return { response: err(handled.error) };
+      }
+      const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+        for (const event of handled.events) yield ok(event);
+      })());
+      return {
+        response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
+      };
+    };
+
+    const wsSub = compose({
+      name: 'test:branch:ws-sub',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+      request: {
+        upstream: required,
+        model: required,
+        payload: required,
+        action: required,
+        'outbound.ws.connectionKey': required,
+      },
+      response: { response: required },
+      stages: [
+        defineTerminal({
+          name: 'test:branch:ws',
+          request: {
+            payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+            'outbound.ws.connectionKey': required<string>(),
+          },
+          response: {
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
+          },
+          execute: async (req, scope) => {
+            expect(req['outbound.ws.connectionKey']).toBe(connectionKey);
+            egress.activateSocket(req['outbound.ws.connectionKey']);
+            return runArm('ws', req.payload, scope);
+          },
+        }),
+      ],
+    });
+    const httpSub = compose({
+      name: 'test:branch:http-sub',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+      request: { upstream: required, model: required, payload: required, action: required },
+      response: { response: required },
+      stages: [
+        defineTerminal({
+          name: 'test:branch:http',
+          request: {
+            payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+          },
+          response: {
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
+          },
+          execute: async (req, scope) => runArm('http', req.payload, scope),
+        }),
+      ],
+    });
+
+    const pipeline = compose({
+      name: 'test:branch:root',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+      request: { upstream: required, model: required, payload: required, action: required },
+      response: { response: required },
+      stages: [
+        createManageOpenAIResponsesSessionBranch({
+          name: 'test:branch:manage-session',
+          resolveRetentionSeconds: () => options.retentionSeconds ?? 3600,
+          resolveScopeKey: () => scopeKey,
+          resolveWebSocketEnabled: () => options.wsEnabled ?? true,
+        }).to({ ws: wsSub, http: httpSub }),
+      ],
+    });
+
+    const invoke = async (
+      payload: CanonicalOpenAIResponsesPayload,
+      store: UpstreamResponsesSessionStore,
+      invokeOpts: { readonly withWsService?: boolean; readonly action?: OpenAIResponsesAction } = {},
+    ) => {
+      const collected: Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] = [];
+      let outcome!: ProtocolOperationResult<'openaiResponses'>;
+      await runPipeline(
+        pipeline,
+        { upstream, model, payload, action: invokeOpts.action ?? 'generate' },
+        stubUpstreamServices({
+          responsesSession: store,
+          ...(invokeOpts.withWsService !== false ? { ws: egress.service } : {}),
+        }),
+        {
+          onResponse: async (res, host) => {
+            outcome = res.response;
+            if (res.response.ok) {
+              for await (const item of host.open(res.response.value.body)) {
+                collected.push(item);
+              }
+            }
+          },
+        },
+      );
+      return { outcome, collected };
+    };
+
+    return { invoke, calls, egress, connectionKey };
+  };
+
+  it('chains L1 store:false turns with zero DB reads and resets when requestPropsHash changes', async () => {
+    const store = createMemorySessionStore();
+    let dbLookups = 0;
+    const origLookup = store.lookupLongestPrefix.bind(store);
+    store.lookupLongestPrefix = async (...args) => {
+      dbLookups++;
+      return await origLookup(...args);
+    };
+
+    let turn = 0;
+    const harness = makeBranchHarness({
+      retentionSeconds: 0,
+      onWs: () => {
+        turn++;
+        return {
+          kind: 'events',
+          events: makeEvents({
+            responseId: `resp_ws_${turn}`,
+            store: false,
+            output: [assistantText(`m_${turn}`, `Answer ${turn}`)],
+          }),
+        };
+      },
+      onHttp: () => { throw new Error('HTTP must not be called'); },
+    });
+
+    await harness.invoke({
+      store: false,
+      instructions: 'Be concise.',
+      input: [{ type: 'message', role: 'user', content: 'Hi' }],
+    }, store);
+    expect(harness.calls).toHaveLength(1);
+    expect(harness.calls[0]!.transport).toBe('ws');
+    expect(harness.calls[0]!.payload.previous_response_id).toBeUndefined();
+    expect(store.rows.size).toBe(0);
+    expect(harness.egress.currentLocal()?.responseId).toBe('resp_ws_1');
+    expect(harness.egress.currentLocal()?.durable).toBe(false);
+
+    await harness.invoke({
+      store: false,
+      instructions: 'Be concise.',
+      input: [
+        { type: 'message', role: 'user', content: 'Hi' },
+        { type: 'message', role: 'assistant', content: 'Answer 1' },
+        { type: 'message', role: 'user', content: 'Next' },
+      ],
+    }, store);
+    expect(dbLookups).toBe(0);
+    expect(harness.calls[1]!.payload.previous_response_id).toBe('resp_ws_1');
+    expect(harness.calls[1]!.payload.input).toEqual([{ type: 'message', role: 'user', content: 'Next' }]);
+
+    await harness.invoke({
+      store: false,
+      instructions: 'Be verbose.',
+      input: [
+        { type: 'message', role: 'user', content: 'Hi' },
+        { type: 'message', role: 'assistant', content: 'Answer 1' },
+        { type: 'message', role: 'user', content: 'Next' },
+        { type: 'message', role: 'assistant', content: 'Answer 2' },
+        { type: 'message', role: 'user', content: 'Third' },
+      ],
+    }, store);
+    expect(harness.calls[2]!.payload.previous_response_id).toBeUndefined();
+    expect(harness.calls[2]!.payload.input).toHaveLength(5);
+  });
+
+  it('interop: HTTP store:true L2 seeds WS continuation, and websocket_connection_limit_reached reopens fresh WS using durable L2', async () => {
+    const store = createMemorySessionStore();
+    let seq = 0;
+    let triggerConnectionLimit = false;
+
+    const harness = makeBranchHarness({
+      retentionSeconds: 3600,
+      onWs: () => {
+        if (triggerConnectionLimit) {
+          triggerConnectionLimit = false;
+          return {
+            kind: 'error',
+            error: protocolError(400, {
+              error: {
+                code: 'websocket_connection_limit_reached',
+                message: '60 minute connection limit reached',
+                type: 'invalid_request_error',
+              },
+            }).error,
+          };
+        }
+        seq++;
+        return {
+          kind: 'events',
+          events: makeEvents({ responseId: `resp_${seq}`, output: [assistantText(`m_${seq}`, `R${seq}`)] }),
+        };
+      },
+      onHttp: () => {
+        seq++;
+        return {
+          kind: 'events',
+          events: makeEvents({ responseId: `resp_${seq}`, output: [assistantText(`m_${seq}`, `R${seq}`)] }),
+        };
+      },
+    });
+
+    await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'U1' }] }, store, { withWsService: false });
+    expect(harness.calls[0]!.transport).toBe('http');
+
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'U1' },
+        { type: 'message', role: 'assistant', content: 'R1' },
+        { type: 'message', role: 'user', content: 'U2' },
+      ],
+    }, store);
+    expect(harness.calls[1]!.transport).toBe('ws');
+    expect(harness.calls[1]!.payload.previous_response_id).toBe('resp_1');
+
+    triggerConnectionLimit = true;
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'U1' },
+        { type: 'message', role: 'assistant', content: 'R1' },
+        { type: 'message', role: 'user', content: 'U2' },
+        { type: 'message', role: 'assistant', content: 'R2' },
+        { type: 'message', role: 'user', content: 'U3' },
+      ],
+    }, store);
+    expect(harness.egress.discards).toHaveLength(1);
+    expect(harness.calls[2]!.transport).toBe('ws');
+    expect(harness.calls[2]!.payload.previous_response_id).toBe('resp_2');
+    expect(harness.calls[3]!.transport).toBe('ws');
+    expect(harness.calls[3]!.payload.previous_response_id).toBe('resp_2');
+    expect(harness.calls[3]!.payload.input).toEqual([{ type: 'message', role: 'user', content: 'U3' }]);
+  });
+
+  it('retries stateless on healthy WS first for previous_response_not_found, and skips the invalidated id if falling back to HTTP', async () => {
+    const store = createMemorySessionStore();
+    let seq = 0;
+    let wsMode: 'ok' | 'not_found_then_ok' | 'not_found_then_500' = 'ok';
+
+    const harness = makeBranchHarness({
+      retentionSeconds: 3600,
+      onWs: payload => {
+        if (wsMode === 'not_found_then_ok' && payload.previous_response_id !== undefined) {
+          wsMode = 'ok';
+          return {
+            kind: 'error',
+            error: protocolError(400, {
+              error: {
+                code: 'previous_response_not_found',
+                param: 'previous_response_id',
+                message: 'Previous response not found.',
+              },
+            }).error,
+          };
+        }
+        if (wsMode === 'not_found_then_500') {
+          if (payload.previous_response_id !== undefined) {
+            return {
+              kind: 'error',
+              error: protocolError(400, {
+                error: { code: 'previous_response_not_found', message: 'not found' },
+              }).error,
+            };
+          }
+          return {
+            kind: 'error',
+            error: protocolError(502, { error: { message: 'ws backend 502' } }).error,
+          };
+        }
+        seq++;
+        return {
+          kind: 'events',
+          events: makeEvents({ responseId: `resp_${seq}`, output: [assistantText(`m_${seq}`, `R${seq}`)] }),
+        };
+      },
+      onHttp: () => {
+        seq++;
+        return {
+          kind: 'events',
+          events: makeEvents({ responseId: `resp_http_${seq}`, output: [assistantText(`m_${seq}`, `HTTP_${seq}`)] }),
+        };
+      },
+    });
+
+    await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'A' }] }, store);
+
+    wsMode = 'not_found_then_ok';
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'A' },
+        { type: 'message', role: 'assistant', content: 'R1' },
+        { type: 'message', role: 'user', content: 'B' },
+      ],
+    }, store);
+    expect(harness.calls.map(c => [c.transport, c.payload.previous_response_id ?? null])).toEqual([
+      ['ws', null],
+      ['ws', 'resp_1'],
+      ['ws', null],
+    ]);
+    expect(harness.egress.discards).toHaveLength(0);
+
+    wsMode = 'not_found_then_500';
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'A' },
+        { type: 'message', role: 'assistant', content: 'R1' },
+        { type: 'message', role: 'user', content: 'B' },
+        { type: 'message', role: 'assistant', content: 'R2' },
+        { type: 'message', role: 'user', content: 'C' },
+      ],
+    }, store);
+    expect(harness.calls.slice(3).map(c => [c.transport, c.payload.previous_response_id ?? null])).toEqual([
+      ['ws', 'resp_2'],
+      ['ws', null],
+      ['http', null],
+    ]);
+    expect(harness.egress.discards).toHaveLength(1);
+  });
+
+  it('returns 429 immediately on WS or Stateful HTTP without retrying stateless on the same upstream', async () => {
+    const store = createMemorySessionStore();
+    let mode: 'seed' | 'ws_429' | 'ws_500_http_429' | 'ws_client_400' = 'seed';
+
+    const harness = makeBranchHarness({
+      retentionSeconds: 3600,
+      onWs: () => {
+        if (mode === 'ws_429') {
+          return { kind: 'error', error: protocolError(429, { error: { message: 'ws rate limited' } }).error };
+        }
+        if (mode === 'ws_500_http_429') {
+          return { kind: 'error', error: protocolError(500, { error: { message: 'ws 500' } }).error };
+        }
+        if (mode === 'ws_client_400') {
+          return { kind: 'error', error: protocolError(400, { error: { code: 'context_length_exceeded', message: 'too long' } }).error };
+        }
+        return {
+          kind: 'events',
+          events: makeEvents({ responseId: 'resp_seed', output: [assistantText('m1', 'Seed')] }),
+        };
+      },
+      onHttp: () => ({
+        kind: 'error',
+        error: protocolError(429, { error: { message: 'http stateful rate limited' } }).error,
+      }),
+    });
+
+    await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'Seed' }] }, store);
+    const turn2Input: CanonicalOpenAIResponsesPayload = {
+      input: [
+        { type: 'message', role: 'user', content: 'Seed' },
+        { type: 'message', role: 'assistant', content: 'Seed' },
+        { type: 'message', role: 'user', content: 'Follow' },
+      ],
+    };
+
+    mode = 'ws_429';
+    const r429 = await harness.invoke(turn2Input, store);
+    expect(r429.outcome.ok).toBe(false);
+    if (!r429.outcome.ok && r429.outcome.error.kind === 'protocol') {
+      expect(r429.outcome.error.head.status).toBe(429);
+    }
+    expect(harness.calls).toHaveLength(2);
+    expect(harness.calls[1]!.transport).toBe('ws');
+    expect(harness.egress.currentLocal()).toBeNull();
+
+    mode = 'ws_500_http_429';
+    const rHttp429 = await harness.invoke(turn2Input, store);
+    expect(rHttp429.outcome.ok).toBe(false);
+    if (!rHttp429.outcome.ok && rHttp429.outcome.error.kind === 'protocol') {
+      expect(rHttp429.outcome.error.head.status).toBe(429);
+    }
+    expect(harness.calls.slice(2).map(c => [c.transport, c.payload.previous_response_id ?? null])).toEqual([
+      ['ws', 'resp_seed'],
+      ['http', 'resp_seed'],
+    ]);
+
+    mode = 'ws_client_400';
+    const r400 = await harness.invoke(turn2Input, store);
+    expect(r400.outcome.ok).toBe(false);
+    expect(harness.calls).toHaveLength(5);
+    expect(harness.calls[4]!.transport).toBe('ws');
+  });
+
+  it('falls back through Stateful HTTP -> Stateless HTTP on WS 5xx/handshake rejection/oversized payload, applies cooldown only on handshake rejection, and retries fresh WS on stale socket', async () => {
+    const store = createMemorySessionStore();
+    let seq = 0;
+    let wsFault: 'none' | 'stale_once' | 'too_large' | 'handshake_404' | 'ws_503' = 'none';
+    let http5xxOnStateful = false;
+
+    const harness = makeBranchHarness({
+      retentionSeconds: 3600,
+      onWs: () => {
+        if (wsFault === 'stale_once') {
+          wsFault = 'none';
+          return { kind: 'error', error: { kind: 'transport', error: new WebSocketStaleConnectionError('idle eof') } };
+        }
+        if (wsFault === 'too_large') {
+          return {
+            kind: 'error',
+            error: {
+              kind: 'transport',
+              error: new WebSocketMessageTooLargeError(1024, 512),
+            },
+          };
+        }
+        if (wsFault === 'handshake_404') {
+          return {
+            kind: 'error',
+            error: {
+              kind: 'transport',
+              error: new WebSocketUpgradeRejectedError({ status: 404, statusText: 'Not Found', headers: [], body: new Uint8Array() }),
+            },
+          };
+        }
+        if (wsFault === 'ws_503') {
+          return { kind: 'error', error: protocolError(503, { error: { message: 'ws overloaded' } }).error };
+        }
+        seq++;
+        return { kind: 'events', events: makeEvents({ responseId: `resp_${seq}`, output: [assistantText(`m_${seq}`, `R${seq}`)] }) };
+      },
+      onHttp: payload => {
+        if (http5xxOnStateful && payload.previous_response_id !== undefined) {
+          return { kind: 'error', error: protocolError(502, { error: { message: 'stateful http 502' } }).error };
+        }
+        seq++;
+        return { kind: 'events', events: makeEvents({ responseId: `resp_http_${seq}`, output: [assistantText(`m_${seq}`, `H${seq}`)] }) };
+      },
+    });
+
+    await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'S1' }] }, store);
+
+    wsFault = 'stale_once';
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'S1' },
+        { type: 'message', role: 'assistant', content: 'R1' },
+        { type: 'message', role: 'user', content: 'S2' },
+      ],
+    }, store);
+    expect(harness.calls.slice(1).map(c => c.transport)).toEqual(['ws', 'ws']);
+
+    wsFault = 'too_large';
+    const discardsBeforeTooLarge = harness.egress.discards.length;
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'S1' },
+        { type: 'message', role: 'assistant', content: 'R1' },
+        { type: 'message', role: 'user', content: 'S2' },
+        { type: 'message', role: 'assistant', content: 'R2' },
+        { type: 'message', role: 'user', content: 'Big' },
+      ],
+    }, store);
+    expect(harness.calls.slice(3).map(c => [c.transport, c.payload.previous_response_id ?? null])).toEqual([
+      ['ws', 'resp_2'],
+      ['http', 'resp_2'],
+    ]);
+    expect(harness.egress.discards).toHaveLength(discardsBeforeTooLarge);
+    expect(harness.egress.service.isHttpFallbackCoolingDown(harness.connectionKey)).toBe(false);
+
+    wsFault = 'ws_503';
+    http5xxOnStateful = true;
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'S1' },
+        { type: 'message', role: 'assistant', content: 'R1' },
+        { type: 'message', role: 'user', content: 'S2' },
+        { type: 'message', role: 'assistant', content: 'R2' },
+        { type: 'message', role: 'user', content: 'Big' },
+        { type: 'message', role: 'assistant', content: 'H3' },
+        { type: 'message', role: 'user', content: 'Fallback4' },
+      ],
+    }, store);
+    expect(harness.calls.slice(5).map(c => [c.transport, c.payload.previous_response_id ?? null])).toEqual([
+      ['ws', 'resp_http_3'],
+      ['http', 'resp_http_3'],
+      ['http', null],
+    ]);
+
+    wsFault = 'handshake_404';
+    http5xxOnStateful = false;
+    await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'HS1' }] }, store);
+    expect(harness.egress.service.isHttpFallbackCoolingDown(harness.connectionKey)).toBe(true);
+    const countBeforeCooldownTurn = harness.calls.length;
+    await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'HS2' }] }, store);
+    expect(harness.calls.slice(countBeforeCooldownTurn).map(c => c.transport)).toEqual(['http']);
+  });
+
+  it('tracks interrupted response.incomplete turns in WS L1 for post-interrupt steer continuation and clears stale L1 on other non-completed terminals', async () => {
+    const store = createMemorySessionStore(TEST_HASHER_A);
+    let turn = 0;
+    const completedReasoning: OpenAIResponsesOutputItemEx = {
+      type: 'reasoning',
+      id: 'rs_int_1',
+      summary: [{ type: 'summary_text', text: 'partial thought' }],
+      encrypted_content: 'enc_reasoning_blob',
+    };
+
+    const harness = makeBranchHarness({
+      retentionSeconds: 0,
+      onWs: () => {
+        turn++;
+        if (turn === 1) {
+          return {
+            kind: 'events',
+            events: [
+              {
+                type: 'response.incomplete',
+                response: {
+                  id: 'resp_int_empty',
+                  object: 'response',
+                  model: 'gpt-5',
+                  status: 'incomplete',
+                  output: [],
+                  error: null,
+                  incomplete_details: { reason: 'interrupted' },
+                },
+              },
+            ],
+          };
+        }
+        if (turn === 2) {
+          return {
+            kind: 'events',
+            events: [
+              {
+                type: 'response.incomplete',
+                response: {
+                  id: 'resp_int_reasoning',
+                  object: 'response',
+                  model: 'gpt-5',
+                  status: 'incomplete',
+                  output: [completedReasoning],
+                  error: null,
+                  incomplete_details: { reason: 'interrupted' },
+                },
+              },
+            ],
+          };
+        }
+        if (turn === 3) {
+          return {
+            kind: 'events',
+            events: [
+              {
+                type: 'response.incomplete',
+                response: {
+                  id: 'resp_max_tokens',
+                  object: 'response',
+                  model: 'gpt-5',
+                  status: 'incomplete',
+                  output: [],
+                  error: null,
+                  incomplete_details: { reason: 'max_output_tokens' },
+                },
+              },
+            ],
+          };
+        }
+        return {
+          kind: 'events',
+          events: makeEvents({ responseId: `resp_done_${turn}`, output: [assistantText(`m_${turn}`, 'Done')] }),
+        };
+      },
+      onHttp: () => { throw new Error('unexpected HTTP fallback'); },
+    });
+
+    await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'First prompt' }] }, store);
+    expect(harness.egress.currentLocal()?.responseId).toBe('resp_int_empty');
+
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'First prompt' },
+        { type: 'message', role: 'user', content: 'Steer 1' },
+      ],
+    }, store);
+    expect(harness.calls[1]!.payload.previous_response_id).toBe('resp_int_empty');
+    expect(harness.calls[1]!.payload.input).toEqual([{ type: 'message', role: 'user', content: 'Steer 1' }]);
+    expect(harness.egress.currentLocal()?.responseId).toBe('resp_int_reasoning');
+
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'First prompt' },
+        { type: 'message', role: 'user', content: 'Steer 1' },
+        completedReasoning,
+        { type: 'message', role: 'user', content: 'Steer 2' },
+      ],
+    }, store);
+    expect(harness.calls[2]!.payload.previous_response_id).toBe('resp_int_reasoning');
+    expect(harness.calls[2]!.payload.input).toEqual([{ type: 'message', role: 'user', content: 'Steer 2' }]);
+    expect(harness.egress.currentLocal()).toBeNull();
+
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'First prompt' },
+        { type: 'message', role: 'user', content: 'Steer 1' },
+        completedReasoning,
+        { type: 'message', role: 'user', content: 'Steer 2' },
+        { type: 'message', role: 'user', content: 'Fresh retry' },
+      ],
+    }, store);
+    expect(harness.calls[3]!.payload.previous_response_id).toBeUndefined();
+    expect(harness.calls[3]!.payload.input).toHaveLength(5);
+  });
+
+  it('suppresses L1 writes when WS rejects previous_response_id as unsupported', async () => {
+    const store = createMemorySessionStore();
+    let turn = 0;
+    const harness = makeBranchHarness({
+      retentionSeconds: 0,
+      onWs: payload => {
+        if (payload.previous_response_id !== undefined) {
+          return {
+            kind: 'error',
+            error: protocolError(400, {
+              error: {
+                code: 'unsupported_parameter',
+                param: 'previous_response_id',
+                message: "Unsupported parameter: 'previous_response_id'",
+              },
+            }).error,
+          };
+        }
+        turn++;
+        return {
+          kind: 'events',
+          events: makeEvents({ responseId: `resp_u_${turn}`, output: [assistantText(`m_${turn}`, `U${turn}`)] }),
+        };
+      },
+      onHttp: () => { throw new Error('HTTP must not be called'); },
+    });
+
+    await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'A' }] }, store);
+    expect(harness.egress.currentLocal()?.responseId).toBe('resp_u_1');
+
+    await harness.invoke({
+      input: [
+        { type: 'message', role: 'user', content: 'A' },
+        { type: 'message', role: 'assistant', content: 'U1' },
+        { type: 'message', role: 'user', content: 'B' },
+      ],
+    }, store);
+    expect(harness.egress.currentLocal()).toBeNull();
+    expect(harness.calls.map(c => c.payload.previous_response_id ?? null)).toEqual([
+      null,
+      'resp_u_1',
+      null,
+    ]);
   });
 });

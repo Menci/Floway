@@ -243,7 +243,7 @@ test('Fast Mode pre-check scopes strictly to anthropicMessages-capable variants'
     }),
   );
 
-  assertEquals(response['outbound.http.dialStartedAt'], undefined);
+  assertEquals(response['outbound.dialStartedAt'], undefined);
   assertEquals(response.response, {
     ok: false,
     error: {

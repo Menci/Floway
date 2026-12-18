@@ -8,8 +8,17 @@ import { dialShadowsocks } from './protocols/shadowsocks.ts';
 import { dialSocks5 } from './protocols/socks5.ts';
 import { dialTrojan } from './protocols/trojan.ts';
 import { dialVlessTcpTls, dialVlessWsTls } from './protocols/vless.ts';
-import type { DialedSocket, DialOptions, DialResult, DialTarget, ProxyRequestTarget } from './types.ts';
-import { fetchOnStream, signalAbortReason, type DuplexStream, type HttpRequest, type TlsStream } from '@floway-dev/http';
+import type { DialedSocket, DialOptions, DialResult, DialTarget, HttpDialOptions, ProxyRequestTarget } from './types.ts';
+import {
+  fetchOnStream,
+  signalAbortReason,
+  wsConnectOnStream,
+  type DuplexStream,
+  type HttpHeaderLines,
+  type HttpRequest,
+  type TlsStream,
+  type WebSocketClientConnection,
+} from '@floway-dev/http';
 import type { ProxyConfig } from '@floway-dev/proxy-shared';
 import { DEFAULT_DIAL_DEADLINE_MS } from '@floway-dev/proxy-shared';
 
@@ -101,8 +110,11 @@ const dispatchDial = async (config: ProxyConfig, target: DialTarget, options: Di
   }
 };
 
-export type RunProxiedRequestOptions = DialOptions;
-export type RunDirectConnectRequestOptions = DialOptions;
+export interface WebSocketConnectRequest {
+  readonly path: string;
+  readonly headers: HttpHeaderLines;
+  readonly subprotocols?: readonly string[];
+}
 
 /**
  * Compose `dial` → optional TLS upgrade → `fetchOnStream` into a single
@@ -117,7 +129,7 @@ export const runProxiedRequest = async (
   config: ProxyConfig,
   target: ProxyRequestTarget,
   request: HttpRequest,
-  options: RunProxiedRequestOptions,
+  options: HttpDialOptions,
 ): Promise<Response> => {
   const dialed = await dial(config, target, options);
   return await runRequestOnStream(dialed, target, request, options);
@@ -131,10 +143,61 @@ export const runProxiedRequest = async (
 export const runDirectConnectRequest = async (
   target: ProxyRequestTarget,
   request: HttpRequest,
-  options: RunDirectConnectRequestOptions,
+  options: HttpDialOptions,
 ): Promise<Response> => {
+  const socket = await dialDirectConnectSocket(target, options);
+
+  try {
+    const response = await runRequestOnStream(socket, target, request, options);
+    return closeSocketWithResponse(response, socket, options.signal);
+  } catch (error) {
+    await socket.close().catch(() => {});
+    throw error;
+  }
+};
+
+/**
+ * Compose `dial` → optional TLS upgrade (ALPN defaults to `http/1.1` unless
+ * `target.alpn` is specified) → RFC 6455 `wsConnectOnStream`, returning a
+ * message-level WebSocket client whose handshake signal is detached once 101
+ * Switching Protocols completes.
+ */
+export const runProxiedWebSocket = async (
+  config: ProxyConfig,
+  target: ProxyRequestTarget,
+  request: WebSocketConnectRequest,
+  options: DialOptions,
+): Promise<WebSocketClientConnection> => {
+  const dialed = await dial(config, target, options);
+  return await runWebSocketOnStream(dialed, target, request, options);
+};
+
+/**
+ * Open a WebSocket connection over a raw runtime TCP socket, sharing inner-TLS
+ * and RFC 6455 upgrade logic with {@link runProxiedWebSocket}.
+ */
+export const runDirectConnectWebSocket = async (
+  target: ProxyRequestTarget,
+  request: WebSocketConnectRequest,
+  options: DialOptions,
+): Promise<WebSocketClientConnection> => {
+  const socket = await dialDirectConnectSocket(target, options);
+
+  try {
+    const connection = await runWebSocketOnStream(socket, target, request, options);
+    return closeSocketWithWebSocket(connection, socket);
+  } catch (error) {
+    await socket.close().catch(() => {});
+    throw error;
+  }
+};
+
+const dialDirectConnectSocket = async (
+  target: ProxyRequestTarget,
+  options: DialOptions,
+): Promise<DialedSocket> => {
   const deadlineMs = options.dialTimeoutMs ?? DEFAULT_DIAL_DEADLINE_MS;
-  const socket = await withDialDeadline(
+  return await withDialDeadline(
     options,
     () => new ProxyDialError(
       `direct-connect: dial to ${target.host}:${target.port} exceeded deadline of ${deadlineMs}ms`,
@@ -147,13 +210,46 @@ export const runDirectConnectRequest = async (
       { signal: innerOptions.signal },
     ),
   );
+};
 
+// RFC 9110 §7.2: Host = uri-host [ ":" port ]. Omit the port only when it is
+// the scheme's default (443 for TLS, 80 for plain TCP) — strict virtual-host
+// upstreams treat a bare hostname as requesting the default port.
+const defaultHostHeaderValue = (target: ProxyRequestTarget): string => {
+  const hostUriPart = formatHostForUri(target.host);
+  const defaultPort = target.tls ? 443 : 80;
+  return target.port === defaultPort ? hostUriPart : `${hostUriPart}:${target.port}`;
+};
+
+const openUpstreamStream = async (
+  dialed: DialResult,
+  target: ProxyRequestTarget,
+  options: {
+    readonly socketDial: DialOptions['socketDial'];
+    readonly alpn?: string[];
+    readonly signal?: AbortSignal | undefined;
+  },
+): Promise<{ readonly stream: DuplexStream; readonly prefix: Uint8Array | undefined }> => {
+  const baseStream: DuplexStream = { readable: dialed.readable, writable: dialed.writable };
+  if (!target.tls) {
+    return { stream: baseStream, prefix: dialed.prefix };
+  }
   try {
-    const response = await runRequestOnStream(socket, target, request, options);
-    return closeSocketWithResponse(response, socket, options.signal);
-  } catch (error) {
-    await socket.close().catch(() => {});
-    throw error;
+    const tls: TlsStream = await options.socketDial.startTls(baseStream, {
+      host: target.sni ?? target.host,
+      verifyHost: target.verifyHost ?? target.sni ?? target.host,
+      alpn: options.alpn ?? target.alpn,
+      prefix: dialed.prefix,
+      signal: options.signal,
+    });
+    return { stream: tls, prefix: undefined };
+  } catch (cause) {
+    // The dialer's framing pump can surface a typed ProxyDialError
+    // (CONNECT 4xx, VLESS bad-version, SS auth fail, …) into the
+    // handshake as the underlying transport error. Preserve the original
+    // stage rather than mis-tagging it as inner-tls.
+    if (cause instanceof ProxyDialError) throw cause;
+    throw new ProxyDialError('inner tls handshake to upstream failed', 'inner-tls', { cause });
   }
 };
 
@@ -161,59 +257,129 @@ const runRequestOnStream = async (
   dialed: DialResult,
   target: ProxyRequestTarget,
   request: HttpRequest,
-  options: RunProxiedRequestOptions,
+  options: HttpDialOptions,
 ): Promise<Response> => {
-  let stream: DuplexStream = { readable: dialed.readable, writable: dialed.writable };
+  let activeStream: DuplexStream = { readable: dialed.readable, writable: dialed.writable };
   try {
-    // Route DialResult.prefix to the next byte sink: into the TLS upgrade
-    // when wrapping, otherwise into the fetch-body prefix.
-    let fetchPrefix: Uint8Array | undefined;
-    if (target.tls) {
-      let tls: TlsStream;
-      try {
-        tls = await options.socketDial.startTls(stream, {
-          host: target.sni ?? target.host,
-          verifyHost: target.verifyHost ?? target.sni ?? target.host,
-          alpn: target.alpn,
-          prefix: dialed.prefix,
-          signal: options.signal,
-        });
-      } catch (cause) {
-        // The dialer's framing pump can surface a typed ProxyDialError
-        // (CONNECT 4xx, VLESS bad-version, SS auth fail, …) into the
-        // handshake as the underlying transport error. Preserve the original
-        // stage rather than mis-tagging it as inner-tls.
-        if (cause instanceof ProxyDialError) throw cause;
-        throw new ProxyDialError('inner tls handshake to upstream failed', 'inner-tls', { cause });
-      }
-      stream = tls;
-    } else {
-      fetchPrefix = dialed.prefix;
-    }
+    const opened = await openUpstreamStream(dialed, target, {
+      socketDial: options.socketDial,
+      signal: options.signal,
+    });
+    activeStream = opened.stream;
+
     const hasHost = request.headers.some(([name]) => name.toLowerCase() === 'host');
-    let headers = request.headers;
-    if (!hasHost) {
-      // RFC 9110 §7.2: Host = uri-host [ ":" port ]. Omit the port only when
-      // it is the scheme's default (443 for HTTPS, 80 for plain HTTP) —
-      // strict virtual-host upstreams interpret a bare hostname as "client
-      // wants the default port" and route or reject accordingly.
-      const hostUriPart = formatHostForUri(target.host);
-      const defaultPort = target.tls ? 443 : 80;
-      const hostValue = target.port === defaultPort ? hostUriPart : `${hostUriPart}:${target.port}`;
-      headers = [['Host', hostValue], ...headers];
-    }
-    return await fetchOnStream(stream, { ...request, headers }, fetchPrefix, options.contentDecoders);
+    const headers = hasHost
+      ? request.headers
+      : [['Host', defaultHostHeaderValue(target)] as const, ...request.headers];
+    return await fetchOnStream(activeStream, { ...request, headers }, opened.prefix, options.contentDecoders);
   } catch (err) {
     // Any throw past `dial()` means the active stream will never be returned
-    // to the caller. Cancel the topmost layer (the post-TLS readable when
-    // the upgrade succeeded, otherwise the dialed readable) so the cancel
-    // cascade reaches every wrapper's teardown — a userspace TLS layer ends
-    // and closes the transport writer, a native one destroys its socket; each
-    // protocol's IIFE / framing pump observes the underlying read failure
-    // and closes the socket.
-    void stream.readable.cancel(err).catch(() => {});
+    // to the caller. Cancel the topmost layer so teardown cascades to every
+    // wrapper (userspace TLS, native TLS, proxy framing pump).
+    void activeStream.readable.cancel(err).catch(() => {});
     throw err;
   }
+};
+
+const runWebSocketOnStream = async (
+  dialed: DialResult,
+  target: ProxyRequestTarget,
+  request: WebSocketConnectRequest,
+  options: DialOptions,
+): Promise<WebSocketClientConnection> => {
+  let activeStream: DuplexStream = { readable: dialed.readable, writable: dialed.writable };
+  const callerSignal = options.signal;
+  if (callerSignal?.aborted) {
+    void activeStream.readable.cancel(signalAbortReason(callerSignal)).catch(() => {});
+    throw signalAbortReason(callerSignal);
+  }
+
+  // Scope the abort signal strictly to inner-TLS + WebSocket handshake: once
+  // 101 completes, the listener detaches so a per-turn signal cannot silently
+  // destroy a reused long-lived WebSocket connection.
+  const handshakeAbort = new AbortController();
+  const onCallerAbort = (): void => {
+    handshakeAbort.abort(signalAbortReason(callerSignal!));
+  };
+  if (callerSignal) {
+    callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+
+  try {
+    const opened = await openUpstreamStream(dialed, target, {
+      socketDial: options.socketDial,
+      // Default ALPN to HTTP/1.1 for RFC 6455 Upgrade unless `target.alpn` overrides it.
+      alpn: target.alpn ?? ['http/1.1'],
+      signal: handshakeAbort.signal,
+    });
+    activeStream = opened.stream;
+
+    let host = defaultHostHeaderValue(target);
+    const filteredHeaders: [string, string][] = [];
+    for (const [name, value] of request.headers) {
+      if (name.toLowerCase() === 'host') {
+        host = value;
+      } else {
+        filteredHeaders.push([name, value]);
+      }
+    }
+
+    return await wsConnectOnStream(activeStream, {
+      host,
+      path: request.path,
+      headers: filteredHeaders,
+      ...(request.subprotocols !== undefined ? { subprotocols: request.subprotocols } : {}),
+      prefix: opened.prefix,
+      signal: handshakeAbort.signal,
+    });
+  } catch (err) {
+    void activeStream.readable.cancel(err).catch(() => {});
+    throw err;
+  } finally {
+    if (callerSignal) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+    }
+  }
+};
+
+const closeSocketWithWebSocket = (
+  connection: WebSocketClientConnection,
+  socket: DialedSocket,
+): WebSocketClientConnection => {
+  let closePromise: Promise<void> | null = null;
+  const closeSocket = (): Promise<void> => {
+    closePromise ??= socket.close().catch(() => {});
+    return closePromise;
+  };
+  void connection.closed.then(() => closeSocket());
+
+  return {
+    responseHeaders: connection.responseHeaders,
+    readable: connection.readable,
+    sendText: (payload, opts) => connection.sendText(payload, opts),
+    sendBinary: (payload, opts) => connection.sendBinary(payload, opts),
+    get isOpen() {
+      return connection.isOpen;
+    },
+    get closeInfo() {
+      return connection.closeInfo;
+    },
+    closed: connection.closed,
+    async close(code?: number, reason?: string): Promise<void> {
+      try {
+        await connection.close(code, reason);
+      } finally {
+        await closeSocket();
+      }
+    },
+    async abort(reason?: unknown): Promise<void> {
+      try {
+        await connection.abort(reason);
+      } finally {
+        await closeSocket();
+      }
+    },
+  };
 };
 
 const closeSocketWithResponse = (response: Response, socket: DialedSocket, signal?: AbortSignal): Response => {

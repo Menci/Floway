@@ -45,7 +45,7 @@ type RecordMeteringBaseNeeds<Op extends ProtocolOp> = {
 // Unified metering, TTFT, and performance stage sitting at the upstream
 // attempt boundary. Every non-aborted failure passing through this stage
 // records an upstream attempt failure (`errorsNoOutput`), and
-// `'outbound.http.dialStartedAt'` is consumed here solely to compute streaming
+// `'outbound.dialStartedAt'` is consumed here solely to compute streaming
 // TTFT.
 export const createRecordMeteringStage = <
   Op extends ProtocolOp,
@@ -90,9 +90,9 @@ export const createRecordMeteringStage = <
     response: {
       needs: {
         response: required<ProtocolOperationResult<Op>>(),
-        'outbound.http.dialStartedAt': optional<number>(),
+        'outbound.dialStartedAt': optional<number>(),
       },
-      consumes: ['outbound.http.dialStartedAt'],
+      consumes: ['outbound.dialStartedAt'],
       provides: {
         response: required<ProtocolOperationResult<Op>>(),
       },
@@ -100,7 +100,7 @@ export const createRecordMeteringStage = <
     execute: async (req, scope) => {
       const { upstream, model, payload } = req as unknown as PickTypedSpec<RecordMeteringBaseNeeds<Op>>;
       const res = await scope.next(req);
-      const { 'outbound.http.dialStartedAt': dialStartedAt, ...rest } = res;
+      const { 'outbound.dialStartedAt': dialStartedAt, ...rest } = res;
       const response = rest.response;
 
       const typedReq = req as unknown as PickTypedSpec<RecordMeteringBaseNeeds<Op> & ExtraNeeds>;
