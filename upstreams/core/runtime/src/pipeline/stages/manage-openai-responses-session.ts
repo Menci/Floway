@@ -1,9 +1,9 @@
 import {
   WebSocketHandshakeRejectedError,
   WebSocketStaleConnectionError,
-  type EgressConnectionLocalRecord,
-  type UpstreamEgressWebSocketService,
-} from '../../egress-websocket.ts';
+  type OutboundWebSocketConnectionLocalRecord,
+  type UpstreamWebSocketService,
+} from '../../outbound-websocket.ts';
 import type {
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
@@ -82,9 +82,6 @@ export interface ManageOpenAIResponsesSessionBranchOptions<
   readonly resolveRetentionSeconds: (upstream: UpstreamSnapshot, model: UpstreamModel) => number;
   readonly resolveScopeKey: (input: ManageOpenAIResponsesSessionBranchInput<ExtraNeeds>) => string;
   readonly resolveWebSocketEnabled: (upstream: UpstreamSnapshot, model: UpstreamModel) => boolean;
-  readonly resolveConnectionKey?: (
-    input: ManageOpenAIResponsesSessionBranchInput<ExtraNeeds> & { readonly scopeKey: string },
-  ) => string;
   /**
    * Whether the upstream may store responses durably on WebSocket turns.
    * Defaults to `retentionSeconds > 0 && payload.store !== false`.
@@ -109,7 +106,7 @@ interface UpstreamSessionPrefixWriteContext {
 }
 
 interface UpstreamSessionLocalWriteTarget {
-  readonly egressWebSocket: UpstreamEgressWebSocketService;
+  readonly ws: UpstreamWebSocketService;
   readonly generation: number;
   readonly requestPropsHash: string;
   readonly allowDurableFlag: boolean;
@@ -230,7 +227,7 @@ const wrapUpstreamSessionStream = (
             const chain = buildCompletedPrefixChain(prefixHasher, writeContext, outcome.response);
             if (chain !== null) {
               if (localTarget !== null) {
-                const localRecord: EgressConnectionLocalRecord = {
+                const localRecord: OutboundWebSocketConnectionLocalRecord = {
                   scopeKey: writeContext.scopeKey,
                   upstreamModelId: writeContext.upstreamModelId,
                   requestPropsHash: localTarget.requestPropsHash,
@@ -238,7 +235,7 @@ const wrapUpstreamSessionStream = (
                   responseId: chain.responseId,
                   durable: localTarget.allowDurableFlag && outcome.response.store !== false,
                 };
-                localTarget.egressWebSocket.setLocalRecord(localTarget.generation, localRecord);
+                localTarget.ws.setLocalRecord(localTarget.generation, localRecord);
               }
               if (durableTarget !== null) {
                 const record = buildDurableRecord(chain, writeContext, outcome.response, Date.now());
@@ -481,7 +478,7 @@ export const createManageOpenAIResponsesSessionStage = (
 // Symmetric WebSocket + HTTP OpenAI Responses session branch.
 //
 // Coordinates two-tier continuation state:
-// - L1 (`egressWebSocket` connection-local record): covers both `store: false`
+// - L1 (`services.ws` connection-local record): covers both `store: false`
 //   and `store: true` turns on the active outbound WebSocket with zero DB RTT.
 // - L2 (`responsesSession` durable store): covers durable turns when
 //   `retentionSeconds > 0`, enabling seamless HTTP `store: true` <-> WebSocket
@@ -516,7 +513,7 @@ export const createManageOpenAIResponsesSessionBranch = <
     ? baseNeeds
     : { ...baseNeeds, ...options.needs }) as typeof baseNeeds & ExtraNeeds;
 
-  const armContract = {
+  const httpArmContract = {
     request: {
       provides: {
         payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
@@ -532,13 +529,23 @@ export const createManageOpenAIResponsesSessionBranch = <
     },
   };
 
+  const wsArmContract = {
+    request: {
+      provides: {
+        payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+        'outbound.ws.connectionKey': required<string>(),
+      },
+    },
+    response: httpArmContract.response,
+  };
+
   return defineBranch({
     name: options.name,
     services: service<UpstreamServices>(),
     request: requestNeeds,
     to: {
-      ws: armContract,
-      http: armContract,
+      ws: wsArmContract,
+      http: httpArmContract,
     },
     execute: async (req, scope) => {
       const reqRecord = req as Record<string, unknown>;
@@ -550,16 +557,15 @@ export const createManageOpenAIResponsesSessionBranch = <
       type BranchHttpReq = Parameters<typeof scope.to.http>[0];
       type BranchWsReq = Parameters<typeof scope.to.ws>[0];
       const callHttp = (nextReq: unknown) => scope.to.http(nextReq as BranchHttpReq);
-      const callWs = (nextReq: unknown) => scope.to.ws(nextReq as BranchWsReq);
 
       if (action !== 'generate') {
         return await callHttp(req);
       }
 
       const session = scope.services.responsesSession;
-      const egressWs = scope.services.egressWebSocket;
+      const wsService = scope.services.ws;
       const retentionSeconds = options.resolveRetentionSeconds(upstream, model);
-      const wsEnabled = egressWs !== undefined
+      const wsEnabled = wsService !== undefined
         && options.resolveWebSocketEnabled(upstream, model)
         && payload.background !== true;
 
@@ -579,9 +585,9 @@ export const createManageOpenAIResponsesSessionBranch = <
       }
 
       const scopeKey = options.resolveScopeKey(branchInput);
-      const connectionKey = options.resolveConnectionKey !== undefined
-        ? options.resolveConnectionKey({ ...branchInput, scopeKey })
-        : JSON.stringify([upstream.id, upstream.version, scopeKey]);
+      const connectionKey = JSON.stringify([upstream.id, upstream.version, scopeKey]);
+      const callWs = (nextReq: Record<string, unknown>) =>
+        scope.to.ws({ ...nextReq, 'outbound.ws.connectionKey': connectionKey } as BranchWsReq);
 
       const externalState = hasExternalStateReference(payload);
       const canRead = !externalState && payload.input.length > 0;
@@ -639,8 +645,8 @@ export const createManageOpenAIResponsesSessionBranch = <
       };
 
       const resolveL1Continuation = (): ContinuationCandidate | null => {
-        if (egressWs === undefined || !canRead) return null;
-        const peeked = egressWs.peekLocalRecord(connectionKey);
+        if (wsService === undefined || !canRead) return null;
+        const peeked = wsService.peekLocalRecord(connectionKey);
         if (peeked === null) return null;
         const { record } = peeked;
         if (record.scopeKey !== scopeKey || record.upstreamModelId !== model.upstreamModelId) {
@@ -670,10 +676,10 @@ export const createManageOpenAIResponsesSessionBranch = <
       type BranchOutput = Awaited<ReturnType<typeof scope.to.http>>;
       let finalRes: BranchOutput | null = null;
 
-      const withContinuation = (continuation: ContinuationCandidate | null) => (
+      const withContinuation = (continuation: ContinuationCandidate | null): Record<string, unknown> => (
         continuation === null
-          ? req
-          : { ...req, payload: sliceDeltaPayload(payload, continuation) }
+          ? reqRecord
+          : { ...reqRecord, payload: sliceDeltaPayload(payload, continuation) }
       );
 
       const invalidateContinuation = async (
@@ -681,7 +687,7 @@ export const createManageOpenAIResponsesSessionBranch = <
         mismatch: 'not_found' | 'unsupported',
       ): Promise<void> => {
         invalidatedResponseIds.add(continuation.responseId);
-        egressWs?.clearLocalRecord(connectionKey);
+        wsService?.clearLocalRecord(connectionKey);
         if (mismatch === 'unsupported') suppressDurableWrite = true;
         if (continuation.durable && session !== undefined) {
           await session.deleteAncestors(upstream.id, continuation.prefixHash);
@@ -727,7 +733,7 @@ export const createManageOpenAIResponsesSessionBranch = <
         | { readonly kind: 'fresh_ws' }
         | { readonly kind: 'http_fallback' }
       > => {
-        const statelessCall = callWs(req);
+        const statelessCall = callWs(reqRecord);
         const statelessRes = await statelessCall;
         if (statelessRes.response.ok) {
           chosenVia = 'ws';
@@ -740,14 +746,14 @@ export const createManageOpenAIResponsesSessionBranch = <
         }
         scope.cancel(statelessCall);
         if (allowFreshWsOnLimit && (cls.kind === 'connection_limit' || cls.kind === 'stale_connection')) {
-          await egressWs!.discardActive(connectionKey, cls.kind);
+          await wsService!.discardActive(connectionKey, cls.kind);
           return { kind: 'fresh_ws' };
         }
         if (cls.kind === 'handshake_rejected') {
-          await egressWs!.discardActive(connectionKey, cls.kind);
-          egressWs!.markHttpFallbackCooldown(connectionKey, WS_HANDSHAKE_FALLBACK_COOLDOWN_MS);
+          await wsService!.discardActive(connectionKey, cls.kind);
+          wsService!.markHttpFallbackCooldown(connectionKey, WS_HANDSHAKE_FALLBACK_COOLDOWN_MS);
         } else if (cls.kind !== 'message_too_large') {
-          await egressWs!.discardActive(connectionKey, cls.kind);
+          await wsService!.discardActive(connectionKey, cls.kind);
         }
         return { kind: 'http_fallback' };
       };
@@ -769,7 +775,7 @@ export const createManageOpenAIResponsesSessionBranch = <
         return await resolveL2Continuation();
       };
 
-      if (!wsEnabled || egressWs.isHttpFallbackCoolingDown(connectionKey)) {
+      if (!wsEnabled || wsService.isHttpFallbackCoolingDown(connectionKey)) {
         finalRes = await runHttpFallbackLadder(wsEnabled);
       } else {
         // Path 1: Reuse existing WS (or open initial WS) with L1 -> L2 -> full.
@@ -788,7 +794,7 @@ export const createManageOpenAIResponsesSessionBranch = <
           case 'abort':
           case 'rate_limit':
           case 'client_4xx':
-            if (initialContinuation !== null) egressWs.clearLocalRecord(connectionKey);
+            if (initialContinuation !== null) wsService.clearLocalRecord(connectionKey);
             return attempt1Res;
           case 'previous_response_mismatch': {
             scope.cancel(attempt1Call);
@@ -805,13 +811,13 @@ export const createManageOpenAIResponsesSessionBranch = <
           case 'connection_limit':
           case 'stale_connection':
             scope.cancel(attempt1Call);
-            await egressWs.discardActive(connectionKey, cls1.kind);
+            await wsService.discardActive(connectionKey, cls1.kind);
             tryFreshWs = true;
             break;
           case 'handshake_rejected':
             scope.cancel(attempt1Call);
-            await egressWs.discardActive(connectionKey, cls1.kind);
-            egressWs.markHttpFallbackCooldown(connectionKey, WS_HANDSHAKE_FALLBACK_COOLDOWN_MS);
+            await wsService.discardActive(connectionKey, cls1.kind);
+            wsService.markHttpFallbackCooldown(connectionKey, WS_HANDSHAKE_FALLBACK_COOLDOWN_MS);
             break;
           case 'message_too_large':
             scope.cancel(attempt1Call);
@@ -819,7 +825,7 @@ export const createManageOpenAIResponsesSessionBranch = <
           case 'server_5xx':
           case 'ws_transport_fallback':
             scope.cancel(attempt1Call);
-            await egressWs.discardActive(connectionKey, cls1.kind);
+            await wsService.discardActive(connectionKey, cls1.kind);
             break;
           }
         }
@@ -840,7 +846,7 @@ export const createManageOpenAIResponsesSessionBranch = <
             case 'abort':
             case 'rate_limit':
             case 'client_4xx':
-              if (freshContinuation !== null) egressWs.clearLocalRecord(connectionKey);
+              if (freshContinuation !== null) wsService.clearLocalRecord(connectionKey);
               return attempt2Res;
             case 'previous_response_mismatch': {
               scope.cancel(attempt2Call);
@@ -854,15 +860,15 @@ export const createManageOpenAIResponsesSessionBranch = <
             }
             case 'handshake_rejected':
               scope.cancel(attempt2Call);
-              await egressWs.discardActive(connectionKey, cls2.kind);
-              egressWs.markHttpFallbackCooldown(connectionKey, WS_HANDSHAKE_FALLBACK_COOLDOWN_MS);
+              await wsService.discardActive(connectionKey, cls2.kind);
+              wsService.markHttpFallbackCooldown(connectionKey, WS_HANDSHAKE_FALLBACK_COOLDOWN_MS);
               break;
             case 'message_too_large':
               scope.cancel(attempt2Call);
               break;
             default:
               scope.cancel(attempt2Call);
-              await egressWs.discardActive(connectionKey, cls2.kind);
+              await wsService.discardActive(connectionKey, cls2.kind);
               break;
             }
           }
@@ -885,8 +891,8 @@ export const createManageOpenAIResponsesSessionBranch = <
         return finalRes;
       }
 
-      const wsGeneration = chosenVia === 'ws' && egressWs !== undefined
-        ? egressWs.activeGeneration(connectionKey)
+      const wsGeneration = chosenVia === 'ws' && wsService !== undefined
+        ? wsService.activeGeneration(connectionKey)
         : null;
       const shouldWriteLocal = wsGeneration !== null;
       const shouldWriteDurable = session !== undefined
@@ -924,7 +930,7 @@ export const createManageOpenAIResponsesSessionBranch = <
 
       const localTarget: UpstreamSessionLocalWriteTarget | null = shouldWriteLocal
         ? {
-            egressWebSocket: egressWs!,
+            ws: wsService!,
             generation: wsGeneration,
             requestPropsHash: ensureRequestPropsHash()!,
             allowDurableFlag: options.resolveWebSocketDurable !== undefined

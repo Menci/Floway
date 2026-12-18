@@ -37,15 +37,15 @@ import {
   toUpstreamSnapshot,
   UpstreamContractError,
   type HttpCaptureRequest,
+  type OperationResponse,
   type ProtocolOpMap,
   type UpstreamPipelineMap,
-  type UpstreamEgressWebSocketService,
-  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
+  type UpstreamWebSocketService,
 } from '@floway-dev/upstream';
 import {
-  createTestEgressWebSocketService,
+  createTestWebSocketService,
   stubUpstreamModel,
   stubUpstreamResponsesSession,
   stubUpstreamServices,
@@ -150,7 +150,7 @@ const runOp = async <Op extends ChatGPTOp>(
     readonly headers?: HttpHeaders;
     readonly capturedRequests?: HttpCaptureRequest[];
     readonly fileStore?: LazyTextBlobStore;
-    readonly egressWebSocket?: UpstreamEgressWebSocketService;
+    readonly ws?: UpstreamWebSocketService;
   },
 ): Promise<{
   readonly response: OperationResponse<Op>;
@@ -174,7 +174,7 @@ const runOp = async <Op extends ChatGPTOp>(
   const pipelineMap: UpstreamPipelineMap = chatgptPipelines;
   const pipeline = pipelineMap[op];
   if (pipeline === undefined) throw new Error(`Missing ChatGPT pipeline for ${op}`);
-  const { headers, capturedRequests: _capturedRequests, fileStore, egressWebSocket, ...rest } = args;
+  const { headers, capturedRequests: _capturedRequests, fileStore, ws, ...rest } = args;
   const request = {
     ...rest,
     'inbound.http.headers': headers ?? [],
@@ -191,7 +191,7 @@ const runOp = async <Op extends ChatGPTOp>(
       },
       repo: runtimeRepo,
       responsesSession: stubUpstreamResponsesSession(),
-      ...(egressWebSocket === undefined ? {} : { egressWebSocket }),
+      ...(ws === undefined ? {} : { ws }),
       ...(fileStore === undefined ? {} : { fileStore }),
     }),
     {
@@ -290,7 +290,7 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
       action: 'generate',
       payload: { input: [], stream: true },
     });
-    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.dialStartedAt']).toBeUndefined();
     expect(response.response.ok).toBe(false);
     if (!response.response.ok) {
       expect(response.response.error.kind).toBe('protocol');
@@ -313,7 +313,7 @@ describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', 
       action: 'generate',
       payload: { input: [], stream: true },
     });
-    expect(inactive.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(inactive.response['outbound.dialStartedAt']).toBeUndefined();
     expect(inactive.response.response.ok).toBe(false);
     if (!inactive.response.response.ok && inactive.response.response.error.kind === 'protocol') {
       expect(inactive.response.response.error.head.status).toBe(503);
@@ -892,7 +892,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
       payload: { prompt: 'an orange circle' },
     });
 
-    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.dialStartedAt']).toBeUndefined();
     expect(response.response.ok).toBe(false);
     if (!response.response.ok) {
       expect(response.response.error.kind).toBe('protocol');
@@ -906,7 +906,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
 
   test('openaiResponses WebSocket sends Codex beta/Lite headers, chains Lite turns without duplicating prefix items, and captures codex.rate_limits', async () => {
     let turn = 0;
-    const ws = createTestEgressWebSocketService({
+    const ws = createTestWebSocketService({
       onSend: (_body, socket) => {
         turn++;
         // Emit Codex control events (must be consumed, never forwarded to downstream).
@@ -952,7 +952,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     const t1 = await runOp('openaiResponses', {
       model: liteModel,
       action: 'generate',
-      egressWebSocket: ws.service,
+      ws: ws.service,
       payload: {
         instructions: 'Lite system prompt',
         tools,
@@ -984,7 +984,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     const t2 = await runOp('openaiResponses', {
       model: liteModel,
       action: 'generate',
-      egressWebSocket: ws.service,
+      ws: ws.service,
       payload: {
         instructions: 'Lite system prompt',
         tools,
@@ -1009,7 +1009,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
 
     // 1. 401 on WS handshake triggers chatgptAuthenticateRequestStage token refresh and retries WS.
     let dialAttempt = 0;
-    const ws401 = createTestEgressWebSocketService({
+    const ws401 = createTestWebSocketService({
       onDial: () => {
         dialAttempt++;
         if (dialAttempt === 1) {
@@ -1047,7 +1047,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     const refreshed = await runOp('openaiResponses', {
       model,
       action: 'generate',
-      egressWebSocket: ws401.service,
+      ws: ws401.service,
       payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] },
     });
     expect(refreshed.response.response.ok).toBe(true);
@@ -1057,7 +1057,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     // 2. Server-advertised x-codex-websocket-max-message-bytes cap falls back cleanly to HTTP.
-    const wsCap = createTestEgressWebSocketService({
+    const wsCap = createTestWebSocketService({
       responseHeaders: [['x-codex-websocket-max-message-bytes', '32']],
       onSend: () => { throw new Error('oversized payload must not be sent on WS'); },
     });
@@ -1065,7 +1065,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     const fallback = await runOp('openaiResponses', {
       model,
       action: 'generate',
-      egressWebSocket: wsCap.service,
+      ws: wsCap.service,
       payload: { input: [{ type: 'message', role: 'user', content: 'payload exceeding 32 byte limit' }] },
     });
     expect(fallback.response.response.ok).toBe(true);

@@ -29,6 +29,7 @@ import {
   type ProtocolStreamEvent,
 } from '../ops.ts';
 import type { ProtocolOperationResult, UpstreamServices } from '../space.ts';
+import type { OutboundWebSocketResponse } from '../websocket.ts';
 import { unspillAllLazyText, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
@@ -40,7 +41,11 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import { isEventStreamMediaType, type BufferedHttpBody } from '@floway-dev/protocols/common';
+import {
+  isEventStreamMediaType,
+  type BufferedHttpBody,
+  type SseReadableFrame,
+} from '@floway-dev/protocols/common';
 import {
   openaiResponsesCompactionToEvents,
   type CanonicalOpenAIResponsesPayload,
@@ -73,6 +78,17 @@ interface DecodeOpenAIResponsesStageOptions {
   readonly compact?: DecodeOpenAIResponsesCompactFn;
 }
 
+const decodeErrorBodyOutcome = <Op extends ProtocolOp>(
+  op: Op,
+  head: HttpResponseHead,
+  body: BufferedHttpBody,
+): Result<never, ProtocolOperationError<Op>> => {
+  const decoded = PROTOCOL_OPS[op].decodeError?.(body) ?? null;
+  return decoded === null
+    ? rawError(head, body)
+    : protocolError(head.status, decoded.error, head.headers);
+};
+
 const decodeFramedResponseOutcome = <Op extends ProtocolOp>(
   op: Op,
   framedResult: Result<OutboundHttpFramedResponse, HttpTransportFailure>,
@@ -87,10 +103,7 @@ const decodeFramedResponseOutcome = <Op extends ProtocolOp>(
   }
 
   if (framed.kind === 'error-body') {
-    const decoded = PROTOCOL_OPS[op].decodeError?.(framed.body) ?? null;
-    return decoded === null
-      ? rawError(framed.head, framed.body)
-      : protocolError(framed.head.status, decoded.error, framed.head.headers);
+    return decodeErrorBodyOutcome(op, framed.head, framed.body);
   }
 
   return ok(framed);
@@ -376,3 +389,77 @@ export const createDecodeOpenAIResponsesStage = (
     },
   });
 };
+
+const textMessagesToSseFrames = async function* (
+  reader: AsyncIterable<Result<string, HttpTransportFailure>>,
+): AsyncGenerator<Result<SseReadableFrame, HttpTransportFailure>, void, void> {
+  for await (const item of reader) {
+    if (!item.ok) {
+      yield item;
+      return;
+    }
+    yield ok({ type: 'sse', data: item.value });
+  }
+};
+
+// Decodes outbound OpenAI Responses WebSocket text frames directly onto
+// `Stream<OpenAIResponsesStreamEventEx, OperationStreamError>` without
+// intermediate SSE framing or UTF-8 re-encoding.
+export const decodeOpenAIResponsesWebSocketStage = defineStep({
+  name: `upstream:${PROTOCOL_OPS.openaiResponses.slug}:decode-ws-response`,
+  request: {
+    needs: {
+      model: required<UpstreamModel>(),
+      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+    },
+  },
+  response: {
+    needs: {
+      'outbound.ws.response': required<Result<OutboundWebSocketResponse, HttpTransportFailure>>(),
+    },
+    consumes: ['outbound.ws.response'],
+    provides: {
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
+    },
+  },
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    const { 'outbound.ws.response': wsResult, ...rest } = res;
+
+    if (!wsResult.ok) {
+      return {
+        ...rest,
+        response: err(operationErrorFromTransportFailure(wsResult.error)),
+      };
+    }
+
+    const wsResponse = wsResult.value;
+    if (wsResponse.kind === 'error-body') {
+      return {
+        ...rest,
+        response: decodeErrorBodyOutcome('openaiResponses', wsResponse.head, wsResponse.body),
+      };
+    }
+
+    const { head, messages } = wsResponse;
+    // Prepare the stream decoder eagerly before creating the stream so the
+    // streaming closure captures only scalar decoder options and releases `req`.
+    const decodeFrames = PROTOCOL_OPS.openaiResponses.decodeStream({
+      req: { model: req.model, payload: req.payload },
+      head,
+    });
+    const stream = createStream(scope, producer => (async function* () {
+      const reader = producer.open(messages);
+      try {
+        yield* decodeFrames(textMessagesToSseFrames(reader), producer.signal);
+      } finally {
+        reader.discard();
+      }
+    })(), { moveResources: [messages] });
+
+    return {
+      ...rest,
+      response: operationOk(head, stream),
+    };
+  },
+});

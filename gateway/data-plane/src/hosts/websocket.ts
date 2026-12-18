@@ -1,7 +1,7 @@
 import {
   createAsyncMessageQueue,
-  createEgressWebSocketSlot,
   createGatewayServices,
+  createOutboundWebSocketSlot,
   toOwnedBytes,
   wsBinaryMessage,
   wsTextMessage,
@@ -95,7 +95,7 @@ export const servePipelineWebSocket = async (
     runtimeLocation,
   });
   const connectionProxyCatalog = connectionDialFactory.sharedProxyCatalog;
-  const connectionEgressWebSocket = createEgressWebSocketSlot({
+  const connectionOutboundWebSocket = createOutboundWebSocketSlot({
     webSocketDialer: upstream => connectionDialFactory.webSocketDialer(upstream),
   });
   const connectionLocalWebSearch = createLocalWebSearchService({ repo: bindings.repo });
@@ -137,7 +137,7 @@ export const servePipelineWebSocket = async (
     inboundChannel.close();
     connectionAbortController.abort();
     pendingTurnReconcile = null;
-    void connectionEgressWebSocket.closeAll();
+    void connectionOutboundWebSocket.closeAll();
     if (resolveSocketReady !== null) {
       const resolve = resolveSocketReady;
       resolveSocketReady = null;
@@ -179,8 +179,8 @@ export const servePipelineWebSocket = async (
               dumpBroker: bindings.dumpBroker,
             },
           );
-      const turnEgress = connectionEgressWebSocket.createTurnView();
-      pendingTurnReconcile = turnEgress.reconcile;
+      const turnOutboundWs = connectionOutboundWebSocket.createTurnView();
+      pendingTurnReconcile = turnOutboundWs.reconcile;
       return createGatewayServices({
         auth,
         startedAt,
@@ -188,7 +188,7 @@ export const servePipelineWebSocket = async (
         bindings,
         dump,
         sharedProxyCatalog: connectionProxyCatalog,
-        egressWebSocket: turnEgress.service,
+        ws: turnOutboundWs.service,
         localWebSearch: connectionLocalWebSearch,
       });
     },

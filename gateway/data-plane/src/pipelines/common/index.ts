@@ -1,10 +1,10 @@
 export { createAsyncMessageQueue } from './lib/async-queue.ts';
 export {
-  createEgressWebSocketSlot,
-  type EgressWebSocketSlot,
-  type EgressWebSocketSlotOptions,
-  type EgressWebSocketTurnView,
-} from './lib/egress-websocket.ts';
+  createOutboundWebSocketSlot,
+  type OutboundWebSocketSlot,
+  type OutboundWebSocketSlotOptions,
+  type OutboundWebSocketTurnView,
+} from './lib/outbound-websocket.ts';
 export {
   defineHttpRoute,
   type CompiledGatewayHttpRoute,

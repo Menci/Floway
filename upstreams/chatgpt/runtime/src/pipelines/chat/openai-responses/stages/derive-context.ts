@@ -2,7 +2,9 @@ import { CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY } from '../../../../constant
 import { chatgptModelUsesResponsesLite } from '../../../../models.ts';
 import {
   buildChatGPTRequestIdentity,
+  buildChatGPTTurnMetadataJson,
   callerTurnMetadata,
+  CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA,
   clientChatGPTClientMetadata,
   type ChatGPTActiveAccount,
   type ChatGPTResponsesRequestContext,
@@ -15,7 +17,7 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamModel, UpstreamServices } from '@floway-dev/upstream';
+import type { OpenAIResponsesAction, UpstreamModel, UpstreamServices } from '@floway-dev/upstream';
 
 // Inbound hint headers consumed when deriving Codex session identity and turn
 // metadata for `/codex/responses` and `/codex/responses/compact`.
@@ -40,11 +42,13 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
     needs: {
       model: required<UpstreamModel>(),
       payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+      action: required<OpenAIResponsesAction>(),
       'chatgpt.account': required<ChatGPTActiveAccount>(),
       'outbound.http.headers': required<HttpHeaders>(),
     },
     provides: {
       'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
+      'outbound.http.headers': required<HttpHeaders>(),
     },
   },
   execute: async (req, scope) => {
@@ -65,13 +69,26 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
       clientTurnMetadata,
       prefixHasher: scope.services.responsesSession?.prefixHasher,
     });
+    const turnMetadata = buildChatGPTTurnMetadataJson(
+      identity,
+      req.action === 'compact'
+        ? { requestKind: 'compaction' }
+        : payload.input.some(item => item.type === 'compaction_trigger')
+          ? CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA
+          : { requestKind: 'turn' },
+      clientTurnMetadata,
+    );
 
+    // Clear the filtered inbound hint headers once extracted so downstream
+    // `chatgptAuthenticateRequestStage` populates only auth headers before
+    // `build-ws-request` / `build-http-request` append Codex wire headers.
     return await scope.next({
       ...req,
+      'outbound.http.headers': [],
       'chatgpt.responsesContext': {
         identity,
         clientMetadata,
-        clientTurnMetadata,
+        turnMetadata,
         responsesLite,
       },
     });

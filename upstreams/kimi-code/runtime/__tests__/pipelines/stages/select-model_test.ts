@@ -102,7 +102,7 @@ describe('Kimi Code select-model stages', () => {
     );
 
     expect(calledNext).toBe(false);
-    expect(shortRes.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(shortRes.response['outbound.dialStartedAt']).toBeUndefined();
     expect(shortRes.response.response.ok).toBe(false);
     if (!shortRes.response.response.ok) {
       expect(shortRes.response.response.error.kind).toBe('protocol');

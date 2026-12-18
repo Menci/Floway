@@ -116,7 +116,7 @@ describe('pipelines/image/openai-images', () => {
         openaiImagesGenerations: async ({ payload }) => {
           seenPayloads.push(payload);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               {
@@ -195,7 +195,7 @@ describe('pipelines/image/openai-images', () => {
         openaiImagesEdits: async ({ payload }) => {
           seenEdits.push(payload);
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               {
@@ -373,7 +373,7 @@ describe('pipelines/image/openai-images', () => {
           seenPayloads.push(req.payload);
           if (mode === 'transparent-400') {
             return {
-              'outbound.http.dialStartedAt': performance.now(),
+              'outbound.dialStartedAt': performance.now(),
               response: err({
                 kind: 'protocol',
                 head: { status: 400, headers: [['content-type', 'application/json']] },
@@ -433,7 +433,7 @@ describe('pipelines/image/openai-images', () => {
             });
           })());
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
           };
         },
@@ -665,7 +665,7 @@ describe('pipelines/image/openai-images', () => {
         openaiImagesGenerations: async () => {
           dialed.push('openaiImagesGenerations');
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: err({
               kind: 'raw',
               head: { status: 503, headers: [] },
@@ -696,7 +696,7 @@ describe('pipelines/image/openai-images', () => {
             });
           })());
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
           };
         },

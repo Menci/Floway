@@ -29,7 +29,7 @@ const GATEWAY_ALPHA_SEARCH_CORE_REQUEST = {
 
 const ALPHA_SEARCH_PASSTHROUGH_RESPONSE = {
   ...GATEWAY_CORE_RESPONSE,
-  'outbound.http.dialStartedAt': optional,
+  'outbound.dialStartedAt': optional,
 } as const;
 
 const alphaSearchPassthroughBranch = compose({

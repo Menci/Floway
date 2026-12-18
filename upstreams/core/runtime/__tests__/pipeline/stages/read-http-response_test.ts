@@ -29,7 +29,7 @@ const buildReadHttpPipeline = () =>
     },
     response: {
       'outbound.http.framed': required,
-      'outbound.http.dialStartedAt': optional,
+      'outbound.dialStartedAt': optional,
     },
     stages: [
       readHttpResponseStage,
@@ -62,7 +62,7 @@ describe('readHttpResponseStage', () => {
       }),
     );
 
-    expect(typeof transportRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(typeof transportRun.response['outbound.dialStartedAt']).toBe('number');
     expect(transportRun.response['outbound.http.framed']).toEqual({
       ok: false,
       error: { kind: 'transport', error: transportError },
@@ -84,7 +84,7 @@ describe('readHttpResponseStage', () => {
       { signal: abortController.signal },
     );
 
-    expect('outbound.http.dialStartedAt' in abortRun.response).toBe(false);
+    expect('outbound.dialStartedAt' in abortRun.response).toBe(false);
     expect('outbound.http.raw' in abortRun.response).toBe(false);
     expect(abortRun.response['outbound.http.framed']).toEqual({
       ok: false,

@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  WebSocketHandshakeRejectedError,
-  WebSocketStaleConnectionError,
-  type EgressConnectionLocalRecord,
-  type UpstreamEgressWebSocketService,
-} from '../../../src/egress-websocket.ts';
-import {
   operationOk,
   protocolError,
   rawError,
@@ -15,6 +9,12 @@ import {
   type ProtocolOperationError,
   type ProtocolOperationResult,
 } from '../../../src/index.ts';
+import {
+  WebSocketHandshakeRejectedError,
+  WebSocketStaleConnectionError,
+  type OutboundWebSocketConnectionLocalRecord,
+  type UpstreamWebSocketService,
+} from '../../../src/outbound-websocket.ts';
 import {
   advanceUpstreamResponsesPrefixHashMany,
   advanceUpstreamResponsesPrefixStateMany,
@@ -1146,15 +1146,15 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   }
 
-  const createInMemoryEgressService = () => {
+  const createInMemoryWsService = () => {
     let generation = 1;
     let activeKey: string | null = null;
-    let localRecord: EgressConnectionLocalRecord | null = null;
+    let localRecord: OutboundWebSocketConnectionLocalRecord | null = null;
     const cooldowns = new Map<string, number>();
     const discards: { readonly key?: string; readonly reason?: unknown }[] = [];
     const clearedLocal: string[] = [];
 
-    const service: UpstreamEgressWebSocketService = {
+    const service: UpstreamWebSocketService = {
       peekLocalRecord: key => (
         activeKey === key && localRecord !== null ? { generation, record: localRecord } : null
       ),
@@ -1207,13 +1207,14 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     const model = stubUpstreamModel({ upstreamModelId: 'gpt-5-wire' });
     const scopeKey = 'scope-branch';
     const connectionKey = JSON.stringify([upstream.id, upstream.version, scopeKey]);
-    const egress = createInMemoryEgressService();
+    const egress = createInMemoryWsService();
 
     const makeArmTerminal = (transport: 'ws' | 'http') =>
       defineTerminal({
         name: `test:branch:${transport}`,
         request: {
           payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+          ...(transport === 'ws' ? { 'outbound.ws.connectionKey': required<string>() } : {}),
         },
         response: {
           response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -1221,7 +1222,11 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
         execute: async (req, scope) => {
           const index = calls.length;
           calls.push({ transport, payload: structuredClone(req.payload) });
-          if (transport === 'ws') egress.activateSocket(connectionKey);
+          if (transport === 'ws') {
+            const passedKey = (req as Record<string, unknown>)['outbound.ws.connectionKey'] as string;
+            expect(passedKey).toBe(connectionKey);
+            egress.activateSocket(passedKey);
+          }
           const handled = transport === 'ws' ? options.onWs(req.payload, index) : options.onHttp(req.payload, index);
           if (handled.kind === 'error') {
             return { response: err(handled.error) };
@@ -1238,7 +1243,13 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
     const wsSub = compose({
       name: 'test:branch:ws-sub',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-      request: { upstream: required, model: required, payload: required, action: required },
+      request: {
+        upstream: required,
+        model: required,
+        payload: required,
+        action: required,
+        'outbound.ws.connectionKey': required,
+      },
       response: { response: required },
       stages: [makeArmTerminal('ws')],
     });
@@ -1261,7 +1272,6 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
           resolveRetentionSeconds: () => options.retentionSeconds ?? 3600,
           resolveScopeKey: () => scopeKey,
           resolveWebSocketEnabled: () => options.wsEnabled ?? true,
-          resolveConnectionKey: () => connectionKey,
           ...(options.wsDurable !== undefined ? { resolveWebSocketDurable: () => options.wsDurable! } : {}),
         }).to({ ws: wsSub, http: httpSub }),
       ],
@@ -1279,7 +1289,7 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
         { upstream, model, payload, action: invokeOpts.action ?? 'generate' },
         stubUpstreamServices({
           responsesSession: store,
-          ...(invokeOpts.withWsService !== false ? { egressWebSocket: egress.service } : {}),
+          ...(invokeOpts.withWsService !== false ? { ws: egress.service } : {}),
         }),
         {
           onResponse: async (res, host) => {
@@ -1404,7 +1414,7 @@ describe('createManageOpenAIResponsesSessionBranch', () => {
       },
     });
 
-    // Turn 1 via HTTP ingress (no egressWebSocket) -> persists durable L2 resp_1.
+    // Turn 1 via HTTP ingress (no services.ws) -> persists durable L2 resp_1.
     await harness.invoke({ input: [{ type: 'message', role: 'user', content: 'U1' }] }, store, { withWsService: false });
     expect(harness.calls[0]!.transport).toBe('http');
 

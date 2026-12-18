@@ -281,7 +281,7 @@ describe('pipelines/search/alpha-search', () => {
           capturedHeaders = req['inbound.http.headers'];
           capturedPayload = req.payload;
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               {
                 status: 200,
@@ -381,7 +381,7 @@ describe('pipelines/search/alpha-search', () => {
     await Promise.all(bg);
   });
 
-  it('forwards outbound.http.dialStartedAt on alphaSearchSubRequestEntry while consuming it cleanly in alphaSearchEntry', async () => {
+  it('forwards outbound.dialStartedAt on alphaSearchSubRequestEntry while consuming it cleanly in alphaSearchEntry', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     await seedSearchModel(env);
@@ -392,7 +392,7 @@ describe('pipelines/search/alpha-search', () => {
     await withUpstreamHandlers({
       custom: {
         alphaSearch: async () => ({
-          'outbound.http.dialStartedAt': dialStartedAt,
+          'outbound.dialStartedAt': dialStartedAt,
           response: operationOk(
             { status: 200, headers: [['content-type', 'application/json'], ['x-codex-trace', 'dial-ok']] },
             { kind: 'json', value: { encrypted_output: null, output: 'dial timing ok' } },
@@ -400,7 +400,7 @@ describe('pipelines/search/alpha-search', () => {
         }),
       },
     }, async () => {
-      // Sub-request entry preserves optional outbound.http.dialStartedAt as a transport fact.
+      // Sub-request entry preserves optional outbound.dialStartedAt as a transport fact.
       const subBg: Promise<unknown>[] = [];
       const subHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
       const subCall = subHost.run(getCompiledDataPlane().subRequests.alphaSearch, {
@@ -413,9 +413,9 @@ describe('pipelines/search/alpha-search', () => {
       await Promise.all(subBg);
 
       expect(subRes.response.ok).toBe(true);
-      expect(subRes['outbound.http.dialStartedAt']).toBe(dialStartedAt);
+      expect(subRes['outbound.dialStartedAt']).toBe(dialStartedAt);
 
-      // Compiled HTTP entry consumes outbound.http.dialStartedAt at route-search without leaking it.
+      // Compiled HTTP entry consumes outbound.dialStartedAt at route-search without leaking it.
       const entryBg: Promise<unknown>[] = [];
       const entryHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { entryBg.push(p); } });
       const entryCall = entryHost.run(getCompiledDataPlane().httpRoutes.alphaSearch.entry, {
@@ -433,7 +433,7 @@ describe('pipelines/search/alpha-search', () => {
       await Promise.all(entryBg);
 
       expect(Object.keys(entryRes)).toEqual(['inbound.http.response']);
-      expect('outbound.http.dialStartedAt' in entryRes).toBe(false);
+      expect('outbound.dialStartedAt' in entryRes).toBe(false);
       expect(entryRes['inbound.http.response'].head.status).toBe(200);
 
       // Full HTTP host renders the response cleanly without leaking the internal transport fact.
@@ -448,7 +448,7 @@ describe('pipelines/search/alpha-search', () => {
       expect(await httpRes.json()).toEqual({ encrypted_output: null, output: 'dial timing ok' });
     });
 
-    // Omitting outbound.http.dialStartedAt leaves it undefined on alphaSearchSubRequestEntry.
+    // Omitting outbound.dialStartedAt leaves it undefined on alphaSearchSubRequestEntry.
     await withUpstreamHandlers({
       custom: {
         alphaSearch: async () => ({
@@ -471,7 +471,7 @@ describe('pipelines/search/alpha-search', () => {
       await Promise.all(subBg);
 
       expect(subRes.response.ok).toBe(true);
-      expect(subRes['outbound.http.dialStartedAt']).toBeUndefined();
+      expect(subRes['outbound.dialStartedAt']).toBeUndefined();
     });
 
     await Promise.all(bg);

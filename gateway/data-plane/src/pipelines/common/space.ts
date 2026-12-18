@@ -118,7 +118,7 @@ interface GatewayResponse extends InboundHttpResponse {
   'inbound.response': InboundProtocolResponse;
   'inbound.http.framed': InboundHttpFramedValue;
   'inbound.http.earlyStreamCommitted': boolean;
-  'outbound.http.dialStartedAt': number;
+  'outbound.dialStartedAt': number;
   upstreamTranslation: UpstreamTranslationMeta;
 }
 

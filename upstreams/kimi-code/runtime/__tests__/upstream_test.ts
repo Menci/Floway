@@ -183,7 +183,7 @@ test('plugin pipelines expose the 4 coding ops and reject native OpenAI Response
   }, async () => {
     const [model] = await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     const run = await runResponses(rec, model!, { input: [] }, { action: 'compact' });
-    expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(run.response['outbound.dialStartedAt']).toBeUndefined();
     expect(run.backgroundCount).toBe(0);
     expect(run.response.response.ok).toBe(false);
     if (!run.response.response.ok) {
@@ -413,7 +413,7 @@ test('Anthropic refuses fast on a standard-only model before issuing any inferen
       max_tokens: 64,
       messages: [],
     });
-    expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(run.response['outbound.dialStartedAt']).toBeUndefined();
     expect(run.backgroundCount).toBe(0);
     expect(run.response.response.ok).toBe(false);
     if (run.response.response.ok) throw new Error('Expected unsupported speed error');
@@ -472,7 +472,7 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
         : protocol === 'responses'
           ? await runResponses(rec, model, { service_tier: 'standard', input: [] })
           : await runMessages(rec, model, { speed: 'standard', max_tokens: 64, messages: [] });
-      expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
+      expect(run.response['outbound.dialStartedAt']).toBeUndefined();
       expect(run.backgroundCount).toBe(0);
       expect(run.response.response.ok).toBe(false);
       if (run.response.response.ok) throw new Error('Expected fast-only model error');
@@ -520,7 +520,7 @@ for (const speed of ['standard', 'fast'] as const) {
           expect(run.response.response.value.body).toEqual({ input_tokens: 7 });
         }
       } else {
-        expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
+        expect(run.response['outbound.dialStartedAt']).toBeUndefined();
         expect(run.response.response.ok).toBe(false);
         if (!run.response.response.ok) {
           expect(run.response.response.error.kind).toBe('protocol');

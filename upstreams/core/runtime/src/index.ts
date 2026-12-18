@@ -13,13 +13,13 @@ export {
   toWebSocketUrl,
   WebSocketHandshakeRejectedError,
   WebSocketStaleConnectionError,
-} from './egress-websocket.ts';
+} from './outbound-websocket.ts';
 export type {
-  EgressConnectionLocalRecord,
-  EgressWebSocketAcquireInput,
-  EgressWebSocketHandle,
-  UpstreamEgressWebSocketService,
-} from './egress-websocket.ts';
+  OutboundWebSocketAcquireInput,
+  OutboundWebSocketConnectionLocalRecord,
+  OutboundWebSocketHandle,
+  UpstreamWebSocketService,
+} from './outbound-websocket.ts';
 
 export {
   decodeJsonObjectFromBufferedBody,
@@ -103,6 +103,11 @@ export type {
   OutboundHttpRawResponse,
 } from './pipeline/http.ts';
 
+export type {
+  OutboundWebSocketRequest,
+  OutboundWebSocketResponse,
+} from './pipeline/websocket.ts';
+
 export { attachAnthropicBetaHeaderStage } from './pipeline/stages/attach-anthropic-beta-header.ts';
 
 export { createFilterInboundHeadersStage } from './pipeline/stages/filter-inbound-headers.ts';
@@ -110,9 +115,12 @@ export { createFilterInboundHeadersStage } from './pipeline/stages/filter-inboun
 export { createBuildHttpRequestStage } from './pipeline/stages/build-http-request.ts';
 export type { BuildHttpRequestInput } from './pipeline/stages/build-http-request.ts';
 
+export { createBuildWebSocketRequestStage } from './pipeline/stages/build-websocket-request.ts';
+export type { BuildWebSocketRequestInput } from './pipeline/stages/build-websocket-request.ts';
+
 export { sendHttpStage } from './pipeline/stages/send-http.ts';
 
-export { createSendWebSocketStage } from './pipeline/stages/send-websocket.ts';
+export { createSendWebSocketStage, sendWebSocketStage } from './pipeline/stages/send-websocket.ts';
 export type {
   SendWebSocketInput,
   SendWebSocketStageOptions,
@@ -124,6 +132,7 @@ export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 export {
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
+  decodeOpenAIResponsesWebSocketStage,
 } from './pipeline/stages/decode-protocol-response.ts';
 export type { DecodeOpenAIResponsesCompactFn } from './pipeline/stages/decode-protocol-response.ts';
 
@@ -159,6 +168,7 @@ export {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_WS_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
 } from './pipeline/space.ts';

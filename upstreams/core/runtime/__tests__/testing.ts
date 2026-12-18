@@ -3,14 +3,14 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
 import type {
-  EgressConnectionLocalRecord,
-  UpstreamEgressWebSocketService,
+  OutboundWebSocketConnectionLocalRecord,
   UpstreamModel,
   UpstreamOptionOverrides,
   UpstreamOptionValues,
   UpstreamRuntimeRepo,
   UpstreamServices,
   UpstreamSnapshot,
+  UpstreamWebSocketService,
 } from '../src/index.ts';
 import type { UpstreamResponsesSessionStore } from '../src/responses-session.ts';
 import {
@@ -101,12 +101,12 @@ export const stubUpstreamResponsesSession = (secret = 'test-secret'): UpstreamRe
 });
 
 export const stubUpstreamServices = (
-  overrides: Partial<Pick<UpstreamServices, 'http' | 'repo' | 'responsesSession' | 'egressWebSocket' | 'fileStore'>> = {},
+  overrides: Partial<Pick<UpstreamServices, 'http' | 'ws' | 'repo' | 'responsesSession' | 'fileStore'>> = {},
 ) => ({
   http: overrides.http ?? { fetcher: () => directFetcher },
   repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
+  ...(overrides.ws !== undefined ? { ws: overrides.ws } : {}),
   ...(overrides.responsesSession !== undefined ? { responsesSession: overrides.responsesSession } : {}),
-  ...(overrides.egressWebSocket !== undefined ? { egressWebSocket: overrides.egressWebSocket } : {}),
   ...(overrides.fileStore !== undefined ? { fileStore: overrides.fileStore } : {}),
 });
 
@@ -176,39 +176,39 @@ export const stubIncrementalByteHasher = (
   };
 };
 
-export interface TestEgressWebSocketDialAttempt {
+export interface TestWebSocketDialAttempt {
   readonly connectionKey: string;
   readonly url: string;
   readonly headers: readonly (readonly [string, string])[];
   readonly rawHeaders: HttpHeaders;
 }
 
-export interface TestEgressWebSocketTurnController {
+export interface TestWebSocketTurnController {
   readonly pushText: (text: string) => void;
   readonly closePeer: (info?: WebSocketCloseInfo) => void;
 }
 
-export const createTestEgressWebSocketService = (options: {
+export const createTestWebSocketService = (options: {
   readonly responseHeaders?: HttpHeaderLines;
-  readonly onDial?: (attempt: TestEgressWebSocketDialAttempt) => void | Promise<void>;
+  readonly onDial?: (attempt: TestWebSocketDialAttempt) => void | Promise<void>;
   readonly onSend: (
     body: Record<string, unknown>,
-    socket: TestEgressWebSocketTurnController,
-    attempt: TestEgressWebSocketDialAttempt,
+    socket: TestWebSocketTurnController,
+    attempt: TestWebSocketDialAttempt,
   ) => void;
 }) => {
-  const dials: TestEgressWebSocketDialAttempt[] = [];
+  const dials: TestWebSocketDialAttempt[] = [];
   const sentBodies: Record<string, unknown>[] = [];
   let active: {
     readonly connectionKey: string;
     readonly generation: number;
     readonly connection: WebSocketClientConnection;
-    localRecord: EgressConnectionLocalRecord | null;
+    localRecord: OutboundWebSocketConnectionLocalRecord | null;
   } | null = null;
   let nextGen = 1;
   const cooldowns = new Map<string, number>();
 
-  const service: UpstreamEgressWebSocketService = {
+  const service: UpstreamWebSocketService = {
     peekLocalRecord: key => (
       active?.connectionKey === key && active.connection.isOpen && active.localRecord !== null
         ? { generation: active.generation, record: active.localRecord }
@@ -240,7 +240,7 @@ export const createTestEgressWebSocketService = (options: {
         await prev.connection.close();
       }
 
-      const attempt: TestEgressWebSocketDialAttempt = {
+      const attempt: TestWebSocketDialAttempt = {
         connectionKey: input.connectionKey,
         url: input.url,
         headers: input.headers.map(([k, v]) => [k, unwrapSecret(v)] as const),
@@ -262,7 +262,7 @@ export const createTestEgressWebSocketService = (options: {
         try { controller.close(); } catch { /* already closed */ }
       };
 
-      const turnController: TestEgressWebSocketTurnController = {
+      const turnController: TestWebSocketTurnController = {
         pushText: text => controller.enqueue({ kind: 'text', text }),
         closePeer: (info = { code: 1006, reason: 'eof', wasClean: false }) => finish(info),
       };

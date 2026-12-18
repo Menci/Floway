@@ -1,25 +1,25 @@
 import type { WebSocketClientConnection, WebSocketDialer } from '@floway-dev/http';
 import { unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
-  EgressConnectionLocalRecord,
-  EgressWebSocketAcquireInput,
-  EgressWebSocketHandle,
-  UpstreamEgressWebSocketService,
+  OutboundWebSocketAcquireInput,
+  OutboundWebSocketConnectionLocalRecord,
+  OutboundWebSocketHandle,
   UpstreamSnapshot,
+  UpstreamWebSocketService,
 } from '@floway-dev/upstream';
 
-export interface EgressWebSocketSlotOptions {
+export interface OutboundWebSocketSlotOptions {
   readonly webSocketDialer: (upstream: UpstreamSnapshot) => WebSocketDialer;
   readonly now?: () => number;
 }
 
-export interface EgressWebSocketTurnView {
-  readonly service: UpstreamEgressWebSocketService;
+export interface OutboundWebSocketTurnView {
+  readonly service: UpstreamWebSocketService;
   readonly reconcile: () => Promise<void>;
 }
 
-export interface EgressWebSocketSlot {
-  readonly createTurnView: () => EgressWebSocketTurnView;
+export interface OutboundWebSocketSlot {
+  readonly createTurnView: () => OutboundWebSocketTurnView;
   readonly closeAll: () => Promise<void>;
 }
 
@@ -27,7 +27,7 @@ interface ActiveSlotEntry {
   readonly connectionKey: string;
   readonly generation: number;
   readonly connection: WebSocketClientConnection;
-  localRecord: EgressConnectionLocalRecord | null;
+  localRecord: OutboundWebSocketConnectionLocalRecord | null;
 }
 
 const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
@@ -56,9 +56,9 @@ const closeQuietly = async (
 // the next, failing over to an HTTP-only upstream or downgrading to HTTP closes
 // any stale held socket at turn end (`reconcile`), and closing the inbound
 // socket tears everything down (`closeAll`).
-export const createEgressWebSocketSlot = (
-  options: EgressWebSocketSlotOptions,
-): EgressWebSocketSlot => {
+export const createOutboundWebSocketSlot = (
+  options: OutboundWebSocketSlotOptions,
+): OutboundWebSocketSlot => {
   const now = options.now ?? Date.now;
   const cooldownUntilByKey = new Map<string, number>();
 
@@ -80,10 +80,10 @@ export const createEgressWebSocketSlot = (
     await closeQuietly(current.connection, reason);
   };
 
-  const createTurnView = (): EgressWebSocketTurnView => {
+  const createTurnView = (): OutboundWebSocketTurnView => {
     let turnUsedGeneration: number | null = null;
 
-    const makeHandle = (entry: ActiveSlotEntry, reused: boolean): EgressWebSocketHandle => ({
+    const makeHandle = (entry: ActiveSlotEntry, reused: boolean): OutboundWebSocketHandle => ({
       connection: entry.connection,
       connectionKey: entry.connectionKey,
       generation: entry.generation,
@@ -101,7 +101,7 @@ export const createEgressWebSocketSlot = (
       },
     });
 
-    const service: UpstreamEgressWebSocketService = {
+    const service: UpstreamWebSocketService = {
       peekLocalRecord: connectionKey => {
         if (
           active === null
@@ -136,7 +136,7 @@ export const createEgressWebSocketSlot = (
         cooldownUntilByKey.set(connectionKey, now() + durationMs);
       },
 
-      acquire: async (input: EgressWebSocketAcquireInput): Promise<EgressWebSocketHandle> => {
+      acquire: async (input: OutboundWebSocketAcquireInput): Promise<OutboundWebSocketHandle> => {
         if (closed) {
           throw new Error('Inbound WebSocket connection is closed');
         }

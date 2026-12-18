@@ -33,7 +33,7 @@ type UpstreamDispatchTestRequest<Op extends ProtocolOp> =
 
 type UpstreamDispatchTestResponse<Op extends ProtocolOp> = {
   readonly response: ProtocolOperationResult<Op>;
-  readonly 'outbound.http.dialStartedAt'?: number;
+  readonly 'outbound.dialStartedAt'?: number;
 };
 
 export type UpstreamDispatchTestHandler<Op extends ProtocolOp = ProtocolOp> = (
@@ -97,13 +97,13 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
     },
     shortCircuit: {
       response: required<ProtocolOperationResult<Op>>(),
-      'outbound.http.dialStartedAt': optional<number>(),
+      'outbound.dialStartedAt': optional<number>(),
     },
     to: dynamic({
       response: {
         needs: {
           response: required<ProtocolOperationResult<Op>>(),
-          'outbound.http.dialStartedAt': optional<number>(),
+          'outbound.dialStartedAt': optional<number>(),
         },
       },
     }),

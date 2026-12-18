@@ -30,7 +30,7 @@ interface DefineSpaceAllowlistEntry {
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..');
 const PIPELINE_PACKAGE = '@floway-dev/pipeline';
-const DIAL_STARTED_AT_KEY = 'outbound.http.dialStartedAt';
+const DIAL_STARTED_AT_KEY = 'outbound.dialStartedAt';
 
 /*
  * ============================================================================
@@ -136,13 +136,14 @@ export const COMPILE_ALLOWLIST: ReadonlySet<string> = new Set([
  * STOP! READ THIS BEFORE ADDING AN ENTRY TO `DIAL_STARTED_AT_ALLOWLIST`.
  * ============================================================================
  *
- * `'outbound.http.dialStartedAt'` exists strictly for TTFT and upstream-dial
+ * `'outbound.dialStartedAt'` exists strictly for TTFT and upstream-dial
  * latency metering. It MUST NEVER be read to infer error origin, retry
  * eligibility, failover decisions, or any other control-flow branching.
  *
- * Only the HTTP dial producer (`send-http`), the space declarations,
- * pass-through branch contracts (`dispatch-upstream`, `alpha-search`), and the
- * metering consumer (`record-metering`) may reference this key.
+ * Only the outbound dial producers (`send-http`, `send-websocket`), the space
+ * declarations, pass-through branch contracts (`dispatch-upstream`,
+ * `alpha-search`), and the metering consumer (`record-metering`) may reference
+ * this key.
  * ============================================================================
  */
 export const DIAL_STARTED_AT_ALLOWLIST: ReadonlySet<string> = new Set([
@@ -730,11 +731,11 @@ const dialStartedAtAllowlistRule = {
   meta: {
     type: 'problem' as const,
     docs: {
-      description: 'Restrict references to the outbound.http.dialStartedAt metering slot key to its allowlisted producer, space declarations, and metering consumer.',
+      description: 'Restrict references to the outbound.dialStartedAt metering slot key to its allowlisted producer, space declarations, and metering consumer.',
     },
     schema: [],
     messages: {
-      dialStartedAtNotAllowlisted: '\'outbound.http.dialStartedAt\' is strictly for TTFT/dial latency metering and is forbidden in "{{file}}". Never inspect it for error origin, retry eligibility, or control-flow branching; see the STOP! allowlist in tools/src/eslint-pipeline.ts.',
+      dialStartedAtNotAllowlisted: '\'outbound.dialStartedAt\' is strictly for TTFT/dial latency metering and is forbidden in "{{file}}". Never inspect it for error origin, retry eligibility, or control-flow branching; see the STOP! allowlist in tools/src/eslint-pipeline.ts.',
     },
   },
   create(context: RuleContext) {

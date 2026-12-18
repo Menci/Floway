@@ -751,7 +751,7 @@ test('Copilot plugin returns pre-dial 400 protocol error without token fetch or 
         anthropicBeta: [],
       });
 
-      assertEquals(response['outbound.http.dialStartedAt'], undefined);
+      assertEquals(response['outbound.dialStartedAt'], undefined);
       assertEquals(response.response, {
         ok: false,
         error: {
@@ -1090,7 +1090,7 @@ test('Copilot token endpoint 429 + Retry-After surfaces as raw OperationError wi
         { payload: { messages: [{ role: 'user', content: 'hi' }] } },
         { capturedRequests },
       );
-      expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+      expect(response['outbound.dialStartedAt']).toBeUndefined();
       if (response.response.ok) throw new Error('expected 429 raw error');
       const error = response.response.error;
       if (error.kind !== 'raw') throw new Error('expected raw error');

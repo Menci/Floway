@@ -5,7 +5,7 @@ import type { UpstreamSnapshot } from '@floway-dev/upstream-shared';
 // Connection-local L1 cache entry stored on the active outbound WebSocket slot.
 // Tracks both `store: false` and `store: true` turns on the live connection so
 // consecutive turns reuse the upstream connection cache with zero DB RTT.
-export interface EgressConnectionLocalRecord {
+export interface OutboundWebSocketConnectionLocalRecord {
   readonly scopeKey: string;
   readonly upstreamModelId: string;
   readonly requestPropsHash: string;
@@ -14,7 +14,7 @@ export interface EgressConnectionLocalRecord {
   readonly durable: boolean;
 }
 
-export interface EgressWebSocketHandle {
+export interface OutboundWebSocketHandle {
   readonly connection: WebSocketClientConnection;
   readonly connectionKey: string;
   readonly generation: number;
@@ -23,7 +23,7 @@ export interface EgressWebSocketHandle {
   readonly discard: (reason?: unknown) => Promise<void>;
 }
 
-export interface EgressWebSocketAcquireInput {
+export interface OutboundWebSocketAcquireInput {
   readonly upstream: UpstreamSnapshot;
   readonly connectionKey: string;
   readonly url: string;
@@ -32,19 +32,19 @@ export interface EgressWebSocketAcquireInput {
   readonly signal: AbortSignal;
 }
 
-// Inbound WebSocket-scoped egress service exposed on `UpstreamServices`.
-// Absent on HTTP ingress and `subRequestServices()`, ensuring WebSocket egress
-// runs strictly inside live WebSocket ingress sessions.
-export interface UpstreamEgressWebSocketService {
+// Inbound WebSocket-scoped outbound WebSocket service exposed on `UpstreamServices.ws`.
+// Absent on HTTP ingress and `subRequestServices()`, keeping outbound WebSocket
+// reuse scoped strictly to live inbound WebSocket sessions.
+export interface UpstreamWebSocketService {
   readonly peekLocalRecord: (connectionKey: string) => {
     readonly generation: number;
-    readonly record: EgressConnectionLocalRecord;
+    readonly record: OutboundWebSocketConnectionLocalRecord;
   } | null;
   readonly activeGeneration: (connectionKey: string) => number | null;
   readonly isHttpFallbackCoolingDown: (connectionKey: string) => boolean;
   readonly markHttpFallbackCooldown: (connectionKey: string, durationMs: number) => void;
-  readonly acquire: (input: EgressWebSocketAcquireInput) => Promise<EgressWebSocketHandle>;
-  readonly setLocalRecord: (generation: number, record: EgressConnectionLocalRecord | null) => void;
+  readonly acquire: (input: OutboundWebSocketAcquireInput) => Promise<OutboundWebSocketHandle>;
+  readonly setLocalRecord: (generation: number, record: OutboundWebSocketConnectionLocalRecord | null) => void;
   readonly clearLocalRecord: (connectionKey: string) => void;
   readonly discardActive: (connectionKey?: string, reason?: unknown) => Promise<void>;
 }

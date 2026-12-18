@@ -20,11 +20,11 @@ import type { IncrementalByteHasher } from '@floway-dev/protocols/openai-respons
 import {
   createUpstreamRuntimeRepo,
   type HttpCapture,
-  type UpstreamEgressWebSocketService,
   type UpstreamHttpService,
   type UpstreamResponsesSessionStore,
   type UpstreamServices,
   type UpstreamSnapshot,
+  type UpstreamWebSocketService,
 } from '@floway-dev/upstream';
 
 // Per-auth content hasher cache so a parent request and its `subRequestServices()`
@@ -104,7 +104,7 @@ export const createGatewayServices = (options: {
   readonly dump: DumpAccumulator | null;
   readonly httpCapture?: HttpCapture;
   readonly sharedProxyCatalog?: SharedProxyCatalog;
-  readonly egressWebSocket?: UpstreamEgressWebSocketService;
+  readonly ws?: UpstreamWebSocketService;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
 }): GatewayServices => {
@@ -153,7 +153,7 @@ export const createGatewayServices = (options: {
       auth.apiKey.id,
       () => responsesContentHasherFor(auth).incrementalHasher,
     ),
-    ...(options.egressWebSocket !== undefined ? { egressWebSocket: options.egressWebSocket } : {}),
+    ...(options.ws !== undefined ? { ws: options.ws } : {}),
     gatewayRepo: bindings.repo,
     fileStore: bindings.fileStore,
     imageProcessor: bindings.imageProcessor,

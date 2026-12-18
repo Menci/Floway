@@ -739,13 +739,13 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           },
           response: {
             response: required<OperationResponse<'anthropicMessagesCountTokens'>['response']>(),
-            'outbound.http.dialStartedAt': optional<number>(),
+            'outbound.dialStartedAt': optional<number>(),
           },
           execute: async req => {
             receivedBeta = req.anthropicBeta;
             return {
               response: operationOk({ status: 200, headers: [] }, { input_tokens: 42 }),
-              'outbound.http.dialStartedAt': 100,
+              'outbound.dialStartedAt': 100,
             };
           },
         })],
@@ -804,7 +804,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       expect(res.response.value.head).toEqual({ status: 200, headers: [] });
       expect(res.response.value.body).toEqual({ input_tokens: 42 });
     }
-    expect(res['outbound.http.dialStartedAt']).toBe(100);
+    expect(res['outbound.dialStartedAt']).toBe(100);
 
     // 2. Empty upstreamRegistry fails loud at compile time; registered kinds lacking the op return protocol 400 in-place.
     const emptyDispatchPipeline = compose({

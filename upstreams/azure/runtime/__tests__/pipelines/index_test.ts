@@ -6,7 +6,7 @@ import { getHeader, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import { jsonResponse, runPipeline } from '@floway-dev/test-utils';
 import type { HttpCaptureRequest } from '@floway-dev/upstream';
 import {
-  createTestEgressWebSocketService,
+  createTestWebSocketService,
   stubUpstreamModel,
   stubUpstreamResponsesSession,
   stubUpstreamServices,
@@ -129,7 +129,7 @@ describe('azurePipelines', () => {
 
   test('openaiResponses uses wss://<resource>/openai/v1/responses on WS ingress with L1 continuation and keeps compact on HTTP', async () => {
     let seq = 0;
-    const ws = createTestEgressWebSocketService({
+    const ws = createTestWebSocketService({
       onSend: (_body, socket) => {
         seq++;
         socket.pushText(JSON.stringify({
@@ -155,7 +155,7 @@ describe('azurePipelines', () => {
     });
     const httpCalls: string[] = [];
     const services = stubUpstreamServices({
-      egressWebSocket: ws.service,
+      ws: ws.service,
       responsesSession: stubUpstreamResponsesSession('az-ws-secret'),
       http: {
         fetcher: () => async url => {
@@ -204,7 +204,7 @@ describe('azurePipelines', () => {
     expect(ws.sentBodies[1]!.previous_response_id).toBe('resp_az_1');
     expect(ws.sentBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'follow-up' }]);
 
-    // Compact action stays on HTTP even when egressWebSocket is present.
+    // Compact action stays on HTTP even when services.ws is present.
     await runTurn([{ type: 'message', role: 'user', content: 'compact me' }], 'compact');
     expect(httpCalls).toEqual(['https://myres.openai.azure.com/openai/v1/responses/compact']);
   });

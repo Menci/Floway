@@ -6,7 +6,7 @@ import {
   azureResourceRootUrl,
 } from '../endpoint.ts';
 import { anthropicHeaders, openAIHeaders } from './lib/headers.ts';
-import { compose } from '@floway-dev/pipeline';
+import { compose, defineStep, required } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
@@ -19,10 +19,11 @@ import {
   attachAnthropicBetaHeaderStage,
   buildOpenAIResponsesWebSocketBody,
   createBuildHttpRequestStage,
+  createBuildWebSocketRequestStage,
   createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   createManageOpenAIResponsesSessionBranch,
-  createSendWebSocketStage,
+  decodeOpenAIResponsesWebSocketStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -30,14 +31,17 @@ import {
   readHttpResponseStage,
   requireDecisionTarget,
   sendHttpStage,
+  sendWebSocketStage,
   toWebSocketUrl,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_WS_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
   type ProtocolOp,
+  type ProtocolOpMap,
   type UpstreamPipelineMap,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -49,8 +53,19 @@ const AZURE_OPENAI_RESPONSES_RETENTION_SECONDS = 30 * 24 * 60 * 60;
 const azureResponsesScopeKey = (upstream: UpstreamSnapshot): string =>
   azureOpenAiV1Url(parseAzureConfigFromSnapshot(upstream).endpoint, '/responses');
 
-const azureResponsesConnectionKey = (upstream: UpstreamSnapshot): string =>
-  JSON.stringify([upstream.id, upstream.version, azureResponsesScopeKey(upstream)]);
+type OpenAIResponsesPayload = ProtocolOpMap['openaiResponses']['request']['payload'];
+
+// Azure OpenAI still enforces the former namespace-description minLength.
+// https://github.com/openai/codex/issues/37380
+const azureNormalizeOpenAIResponsesPayloadStage = defineStep({
+  name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:normalize-payload`,
+  request: {
+    needs: { payload: required<OpenAIResponsesPayload>() },
+    provides: { payload: required<OpenAIResponsesPayload>() },
+  },
+  execute: (req, scope) =>
+    scope.next({ ...req, payload: fillEmptyNamespaceDescriptions(req.payload) }),
+});
 
 // gpt-image-2 (released 2026-04-21) and the gpt-image-1 family are exposed
 // only under Azure's preview lifecycle today. We will drop the query suffix
@@ -103,8 +118,6 @@ export const azurePipelines = {
     ],
   }),
 
-  // Azure OpenAI still enforces the former namespace-description minLength.
-  // https://github.com/openai/codex/issues/37380
   // Azure OpenAI supports WebSocket mode on `wss://<resource>.openai.azure.com/openai/v1/responses`.
   // https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses#websocket-mode
   openaiResponses: compose({
@@ -113,42 +126,36 @@ export const azurePipelines = {
     request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
+      azureNormalizeOpenAIResponsesPayloadStage,
       createManageOpenAIResponsesSessionBranch({
         name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
         resolveRetentionSeconds: (_upstream, model) =>
           model.options.openaiResponsesStore === 'force-false' ? 0 : AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
         resolveScopeKey: ({ upstream }) => azureResponsesScopeKey(upstream),
         resolveWebSocketEnabled: () => true,
-        resolveConnectionKey: ({ upstream }) => azureResponsesConnectionKey(upstream),
       }).to({
         ws: compose({
           name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:ws`,
           spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-          request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
+          request: UPSTREAM_OPENAI_RESPONSES_WS_REQUEST,
           response: OPERATION_RESPONSE,
           stages: [
-            createBuildHttpRequestStage('openaiResponses', {
+            createBuildWebSocketRequestStage('openaiResponses', {
               name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:build-ws-request`,
               build: ({ upstream, model, payload }) => {
                 const config = parseAzureConfigFromSnapshot(upstream);
-                const normalized = fillEmptyNamespaceDescriptions(payload);
                 return {
                   url: toWebSocketUrl(azureOpenAiV1Url(config.endpoint, '/responses')),
-                  method: 'WS',
                   headers: openAIHeaders(config, 'none'),
-                  body: {
+                  message: {
                     kind: 'json',
-                    value: buildOpenAIResponsesWebSocketBody(normalized, model.upstreamModelId),
+                    value: buildOpenAIResponsesWebSocketBody(payload, model.upstreamModelId),
                   },
                 };
               },
             }),
-            createDecodeOpenAIResponsesStage(),
-            readHttpResponseStage,
-            createSendWebSocketStage({
-              name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:send-ws`,
-              resolveConnectionKey: ({ upstream }) => azureResponsesConnectionKey(upstream),
-            }),
+            decodeOpenAIResponsesWebSocketStage,
+            sendWebSocketStage,
           ],
         }),
         http: compose({
@@ -158,7 +165,6 @@ export const azurePipelines = {
           response: OPERATION_RESPONSE,
           stages: [
             buildAzureHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
-              const normalized = fillEmptyNamespaceDescriptions(payload);
               const isCompact = action === 'compact';
               return {
                 url: azureOpenAiV1Url(config.endpoint, isCompact ? '/responses/compact' : '/responses'),
@@ -167,8 +173,8 @@ export const azurePipelines = {
                 body: {
                   kind: 'json',
                   value: isCompact
-                    ? { ...toCompactPayloadShape(normalized), model: model.upstreamModelId }
-                    : { ...normalized, stream: true, model: model.upstreamModelId },
+                    ? { ...toCompactPayloadShape(payload), model: model.upstreamModelId }
+                    : { ...payload, stream: true, model: model.upstreamModelId },
                 },
               };
             }),

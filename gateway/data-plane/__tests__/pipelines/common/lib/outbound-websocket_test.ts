@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createEgressWebSocketSlot } from '../../../../src/pipelines/common/lib/egress-websocket.ts';
+import { createOutboundWebSocketSlot } from '../../../../src/pipelines/common/lib/outbound-websocket.ts';
 import { createGatewayServices } from '../../../../src/pipelines/common/services.ts';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import type { GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
@@ -50,11 +50,11 @@ const makeMockConnection = (id: string) => {
   };
 };
 
-describe('createEgressWebSocketSlot', () => {
+describe('createOutboundWebSocketSlot', () => {
   it('reuses active socket for matching key, closes previous socket on upstream switch, and closes stale socket on HTTP-only reconcile', async () => {
     let nowMs = 1_000;
     const created: ReturnType<typeof makeMockConnection>[] = [];
-    const slot = createEgressWebSocketSlot({
+    const slot = createOutboundWebSocketSlot({
       now: () => nowMs,
       webSocketDialer: () => async () => {
         const conn = makeMockConnection(`conn_${created.length + 1}`);
@@ -156,8 +156,8 @@ describe('createEgressWebSocketSlot', () => {
     })).rejects.toThrow(/closed/i);
   });
 
-  it('omits egressWebSocket from subRequestServices() so sub-requests always use HTTP', () => {
-    const slot = createEgressWebSocketSlot({
+  it('omits ws from subRequestServices() so sub-requests always use HTTP', () => {
+    const slot = createOutboundWebSocketSlot({
       webSocketDialer: () => async () => makeMockConnection('unused').connection,
     });
     const turn = slot.createTurnView();
@@ -198,10 +198,10 @@ describe('createEgressWebSocketSlot', () => {
       runtimeLocation: 'TEST',
       bindings,
       dump: null,
-      egressWebSocket: turn.service,
+      ws: turn.service,
     });
 
-    expect(parent.egressWebSocket).toBe(turn.service);
-    expect(parent.subRequestServices().egressWebSocket).toBeUndefined();
+    expect(parent.ws).toBe(turn.service);
+    expect(parent.subRequestServices().ws).toBeUndefined();
   });
 });

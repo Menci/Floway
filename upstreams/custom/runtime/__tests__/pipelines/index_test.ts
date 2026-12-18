@@ -7,7 +7,7 @@ import { jsonResponse, runPipeline, sseResponse } from '@floway-dev/test-utils';
 import { parseDecisionRequest } from '@floway-dev/translate/decision';
 import type { HttpCaptureRequest } from '@floway-dev/upstream';
 import {
-  createTestEgressWebSocketService,
+  createTestWebSocketService,
   stubIncrementalByteHasher,
   stubUpstreamModel,
   stubUpstreamResponsesSession,
@@ -398,7 +398,7 @@ describe('customPipelines', () => {
   });
 
   test('openaiResponses routes over wss:// only when openaiResponsesWebSocket is enabled, keeping ingress rules and Bearer auth', async () => {
-    const ws = createTestEgressWebSocketService({
+    const ws = createTestWebSocketService({
       onSend: (_body, socket) => {
         socket.pushText(JSON.stringify({
           type: 'response.completed',
@@ -438,7 +438,7 @@ describe('customPipelines', () => {
     });
 
     const services = stubUpstreamServices({
-      egressWebSocket: ws.service,
+      ws: ws.service,
       responsesSession: stubUpstreamResponsesSession('custom-ws-secret'),
       http: {
         fetcher: () => async url => {
@@ -462,7 +462,7 @@ describe('customPipelines', () => {
       },
     });
 
-    // Disabled (default): stays on HTTP even with egressWebSocket present.
+    // Disabled (default): stays on HTTP even with services.ws present.
     await runPipeline(
       customPipelines.openaiResponses,
       {

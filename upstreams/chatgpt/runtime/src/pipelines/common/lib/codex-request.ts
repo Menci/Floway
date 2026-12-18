@@ -70,10 +70,15 @@ export interface ChatGPTRequestIdentity {
   readonly windowId: string;
 }
 
+export interface ChatGPTTurnMetadataSerialized {
+  readonly body: string;
+  readonly header: string;
+}
+
 export interface ChatGPTResponsesRequestContext {
   readonly identity: ChatGPTRequestIdentity;
   readonly clientMetadata: Record<string, unknown>;
-  readonly clientTurnMetadata: Record<string, unknown> | null;
+  readonly turnMetadata: ChatGPTTurnMetadataSerialized;
   readonly responsesLite: boolean;
 }
 

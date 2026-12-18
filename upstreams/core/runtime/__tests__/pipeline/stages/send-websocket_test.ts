@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
+import type { HttpCaptureRequest } from '../../../src/http/types.ts';
 import {
   WebSocketHandshakeRejectedError,
   WebSocketStaleConnectionError,
-  type EgressWebSocketHandle,
-  type UpstreamEgressWebSocketService,
-} from '../../../src/egress-websocket.ts';
-import type { HttpCaptureRequest } from '../../../src/http/types.ts';
+  type OutboundWebSocketHandle,
+  type UpstreamWebSocketService,
+} from '../../../src/outbound-websocket.ts';
 import { upstreamSpace } from '../../../src/pipeline/space.ts';
-import { readHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
 import { createSendWebSocketStage, type SendWebSocketStageOptions } from '../../../src/pipeline/stages/send-websocket.ts';
 import { runPipeline, stubUpstreamServices, stubUpstreamSnapshot } from '../helpers.ts';
 import {
@@ -114,9 +113,9 @@ const createFakeWsConnection = (
   };
 };
 
-const createStubEgressService = (
-  acquireImpl: UpstreamEgressWebSocketService['acquire'],
-): UpstreamEgressWebSocketService => ({
+const createStubWsService = (
+  acquireImpl: UpstreamWebSocketService['acquire'],
+): UpstreamWebSocketService => ({
   peekLocalRecord: () => null,
   activeGeneration: () => 1,
   isHttpFallbackCoolingDown: () => false,
@@ -130,7 +129,7 @@ const createStubEgressService = (
 const makeHandle = (
   fake: FakeWsController,
   overrides: { readonly reused?: boolean; readonly onMarkTurnActive?: () => void; readonly onDiscard?: () => void } = {},
-): EgressWebSocketHandle => ({
+): OutboundWebSocketHandle => ({
   connection: fake.connection,
   connectionKey: 'k1',
   generation: 1,
@@ -142,37 +141,34 @@ const makeHandle = (
   },
 });
 
-const buildPipeline = (stageOptions: SendWebSocketStageOptions) =>
+const buildPipeline = (stageOptions: SendWebSocketStageOptions = {}) =>
   compose({
     name: 'test:send-websocket',
     spaces: [upstreamSpace],
     request: {
       upstream: required,
       'outbound.http.url': required,
-      'outbound.http.method': required,
       'outbound.http.headers': required,
-      'outbound.http.body': required,
+      'outbound.ws.connectionKey': required,
+      'outbound.ws.message': required,
     },
     response: {
-      'outbound.http.framed': required,
-      'outbound.http.dialStartedAt': optional,
+      'outbound.ws.response': required,
+      'outbound.dialStartedAt': optional,
     },
-    stages: [
-      readHttpResponseStage,
-      createSendWebSocketStage(stageOptions),
-    ],
+    stages: [createSendWebSocketStage(stageOptions)],
   });
 
 const baseReq = {
   upstream: stubUpstreamSnapshot({ id: 'up_1', version: 1 }),
   'outbound.http.url': 'wss://api.example.com/v1/responses',
-  'outbound.http.method': 'WS',
   'outbound.http.headers': [['Authorization', 'Bearer sk-1']] as const,
-  'outbound.http.body': { kind: 'json' as const, value: { type: 'response.create', model: 'gpt-5', input: [] } },
+  'outbound.ws.connectionKey': 'k1',
+  'outbound.ws.message': { kind: 'json' as const, value: { type: 'response.create', model: 'gpt-5', input: [] } },
 };
 
 describe('createSendWebSocketStage', () => {
-  it('streams SSE frames, filters control events, preserves first-turn handshake headers only once, captures traffic, and keeps socket open after terminal', async () => {
+  it('streams raw text frames, filters control events, preserves first-turn handshake headers only once, captures traffic, and keeps socket open after terminal', async () => {
     const fake = createFakeWsConnection([
       ['Upgrade', 'websocket'],
       ['Connection', 'Upgrade'],
@@ -188,7 +184,6 @@ describe('createSendWebSocketStage', () => {
     let finishedCapture = 0;
 
     const pipeline = buildPipeline({
-      resolveConnectionKey: () => 'k1',
       createControlEventHandler: () => event => {
         if (event.type === 'codex.rate_limits') {
           controlEvents.push(String(event.type));
@@ -198,7 +193,7 @@ describe('createSendWebSocketStage', () => {
       },
     });
 
-    const egressWebSocket = createStubEgressService(async () => makeHandle(fake, {
+    const ws = createStubWsService(async () => makeHandle(fake, {
       reused,
       onMarkTurnActive: () => { markedActive++; },
       onDiscard: () => { discarded++; },
@@ -210,7 +205,7 @@ describe('createSendWebSocketStage', () => {
         pipeline,
         baseReq,
         stubUpstreamServices({
-          egressWebSocket,
+          ws,
           http: {
             fetcher: () => { throw new Error('unused'); },
             capture: req => {
@@ -227,10 +222,10 @@ describe('createSendWebSocketStage', () => {
         }),
         {
           onResponse: async (res, host) => {
-            const framed = res['outbound.http.framed'];
-            if (framed.ok && framed.value.kind === 'ok' && framed.value.body.kind === 'sse') {
-              for await (const frame of host.open(framed.value.body.stream)) {
-                if (frame.ok && frame.value.type === 'sse') frames.push(frame.value.data);
+            const wsRes = res['outbound.ws.response'];
+            if (wsRes.ok && wsRes.value.kind === 'ok') {
+              for await (const frame of host.open(wsRes.value.messages)) {
+                if (frame.ok) frames.push(frame.value);
               }
             }
           },
@@ -246,10 +241,10 @@ describe('createSendWebSocketStage', () => {
     fake.pushText(JSON.stringify({ type: 'response.completed', response: { id: 'resp_1', output: [] } }));
     const turn1 = await runTurn();
 
-    expect(turn1.result.response['outbound.http.dialStartedAt']).toBeTypeOf('number');
-    expect(turn1.result.response['outbound.http.framed'].ok).toBe(true);
-    if (turn1.result.response['outbound.http.framed'].ok) {
-      const head = turn1.result.response['outbound.http.framed'].value.head;
+    expect(turn1.result.response['outbound.dialStartedAt']).toBeTypeOf('number');
+    expect(turn1.result.response['outbound.ws.response'].ok).toBe(true);
+    if (turn1.result.response['outbound.ws.response'].ok) {
+      const head = turn1.result.response['outbound.ws.response'].value.head;
       expect(getHeader(head.headers, 'x-codex-primary-used-percent')).toBe('15');
       expect(getHeader(head.headers, 'upgrade')).toBeUndefined();
     }
@@ -269,8 +264,8 @@ describe('createSendWebSocketStage', () => {
     reused = true;
     fake.pushText(JSON.stringify({ type: 'response.completed', response: { id: 'resp_2', output: [] } }));
     const turn2 = await runTurn();
-    if (turn2.result.response['outbound.http.framed'].ok) {
-      const head = turn2.result.response['outbound.http.framed'].value.head;
+    if (turn2.result.response['outbound.ws.response'].ok) {
+      const head = turn2.result.response['outbound.ws.response'].value.head;
       expect(getHeader(head.headers, 'x-codex-primary-used-percent')).toBeUndefined();
     }
     expect(turn2.frames).toEqual([JSON.stringify({ type: 'response.completed', response: { id: 'resp_2', output: [] } })]);
@@ -278,11 +273,10 @@ describe('createSendWebSocketStage', () => {
     expect(discarded).toBe(0);
   });
 
-  it('surfaces pre-stream wrapped error after control events as non-2xx JSON without closing socket', async () => {
+  it('surfaces pre-stream wrapped error after control events as error-body, keeping socket open for non-401 and discarding on 401', async () => {
     const fake = createFakeWsConnection();
     let discarded = 0;
     const pipeline = buildPipeline({
-      resolveConnectionKey: () => 'k1',
       createControlEventHandler: () => event => event.type === 'codex.rate_limits',
     });
 
@@ -298,32 +292,57 @@ describe('createSendWebSocketStage', () => {
       pipeline,
       baseReq,
       stubUpstreamServices({
-        egressWebSocket: createStubEgressService(async () => makeHandle(fake, {
+        ws: createStubWsService(async () => makeHandle(fake, {
           onDiscard: () => { discarded++; },
         })),
       }),
     );
 
-    const framed = res.response['outbound.http.framed'];
-    expect(framed.ok).toBe(true);
-    if (framed.ok) {
-      expect(framed.value.kind).toBe('error-body');
-      expect(framed.value.head.status).toBe(429);
-      expect(getHeader(framed.value.head.headers, 'retry-after')).toBe('12');
+    const wsRes = res.response['outbound.ws.response'];
+    expect(wsRes.ok).toBe(true);
+    if (wsRes.ok) {
+      expect(wsRes.value.kind).toBe('error-body');
+      expect(wsRes.value.head.status).toBe(429);
+      expect(getHeader(wsRes.value.head.headers, 'retry-after')).toBe('12');
     }
     expect(fake.connection.isOpen).toBe(true);
     expect(discarded).toBe(0);
+
+    // Pre-stream 401 on an open socket must discard it so outer auth retries reconnect.
+    fake.pushText(JSON.stringify({
+      type: 'error',
+      status: 401,
+      error: { code: 'invalid_api_key', message: 'expired' },
+    }));
+    const res401 = await runPipeline(
+      pipeline,
+      baseReq,
+      stubUpstreamServices({
+        ws: createStubWsService(async () => makeHandle(fake, {
+          reused: true,
+          onDiscard: () => { discarded++; },
+        })),
+      }),
+    );
+    const wsRes401 = res401.response['outbound.ws.response'];
+    expect(wsRes401.ok).toBe(true);
+    if (wsRes401.ok) {
+      expect(wsRes401.value.kind).toBe('error-body');
+      expect(wsRes401.value.head.status).toBe(401);
+    }
+    expect(discarded).toBe(1);
+    expect(fake.connection.isOpen).toBe(false);
   });
 
-  it('surfaces 401/429 upgrade rejections as HTTP error responses and other non-101 as WebSocketHandshakeRejectedError', async () => {
-    const pipeline = buildPipeline({ resolveConnectionKey: () => 'k1' });
+  it('surfaces 401/429 upgrade rejections as error-body and other non-101 as WebSocketHandshakeRejectedError', async () => {
+    const pipeline = buildPipeline();
 
     for (const status of [401, 429] as const) {
       const res = await runPipeline(
         pipeline,
         baseReq,
         stubUpstreamServices({
-          egressWebSocket: createStubEgressService(async () => {
+          ws: createStubWsService(async () => {
             throw new WebSocketUpgradeRejectedError({
               status,
               statusText: status === 401 ? 'Unauthorized' : 'Too Many Requests',
@@ -333,11 +352,11 @@ describe('createSendWebSocketStage', () => {
           }),
         }),
       );
-      const framed = res.response['outbound.http.framed'];
-      expect(framed.ok).toBe(true);
-      if (framed.ok) {
-        expect(framed.value.kind).toBe('error-body');
-        expect(framed.value.head.status).toBe(status);
+      const wsRes = res.response['outbound.ws.response'];
+      expect(wsRes.ok).toBe(true);
+      if (wsRes.ok) {
+        expect(wsRes.value.kind).toBe('error-body');
+        expect(wsRes.value.head.status).toBe(status);
       }
     }
 
@@ -345,7 +364,7 @@ describe('createSendWebSocketStage', () => {
       pipeline,
       baseReq,
       stubUpstreamServices({
-        egressWebSocket: createStubEgressService(async () => {
+        ws: createStubWsService(async () => {
           throw new WebSocketUpgradeRejectedError({
             status: 404,
             statusText: 'Not Found',
@@ -355,13 +374,13 @@ describe('createSendWebSocketStage', () => {
         }),
       }),
     );
-    const framed404 = res404.response['outbound.http.framed'];
-    expect(framed404.ok).toBe(false);
-    if (!framed404.ok) {
-      expect(framed404.error.kind).toBe('transport');
-      if (framed404.error.kind === 'transport') {
-        expect(framed404.error.error).toBeInstanceOf(WebSocketHandshakeRejectedError);
-        expect((framed404.error.error as WebSocketHandshakeRejectedError).status).toBe(404);
+    const wsRes404 = res404.response['outbound.ws.response'];
+    expect(wsRes404.ok).toBe(false);
+    if (!wsRes404.ok) {
+      expect(wsRes404.error.kind).toBe('transport');
+      if (wsRes404.error.kind === 'transport') {
+        expect(wsRes404.error.error).toBeInstanceOf(WebSocketHandshakeRejectedError);
+        expect((wsRes404.error.error as WebSocketHandshakeRejectedError).status).toBe(404);
       }
     }
   });
@@ -370,7 +389,6 @@ describe('createSendWebSocketStage', () => {
     const fake = createFakeWsConnection([['x-codex-websocket-max-message-bytes', '16']]);
     let discarded = 0;
     const pipeline = buildPipeline({
-      resolveConnectionKey: () => 'k1',
       resolveMaxMessageBytes: headers => {
         const entry = headers.find(([n]) => n.toLowerCase() === 'x-codex-websocket-max-message-bytes');
         return entry ? Number.parseInt(entry[1], 10) : null;
@@ -381,7 +399,7 @@ describe('createSendWebSocketStage', () => {
       pipeline,
       baseReq,
       stubUpstreamServices({
-        egressWebSocket: createStubEgressService(async () => makeHandle(fake, {
+        ws: createStubWsService(async () => makeHandle(fake, {
           onDiscard: () => { discarded++; },
         })),
       }),
@@ -390,11 +408,11 @@ describe('createSendWebSocketStage', () => {
     expect(fake.sentTexts).toHaveLength(0);
     expect(fake.connection.isOpen).toBe(true);
     expect(discarded).toBe(0);
-    const framed = res.response['outbound.http.framed'];
-    expect(framed.ok).toBe(true);
-    if (framed.ok && framed.value.kind === 'error-body' && framed.value.body.kind === 'json') {
-      expect(framed.value.head.status).toBe(400);
-      expect((framed.value.body.value as { error: { code: string } }).error.code).toBe('websocket_message_too_large');
+    const wsRes = res.response['outbound.ws.response'];
+    expect(wsRes.ok).toBe(true);
+    if (wsRes.ok && wsRes.value.kind === 'error-body' && wsRes.value.body.kind === 'json') {
+      expect(wsRes.value.head.status).toBe(400);
+      expect((wsRes.value.body.value as { error: { code: string } }).error.code).toBe('websocket_message_too_large');
     }
   });
 
@@ -402,23 +420,23 @@ describe('createSendWebSocketStage', () => {
     const staleFake = createFakeWsConnection();
     staleFake.endPeer({ code: 1006, reason: 'idle drop', wasClean: false });
     let staleDiscards = 0;
-    const pipeline = buildPipeline({ resolveConnectionKey: () => 'k1' });
+    const pipeline = buildPipeline();
 
     const staleRes = await runPipeline(
       pipeline,
       baseReq,
       stubUpstreamServices({
-        egressWebSocket: createStubEgressService(async () => makeHandle(staleFake, {
+        ws: createStubWsService(async () => makeHandle(staleFake, {
           reused: true,
           onDiscard: () => { staleDiscards++; },
         })),
       }),
     );
     expect(staleDiscards).toBe(1);
-    const staleFramed = staleRes.response['outbound.http.framed'];
-    expect(staleFramed.ok).toBe(false);
-    if (!staleFramed.ok && staleFramed.error.kind === 'transport') {
-      expect(staleFramed.error.error).toBeInstanceOf(WebSocketStaleConnectionError);
+    const staleWsRes = staleRes.response['outbound.ws.response'];
+    expect(staleWsRes.ok).toBe(false);
+    if (!staleWsRes.ok && staleWsRes.error.kind === 'transport') {
+      expect(staleWsRes.error.error).toBeInstanceOf(WebSocketStaleConnectionError);
     }
 
     // Mid-stream premature EOF after `response.created` must yield a stream error and discard the socket.
@@ -435,15 +453,15 @@ describe('createSendWebSocketStage', () => {
       pipeline,
       baseReq,
       stubUpstreamServices({
-        egressWebSocket: createStubEgressService(async () => makeHandle(midFake, {
+        ws: createStubWsService(async () => makeHandle(midFake, {
           onDiscard: () => { midDiscards++; },
         })),
       }),
       {
         onResponse: async (res, host) => {
-          const framed = res['outbound.http.framed'];
-          if (framed.ok && framed.value.kind === 'ok' && framed.value.body.kind === 'sse') {
-            for await (const frame of host.open(framed.value.body.stream)) {
+          const wsRes = res['outbound.ws.response'];
+          if (wsRes.ok && wsRes.value.kind === 'ok') {
+            for await (const frame of host.open(wsRes.value.messages)) {
               if (!frame.ok) streamErrors.push(frame.error);
             }
           }

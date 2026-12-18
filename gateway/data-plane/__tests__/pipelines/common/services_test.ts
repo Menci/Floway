@@ -37,7 +37,7 @@ const sendHttpPipeline = compose({
   },
   response: {
     'outbound.http.raw': required,
-    'outbound.http.dialStartedAt': optional,
+    'outbound.dialStartedAt': optional,
   },
   stages: [sendHttpStage],
 });

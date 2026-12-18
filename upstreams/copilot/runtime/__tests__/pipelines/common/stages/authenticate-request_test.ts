@@ -226,7 +226,7 @@ describe('copilotAuthenticateRequestStage', () => {
     );
 
     expect(calledNext).toBe(false);
-    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(result.response['outbound.dialStartedAt']).toBeUndefined();
     expect(result.response.response.ok).toBe(false);
     if (!result.response.response.ok) {
       expect(result.response.response.error.kind).toBe('raw');
