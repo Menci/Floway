@@ -26,6 +26,7 @@ export type {
   HttpContentDecoders,
   HttpHeaderLines,
   HttpRequest,
+  NativeWebSocketLike,
   ReplayableBody,
   WebSocketClientConnection,
   WebSocketCloseInfo,
@@ -33,6 +34,8 @@ export type {
   WebSocketDialer,
   WebSocketMessage,
   WebSocketSendOptions,
+  WebSocketUpgradeFetcher,
+  WebSocketUpgradeResponse,
 } from './types.ts';
 export { readBoundedBytes } from './bytes.ts';
 export { isReplayableBody, readReplayableBody, toRequestInit } from './request-body.ts';
@@ -49,7 +52,7 @@ export {
   wsConnectOnStream,
   wsUpgradeAndFrame,
 } from './ws-upgrade.ts';
-export type { NativeWebSocketLike, WsConnectOptions, WsUpgradeOptions } from './ws-upgrade.ts';
+export type { WsConnectOptions, WsUpgradeOptions } from './ws-upgrade.ts';
 
 export { signalAbortReason } from './abort.ts';
 

@@ -5,12 +5,12 @@ import {
   readBoundedBytes,
   WebSocketUpgradeRejectedError,
   wrapNativeWebSocket,
-  type Fetcher,
   type HttpHeaderLines,
-  type NativeWebSocketLike,
   type WebSocketClientConnection,
   type WebSocketConnectInit,
   type WebSocketDialer,
+  type WebSocketUpgradeFetcher,
+  type WebSocketUpgradeResponse,
 } from '@floway-dev/http';
 import { normalizeDialHost } from '@floway-dev/platform';
 import type {
@@ -22,10 +22,6 @@ import type {
 } from '@floway-dev/proxy';
 
 const MAX_NATIVE_REJECT_BODY_BYTES = 64 * 1024;
-
-type NativeUpgradeResponse = Response & {
-  readonly webSocket?: (NativeWebSocketLike & { accept(): void }) | null;
-};
 
 export interface CreateWebSocketDialerInput extends FallbackDialConfig {
   readonly runProxied: (
@@ -44,7 +40,7 @@ export interface CreateWebSocketDialerInput extends FallbackDialConfig {
    * (Cloudflare Workers). When omitted (Node.js), `DIRECT_FETCH_ID` delegates to
    * `runDirectConnect`, which speaks native TCP/TLS + RFC 6455 directly.
    */
-  readonly runDirectFetch?: Fetcher;
+  readonly runDirectFetch?: WebSocketUpgradeFetcher;
 }
 
 const parseWebSocketUrl = (rawUrl: string): {
@@ -77,13 +73,13 @@ const parseWebSocketUrl = (rawUrl: string): {
   };
 };
 
-const readBoundedResponseBody = async (response: Response): Promise<Uint8Array> =>
+const readBoundedResponseBody = async (response: WebSocketUpgradeResponse): Promise<Uint8Array> =>
   response.body === null
     ? new Uint8Array(0)
     : await readBoundedBytes(response.body.getReader(), MAX_NATIVE_REJECT_BODY_BYTES, { cancelOnDone: true });
 
 const connectViaDirectFetch = async (
-  runDirectFetch: Fetcher,
+  runDirectFetch: WebSocketUpgradeFetcher,
   httpUrl: string,
   headers: HttpHeaderLines,
   subprotocols: readonly string[] | undefined,
@@ -104,7 +100,7 @@ const connectViaDirectFetch = async (
     method: 'GET',
     headers: upgradeHeaders,
     signal,
-  }) as NativeUpgradeResponse;
+  });
 
   const responseHeaders: [string, string][] = [...response.headers.entries()];
   if (response.status !== 101) {
