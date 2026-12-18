@@ -85,11 +85,13 @@ test('Custom registration validates, serializes, and blueprints openaiResponsesR
 });
 
 test('Custom registration validates, serializes, and defaults openaiResponsesWebSocket', () => {
-  const schema = buildCreateUpstreamBodySchema([customControlPlaneRegistration]);
-  expect(() => schema.parse(createBody({ openaiResponsesWebSocket: 'yes' }))).toThrow();
+  const registry = createUpstreamControlPlaneRegistry([customControlPlaneRegistration]);
+  expect(validateCreateUpstreamBody(registry, createBody({ openaiResponsesWebSocket: 'yes' })).ok).toBe(false);
 
-  const parsed = schema.parse(createBody({ openaiResponsesWebSocket: true }));
-  const normalized = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(parsed.config as Record<string, unknown>));
+  const parsed = validateCreateUpstreamBody(registry, createBody({ openaiResponsesWebSocket: true }));
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  const normalized = customControlPlaneRegistration.normalizeConfig(buildCustomRecord(parsed.data.config as Record<string, unknown>));
   const stored = buildCustomRecord(normalized as Record<string, unknown>);
   const redacted = customControlPlaneRegistration.serializeRedacted(serializeBase(stored), stored, []);
   expect(redacted.config.openaiResponsesWebSocket).toBe(true);
