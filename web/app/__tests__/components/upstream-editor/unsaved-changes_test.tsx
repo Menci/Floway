@@ -24,6 +24,7 @@ const customRecord = (
     ingressHeadersRules: [],
     modelsFetch: { authStyle: 'bearer', ...modelsFetch },
     openaiResponsesRetentionSeconds: 0,
+    openaiResponsesWebSocket: false,
   },
   manual_models: [],
   state: null,

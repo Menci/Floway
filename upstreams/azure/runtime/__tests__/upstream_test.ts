@@ -264,7 +264,7 @@ describe('azureUpstreamRegistration', () => {
         }
       },
     );
-    expect(typeof chatRes['outbound.http.dialStartedAt']).toBe('number');
+    expect(typeof chatRes['outbound.dialStartedAt']).toBe('number');
     expect(chatRes.response.ok && chatRes.response.value.head.status).toBe(200);
 
     await runAzurePipeline(

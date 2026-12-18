@@ -49,8 +49,16 @@ export const initCloudflareStaticPlatform = (): void => {
   initRuntimeKind('cloudflare');
   initTimingSafeEqual(timingSafeEqual);
   initExternalResourceFetcher(cloudflareExternalResourceFetcher);
-  initFetch(cloudflareFetch, cloudflareHttpContentDecoders);
-  initHttpContentEncoders(cloudflareHttpContentEncoders);
+  initFetch(cloudflareFetch, {
+    decoders: cloudflareHttpContentDecoders,
+    webSocketFetch: cloudflareFetch,
+  });
+  initHttpContentEncoders(cloudflareHttpContentEncoders, (bytes, init) => {
+    // Workers otherwise compresses the body again according to Content-Encoding.
+    // https://developers.cloudflare.com/workers/runtime-apis/response/#the-encodebody-option
+    const responseInit = { ...init, encodeBody: 'manual' as const };
+    return new Response(bytes, responseInit);
+  });
   initSocketDial(cloudflareSocketDial);
 };
 

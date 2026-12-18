@@ -8,8 +8,8 @@ import {
   webSocketMessageText,
   wsTextMessage,
   type GatewayWebSocketServices,
-  type WebSocketMessage,
 } from '../../../../src/pipelines/common/index.ts';
+import type { WebSocketMessage } from '@floway-dev/http';
 import {
   compile,
   compose,

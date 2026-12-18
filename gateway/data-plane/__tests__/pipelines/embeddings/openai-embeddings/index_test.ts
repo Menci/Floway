@@ -102,7 +102,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
         openaiEmbeddings: async ({ payload }) => {
           observedPayload = payload;
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               {
                 status: 200,
@@ -170,7 +170,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
     const noUsageRes = await withUpstreamHandlers({
       custom: {
         openaiEmbeddings: async () => ({
-          'outbound.http.dialStartedAt': performance.now(),
+          'outbound.dialStartedAt': performance.now(),
           response: operationOk(
             { status: 200, headers: [['content-type', 'application/json']] },
             { object: 'list', model: 'text-embedding-3-small-raw', data: [] },
@@ -261,7 +261,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
           attempts.push(upstream.id);
           if (upstream.id === 'up_1') {
             return {
-              'outbound.http.dialStartedAt': performance.now(),
+              'outbound.dialStartedAt': performance.now(),
               response: rawError(
                 { status: 429, headers: [['retry-after', '5']] },
                 { kind: 'json', value: { error: { message: 'rate limited' } } },
@@ -269,7 +269,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
             };
           }
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'application/json']] },
               { object: 'list', model: 'embed-2', data: [], usage: { prompt_tokens: 4, total_tokens: 4 } },
@@ -293,7 +293,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
     const errRes = await withUpstreamHandlers({
       custom: {
         openaiEmbeddings: async () => ({
-          'outbound.http.dialStartedAt': performance.now(),
+          'outbound.dialStartedAt': performance.now(),
           response: rawError(
             {
               status: 503,

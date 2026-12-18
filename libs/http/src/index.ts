@@ -10,16 +10,31 @@
 // plain bytes, and for protocols that need full control over TLS record
 // framing.
 //
-// `wsUpgradeAndFrame` extends the same model to RFC 6455: take a duplex,
-// negotiate the WebSocket Upgrade, return a frame-level duplex of
-// unmasked binary payloads. Lets WebSocket-tunnelled protocols stay
-// runtime-agnostic in the same way TCP+TLS protocols already are.
+// `wsUpgradeAndFrame`, `wsConnectOnStream`, and `wsConnectViaFetch` extend the
+// same model to RFC 6455: take a duplex (or runtime upgrade fetch), negotiate
+// the WebSocket Upgrade, and return either a binary-tunnel duplex for proxy
+// transports or a message-level `WebSocketClientConnection`.
 //
 // Wire-level HTTP transport package with zero workspace dependencies: handles
 // sockets, TLS, framing, and transport errors while higher-level redaction and
 // header wrappers (`Secret`, `HttpHeaders`) live in `@floway-dev/pipeline`.
 
-export type { DuplexStream, Fetcher, FetchInit, HttpContentDecoders, HttpRequest, ReplayableBody } from './types.ts';
+export type {
+  DuplexStream,
+  Fetcher,
+  FetchInit,
+  HttpContentDecoders,
+  HttpHeaderLines,
+  HttpRequest,
+  NativeWebSocketLike,
+  ReplayableBody,
+  WebSocketClientConnection,
+  WebSocketCloseInfo,
+  WebSocketConnectInit,
+  WebSocketDialer,
+  WebSocketMessage,
+  WebSocketUpgradeFetcher,
+} from './types.ts';
 export { isReplayableBody, readReplayableBody, toRequestInit } from './request-body.ts';
 export { directFetcher } from './direct-fetcher.ts';
 
@@ -28,7 +43,8 @@ export { fetchOnStream } from './fetch-on-stream.ts';
 export { userspaceTls } from './tls.ts';
 export type { TlsStream } from './tls.ts';
 
-export { wsUpgradeAndFrame } from './ws-upgrade.ts';
+export { wsConnectOnStream, wsUpgradeAndFrame } from './ws-upgrade.ts';
+export { toWebSocketMessage, wsConnectViaFetch } from './ws-fetch.ts';
 
 export { signalAbortReason } from './abort.ts';
 
@@ -38,6 +54,7 @@ export {
   HttpBodySourceError,
   HttpTransportError,
   isFailoverTransportError,
+  WebSocketUpgradeRejectedError,
 } from './errors.ts';
 
 export { STATUS_LINE } from './grammar.ts';

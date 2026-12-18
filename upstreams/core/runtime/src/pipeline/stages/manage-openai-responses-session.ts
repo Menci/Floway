@@ -1,3 +1,8 @@
+import {
+  WebSocketMessageTooLargeError,
+  WebSocketStaleConnectionError,
+  type UpstreamWebSocketService,
+} from '../../outbound-websocket.ts';
 import type {
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
@@ -6,9 +11,11 @@ import { operationOk } from '../error.ts';
 import {
   advanceUpstreamResponsesPrefixStateMany,
   classifyOpenAIResponsesPreviousResponseMismatch,
+  computeOpenAIResponsesRequestPropsHash,
   computeUpstreamResponsesExpiresAt,
   computeUpstreamResponsesPrefixSeed,
   createUpstreamResponsesPrefixState,
+  extractOpenAIResponsesErrorCode,
   finalizeUpstreamResponsesPrefixHash,
   findLastCompactionIndex,
   outputItemsToReplayableInputItems,
@@ -17,19 +24,25 @@ import {
   type UpstreamResponsesPrefixScan,
   type UpstreamResponsesPrefixState,
 } from '../lib/openai-responses-session.ts';
-import type { OpenAIResponsesAction, OperationStreamError } from '../ops.ts';
+import type {
+  OpenAIResponsesAction,
+  OperationStreamError,
+  ProtocolOperationError,
+} from '../ops.ts';
 import type { ProtocolOperationResult, UpstreamServices } from '../space.ts';
+import { WebSocketUpgradeRejectedError } from '@floway-dev/http';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
-  defineStep,
+  defineBranch,
   required,
   service,
+  type PickTypedSpec,
   type StageScope,
   type Stream,
+  type TypedKeySpec,
 } from '@floway-dev/pipeline';
 import {
-  createOpenAIResponsesEventAccumulator,
   isOpenAIResponsesCompactionItem,
   isOpenAIResponsesOutputBoundaryItem,
   type CanonicalOpenAIResponsesInputItem,
@@ -41,19 +54,68 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream-shared';
 
-export interface ManageOpenAIResponsesSessionOptions {
+// Temporary cooldown after a non-401, non-429 WebSocket upgrade rejection
+// (matching official Codex's 5-minute HTTP fallback cooldown).
+// https://github.com/openai/codex/blob/bdf9511ddee7a8c9eeaa70f4510b1773ad9f33bd/codex-rs/core/src/client.rs#L194
+const WS_HANDSHAKE_FALLBACK_COOLDOWN_MS = 5 * 60 * 1000;
+
+export type ManageOpenAIResponsesSessionBranchInput<
+  ExtraNeeds extends TypedKeySpec = Record<never, never>,
+> = {
+  readonly upstream: UpstreamSnapshot;
+  readonly model: UpstreamModel;
+} & PickTypedSpec<ExtraNeeds>;
+
+export interface ManageOpenAIResponsesSessionBranchOptions<
+  ExtraNeeds extends TypedKeySpec = Record<never, never>,
+> {
   readonly name: string;
-  readonly resolveRetentionSeconds: (upstream: UpstreamSnapshot, model: UpstreamModel) => number;
-  readonly resolveScopeKey: (upstream: UpstreamSnapshot) => string;
+  readonly needs?: ExtraNeeds;
+  readonly resolveRetentionSeconds: (input: ManageOpenAIResponsesSessionBranchInput<ExtraNeeds>) => number;
+  readonly resolveScopeKey: (input: ManageOpenAIResponsesSessionBranchInput<ExtraNeeds>) => string;
+  readonly resolveWebSocketEnabled: (input: ManageOpenAIResponsesSessionBranchInput<ExtraNeeds>) => boolean;
 }
 
-interface UpstreamSessionWriteContext {
-  readonly upstreamId: string;
+interface UpstreamSessionPrefixWriteContext {
   readonly seed: IncrementalHashCheckpoint;
   readonly afterInputState: UpstreamResponsesPrefixState;
+  readonly inputLength: number;
   readonly parentPrefixHash: string | null;
   readonly inputHasCompactionTrigger: boolean;
+}
+
+// Connection-local L1 cache entry stored inside the opaque `UpstreamServices.ws`
+// state slot. Tracks both `store: false` and `store: true` turns on the live
+// WebSocket connection so consecutive turns reuse the upstream connection cache
+// with zero DB RTT.
+interface OpenAIResponsesWebSocketLocalRecord {
+  readonly upstreamModelId: string;
+  readonly requestPropsHash: string;
+  readonly prefixHash: string;
+  readonly prefixLength: number;
+  readonly responseId: string;
+  readonly durable: boolean;
+}
+
+interface UpstreamSessionLocalWriteTarget {
+  readonly ws: UpstreamWebSocketService;
+  readonly connectionKey: string;
+  readonly generation: number;
+  readonly upstreamModelId: string;
+  readonly requestPropsHash: string;
+}
+
+interface UpstreamSessionDurableWriteTarget {
+  readonly session: UpstreamResponsesSessionStore;
+  readonly upstreamId: string;
   readonly retentionSeconds: number;
+}
+
+interface CompletedPrefixChain {
+  readonly prefixHash: string;
+  readonly prefixLength: number;
+  readonly parentPrefixHash: string | null;
+  readonly responseId: string;
 }
 
 const hasExternalStateReference = (payload: CanonicalOpenAIResponsesPayload<TextValue>): boolean =>
@@ -64,20 +126,15 @@ const isRetainedCompactionPrefixItem = (item: CanonicalOpenAIResponsesInputItem<
   || (item.type === 'message' && item.role === 'user')
   || isOpenAIResponsesCompactionItem(item);
 
-const buildStoredRecord = (
+const buildCompletedPrefixChain = (
   prefixHasher: IncrementalByteHasher,
-  write: UpstreamSessionWriteContext,
+  write: UpstreamSessionPrefixWriteContext,
   response: OpenAIResponsesResultEx,
-  nowMs: number,
-): UpstreamResponsesSessionRecord | null => {
+): CompletedPrefixChain | null => {
   // Rely on the request-side `payload.truncation !== 'auto'` guard rather than
   // `response.truncation`: some upstreams such as LM Studio unconditionally
   // echo `truncation: 'auto'` on every response even when not requested.
-  if (
-    response.store === false
-    || typeof response.id !== 'string'
-    || response.id.length === 0
-  ) {
+  if (typeof response.id !== 'string' || response.id.length === 0) {
     return null;
   }
   const outputItems = outputItemsToReplayableInputItems(response.output);
@@ -92,6 +149,7 @@ const buildStoredRecord = (
 
   const lastCompactionIndex = findLastCompactionIndex(outputItems);
   let prefixHash: string;
+  let prefixLength: number;
   let parentPrefixHash: string | null;
   if (lastCompactionIndex >= 0) {
     // Persist a compaction root only when preceding items are retained
@@ -107,6 +165,7 @@ const buildStoredRecord = (
         outputItems,
       ),
     );
+    prefixLength = outputItems.length;
     parentPrefixHash = null;
   } else {
     // `compaction_trigger` is ephemeral and never replayed by clients, so
@@ -116,15 +175,51 @@ const buildStoredRecord = (
       prefixHasher,
       advanceUpstreamResponsesPrefixStateMany(prefixHasher, write.afterInputState, outputItems),
     );
+    prefixLength = write.inputLength + outputItems.length;
     parentPrefixHash = write.parentPrefixHash;
   }
 
+  return { prefixHash, prefixLength, parentPrefixHash, responseId: response.id };
+};
+
+// Gracefully interrupted turns (`response.incomplete` with `reason: 'interrupted'`)
+// remain cached in the live WebSocket connection's L1 slot even when zero items
+// or only reasoning items finished before the interrupt.
+const buildInterruptedLocalPrefixChain = (
+  prefixHasher: IncrementalByteHasher,
+  write: UpstreamSessionPrefixWriteContext,
+  response: OpenAIResponsesResultEx,
+) => {
+  if (typeof response.id !== 'string' || response.id.length === 0) return null;
+  if (write.inputHasCompactionTrigger) return null;
+  const outputItems = outputItemsToReplayableInputItems(response.output);
+  if (outputItems === null) return null;
+  if (findLastCompactionIndex(outputItems) >= 0) return null;
+
+  const prefixHash = finalizeUpstreamResponsesPrefixHash(
+    prefixHasher,
+    advanceUpstreamResponsesPrefixStateMany(prefixHasher, write.afterInputState, outputItems),
+  );
   return {
-    upstreamId: write.upstreamId,
     prefixHash,
+    prefixLength: write.inputLength + outputItems.length,
     responseId: response.id,
-    parentPrefixHash,
-    expiresAt: computeUpstreamResponsesExpiresAt(nowMs, write.retentionSeconds),
+  };
+};
+
+const buildDurableRecord = (
+  chain: CompletedPrefixChain,
+  durableTarget: UpstreamSessionDurableWriteTarget,
+  response: OpenAIResponsesResultEx,
+  nowMs: number,
+): UpstreamResponsesSessionRecord | null => {
+  if (response.store === false) return null;
+  return {
+    upstreamId: durableTarget.upstreamId,
+    prefixHash: chain.prefixHash,
+    responseId: chain.responseId,
+    parentPrefixHash: chain.parentPrefixHash,
+    expiresAt: computeUpstreamResponsesExpiresAt(nowMs, durableTarget.retentionSeconds),
   };
 };
 
@@ -133,12 +228,13 @@ const buildStoredRecord = (
 const wrapUpstreamSessionStream = (
   scope: StageScope<UpstreamServices>,
   body: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
-  session: UpstreamResponsesSessionStore,
-  writeContext: UpstreamSessionWriteContext,
+  prefixHasher: IncrementalByteHasher,
+  writeContext: UpstreamSessionPrefixWriteContext,
+  durableTarget: UpstreamSessionDurableWriteTarget | null,
+  localTarget: UpstreamSessionLocalWriteTarget | null,
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> =>
   createStream(scope, producer => (async function* () {
     const reader = producer.open(body);
-    const accumulator = createOpenAIResponsesEventAccumulator();
     let persisted = false;
     try {
       for await (const item of reader) {
@@ -146,16 +242,53 @@ const wrapUpstreamSessionStream = (
           yield item;
           return;
         }
-        accumulator.accept(item.value);
         if (!persisted && item.value.type === 'response.completed') {
           persisted = true;
-          const outcome = accumulator.outcome();
-          if (outcome.kind === 'response' && outcome.event.type === 'response.completed') {
-            const record = buildStoredRecord(session.prefixHasher, writeContext, outcome.response, Date.now());
-            if (record !== null) {
-              await session.upsert(record);
+          const chain = buildCompletedPrefixChain(prefixHasher, writeContext, item.value.response);
+          if (chain !== null) {
+            const durableRecord = durableTarget !== null
+              ? buildDurableRecord(chain, durableTarget, item.value.response, Date.now())
+              : null;
+            if (localTarget !== null) {
+              const localRecord: OpenAIResponsesWebSocketLocalRecord = {
+                upstreamModelId: localTarget.upstreamModelId,
+                requestPropsHash: localTarget.requestPropsHash,
+                prefixHash: chain.prefixHash,
+                prefixLength: chain.prefixLength,
+                responseId: chain.responseId,
+                durable: durableRecord !== null,
+              };
+              localTarget.ws.setState(localTarget.generation, localRecord);
+            }
+            if (durableRecord !== null && durableTarget !== null) {
+              await durableTarget.session.upsert(durableRecord);
+            }
+          } else if (localTarget !== null) {
+            localTarget.ws.clearState(localTarget.connectionKey);
+          }
+        } else if (!persisted && item.value.type === 'response.incomplete') {
+          persisted = true;
+          if (localTarget !== null) {
+            const interruptedChain = item.value.response.incomplete_details?.reason === 'interrupted'
+              ? buildInterruptedLocalPrefixChain(prefixHasher, writeContext, item.value.response)
+              : null;
+            if (interruptedChain !== null) {
+              const localRecord: OpenAIResponsesWebSocketLocalRecord = {
+                upstreamModelId: localTarget.upstreamModelId,
+                requestPropsHash: localTarget.requestPropsHash,
+                prefixHash: interruptedChain.prefixHash,
+                prefixLength: interruptedChain.prefixLength,
+                responseId: interruptedChain.responseId,
+                durable: false,
+              };
+              localTarget.ws.setState(localTarget.generation, localRecord);
+            } else {
+              localTarget.ws.clearState(localTarget.connectionKey);
             }
           }
+        } else if (!persisted && (item.value.type === 'response.failed' || item.value.type === 'error')) {
+          persisted = true;
+          localTarget?.ws.clearState(localTarget.connectionKey);
         }
         yield item;
       }
@@ -164,32 +297,125 @@ const wrapUpstreamSessionStream = (
     }
   })(), { moveResources: [body] });
 
-// Maintains upstream OpenAI Responses prefix chains (`previous_response_id`)
-// inside an upstream's own `openaiResponses` pipeline, directly ahead of
-// outbound serialization so wire-level payload transforms see full input first.
+interface ContinuationCandidate {
+  readonly hit: UpstreamResponsesPrefixCandidate;
+  readonly responseId: string;
+  readonly durable: boolean;
+}
+
+type WsAttemptFailureClass =
+  | { readonly kind: 'abort' }
+  | { readonly kind: 'rate_limit' }
+  | { readonly kind: 'client_4xx' }
+  | {
+    readonly kind: 'previous_response_mismatch';
+    readonly mismatch: 'not_found' | 'unsupported';
+    readonly continuation: ContinuationCandidate;
+  }
+  | { readonly kind: 'connection_limit' }
+  | { readonly kind: 'stale_connection' }
+  | { readonly kind: 'handshake_rejected' }
+  | { readonly kind: 'message_too_large' }
+  | { readonly kind: 'server_5xx' }
+  | { readonly kind: 'ws_transport_fallback' };
+
+const classifyWsAttemptError = (
+  error: ProtocolOperationError<'openaiResponses'>,
+  usedContinuation: ContinuationCandidate | null,
+): WsAttemptFailureClass => {
+  if (error.kind === 'aborted') return { kind: 'abort' };
+  if (error.kind === 'transport') {
+    if (error.error instanceof WebSocketUpgradeRejectedError) {
+      return { kind: 'handshake_rejected' };
+    }
+    if (error.error instanceof WebSocketStaleConnectionError) {
+      return { kind: 'stale_connection' };
+    }
+    if (error.error instanceof WebSocketMessageTooLargeError) {
+      return { kind: 'message_too_large' };
+    }
+    return { kind: 'ws_transport_fallback' };
+  }
+
+  const status = error.head.status;
+  const code = extractOpenAIResponsesErrorCode(error);
+  if (code === 'websocket_connection_limit_reached') {
+    return { kind: 'connection_limit' };
+  }
+  if (code === 'websocket_message_too_large') {
+    return { kind: 'message_too_large' };
+  }
+  if (status === 429) {
+    return { kind: 'rate_limit' };
+  }
+  if (usedContinuation !== null) {
+    const mismatch = classifyOpenAIResponsesPreviousResponseMismatch(error);
+    if (mismatch !== 'none') {
+      return { kind: 'previous_response_mismatch', mismatch, continuation: usedContinuation };
+    }
+  }
+  if (status >= 500) {
+    return { kind: 'server_5xx' };
+  }
+  return { kind: 'client_4xx' };
+};
+
+const isHttpServerError = (
+  error: ProtocolOperationError<'openaiResponses'>,
+): boolean => (error.kind === 'protocol' || error.kind === 'raw') && error.head.status >= 500;
+
+const sliceDeltaPayload = (
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
+  continuation: ContinuationCandidate,
+): CanonicalOpenAIResponsesPayload<TextValue> => ({
+  ...payload,
+  previous_response_id: continuation.responseId,
+  input: payload.input.slice(continuation.hit.splitIndex),
+});
+
+// Symmetric WebSocket + HTTP OpenAI Responses session branch.
 //
-// Read and write are decoupled:
-// - Read probes recent output boundaries whenever the upstream promises
-//   positive retention (including `store: false` turns). On a pre-stream
-//   mismatch it cancels the delta attempt, cascade-deletes ancestors, and
-//   retries once statelessly so both attempts remain in HTTP capture.
-// - Write persists eligible turns when `payload.store !== false`,
-//   `previous_response_id` was not rejected as unsupported, and the stream
-//   completes with a replayable boundary output and `response.store !== false`,
-//   awaiting persistence before yielding `response.completed`.
-export const createManageOpenAIResponsesSessionStage = (
-  options: ManageOpenAIResponsesSessionOptions,
-) =>
-  defineStep({
-    name: options.name,
-    services: service<UpstreamServices>(),
+// Coordinates two-tier continuation state:
+// - L1 (`services.ws` connection-local record): covers both `store: false`
+//   and `store: true` turns on the active outbound WebSocket with zero DB RTT.
+// - L2 (`responsesSession` durable store): covers durable turns when
+//   `retentionSeconds > 0`, enabling seamless HTTP `store: true` <-> WebSocket
+//   chaining and fresh-WS / HTTP-stateful recovery.
+//
+// Fallback ladder on WebSocket ingress:
+//   1. Reuse existing WS (L1 -> L2 -> full)
+//      - Healthy-WS `previous_response_id` mismatch (`not_found` or `unsupported`):
+//        evict L1 (+ L2 ancestors if durable) and retry stateless on the healthy
+//        WS before considering HTTP.
+//      - `429` or non-mismatch client `4xx`: evict L1 (if continuation) and
+//        return immediately to failover without retrying HTTP on this upstream.
+//   2. Fresh WS (`websocket_connection_limit_reached` or stale reused socket):
+//      discard socket and reconnect with durable L2 (if available) or full.
+//   3. Stateful HTTP (active handshake cooldown, Path 2 failure, non-401/429
+//      handshake rejection, pre-first-event transport/contract error,
+//      `websocket_message_too_large`, or WS `5xx`), when a non-invalidated
+//      durable L2 record exists. Aborts, HTTP transport errors, `429`, and
+//      non-mismatch `4xx` return immediately to failover.
+//   4. Stateless HTTP (when Path 3 fails with `previous_response_id` mismatch
+//      or `5xx`, or when no non-invalidated durable L2 exists).
+export const createManageOpenAIResponsesSessionBranch = <
+  const ExtraNeeds extends TypedKeySpec = Record<never, never>,
+>(
+  options: ManageOpenAIResponsesSessionBranchOptions<ExtraNeeds>,
+) => {
+  const extraNeedKeys = options.needs === undefined ? [] : Object.keys(options.needs);
+  const baseNeeds = {
+    upstream: required<UpstreamSnapshot>(),
+    model: required<UpstreamModel>(),
+    payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+    action: required<OpenAIResponsesAction>(),
+  };
+  const requestNeeds = (options.needs === undefined
+    ? baseNeeds
+    : { ...baseNeeds, ...options.needs }) as typeof baseNeeds & ExtraNeeds;
+
+  const httpArmContract = {
     request: {
-      needs: {
-        upstream: required<UpstreamSnapshot>(),
-        model: required<UpstreamModel>(),
-        payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-        action: required<OpenAIResponsesAction>(),
-      },
       provides: {
         payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
       },
@@ -202,121 +428,402 @@ export const createManageOpenAIResponsesSessionStage = (
         response: required<ProtocolOperationResult<'openaiResponses'>>(),
       },
     },
+  };
+
+  const wsArmContract = {
+    request: {
+      provides: {
+        payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
+        'outbound.ws.connectionKey': required<string>(),
+      },
+    },
+    response: httpArmContract.response,
+  };
+
+  return defineBranch({
+    name: options.name,
+    services: service<UpstreamServices>(),
+    request: requestNeeds,
+    to: {
+      ws: wsArmContract,
+      http: httpArmContract,
+    },
     execute: async (req, scope) => {
-      if (req.action !== 'generate') {
-        return await scope.next(req);
+      const reqRecord = req as Record<string, unknown>;
+      const upstream = reqRecord.upstream as UpstreamSnapshot;
+      const model = reqRecord.model as UpstreamModel;
+      const payload = reqRecord.payload as CanonicalOpenAIResponsesPayload<TextValue>;
+      const action = reqRecord.action as OpenAIResponsesAction;
+
+      type BranchHttpReq = Parameters<typeof scope.to.http>[0];
+      type BranchWsReq = Parameters<typeof scope.to.ws>[0];
+      const callHttp = (nextReq: unknown) => scope.to.http(nextReq as BranchHttpReq);
+
+      if (action !== 'generate') {
+        return await callHttp(req);
       }
+
+      const branchInputRecord: Record<string, unknown> = { upstream, model };
+      for (const key of extraNeedKeys) {
+        if (Object.hasOwn(reqRecord, key)) {
+          branchInputRecord[key] = reqRecord[key];
+        }
+      }
+      const branchInput = branchInputRecord as ManageOpenAIResponsesSessionBranchInput<ExtraNeeds>;
 
       const session = scope.services.responsesSession;
-      if (session === undefined) {
-        return await scope.next(req);
-      }
+      const wsService = scope.services.ws;
+      const retentionSeconds = options.resolveRetentionSeconds(branchInput);
+      const wsEnabled = wsService !== undefined
+        && options.resolveWebSocketEnabled(branchInput)
+        && payload.background !== true;
 
-      const retentionSeconds = options.resolveRetentionSeconds(req.upstream, req.model);
-      if (retentionSeconds <= 0) {
-        return await scope.next(req);
-      }
-
-      const externalState = hasExternalStateReference(req.payload);
-      const canRead = !externalState && req.payload.input.length > 0;
-
-      let seed: IncrementalHashCheckpoint | null = null;
-      let scan: UpstreamResponsesPrefixScan | null = null;
-      let matchedHit: UpstreamResponsesPrefixCandidate | null = null;
-      let finalRes: Awaited<ReturnType<typeof scope.next>> | null = null;
-      let suppressWrite = false;
-
-      if (canRead) {
-        const prefixHasher = session.prefixHasher;
-        seed = computeUpstreamResponsesPrefixSeed(
-          prefixHasher,
-          options.resolveScopeKey(req.upstream),
-          req.model.upstreamModelId,
-        );
-        scan = scanOpenAIResponsesPrefixCandidates(prefixHasher, seed, req.payload.input);
-        if (scan.candidatesDesc.length > 0) {
-          const match = await session.lookupLongestPrefix(
-            req.upstream.id,
-            scan.candidatesDesc.map(candidate => candidate.prefixHash),
-            Date.now(),
-          );
-          if (match !== null) {
-            const hit = scan.candidatesDesc.find(candidate => candidate.prefixHash === match.prefixHash);
-            if (hit === undefined) {
-              throw new Error(`Upstream responses session store returned unmatched prefixHash "${match.prefixHash}"`);
-            }
-            const deltaReq = {
-              ...req,
-              payload: {
-                ...req.payload,
-                previous_response_id: match.responseId,
-                input: req.payload.input.slice(hit.splitIndex),
-              },
-            };
-            const attempt1Call = scope.next(deltaReq);
-            const attempt1Res = await attempt1Call;
-            if (!attempt1Res.response.ok) {
-              const mismatch = classifyOpenAIResponsesPreviousResponseMismatch(attempt1Res.response.error);
-              if (mismatch !== 'none') {
-                if (mismatch === 'unsupported') suppressWrite = true;
-                scope.cancel(attempt1Call);
-                await session.deleteAncestors(req.upstream.id, match.prefixHash);
-              } else {
-                finalRes = attempt1Res;
-              }
-            } else {
-              finalRes = attempt1Res;
-              matchedHit = hit;
-            }
-          }
+      if (!wsEnabled) {
+        if (session === undefined || retentionSeconds <= 0) {
+          return await callHttp(req);
         }
       }
 
-      finalRes ??= await scope.next(req);
+      const scopeKey = options.resolveScopeKey(branchInput);
+      const connectionKey = JSON.stringify([upstream.id, upstream.version, scopeKey]);
+      const callWs = (nextReq: Record<string, unknown>) =>
+        scope.to.ws({ ...nextReq, 'outbound.ws.connectionKey': connectionKey } as BranchWsReq);
+
+      const externalState = hasExternalStateReference(payload);
+      const canRead = !externalState && payload.input.length > 0;
+
+      let scanResult: {
+        readonly seed: IncrementalHashCheckpoint;
+        readonly scan: UpstreamResponsesPrefixScan;
+      } | null = null;
+      let requestPropsHash: string | null = null;
+
+      const ensureScan = (hasher: IncrementalByteHasher): {
+        readonly seed: IncrementalHashCheckpoint;
+        readonly scan: UpstreamResponsesPrefixScan;
+      } => {
+        if (scanResult === null) {
+          const seed = computeUpstreamResponsesPrefixSeed(hasher, scopeKey, model.upstreamModelId);
+          scanResult = {
+            seed,
+            scan: scanOpenAIResponsesPrefixCandidates(hasher, seed, payload.input),
+          };
+        }
+        return scanResult;
+      };
+
+      const getCachedScan = () => scanResult;
+
+      const ensureRequestPropsHash = (hasher: IncrementalByteHasher): string => {
+        requestPropsHash ??= computeOpenAIResponsesRequestPropsHash(hasher, payload);
+        return requestPropsHash;
+      };
+
+      let l2Loaded = false;
+      let l2Cached: ContinuationCandidate | null = null;
+      const resolveL2Continuation = async (): Promise<ContinuationCandidate | null> => {
+        if (l2Loaded) return l2Cached;
+        l2Loaded = true;
+        if (!canRead || session === undefined || retentionSeconds <= 0) return null;
+        const { scan } = ensureScan(session.prefixHasher);
+        if (scan.candidatesDesc.length === 0) return null;
+        const match = await session.lookupLongestPrefix(
+          upstream.id,
+          scan.candidatesDesc.map(candidate => candidate.prefixHash),
+          Date.now(),
+        );
+        if (match === null) return null;
+        const hit = scan.candidatesDesc.find(candidate => candidate.prefixHash === match.prefixHash);
+        if (hit === undefined) {
+          throw new Error(`Upstream responses session store returned unmatched prefixHash "${match.prefixHash}"`);
+        }
+        l2Cached = {
+          hit,
+          responseId: match.responseId,
+          durable: true,
+        };
+        return l2Cached;
+      };
+
+      const resolveL1Continuation = (ws: UpstreamWebSocketService): {
+        readonly candidate: ContinuationCandidate;
+        readonly scan: UpstreamResponsesPrefixScan;
+      } | null => {
+        if (!canRead || session === undefined) return null;
+        const peeked = ws.peekState(connectionKey);
+        if (peeked === null) return null;
+        const record = peeked as OpenAIResponsesWebSocketLocalRecord;
+        if (record.upstreamModelId !== model.upstreamModelId) {
+          return null;
+        }
+        const hasher = session.prefixHasher;
+        if (record.requestPropsHash !== ensureRequestPropsHash(hasher)) {
+          return null;
+        }
+        const { seed, scan } = ensureScan(hasher);
+        const hit = scan.candidatesDesc.find(candidate => candidate.prefixHash === record.prefixHash);
+        if (hit !== undefined) {
+          return {
+            candidate: {
+              hit,
+              responseId: record.responseId,
+              durable: record.durable,
+            },
+            scan,
+          };
+        }
+        // Gracefully interrupted turns may end with zero items or only
+        // reasoning items, which do not appear in durable boundary scans.
+        // Hash the exact L1 prefix length directly so post-interrupt steers
+        // reuse the live connection's `previous_response_id`.
+        if (record.prefixLength > 0 && record.prefixLength < payload.input.length) {
+          const candidateHash = record.prefixLength >= scan.hashedThroughIndex
+            ? finalizeUpstreamResponsesPrefixHash(
+                hasher,
+                advanceUpstreamResponsesPrefixStateMany(
+                  hasher,
+                  scan.stateAtHashedThrough,
+                  payload.input.slice(scan.hashedThroughIndex, record.prefixLength),
+                ),
+              )
+            : finalizeUpstreamResponsesPrefixHash(
+                hasher,
+                advanceUpstreamResponsesPrefixStateMany(
+                  hasher,
+                  createUpstreamResponsesPrefixState(seed),
+                  payload.input.slice(0, record.prefixLength),
+                ),
+              );
+          if (candidateHash === record.prefixHash) {
+            return {
+              candidate: {
+                hit: { splitIndex: record.prefixLength, prefixHash: record.prefixHash },
+                responseId: record.responseId,
+                durable: record.durable,
+              },
+              scan,
+            };
+          }
+        }
+        return null;
+      };
+
+      const invalidatedResponseIds = new Set<string>();
+      let suppressSessionWrite = false;
+
+      type BranchOutput = Awaited<ReturnType<typeof scope.to.http>>;
+      interface AttemptResult {
+        readonly res: BranchOutput;
+        readonly ws: UpstreamWebSocketService | null;
+        readonly matchedHit: UpstreamResponsesPrefixCandidate | null;
+      }
+      type WsAttemptOutcome =
+        | { readonly kind: 'done'; readonly outcome: AttemptResult }
+        | { readonly kind: 'fresh_ws' }
+        | { readonly kind: 'http_fallback' };
+      let outcome: AttemptResult | null = null;
+
+      const withContinuation = (continuation: ContinuationCandidate | null): Record<string, unknown> => (
+        continuation === null
+          ? reqRecord
+          : { ...reqRecord, payload: sliceDeltaPayload(payload, continuation) }
+      );
+
+      const invalidateContinuation = async (
+        continuation: ContinuationCandidate,
+        mismatch: 'not_found' | 'unsupported',
+      ): Promise<void> => {
+        invalidatedResponseIds.add(continuation.responseId);
+        wsService?.clearState(connectionKey);
+        if (mismatch === 'unsupported') suppressSessionWrite = true;
+        if (continuation.durable) {
+          if (session === undefined) {
+            throw new Error('Durable continuation requires UpstreamServices.responsesSession');
+          }
+          await session.deleteAncestors(upstream.id, continuation.hit.prefixHash);
+        }
+      };
+
+      const runHttpFallbackLadder = async (retryOn5xx: boolean): Promise<AttemptResult> => {
+        const l2 = await resolveL2Continuation();
+        if (l2 !== null && !invalidatedResponseIds.has(l2.responseId)) {
+          const statefulCall = callHttp(withContinuation(l2));
+          const statefulRes = await statefulCall;
+          if (statefulRes.response.ok) {
+            return { res: statefulRes, ws: null, matchedHit: l2.hit };
+          }
+          const error = statefulRes.response.error;
+          const mismatch = classifyOpenAIResponsesPreviousResponseMismatch(error);
+          if (mismatch !== 'none') {
+            scope.cancel(statefulCall);
+            await invalidateContinuation(l2, mismatch);
+          } else if (retryOn5xx && isHttpServerError(error)) {
+            scope.cancel(statefulCall);
+          } else {
+            // Non-retryable errors (aborted, transport, HTTP 429, and non-mismatch client 4xx) return directly.
+            return { res: statefulRes, ws: null, matchedHit: null };
+          }
+        }
+        return { res: await callHttp(req), ws: null, matchedHit: null };
+      };
+
+      const runWsAttempt = async (
+        ws: UpstreamWebSocketService,
+        continuation: ContinuationCandidate | null,
+        allowFreshWs: boolean,
+      ): Promise<WsAttemptOutcome> => {
+        const attemptCall = callWs(withContinuation(continuation));
+        const attemptRes = await attemptCall;
+        if (attemptRes.response.ok) {
+          return {
+            kind: 'done',
+            outcome: { res: attemptRes, ws, matchedHit: continuation?.hit ?? null },
+          };
+        }
+        const cls = classifyWsAttemptError(attemptRes.response.error, continuation);
+        switch (cls.kind) {
+        case 'abort':
+        case 'rate_limit':
+        case 'client_4xx':
+          if (allowFreshWs && continuation !== null) ws.clearState(connectionKey);
+          return { kind: 'done', outcome: { res: attemptRes, ws: null, matchedHit: null } };
+        case 'previous_response_mismatch':
+          scope.cancel(attemptCall);
+          await invalidateContinuation(cls.continuation, cls.mismatch);
+          return await runWsAttempt(ws, null, allowFreshWs);
+        case 'connection_limit':
+        case 'stale_connection':
+          scope.cancel(attemptCall);
+          await ws.discardActive(connectionKey, cls.kind);
+          return allowFreshWs ? { kind: 'fresh_ws' } : { kind: 'http_fallback' };
+        case 'handshake_rejected':
+          scope.cancel(attemptCall);
+          await ws.discardActive(connectionKey, cls.kind);
+          ws.markHttpFallbackCooldown(connectionKey, WS_HANDSHAKE_FALLBACK_COOLDOWN_MS);
+          return { kind: 'http_fallback' };
+        case 'message_too_large':
+          scope.cancel(attemptCall);
+          return { kind: 'http_fallback' };
+        case 'server_5xx':
+        case 'ws_transport_fallback':
+          scope.cancel(attemptCall);
+          await ws.discardActive(connectionKey, cls.kind);
+          return { kind: 'http_fallback' };
+        }
+      };
+
+      const resolveInitialWsContinuation = async (ws: UpstreamWebSocketService): Promise<ContinuationCandidate | null> => {
+        const l1 = resolveL1Continuation(ws);
+        if (l1 !== null) {
+          if (retentionSeconds <= 0) {
+            return l1.candidate;
+          }
+          const longestCandidate = l1.scan.candidatesDesc[0];
+          // L1 already matches the latest boundary: avoid any DB RTT.
+          if (longestCandidate === undefined || l1.candidate.hit.splitIndex >= longestCandidate.splitIndex) {
+            return l1.candidate;
+          }
+          // An intermediate HTTP turn may have advanced durable L2 past L1;
+          // prefer the longer prefix when available.
+          const l2 = await resolveL2Continuation();
+          return l2 !== null && l2.hit.splitIndex > l1.candidate.hit.splitIndex ? l2 : l1.candidate;
+        }
+        return await resolveL2Continuation();
+      };
+
+      if (!wsEnabled || wsService.isHttpFallbackCoolingDown(connectionKey)) {
+        outcome = await runHttpFallbackLadder(wsEnabled);
+      } else {
+        const initialContinuation = await resolveInitialWsContinuation(wsService);
+        const attempt1 = await runWsAttempt(wsService, initialContinuation, true);
+        if (attempt1.kind === 'done') {
+          outcome = attempt1.outcome;
+        } else if (attempt1.kind === 'fresh_ws') {
+          const l2 = await resolveL2Continuation();
+          const freshContinuation = l2 !== null && !invalidatedResponseIds.has(l2.responseId) ? l2 : null;
+          const attempt2 = await runWsAttempt(wsService, freshContinuation, false);
+          if (attempt2.kind === 'done') {
+            outcome = attempt2.outcome;
+          }
+        }
+
+        outcome ??= await runHttpFallbackLadder(true);
+      }
+
+      const { res: finalRes, ws: chosenWs, matchedHit } = outcome;
       if (!finalRes.response.ok) {
         return finalRes;
       }
 
-      const shouldWrite = !suppressWrite
-        && req.payload.store !== false
-        && !externalState
-        && req.payload.truncation !== 'auto'
-        && req.payload.background !== true;
-
-      if (!shouldWrite) {
+      if (
+        externalState
+        || payload.truncation === 'auto'
+        || payload.background === true
+        || session === undefined
+      ) {
         return finalRes;
       }
 
       const prefixHasher = session.prefixHasher;
-      seed ??= computeUpstreamResponsesPrefixSeed(
-        prefixHasher,
-        options.resolveScopeKey(req.upstream),
-        req.model.upstreamModelId,
-      );
-      const afterInputState = scan !== null
+      const wsGeneration = chosenWs !== null ? chosenWs.activeGeneration(connectionKey) : null;
+      const shouldWriteLocal = chosenWs !== null && wsGeneration !== null && !suppressSessionWrite;
+      const shouldWriteDurable = retentionSeconds > 0
+        && !suppressSessionWrite
+        && payload.store !== false;
+
+      if (!shouldWriteLocal && !shouldWriteDurable) {
+        return finalRes;
+      }
+
+      const cachedScan = getCachedScan();
+      const seed = cachedScan?.seed
+        ?? computeUpstreamResponsesPrefixSeed(prefixHasher, scopeKey, model.upstreamModelId);
+      const afterInputState = cachedScan !== null
         ? advanceUpstreamResponsesPrefixStateMany(
             prefixHasher,
-            scan.stateAtHashedThrough,
-            req.payload.input.slice(scan.hashedThroughIndex),
+            cachedScan.scan.stateAtHashedThrough,
+            payload.input.slice(cachedScan.scan.hashedThroughIndex),
           )
         : advanceUpstreamResponsesPrefixStateMany(
             prefixHasher,
             createUpstreamResponsesPrefixState(seed),
-            req.payload.input,
+            payload.input,
           );
-      const writeContext: UpstreamSessionWriteContext = {
-        upstreamId: req.upstream.id,
+
+      const writeContext: UpstreamSessionPrefixWriteContext = {
         seed,
         afterInputState,
+        inputLength: payload.input.length,
         parentPrefixHash: matchedHit?.prefixHash ?? null,
-        inputHasCompactionTrigger: req.payload.input.some(item => item.type === 'compaction_trigger'),
-        retentionSeconds,
+        inputHasCompactionTrigger: payload.input.some(item => item.type === 'compaction_trigger'),
       };
+
+      const localTarget: UpstreamSessionLocalWriteTarget | null = shouldWriteLocal
+        ? {
+            ws: chosenWs,
+            connectionKey,
+            generation: wsGeneration,
+            upstreamModelId: model.upstreamModelId,
+            requestPropsHash: ensureRequestPropsHash(prefixHasher),
+          }
+        : null;
+
+      const durableTarget: UpstreamSessionDurableWriteTarget | null = shouldWriteDurable
+        ? {
+            session,
+            upstreamId: upstream.id,
+            retentionSeconds,
+          }
+        : null;
 
       const { head, body } = finalRes.response.value;
       return {
         ...finalRes,
-        response: operationOk(head, wrapUpstreamSessionStream(scope, body, session, writeContext)),
+        response: operationOk(
+          head,
+          wrapUpstreamSessionStream(scope, body, prefixHasher, writeContext, durableTarget, localTarget),
+        ),
       };
     },
   });
+};

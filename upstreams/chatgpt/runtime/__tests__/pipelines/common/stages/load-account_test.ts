@@ -154,7 +154,7 @@ describe('chatgptLoadAccountStage', () => {
       stubUpstreamServices({ repo: runtimeRepo }),
     );
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(inactive.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(inactive.response['outbound.dialStartedAt']).toBeUndefined();
     expect(inactive.response.response).toEqual(err({
       kind: 'protocol',
       head: { status: 503, headers: [] },

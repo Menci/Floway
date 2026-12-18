@@ -31,7 +31,7 @@ export const bootstrapNodePlatform = () => {
   initTimingSafeEqual(timingSafeEqual);
   const externalResourceFetcher = createNodeExternalResourceFetcher();
   initExternalResourceFetcher(externalResourceFetcher);
-  initFetch(nodeFetch, nodeHttpContentDecoders);
+  initFetch(nodeFetch, { decoders: nodeHttpContentDecoders });
   initHttpContentEncoders(nodeHttpContentEncoders);
 
   const filesDir = getEnvOptional('FLOWAY_FILES_DIR', './data/files');

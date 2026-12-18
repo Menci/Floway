@@ -12,6 +12,7 @@ export const customWebZhHans = {
       defaultEndpoints: '默认 LLM API',
       pathOverrides: '路径覆盖',
       openaiResponsesRetention: 'OpenAI Responses 保留时长',
+      openaiResponsesWebSocket: 'OpenAI Responses WebSocket',
     },
     auth: {
       bearer: 'Bearer 认证',
@@ -19,6 +20,7 @@ export const customWebZhHans = {
     pathOverridesHint: '留空时使用对应的默认 /v1 路径。',
     openaiResponsesRetentionHint: '此上游为 `previous_response_id` 续接保留响应的时长。若上游不支持保留响应，请保持禁用。',
     openaiResponsesRetentionOff: '禁用',
+    openaiResponsesWebSocketHint: '将 OpenAI Responses WebSocket 轮次转发到此上游时启用 WebSocket 模式。仅在上游支持 OpenAI Responses WebSocket 时开启。',
     headers: {
       title: '上游请求头',
       description: '控制每个请求头如何发往此上游。透传会保留客户端原值，留空或填固定值则会应用到每个请求。',

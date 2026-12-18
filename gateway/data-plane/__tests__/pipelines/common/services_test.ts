@@ -10,7 +10,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamSnapshot,
 } from './test-fixtures.ts';
-import { createOnDemandFetcherFactory } from '@floway-dev/gateway-dial';
+import { createOnDemandDialFactory } from '@floway-dev/gateway-dial';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { createLocalWebSearchService } from '@floway-dev/gateway-web-search';
@@ -37,7 +37,7 @@ const sendHttpPipeline = compose({
   },
   response: {
     'outbound.http.raw': required,
-    'outbound.http.dialStartedAt': optional,
+    'outbound.dialStartedAt': optional,
   },
   stages: [sendHttpStage],
 });
@@ -80,13 +80,13 @@ afterEach(() => {
   resetSocketDialForTesting();
 });
 
-describe('createOnDemandFetcherFactory & GatewayServices', () => {
+describe('createOnDemandDialFactory & GatewayServices', () => {
   it('pays zero proxy DB RTT for direct-only upstreams and caches per upstream id', async () => {
     const repo = new InMemoryRepo();
     const listProxiesSpy = vi.spyOn(repo.proxies, 'list');
     const directCalls: string[] = [];
 
-    const factory = createOnDemandFetcherFactory({
+    const factory = createOnDemandDialFactory({
       repo,
       runtimeLocation: 'SJC',
     });
@@ -121,7 +121,7 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
     const listProxiesSpy = vi.spyOn(repo.proxies, 'list');
     initSocketDial(stubSocketDial);
 
-    const factory = createOnDemandFetcherFactory({
+    const factory = createOnDemandDialFactory({
       repo,
       runtimeLocation: 'SJC',
     });

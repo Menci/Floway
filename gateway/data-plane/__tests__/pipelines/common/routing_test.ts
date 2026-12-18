@@ -741,13 +741,13 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           },
           response: {
             response: required<OperationResponse<'anthropicMessagesCountTokens'>['response']>(),
-            'outbound.http.dialStartedAt': optional<number>(),
+            'outbound.dialStartedAt': optional<number>(),
           },
           execute: async req => {
             receivedBeta = req.anthropicBeta;
             return {
               response: operationOk({ status: 200, headers: [] }, { input_tokens: 42 }),
-              'outbound.http.dialStartedAt': 100,
+              'outbound.dialStartedAt': 100,
             };
           },
         })],
@@ -806,7 +806,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       expect(res.response.value.head).toEqual({ status: 200, headers: [] });
       expect(res.response.value.body).toEqual({ input_tokens: 42 });
     }
-    expect(res['outbound.http.dialStartedAt']).toBe(100);
+    expect(res['outbound.dialStartedAt']).toBe(100);
 
     // 2. Empty upstreamRegistry fails loud at compile time; registered kinds lacking the op return protocol 400 in-place.
     const emptyDispatchPipeline = compose({
@@ -998,7 +998,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         name: 'test:valid-embeddings-terminal',
         response: {
           response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
+          'outbound.dialStartedAt': optional<number>(),
         },
         execute: () => Promise.resolve({
           response: operationOk({ status: 200, headers: [] }, { object: 'list', data: [], model: 'm' }),
@@ -1022,7 +1022,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         request: { nonexistentGatewaySlot: required<string>() },
         response: {
           response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
+          'outbound.dialStartedAt': optional<number>(),
         },
         execute: () => Promise.resolve({
           response: operationOk({ status: 200, headers: [] }, { object: 'list', data: [], model: 'm' }),
@@ -1048,11 +1048,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           name: 'mock:lazy-embeddings-terminal',
           response: {
             response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
-            'outbound.http.dialStartedAt': optional<number>(),
+            'outbound.dialStartedAt': optional<number>(),
           },
           execute: async () => ({
             response: operationOk({ status: 200, headers: [] }, { object: 'list', data: [], model: 'lazy-embed' }),
-            'outbound.http.dialStartedAt': 123,
+            'outbound.dialStartedAt': 123,
           }),
         })],
       }),
@@ -1065,7 +1065,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           name: 'mock:lazy-chat-terminal',
           response: {
             response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-            'outbound.http.dialStartedAt': optional<number>(),
+            'outbound.dialStartedAt': optional<number>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream(scope, () => (async function* () {
@@ -1079,7 +1079,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             })());
             return {
               response: operationOk({ status: 200, headers: [] }, stream),
-              'outbound.http.dialStartedAt': 456,
+              'outbound.dialStartedAt': 456,
             };
           },
         })],
@@ -1140,7 +1140,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       if (scalarRes.response.ok) {
         expect(scalarRes.response.value.body.model).toBe('lazy-embed');
       }
-      expect(scalarRes['outbound.http.dialStartedAt']).toBe(123);
+      expect(scalarRes['outbound.dialStartedAt']).toBe(123);
 
       // 2. Streaming response through lazy dispatch (verifies stream custody transfer).
       const streamHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
@@ -1165,7 +1165,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       streamHost.cancel(streamCall);
       streamHost.close();
       expect(chunks).toEqual(['lazy-chunk']);
-      expect(streamRes['outbound.http.dialStartedAt']).toBe(456);
+      expect(streamRes['outbound.dialStartedAt']).toBe(456);
     });
 
     expect(leasedKinds).toEqual(['lazy-plugin', 'lazy-plugin']);

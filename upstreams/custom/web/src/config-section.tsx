@@ -19,6 +19,7 @@ import {
   Input,
   RetentionDurationControl,
   Switch,
+  SwitchSetting,
   TWO_COLUMN_FORM_CLASS,
   type RetentionValue,
 } from '@floway-dev/web-ui';
@@ -170,6 +171,19 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
             </Field>
           );
         }}
+      />
+      <Controller
+        control={control}
+        name="config.openaiResponsesWebSocket"
+        render={({ field }) => (
+          <SwitchSetting
+            checked={field.value}
+            description={t('upstreamVendors.custom.editor.openaiResponsesWebSocketHint')}
+            disabled={readOnly}
+            label={t('upstreamVendors.custom.editor.fields.openaiResponsesWebSocket')}
+            onChange={field.onChange}
+          />
+        )}
       />
       <CustomIngressHeaderRules readOnly={readOnly} />
     </div>

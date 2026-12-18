@@ -5,6 +5,7 @@ export type {
   SpaceBranch,
   SpaceStep,
   SpaceTail,
+  StaticBranch,
 } from './core/graph/types.ts';
 export type { LogEntry, Logger, LogSink } from './core/log.ts';
 export { carryResources, isResource } from './core/resource.ts';

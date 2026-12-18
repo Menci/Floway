@@ -59,3 +59,29 @@ export const findDoubleCrlfFrom = (buf: Uint8Array, from: number): number => {
 export const utf8Bytes = (s: string): Uint8Array => new TextEncoder().encode(s);
 
 export const base64EncodeBytes = (bytes: Uint8Array): string => base64.encode(bytes);
+
+const EMPTY_BYTES = new Uint8Array(0);
+
+export const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
+  if (totalBytes === 0) return EMPTY_BYTES;
+  if (chunks.length === 1) return chunks[0]!;
+  const out = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+};
+
+/**
+ * UTF-8-encode `text` and truncate at a UTF-8 code-point boundary so the
+ * returned byte slice is at most `maxBytes` bytes long.
+ */
+export const truncateUtf8Bytes = (text: string, maxBytes: number): Uint8Array => {
+  const full = utf8Bytes(text);
+  if (full.byteLength <= maxBytes) return full;
+  let cut = maxBytes;
+  while (cut > 0 && (full[cut]! & 0xc0) === 0x80) cut--;
+  return full.subarray(0, cut);
+};

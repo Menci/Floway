@@ -17,7 +17,7 @@ const isStructuredOpenAIResponsesEvent = (event: { type: string }): boolean =>
   && event.type !== 'response.created'
   && event.type !== 'response.in_progress'
   && event.type !== 'error'
-  && !isOpenAIResponsesTerminalEvent(event as OpenAIResponsesStreamEventEx);
+  && !isOpenAIResponsesTerminalEvent(event);
 
 // Some OpenAI Responses upstreams emit the event type only via the SSE `event:`
 // header and leave it off the JSON body; re-attach it so downstream sees a
@@ -49,15 +49,20 @@ export interface DecodeOpenAIResponsesStreamOptions {
   signal?: AbortSignal | undefined;
 }
 
-// Some OpenAI Responses upstreams (notably Copilot for short prompts) take a
-// "fast-path": they only emit `response.created` / `response.in_progress` and
-// a terminal `response.completed` / `response.incomplete` / `response.failed`,
-// skipping every content-bearing structured event. This decoder expands the
-// terminal in place via `openaiResponsesResultToEvents` so downstream consumers
-// always observe one canonical full event sequence. Error notifications pass
-// through before the terminal response and do not suppress its expansion.
-export const decodeOpenAIResponsesStream = async function* <TTransport = unknown>(
-  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
+export interface ParsedOpenAIResponsesEventFrame {
+  readonly event: OpenAIResponsesStreamEventEx;
+  readonly raw: string;
+}
+
+// Shared by HTTP SSE (`decodeOpenAIResponsesStream`) and WebSocket transport
+// so WebSocket frames are parsed strictly once. Some upstreams (notably
+// Copilot for short prompts) take a fast path that emits only lifecycle
+// wrappers and a terminal response without content deltas; expanding the
+// terminal in place via `openaiResponsesResultToEvents` gives downstream one
+// canonical event sequence. Error notifications pass through before the
+// terminal response without suppressing its expansion.
+export const normalizeOpenAIResponsesStreamEvents = async function* <TTransport = unknown>(
+  frames: AsyncIterable<StreamResult<ParsedOpenAIResponsesEventFrame, ProtocolStreamError<TTransport>>>,
   options: DecodeOpenAIResponsesStreamOptions = {},
 ): AsyncGenerator<StreamResult<OpenAIResponsesStreamEventEx, ProtocolStreamError<TTransport>>, void, void> {
   const { signal } = options;
@@ -65,30 +70,18 @@ export const decodeOpenAIResponsesStream = async function* <TTransport = unknown
   const sentWrapperTypes = new Set<OpenAIResponsesStreamEventEx['type']>();
   const { stamp, stampNext } = sequencer();
 
-  for await (const frame of decodeTargetStreamFrames<OpenAIResponsesStreamEventEx, TTransport>(
-    frames,
-    {
-      protocol: 'OpenAI Responses',
-      malformedJsonEventName: 'response',
-      signal,
-    },
-  )) {
+  for await (const frame of frames) {
     if (!frame.ok) {
       yield frame;
       return;
     }
-    if (frame.value.type === 'done') return;
 
+    const { event, raw } = frame.value;
     // A keep-alive `ping` is neither a delta event nor a state-machine event,
-    // so the OpenAI Responses event union admits no such member. Drop it off the raw
-    // body, before the body is projected into a typed event, so the union
-    // never has to name it; an upstream carries the name either in the JSON
-    // body or only in the SSE `event:` header.
+    // so the OpenAI Responses event union admits no such member.
     // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L459
-    const frameEvent = frame.value.frame.type === 'sse' ? frame.value.frame.event : undefined;
-    if (((frame.value.data as { type?: string }).type ?? frameEvent) === 'ping') continue;
+    if ((event as { type?: string }).type === 'ping') continue;
 
-    const event = projectSseJsonEvent(frame.value.data, frameEvent);
     const structured = isStructuredOpenAIResponsesEvent(event);
     const terminal = isOpenAIResponsesTerminalEvent(event);
 
@@ -104,7 +97,7 @@ export const decodeOpenAIResponsesStream = async function* <TTransport = unknown
         yield streamErr({
           kind: 'parse',
           message: error instanceof Error ? error.message : String(error),
-          raw: frame.value.frame.data,
+          raw,
           cause: error,
         });
         return;
@@ -125,3 +118,36 @@ export const decodeOpenAIResponsesStream = async function* <TTransport = unknown
     if (terminal) return;
   }
 };
+
+const parseSseOpenAIResponsesFrames = async function* <TTransport = unknown>(
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
+  options: DecodeOpenAIResponsesStreamOptions,
+): AsyncGenerator<StreamResult<ParsedOpenAIResponsesEventFrame, ProtocolStreamError<TTransport>>, void, void> {
+  for await (const frame of decodeTargetStreamFrames<OpenAIResponsesStreamEventEx, TTransport>(
+    frames,
+    {
+      protocol: 'OpenAI Responses',
+      malformedJsonEventName: 'response',
+      signal: options.signal,
+    },
+  )) {
+    if (!frame.ok) {
+      yield frame;
+      return;
+    }
+    if (frame.value.type === 'done') return;
+
+    const frameEvent = frame.value.frame.type === 'sse' ? frame.value.frame.event : undefined;
+
+    yield streamOk({
+      event: projectSseJsonEvent(frame.value.data, frameEvent),
+      raw: frame.value.frame.data,
+    });
+  }
+};
+
+export const decodeOpenAIResponsesStream = <TTransport = unknown>(
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
+  options: DecodeOpenAIResponsesStreamOptions = {},
+): AsyncGenerator<StreamResult<OpenAIResponsesStreamEventEx, ProtocolStreamError<TTransport>>, void, void> =>
+  normalizeOpenAIResponsesStreamEvents(parseSseOpenAIResponsesFrames(frames, options), options);

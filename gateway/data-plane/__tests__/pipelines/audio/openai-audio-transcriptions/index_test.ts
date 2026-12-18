@@ -133,7 +133,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         openaiAudioTranscriptions: async ({ payload }) => {
           seenRequest = payload;
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               {
                 status: 200,
@@ -207,7 +207,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const malformedRes = await withUpstreamHandlers({
       custom: {
         openaiAudioTranscriptions: async () => ({
-          'outbound.http.dialStartedAt': performance.now(),
+          'outbound.dialStartedAt': performance.now(),
           response: operationOk(
             { status: 200, headers: [['content-type', 'application/json']] },
             { kind: 'text', text: 'not valid json' },
@@ -227,7 +227,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const vttRes = await withUpstreamHandlers({
       custom: {
         openaiAudioTranscriptions: async () => ({
-          'outbound.http.dialStartedAt': performance.now(),
+          'outbound.dialStartedAt': performance.now(),
           response: operationOk(
             { status: 200, headers: [['content-type', 'text/vtt']] },
             { kind: 'text', text: 'WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n' },
@@ -301,7 +301,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
             yield ok({ frame: sseFrame(JSON.stringify(done)), event: done });
           })());
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 201, headers: [['content-type', 'text/event-stream'], ['x-stream-trace', 'tr-sse']] },
               stream,
@@ -368,7 +368,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
             yield ok({ frame: sseFrame(JSON.stringify(errorEvent)), event: errorEvent });
           })());
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'text/event-stream']] },
               stream,
@@ -401,7 +401,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
             yield ok({ frame: sseFrame(JSON.stringify(stringErrorEvent)), event: stringErrorEvent });
           })());
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'text/event-stream']] },
               stream,
@@ -441,7 +441,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
             yield err({ kind: 'incomplete', message: 'stream truncated' });
           })());
           return {
-            'outbound.http.dialStartedAt': performance.now(),
+            'outbound.dialStartedAt': performance.now(),
             response: operationOk(
               { status: 200, headers: [['content-type', 'text/event-stream']] },
               stream,
@@ -477,7 +477,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
               throw new Error('decoder exploded mid-stream');
             })());
             return {
-              'outbound.http.dialStartedAt': performance.now(),
+              'outbound.dialStartedAt': performance.now(),
               response: operationOk(
                 { status: 200, headers: [['content-type', 'text/event-stream']] },
                 stream,

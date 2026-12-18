@@ -22,6 +22,7 @@ const record = upstreamRecord('up_err', {
     ingressHeadersRules: [],
     modelsFetch: { enabled: true, authStyle: 'bearer' },
     openaiResponsesRetentionSeconds: 0,
+    openaiResponsesWebSocket: false,
   },
   manual_models: [],
   state: null,
