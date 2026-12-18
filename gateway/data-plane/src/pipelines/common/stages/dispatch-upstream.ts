@@ -84,7 +84,6 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
   op: Op,
   options: {
     readonly unsupportedUpstreamError: (upstreamKind: string) => Err<OperationError<ProtocolError<Op>>>;
-    readonly targets?: Readonly<Record<string, UpstreamPipeline<Op, UpstreamServices>>>;
   },
 ) =>
   defineBranch({
@@ -132,4 +131,4 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
       }
       return res;
     },
-  }).to(() => options.targets ?? buildUpstreamTargetsForOp(op));
+  }).to(() => buildUpstreamTargetsForOp(op));

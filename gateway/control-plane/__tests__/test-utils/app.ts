@@ -6,10 +6,7 @@ import {
 } from '../../src/upstreams/serialize.ts';
 import { refreshModels } from '@floway-dev/gateway-catalog';
 import {
-  getPluginManager,
-  initPluginManager,
   PluginManager,
-  type ContributionActivationSummary,
   type ContributionSetupSession,
   type PluginContributionDriver,
 } from '@floway-dev/gateway-plugins';
@@ -71,7 +68,7 @@ const createTestUpstreamPluginDriver = (
     }
     return usage;
   },
-  validateUpdate(_previousManifest: PluginManifest, nextManifest: PluginManifest, usage: readonly PluginUsageRef[]) {
+  validateUpdate(nextManifest: PluginManifest, usage: readonly PluginUsageRef[]) {
     const nextKinds = new Set((nextManifest.contributions.upstreams ?? []).map(entry => entry.kind));
     const orphaned = usage.filter(ref => ref.contributionType === 'upstream' && !nextKinds.has(ref.contributionId));
     return orphaned.length === 0
@@ -81,44 +78,29 @@ const createTestUpstreamPluginDriver = (
   createSetupSession(pluginId, manifest): ContributionSetupSession {
     const registrations: AnyUpstreamControlPlaneRegistration[] = [];
     const declaredCount = manifest.contributions.upstreams?.length ?? 0;
-    let summary: ContributionActivationSummary = {
-      hasDeclaredContributions: declaredCount > 0,
-      hasActiveContributions: false,
-      hasErrors: false,
-      overlayChanged: false,
-      diagnostics: [],
-    };
     return {
-      get hasDeclaredContributions() { return summary.hasDeclaredContributions; },
-      get hasActiveContributions() { return summary.hasActiveContributions; },
-      get hasErrors() { return summary.hasErrors; },
-      get diagnostics() { return summary.diagnostics; },
       attachContext(ctx) {
         ctx.registerUpstream = (reg: AnyUpstreamControlPlaneRegistration) => {
           registrations.push(reg);
         };
       },
-      preflight() {
-        summary = {
-          hasDeclaredContributions: declaredCount > 0,
-          hasActiveContributions: registrations.length > 0,
-          hasErrors: false,
-          overlayChanged: false,
-          diagnostics: [],
-        };
-        return summary;
-      },
+      preflight: () => ({
+        hasDeclaredContributions: declaredCount > 0,
+        hasActiveContributions: registrations.length > 0,
+        hasErrors: false,
+        overlayChanged: false,
+        diagnostics: [],
+      }),
       activate() {
         const runtimeChanged = upstreamRegistry.setPluginOverlay(pluginId, registrations.map(reg => reg.runtime));
         const cpChanged = controlPlaneRegistry.setPluginOverlay(pluginId, registrations);
-        summary = {
+        return {
           hasDeclaredContributions: declaredCount > 0,
           hasActiveContributions: registrations.length > 0,
           hasErrors: false,
           overlayChanged: runtimeChanged || cpChanged,
           diagnostics: [],
         };
-        return summary;
       },
     };
   },
@@ -137,7 +119,6 @@ const testPluginManager = new PluginManager(
   [createTestUpstreamPluginDriver(testUpstreamRegistry)],
   { hostImport: createHostImport({}) },
 );
-initPluginManager(testPluginManager);
 
 export const installTestUpstreamRegistrations = () =>
   installMockUpstreamRegistrations(TEST_UPSTREAM_REGISTRATIONS.map(registration => registration.runtime));
@@ -160,7 +141,7 @@ const harness = createAppTestHarness({
   installDefaultMocks: false,
   onReset: () => {
     installTestUpstreamRegistrations();
-    getPluginManager().resetForTesting();
+    testPluginManager.resetForTesting();
   },
   refreshUpstreamModels: refreshModels,
 });

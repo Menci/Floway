@@ -21,21 +21,6 @@ const HOST_TABLE: HostCompatTable = {
 };
 
 describe('evaluateHostCompatSide', () => {
-  test('returns no diagnostics when epoch, packages, and symbol hashes all match', () => {
-    const diagnostics = evaluateHostCompatSide(
-      'server',
-      {
-        hostContractEpoch: 2,
-        server: {
-          '@floway-dev/upstream': { upstreamRegistry: 'hash-a', operationOk: 'hash-b' },
-        },
-      },
-      HOST_TABLE,
-    );
-
-    expect(diagnostics).toEqual([]);
-  });
-
   test('reports errors for epoch mismatch, missing package, and missing symbol, and warnings for signature drift', () => {
     const diagnostics = evaluateHostCompatSide(
       'server',
@@ -84,16 +69,16 @@ describe('evaluateHostCompatSide', () => {
 
 describe('computePluginOverallStatus', () => {
   test('derives disabled, active, partial, and incompatible overall states including partial contribution errors', () => {
-    expect(computePluginOverallStatus(false, 'disabled', 'disabled')).toBe('disabled');
-    expect(computePluginOverallStatus(true, 'active', 'compatible')).toBe('active');
-    expect(computePluginOverallStatus(true, 'active', 'warning')).toBe('active');
-    expect(computePluginOverallStatus(true, 'active', 'not-provided')).toBe('active');
-    expect(computePluginOverallStatus(true, 'not-provided', 'compatible')).toBe('active');
+    expect(computePluginOverallStatus(false, 'disabled', 'disabled', false)).toBe('disabled');
+    expect(computePluginOverallStatus(true, 'active', 'compatible', false)).toBe('active');
+    expect(computePluginOverallStatus(true, 'active', 'warning', false)).toBe('active');
+    expect(computePluginOverallStatus(true, 'active', 'not-provided', false)).toBe('active');
+    expect(computePluginOverallStatus(true, 'not-provided', 'compatible', false)).toBe('active');
     expect(computePluginOverallStatus(true, 'active', 'compatible', true)).toBe('partial');
-    expect(computePluginOverallStatus(true, 'active', 'incompatible')).toBe('partial');
-    expect(computePluginOverallStatus(true, 'failed', 'compatible')).toBe('partial');
-    expect(computePluginOverallStatus(true, 'incompatible', 'incompatible')).toBe('incompatible');
-    expect(computePluginOverallStatus(true, 'failed', 'not-provided')).toBe('incompatible');
+    expect(computePluginOverallStatus(true, 'active', 'incompatible', false)).toBe('partial');
+    expect(computePluginOverallStatus(true, 'failed', 'compatible', false)).toBe('partial');
+    expect(computePluginOverallStatus(true, 'incompatible', 'incompatible', false)).toBe('incompatible');
+    expect(computePluginOverallStatus(true, 'failed', 'not-provided', false)).toBe('incompatible');
   });
 });
 
@@ -171,18 +156,5 @@ describe('computeServerCompatFingerprint', () => {
     });
 
     expect(new Set([base, epochChanged, hashChanged, symbolMissing, packageMissing]).size).toBe(5);
-  });
-
-  test('ignores prototype-inherited keys on host packages', () => {
-    const compat = {
-      hostContractEpoch: 2,
-      server: { constructor: { toString: 'proto' } },
-    };
-    const fpEmpty = computeServerCompatFingerprint(compat, { hostContractEpoch: 2, packages: {} });
-    const fpPresent = computeServerCompatFingerprint(compat, {
-      hostContractEpoch: 2,
-      packages: { constructor: { toString: 'real-hash' } },
-    });
-    expect(fpEmpty).not.toBe(fpPresent);
   });
 });

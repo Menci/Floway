@@ -5,18 +5,18 @@ import {
   createDegradedUpstreamWebRegistration,
   wrapPluginUpstreamRegistration,
 } from '../components/plugins/degraded-upstream';
-import { useWebPluginClientState } from '../plugins/client-state';
+import type { TFunction } from '../i18n/translation';
+import {
+  getWebPluginClientState,
+  useWebPluginClientState,
+  type WebPluginClientState,
+} from '../plugins/client-state';
 import {
   ensureContributionsResolved,
   registerWebPluginContributionDriver,
   syncWebPlugins,
 } from '../plugins/loader';
-import {
-  isPluginKindServerAvailable,
-  setDegradedUpstreamWebFactory,
-  setUpstreamSectionWrapperFactory,
-  upstreamContributionDriver,
-} from '../plugins/upstream-driver';
+import { createUpstreamContributionDriver } from '../plugins/upstream-driver';
 import { useUserPreferences } from '../stores/use-preferences';
 import { azureWebRegistration } from '@floway-dev/upstream-azure-web';
 import { chatgptWebRegistration } from '@floway-dev/upstream-chatgpt-web';
@@ -53,9 +53,27 @@ initUpstreamWebRuntime({
 });
 
 registerUpstreamWebRegistrations(BUILTIN_UPSTREAM_WEB_REGISTRATIONS);
-setDegradedUpstreamWebFactory(createDegradedUpstreamWebRegistration);
-setUpstreamSectionWrapperFactory(wrapPluginUpstreamRegistration);
+const upstreamContributionDriver = createUpstreamContributionDriver({
+  createDegradedRegistration: createDegradedUpstreamWebRegistration,
+  wrapRegistration: wrapPluginUpstreamRegistration,
+});
 registerWebPluginContributionDriver(upstreamContributionDriver);
+
+export { upstreamContributionDriver as upstreamContributionDriverForTesting };
+
+const isPluginKindServerAvailable = (
+  kind: string,
+  state: WebPluginClientState = getWebPluginClientState(),
+): boolean => {
+  const pluginOwner = upstreamWebRegistry.getPluginOwner(kind);
+  if (pluginOwner !== null) {
+    const entry = state.plugins[pluginOwner];
+    if (entry === undefined) return true;
+    if (entry.serverStatus === 'active') return true;
+    return upstreamWebRegistry.isBuiltin(kind) && entry.serverStatus === 'not-provided';
+  }
+  return upstreamWebRegistry.isBuiltin(kind);
+};
 
 const subscribeRegistry = (listener: () => void): (() => void) => upstreamWebRegistry.subscribe(listener);
 
@@ -80,6 +98,22 @@ export const useUpstreamWebRegistration = (
   );
   return useSyncExternalStore(subscribeRegistry, getSnapshot, getSnapshot);
 };
+
+export const useRequiredUpstreamWebRegistration = (
+  kind: UpstreamKind,
+): AnyUpstreamWebRegistration => {
+  const getSnapshot = useCallback(
+    () => upstreamWebRegistry.get(kind),
+    [kind],
+  );
+  return useSyncExternalStore(subscribeRegistry, getSnapshot, getSnapshot);
+};
+
+export const localizedUpstreamKindLabel = (
+  kind: UpstreamKind,
+  t: TFunction,
+  registration?: AnyUpstreamWebRegistration,
+): string => t(`upstreamVendors.${kind}.kind.label`, registration?.displayName ?? kind);
 
 export const useUpstreamWebRegistrations = (): readonly AnyUpstreamWebRegistration[] =>
   useSyncExternalStore(subscribeRegistry, getRegistrationsSnapshot, getRegistrationsSnapshot);

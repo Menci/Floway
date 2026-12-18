@@ -8,8 +8,8 @@ import {
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
-import { useTranslation } from '../../i18n/translation';
-import { mergePluginDiagnostics, useWebPluginClientState } from '../../plugins/client-state';
+import { type TFunction, useTranslation } from '../../i18n/translation';
+import { useWebPluginClientState } from '../../plugins/client-state';
 import {
   downloadPlugin,
   togglePluginEnabled,
@@ -17,15 +17,17 @@ import {
   type PluginActionContext,
 } from './actions';
 import { usePluginsDataStore } from './data-store';
-import { PluginIssuesExpander } from './issues-expander';
 import {
   describePluginIssue,
   pluginIssueTone,
   pluginProvidesText,
-  pluginUsedBySummary,
-} from './status';
+} from './format';
+import { PluginIssuesExpander } from './issues-expander';
 import { usePluginSharedStyles } from './styles';
-import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import {
+  mergePluginDiagnostics,
+  type PluginRuntimeReport,
+} from '@floway-dev/gateway-plugins-shared';
 import { pageNavigation, slideBackNavigation } from '@floway-dev/web-lib';
 import {
   ConfirmFlyoutPopover,
@@ -62,10 +64,23 @@ const useStyles = makeStyles({
   },
 });
 
+const pluginUsedBySummary = (plugin: PluginRuntimeReport, t: TFunction): string | null => {
+  if (plugin.inUse.length === 0) return null;
+  const names = plugin.inUse.map(ref => ref.resourceName);
+  return names.length <= 2
+    ? names.join(', ')
+    : t('plugins.list.usedBySummary', {
+        first: names.slice(0, 2).join(', '),
+        count: names.length - 2,
+      });
+};
+
 export function PluginDetailPage({
   plugin,
+  plugins,
 }: {
   plugin: PluginRuntimeReport;
+  plugins: readonly PluginRuntimeReport[];
 }) {
   const { t } = useTranslation();
   const styles = useStyles();
@@ -73,13 +88,11 @@ export function PluginDetailPage({
   const navigate = useNavigate();
   const toasts = useOutcomeToasts();
   const clientState = useWebPluginClientState();
-  const storedPlugins = usePluginsDataStore(state => state.plugins);
   const pickerQuery = usePluginsDataStore(state => state.pickerQuery);
   const pickerScrollTop = usePluginsDataStore(state => state.pickerScrollTop);
   const pickerHasScroll = usePluginsDataStore(state => state.pickerHasScroll);
   const setPickerQuery = usePluginsDataStore(state => state.setPickerQuery);
   const setPickerScrollTop = usePluginsDataStore(state => state.setPickerScrollTop);
-  const setStoreError = usePluginsDataStore(state => state.setError);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,16 +108,15 @@ export function PluginDetailPage({
   const author = plugin.manifest?.author?.trim() ?? '';
   const description = plugin.manifest?.description?.trim() ?? '';
 
-  const switcherItems = useMemo(() => {
-    const source = storedPlugins ?? [plugin];
-    return source.map(item => {
-      const tone = item.enabled ? pluginIssueTone(item, clientState.plugins[item.id]?.status) : null;
+  const switcherItems = useMemo(() =>
+    plugins.map(item => {
+      const tone = pluginIssueTone(item, clientState.plugins[item.id]?.status);
       const iconCls = !item.enabled
         ? sharedStyles.disabledIcon
         : tone === 'critical'
-          ? sharedStyles.criticalIcon
+          ? sharedStyles.criticalTone
           : tone === 'caution'
-            ? sharedStyles.cautionIcon
+            ? sharedStyles.cautionTone
             : undefined;
       return {
         id: item.id,
@@ -113,14 +125,12 @@ export function PluginDetailPage({
           ? <PuzzlePieceRegular className={iconCls} />
           : <PuzzlePieceRegular />,
       };
-    });
-  }, [clientState.plugins, plugin, sharedStyles.cautionIcon, sharedStyles.criticalIcon, sharedStyles.disabledIcon, storedPlugins]);
+    }), [clientState.plugins, plugins, sharedStyles.cautionTone, sharedStyles.criticalTone, sharedStyles.disabledIcon]);
 
   const actionContext: PluginActionContext = {
     isBusy: () => busy,
     setBusy: (_id, nextBusy) => setBusy(nextBusy),
     onError: setError,
-    onStoreError: setStoreError,
     t,
     toasts,
   };
@@ -242,7 +252,7 @@ export function PluginDetailPage({
               ) : (
                 <div className="flex flex-wrap justify-end gap-x-3 gap-y-1">
                   {plugin.inUse.map(ref => (
-                    ref.contributionType === 'upstreams' || ref.contributionType === 'upstream'
+                    ref.contributionType === 'upstream'
                       ? (
                           <Link
                             className={styles.inlineLink}

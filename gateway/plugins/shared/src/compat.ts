@@ -1,100 +1,12 @@
-import type { PluginContributions, PluginHostCompat, PluginManifest } from './manifest.ts';
-
-export type PluginSide = 'server' | 'web';
+import type { PluginHostCompat } from './manifest.ts';
+import type { PluginDiagnosticItem, PluginSide } from './report.ts';
 
 export interface HostCompatTable {
   readonly hostContractEpoch: number;
   readonly packages: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
-export type PluginDiagnosticSeverity = 'error' | 'warning';
-
-export type PluginDiagnosticCode =
-  | 'UNSUPPORTED_MANIFEST_SCHEMA'
-  | 'CONTRACT_EPOCH_MISMATCH'
-  | 'MISSING_HOST_PACKAGE'
-  | 'MISSING_HOST_SYMBOL'
-  | 'HOST_SYMBOL_SIGNATURE_CHANGED'
-  | 'DISALLOWED_IMPORT'
-  | 'LOAD_THROW'
-  | 'SETUP_THROW'
-  | 'CONTRIBUTION_ACTIVATION_FAILED'
-  | 'WEB_RENDER_CRASH';
-
-export interface PluginDiagnosticItem {
-  readonly side: PluginSide;
-  readonly severity: PluginDiagnosticSeverity;
-  readonly code: PluginDiagnosticCode;
-  readonly message: string;
-  readonly packageName?: string;
-  readonly symbolName?: string;
-  readonly detail?: string;
-}
-
-export interface PluginUsageRef {
-  readonly contributionType: string;
-  readonly contributionId: string;
-  readonly resourceId: string;
-  readonly resourceName: string;
-}
-
-export type PluginServerStatus =
-  | 'active'
-  | 'disabled'
-  | 'incompatible'
-  | 'failed'
-  | 'not-provided';
-
-export type PluginWebStatus =
-  | 'compatible'
-  | 'warning'
-  | 'incompatible'
-  | 'disabled'
-  | 'not-provided';
-
-export type PluginOverallStatus =
-  | 'active'
-  | 'partial'
-  | 'incompatible'
-  | 'disabled';
-
-export interface PluginRuntimeReport {
-  readonly id: string;
-  readonly name: string;
-  readonly version: string;
-  readonly sha256: string;
-  readonly enabled: boolean;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-  readonly manifest: PluginManifest | null;
-  readonly serverStatus: PluginServerStatus;
-  readonly webStatus: PluginWebStatus;
-  readonly status: PluginOverallStatus;
-  readonly inUse: readonly PluginUsageRef[];
-  readonly diagnostics: readonly PluginDiagnosticItem[];
-}
-
-export interface PluginWebRuntimeEntry {
-  readonly id: string;
-  readonly name: string;
-  readonly version: string;
-  readonly sha256: string;
-  readonly status: PluginWebStatus;
-  readonly serverStatus: PluginServerStatus;
-  readonly contributions: PluginContributions;
-  readonly entryUrl: string | null;
-  readonly styleUrls: readonly string[];
-  readonly localeUrls: Readonly<Record<string, string>>;
-  readonly diagnostics: readonly PluginDiagnosticItem[];
-}
-
-export interface PluginWebRuntimeResponse {
-  readonly plugins: readonly PluginWebRuntimeEntry[];
-}
-
 const FNV1A_32_PRIME = 0x01000193;
-
-const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 const fnv1a32Hex = (input: string, seed: number): string => {
   let hash = seed >>> 0;
@@ -117,11 +29,11 @@ export const computeServerCompatFingerprint = (
   const parts = [`epoch:${hostTable.hostContractEpoch}`];
   const requiredPackages = manifestCompat.server;
   if (requiredPackages !== undefined) {
-    for (const packageName of Object.keys(requiredPackages).sort(compareCodeUnits)) {
+    for (const packageName of Object.keys(requiredPackages).sort()) {
       const hostSymbols = Object.hasOwn(hostTable.packages, packageName)
         ? hostTable.packages[packageName]
         : undefined;
-      const symbolNames = Object.keys(requiredPackages[packageName]!).sort(compareCodeUnits);
+      const symbolNames = Object.keys(requiredPackages[packageName]!).sort();
       if (symbolNames.length === 0) {
         const packageState = hostSymbols !== undefined ? '<present>' : '<missing-package>';
         parts.push(`${packageName.length}:${packageName}\x000:\x00${packageState.length}:${packageState}`);
@@ -200,24 +112,4 @@ export const evaluateHostCompatSide = (
   }
 
   return diagnostics;
-};
-
-export const computePluginOverallStatus = (
-  enabled: boolean,
-  serverStatus: PluginServerStatus,
-  webStatus: PluginWebStatus,
-  hasPartialContributionErrors = false,
-): PluginOverallStatus => {
-  if (!enabled) return 'disabled';
-  const serverProvided = serverStatus !== 'not-provided';
-  const webProvided = webStatus !== 'not-provided';
-  const serverHealthy = serverStatus === 'active';
-  const webHealthy = webStatus === 'compatible' || webStatus === 'warning';
-
-  const healthyCount = (serverProvided && serverHealthy ? 1 : 0) + (webProvided && webHealthy ? 1 : 0);
-  const brokenCount = (serverProvided && !serverHealthy ? 1 : 0) + (webProvided && !webHealthy ? 1 : 0);
-
-  if (healthyCount > 0 && brokenCount === 0) return hasPartialContributionErrors ? 'partial' : 'active';
-  if (healthyCount > 0 && brokenCount > 0) return 'partial';
-  return 'incompatible';
 };

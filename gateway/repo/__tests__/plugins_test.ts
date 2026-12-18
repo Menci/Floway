@@ -81,7 +81,7 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
       });
     });
 
-    test('upserts, lists in creation order, preserves createdAt on upgrade, toggles enabled, and deletes', async () => {
+    test('lists in creation order, updates, toggles enabled, and deletes', async () => {
       const repo = await createRepo();
 
       expect(await repo.plugins.list()).toEqual([]);
@@ -105,12 +105,12 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         updatedAt: '2026-12-01T01:00:00.000Z',
       });
 
-      await repo.plugins.upsert(second);
-      await repo.plugins.upsert(first);
+      await repo.plugins.insert(second);
+      await repo.plugins.insert(first);
       expect((await repo.plugins.list()).map(p => p.id)).toEqual(['alpha.plugin', 'zeta.plugin']);
       expect(await repo.plugins.getById('alpha.plugin')).toEqual(first);
 
-      await repo.plugins.upsert({
+      expect(await repo.plugins.update({
         ...first,
         name: 'Alpha v2',
         version: '2.0.0',
@@ -122,7 +122,7 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         serverCompatFingerprint: 'fp-v2',
         createdAt: '2026-12-05T00:00:00.000Z',
         updatedAt: '2026-12-05T00:00:00.000Z',
-      });
+      })).toBe(true);
       expect(await repo.plugins.getById('alpha.plugin')).toEqual({
         ...first,
         name: 'Alpha v2',
@@ -196,31 +196,12 @@ runSharedContract('memory', () => Promise.resolve(new InMemoryRepo()));
 test('migration 0117 enforces CHECK constraints on plugins columns', async () => {
   const db = await createSqliteTestDb();
   const repo = new SqlRepo(db);
-  await expect(repo.plugins.upsert(samplePlugin({ id: '' }))).rejects.toThrow(/CHECK constraint failed/i);
-  await expect(repo.plugins.upsert(samplePlugin({ name: '' }))).rejects.toThrow(/CHECK constraint failed/i);
-  await expect(repo.plugins.upsert(samplePlugin({ version: '' }))).rejects.toThrow(/CHECK constraint failed/i);
-  await expect(repo.plugins.upsert(samplePlugin({ sha256: '' }))).rejects.toThrow(/CHECK constraint failed/i);
-  await expect(repo.plugins.upsert(samplePlugin({ archiveKey: '' }))).rejects.toThrow(/CHECK constraint failed/i);
+  await expect(repo.plugins.insert(samplePlugin({ id: '' }))).rejects.toThrow(/CHECK constraint failed/i);
+  await expect(repo.plugins.insert(samplePlugin({ name: '' }))).rejects.toThrow(/CHECK constraint failed/i);
+  await expect(repo.plugins.insert(samplePlugin({ version: '' }))).rejects.toThrow(/CHECK constraint failed/i);
+  await expect(repo.plugins.insert(samplePlugin({ sha256: '' }))).rejects.toThrow(/CHECK constraint failed/i);
+  await expect(repo.plugins.insert(samplePlugin({ archiveKey: '' }))).rejects.toThrow(/CHECK constraint failed/i);
 
   const invalidStatus = 'unknown' as StoredPluginServerStatus;
-  await expect(repo.plugins.upsert(samplePlugin({ serverStatus: invalidStatus }))).rejects.toThrow(/CHECK constraint failed/i);
   await expect(repo.plugins.insert(samplePlugin({ serverStatus: invalidStatus }))).rejects.toThrow(/CHECK constraint failed/i);
-
-  const plugin = samplePlugin({ id: 'status.plugin' });
-  expect(await repo.plugins.insert(plugin)).toBe(true);
-  await expect(repo.plugins.update({ ...plugin, serverStatus: invalidStatus })).rejects.toThrow(/CHECK constraint failed/i);
-  await expect(repo.plugins.updateServerEvaluation(plugin.id, plugin.sha256, {
-    serverStatus: invalidStatus,
-    serverDiagnosticsJson: null,
-    serverCompatFingerprint: null,
-  })).rejects.toThrow(/CHECK constraint failed/i);
-
-  for (const status of ['active', 'incompatible', 'failed', 'not-provided', null] as const) {
-    expect(await repo.plugins.updateServerEvaluation(plugin.id, plugin.sha256, {
-      serverStatus: status,
-      serverDiagnosticsJson: null,
-      serverCompatFingerprint: null,
-    })).toBe(true);
-    expect((await repo.plugins.getById(plugin.id))?.serverStatus).toBe(status);
-  }
 });

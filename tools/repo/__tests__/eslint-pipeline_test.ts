@@ -227,16 +227,6 @@ describe('pipeline/* ESLint architecture guardrails', () => {
         messageContains: 'compiled.ts',
       },
       {
-        filePath: 'gateway/app/src/plugins/upstream-driver.ts',
-        code: `
-          import { compile } from '@floway-dev/pipeline';
-          export const run = (p: any) => compile(p);
-        `,
-        ruleId: 'pipeline/compile-allowlist',
-        messageId: 'compileNotAllowlisted',
-        messageContains: 'gateway/data-plane/src/pipelines/compiled.ts',
-      },
-      {
         filePath: stageFixture,
         code: `
           import { compose } from '@floway-dev/pipeline';

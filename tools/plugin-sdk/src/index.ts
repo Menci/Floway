@@ -3,7 +3,7 @@ export {
   discoverBuiltinUpstreamVendors,
   type BuildBuiltinPluginOptions,
 } from './repo/builtin-builder.ts';
-export { runCli } from './repo/cli.ts';
+export { runRepoCli } from './repo/cli.ts';
 export {
   checkHostCompatFile,
   generateHostCompatTable,
@@ -37,8 +37,8 @@ export {
   type FlowayPluginConfig,
   type FlowayPluginServerConfig,
   type FlowayPluginWebConfig,
-  type UpstreamPluginContext,
 } from './sdk/config.ts';
+export type { UpstreamPluginContext } from './sdk/context.ts';
 export {
   pluginFactoryBundler,
   transformChunkToPluginFactory,

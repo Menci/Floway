@@ -153,7 +153,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
         groups: groups.map(group => ({ ...group, memberIds: memberships.get(group.id) ?? [] })),
         accessRecords: accessRecords.map(({ principal, scope, sortOrder, values }) => ({ principal, scope, sortOrder, values })),
         apiKeys,
-        upstreams: upstreams.map(upstream => serializeUpstreamForExport(registry, upstream, manualModelsByUpstream.get(upstream.id) ?? [])),
+        upstreams: upstreams.map(upstream => serializeUpstreamForExport(registry, upstream, manualModelsByUpstream.get(upstream.id)!)),
         proxies: proxies.map(proxy => ({ id: proxy.id, name: proxy.name, url: proxy.url, dial_timeout_seconds: proxy.dialTimeoutSeconds })),
         usage,
         searchUsage: webSearchUsage,

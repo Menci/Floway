@@ -1,9 +1,7 @@
 import type {
-  ProxyFallbackEntry,
   UpstreamKind,
   UpstreamModelConfig,
   UpstreamOptionDefaults,
-  UpstreamOptionOverrides,
   UpstreamRecord,
 } from '@floway-dev/upstream';
 import {
@@ -72,7 +70,7 @@ const serializeDegraded = (upstream: UpstreamRecord, config: unknown) => ({
   pluginUnavailable: true,
 });
 
-const blueprintBase = (optionDefaults: UpstreamOptionDefaults): BlueprintUpstreamRecordBase => ({
+export const createUpstreamBlueprintBase = (optionDefaults: UpstreamOptionDefaults): BlueprintUpstreamRecordBase => ({
   id: '',
   name: '',
   enabled: false,
@@ -80,10 +78,10 @@ const blueprintBase = (optionDefaults: UpstreamOptionDefaults): BlueprintUpstrea
   sort_order: 0,
   created_at: '',
   updated_at: '',
-  option_overrides: {} as UpstreamOptionOverrides,
+  option_overrides: {},
   option_defaults: optionDefaults,
-  disabled_public_model_ids: [] as string[],
-  proxy_fallback_list: [] as ProxyFallbackEntry[],
+  disabled_public_model_ids: [],
+  proxy_fallback_list: [],
   model_prefix: null,
 });
 
@@ -125,7 +123,7 @@ export const serializeUpstreamFull = <Registrations extends readonly AnyUpstream
 export const serializeUpstreamForExport = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
   upstream: UpstreamRecord,
-  manualModels: readonly UpstreamModelConfig[] = [],
+  manualModels: readonly UpstreamModelConfig[],
 ): FullSerializedForUpstreams<Registrations> => {
   const registration = registry.find(upstream.kind);
   if (registration === undefined) {
@@ -149,5 +147,5 @@ export const serializeUpstreamBlueprint = <Registrations extends readonly AnyUps
   kind: UpstreamKind,
 ): BlueprintSerializedForUpstreams<Registrations> => {
   const registration = registry.get(kind);
-  return registration.serializeBlueprint(blueprintBase(registration.runtime.defaultOptions));
+  return registration.serializeBlueprint(createUpstreamBlueprintBase(registration.runtime.defaultOptions));
 };

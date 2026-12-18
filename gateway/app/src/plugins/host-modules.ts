@@ -1,11 +1,10 @@
-// Shallow-frozen server host module namespaces so plugins cannot mutate host exports.
-
 import * as hono from 'hono';
 import * as honoClient from 'hono/client';
 import * as zod from 'zod';
 
 import {
   createHostImport,
+  freezeHostModules,
   type HostImportFn,
   type HostServerModuleSpecifier,
 } from '@floway-dev/gateway-plugins-shared';
@@ -37,42 +36,37 @@ import * as upstream from '@floway-dev/upstream';
 import * as upstreamControlPlane from '@floway-dev/upstream-control-plane';
 import * as upstreamShared from '@floway-dev/upstream-shared';
 
-const freezeModule = (mod: Record<string, unknown>): Readonly<Record<string, unknown>> =>
-  Object.freeze({ ...mod });
-
-const HOST_SERVER_MODULES: Readonly<
-  Record<HostServerModuleSpecifier, Readonly<Record<string, unknown>>>
-> = Object.freeze({
-  '@floway-dev/gateway-repo': freezeModule(gatewayRepo),
-  '@floway-dev/gateway-runtime': freezeModule(gatewayRuntime),
-  '@floway-dev/http': freezeModule(http),
-  '@floway-dev/json-shared': freezeModule(jsonShared),
-  '@floway-dev/pipeline': freezeModule(pipeline),
-  '@floway-dev/platform': freezeModule(platform),
-  '@floway-dev/pricing': freezeModule(pricing),
-  '@floway-dev/protocols/anthropic-messages': freezeModule(protocolsAnthropicMessages),
-  '@floway-dev/protocols/common': freezeModule(protocolsCommon),
-  '@floway-dev/protocols/decision': freezeModule(protocolsDecision),
-  '@floway-dev/protocols/gemini-generate-content': freezeModule(protocolsGeminiGenerateContent),
-  '@floway-dev/protocols/openai-alpha-search': freezeModule(protocolsOpenaiAlphaSearch),
-  '@floway-dev/protocols/openai-audio': freezeModule(protocolsOpenaiAudio),
-  '@floway-dev/protocols/openai-chat-completions': freezeModule(protocolsOpenaiChatCompletions),
-  '@floway-dev/protocols/openai-completions': freezeModule(protocolsOpenaiCompletions),
-  '@floway-dev/protocols/openai-embeddings': freezeModule(protocolsOpenaiEmbeddings),
-  '@floway-dev/protocols/openai-images': freezeModule(protocolsOpenaiImages),
-  '@floway-dev/protocols/openai-responses': freezeModule(protocolsOpenaiResponses),
-  '@floway-dev/protocols/rerank': freezeModule(protocolsRerank),
-  '@floway-dev/translate': freezeModule(translate),
-  '@floway-dev/translate/decision': freezeModule(translateDecision),
-  '@floway-dev/translate/images': freezeModule(translateImages),
-  '@floway-dev/translate/lowering': freezeModule(translateLowering),
-  '@floway-dev/translate/rerank': freezeModule(translateRerank),
-  '@floway-dev/upstream': freezeModule(upstream),
-  '@floway-dev/upstream-control-plane': freezeModule(upstreamControlPlane),
-  '@floway-dev/upstream-shared': freezeModule(upstreamShared),
-  hono: freezeModule(hono),
-  'hono/client': freezeModule(honoClient),
-  zod: freezeModule(zod),
+const HOST_SERVER_MODULES = freezeHostModules<HostServerModuleSpecifier>({
+  '@floway-dev/gateway-repo': gatewayRepo,
+  '@floway-dev/gateway-runtime': gatewayRuntime,
+  '@floway-dev/http': http,
+  '@floway-dev/json-shared': jsonShared,
+  '@floway-dev/pipeline': pipeline,
+  '@floway-dev/platform': platform,
+  '@floway-dev/pricing': pricing,
+  '@floway-dev/protocols/anthropic-messages': protocolsAnthropicMessages,
+  '@floway-dev/protocols/common': protocolsCommon,
+  '@floway-dev/protocols/decision': protocolsDecision,
+  '@floway-dev/protocols/gemini-generate-content': protocolsGeminiGenerateContent,
+  '@floway-dev/protocols/openai-alpha-search': protocolsOpenaiAlphaSearch,
+  '@floway-dev/protocols/openai-audio': protocolsOpenaiAudio,
+  '@floway-dev/protocols/openai-chat-completions': protocolsOpenaiChatCompletions,
+  '@floway-dev/protocols/openai-completions': protocolsOpenaiCompletions,
+  '@floway-dev/protocols/openai-embeddings': protocolsOpenaiEmbeddings,
+  '@floway-dev/protocols/openai-images': protocolsOpenaiImages,
+  '@floway-dev/protocols/openai-responses': protocolsOpenaiResponses,
+  '@floway-dev/protocols/rerank': protocolsRerank,
+  '@floway-dev/translate': translate,
+  '@floway-dev/translate/decision': translateDecision,
+  '@floway-dev/translate/images': translateImages,
+  '@floway-dev/translate/lowering': translateLowering,
+  '@floway-dev/translate/rerank': translateRerank,
+  '@floway-dev/upstream': upstream,
+  '@floway-dev/upstream-control-plane': upstreamControlPlane,
+  '@floway-dev/upstream-shared': upstreamShared,
+  hono,
+  'hono/client': honoClient,
+  zod,
 });
 
 export const HOST_SERVER_IMPORT: HostImportFn = createHostImport(HOST_SERVER_MODULES);

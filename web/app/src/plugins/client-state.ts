@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react';
 
-import type {
-  PluginDiagnosticItem,
-  PluginServerStatus,
+import {
+  mergePluginDiagnostics,
+  type PluginDiagnosticItem,
+  type PluginServerStatus,
 } from '@floway-dev/gateway-plugins-shared';
 
 export type WebPluginClientStatus = 'loaded' | 'incompatible' | 'failed';
@@ -19,12 +20,6 @@ export interface WebPluginClientState {
   readonly synced: boolean;
   readonly syncError: string | null;
   readonly plugins: Readonly<Record<string, WebPluginClientEntryState>>;
-}
-
-export interface WebPluginClientStatePatch {
-  readonly synced?: boolean;
-  readonly syncError?: string | null;
-  readonly plugins?: Readonly<Record<string, WebPluginClientEntryState>>;
 }
 
 const listeners = new Set<() => void>();
@@ -53,7 +48,7 @@ export const getWebPluginClientState = (): WebPluginClientState => currentState;
 export const useWebPluginClientState = (): WebPluginClientState =>
   useSyncExternalStore(subscribe, getWebPluginClientState, getWebPluginClientState);
 
-export const commitWebPluginClientState = (patch: WebPluginClientStatePatch): void => {
+export const commitWebPluginClientState = (patch: Partial<WebPluginClientState>): void => {
   const nextSynced = patch.synced ?? currentState.synced;
   const nextSyncError = patch.syncError !== undefined ? patch.syncError : currentState.syncError;
   const nextPlugins = patch.plugins ?? currentState.plugins;
@@ -72,46 +67,6 @@ export const commitWebPluginClientState = (patch: WebPluginClientStatePatch): vo
     plugins: nextPlugins,
   };
   emit();
-};
-
-export const removeWebPluginClientEntry = (pluginId: string): void => {
-  if (!Object.hasOwn(currentState.plugins, pluginId)) return;
-  const next = { ...currentState.plugins };
-  delete next[pluginId];
-  currentState = {
-    ...currentState,
-    plugins: next,
-  };
-  emit();
-};
-
-const isSameDiagnostic = (left: PluginDiagnosticItem, right: PluginDiagnosticItem): boolean =>
-  left.side === right.side
-  && left.severity === right.severity
-  && left.code === right.code
-  && left.message === right.message
-  && left.packageName === right.packageName
-  && left.symbolName === right.symbolName
-  && left.detail === right.detail;
-
-export const areDiagnosticsEqual = (
-  left: readonly PluginDiagnosticItem[],
-  right: readonly PluginDiagnosticItem[],
-): boolean =>
-  left.length === right.length && left.every((item, index) => isSameDiagnostic(item, right[index]!));
-
-export const mergePluginDiagnostics = (
-  base: readonly PluginDiagnosticItem[],
-  additions: readonly PluginDiagnosticItem[],
-): readonly PluginDiagnosticItem[] => {
-  if (additions.length === 0) return base;
-  const merged = [...base];
-  for (const item of additions) {
-    if (!merged.some(existing => isSameDiagnostic(existing, item))) {
-      merged.push(item);
-    }
-  }
-  return merged;
 };
 
 export const recordWebPluginClientDiagnostic = (

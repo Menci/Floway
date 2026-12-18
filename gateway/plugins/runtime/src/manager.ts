@@ -8,22 +8,22 @@ import type {
   PluginContributionDriver,
 } from './contribution-driver.ts';
 import {
+  buildArchiveIncompatibleReport,
+  buildLoadFailureReport,
   buildReport,
   buildStoredReport,
   evaluateWebStatus,
   isArchiveLevelIncompatible,
   parseStoredManifest,
-  sameStoredServerEvaluation,
+  type ReportMetadata,
 } from './report.ts';
-import { requirePluginServerLoader } from './server-loader.ts';
-import {
-  DEFAULT_MAX_CACHED_WEB_ASSET_PLUGINS,
-  PluginWebAssetCache,
-} from './web-assets.ts';
+import { getPluginServerLoader } from './server-loader.ts';
+import { PluginWebAssetCache } from './web-assets.ts';
 import {
   collectDeclaredWebAssetPaths,
   computeServerCompatFingerprint,
   evaluateHostCompatSide,
+  formatPluginArchiveFilename,
   HOST_COMPAT_TABLE,
   isValidPluginArchivePath,
   PLUGIN_ARCHIVE_EXTENSION,
@@ -33,11 +33,9 @@ import {
   type PluginDiagnosticItem,
   type PluginManifest,
   type PluginRuntimeReport,
-  type PluginServerStatus,
   type PluginUsageRef,
   type PluginWebRuntimeEntry,
   type PluginWebRuntimeResponse,
-  type PluginWebStatus,
 } from '@floway-dev/gateway-plugins-shared';
 import type {
   Repo,
@@ -47,15 +45,15 @@ import type {
 } from '@floway-dev/gateway-repo';
 import type { FileStore } from '@floway-dev/platform';
 
-export type PluginOperationErrorStatus = 400 | 404 | 409;
+export type PluginOperationErrorCode = 'invalid-archive' | 'not-found' | 'conflict';
 
 export class PluginOperationError extends Error {
-  readonly status: PluginOperationErrorStatus;
+  readonly code: PluginOperationErrorCode;
   readonly inUse?: readonly PluginUsageRef[];
   readonly diagnostics?: readonly PluginDiagnosticItem[];
 
   constructor(
-    status: PluginOperationErrorStatus,
+    code: PluginOperationErrorCode,
     message: string,
     options?: {
       readonly inUse?: readonly PluginUsageRef[];
@@ -64,7 +62,7 @@ export class PluginOperationError extends Error {
   ) {
     super(message);
     this.name = 'PluginOperationError';
-    this.status = status;
+    this.code = code;
     if (options?.inUse !== undefined) this.inUse = options.inUse;
     if (options?.diagnostics !== undefined) this.diagnostics = options.diagnostics;
   }
@@ -73,7 +71,6 @@ export class PluginOperationError extends Error {
 export interface PluginManagerOptions {
   readonly hostImport: HostImportFn;
   readonly hostCompatTable?: HostCompatTable;
-  readonly maxCachedWebAssetPlugins?: number;
 }
 
 export interface InstallOrUpdatePluginResult {
@@ -92,9 +89,25 @@ interface PluginArchiveDownload {
   readonly filename: string;
 }
 
+interface DriverSetupSession {
+  readonly driver: PluginContributionDriver;
+  readonly session: ContributionSetupSession;
+}
+
+type PreparedServerSetup =
+  | {
+    readonly ok: false;
+    readonly serverStatus: StoredPluginServerStatus;
+    readonly diagnostics: readonly PluginDiagnosticItem[];
+  }
+  | {
+    readonly ok: true;
+    readonly serverCompatDiags: readonly PluginDiagnosticItem[];
+    readonly sessions: readonly DriverSetupSession[];
+  };
+
 interface ServerEvaluationOutcome {
-  readonly serverStatus: PluginServerStatus;
-  readonly persistedStatus: StoredPluginServerStatus;
+  readonly serverStatus: StoredPluginServerStatus;
   readonly hasPartialErrors: boolean;
   readonly diagnostics: readonly PluginDiagnosticItem[];
   readonly dirtyDrivers: ReadonlySet<PluginContributionDriver>;
@@ -110,21 +123,31 @@ const serializeDiagnosticsOrNull = (diagnostics: readonly PluginDiagnosticItem[]
   diagnostics.length > 0 ? JSON.stringify(diagnostics) : null;
 
 const buildPersistedEvaluation = (
-  manifest: PluginManifest,
-  persistedStatus: StoredPluginServerStatus,
+  manifest: PluginManifest | null,
+  serverStatus: StoredPluginServerStatus,
   serverDiagnostics: readonly PluginDiagnosticItem[],
   hostCompatTable: HostCompatTable,
 ): StoredPluginServerEvaluation => ({
-  serverStatus: persistedStatus,
+  serverStatus,
   serverDiagnosticsJson: serializeDiagnosticsOrNull(serverDiagnostics),
-  serverCompatFingerprint: computeServerCompatFingerprint(manifest.hostCompat, hostCompatTable),
+  serverCompatFingerprint: manifest !== null
+    ? computeServerCompatFingerprint(manifest.hostCompat, hostCompatTable)
+    : null,
 });
+
+const sameStoredServerEvaluation = (
+  left: StoredPluginServerEvaluation,
+  right: StoredPluginServerEvaluation,
+): boolean =>
+  left.serverStatus === right.serverStatus
+  && left.serverDiagnosticsJson === right.serverDiagnosticsJson
+  && left.serverCompatFingerprint === right.serverCompatFingerprint;
 
 export class PluginManager {
   private readonly drivers: readonly PluginContributionDriver[];
   private readonly hostImport: HostImportFn;
   private readonly hostCompatTable: HostCompatTable;
-  private readonly webAssetCache: PluginWebAssetCache;
+  private readonly webAssetCache = new PluginWebAssetCache();
   private readonly reports = new Map<string, PluginRuntimeReport>();
   private syncChain: Promise<unknown> = Promise.resolve();
 
@@ -135,9 +158,6 @@ export class PluginManager {
     this.drivers = [...drivers];
     this.hostImport = options.hostImport;
     this.hostCompatTable = options.hostCompatTable ?? HOST_COMPAT_TABLE;
-    this.webAssetCache = new PluginWebAssetCache(
-      options.maxCachedWebAssetPlugins ?? DEFAULT_MAX_CACHED_WEB_ASSET_PLUGINS,
-    );
   }
 
   async loadAllEnabled(
@@ -178,7 +198,7 @@ export class PluginManager {
         }
 
         try {
-          const activated = await this.activateStoredRecordUnlocked(record, inUse, repo, fileStore, {
+          const activated = await this.activateStoredRecord(record, inUse, repo, fileStore, {
             deferCommit: true,
           });
           for (const driver of activated.dirtyDrivers) {
@@ -216,23 +236,15 @@ export class PluginManager {
       const now = new Date().toISOString();
       const unpacked = await unpackAndAuditPluginArchive(bytes);
       if (!unpacked.ok) {
-        const manifest = unpacked.manifest ?? null;
-        const rawIdentity = unpacked.rawIdentity ?? null;
-        if (unpacked.diagnostics.length === 0 || (manifest === null && rawIdentity === null)) {
-          throw new PluginOperationError(400, unpacked.error, { diagnostics: unpacked.diagnostics });
+        if (unpacked.kind === 'rejected') {
+          throw new PluginOperationError('invalid-archive', unpacked.error, { diagnostics: unpacked.diagnostics });
         }
 
-        const identity = manifest ?? rawIdentity!;
+        const { identity, manifest } = unpacked;
         const existing = await repo.plugins.getById(identity.id);
-        let inUse: readonly PluginUsageRef[] = [];
-        if (existing !== null) {
-          const oldUsage = await this.assertUpdateAllowed(existing, manifest, repo);
-          if (oldUsage !== null) inUse = oldUsage;
-        } else if (manifest !== null) {
-          inUse = await this.inspectUsageSingle(manifest, repo);
-        }
+        const inUse = await this.resolveUsageForCandidate(existing, manifest, repo);
 
-        return this.buildTier2Report({
+        return buildArchiveIncompatibleReport({
           id: identity.id,
           name: identity.name,
           version: identity.version,
@@ -245,34 +257,18 @@ export class PluginManager {
 
       const { archive } = unpacked;
       const { manifest } = archive;
-      let inUse = await this.inspectUsageSingle(manifest, repo);
-
       const existing = await repo.plugins.getById(manifest.id);
-      if (existing !== null) {
-        const oldUsage = await this.assertUpdateAllowed(existing, manifest, repo);
-        if (oldUsage !== null) inUse = oldUsage;
-      }
+      const inUse = await this.resolveUsageForCandidate(existing, manifest, repo);
 
-      const evaluated = await this.evaluateArchive(
-        {
-          id: manifest.id,
-          name: manifest.name,
-          version: manifest.version,
-          sha256: archive.sha256,
-          archiveKey: archiveKeyFor(manifest.id, archive.sha256),
-          manifestJson: JSON.stringify(manifest),
-          enabled: true,
-          serverStatus: null,
-          serverDiagnosticsJson: null,
-          serverCompatFingerprint: null,
-          createdAt: now,
-          updatedAt: now,
-        },
-        archive,
-        inUse,
-        'preflight',
-      );
-      return evaluated.report;
+      return await this.preflightArchive({
+        id: manifest.id,
+        name: manifest.name,
+        version: manifest.version,
+        sha256: archive.sha256,
+        enabled: true,
+        createdAt: now,
+        updatedAt: now,
+      }, archive, inUse);
     });
   }
 
@@ -282,47 +278,41 @@ export class PluginManager {
     fileStore: FileStore,
   ): Promise<InstallOrUpdatePluginResult> {
     return await this.enqueueSync(async () => {
-      const loader = requirePluginServerLoader();
+      const loader = getPluginServerLoader();
 
       const unpacked = await unpackAndAuditPluginArchive(bytes);
-      if (!unpacked.ok) {
-        const manifest = unpacked.manifest ?? null;
-        const rawIdentity = unpacked.rawIdentity ?? null;
-        if (unpacked.diagnostics.length === 0 || (manifest === null && rawIdentity === null)) {
-          throw new PluginOperationError(400, unpacked.error, { diagnostics: unpacked.diagnostics });
-        }
-
-        return await this.installOrUpdateTier2(
-          bytes,
-          unpacked.sha256,
-          manifest,
-          manifest ?? rawIdentity!,
-          manifest !== null ? JSON.stringify(manifest) : unpacked.rawManifestJson!,
-          unpacked.diagnostics,
-          repo,
-          fileStore,
-        );
+      if (!unpacked.ok && unpacked.kind === 'rejected') {
+        throw new PluginOperationError('invalid-archive', unpacked.error, { diagnostics: unpacked.diagnostics });
       }
 
-      const { archive } = unpacked;
-      const { manifest, sha256 } = archive;
-      const existing = await repo.plugins.getById(manifest.id);
-      if (existing !== null) {
-        await this.assertUpdateAllowed(existing, manifest, repo);
-      }
+      const identity = unpacked.ok
+        ? {
+            id: unpacked.archive.manifest.id,
+            name: unpacked.archive.manifest.name,
+            version: unpacked.archive.manifest.version,
+          }
+        : unpacked.identity;
+      const sha256 = unpacked.ok ? unpacked.archive.sha256 : unpacked.sha256;
+      const manifest = unpacked.ok ? unpacked.archive.manifest : unpacked.manifest;
+      const manifestJson = unpacked.ok ? JSON.stringify(unpacked.archive.manifest) : unpacked.manifestJson;
+
+      const existing = await repo.plugins.getById(identity.id);
+      const existingUsage = existing !== null
+        ? await this.assertUpdateAllowed(existing, manifest, repo)
+        : null;
 
       const now = new Date().toISOString();
-      const archiveKey = archiveKeyFor(manifest.id, sha256);
+      const archiveKey = archiveKeyFor(identity.id, sha256);
       const nextRecord: StoredPluginRecord = {
-        id: manifest.id,
-        name: manifest.name,
-        version: manifest.version,
+        id: identity.id,
+        name: identity.name,
+        version: identity.version,
         sha256,
         archiveKey,
-        manifestJson: JSON.stringify(manifest),
+        manifestJson,
         enabled: existing?.enabled ?? true,
-        serverStatus: null,
-        serverDiagnosticsJson: null,
+        serverStatus: unpacked.ok ? null : 'incompatible',
+        serverDiagnosticsJson: unpacked.ok ? null : JSON.stringify(unpacked.diagnostics),
         serverCompatFingerprint: null,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
@@ -330,25 +320,34 @@ export class PluginManager {
 
       await this.persistArchiveAndRecord(existing, nextRecord, bytes, repo, fileStore);
 
-      if (existing !== null && existing.sha256 !== sha256) {
-        this.webAssetCache.delete(existing.id, existing.sha256);
-      }
-      if (manifest.web !== undefined) {
-        this.webAssetCache.populate(nextRecord.id, nextRecord.sha256, manifest, archive.entries);
-      }
-
-      const inUse = await this.inspectUsageSingle(manifest, repo);
       let report: PluginRuntimeReport;
-
-      if (!nextRecord.enabled) {
+      if (!unpacked.ok) {
         const dirtyDrivers = new Set<PluginContributionDriver>();
-        this.deactivatePluginAcrossDrivers(nextRecord.id, dirtyDrivers);
+        this.deactivatePluginAcrossDrivers(identity.id, dirtyDrivers);
         this.commitDrivers(dirtyDrivers);
-        report = buildStoredReport(nextRecord, this.hostCompatTable, inUse);
+        this.webAssetCache.evictPlugin(identity.id);
+        const inUse = existingUsage ?? (manifest !== null ? await this.inspectUsageSingle(manifest, repo) : []);
+        report = buildArchiveIncompatibleReport(nextRecord, manifest, unpacked.diagnostics, inUse);
       } else {
-        const evaluated = await this.evaluateArchive(nextRecord, archive, inUse, 'activate');
-        await repo.plugins.updateServerEvaluation(nextRecord.id, nextRecord.sha256, evaluated.evaluation);
-        report = evaluated.report;
+        const { archive } = unpacked;
+        if (existing !== null && existing.sha256 !== sha256) {
+          this.webAssetCache.delete(existing.id, existing.sha256);
+        }
+        if (archive.manifest.web !== undefined) {
+          this.webAssetCache.populate(nextRecord.id, nextRecord.sha256, archive.manifest, archive.entries);
+        }
+
+        const inUse = await this.inspectUsageSingle(archive.manifest, repo);
+        if (!nextRecord.enabled) {
+          const dirtyDrivers = new Set<PluginContributionDriver>();
+          this.deactivatePluginAcrossDrivers(nextRecord.id, dirtyDrivers);
+          this.commitDrivers(dirtyDrivers);
+          report = buildStoredReport(nextRecord, this.hostCompatTable, inUse);
+        } else {
+          const evaluated = await this.activateArchive(nextRecord, archive, inUse, false);
+          await repo.plugins.updateServerEvaluation(nextRecord.id, nextRecord.sha256, evaluated.evaluation);
+          report = evaluated.report;
+        }
       }
 
       this.reports.set(nextRecord.id, report);
@@ -357,7 +356,7 @@ export class PluginManager {
         await fileStore.deleteKeys([existing.archiveKey]);
       }
       if (existing !== null && existing.sha256 !== sha256) {
-        await loader.evictServerModule?.(existing.id, existing.sha256);
+        await loader.evictServerModule(existing.id, existing.sha256);
       }
 
       return { report, created: existing === null };
@@ -373,16 +372,20 @@ export class PluginManager {
     return await this.enqueueSync(async () => {
       const existing = await repo.plugins.getById(pluginId);
       if (existing === null) {
-        throw new PluginOperationError(404, `Plugin "${pluginId}" not found.`);
+        throw new PluginOperationError('not-found', `Plugin "${pluginId}" not found.`);
       }
 
       const now = new Date().toISOString();
       const updatedInDb = await repo.plugins.setEnabled(pluginId, enabled, now);
       if (!updatedInDb) {
-        throw new PluginOperationError(404, `Plugin "${pluginId}" not found.`);
+        throw new PluginOperationError('not-found', `Plugin "${pluginId}" not found.`);
       }
 
       const updated: StoredPluginRecord = { ...existing, enabled, updatedAt: now };
+      const parsed = parseStoredManifest(updated.manifestJson);
+      const inUse = parsed.manifest !== null
+        ? await this.inspectUsageSingle(parsed.manifest, repo)
+        : [];
 
       if (!enabled) {
         const dirtyDrivers = new Set<PluginContributionDriver>();
@@ -390,20 +393,12 @@ export class PluginManager {
         this.commitDrivers(dirtyDrivers);
         this.webAssetCache.evictPlugin(pluginId);
 
-        const parsed = parseStoredManifest(updated.manifestJson);
-        const inUse = parsed.manifest !== null
-          ? await this.inspectUsageSingle(parsed.manifest, repo)
-          : [];
         const report = buildStoredReport(updated, this.hostCompatTable, inUse);
         this.reports.set(pluginId, report);
         return report;
       }
 
-      const parsed = parseStoredManifest(updated.manifestJson);
-      const inUse = parsed.manifest !== null
-        ? await this.inspectUsageSingle(parsed.manifest, repo)
-        : [];
-      const activated = await this.activateStoredRecordUnlocked(updated, inUse, repo, fileStore, {
+      const activated = await this.activateStoredRecord(updated, inUse, repo, fileStore, {
         deferCommit: false,
       });
       this.reports.set(pluginId, activated.report);
@@ -419,7 +414,7 @@ export class PluginManager {
     await this.enqueueSync(async () => {
       const existing = await repo.plugins.getById(pluginId);
       if (existing === null) {
-        throw new PluginOperationError(404, `Plugin "${pluginId}" not found.`);
+        throw new PluginOperationError('not-found', `Plugin "${pluginId}" not found.`);
       }
 
       const parsed = parseStoredManifest(existing.manifestJson);
@@ -427,16 +422,18 @@ export class PluginManager {
         const inUse = await this.inspectUsageSingle(parsed.manifest, repo);
         if (inUse.length > 0) {
           throw new PluginOperationError(
-            409,
+            'conflict',
             `Plugin "${pluginId}" cannot be uninstalled while in use by ${inUse.length} resource(s).`,
             { inUse },
           );
         }
       }
 
+      const loader = getPluginServerLoader();
+
       const deleted = await repo.plugins.deleteById(pluginId);
       if (!deleted) {
-        throw new PluginOperationError(404, `Plugin "${pluginId}" not found.`);
+        throw new PluginOperationError('not-found', `Plugin "${pluginId}" not found.`);
       }
 
       const dirtyDrivers = new Set<PluginContributionDriver>();
@@ -445,7 +442,7 @@ export class PluginManager {
 
       this.reports.delete(pluginId);
       this.webAssetCache.evictPlugin(pluginId);
-      await requirePluginServerLoader().evictServerModule?.(existing.id, existing.sha256);
+      await loader.evictServerModule(existing.id, existing.sha256);
       await fileStore.deleteKeys([existing.archiveKey]);
     });
   }
@@ -556,10 +553,9 @@ export class PluginManager {
     const bytes = await fileStore.get(record.archiveKey);
     if (bytes === null) return null;
 
-    const safeVersion = record.version.replace(/[^a-zA-Z0-9._-]+/g, '_');
     return {
       bytes,
-      filename: `${record.id}-${safeVersion}${PLUGIN_ARCHIVE_EXTENSION}`,
+      filename: formatPluginArchiveFilename(record.id, record.version),
     };
   }
 
@@ -579,8 +575,8 @@ export class PluginManager {
     const parsed = parseStoredManifest(record.manifestJson);
     if (parsed.manifest === null) return null;
 
-    const webEval = evaluateWebStatus(record.enabled, parsed.manifest, this.hostCompatTable);
-    if (webEval.status === 'incompatible' || webEval.status === 'not-provided' || webEval.status === 'disabled') {
+    const webEval = evaluateWebStatus(true, parsed.manifest, this.hostCompatTable);
+    if (webEval.status === 'incompatible' || webEval.status === 'not-provided') {
       return null;
     }
 
@@ -596,12 +592,7 @@ export class PluginManager {
     if (!unpacked.ok) return null;
 
     const assets = this.webAssetCache.populate(pluginId, sha256, parsed.manifest, unpacked.entries);
-    const bytes = assets.get(assetPath);
-    if (bytes === undefined) {
-      throw new Error(`Plugin "${pluginId}" web asset cache is missing declared path "${assetPath}"`);
-    }
-
-    return bytes;
+    return assets.get(assetPath)!;
   }
 
   resetForTesting(): void {
@@ -706,12 +697,7 @@ export class PluginManager {
     for (const driverMap of perDriver) {
       for (const [pluginId, refs] of driverMap) {
         if (refs.length === 0) continue;
-        let bucket = combined.get(pluginId);
-        if (bucket === undefined) {
-          bucket = [];
-          combined.set(pluginId, bucket);
-        }
-        bucket.push(...refs);
+        combined.get(pluginId)!.push(...refs);
       }
     }
     return combined;
@@ -722,7 +708,19 @@ export class PluginManager {
     repo: Repo,
   ): Promise<readonly PluginUsageRef[]> {
     const batch = await this.inspectUsageBatch(new Map([[manifest.id, manifest]]), repo);
-    return batch.get(manifest.id) ?? [];
+    return batch.get(manifest.id)!;
+  }
+
+  private async resolveUsageForCandidate(
+    existing: StoredPluginRecord | null,
+    nextManifest: PluginManifest | null,
+    repo: Repo,
+  ): Promise<readonly PluginUsageRef[]> {
+    if (existing !== null) {
+      const oldUsage = await this.assertUpdateAllowed(existing, nextManifest, repo);
+      if (oldUsage !== null) return oldUsage;
+    }
+    return nextManifest !== null ? await this.inspectUsageSingle(nextManifest, repo) : [];
   }
 
   private async assertUpdateAllowed(
@@ -736,7 +734,7 @@ export class PluginManager {
     if (nextManifest === null) {
       if (oldUsage.length > 0) {
         throw new PluginOperationError(
-          409,
+          'conflict',
           `Plugin "${existing.id}" cannot be replaced with an unsupported manifest schema while in use by ${oldUsage.length} resource(s).`,
           { inUse: oldUsage },
         );
@@ -745,9 +743,9 @@ export class PluginManager {
     }
 
     for (const driver of this.drivers) {
-      const check = driver.validateUpdate(parsedOld.manifest, nextManifest, oldUsage);
+      const check = driver.validateUpdate(nextManifest, oldUsage);
       if (!check.ok) {
-        throw new PluginOperationError(409, check.error, { inUse: check.inUse });
+        throw new PluginOperationError('conflict', check.error, { inUse: check.inUse });
       }
     }
     return oldUsage;
@@ -769,121 +767,23 @@ export class PluginManager {
       if (existing === null) {
         const inserted = await repo.plugins.insert(nextRecord);
         if (!inserted) {
-          if (needPut) await fileStore.deleteKeys([nextRecord.archiveKey]).catch(() => {});
-          throw new PluginOperationError(409, `Plugin "${nextRecord.id}" is already installed.`);
+          throw new PluginOperationError('conflict', `Plugin "${nextRecord.id}" is already installed.`);
         }
       } else {
         const updated = await repo.plugins.update(nextRecord);
         if (!updated) {
-          if (needPut) await fileStore.deleteKeys([nextRecord.archiveKey]).catch(() => {});
-          throw new PluginOperationError(404, `Plugin "${nextRecord.id}" not found.`);
+          throw new PluginOperationError('not-found', `Plugin "${nextRecord.id}" not found.`);
         }
       }
     } catch (error) {
-      if (!(error instanceof PluginOperationError) && needPut) {
+      if (needPut) {
         await fileStore.deleteKeys([nextRecord.archiveKey]).catch(() => {});
       }
       throw error;
     }
   }
 
-  private buildTier2Report(
-    meta: {
-      readonly id: string;
-      readonly name: string;
-      readonly version: string;
-      readonly sha256: string;
-      readonly enabled: boolean;
-      readonly createdAt: string;
-      readonly updatedAt: string;
-    },
-    manifest: PluginManifest | null,
-    diagnostics: readonly PluginDiagnosticItem[],
-    inUse: readonly PluginUsageRef[],
-  ): PluginRuntimeReport {
-    if (!meta.enabled) {
-      return buildReport(meta, {
-        manifest,
-        serverStatus: manifest !== null && manifest.server === undefined ? 'not-provided' : 'disabled',
-        webStatus: manifest?.web !== undefined ? 'disabled' : 'not-provided',
-        status: 'disabled',
-        inUse,
-        diagnostics,
-      });
-    }
-
-    const serverStatus: PluginServerStatus = manifest !== null && manifest.server === undefined
-      ? 'not-provided'
-      : 'incompatible';
-    const webStatus: PluginWebStatus = manifest?.web !== undefined
-      ? 'incompatible'
-      : 'not-provided';
-    return buildReport(meta, {
-      manifest,
-      serverStatus,
-      webStatus,
-      status: 'incompatible',
-      inUse,
-      diagnostics,
-    });
-  }
-
-  private async installOrUpdateTier2(
-    bytes: Uint8Array,
-    sha256: string,
-    manifest: PluginManifest | null,
-    identity: { readonly id: string; readonly name: string; readonly version: string },
-    manifestJson: string,
-    diagnostics: readonly PluginDiagnosticItem[],
-    repo: Repo,
-    fileStore: FileStore,
-  ): Promise<InstallOrUpdatePluginResult> {
-    const existing = await repo.plugins.getById(identity.id);
-    let inUse: readonly PluginUsageRef[] = [];
-    if (existing !== null) {
-      const oldUsage = await this.assertUpdateAllowed(existing, manifest, repo);
-      if (oldUsage !== null) inUse = oldUsage;
-    } else if (manifest !== null) {
-      inUse = await this.inspectUsageSingle(manifest, repo);
-    }
-
-    const now = new Date().toISOString();
-    const archiveKey = archiveKeyFor(identity.id, sha256);
-    const nextRecord: StoredPluginRecord = {
-      id: identity.id,
-      name: identity.name,
-      version: identity.version,
-      sha256,
-      archiveKey,
-      manifestJson,
-      enabled: existing?.enabled ?? true,
-      serverStatus: 'incompatible',
-      serverDiagnosticsJson: JSON.stringify(diagnostics),
-      serverCompatFingerprint: null,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-    };
-
-    await this.persistArchiveAndRecord(existing, nextRecord, bytes, repo, fileStore);
-
-    const dirtyDrivers = new Set<PluginContributionDriver>();
-    this.deactivatePluginAcrossDrivers(identity.id, dirtyDrivers);
-    this.commitDrivers(dirtyDrivers);
-    this.webAssetCache.evictPlugin(identity.id);
-
-    if (existing !== null && existing.archiveKey !== archiveKey) {
-      await fileStore.deleteKeys([existing.archiveKey]);
-    }
-    if (existing !== null && existing.sha256 !== sha256) {
-      await requirePluginServerLoader().evictServerModule?.(existing.id, existing.sha256);
-    }
-
-    const report = this.buildTier2Report(nextRecord, manifest, diagnostics, inUse);
-    this.reports.set(nextRecord.id, report);
-    return { report, created: existing === null };
-  }
-
-  private async activateStoredRecordUnlocked(
+  private async activateStoredRecord(
     record: StoredPluginRecord,
     inUse: readonly PluginUsageRef[],
     repo: Repo,
@@ -901,12 +801,6 @@ export class PluginManager {
     if (archiveBytes === null) {
       this.deactivatePluginAcrossDrivers(record.id, dirtyDrivers);
       if (!options.deferCommit) this.commitDrivers(dirtyDrivers);
-      const serverStatus: PluginServerStatus = storedManifest?.server === undefined && storedManifest !== null
-        ? 'not-provided'
-        : 'failed';
-      const webStatus: PluginWebStatus = storedManifest?.web === undefined
-        ? 'not-provided'
-        : 'incompatible';
       const diagnostics: PluginDiagnosticItem[] = [
         ...parsedStored.diagnostics,
         {
@@ -917,26 +811,17 @@ export class PluginManager {
           detail: record.archiveKey,
         },
       ];
-      const evaluation: StoredPluginServerEvaluation = {
-        serverStatus: serverStatus === 'not-provided' ? 'not-provided' : 'failed',
-        serverDiagnosticsJson: serializeDiagnosticsOrNull(diagnostics),
-        serverCompatFingerprint: storedManifest !== null
-          ? computeServerCompatFingerprint(storedManifest.hostCompat, this.hostCompatTable)
-          : null,
-      };
+      const report = buildLoadFailureReport(record, storedManifest, diagnostics, inUse);
+      const evaluation = buildPersistedEvaluation(
+        storedManifest,
+        report.serverStatus === 'not-provided' ? 'not-provided' : 'failed',
+        diagnostics,
+        this.hostCompatTable,
+      );
       if (!sameStoredServerEvaluation(record, evaluation)) {
         await repo.plugins.updateServerEvaluation(record.id, record.sha256, evaluation);
       }
-      return {
-        report: buildReport(record, {
-          manifest: storedManifest,
-          serverStatus,
-          webStatus,
-          inUse,
-          diagnostics,
-        }),
-        dirtyDrivers,
-      };
+      return { report, dirtyDrivers };
     }
 
     const unpacked = await unpackAndAuditPluginArchive(archiveBytes);
@@ -961,7 +846,7 @@ export class PluginManager {
         await repo.plugins.updateServerEvaluation(record.id, record.sha256, evaluation);
       }
       return {
-        report: this.buildTier2Report(record, manifest, diagnostics, inUse),
+        report: buildArchiveIncompatibleReport(record, manifest, diagnostics, inUse),
         dirtyDrivers,
       };
     }
@@ -970,58 +855,28 @@ export class PluginManager {
       this.webAssetCache.populate(record.id, record.sha256, unpacked.archive.manifest, unpacked.archive.entries);
     }
 
-    const evaluated = await this.evaluateArchive(record, unpacked.archive, inUse, 'activate', {
-      deferCommit: options.deferCommit,
-    });
+    const evaluated = await this.activateArchive(record, unpacked.archive, inUse, options.deferCommit);
     if (!sameStoredServerEvaluation(record, evaluated.evaluation)) {
       await repo.plugins.updateServerEvaluation(record.id, record.sha256, evaluated.evaluation);
     }
     return { report: evaluated.report, dirtyDrivers: evaluated.dirtyDrivers };
   }
 
-  private async evaluateServerSide(
+  private async prepareServerSetupSessions(
     pluginId: string,
     archive: UnpackedPluginArchive,
-    mode: 'preflight' | 'activate',
-    options: { readonly deferCommit: boolean },
-  ): Promise<ServerEvaluationOutcome> {
-    const { manifest } = archive;
-    const dirtyDrivers = new Set<PluginContributionDriver>();
-
-    const deactivateIfLive = (): void => {
-      if (mode !== 'activate') return;
-      this.deactivatePluginAcrossDrivers(pluginId, dirtyDrivers);
-      if (!options.deferCommit) this.commitDrivers(dirtyDrivers);
-    };
-
-    if (manifest.server === undefined) {
-      deactivateIfLive();
-      return {
-        serverStatus: 'not-provided',
-        persistedStatus: 'not-provided',
-        hasPartialErrors: false,
-        diagnostics: [],
-        dirtyDrivers,
-      };
+  ): Promise<PreparedServerSetup> {
+    if (archive.serverSource === undefined) {
+      return { ok: false, serverStatus: 'not-provided', diagnostics: [] };
     }
 
+    const { manifest } = archive;
     const serverCompatDiags = evaluateHostCompatSide('server', manifest.hostCompat, this.hostCompatTable);
     if (serverCompatDiags.some(item => item.severity === 'error')) {
-      deactivateIfLive();
-      return {
-        serverStatus: 'incompatible',
-        persistedStatus: 'incompatible',
-        hasPartialErrors: false,
-        diagnostics: serverCompatDiags,
-        dirtyDrivers,
-      };
+      return { ok: false, serverStatus: 'incompatible', diagnostics: serverCompatDiags };
     }
 
-    const loader = requirePluginServerLoader();
-
-    if (archive.serverSource === undefined) {
-      throw new Error(`Unpacked plugin archive "${pluginId}" is missing decoded server source`);
-    }
+    const loader = getPluginServerLoader();
 
     let loadedModule;
     try {
@@ -1032,12 +887,10 @@ export class PluginManager {
         hostImport: this.hostImport,
       });
     } catch (error) {
-      deactivateIfLive();
       const detail = errorMessage(error);
       return {
+        ok: false,
         serverStatus: 'failed',
-        persistedStatus: 'failed',
-        hasPartialErrors: false,
         diagnostics: [
           ...serverCompatDiags,
           {
@@ -1048,12 +901,11 @@ export class PluginManager {
             detail,
           },
         ],
-        dirtyDrivers,
       };
     }
 
-    const sessions: Array<{ readonly driver: PluginContributionDriver; readonly session: ContributionSetupSession }> = [];
-    const ctx: Record<string, unknown> = { pluginId };
+    const sessions: DriverSetupSession[] = [];
+    const ctx: PluginBaseContext & Record<string, unknown> = { pluginId };
     for (const driver of this.drivers) {
       const session = driver.createSetupSession(pluginId, manifest);
       session.attachContext(ctx);
@@ -1061,14 +913,12 @@ export class PluginManager {
     }
 
     try {
-      await loadedModule.setup(ctx as unknown as PluginBaseContext);
+      await loadedModule.setup(ctx);
     } catch (error) {
-      deactivateIfLive();
       const detail = errorMessage(error);
       return {
+        ok: false,
         serverStatus: 'failed',
-        persistedStatus: 'failed',
-        hasPartialErrors: false,
         diagnostics: [
           ...serverCompatDiags,
           {
@@ -1079,17 +929,25 @@ export class PluginManager {
             detail,
           },
         ],
-        dirtyDrivers,
       };
     }
 
+    return { ok: true, serverCompatDiags, sessions };
+  }
+
+  private summarizeSessions(
+    sessions: readonly DriverSetupSession[],
+    serverCompatDiags: readonly PluginDiagnosticItem[],
+    apply: boolean,
+  ): ServerEvaluationOutcome {
+    const dirtyDrivers = new Set<PluginContributionDriver>();
     const driverDiagnostics: PluginDiagnosticItem[] = [];
     let anyDeclared = false;
     let anyActive = false;
     let anyErrors = false;
 
     for (const { driver, session } of sessions) {
-      const summary = mode === 'activate' ? session.activate() : session.preflight();
+      const summary = apply ? session.activate() : session.preflight();
       if (summary.hasDeclaredContributions) anyDeclared = true;
       if (summary.hasActiveContributions) anyActive = true;
       if (summary.hasErrors) anyErrors = true;
@@ -1097,84 +955,122 @@ export class PluginManager {
       driverDiagnostics.push(...summary.diagnostics);
     }
 
-    if (mode === 'activate' && !options.deferCommit && dirtyDrivers.size > 0) {
-      try {
-        this.commitDrivers(dirtyDrivers);
-      } catch (error) {
-        const rollbackDirty = new Set<PluginContributionDriver>();
-        this.deactivatePluginAcrossDrivers(pluginId, rollbackDirty);
-        this.commitDrivers(rollbackDirty);
-        const detail = errorMessage(error);
-        return {
-          serverStatus: 'failed',
-          persistedStatus: 'failed',
-          hasPartialErrors: true,
-          diagnostics: [
-            ...serverCompatDiags,
-            ...driverDiagnostics,
-            {
-              side: 'server',
-              severity: 'error',
-              code: 'CONTRIBUTION_ACTIVATION_FAILED',
-              message: `Failed to commit gateway changes for plugin "${pluginId}": ${detail}`,
-              detail,
-            },
-          ],
-          dirtyDrivers: new Set(),
-        };
-      }
-    }
-
     const failed = (anyDeclared && !anyActive) || (!anyDeclared && anyErrors);
     const serverStatus: StoredPluginServerStatus = failed ? 'failed' : 'active';
 
     return {
       serverStatus,
-      persistedStatus: serverStatus,
       hasPartialErrors: serverStatus === 'active' && anyErrors,
       diagnostics: [...serverCompatDiags, ...driverDiagnostics],
       dirtyDrivers,
     };
   }
 
-  private async evaluateArchive(
+  private async preflightArchive(
+    meta: ReportMetadata,
+    archive: UnpackedPluginArchive,
+    inUse: readonly PluginUsageRef[],
+  ): Promise<PluginRuntimeReport> {
+    const { manifest } = archive;
+    const webEval = evaluateWebStatus(true, manifest, this.hostCompatTable);
+    const prepared = await this.prepareServerSetupSessions(meta.id, archive);
+
+    let serverStatus: StoredPluginServerStatus;
+    let hasPartialErrors = false;
+    let serverDiagnostics: readonly PluginDiagnosticItem[];
+    if (!prepared.ok) {
+      serverStatus = prepared.serverStatus;
+      serverDiagnostics = prepared.diagnostics;
+    } else {
+      const outcome = this.summarizeSessions(prepared.sessions, prepared.serverCompatDiags, false);
+      serverStatus = outcome.serverStatus;
+      hasPartialErrors = outcome.hasPartialErrors;
+      serverDiagnostics = outcome.diagnostics;
+    }
+
+    return buildReport(meta, {
+      manifest,
+      serverStatus,
+      webStatus: webEval.status,
+      hasPartialErrors,
+      inUse,
+      diagnostics: [...webEval.diagnostics, ...serverDiagnostics],
+    });
+  }
+
+  private async activateArchive(
     record: StoredPluginRecord,
     archive: UnpackedPluginArchive,
     inUse: readonly PluginUsageRef[],
-    mode: 'preflight' | 'activate',
-    options: { readonly deferCommit?: boolean } = {},
+    deferCommit: boolean,
   ): Promise<{
     readonly report: PluginRuntimeReport;
     readonly evaluation: StoredPluginServerEvaluation;
-    readonly hasPartialErrors: boolean;
     readonly dirtyDrivers: ReadonlySet<PluginContributionDriver>;
   }> {
     const { manifest } = archive;
     const webEval = evaluateWebStatus(true, manifest, this.hostCompatTable);
-    const serverEval = await this.evaluateServerSide(record.id, archive, mode, {
-      deferCommit: options.deferCommit ?? false,
-    });
+    const prepared = await this.prepareServerSetupSessions(record.id, archive);
+
+    let outcome: ServerEvaluationOutcome;
+    if (!prepared.ok) {
+      const dirtyDrivers = new Set<PluginContributionDriver>();
+      this.deactivatePluginAcrossDrivers(record.id, dirtyDrivers);
+      if (!deferCommit) this.commitDrivers(dirtyDrivers);
+      outcome = {
+        serverStatus: prepared.serverStatus,
+        hasPartialErrors: false,
+        diagnostics: prepared.diagnostics,
+        dirtyDrivers,
+      };
+    } else {
+      outcome = this.summarizeSessions(prepared.sessions, prepared.serverCompatDiags, true);
+      if (!deferCommit && outcome.dirtyDrivers.size > 0) {
+        try {
+          this.commitDrivers(outcome.dirtyDrivers);
+        } catch (error) {
+          const rollbackDirty = new Set<PluginContributionDriver>();
+          this.deactivatePluginAcrossDrivers(record.id, rollbackDirty);
+          this.commitDrivers(rollbackDirty);
+          const detail = errorMessage(error);
+          outcome = {
+            serverStatus: 'failed',
+            hasPartialErrors: true,
+            diagnostics: [
+              ...outcome.diagnostics,
+              {
+                side: 'server',
+                severity: 'error',
+                code: 'CONTRIBUTION_ACTIVATION_FAILED',
+                message: `Failed to commit gateway changes for plugin "${record.id}": ${detail}`,
+                detail,
+              },
+            ],
+            dirtyDrivers: new Set(),
+          };
+        }
+      }
+    }
 
     const report = buildReport(record, {
       manifest,
-      serverStatus: serverEval.serverStatus,
+      serverStatus: outcome.serverStatus,
       webStatus: webEval.status,
-      hasPartialErrors: serverEval.hasPartialErrors,
+      hasPartialErrors: outcome.hasPartialErrors,
       inUse,
-      diagnostics: [...webEval.diagnostics, ...serverEval.diagnostics],
+      diagnostics: [...webEval.diagnostics, ...outcome.diagnostics],
     });
     const evaluation = buildPersistedEvaluation(
       manifest,
-      serverEval.persistedStatus,
-      serverEval.diagnostics,
+      outcome.serverStatus,
+      outcome.diagnostics,
       this.hostCompatTable,
     );
 
     return {
       report,
       evaluation,
-      hasPartialErrors: serverEval.hasPartialErrors,
-      dirtyDrivers: serverEval.dirtyDrivers,
+      dirtyDrivers: outcome.dirtyDrivers,
     };
   }
 
@@ -1184,31 +1080,17 @@ export class PluginManager {
     error: unknown,
   ): PluginRuntimeReport {
     const parsed = parseStoredManifest(record.manifestJson);
-    const { manifest } = parsed;
-    const serverStatus: PluginServerStatus = manifest?.server === undefined && manifest !== null
-      ? 'not-provided'
-      : 'failed';
-    const webStatus: PluginWebStatus = manifest?.web === undefined
-      ? 'not-provided'
-      : 'incompatible';
     const detail = errorMessage(error);
-    return buildReport(record, {
-      manifest,
-      serverStatus,
-      webStatus,
-      status: 'incompatible',
-      inUse,
-      diagnostics: [
-        ...parsed.diagnostics,
-        {
-          side: 'server',
-          severity: 'error',
-          code: 'LOAD_THROW',
-          message: `Unexpected error while loading plugin "${record.id}": ${detail}`,
-          detail,
-        },
-      ],
-    });
+    return buildLoadFailureReport(record, parsed.manifest, [
+      ...parsed.diagnostics,
+      {
+        side: 'server',
+        severity: 'error',
+        code: 'LOAD_THROW',
+        message: `Unexpected error while loading plugin "${record.id}": ${detail}`,
+        detail,
+      },
+    ], inUse);
   }
 
   private async persistServerEvaluationBestEffort(
@@ -1218,13 +1100,12 @@ export class PluginManager {
   ): Promise<void> {
     try {
       const serverDiagnostics = fallback.diagnostics.filter(item => item.side === 'server');
-      const evaluation: StoredPluginServerEvaluation = {
-        serverStatus: fallback.serverStatus === 'not-provided' ? 'not-provided' : 'failed',
-        serverDiagnosticsJson: serializeDiagnosticsOrNull(serverDiagnostics),
-        serverCompatFingerprint: fallback.manifest !== null
-          ? computeServerCompatFingerprint(fallback.manifest.hostCompat, this.hostCompatTable)
-          : null,
-      };
+      const evaluation = buildPersistedEvaluation(
+        fallback.manifest,
+        fallback.serverStatus === 'not-provided' ? 'not-provided' : 'failed',
+        serverDiagnostics,
+        this.hostCompatTable,
+      );
       if (!sameStoredServerEvaluation(record, evaluation)) {
         await repo.plugins.updateServerEvaluation(record.id, record.sha256, evaluation);
       }
@@ -1233,16 +1114,3 @@ export class PluginManager {
     }
   }
 }
-
-let currentPluginManager: PluginManager | null = null;
-
-export const initPluginManager = (manager: PluginManager | null): void => {
-  currentPluginManager = manager;
-};
-
-export const getPluginManager = (): PluginManager => {
-  if (currentPluginManager === null) {
-    throw new Error('PluginManager not initialized — call initPluginManager() first');
-  }
-  return currentPluginManager;
-};

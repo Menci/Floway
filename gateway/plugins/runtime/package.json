@@ -21,8 +21,7 @@
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "fflate": "^0.8.4",
-    "oxc-parser": "^0.163.0",
-    "zod": "^4.6.7"
+    "oxc-parser": "^0.163.0"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*",

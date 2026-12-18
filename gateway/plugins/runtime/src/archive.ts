@@ -1,5 +1,5 @@
 import { unzipSync } from 'fflate';
-import { parseSync, Visitor } from 'oxc-parser';
+import { parseSync, Visitor, type Expression } from 'oxc-parser';
 
 import {
   collectDeclaredWebAssetPaths,
@@ -10,6 +10,7 @@ import {
   readUnsupportedManifestSchemaVersion,
   type PluginDiagnosticItem,
   type PluginManifest,
+  type PluginServerEntry,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
 import { sha256Hex } from '@floway-dev/platform';
@@ -35,26 +36,45 @@ export interface PluginArchiveRawIdentity {
   readonly version: string;
 }
 
-export interface UnpackedPluginArchive {
-  readonly sha256: string;
-  readonly manifest: PluginManifest;
-  readonly entries: ReadonlyMap<string, Uint8Array>;
-  readonly serverSource?: string;
-}
+export type UnpackedPluginArchive =
+  | {
+    readonly sha256: string;
+    readonly manifest: PluginManifest & { readonly server: PluginServerEntry };
+    readonly entries: ReadonlyMap<string, Uint8Array>;
+    readonly serverSource: string;
+  }
+  | {
+    readonly sha256: string;
+    readonly manifest: Omit<PluginManifest, 'server'> & { readonly server?: never };
+    readonly entries: ReadonlyMap<string, Uint8Array>;
+    readonly serverSource?: never;
+  };
 
 export type UnpackPluginArchiveEntriesResult =
   | { readonly ok: true; readonly entries: Map<string, Uint8Array> }
   | { readonly ok: false; readonly error: string };
 
 export type UnpackAndAuditPluginArchiveResult =
-  | { readonly ok: true; readonly archive: UnpackedPluginArchive }
+  | {
+    readonly ok: true;
+    readonly archive: UnpackedPluginArchive;
+  }
   | {
     readonly ok: false;
+    readonly kind: 'rejected';
     readonly error: string;
     readonly sha256: string;
-    readonly manifest?: PluginManifest | null;
-    readonly rawIdentity?: PluginArchiveRawIdentity | null;
-    readonly rawManifestJson?: string;
+    readonly manifest: PluginManifest | null;
+    readonly diagnostics: readonly PluginDiagnosticItem[];
+  }
+  | {
+    readonly ok: false;
+    readonly kind: 'incompatible';
+    readonly error: string;
+    readonly sha256: string;
+    readonly manifest: PluginManifest | null;
+    readonly identity: PluginArchiveRawIdentity;
+    readonly manifestJson: string;
     readonly diagnostics: readonly PluginDiagnosticItem[];
   };
 
@@ -94,73 +114,20 @@ const extractRawIdentity = (raw: unknown): PluginArchiveRawIdentity | null => {
   };
 };
 
-const readStaticSpecifier = (
-  node: {
-    readonly type: string;
-    readonly value?: unknown;
-    readonly expressions?: readonly unknown[];
-    readonly quasis?: readonly { readonly value: { readonly cooked: string | null } }[];
-  },
-): string | undefined => {
+const readStaticSpecifier = (node: Expression): string | undefined => {
   if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
-  if (node.type === 'TemplateLiteral' && node.expressions?.length === 0 && node.quasis?.length === 1) {
-    return node.quasis[0]?.value.cooked ?? undefined;
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis.length === 1) {
+    return node.quasis[0].value.cooked ?? undefined;
   }
   return undefined;
-};
-
-const SKIPPED_TLA_SUBTREE_TYPES = new Set([
-  'FunctionDeclaration',
-  'FunctionExpression',
-  'ArrowFunctionExpression',
-  'StaticBlock',
-]);
-
-const AST_METADATA_KEYS = new Set(['type', 'start', 'end', 'loc', 'range']);
-
-const isAstNode = (value: unknown): value is Record<string, unknown> & { readonly type: string } =>
-  typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string';
-
-const detectTopLevelAwait = (root: unknown): boolean => {
-  const stack: unknown[] = [root];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (!isAstNode(current)) continue;
-    if (SKIPPED_TLA_SUBTREE_TYPES.has(current.type)) continue;
-    if (
-      current.type === 'AwaitExpression'
-      || (current.type === 'ForOfStatement' && current.await === true)
-      || (current.type === 'VariableDeclaration' && current.kind === 'await using')
-    ) {
-      return true;
-    }
-    if (current.type === 'PropertyDefinition' || current.type === 'MethodDefinition') {
-      // Computed keys and decorators evaluate at class definition time (module top level);
-      // field initializers and method bodies run in nested scopes.
-      if (current.computed === true) stack.push(current.key);
-      if (Array.isArray(current.decorators)) {
-        for (const decorator of current.decorators) stack.push(decorator);
-      }
-      continue;
-    }
-    for (const [key, child] of Object.entries(current)) {
-      if (AST_METADATA_KEYS.has(key)) continue;
-      if (Array.isArray(child)) {
-        for (const item of child) {
-          if (isAstNode(item)) stack.push(item);
-        }
-      } else if (isAstNode(child)) {
-        stack.push(child);
-      }
-    }
-  }
-  return false;
 };
 
 export const scanPluginEntryModule = (entryPath: string, source: string): PluginEntryScanResult => {
   const parsed = parseSync(entryPath, source, { lang: 'js', sourceType: 'module' });
   const syntaxErrors = parsed.errors.map(error => error.message);
   const disallowedImports: PluginDisallowedImport[] = [];
+  let hasTopLevelAwait = false;
+  let nestedScopeDepth = 0;
 
   if (syntaxErrors.length === 0) {
     new Visitor({
@@ -199,10 +166,41 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
             : `Disallowed dynamic import() expression in "${entryPath}". Plugins must not use dynamic import().`,
         });
       },
+      FunctionDeclaration() {
+        nestedScopeDepth += 1;
+      },
+      'FunctionDeclaration:exit'() {
+        nestedScopeDepth -= 1;
+      },
+      FunctionExpression() {
+        nestedScopeDepth += 1;
+      },
+      'FunctionExpression:exit'() {
+        nestedScopeDepth -= 1;
+      },
+      ArrowFunctionExpression() {
+        nestedScopeDepth += 1;
+      },
+      'ArrowFunctionExpression:exit'() {
+        nestedScopeDepth -= 1;
+      },
+      StaticBlock() {
+        nestedScopeDepth += 1;
+      },
+      'StaticBlock:exit'() {
+        nestedScopeDepth -= 1;
+      },
+      AwaitExpression() {
+        if (nestedScopeDepth === 0) hasTopLevelAwait = true;
+      },
+      ForOfStatement(node) {
+        if (nestedScopeDepth === 0 && node.await) hasTopLevelAwait = true;
+      },
+      VariableDeclaration(node) {
+        if (nestedScopeDepth === 0 && node.kind === 'await using') hasTopLevelAwait = true;
+      },
     }).visit(parsed.program);
   }
-
-  const hasTopLevelAwait = syntaxErrors.length === 0 && detectTopLevelAwait(parsed.program);
 
   const hasDefaultFactory = syntaxErrors.length === 0 && parsed.program.body.some(statement =>
     statement.type === 'ExportDefaultDeclaration'
@@ -303,18 +301,18 @@ export const unpackAndAuditPluginArchive = async (
 
   const unpacked = unpackPluginArchiveEntries(bytes);
   if (!unpacked.ok) {
-    return { ok: false, error: unpacked.error, sha256, diagnostics: [] };
+    return { ok: false, kind: 'rejected', error: unpacked.error, sha256, manifest: null, diagnostics: [] };
   }
   const { entries } = unpacked;
 
   const manifestBytes = entries.get('manifest.json');
   if (manifestBytes === undefined) {
-    return { ok: false, error: 'Plugin archive is missing "manifest.json"', sha256, diagnostics: [] };
+    return { ok: false, kind: 'rejected', error: 'Plugin archive is missing "manifest.json"', sha256, manifest: null, diagnostics: [] };
   }
 
   const decodedManifest = decodeUtf8(manifestBytes, 'manifest.json');
   if (!decodedManifest.ok) {
-    return { ok: false, error: decodedManifest.error, sha256, diagnostics: [] };
+    return { ok: false, kind: 'rejected', error: decodedManifest.error, sha256, manifest: null, diagnostics: [] };
   }
 
   let rawManifest: unknown;
@@ -323,8 +321,10 @@ export const unpackAndAuditPluginArchive = async (
   } catch (error) {
     return {
       ok: false,
+      kind: 'rejected',
       error: `Plugin manifest.json is not valid JSON: ${errorMessage(error)}`,
       sha256,
+      manifest: null,
       diagnostics: [],
     };
   }
@@ -332,27 +332,40 @@ export const unpackAndAuditPluginArchive = async (
   const unsupportedSchemaVersion = readUnsupportedManifestSchemaVersion(rawManifest);
   if (unsupportedSchemaVersion !== null) {
     const message = `Unsupported plugin manifest schemaVersion ${unsupportedSchemaVersion}; host requires schemaVersion ${PLUGIN_MANIFEST_SCHEMA_VERSION}.`;
+    const diagnostics: readonly PluginDiagnosticItem[] = [{
+      side: 'server',
+      severity: 'error',
+      code: 'UNSUPPORTED_MANIFEST_SCHEMA',
+      message,
+      detail: `schemaVersion=${unsupportedSchemaVersion}`,
+    }];
+    const identity = extractRawIdentity(rawManifest);
+    if (identity === null) {
+      return {
+        ok: false,
+        kind: 'rejected',
+        error: message,
+        sha256,
+        manifest: null,
+        diagnostics,
+      };
+    }
     return {
       ok: false,
+      kind: 'incompatible',
       error: message,
       sha256,
       manifest: null,
-      rawIdentity: extractRawIdentity(rawManifest),
-      rawManifestJson: decodedManifest.text,
-      diagnostics: [{
-        side: 'server',
-        severity: 'error',
-        code: 'UNSUPPORTED_MANIFEST_SCHEMA',
-        message,
-        detail: `schemaVersion=${unsupportedSchemaVersion}`,
-      }],
+      identity,
+      manifestJson: decodedManifest.text,
+      diagnostics,
     };
   }
 
   const parsedManifest = pluginManifestSchema.safeParse(rawManifest);
   if (!parsedManifest.success) {
-    const message = `Invalid plugin manifest.json: ${parsedManifest.error.issues[0]?.message ?? parsedManifest.error.message}`;
-    return { ok: false, error: message, sha256, diagnostics: [] };
+    const message = `Invalid plugin manifest.json: ${parsedManifest.error.issues[0].message}`;
+    return { ok: false, kind: 'rejected', error: message, sha256, manifest: null, diagnostics: [] };
   }
   const manifest: PluginManifest = parsedManifest.data;
 
@@ -365,6 +378,7 @@ export const unpackAndAuditPluginArchive = async (
     if (!entries.has(path)) {
       return {
         ok: false,
+        kind: 'rejected',
         error: `Plugin archive is missing declared file "${path}"`,
         sha256,
         manifest,
@@ -384,7 +398,7 @@ export const unpackAndAuditPluginArchive = async (
   for (const { side, entryPath } of entryTargets) {
     const decoded = decodeUtf8(entries.get(entryPath)!, entryPath);
     if (!decoded.ok) {
-      return { ok: false, error: decoded.error, sha256, manifest, diagnostics: [] };
+      return { ok: false, kind: 'rejected', error: decoded.error, sha256, manifest, diagnostics: [] };
     }
     if (side === 'server') serverSource = decoded.text;
     auditDiagnostics.push(...auditEntryModuleSource(side, entryPath, decoded.text));
@@ -431,20 +445,39 @@ export const unpackAndAuditPluginArchive = async (
   if (auditDiagnostics.length > 0) {
     return {
       ok: false,
+      kind: 'incompatible',
       error: auditDiagnostics[0]!.message,
       sha256,
       manifest,
+      identity: {
+        id: manifest.id,
+        name: manifest.name,
+        version: manifest.version,
+      },
+      manifestJson: JSON.stringify(manifest),
       diagnostics: auditDiagnostics,
     };
   }
 
+  if (manifest.server !== undefined) {
+    return {
+      ok: true,
+      archive: {
+        sha256,
+        manifest: { ...manifest, server: manifest.server },
+        entries,
+        serverSource: serverSource!,
+      },
+    };
+  }
+
+  const { server: _omittedServer, ...webOnlyManifest } = manifest;
   return {
     ok: true,
     archive: {
       sha256,
-      manifest,
+      manifest: webOnlyManifest,
       entries,
-      ...(serverSource !== undefined ? { serverSource } : {}),
     },
   };
 };

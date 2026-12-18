@@ -1,5 +1,5 @@
 import { api } from '../../api/client';
-import { PLUGIN_ARCHIVE_EXTENSION, type PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import { formatPluginArchiveFilename, type PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import { errorMessage, errorMessageFromPayload } from '@floway-dev/web-lib';
 
 const filenameFromContentDisposition = (header: string | null, fallback: string): string => {
@@ -13,13 +13,10 @@ export const archiveUploadOptions = (bytes: ArrayBuffer, signal?: AbortSignal) =
   init: { body: bytes, ...(signal !== undefined ? { signal } : {}) },
 });
 
-export const downloadBlobResponse = async (
-  request: () => Promise<Response>,
-  fallbackFilename: string,
-): Promise<string | null> => {
+export const downloadPluginArchive = async (plugin: PluginRuntimeReport): Promise<string | null> => {
   let response: Response;
   try {
-    response = await request();
+    response = await api.api.plugins[':id'].archive.$get({ param: { id: plugin.id } });
   } catch (error) {
     return errorMessage(error);
   }
@@ -42,7 +39,10 @@ export const downloadBlobResponse = async (
     return errorMessage(error);
   }
 
-  const filename = filenameFromContentDisposition(response.headers.get('content-disposition'), fallbackFilename);
+  const filename = filenameFromContentDisposition(
+    response.headers.get('content-disposition'),
+    formatPluginArchiveFilename(plugin.id, plugin.version),
+  );
   const url = URL.createObjectURL(blob);
   try {
     const link = document.createElement('a');
@@ -54,9 +54,3 @@ export const downloadBlobResponse = async (
   }
   return null;
 };
-
-export const downloadPluginArchive = (plugin: PluginRuntimeReport): Promise<string | null> =>
-  downloadBlobResponse(
-    () => api.api.plugins[':id'].archive.$get({ param: { id: plugin.id } }),
-    `${plugin.id}-${plugin.version}${PLUGIN_ARCHIVE_EXTENSION}`,
-  );

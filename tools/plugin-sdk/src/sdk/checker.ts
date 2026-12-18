@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import type { UpstreamPluginContext } from './config.ts';
+import type { UpstreamPluginContext } from './context.ts';
 import { unpackAndAuditPluginArchive } from '@floway-dev/gateway-plugins/archive';
 import {
   evaluateHostCompatSide,
@@ -18,6 +18,9 @@ const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ?
 
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+const errorMessagesFromDiagnostics = (diagnostics: readonly PluginDiagnosticItem[]): string[] =>
+  diagnostics.filter(diag => diag.severity === 'error').map(diag => diag.message);
 
 export interface CheckPluginArchiveOptions {
   readonly hostCompatTable?: HostCompatTable;
@@ -119,15 +122,13 @@ export const checkPluginArchive = async (
   const unpacked = await unpackAndAuditPluginArchive(archiveBytes);
   if (!unpacked.ok) {
     const diagnostics = [...unpacked.diagnostics];
-    const errorMessages = diagnostics
-      .filter(diag => diag.severity === 'error')
-      .map(diag => diag.message);
+    const errorMessages = errorMessagesFromDiagnostics(diagnostics);
     if (errorMessages.length === 0) {
       errorMessages.push(unpacked.error);
     }
     return {
       ok: false,
-      manifest: unpacked.manifest ?? null,
+      manifest: unpacked.manifest,
       diagnostics,
       errors: errorMessages,
       files: [],
@@ -139,41 +140,29 @@ export const checkPluginArchive = async (
   const files = [...entries.keys()].sort(compareCodeUnits);
   const hostTable = options.hostCompatTable ?? HOST_COMPAT_TABLE;
   const diagnostics: PluginDiagnosticItem[] = [];
-  const errors: string[] = [];
 
   if (manifest.server !== undefined) {
-    const serverCompat = evaluateHostCompatSide('server', manifest.hostCompat, hostTable);
-    diagnostics.push(...serverCompat);
-    for (const diag of serverCompat) {
-      if (diag.severity === 'error') errors.push(diag.message);
-    }
+    diagnostics.push(...evaluateHostCompatSide('server', manifest.hostCompat, hostTable));
   }
 
   if (manifest.web !== undefined) {
-    const webCompat = evaluateHostCompatSide('web', manifest.hostCompat, hostTable);
-    diagnostics.push(...webCompat);
-    for (const diag of webCompat) {
-      if (diag.severity === 'error') errors.push(diag.message);
-    }
+    diagnostics.push(...evaluateHostCompatSide('web', manifest.hostCompat, hostTable));
   }
 
   const hasServerCompatError = diagnostics.some(diag => diag.side === 'server' && diag.severity === 'error');
   if (
     options.serverHostImport !== undefined
-    && manifest.server !== undefined
     && archive.serverSource !== undefined
     && !hasServerCompatError
   ) {
-    const smokeDiagnostics = await runServerRuntimeSmokeCheck(
+    diagnostics.push(...await runServerRuntimeSmokeCheck(
       manifest,
       archive.serverSource,
       options.serverHostImport,
-    );
-    diagnostics.push(...smokeDiagnostics);
-    for (const diag of smokeDiagnostics) {
-      if (diag.severity === 'error') errors.push(diag.message);
-    }
+    ));
   }
+
+  const errors = errorMessagesFromDiagnostics(diagnostics);
 
   return {
     ok: errors.length === 0,

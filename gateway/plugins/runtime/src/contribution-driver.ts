@@ -22,10 +22,6 @@ export interface ContributionActivationSummary {
 }
 
 export interface ContributionSetupSession {
-  readonly hasDeclaredContributions: boolean;
-  readonly hasActiveContributions: boolean;
-  readonly hasErrors: boolean;
-  readonly diagnostics: readonly PluginDiagnosticItem[];
   attachContext(ctx: Record<string, unknown>): void;
   preflight(): ContributionActivationSummary;
   activate(): ContributionActivationSummary;
@@ -38,7 +34,6 @@ export interface PluginContributionDriver<TRepo = Repo> {
     repo: TRepo,
   ): Promise<ReadonlyMap<string, readonly PluginUsageRef[]>>;
   validateUpdate(
-    previousManifest: PluginManifest,
     nextManifest: PluginManifest,
     usage: readonly PluginUsageRef[],
   ): ContributionUpdateValidationResult;

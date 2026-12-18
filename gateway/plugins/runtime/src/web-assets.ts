@@ -3,27 +3,21 @@ import {
   type PluginManifest,
 } from '@floway-dev/gateway-plugins-shared';
 
-export const DEFAULT_MAX_CACHED_WEB_ASSET_PLUGINS = 64;
+const DEFAULT_MAX_CACHED_WEB_ASSET_PLUGINS = 64;
 
 interface CachedPluginAssets {
   readonly pluginId: string;
-  readonly sha256: string;
   readonly assets: ReadonlyMap<string, Uint8Array>;
 }
 
 const cacheKeyFor = (pluginId: string, sha256: string): string => `${pluginId}:${sha256}`;
 
-// Bounded LRU cache of extracted web assets keyed strictly by archive-relative paths.
 export class PluginWebAssetCache {
   private readonly cache = new Map<string, CachedPluginAssets>();
   private readonly maxCachedPlugins: number;
 
   constructor(maxCachedPlugins = DEFAULT_MAX_CACHED_WEB_ASSET_PLUGINS) {
     this.maxCachedPlugins = maxCachedPlugins;
-  }
-
-  get size(): number {
-    return this.cache.size;
   }
 
   get(pluginId: string, sha256: string, assetPath: string): Uint8Array | null {
@@ -36,10 +30,6 @@ export class PluginWebAssetCache {
     this.cache.set(key, entry);
 
     return entry.assets.get(assetPath) ?? null;
-  }
-
-  has(pluginId: string, sha256: string): boolean {
-    return this.cache.has(cacheKeyFor(pluginId, sha256));
   }
 
   populate(
@@ -66,7 +56,7 @@ export class PluginWebAssetCache {
         if (oldestKey === undefined) break;
         this.cache.delete(oldestKey);
       }
-      this.cache.set(key, { pluginId, sha256, assets });
+      this.cache.set(key, { pluginId, assets });
     }
 
     return assets;

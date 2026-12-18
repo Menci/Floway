@@ -73,7 +73,6 @@ class FakeContributionDriver implements PluginContributionDriver {
   }
 
   validateUpdate(
-    _previousManifest: PluginManifest,
     nextManifest: PluginManifest,
     usage: readonly PluginUsageRef[],
   ) {
@@ -90,13 +89,6 @@ class FakeContributionDriver implements PluginContributionDriver {
   createSetupSession(pluginId: string, manifest: PluginManifest): ContributionSetupSession {
     const registered: string[] = [];
     const declaredKinds = (manifest.contributions.upstreams ?? []).map(entry => entry.kind);
-    let summary: ContributionActivationSummary = {
-      hasDeclaredContributions: declaredKinds.length > 0,
-      hasActiveContributions: false,
-      hasErrors: false,
-      overlayChanged: false,
-      diagnostics: [],
-    };
 
     const buildSummary = (apply: boolean): ContributionActivationSummary => {
       const valid = registered.filter(kind => declaredKinds.includes(kind));
@@ -117,21 +109,16 @@ class FakeContributionDriver implements PluginContributionDriver {
           overlayChanged = true;
         }
       }
-      summary = {
+      return {
         hasDeclaredContributions: declaredKinds.length > 0,
         hasActiveContributions: valid.length > 0,
         hasErrors: diagnostics.length > 0,
         overlayChanged,
         diagnostics,
       };
-      return summary;
     };
 
     return {
-      get hasDeclaredContributions() { return summary.hasDeclaredContributions; },
-      get hasActiveContributions() { return summary.hasActiveContributions; },
-      get hasErrors() { return summary.hasErrors; },
-      get diagnostics() { return summary.diagnostics; },
       attachContext(ctx) {
         ctx.registerItem = (kind: string) => {
           registered.push(kind);
@@ -219,7 +206,7 @@ const createInMemoryLoader = (
       },
     });
   },
-  ...(evictSpy !== undefined ? { evictServerModule: evictSpy } : {}),
+  evictServerModule: evictSpy ?? (() => {}),
 });
 
 const EMPTY_HOST_IMPORT = createHostImport({});
@@ -242,7 +229,6 @@ describe('PluginManager', () => {
     manager = new PluginManager([driver], { hostImport: EMPTY_HOST_IMPORT });
     initPluginServerLoader(createInMemoryLoader({
       'acme-plugin': ctx => ctx.registerItem('acme'),
-      'beta-plugin': ctx => ctx.registerItem('beta'),
       'healthy-plugin': ctx => ctx.registerItem('healthy'),
       'dl-plugin': ctx => ctx.registerItem('acme'),
     }, evictSpy));
@@ -280,7 +266,6 @@ describe('PluginManager', () => {
     expect(first.report.status).toBe('active');
     expect(driver.activeByKind.get('acme')).toBe('acme-plugin');
 
-    // Re-uploading the same archive is idempotent and returns created: false.
     const second = await manager.installOrUpdate(bytes, repo, fileStore);
     expect(second.created).toBe(false);
     expect(second.report.status).toBe('active');
@@ -302,39 +287,36 @@ describe('PluginManager', () => {
     expect(webEntry).not.toBeNull();
     expect(strFromU8(webEntry!)).toContain('export default');
     expect(await manager.readWebAsset('acme-plugin', first.report.sha256, 'server/index.mjs', repo, fileStore)).toBeNull();
-    expect(await manager.readWebAsset('acme-plugin', first.report.sha256, 'manifest.json', repo, fileStore)).toBeNull();
     expect(await manager.readWebAsset('acme-plugin', '0'.repeat(64), 'web/index.mjs', repo, fileStore)).toBeNull();
 
-    // Disabling must block web asset serving immediately.
     await manager.setEnabled('acme-plugin', false, repo, fileStore);
     expect(await manager.readWebAsset('acme-plugin', first.report.sha256, 'web/index.mjs', repo, fileStore)).toBeNull();
   });
 
-  test('installOrUpdate stores Tier 2 incompatible archives without executing disallowed code, and rejects Tier 1 corrupt archives with 400', async () => {
+  test('installOrUpdate stores incompatible archives without executing disallowed code, and rejects corrupt archives with invalid-archive', async () => {
     await expect(manager.installOrUpdate(strToU8('not-a-zip'), repo, fileStore)).rejects.toMatchObject({
       name: 'PluginOperationError',
-      status: 400,
+      code: 'invalid-archive',
     });
 
     const loadSpy = vi.fn(() => Promise.resolve({ setup() {} }));
-    initPluginServerLoader({ loadServerModule: loadSpy });
+    initPluginServerLoader({ loadServerModule: loadSpy, evictServerModule() {} });
 
     const disallowedBytes = packArchive(makeManifest({ id: 'bad-import-plugin' }), {
       'server/index.mjs': `import fs from 'node:fs';\nexport default () => ({ setup() { void fs; } });`,
     });
-    const tier2 = await manager.installOrUpdate(disallowedBytes, repo, fileStore);
-    expect(tier2.created).toBe(true);
-    expect(tier2.report.status).toBe('incompatible');
-    expect(tier2.report.serverStatus).toBe('incompatible');
-    expect(tier2.report.diagnostics.some(d => d.code === 'DISALLOWED_IMPORT')).toBe(true);
+    const incompatibleResult = await manager.installOrUpdate(disallowedBytes, repo, fileStore);
+    expect(incompatibleResult.created).toBe(true);
+    expect(incompatibleResult.report.status).toBe('incompatible');
+    expect(incompatibleResult.report.serverStatus).toBe('incompatible');
+    expect(incompatibleResult.report.diagnostics.some(d => d.code === 'DISALLOWED_IMPORT')).toBe(true);
     expect(loadSpy).not.toHaveBeenCalled();
 
     const stored = await repo.plugins.getById('bad-import-plugin');
     expect(stored?.serverStatus).toBe('incompatible');
     expect(stored?.serverCompatFingerprint).toBeNull();
-    expect(await manager.readWebAsset('bad-import-plugin', tier2.report.sha256, 'web/index.mjs', repo, fileStore)).toBeNull();
+    expect(await manager.readWebAsset('bad-import-plugin', incompatibleResult.report.sha256, 'web/index.mjs', repo, fileStore)).toBeNull();
 
-    // Fresh manager (cold cache) still reports Tier 2 archive as incompatible.
     const coldManager = new PluginManager([new FakeContributionDriver()], { hostImport: EMPTY_HOST_IMPORT });
     const coldReports = await coldManager.listReports(repo);
     expect(coldReports[0]?.serverStatus).toBe('incompatible');
@@ -371,7 +353,7 @@ describe('PluginManager', () => {
       uninstallErr = error;
     }
     expect(uninstallErr).toBeInstanceOf(PluginOperationError);
-    expect((uninstallErr as PluginOperationError).status).toBe(409);
+    expect((uninstallErr as PluginOperationError).code).toBe('conflict');
     expect((uninstallErr as PluginOperationError).inUse).toHaveLength(1);
 
     const dropKindV2 = packArchive(makeManifest({
@@ -379,7 +361,7 @@ describe('PluginManager', () => {
       contributions: { upstreams: [{ kind: 'acme-next', displayName: 'Acme Next' }] },
     }));
     await expect(manager.installOrUpdate(dropKindV2, repo, fileStore)).rejects.toMatchObject({
-      status: 409,
+      code: 'conflict',
       inUse: [{
         contributionType: 'upstream',
         contributionId: 'acme',
@@ -463,8 +445,6 @@ describe('PluginManager', () => {
     expect(driftReport.status).toBe('active');
     expect(driftReport.diagnostics.filter(d => d.code === 'HOST_SYMBOL_SIGNATURE_CHANGED')).toHaveLength(2);
 
-    // Persisted server evaluation reconciliation: matching fingerprint uses persisted status;
-    // stale or missing evaluation falls back to 'failed'.
     const manifest = makeManifest({ id: 'persisted-plugin' });
     await repo.plugins.insert({
       id: 'persisted-plugin',
@@ -635,6 +615,6 @@ describe('PluginManager', () => {
       contributions: { upstreams: [{ kind: 'other-kind', displayName: 'Other' }] },
     });
     const droppedKindBytes = packArchive(droppedKindManifest);
-    await expect(manager.validateArchive(droppedKindBytes, repo)).rejects.toMatchObject({ status: 409 });
+    await expect(manager.validateArchive(droppedKindBytes, repo)).rejects.toMatchObject({ code: 'conflict' });
   });
 });

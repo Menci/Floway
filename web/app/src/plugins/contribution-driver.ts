@@ -9,33 +9,23 @@ export interface StagedPluginLocaleEntry {
   readonly overwrite: boolean;
 }
 
-export interface StagedPluginLocales {
-  readonly entries: readonly StagedPluginLocaleEntry[];
-  readonly englishBundle: Readonly<Record<string, unknown>> | null;
+export interface WebPluginContributionSetupSession {
+  readonly contextMethods: Readonly<Record<string, unknown>>;
+  readonly commit: (locales: readonly StagedPluginLocaleEntry[]) => void;
 }
 
-export interface WebPluginContributionDriver<TStaged = unknown> {
+export interface WebPluginContributionDriver {
   readonly type: string;
-  readonly createSetupContext: (
+  readonly createSetupSession: (
     pluginId: string,
     entry: PluginWebRuntimeEntry,
-  ) => {
-    readonly contextMethods: Readonly<Record<string, unknown>>;
-    readonly staged: TStaged;
-  };
-  readonly commitPlugin: (
-    pluginId: string,
-    entry: PluginWebRuntimeEntry,
-    staged: TStaged,
-    locales: StagedPluginLocales,
-  ) => void;
+  ) => WebPluginContributionSetupSession;
   readonly clearPlugin: (pluginId: string) => void;
   readonly markDegraded: (
     pluginId: string,
     entry: PluginWebRuntimeEntry,
     diagnostics: readonly PluginDiagnosticItem[],
   ) => void;
-  readonly syncMetadata: (pluginId: string, entry: PluginWebRuntimeEntry) => void;
   readonly handleLanguageChange: (
     pluginId: string,
     language: string,

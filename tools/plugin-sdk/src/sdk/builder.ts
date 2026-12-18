@@ -11,6 +11,7 @@ import {
   type PluginFactoryBundleCapture,
 } from './factory-bundle-plugin.ts';
 import {
+  formatPluginArchiveFilename,
   HOST_COMPAT_TABLE,
   parsePluginManifest,
   PLUGIN_ARCHIVE_EXTENSION,
@@ -38,12 +39,6 @@ const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ?
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const sanitizeArchiveVersion = (version: string): string =>
-  version.replace(/[^a-zA-Z0-9._-]+/g, '_');
-
-const formatArchiveFilename = (pluginId: string, version: string): string =>
-  `${pluginId}-${sanitizeArchiveVersion(version)}${PLUGIN_ARCHIVE_EXTENSION}`;
 
 const PLUGIN_SDK_CONFIG_STUB_PLUGIN: Plugin = {
   name: 'floway-plugin-sdk-config-stub',
@@ -440,7 +435,7 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
   }
 
   const archiveBytes = zipSync(zipInput);
-  const archiveFilename = formatArchiveFilename(manifest.id, manifest.version);
+  const archiveFilename = formatPluginArchiveFilename(manifest.id, manifest.version);
   const archivePath = join(spec.outDir, archiveFilename);
 
   if (spec.writeArchive !== false) {

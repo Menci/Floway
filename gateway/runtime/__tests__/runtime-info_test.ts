@@ -1,13 +1,12 @@
 import { afterEach, beforeEach, test } from 'vitest';
 
-import {
-  getRuntimeInfo,
-  getRuntimeLocation,
-} from '../src/runtime-info.ts';
+import { getRuntimeLocation } from '../src/runtime-info.ts';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
-// Restore global env and runtime kind after each test.
+// vitest.setup primes the global env getter to return `''` for every key
+// and the runtime kind to `'node'`; restore those defaults after each test so
+// the cloudflare-runtime cases don't leak to neighbours.
 afterEach(() => {
   initEnv(() => '');
   initRuntimeKind('node');
@@ -26,14 +25,6 @@ test('getRuntimeLocation on Cloudflare throws when cf.colo is missing', () => {
   const request = new Request('https://example.test');
 
   assertThrows(() => getRuntimeLocation(request), Error);
-});
-
-test('getRuntimeInfo reports runtime kind and location', () => {
-  const request = new Request('https://example.test');
-  assertEquals(getRuntimeInfo(request), {
-    kind: 'node',
-    runtimeLocation: 'LOCAL',
-  });
 });
 
 beforeEach(() => {

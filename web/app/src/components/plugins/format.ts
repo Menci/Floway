@@ -69,14 +69,3 @@ export const describePluginIssue = (
 
 export const pluginProvidesText = (plugin: PluginRuntimeReport): string =>
   (plugin.manifest?.contributions.upstreams ?? []).map(upstream => upstream.displayName).join(', ');
-
-export const pluginUsedBySummary = (plugin: PluginRuntimeReport, t: TFunction): string | null => {
-  if (plugin.inUse.length === 0) return null;
-  const names = plugin.inUse.map(ref => ref.resourceName);
-  return names.length <= 2
-    ? names.join(', ')
-    : t('plugins.list.usedBySummary', {
-        first: names.slice(0, 2).join(', '),
-        count: names.length - 2,
-      });
-};

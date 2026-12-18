@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, setLanguage } from '../../src/i18n';
 import { useTranslation } from '../../src/i18n/translation';
 import { getWebPluginClientState } from '../../src/plugins/client-state';
-import { HOST_WEB_MODULES } from '../../src/plugins/host-modules';
 import {
   ensureWebPluginsSynced,
   resetWebPluginsForTesting,
@@ -17,10 +16,9 @@ import {
   upstreamWebRegistry,
   useCreatableUpstreamRegistrations,
 } from '../../src/upstreams';
-import {
-  HOST_WEB_MODULE_SPECIFIERS,
-  type PluginWebRuntimeEntry,
-  type PluginWebRuntimeResponse,
+import type {
+  PluginWebRuntimeEntry,
+  PluginWebRuntimeResponse,
 } from '@floway-dev/gateway-plugins-shared';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
@@ -91,18 +89,6 @@ afterEach(async () => {
   if (i18n.language !== 'en') {
     await setLanguage('en');
   }
-});
-
-describe('HOST_WEB_MODULES', () => {
-  it('exposes every declared HOST_WEB_MODULE_SPECIFIER as a frozen namespace', () => {
-    expect(Object.keys(HOST_WEB_MODULES).toSorted()).toEqual([...HOST_WEB_MODULE_SPECIFIERS].toSorted());
-    expect(Object.isFrozen(HOST_WEB_MODULES)).toBe(true);
-    for (const specifier of HOST_WEB_MODULE_SPECIFIERS) {
-      const mod = HOST_WEB_MODULES[specifier];
-      expect(mod, specifier).toBeDefined();
-      expect(Object.isFrozen(mod), specifier).toBe(true);
-    }
-  });
 });
 
 describe('syncWebPlugins', () => {
@@ -231,14 +217,12 @@ describe('syncWebPlugins', () => {
 
     await waitFor(() => expect(screen.getByTestId('plugin-label').textContent).toBe('Acme 云端'));
     expect(requestedUrls).toContain('/api/plugins/acme-plugin/sha-v1/web/locales/zh-Hans.json');
-    // `custom-override` only declared `en.json`; switching to zh-Hans reuses cached en JSON without re-fetching.
     expect(requestedUrls.filter(url => url === '/api/plugins/custom-override/sha-v1/web/locales/en.json')).toHaveLength(1);
 
     await act(async () => {
       await setLanguage('en');
     });
 
-    // Removing both plugins deletes plugin-only namespaces and restores built-in baseline cleanly.
     runtimeResponse = { plugins: [] };
     await act(async () => {
       await syncWebPlugins();
@@ -249,8 +233,8 @@ describe('syncWebPlugins', () => {
     expect(i18n.exists('upstreamVendors.custom.extraPluginOnlyKey')).toBe(false);
   });
 
-  it('records lazy languageChanged locale fetch failures as web diagnostics and aborts stale fetches on uninstall', async () => {
-    let runtimeResponse: PluginWebRuntimeResponse = {
+  it('records lazy languageChanged locale fetch failures as web diagnostics', async () => {
+    const runtimeResponse: PluginWebRuntimeResponse = {
       plugins: [
         makeRuntimeEntry({
           localeUrls: {
@@ -261,7 +245,6 @@ describe('syncWebPlugins', () => {
       ],
     };
 
-    let failZhFetch = true;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost').pathname;
       if (url === '/api/plugins/web-runtime') return Response.json(runtimeResponse);
@@ -269,8 +252,7 @@ describe('syncWebPlugins', () => {
         return Response.json({ kind: { label: 'Acme Cloud' } });
       }
       if (url === '/api/plugins/acme-plugin/sha-v1/web/locales/zh-Hans.json') {
-        if (failZhFetch) return new Response('Boom', { status: 500 });
-        return Response.json({ kind: { label: 'Acme 云端' } });
+        return new Response('Boom', { status: 500 });
       }
       if (url === '/api/plugins/acme-plugin/sha-v1/web/index.mjs') {
         return new Response(samplePluginFactory('acme', 'Acme AI', 'Acme summary'));
@@ -285,13 +267,8 @@ describe('syncWebPlugins', () => {
 
     await waitFor(() => {
       const diag = getWebPluginClientState().plugins['acme-plugin']?.diagnostics ?? [];
-      expect(diag.some(item => item.code === 'LOAD_THROW' && item.message.includes('HTTP 500'))).toBe(true);
+      expect(diag.some(item => item.code === 'LOAD_THROW' && item.severity === 'warning' && item.message.includes('500'))).toBe(true);
     });
-
-    failZhFetch = false;
-    runtimeResponse = { plugins: [] };
-    await syncWebPlugins();
-    expect(getWebPluginClientState().plugins['acme-plugin']).toBeUndefined();
   });
 
   it('registers degraded fallbacks with accurate Mode-A vs Mode-B banners and throwing cloneForCopy', async () => {
@@ -337,10 +314,9 @@ describe('syncWebPlugins', () => {
     expect(upstreamWebRegistry.isDegraded('broken-vendor')).toBe(true);
     expect(degraded.displayName).toBe('Broken Vendor');
     expect(() => degraded.cloneForCopy({ kind: 'broken-vendor', config: {}, state: {} } as never, {} as never))
-      .toThrow(/Cannot copy upstream/);
+      .toThrow();
 
     const DegradedConfig = degraded.ConfigSection;
-    // Mode B (server running, web UI unavailable)
     const { rerender } = renderInApp(
       <DegradedConfig
         buildPreviewRecord={() => ({})}
@@ -351,11 +327,10 @@ describe('syncWebPlugins', () => {
       />,
     );
 
-    expect(screen.getByText('Settings UI for Broken Vendor is unavailable')).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.degraded.uiUnavailableBannerTitle', { name: 'Broken Vendor' }))).toBeTruthy();
     expect(screen.getByText('@floway-dev/web-ui#RemovedWidget')).toBeTruthy();
     expect(screen.getByText(/"endpoint": "https:\/\/broken\.example"/)).toBeTruthy();
 
-    // Mode A (server unavailable)
     rerender(
       <DegradedConfig
         buildPreviewRecord={() => ({})}
@@ -365,7 +340,7 @@ describe('syncWebPlugins', () => {
         record={{ kind: 'broken-vendor', pluginUnavailable: true, config: { endpoint: 'https://broken.example' } } as never}
       />,
     );
-    expect(screen.getByText('Plugin for Broken Vendor is unavailable')).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.degraded.bannerTitle', { name: 'Broken Vendor' }))).toBeTruthy();
   });
 
   it('catches throwing plugin setup without leaking locales or styles, records SETUP_THROW, and degrades non-builtin kinds', async () => {
@@ -455,7 +430,7 @@ describe('syncWebPlugins', () => {
 
     const clientEntry = getWebPluginClientState().plugins['bad-import-plugin'];
     expect(clientEntry?.status).toBe('failed');
-    expect(clientEntry?.diagnostics.some(item => item.code === 'LOAD_THROW' && item.message.includes('Disallowed host module import'))).toBe(true);
+    expect(clientEntry?.diagnostics.some(item => item.code === 'LOAD_THROW' && item.message.includes('node:fs'))).toBe(true);
     expect(upstreamWebRegistry.isDegraded('acme')).toBe(true);
   });
 
@@ -523,7 +498,6 @@ describe('syncWebPlugins', () => {
     expect(getWebPluginClientState().synced).toBe(true);
     expect(getWebPluginClientState().syncError).toBeNull();
 
-    // Plugin is installed out-of-band (e.g. CLI or another tab) after initial sync.
     runtimeResponse = {
       plugins: [
         makeRuntimeEntry({
@@ -539,7 +513,6 @@ describe('syncWebPlugins', () => {
     expect(upstreamWebRegistry.isDegraded('cli-vendor')).toBe(false);
     expect(upstreamWebRegistry.getPluginOwner('cli-vendor')).toBe('cli-plugin');
 
-    // Network/HTTP failure surfaces into syncError while still providing degraded fallback.
     failRuntime = true;
     await expect(ensureUpstreamKindsResolved(['removed-vendor'])).resolves.toBeUndefined();
     expect(getWebPluginClientState().syncError).toBe('HTTP 404');

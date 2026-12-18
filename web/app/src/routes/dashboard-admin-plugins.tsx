@@ -21,7 +21,7 @@ import {
   PLUGIN_ARCHIVE_EXTENSION,
   type PluginRuntimeReport,
 } from '@floway-dev/gateway-plugins-shared';
-import { errorMessage, isAbortError } from '@floway-dev/web-lib';
+import { errorMessage } from '@floway-dev/web-lib';
 import {
   EmptyStateLine,
   OutcomeMessageBar,
@@ -108,40 +108,38 @@ export default function DashboardAdminPlugins() {
     try {
       bytes = await file.arrayBuffer();
     } catch (error) {
-      if (validationSeqRef.current !== seq || controller.signal.aborted || isAbortError(error)) return;
-      setStagedUpload({ phase: 'error', fileName: file.name, error: errorMessage(error) });
+      if (validationSeqRef.current !== seq) return;
+      setStagedUpload({ phase: 'error', error: errorMessage(error) });
       return;
     }
 
-    if (validationSeqRef.current !== seq || controller.signal.aborted) return;
+    if (validationSeqRef.current !== seq) return;
     setStagedUpload({ phase: 'validating', fileName: file.name });
 
     const result = await callApi(() =>
       api.api.plugins.validate.$post(undefined, archiveUploadOptions(bytes, controller.signal)));
-    if (validationSeqRef.current !== seq || controller.signal.aborted) return;
+    if (validationSeqRef.current !== seq) return;
 
     if (result.error) {
-      setStagedUpload({ phase: 'error', fileName: file.name, error: result.error.message });
+      setStagedUpload({ phase: 'error', error: result.error.message });
       return;
     }
 
-    setStagedUpload({ phase: 'ready', fileName: file.name, bytes, report: result.data });
+    setStagedUpload({ phase: 'ready', bytes, report: result.data });
   };
 
-  const handleCommitInstall = async () => {
-    if (stagedUpload?.phase !== 'ready' || committing) return;
+  const handleCommitInstall = async (upload: Extract<StagedPluginUpload, { phase: 'ready' }>) => {
     setCommitting(true);
     setCommitError(null);
 
     const isUpdate = existingForStaged !== null;
     const handle = toasts.start(t(
       isUpdate ? 'plugins.install.toast.updatePending' : 'plugins.install.toast.pending',
-      { name: stagedUpload.report.name },
+      { name: upload.report.name },
     ));
-    // Unified idempotent install-or-update endpoint (`POST /api/plugins`).
     const result = await callApi(() => api.api.plugins.$post(
       undefined,
-      archiveUploadOptions(stagedUpload.bytes),
+      archiveUploadOptions(upload.bytes),
     ));
 
     if (result.error) {
@@ -215,7 +213,7 @@ export default function DashboardAdminPlugins() {
         existingPlugin={existingForStaged}
         onChooseAnother={openInstallPicker}
         onClose={closeInstallDialog}
-        onCommit={() => void handleCommitInstall()}
+        onCommit={upload => void handleCommitInstall(upload)}
         onDismissCommitError={() => setCommitError(null)}
         staged={stagedUpload}
       />

@@ -32,7 +32,7 @@ initGatewayRuntimeBindingsResolver(c => {
   return bindings;
 });
 
-const app = createApp();
+const { app } = createApp();
 
 export default {
   fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {

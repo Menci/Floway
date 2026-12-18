@@ -13,7 +13,7 @@ import { fluentComponents } from '@floway-dev/web-winui';
 
 const { MessageBar, MessageBarBody, MessageBarTitle } = fluentComponents;
 
-export function DegradedConfigView({
+function DegradedConfigView({
   config,
   diagnostics,
   displayName,
@@ -61,7 +61,7 @@ export const createDegradedUpstreamWebRegistration = (
       config={record.config}
       diagnostics={diagnostics}
       displayName={displayName}
-      serverUnavailable={(record as { pluginUnavailable?: boolean }).pluginUnavailable === true}
+      serverUnavailable={record.pluginUnavailable === true}
     />
   );
 
@@ -89,7 +89,7 @@ export const wrapPluginUpstreamRegistration = (
   const InnerConfigSection = registration.ConfigSection;
   const WrappedConfigSection = (props: UpstreamConfigSectionProps) => {
     const clientEntry = useWebPluginClientState().plugins[pluginId];
-    if ((props.record as { pluginUnavailable?: boolean }).pluginUnavailable === true) {
+    if (props.record.pluginUnavailable === true) {
       return (
         <DegradedConfigView
           config={props.record.config}
@@ -99,11 +99,10 @@ export const wrapPluginUpstreamRegistration = (
         />
       );
     }
-    const activeSha = clientEntry?.sha256 ?? sha256;
     return (
       <PluginErrorBoundary
         configPreview={props.record.config}
-        key={`${pluginId}:${activeSha}:${registration.kind}:${props.record.id}:config`}
+        key={`${pluginId}:${sha256}:${registration.kind}:${props.record.id}:config`}
         pluginId={pluginId}
       >
         <InnerConfigSection {...props} />
@@ -114,18 +113,14 @@ export const wrapPluginUpstreamRegistration = (
   const InnerApiPathsSection = registration.ApiPathsSection;
   const WrappedApiPathsSection = InnerApiPathsSection === undefined
     ? undefined
-    : (props: { readonly readOnly: boolean }) => {
-        const clientEntry = useWebPluginClientState().plugins[pluginId];
-        const activeSha = clientEntry?.sha256 ?? sha256;
-        return (
-          <PluginErrorBoundary
-            key={`${pluginId}:${activeSha}:${registration.kind}:api-paths`}
-            pluginId={pluginId}
-          >
-            <InnerApiPathsSection {...props} />
-          </PluginErrorBoundary>
-        );
-      };
+    : (props: { readonly readOnly: boolean }) => (
+        <PluginErrorBoundary
+          key={`${pluginId}:${sha256}:${registration.kind}:api-paths`}
+          pluginId={pluginId}
+        >
+          <InnerApiPathsSection {...props} />
+        </PluginErrorBoundary>
+      );
 
   return {
     ...registration,

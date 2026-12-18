@@ -1,18 +1,37 @@
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type Next } from 'hono';
 import { z } from 'zod';
 
 import {
   PluginOperationError,
   type PluginManager,
+  type PluginOperationErrorCode,
 } from '@floway-dev/gateway-plugins';
 import {
-  adminDirectAuthMiddleware,
+  authMethodFromContext,
   gatewayRuntimeBindingsFromContext,
+  userFromContext,
   zValidator,
+  type AuthedContext,
   type AuthVars,
 } from '@floway-dev/gateway-runtime';
 
-const PLUGINS_API_BASE_PATH = '/api/plugins';
+export const PLUGINS_API_BASE_PATH = '/api/plugins';
+
+const PLUGIN_OP_ERROR_STATUS: Readonly<Record<PluginOperationErrorCode, 400 | 404 | 409>> = {
+  'invalid-archive': 400,
+  'not-found': 404,
+  conflict: 409,
+};
+
+const adminDirectAuthMiddleware = async (c: AuthedContext, next: Next) => {
+  if (!userFromContext(c).isAdmin) {
+    return c.json({ error: 'Admin privileges required' }, 403);
+  }
+  if (authMethodFromContext(c) === 'api-key') {
+    return c.json({ error: 'Direct admin authentication (session or x-floway-admin-key) is required' }, 403);
+  }
+  await next();
+};
 
 const contentTypeForAssetPath = (assetPath: string): string => {
   const lower = assetPath.toLowerCase();
@@ -34,7 +53,7 @@ type UploadedArchiveResult =
   | { readonly ok: true; readonly bytes: Uint8Array }
   | { readonly ok: false; readonly error: string };
 
-export const buildPluginWebAssetUrl = (
+const buildPluginWebAssetUrl = (
   pluginId: string,
   sha256: string,
   assetPath: string,
@@ -43,7 +62,7 @@ export const buildPluginWebAssetUrl = (
   return `${PLUGINS_API_BASE_PATH}/${encodeURIComponent(pluginId)}/${encodeURIComponent(sha256)}/assets/${encodedPath}`;
 };
 
-export const parsePluginWebAssetPath = (
+const parsePluginWebAssetPath = (
   fullPath: string,
   pluginId: string,
   sha256: string,
@@ -93,7 +112,7 @@ const handlePluginOp = async <T extends Response>(
         error: error.message,
         ...(error.inUse !== undefined ? { inUse: error.inUse } : {}),
         ...(error.diagnostics !== undefined ? { diagnostics: error.diagnostics } : {}),
-      }, error.status);
+      }, PLUGIN_OP_ERROR_STATUS[error.code]);
     }
     throw error;
   }
