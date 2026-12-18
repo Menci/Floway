@@ -37,6 +37,7 @@ export const listDueModelsRefresh = async (
   const rows = await repo.upstreams.listEnabledModelsCacheRows();
   const due: DueModelsRefreshCandidate[] = [];
   for (const row of rows) {
+    if (!upstreamRegistry.has(row.kind)) continue;
     if (row.modelsCache.lastError !== null && modelsRefreshRetryAt(row.modelsCache.lastError) > nowMs) continue;
     if (!isModelsCacheDue(row.modelsCache, nowMs, upstreamRequiresNetworkForModels(row))) continue;
     due.push({ id: row.id, version: row.version });
@@ -181,6 +182,7 @@ const runSavedRefresh = async (input: {
   const repo = getRepo();
   const record = await repo.upstreams.getById(input.upstreamId);
   if (record === null || record.version !== input.version) return { kind: 'superseded' };
+  if (input.mode === 'automatic' && !upstreamRegistry.has(record.kind)) return { kind: 'not-due' };
 
   const requiresNetwork = upstreamRequiresNetworkForModels(record);
   const now = Date.now();
@@ -254,7 +256,7 @@ export const scheduleUpstreamModelsRefresh = (
   runtimeLocation: string | null,
   scheduler: BackgroundScheduler,
 ): void => {
-  if (!record.enabled || !upstreamRequiresNetworkForModels(record)) return;
+  if (!record.enabled || !upstreamRegistry.has(record.kind) || !upstreamRequiresNetworkForModels(record)) return;
   scheduler(
     refreshModels({ upstreamId: record.id, version: record.version }, runtimeLocation)
       .catch(error => console.error(`[models-refresh] background refresh failed for ${record.id}`, error)),

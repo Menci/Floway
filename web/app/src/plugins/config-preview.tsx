@@ -1,6 +1,21 @@
+import { Code24Regular } from '@fluentui/react-icons';
+
+import { SettingsExpander } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
-const { Text } = fluentComponents;
+const { Text, makeStyles } = fluentComponents;
+
+const useStyles = makeStyles({
+  pre: {
+    margin: 0,
+    maxHeight: '280px',
+    overflow: 'auto',
+    padding: '12px 16px',
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+    color: 'var(--winui-text-fill-secondary)',
+  },
+});
 
 const formatJsonPreview = (value: unknown): string => {
   try {
@@ -17,16 +32,13 @@ export function PluginConfigPreview({
   label: string;
   value: unknown;
 }) {
+  const styles = useStyles();
+
   return (
-    <div className="grid gap-1">
-      <Text size={200} weight="semibold" className="text-fui-fg2">
-        {label}
+    <SettingsExpander contentFlush header={label} icon={<Code24Regular />}>
+      <Text as="pre" block className={styles.pre} font="monospace" size={200}>
+        {formatJsonPreview(value)}
       </Text>
-      <div className="text-[12px]">
-        <pre className="m-0 overflow-auto max-h-[280px] rounded-[var(--winui-control-corner-radius)] border border-solid border-fui-divider bg-fui-bg2 p-3 text-fui-fg2 whitespace-pre-wrap break-all">
-          {formatJsonPreview(value)}
-        </pre>
-      </div>
-    </div>
+    </SettingsExpander>
   );
 }

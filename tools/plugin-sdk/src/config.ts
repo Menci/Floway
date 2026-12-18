@@ -19,6 +19,7 @@ export interface FlowayPluginConfig {
   readonly id: string;
   readonly name: string;
   readonly version: string;
+  /** Keep very short (half a line to one line); rendered inline on the plugin card. */
   readonly description?: string;
   readonly author?: string;
   readonly homepage?: string;

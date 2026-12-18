@@ -98,7 +98,9 @@ export default defineFlowayPlugin({
   id: 'acme.my-upstream',
   name: 'Acme Upstream',
   version: '0.1.0',
-  description: 'Custom Floway upstream plugin',
+  author: 'Acme Corp',
+  // Keep very short (half a line to one line); rendered inline on the plugin card.
+  description: 'OpenAI-compatible Acme upstream',
   contributions: {
     upstreams: [{ kind: 'acme-ai', displayName: 'Acme AI' }],
   },
@@ -112,6 +114,8 @@ export default defineFlowayPlugin({
   },
 });
 ```
+
+- Keep `description` very short (half a line to one single line, around 40–60 characters): Floway renders `version | author | description` inline on the plugin card's secondary line.
 
 ## CLI Workflow
 

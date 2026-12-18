@@ -297,6 +297,19 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(installed.id).toBe('acme-plugin');
     expect(installed.status).toBe('active');
 
+    const downloadRes = await requestApp('/api/plugins/acme-plugin/archive', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(downloadRes.status).toBe(200);
+    expect(downloadRes.headers.get('content-type')).toBe('application/octet-stream');
+    expect(downloadRes.headers.get('content-disposition')).toBe('attachment; filename="acme-plugin-1.0.0.flwplg"');
+    expect(new Uint8Array(await downloadRes.arrayBuffer())).toEqual(archiveV1);
+
+    const missingArchiveRes = await requestApp('/api/plugins/nonexistent/archive', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(missingArchiveRes.status).toBe(404);
+
     const dupRes = await requestApp('/api/plugins', {
       method: 'POST',
       headers: {

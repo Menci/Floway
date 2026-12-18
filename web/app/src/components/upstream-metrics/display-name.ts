@@ -31,7 +31,9 @@ const decodeUpstreamMetrics = (
   samples: readonly UpstreamMetricSample[],
   options: UpstreamMetricDisplayOptions,
 ): UpstreamMetricDisplaySeries[] => {
-  const resolver = upstreamWebRegistry.get(kind).resolveMetricDisplays;
+  const resolver = upstreamWebRegistry.has(kind)
+    ? upstreamWebRegistry.get(kind).resolveMetricDisplays
+    : undefined;
   return resolver !== undefined
     ? resolver(samples, options)
     : resolveUpstreamMetricDisplaySeries(samples, options, () => null);

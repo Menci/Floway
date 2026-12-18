@@ -67,6 +67,11 @@ export interface PluginWebAsset {
   readonly contentType: string;
 }
 
+export interface PluginArchiveDownload {
+  readonly bytes: Uint8Array;
+  readonly filename: string;
+}
+
 interface ReportMetadata {
   readonly id: string;
   readonly name: string;
@@ -331,18 +336,17 @@ export class PluginManager {
     const { manifest } = archive;
     let inUse = await this.upstreamDriver.inspectUsage(manifest, repo);
 
-    if (options?.existingPluginId !== undefined) {
-      if (manifest.id !== options.existingPluginId) {
-        throw new PluginOperationError(
-          409,
-          `Archive plugin id "${manifest.id}" does not match target plugin "${options.existingPluginId}".`,
-        );
-      }
-      const existing = await repo.plugins.getById(options.existingPluginId);
-      if (existing !== null) {
-        const oldUsage = await this.assertUpgradeAllowed(existing, manifest, repo);
-        if (oldUsage !== null) inUse = oldUsage;
-      }
+    if (options?.existingPluginId !== undefined && manifest.id !== options.existingPluginId) {
+      throw new PluginOperationError(
+        409,
+        `Archive plugin id "${manifest.id}" does not match target plugin "${options.existingPluginId}".`,
+      );
+    }
+
+    const existing = await repo.plugins.getById(options?.existingPluginId ?? manifest.id);
+    if (existing !== null) {
+      const oldUsage = await this.assertUpgradeAllowed(existing, manifest, repo);
+      if (oldUsage !== null) inUse = oldUsage;
     }
 
     return await this.evaluateArchive(
@@ -683,6 +687,24 @@ export class PluginManager {
     }
 
     return { plugins };
+  }
+
+  async readArchive(
+    pluginId: string,
+    repo: Pick<Repo, 'plugins'>,
+    fileStore: FileStore,
+  ): Promise<PluginArchiveDownload | null> {
+    const record = await repo.plugins.getById(pluginId);
+    if (record === null) return null;
+
+    const bytes = await fileStore.get(record.archiveKey);
+    if (bytes === null) return null;
+
+    const safeVersion = record.version.replace(/[^a-zA-Z0-9._-]+/g, '_');
+    return {
+      bytes,
+      filename: `${record.id}-${safeVersion}${PLUGIN_ARCHIVE_EXTENSION}`,
+    };
   }
 
   async readWebAsset(

@@ -426,7 +426,8 @@ const resolveBuiltinSpec = (
     id: `floway.builtin.${vendor}`,
     name: `Floway ${displayName} Upstream`,
     version: pkgJson.version,
-    description: `Built-in ${displayName} upstream packaged as a Floway plugin.`,
+    author: 'Floway',
+    description: `Built-in ${displayName} upstream`,
     contributions: {
       upstreams: [{ kind: vendor, displayName }],
     },
