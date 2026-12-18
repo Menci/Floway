@@ -2,10 +2,12 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { usePluginsDataStore } from '../../src/components/plugins/data-store';
 import { i18n } from '../../src/i18n';
 import { recordWebPluginClientDiagnostic } from '../../src/plugins/client-state';
 import { resetWebPluginsForTesting } from '../../src/plugins/loader';
-import DashboardAdminPlugins, { clientLoader } from '../../src/routes/dashboard-admin-plugins';
+import DashboardAdminPlugins from '../../src/routes/dashboard-admin-plugins';
+import DashboardAdminPluginsDetail from '../../src/routes/dashboard-admin-plugins-detail';
 import { primeDefaultSession } from '../test-session';
 import type { PluginRuntimeReport, PluginSdkMeta } from '@floway-dev/gateway-plugins-shared';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
@@ -13,8 +15,6 @@ import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 stubLocalStorage();
-
-const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
 const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntimeReport => ({
   id: 'acme-plugin',
@@ -30,6 +30,7 @@ const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntime
     name: 'Acme Provider',
     version: '1.2.0',
     description: 'Connects to Acme endpoints',
+    author: 'Acme Corp',
     hostCompat: { hostContractEpoch: 1 },
     contributions: { upstreams: [{ kind: 'acme', displayName: 'Acme AI' }] },
   },
@@ -44,61 +45,71 @@ const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntime
 });
 
 const makeSdkMeta = (overrides: Partial<PluginSdkMeta> = {}): PluginSdkMeta => ({
-  version: '0.4.2',
-  commit: 'a1b2c3d4e5f67890abcdef1234567890abcdef12',
-  sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-  filename: 'floway-plugin-sdk-a1b2c3d4-01234567.tgz',
-  hostContractEpoch: 3,
+  version: '0.1.0',
+  commit: 'abcdef1234567890',
+  sha256: 'a'.repeat(64),
+  filename: 'floway-plugin-sdk-abcdef12-aaaaaaaa.tgz',
+  hostContractEpoch: 1,
   generatedAt: '2026-12-18T00:00:00Z',
-  sizeBytes: 131_072,
+  sizeBytes: 145_408,
   ...overrides,
 });
 
-const renderPage = (loaderData: {
-  supported: boolean | null;
-  plugins: readonly PluginRuntimeReport[] | null;
-  sdkMeta: PluginSdkMeta | null;
-  error: string | null;
-}) => renderInApp(
-  <RouterProvider
-    router={createMemoryRouter([
-      {
-        path: '/',
-        Component: () => <OutcomeToastProvider><Outlet /></OutcomeToastProvider>,
-        children: [{
-          index: true,
-          Component: () => (
-            <DashboardAdminPlugins
-              loaderData={loaderData}
-              matches={[] as never}
-              params={{}}
-            />
-          ),
-        }],
-      },
-    ], { initialEntries: ['/'] })}
-  />,
-);
+const renderPluginsApp = (
+  snapshot: {
+    plugins: readonly PluginRuntimeReport[] | null;
+    sdkMeta?: PluginSdkMeta | null;
+    error: string | null;
+  },
+  initialPath = '/dashboard/admin/plugins',
+) => {
+  usePluginsDataStore.getState().setSnapshot({
+    plugins: snapshot.plugins ? [...snapshot.plugins] : null,
+    sdkMeta: snapshot.sdkMeta ?? null,
+    error: snapshot.error,
+  });
+
+  return renderInApp(
+    <RouterProvider
+      router={createMemoryRouter([
+        {
+          path: '/dashboard/admin/plugins',
+          Component: () => <OutcomeToastProvider><Outlet /></OutcomeToastProvider>,
+          children: [
+            { index: true, Component: DashboardAdminPlugins },
+            {
+              path: ':pluginId',
+              Component: () => (
+                <DashboardAdminPluginsDetail
+                  loaderData={null}
+                  matches={[] as never}
+                  params={{ pluginId: initialPath.split('/').pop() ?? '' }}
+                />
+              ),
+            },
+          ],
+        },
+      ], { initialEntries: [initialPath] })}
+    />,
+  );
+};
 
 beforeEach(() => {
   primeDefaultSession();
   resetWebPluginsForTesting();
+  usePluginsDataStore.getState().reset();
 });
 
 afterEach(() => {
   cleanup();
   resetWebPluginsForTesting();
-  if (originalClipboardDescriptor) {
-    Object.defineProperty(navigator, 'clipboard', originalClipboardDescriptor);
-  } else {
-    Reflect.deleteProperty(navigator, 'clipboard');
-  }
-  vi.restoreAllMocks();
+  usePluginsDataStore.getState().reset();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('DashboardAdminPlugins', () => {
-  it('renders active, partial, incompatible, in-use, and client-error states and disables uninstall for in-use plugins', () => {
+  it('renders one SettingsCard per plugin with plain metadata (no status pills), surfaces issues cleanly, and disables uninstall when in use', async () => {
     const activeInUse = makeReport({
       id: 'acme-active',
       name: 'Acme Active',
@@ -108,6 +119,7 @@ describe('DashboardAdminPlugins', () => {
     const partialPlugin = makeReport({
       id: 'beta-partial',
       name: 'Beta Partial',
+      version: '1.1.0',
       status: 'partial',
       serverStatus: 'active',
       webStatus: 'incompatible',
@@ -123,6 +135,7 @@ describe('DashboardAdminPlugins', () => {
     const incompatiblePlugin = makeReport({
       id: 'gamma-bad',
       name: 'Gamma Incompatible',
+      version: '0.9.0',
       status: 'incompatible',
       serverStatus: 'incompatible',
       webStatus: 'incompatible',
@@ -133,6 +146,15 @@ describe('DashboardAdminPlugins', () => {
         message: 'Plugin targets host contract epoch 2, but host requires epoch 1.',
       }],
     });
+    const disabledPlugin = makeReport({
+      id: 'delta-disabled',
+      name: 'Delta Disabled',
+      version: '1.0.0',
+      enabled: false,
+      status: 'disabled',
+      serverStatus: 'disabled',
+      webStatus: 'disabled',
+    });
 
     recordWebPluginClientDiagnostic('acme-active', {
       side: 'web',
@@ -141,55 +163,64 @@ describe('DashboardAdminPlugins', () => {
       message: 'Widget render failed',
     });
 
-    const { container } = renderPage({
-      supported: true,
-      plugins: [activeInUse, partialPlugin, incompatiblePlugin],
-      sdkMeta: null,
+    const { container } = renderPluginsApp({
+      plugins: [activeInUse, partialPlugin, incompatiblePlugin, disabledPlugin],
       error: null,
     });
 
+    expect(screen.getAllByText('.flwplg', { selector: 'code' }).length).toBeGreaterThanOrEqual(1);
+
     const activeCard = container.querySelector<HTMLElement>('[data-plugin-id="acme-active"]')!;
     expect(within(activeCard).getByText('Acme Active')).toBeTruthy();
-    expect(within(activeCard).getByText('Overrides built-in: custom')).toBeTruthy();
-    expect(within(activeCard).getByText('In use: Prod Acme')).toBeTruthy();
-    expect(within(activeCard).getByText('WEB_RENDER_CRASH')).toBeTruthy();
-    expect(within(activeCard).getByText('Web: Failed')).toBeTruthy();
-    const blockedUninstall = within(activeCard).getByRole('button', { name: 'Uninstall plugin Acme Active' }) as HTMLButtonElement;
-    expect(blockedUninstall.disabled).toBe(true);
+    expect(within(activeCard).getByText(i18n.t('plugins.issues.uiUnavailable.short'))).toBeTruthy();
+    expect(within(activeCard).getByText('Acme Corp')).toBeTruthy();
+    expect(within(activeCard).getByText('Connects to Acme endpoints')).toBeTruthy();
+    expect(within(activeCard).queryByText('Prod Acme')).toBeNull();
+    expect(within(activeCard).queryByText('WEB_RENDER_CRASH')).toBeNull();
+
+    fireEvent.click(within(activeCard).getByRole('button', { name: 'Actions for Acme Active' }));
+    const blockedUninstall = await screen.findByRole('menuitem', { name: 'Uninstall (in use)' });
+    expect(blockedUninstall.getAttribute('aria-disabled')).toBe('true');
 
     const partialCard = container.querySelector<HTMLElement>('[data-plugin-id="beta-partial"]')!;
-    expect(within(partialCard).getByText('Partial')).toBeTruthy();
-    expect(within(partialCard).getByText('Server: Active')).toBeTruthy();
-    expect(within(partialCard).getByText('Web: Incompatible')).toBeTruthy();
-    expect(within(partialCard).getByText('MISSING_HOST_SYMBOL')).toBeTruthy();
-    expect(within(partialCard).getByText('@floway-dev/web-ui#LegacyModal')).toBeTruthy();
+    expect(within(partialCard).getByText(i18n.t('plugins.issues.uiUnavailable.short'))).toBeTruthy();
+    expect(within(partialCard).getByText('1.1.0')).toBeTruthy();
 
     const incompatibleCard = container.querySelector<HTMLElement>('[data-plugin-id="gamma-bad"]')!;
-    expect(within(incompatibleCard).getByText('Incompatible')).toBeTruthy();
-    expect(within(incompatibleCard).getByText('CONTRACT_EPOCH_MISMATCH')).toBeTruthy();
+    expect(within(incompatibleCard).getByText(i18n.t('plugins.issues.incompatible.short'))).toBeTruthy();
+    expect(within(incompatibleCard).getByText('0.9.0')).toBeTruthy();
+
+    const disabledCard = container.querySelector<HTMLElement>('[data-plugin-id="delta-disabled"]')!;
+    expect(within(disabledCard).getByText('1.0.0')).toBeTruthy();
+    expect(within(disabledCard).queryByText(i18n.t('plugins.issues.incompatible.short'))).toBeNull();
+    const disabledSwitch = within(disabledCard).getByRole('switch', { name: 'Toggle Delta Disabled' }) as HTMLInputElement;
+    expect(disabledSwitch.checked).toBe(false);
   });
 
-  it('validates and installs a .flwplg archive, then syncs web plugins and refreshes the list', async () => {
-    const installedReport = makeReport({ id: 'new-plugin', name: 'New Plugin', version: '2.0.0' });
+  it('installs a new plugin and updates an existing plugin through the same unified install flow', async () => {
+    const v1Report = makeReport({ id: 'new-plugin', name: 'New Plugin', version: '1.0.0' });
+    const v2Report = makeReport({ id: 'new-plugin', name: 'New Plugin', version: '2.0.0' });
     const requests: Array<{ method: string; path: string }> = [];
     let installedList: PluginRuntimeReport[] = [];
+    let nextValidated = v1Report;
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input), 'http://localhost').pathname;
       const method = init?.method ?? 'GET';
       requests.push({ method, path });
       if (path === '/api/plugins/validate' && method === 'POST') {
-        return Response.json(installedReport);
+        return Response.json(nextValidated);
       }
       if (path === '/api/plugins' && method === 'POST') {
-        installedList = [installedReport];
-        return Response.json(installedReport, { status: 201 });
+        installedList = [v1Report];
+        return Response.json(v1Report, { status: 201 });
+      }
+      if (path === '/api/plugins/new-plugin' && method === 'PUT') {
+        installedList = [v2Report];
+        return Response.json(v2Report, { status: 200 });
       }
       if (path === '/api/plugins' && method === 'GET') {
-        return Response.json({ supported: true, plugins: installedList });
-      }
-      if (path === '/api/plugins/sdk/meta.json' && method === 'GET') {
-        return Response.json({ error: 'Plugin SDK is not available in this deployment.' }, { status: 404 });
+        return Response.json({ plugins: installedList });
       }
       if (path === '/api/plugins/web-runtime' && method === 'GET') {
         return Response.json({ plugins: [] });
@@ -197,34 +228,54 @@ describe('DashboardAdminPlugins', () => {
       throw new Error(`Unexpected request: ${method} ${path}`);
     }));
 
-    const { container } = renderPage({ supported: true, plugins: [], sdkMeta: null, error: null });
+    const { container } = renderPluginsApp({ plugins: [], error: null });
 
     const installInput = container.querySelector<HTMLInputElement>('input[data-plugin-install-input]')!;
-    const archive = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'new-plugin.flwplg', {
+    const v1Archive = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'new-plugin-1.0.0.flwplg', {
       type: 'application/octet-stream',
     });
     await act(async () => {
-      fireEvent.change(installInput, { target: { files: [archive] } });
+      fireEvent.change(installInput, { target: { files: [v1Archive] } });
     });
 
-    await waitFor(() => expect(screen.getByText('Validation result')).toBeTruthy());
-    expect(screen.getByText('New Plugin')).toBeTruthy();
-
+    await waitFor(() => expect(screen.getByRole('button', { name: i18n.t('plugins.actions.install') })).toBeTruthy());
     await act(async () => {
-      screen.getByRole('button', { name: i18n.t('plugins.actions.install') }).click();
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('plugins.actions.install') }));
     });
 
     await waitFor(() => expect(container.querySelector('[data-plugin-id="new-plugin"]')).toBeTruthy());
+
+    // Selecting a newer archive with the same plugin ID switches the unified dialog to Update -> PUT /api/plugins/:id.
+    nextValidated = v2Report;
+    const v2Archive = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'new-plugin-2.0.0.flwplg', {
+      type: 'application/octet-stream',
+    });
+    await act(async () => {
+      fireEvent.change(installInput, { target: { files: [v2Archive] } });
+    });
+
+    await waitFor(() => expect(screen.getByText('1.0.0 → 2.0.0')).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('plugins.actions.update') }));
+    });
+
+    await waitFor(() => {
+      const card = container.querySelector<HTMLElement>('[data-plugin-id="new-plugin"]')!;
+      expect(within(card).getByText('2.0.0')).toBeTruthy();
+    });
     expect(requests.map(r => `${r.method} ${r.path}`)).toEqual([
       'POST /api/plugins/validate',
       'POST /api/plugins',
       'GET /api/plugins/web-runtime',
       'GET /api/plugins',
-      'GET /api/plugins/sdk/meta.json',
+      'POST /api/plugins/validate',
+      'PUT /api/plugins/new-plugin',
+      'GET /api/plugins/web-runtime',
+      'GET /api/plugins',
     ]);
   });
 
-  it('toggles enable, upgrades via .flwplg, and uninstalls a plugin with confirmation', async () => {
+  it('toggles enabled, downloads .flwplg archive, and uninstalls via the overflow menu confirmation flyout', async () => {
     let currentPlugin = makeReport({ id: 'manage-me', name: 'Manage Me', version: '1.0.0', enabled: true });
     let pluginsList: PluginRuntimeReport[] = [currentPlugin];
     const requests: Array<{ method: string; path: string; body?: string }> = [];
@@ -239,20 +290,21 @@ describe('DashboardAdminPlugins', () => {
         pluginsList = [currentPlugin];
         return Response.json(currentPlugin);
       }
-      if (path === '/api/plugins/manage-me' && method === 'PUT') {
-        currentPlugin = { ...currentPlugin, version: '1.1.0' };
-        pluginsList = [currentPlugin];
-        return Response.json(currentPlugin);
+      if (path === '/api/plugins/manage-me/archive' && method === 'GET') {
+        return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+          status: 200,
+          headers: {
+            'content-type': 'application/octet-stream',
+            'content-disposition': 'attachment; filename="manage-me-1.0.0.flwplg"',
+          },
+        });
       }
       if (path === '/api/plugins/manage-me' && method === 'DELETE') {
         pluginsList = [];
         return Response.json({ ok: true });
       }
       if (path === '/api/plugins' && method === 'GET') {
-        return Response.json({ supported: true, plugins: pluginsList });
-      }
-      if (path === '/api/plugins/sdk/meta.json' && method === 'GET') {
-        return Response.json({ error: 'Plugin SDK is not available in this deployment.' }, { status: 404 });
+        return Response.json({ plugins: pluginsList });
       }
       if (path === '/api/plugins/web-runtime' && method === 'GET') {
         return Response.json({ plugins: [] });
@@ -260,23 +312,41 @@ describe('DashboardAdminPlugins', () => {
       throw new Error(`Unexpected request: ${method} ${path}`);
     }));
 
-    const { container } = renderPage({ supported: true, plugins: pluginsList, sdkMeta: null, error: null });
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:manage-me');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const downloads: Array<{ href: string; download: string }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push({ href: this.href, download: this.download });
+    });
+
+    renderPluginsApp({ plugins: pluginsList, error: null });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('switch', { name: 'Toggle plugin Manage Me' }));
+      fireEvent.click(screen.getByRole('switch', { name: 'Toggle Manage Me' }));
     });
-    await waitFor(() => expect(screen.getByText('Disabled')).toBeTruthy());
+    await waitFor(() => {
+      const toggle = screen.getByRole('switch', { name: 'Toggle Manage Me' }) as HTMLInputElement;
+      expect(toggle.checked).toBe(false);
+    });
     expect(requests.some(r => r.method === 'PATCH' && r.path === '/api/plugins/manage-me' && r.body === '{"enabled":false}')).toBe(true);
 
-    const upgradeInput = container.querySelector<HTMLInputElement>('input[data-plugin-upgrade-input="manage-me"]')!;
-    const upgradeFile = new File([new Uint8Array([0x50, 0x4b])], 'manage-me-1.1.0.flwplg');
+    // Download via overflow menu
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Manage Me' }));
+    const downloadItem = await screen.findByRole('menuitem', { name: i18n.t('plugins.actions.download') });
     await act(async () => {
-      fireEvent.change(upgradeInput, { target: { files: [upgradeFile] } });
+      fireEvent.click(downloadItem);
     });
-    await waitFor(() => expect(screen.getByText('v1.1.0')).toBeTruthy());
-    expect(requests.some(r => r.method === 'PUT' && r.path === '/api/plugins/manage-me')).toBe(true);
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:manage-me'));
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(downloads).toEqual([{ href: 'blob:manage-me', download: 'manage-me-1.0.0.flwplg' }]);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Uninstall plugin Manage Me' }));
+    // Uninstall via overflow menu -> ConfirmFlyoutPopover
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Manage Me' }));
+    const uninstallItem = await screen.findByRole('menuitem', { name: i18n.t('plugins.actions.uninstall') });
+    await act(async () => {
+      fireEvent.click(uninstallItem);
+      await new Promise(resolve => window.requestAnimationFrame(() => resolve(undefined)));
+    });
     const confirmButton = await screen.findByRole('button', { name: i18n.t('plugins.actions.uninstall') });
     await act(async () => {
       fireEvent.click(confirmButton);
@@ -284,139 +354,115 @@ describe('DashboardAdminPlugins', () => {
 
     await waitFor(() => expect(screen.getByText(i18n.t('plugins.empty'))).toBeTruthy());
     expect(requests.some(r => r.method === 'DELETE' && r.path === '/api/plugins/manage-me')).toBe(true);
-    expect(requests.filter(r => r.path === '/api/plugins/web-runtime')).toHaveLength(3);
+    expect(requests.filter(r => r.path === '/api/plugins/web-runtime')).toHaveLength(2);
   });
 
-  it('shows unsupported runtime banner and disables upload controls when supported is false', () => {
-    renderPage({ supported: false, plugins: [], sdkMeta: null, error: null });
+  it('renders plugin detail subpage with issue banner, About metadata, and expanded Issues', () => {
+    const broken = makeReport({
+      id: 'gamma-bad',
+      name: 'Gamma Incompatible',
+      version: '0.9.0',
+      status: 'incompatible',
+      serverStatus: 'incompatible',
+      webStatus: 'incompatible',
+      inUse: [{ kind: 'upstream', upstreamId: 'up_legacy', upstreamName: 'Legacy Delta', upstreamKind: 'acme' }],
+      diagnostics: [{
+        side: 'server',
+        severity: 'error',
+        code: 'CONTRACT_EPOCH_MISMATCH',
+        message: 'Plugin targets host contract epoch 2, but host requires epoch 1.',
+      }],
+    });
 
-    expect(screen.getByText(i18n.t('plugins.unsupported.title'))).toBeTruthy();
-    expect(screen.getByText(i18n.t('plugins.unsupported.description'))).toBeTruthy();
-    const uploadButton = screen.getByRole('button', { name: i18n.t('plugins.actions.upload') }) as HTMLButtonElement;
-    expect(uploadButton.disabled).toBe(true);
+    renderPluginsApp({ plugins: [broken], error: null }, '/dashboard/admin/plugins/gamma-bad');
+
+    expect(screen.getByText(i18n.t('plugins.issues.incompatible.title'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.detail.enabledDescription'))).toBeTruthy();
+    expect(screen.getByText('gamma-bad')).toBeTruthy();
+    expect(screen.getByText('Acme Corp')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Legacy Delta' }).getAttribute('href')).toBe('/dashboard/providers/upstreams/up_legacy');
+    expect(screen.getByText(i18n.t('plugins.detail.issues'))).toBeTruthy();
+    expect(screen.getByText('1 error')).toBeTruthy();
+    expect(screen.getByText('Plugin targets host contract epoch 2, but host requires epoch 1.')).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.actions.download'))).toBeTruthy();
+    expect(screen.getAllByText('.flwplg', { selector: 'code' }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Uninstall (in use)')).toBeTruthy();
+    expect(screen.getByText('Used by Legacy Delta')).toBeTruthy();
   });
 
-  it('renders SDK metadata, downloads the tarball via authenticated fetch, and copies the agent prompt', async () => {
+  it('renders Development section with Agent prompt copy/expand, SDK tarball download, and SKILL.md download', async () => {
     const sdkMeta = makeSdkMeta();
-    const fetchCalls: Array<{ path: string; sessionHeader: string | null }> = [];
-    const tarballBytes = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0x42]);
+    const downloads: Array<{ href: string; download: string }> = [];
+    const copiedTexts: string[] = [];
 
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), 'http://localhost').pathname;
-      const headers = new Headers(init?.headers);
-      fetchCalls.push({ path, sessionHeader: headers.get('x-floway-session') });
       if (path === `/api/plugins/sdk/tarballs/${sdkMeta.filename}`) {
-        return new Response(tarballBytes, {
+        return new Response(new Uint8Array([0x1f, 0x8b]), {
           status: 200,
           headers: { 'content-type': 'application/gzip' },
+        });
+      }
+      if (path === '/api/plugins/sdk/skill.md') {
+        return new Response('# Floway Plugin SDK\n', {
+          status: 200,
+          headers: { 'content-type': 'text/markdown; charset=utf-8' },
         });
       }
       throw new Error(`Unexpected request: ${path}`);
     }));
 
-    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:plugin-sdk-tarball');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(async (text: string) => {
+          copiedTexts.push(text);
+        }),
+      },
+    });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sdk-asset');
     const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-    const clickedDownloads: Array<{ href: string; download: string }> = [];
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
-      clickedDownloads.push({ href: this.href, download: this.download });
+      downloads.push({ href: this.href, download: this.download });
     });
 
-    const writeText = vi.fn(async (_text: string) => {});
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText },
+    renderPluginsApp({ plugins: [], sdkMeta, error: null });
+
+    expect(screen.getByText(i18n.t('plugins.development.title'))).toBeTruthy();
+    expect(screen.getByText('@floway-dev/plugin-sdk', { selector: 'code' })).toBeTruthy();
+    expect(screen.getByText('abcdef12', { selector: 'code' })).toBeTruthy();
+    expect(screen.getByText('SKILL.md', { selector: 'code' })).toBeTruthy();
+
+    // Copy agent prompt directly from header action
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.copy.action') }));
     });
+    await waitFor(() => expect(copiedTexts).toHaveLength(1));
+    expect(copiedTexts[0]).toContain(`/api/plugins/sdk/tarballs/${sdkMeta.filename}`);
+    expect(copiedTexts[0]).toContain('/api/plugins/sdk/skill.md');
 
-    const { container } = renderPage({ supported: true, plugins: [], sdkMeta, error: null });
-
-    const sdkPanel = container.querySelector<HTMLElement>('[data-plugin-sdk-panel]')!;
-    expect(within(sdkPanel).getByText('v0.4.2')).toBeTruthy();
-    expect(within(sdkPanel).getByText('Commit a1b2c3d4')).toBeTruthy();
-    expect(within(sdkPanel).getByText('Host contract epoch 3')).toBeTruthy();
-    expect(within(sdkPanel).getByText('128 KB')).toBeTruthy();
+    // Download SDK tarball and SKILL.md
+    const downloadButtons = screen.getAllByRole('button', { name: i18n.t('plugins.actions.download') });
+    expect(downloadButtons).toHaveLength(2);
+    await act(async () => {
+      fireEvent.click(downloadButtons[0]!);
+    });
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0]).toEqual({ href: 'blob:sdk-asset', download: sdkMeta.filename });
 
     await act(async () => {
-      fireEvent.click(within(sdkPanel).getByRole('button', { name: i18n.t('plugins.sdk.actions.download') }));
+      fireEvent.click(downloadButtons[1]!);
     });
-
-    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:plugin-sdk-tarball'));
-    expect(fetchCalls).toEqual([{
-      path: `/api/plugins/sdk/tarballs/${sdkMeta.filename}`,
-      sessionHeader: 'test-session',
-    }]);
-    expect(createObjectURL).toHaveBeenCalledTimes(1);
-    expect(createObjectURL.mock.calls[0]?.[0]).toBeInstanceOf(Blob);
-    expect(clickedDownloads).toEqual([{
-      href: 'blob:plugin-sdk-tarball',
-      download: sdkMeta.filename,
-    }]);
-    await waitFor(() =>
-      expect(screen.getByText(i18n.t('plugins.sdk.toast.downloadSuccess', { filename: sdkMeta.filename }))).toBeTruthy());
-
-    await act(async () => {
-      fireEvent.click(within(sdkPanel).getByRole('button', { name: i18n.t('plugins.sdk.actions.copyAgentPrompt') }));
-    });
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    const copiedPrompt = writeText.mock.calls[0]?.[0] ?? '';
-    const origin = window.location.origin.replace(/\/+$/, '');
-    expect(copiedPrompt).toContain(`${origin}/api/plugins/sdk/meta.json`);
-    expect(copiedPrompt).toContain(`${origin}/api/plugins/sdk/skill.md`);
-    expect(copiedPrompt).toContain(`${origin}/api/plugins/sdk/tarballs/${sdkMeta.filename}`);
-    await waitFor(() =>
-      expect(screen.getByText(i18n.t('plugins.sdk.toast.promptCopied'))).toBeTruthy());
+    await waitFor(() => expect(downloads).toHaveLength(2));
+    expect(downloads[1]).toEqual({ href: 'blob:sdk-asset', download: 'SKILL.md' });
+    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
   });
 
-  it('surfaces errors in the message bar when SDK download or clipboard copy fails', async () => {
-    const sdkMeta = makeSdkMeta();
-    vi.stubGlobal('fetch', vi.fn(async () =>
-      Response.json({ error: 'SDK archive missing on disk' }, { status: 500 })));
+  it('renders unpackaged Development fallback card with monospace command when sdkMeta is null', () => {
+    renderPluginsApp({ plugins: [], sdkMeta: null, error: null });
 
-    const writeText = vi.fn(async () => {
-      throw new Error('Clipboard permission denied');
-    });
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText },
-    });
-
-    renderPage({ supported: true, plugins: [], sdkMeta, error: null });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: i18n.t('plugins.sdk.actions.download') }));
-    });
-    await waitFor(() => expect(screen.getByText('SDK archive missing on disk')).toBeTruthy());
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: i18n.t('plugins.sdk.actions.copyAgentPrompt') }));
-    });
-    await waitFor(() => expect(screen.getByText(i18n.t('plugins.sdk.errors.copyFailed'))).toBeTruthy());
-  });
-
-  it('renders a muted fallback when sdkMeta is null and treats 404 from /api/plugins/sdk/meta.json as unavailable without an error banner', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const path = new URL(String(input), 'http://localhost').pathname;
-      if (path === '/api/plugins') {
-        return Response.json({ supported: true, plugins: [] });
-      }
-      if (path === '/api/plugins/sdk/meta.json') {
-        return Response.json({ error: 'Plugin SDK is not available in this deployment.' }, { status: 404 });
-      }
-      throw new Error(`Unexpected request: ${path}`);
-    }));
-
-    const loaded = await clientLoader();
-    expect(loaded).toEqual({
-      supported: true,
-      plugins: [],
-      sdkMeta: null,
-      error: null,
-    });
-
-    const { container } = renderPage(loaded);
-    const sdkPanel = container.querySelector<HTMLElement>('[data-plugin-sdk-panel]')!;
-    expect(within(sdkPanel).getByText(i18n.t('plugins.sdk.unavailable'))).toBeTruthy();
-    expect(within(sdkPanel).queryByRole('button', { name: i18n.t('plugins.sdk.actions.download') })).toBeNull();
-    expect(within(sdkPanel).queryByRole('button', { name: i18n.t('plugins.sdk.actions.copyAgentPrompt') })).toBeNull();
+    expect(screen.getByText(i18n.t('plugins.development.title'))).toBeTruthy();
+    expect(screen.getByText('pnpm run build:plugin-sdk', { selector: 'code' })).toBeTruthy();
+    expect(screen.getByText('@floway-dev/plugin-sdk', { selector: 'code' })).toBeTruthy();
   });
 });

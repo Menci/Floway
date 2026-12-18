@@ -4,7 +4,7 @@ import {
   type UnpackedPluginArchive,
 } from './archive.ts';
 import { HOST_SERVER_IMPORT } from './host-modules.ts';
-import { getPluginServerLoader, type ServerPluginContext } from './server-loader.ts';
+import { getPluginServerLoader, requirePluginServerLoader, type ServerPluginContext } from './server-loader.ts';
 import { computeOverridesBuiltins, UpstreamPluginDriver } from './upstream-driver.ts';
 import {
   collectDeclaredWebAssetPaths,
@@ -65,6 +65,11 @@ export interface PluginManagerOptions {
 export interface PluginWebAsset {
   readonly bytes: Uint8Array;
   readonly contentType: string;
+}
+
+export interface PluginArchiveDownload {
+  readonly bytes: Uint8Array;
+  readonly filename: string;
 }
 
 interface ReportMetadata {
@@ -331,18 +336,17 @@ export class PluginManager {
     const { manifest } = archive;
     let inUse = await this.upstreamDriver.inspectUsage(manifest, repo);
 
-    if (options?.existingPluginId !== undefined) {
-      if (manifest.id !== options.existingPluginId) {
-        throw new PluginOperationError(
-          409,
-          `Archive plugin id "${manifest.id}" does not match target plugin "${options.existingPluginId}".`,
-        );
-      }
-      const existing = await repo.plugins.getById(options.existingPluginId);
-      if (existing !== null) {
-        const oldUsage = await this.assertUpgradeAllowed(existing, manifest, repo);
-        if (oldUsage !== null) inUse = oldUsage;
-      }
+    if (options?.existingPluginId !== undefined && manifest.id !== options.existingPluginId) {
+      throw new PluginOperationError(
+        409,
+        `Archive plugin id "${manifest.id}" does not match target plugin "${options.existingPluginId}".`,
+      );
+    }
+
+    const existing = await repo.plugins.getById(options?.existingPluginId ?? manifest.id);
+    if (existing !== null) {
+      const oldUsage = await this.assertUpgradeAllowed(existing, manifest, repo);
+      if (oldUsage !== null) inUse = oldUsage;
     }
 
     return await this.evaluateArchive(
@@ -434,10 +438,6 @@ export class PluginManager {
     repo: Pick<Repo, 'plugins' | 'upstreams'>,
     fileStore: FileStore,
   ): Promise<PluginRuntimeReport> {
-    if (getPluginServerLoader() === null) {
-      throw new PluginOperationError(501, 'Plugins are not supported on this runtime.');
-    }
-
     const unpacked = await unpackAndAuditPluginArchive(bytes);
     if (!unpacked.ok) {
       throw new PluginOperationError(400, unpacked.error, { diagnostics: unpacked.diagnostics });
@@ -481,10 +481,6 @@ export class PluginManager {
     repo: Pick<Repo, 'plugins' | 'upstreams'>,
     fileStore: FileStore,
   ): Promise<PluginRuntimeReport> {
-    if (getPluginServerLoader() === null) {
-      throw new PluginOperationError(501, 'Plugins are not supported on this runtime.');
-    }
-
     const existing = await repo.plugins.getById(pluginId);
     if (existing === null) {
       throw new PluginOperationError(404, `Plugin "${pluginId}" not found.`);
@@ -551,9 +547,6 @@ export class PluginManager {
     const existing = await repo.plugins.getById(pluginId);
     if (existing === null) {
       throw new PluginOperationError(404, `Plugin "${pluginId}" not found.`);
-    }
-    if (enabled && getPluginServerLoader() === null) {
-      throw new PluginOperationError(501, 'Plugins are not supported on this runtime.');
     }
 
     const now = new Date().toISOString();
@@ -683,6 +676,24 @@ export class PluginManager {
     }
 
     return { plugins };
+  }
+
+  async readArchive(
+    pluginId: string,
+    repo: Pick<Repo, 'plugins'>,
+    fileStore: FileStore,
+  ): Promise<PluginArchiveDownload | null> {
+    const record = await repo.plugins.getById(pluginId);
+    if (record === null) return null;
+
+    const bytes = await fileStore.get(record.archiveKey);
+    if (bytes === null) return null;
+
+    const safeVersion = record.version.replace(/[^a-zA-Z0-9._-]+/g, '_');
+    return {
+      bytes,
+      filename: `${record.id}-${safeVersion}${PLUGIN_ARCHIVE_EXTENSION}`,
+    };
   }
 
   async readWebAsset(
@@ -971,23 +982,7 @@ export class PluginManager {
       return { serverStatus: 'incompatible', brokenContributions: [], diagnostics: serverCompatDiags };
     }
 
-    const loader = getPluginServerLoader();
-    if (loader === null) {
-      deactivateIfLive();
-      return {
-        serverStatus: 'failed',
-        brokenContributions: [],
-        diagnostics: [
-          ...serverCompatDiags,
-          {
-            side: 'server',
-            severity: 'error',
-            code: 'LOAD_THROW',
-            message: 'Plugin server runtime is not supported on this platform.',
-          },
-        ],
-      };
-    }
+    const loader = requirePluginServerLoader();
 
     if (archive.serverSource === undefined) {
       throw new Error(`Unpacked plugin archive "${pluginId}" is missing decoded server source`);

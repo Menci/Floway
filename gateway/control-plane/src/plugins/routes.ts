@@ -13,7 +13,6 @@ import {
 import {
   adminDirectAuthMiddleware,
   gatewayRuntimeBindingsFromContext,
-  isPluginsSupported,
   zValidator,
   type AuthVars,
 } from '@floway-dev/gateway-runtime';
@@ -165,9 +164,25 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
     .get('/', adminDirectAuthMiddleware, async c => {
       const { repo } = gatewayRuntimeBindingsFromContext(c);
       return c.json({
-        supported: isPluginsSupported(),
         plugins: await pluginManager.listReports(repo),
       }, 200);
+    })
+    .get('/:id/archive', adminDirectAuthMiddleware, async c => {
+      const id = c.req.param('id');
+      const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
+      const archive = await pluginManager.readArchive(id, repo, fileStore);
+      if (archive === null) {
+        return c.json({ error: `Plugin "${id}" archive not found.` }, 404);
+      }
+      return new Response(new Uint8Array(archive.bytes), {
+        status: 200,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-disposition': `attachment; filename="${archive.filename}"`,
+          'cache-control': 'private, no-store',
+          'x-content-type-options': 'nosniff',
+        },
+      });
     })
     .post('/validate', adminDirectAuthMiddleware, async c => {
       const uploaded = await readUploadedPluginBytes(c);
@@ -184,9 +199,6 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
       });
     })
     .post('/', adminDirectAuthMiddleware, async c => {
-      if (!isPluginsSupported()) {
-        return c.json({ error: 'Plugins are not supported on this runtime.' }, 501);
-      }
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);
       const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
@@ -194,9 +206,6 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
         c.json(await pluginManager.install(uploaded.bytes, repo, fileStore), 201));
     })
     .put('/:id', adminDirectAuthMiddleware, async c => {
-      if (!isPluginsSupported()) {
-        return c.json({ error: 'Plugins are not supported on this runtime.' }, 501);
-      }
       const id = c.req.param('id');
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);

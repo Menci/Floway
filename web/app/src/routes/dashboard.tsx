@@ -15,7 +15,7 @@ import { FlowayLogo } from '../components/logo';
 import { pageFrameTransitionClass, usePageFrames } from '../components/page-frames';
 import { Sidebar } from '../components/sidebar/nav';
 import { useTranslation } from '../i18n/translation';
-import { syncWebPlugins } from '../plugins/loader';
+import { ensureWebPluginsSynced, syncWebPlugins } from '../plugins/loader';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard';
 import { isDashboardWorkspaceHandle, readDashboardSubpageRoot } from './dashboard-route-handle';
@@ -69,7 +69,10 @@ export interface DashboardOutletContext {
 export async function clientLoader() {
   requireDashboardSession();
   const user = await useAuthStore.getState().refresh();
-  if (user) return null;
+  if (user) {
+    await ensureWebPluginsSynced();
+    return null;
+  }
   const error = useAuthStore.getState().error;
   if (error) throw new Error(error.message, { cause: error });
   throw redirect('/');
@@ -90,7 +93,10 @@ function DashboardShell({ user }: { user: AuthUser }) {
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
   const headerHostContext = useMemo<PageHeaderHost>(() => ({ host: headerHost }), [headerHost]);
+  const syncedUserIdRef = useRef<number>(user.id);
   useEffect(() => {
+    if (syncedUserIdRef.current === user.id) return;
+    syncedUserIdRef.current = user.id;
     void syncWebPlugins();
   }, [user.id]);
   // The entrance is started on the element, not declared in the sheet;

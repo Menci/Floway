@@ -10,6 +10,7 @@ export const runUpstreamScheduledTasks = async (runtimeLocation: string | null):
   const upstreams = await repo.upstreams.list();
   const failures: Error[] = [];
   await Promise.all(upstreams.map(async record => {
+    if (!upstreamRegistry.has(record.kind)) return;
     const runScheduledTask = getUpstreamRegistration(record.kind).runScheduledTask;
     if (runScheduledTask === undefined || !record.enabled || !record.usageRefreshIntervalMinutes) return;
     try {

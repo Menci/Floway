@@ -163,14 +163,8 @@ describe('PluginManager', () => {
     expect(await repo.plugins.list()).toEqual([]);
   });
 
-  test('install rejects 501 when unsupported, 409 on duplicate id, and activates on success', async () => {
+  test('install rejects 409 on duplicate id and activates on success', async () => {
     const bytes = packArchive(makeManifest());
-
-    initPluginServerLoader(null);
-    await expect(manager.install(bytes, repo, fileStore)).rejects.toMatchObject({
-      name: 'PluginOperationError',
-      status: 501,
-    });
 
     initPluginServerLoader(createInMemoryLoader({
       'acme-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),
@@ -478,5 +472,43 @@ describe('PluginManager', () => {
     await expect(manager.reconcileActivePlugins(flakyRepo)).rejects.toThrow('transient-d1-error');
     await manager.ensureKindsActive(['kind-three'], bindings);
     expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['p3']);
+  });
+
+  test('readArchive returns stored archive bytes and filename, and validateArchive checks existing plugin upgrades automatically', async () => {
+    const v1Manifest = makeManifest({ id: 'dl-plugin', version: '1.2.3' });
+    const v1Bytes = packArchive(v1Manifest);
+    await manager.install(v1Bytes, repo, fileStore);
+
+    const downloaded = await manager.readArchive('dl-plugin', repo, fileStore);
+    expect(downloaded).not.toBeNull();
+    expect(downloaded?.filename).toBe('dl-plugin-1.2.3.flwplg');
+    expect(downloaded?.bytes).toEqual(v1Bytes);
+    expect(await manager.readArchive('missing-plugin', repo, fileStore)).toBeNull();
+
+    await saveUpstreamForTest(repo.upstreams, {
+      id: 'up_dl',
+      kind: 'acme',
+      name: 'Acme In Use',
+      enabled: true,
+      usageRefreshIntervalMinutes: 0,
+      sortOrder: 0,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      optionOverrides: {},
+      disabledPublicModelIds: [],
+      proxyFallbackList: [],
+      modelPrefix: null,
+      hue: 100,
+      config: { baseUrl: 'https://acme.example.com' },
+      state: null,
+    });
+
+    const droppedKindManifest = makeManifest({
+      id: 'dl-plugin',
+      version: '2.0.0',
+      contributions: { upstreams: [{ kind: 'other-kind', displayName: 'Other' }] },
+    });
+    const droppedKindBytes = packArchive(droppedKindManifest);
+    await expect(manager.validateArchive(droppedKindBytes, repo)).rejects.toMatchObject({ status: 409 });
   });
 });

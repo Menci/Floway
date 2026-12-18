@@ -28,7 +28,7 @@ import {
 } from '@floway-dev/gateway-plugins-shared';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-const REPO_ROOT = resolve(process.cwd());
+const REPO_ROOT = resolve(import.meta.dirname, '../../../..');
 const TSX_BIN = join(REPO_ROOT, 'tools/plugin-sdk/node_modules/.bin/tsx');
 const PLUGIN_SDK_CLI = join(REPO_ROOT, 'tools/plugin-sdk/src/cli.ts');
 

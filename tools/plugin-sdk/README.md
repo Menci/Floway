@@ -22,7 +22,7 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-
   - Generates scoped UnoCSS utilities (`web/style.css`) with `@floway-dev/web-winui/unocss-config` and `preflights: false`.
   - Inlines `.svg` and `.svg?no-inline` imports as base64 data URIs.
   - Evaluates TypeScript/JSON locale modules into `web/locales/<lang>.json`.
-  - Emits validated `manifest.json` and deterministic `fflate` ZIP archives (`<id>-<version>.flwplg`).
+  - Emits validated `manifest.json` and deterministic `fflate` ZIP archives (`<id>-<version>.flwplg`). Keep `description` in `floway.plugin.ts` very short (half a line to one line) since Floway renders `version | author | description` inline on each plugin card.
 - **Offline Archive Checker (`src/checker.ts` / `src/checker-core.ts`)**: Unpacks `.flwplg`, validates `manifest.json` and archive paths, verifies all declared files and locale JSONs exist, audits JS bundles via `scanPluginEntryModule`, runs `evaluateHostCompatSide` against `HOST_COMPAT_TABLE`, and executes patched-`sval` syntax/load verification for Cloudflare Workers compatibility.
 - **Self-Hosted SDK Distribution (`src/pack-sdk.ts`, `src/update-sdk.ts`, `src/upload.ts`, `src/compat-diff.ts`)**:
   - `pack-sdk` emits host `.d.ts` declarations, `tsconfig.json`, `host-compat.json`, bundled standalone CLI (`dist/cli.mjs`) and library (`dist/index.mjs`), templates, and `SKILL.md` into `web/app/dist/client/api/plugins/sdk/{meta.json,skill.md,tarballs/*.tgz}`.

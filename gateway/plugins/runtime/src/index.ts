@@ -5,6 +5,7 @@ export {
   parsePluginWebAssetPath,
   PluginManager,
   PluginOperationError,
+  type PluginArchiveDownload,
 } from './manager.ts';
 export {
   initPluginServerLoader,

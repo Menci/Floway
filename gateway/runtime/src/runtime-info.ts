@@ -1,16 +1,6 @@
 import type { RuntimeInfo } from '@floway-dev/gateway-contracts';
 import { getEnvOptional, getRuntimeKind } from '@floway-dev/platform';
 
-let _pluginsSupportedResolver: (() => boolean) | null = null;
-
-// Registers a deployment-level capability callback without introducing a
-// dependency from `@floway-dev/gateway-runtime` onto `@floway-dev/gateway-plugins`.
-export const initPluginsSupportedResolver = (resolver: (() => boolean) | null): void => {
-  _pluginsSupportedResolver = resolver;
-};
-
-export const isPluginsSupported = (): boolean => _pluginsSupportedResolver?.() ?? false;
-
 // Location tag for the incoming request, always non-empty and uppercase.
 // On Cloudflare the value is `request.cf.colo`; on Node it comes from the
 // operator-set `RUNTIME_LOCATION` env var and defaults to `LOCAL`. Uppercasing
@@ -31,5 +21,4 @@ export const getRuntimeLocation = (request: Request): string => {
 export const getRuntimeInfo = (request: Request): RuntimeInfo => ({
   kind: getRuntimeKind(),
   runtimeLocation: getRuntimeLocation(request),
-  pluginsSupported: isPluginsSupported(),
 });

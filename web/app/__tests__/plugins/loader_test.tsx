@@ -250,7 +250,7 @@ describe('syncWebPlugins', () => {
     );
 
     expect(screen.getByText(/Broken Vendor/)).toBeTruthy();
-    expect(screen.getByText('MISSING_HOST_SYMBOL')).toBeTruthy();
+    expect(screen.getByText('@floway-dev/web-ui#RemovedWidget')).toBeTruthy();
     expect(screen.getByText(/"endpoint": "https:\/\/broken\.example"/)).toBeTruthy();
   });
 
