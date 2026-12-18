@@ -1885,6 +1885,29 @@ const zhHansCN = {
         stackLabel: '错误详情',
         configPreview: '已保存配置（只读）',
       },
+      sdk: {
+        heading: '插件 SDK',
+        description: '下载当前 Floway 实例内置的 @floway-dev/plugin-sdk 套件，或复制面向编码 Agent 的开发提示词。',
+        unavailable: '当前构建未打包自托管插件 SDK 套件。请运行 pnpm run build:plugin-sdk 以包含该套件。',
+        meta: {
+          version: 'v{{version}}',
+          commit: '提交 {{commit}}',
+          epoch: '宿主契约纪元 {{epoch, number}}',
+          size: '{{size, bytes}}',
+        },
+        actions: {
+          download: '下载 SDK',
+          copyAgentPrompt: '复制 Agent 提示词',
+        },
+        toast: {
+          downloadPending: '正在下载 {{filename}}',
+          downloadSuccess: '已下载 {{filename}}',
+          promptCopied: '已复制 Agent 提示词到剪贴板',
+        },
+        errors: {
+          copyFailed: '无法将 Agent 提示词复制到剪贴板。',
+        },
+      },
     },
     settings: {
       account: {

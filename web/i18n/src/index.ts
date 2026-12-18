@@ -21,6 +21,7 @@ export { shellLoadingLabel } from './shell';
 export {
   createTypedTranslation,
   type CatalogTFunction,
+  type CatalogTransProps,
   type CatalogTranslationKey,
   type FlattenCatalog,
 } from './translation';

@@ -1909,6 +1909,29 @@ const en = {
         stackLabel: 'Error details',
         configPreview: 'Stored configuration (read-only)',
       },
+      sdk: {
+        heading: 'Plugin SDK',
+        description: 'Download the self-hosted @floway-dev/plugin-sdk bundle or copy an agent prompt configured for this Floway instance.',
+        unavailable: 'The self-hosted Plugin SDK bundle is not packaged in this build. Run pnpm run build:plugin-sdk to include it.',
+        meta: {
+          version: 'v{{version}}',
+          commit: 'Commit {{commit}}',
+          epoch: 'Host contract epoch {{epoch, number}}',
+          size: '{{size, bytes}}',
+        },
+        actions: {
+          download: 'Download SDK',
+          copyAgentPrompt: 'Copy Agent Prompt',
+        },
+        toast: {
+          downloadPending: 'Downloading {{filename}}',
+          downloadSuccess: 'Downloaded {{filename}}',
+          promptCopied: 'Copied agent prompt to clipboard',
+        },
+        errors: {
+          copyFailed: 'Could not copy the agent prompt to the clipboard.',
+        },
+      },
     },
     settings: {
       account: {

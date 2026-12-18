@@ -1,6 +1,6 @@
 # `@floway-dev/plugin-sdk`
 
-SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, and Vite 8 / Rolldown `.flwplg` bundler for Floway upstream plugins.
+SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway upstream plugins.
 
 ## Core Architectural Invariant
 
@@ -23,43 +23,39 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, and V
   - Inlines `.svg` and `.svg?no-inline` imports as base64 data URIs.
   - Evaluates TypeScript/JSON locale modules into `web/locales/<lang>.json`.
   - Emits validated `manifest.json` and deterministic `fflate` ZIP archives (`<id>-<version>.flwplg`).
-- **Offline Archive Checker (`src/checker.ts`)**: Unpacks `.flwplg`, validates `manifest.json` and archive paths, verifies all declared files and locale JSONs exist, audits JS bundles via `scanPluginEntryModule`, and runs `evaluateHostCompatSide` against `HOST_COMPAT_TABLE`.
+- **Offline Archive Checker (`src/checker.ts` / `src/checker-core.ts`)**: Unpacks `.flwplg`, validates `manifest.json` and archive paths, verifies all declared files and locale JSONs exist, audits JS bundles via `scanPluginEntryModule`, runs `evaluateHostCompatSide` against `HOST_COMPAT_TABLE`, and executes patched-`sval` syntax/load verification for Cloudflare Workers compatibility.
+- **Self-Hosted SDK Distribution (`src/pack-sdk.ts`, `src/update-sdk.ts`, `src/upload.ts`, `src/compat-diff.ts`)**:
+  - `pack-sdk` emits host `.d.ts` declarations, `tsconfig.json`, `host-compat.json`, bundled standalone CLI (`dist/cli.mjs`) and library (`dist/index.mjs`), templates, and `SKILL.md` into `web/app/dist/client/api/plugins/sdk/{meta.json,skill.md,tarballs/*.tgz}`.
+  - `update-sdk` fetches `meta.json` and the matching tarball from a running Floway server using `FLOWAY_URL` + `FLOWAY_ADMIN_KEY`, verifies SHA-256, installs via `pnpm install`, refreshes `.agents/skills/floway-plugin/SKILL.md`, reports breaking ABI diffs, and runs `tsc --noEmit`.
+  - `upload` validates (`--dry-run`), installs (`POST /api/plugins`), or upgrades (`PUT /api/plugins/:id`) compiled `.flwplg` archives directly from the CLI.
 - **Project Scaffolder (`src/init.ts`)**: Creates a ready-to-build plugin workspace with `.env`, `.env.example`, `.gitignore`, `floway.plugin.ts`, server and web entries, `en`/`zh-Hans` locales, `AGENTS.md`, and `.agents/skills/floway-plugin/SKILL.md`.
 
 ## CLI Usage
 
 ```bash
 # Scaffold a new plugin workspace
-floway-plugin init ./my-plugin [--id acme.my-plugin] [--name "My Plugin"] [--version 0.1.0] [--kind my-plugin] [--display-name "My Plugin"] [--force]
+floway-plugin init ./my-plugin [--id acme.my-plugin] [--name "My Plugin"] [--version 0.1.0] [--kind my-plugin] [--display-name "My Plugin"] [--sdk-tarball <spec>] [--force]
 
 # Build from floway.plugin.ts
 floway-plugin build [--config ./floway.plugin.ts] [--out ./dist]
 
-# Package one or all of Floway's 8 built-in upstreams as .flwplg archives
+# Package one or all of Floway's 8 built-in upstreams as .flwplg archives (in-repo)
 floway-plugin build --builtin <azure|chatgpt|claude-code|copilot|custom|kimi-code|ollama|vertex|all> [--out ./dist/plugins]
 
 # Check a compiled .flwplg archive offline
 floway-plugin check ./dist/my-plugin-0.1.0.flwplg
 
-# Regenerate or check host-compat.generated.ts
+# Update SDK tarball from a running Floway instance
+floway-plugin update-sdk [--url <url>] [--admin-key <key>] [--force] [--skip-typecheck]
+
+# Validate, install, or upgrade a compiled .flwplg archive on a running Floway instance
+floway-plugin upload [./dist/my-plugin-0.1.0.flwplg] [--dry-run] [--upgrade] [--id <pluginId>] [--url <url>] [--admin-key <key>]
+
+# Regenerate or check host-compat.generated.ts (in-repo)
 floway-plugin generate-host-compat [--check] [--out <path>]
-```
 
-## Programmatic API
-
-```ts
-import {
-  auditPluginBundleJs,
-  b2FactoryPlugin,
-  buildPluginArchive,
-  checkPluginArchive,
-  defineFlowayPlugin,
-  generateHostCompatTable,
-  initPluginProject,
-  syncHostCompatFile,
-  type PluginContext,
-  type PluginModule,
-} from '@floway-dev/plugin-sdk';
+# Pack the self-hosted SDK distribution bundle (in-repo)
+floway-plugin pack-sdk [--out <dir>] [--commit <sha>]
 ```
 
 See [SKILL.md](./SKILL.md) for the complete plugin authoring guide.

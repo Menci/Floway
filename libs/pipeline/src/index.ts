@@ -25,6 +25,8 @@ export type {
   Pipeline,
   RequiredSlot,
   Space,
+  Step,
+  Tail,
   TypedKeySpec,
 } from './core/spec.ts';
 export {

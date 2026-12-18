@@ -1,11 +1,8 @@
 import Sval from 'sval';
 
-import { HOST_SERVER_IMPORT } from './host-modules.ts';
 import type { PluginServerLoader, PluginServerLoadInput, ServerPluginModule } from './server-loader.ts';
 import { instantiatePluginFactory } from '@floway-dev/gateway-plugins-shared';
 import type { AnyUpstreamControlPlaneRegistration } from '@floway-dev/upstream-control-plane';
-
-export { HOST_SERVER_IMPORT };
 
 // Cloudflare Workers caps each isolate at 128 MB of memory; bounding active
 // interpreted plugins keeps parsed ASTs and closures within budget.

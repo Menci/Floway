@@ -49,3 +49,8 @@ export {
   type PluginUpstreamContribution,
   type PluginWebEntry,
 } from './manifest.ts';
+export {
+  isValidPluginSdkTarballFilename,
+  parsePluginSdkMeta,
+  type PluginSdkMeta,
+} from './sdk-meta.ts';

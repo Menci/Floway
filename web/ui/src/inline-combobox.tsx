@@ -1,6 +1,6 @@
-import type { SlotRenderFunction } from '@fluentui/react-components';
+import type { ComboboxProps as FluentComboboxProps, SlotRenderFunction } from '@fluentui/react-components';
 import { forwardRef } from 'react';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ForwardRefExoticComponent, PropsWithoutRef, RefAttributes } from 'react';
 
 import { listboxRenderer, LISTBOX_POSITIONING } from './fluent-form-controls';
 import { fluentComponents } from '@floway-dev/web-winui';
@@ -65,7 +65,12 @@ const useStyles = makeStyles({
   },
 });
 
-export const InlineCombobox = forwardRef<HTMLInputElement, Omit<ComponentProps<typeof Combobox>, 'appearance' | 'clearable' | 'clearIcon' | 'expandIcon' | 'input' | 'listbox' | 'root' | 'value'> & { emptyMessage: string; value: string }>(
+export type InlineComboboxProps = Omit<
+  FluentComboboxProps,
+  'appearance' | 'clearable' | 'clearIcon' | 'expandIcon' | 'input' | 'listbox' | 'root' | 'value'
+> & { emptyMessage: string; value: string };
+
+export const InlineCombobox: ForwardRefExoticComponent<PropsWithoutRef<InlineComboboxProps> & RefAttributes<HTMLInputElement>> = forwardRef<HTMLInputElement, InlineComboboxProps>(
   ({ className, emptyMessage, positioning, value, ...props }, ref) => {
     const styles = useStyles();
     const renderRoot: SlotRenderFunction<ComponentProps<'div'>> = (Component, rootProps) => <Component {...rootProps}>

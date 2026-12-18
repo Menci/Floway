@@ -1,5 +1,7 @@
 import {
+  ArrowDownloadRegular,
   ArrowUploadRegular,
+  CopyRegular,
   DeleteRegular,
   PuzzlePiece24Regular,
 } from '@fluentui/react-icons';
@@ -22,12 +24,14 @@ import {
   type PluginDiagnosticItem,
   type PluginOverallStatus,
   type PluginRuntimeReport,
+  type PluginSdkMeta,
   type PluginServerStatus,
   type PluginWebStatus,
 } from '@floway-dev/gateway-plugins-shared';
-import { errorMessage } from '@floway-dev/web-lib';
+import { errorMessage, errorMessageFromPayload } from '@floway-dev/web-lib';
 import {
   ConfirmDialog,
+  copyToClipboard,
   EmptyStateLine,
   OutcomeMessageBar,
   PageHeader,
@@ -68,6 +72,7 @@ type PluginMutation =
 interface LoaderData {
   readonly supported: boolean | null;
   readonly plugins: readonly PluginRuntimeReport[] | null;
+  readonly sdkMeta: PluginSdkMeta | null;
   readonly error: string | null;
 }
 
@@ -87,25 +92,95 @@ const archiveUploadOptions = (bytes: ArrayBuffer) => ({
   init: { body: bytes },
 });
 
-const loadPageData = async (signal?: AbortSignal): Promise<LoaderData> => {
-  const result = await callApi(() => api.api.plugins.$get(undefined, abortOptions(signal)));
-  if (result.error) {
+const buildPluginSdkAgentPrompt = (origin: string, sdkMeta: PluginSdkMeta): string => {
+  const baseUrl = origin.replace(/\/+$/, '');
+  const metaUrl = `${baseUrl}/api/plugins/sdk/meta.json`;
+  const skillUrl = `${baseUrl}/api/plugins/sdk/skill.md`;
+  const tarballUrl = `${baseUrl}/api/plugins/sdk/tarballs/${encodeURIComponent(sdkMeta.filename)}`;
+  const shortCommit = sdkMeta.commit.slice(0, 8);
+
+  return [
+    `Build a Floway .flwplg plugin targeting ${baseUrl} using the self-hosted @floway-dev/plugin-sdk (v${sdkMeta.version}, commit ${shortCommit}, host contract epoch ${sdkMeta.hostContractEpoch}, sha256 ${sdkMeta.sha256}).`,
+    '',
+    'SDK endpoints (all require the x-floway-admin-key header):',
+    `- Metadata: ${metaUrl}`,
+    `- Skill guide: ${skillUrl}`,
+    `- SDK tarball: ${tarballUrl}`,
+    '',
+    '1. Configure .env (never commit .env):',
+    '```dotenv',
+    `FLOWAY_URL=${baseUrl}`,
+    'FLOWAY_ADMIN_KEY=<your-floway-admin-key>',
+    '```',
+    '',
+    '2. Download the SDK tarball and skill.md:',
+    '```bash',
+    'source .env',
+    'mkdir -p .floway',
+    `curl -fsSL -H "x-floway-admin-key: $FLOWAY_ADMIN_KEY" "${tarballUrl}" -o ".floway/${sdkMeta.filename}"`,
+    `curl -fsSL -H "x-floway-admin-key: $FLOWAY_ADMIN_KEY" "${skillUrl}" -o "SKILL.md"`,
+    '```',
+    '',
+    '3. Read SKILL.md, install the local SDK tarball, and scaffold the plugin workspace:',
+    '```bash',
+    'pnpm init',
+    `pnpm add -D "file:./.floway/${sdkMeta.filename}" typescript --ignore-scripts`,
+    `pnpm exec floway-plugin init . --sdk-tarball "file:./.floway/${sdkMeta.filename}" --force`,
+    'pnpm install --ignore-scripts',
+    '```',
+    '',
+    '4. Build, validate, and upload the .flwplg archive:',
+    '```bash',
+    'pnpm exec floway-plugin build',
+    'pnpm exec floway-plugin check ./dist/<plugin-id>-<version>.flwplg',
+    'pnpm exec floway-plugin upload --dry-run',
+    'pnpm exec floway-plugin upload',
+    '```',
+    '(Pass --upgrade to floway-plugin upload when upgrading an installed plugin.)',
+    '',
+    '5. Whenever this Floway instance upgrades, sync the SDK and SKILL.md:',
+    '```bash',
+    'pnpm exec floway-plugin update-sdk',
+    '```',
+  ].join('\n');
+};
+
+const fetchPageData = async (
+  signal?: AbortSignal,
+): Promise<{ readonly loaderData: LoaderData; readonly sdkLoadFailed: boolean }> => {
+  const options = abortOptions(signal);
+  const [pluginsResult, sdkResult] = await Promise.all([
+    callApi(() => api.api.plugins.$get(undefined, options)),
+    callApi(() => api.api.plugins.sdk['meta.json'].$get(undefined, options)),
+  ]);
+  const sdkMeta = sdkResult.error ? null : sdkResult.data;
+  const sdkLoadFailed = sdkResult.error !== undefined && sdkResult.error.status !== 404;
+  const sdkError = sdkLoadFailed ? sdkResult.error.message : null;
+  if (pluginsResult.error) {
     return {
-      supported: null,
-      plugins: null,
-      error: result.error.message,
+      loaderData: {
+        supported: null,
+        plugins: null,
+        sdkMeta,
+        error: pluginsResult.error.message,
+      },
+      sdkLoadFailed,
     };
   }
   return {
-    supported: result.data.supported,
-    plugins: result.data.plugins,
-    error: null,
+    loaderData: {
+      supported: pluginsResult.data.supported,
+      plugins: pluginsResult.data.plugins,
+      sdkMeta,
+      error: sdkError,
+    },
+    sdkLoadFailed,
   };
 };
 
 export async function clientLoader(): Promise<LoaderData> {
   await requireDashboardAdmin();
-  return await loadPageData();
+  return (await fetchPageData()).loaderData;
 }
 
 export const shouldRevalidate = revalidateOnPathnameChange;
@@ -179,16 +254,18 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
   const [actionError, setActionError] = useState<string | null>(null);
   const [stagedUpload, setStagedUpload] = useState<StagedUpload | null>(null);
   const [mutation, setMutation] = useState<PluginMutation | null>(null);
+  const [downloadingSdk, setDownloadingSdk] = useState(false);
   const [uninstallError, setUninstallError] = useState<string | null>(null);
   const uninstallDialog = useDialogInvocation<PluginRuntimeReport>();
   const installInputRef = useRef<HTMLInputElement>(null);
 
   const reload = useCallback(async (signal: AbortSignal) => {
-    const next = await loadPageData(signal);
+    const { loaderData: next, sdkLoadFailed } = await fetchPageData(signal);
     if (signal.aborted) return;
     setData(current => ({
       supported: next.supported ?? current.supported,
       plugins: next.plugins ?? current.plugins,
+      sdkMeta: sdkLoadFailed ? current.sdkMeta : next.sdkMeta,
       error: next.error,
     }));
   }, []);
@@ -231,6 +308,58 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
   const handleRefresh = async () => {
     setActionError(null);
     await syncAndRefresh();
+  };
+
+  const handleDownloadSdk = async (sdkMeta: PluginSdkMeta) => {
+    if (downloadingSdk) return;
+    const { filename } = sdkMeta;
+    setDownloadingSdk(true);
+    setActionError(null);
+    const handle = toasts.start(t('plugins.sdk.toast.downloadPending', { filename }));
+    try {
+      const response = await api.api.plugins.sdk.tarballs[':filename'].$get({ param: { filename } });
+      if (!response.ok) {
+        let message = `HTTP ${response.status}`;
+        try {
+          const payload: unknown = await response.json();
+          const parsed = errorMessageFromPayload(payload);
+          if (parsed) message = parsed;
+        } catch {
+          // Non-JSON error responses fall back to the HTTP status.
+        }
+        handle.settle();
+        setActionError(message);
+        return;
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      handle.succeed(t('plugins.sdk.toast.downloadSuccess', { filename }));
+    } catch (error) {
+      handle.settle();
+      setActionError(errorMessage(error));
+    } finally {
+      setDownloadingSdk(false);
+    }
+  };
+
+  const handleCopyAgentPrompt = async (sdkMeta: PluginSdkMeta) => {
+    setActionError(null);
+    const prompt = buildPluginSdkAgentPrompt(window.location.origin, sdkMeta);
+    if (!(await copyToClipboard(prompt))) {
+      setActionError(t('plugins.sdk.errors.copyFailed'));
+      return;
+    }
+    toasts.succeed(t('plugins.sdk.toast.promptCopied'));
   };
 
   const handleInstallFileSelect = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -486,6 +615,17 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
             })}
           </div>
         )}
+
+        <div className={SETTINGS_SECTION_HEADER_CLASS}>
+          <SectionHeader level={4} title={t('plugins.sdk.heading')} />
+        </div>
+
+        <PluginSdkPanel
+          downloading={downloadingSdk}
+          onCopyPrompt={sdkMeta => void handleCopyAgentPrompt(sdkMeta)}
+          onDownload={sdkMeta => void handleDownloadSdk(sdkMeta)}
+          sdkMeta={data.sdkMeta}
+        />
       </div>
 
       <input
@@ -515,6 +655,73 @@ export default function DashboardAdminPlugins({ loaderData }: Route.ComponentPro
         />
       )}
     </section>
+  );
+}
+
+function PluginSdkPanel({
+  downloading,
+  onCopyPrompt,
+  onDownload,
+  sdkMeta,
+}: {
+  downloading: boolean;
+  onCopyPrompt: (sdkMeta: PluginSdkMeta) => void;
+  onDownload: (sdkMeta: PluginSdkMeta) => void;
+  sdkMeta: PluginSdkMeta | null;
+}) {
+  const { t } = useTranslation();
+
+  if (sdkMeta === null) {
+    return (
+      <Panel data-plugin-sdk-panel="">
+        <EmptyStateLine>{t('plugins.sdk.unavailable')}</EmptyStateLine>
+      </Panel>
+    );
+  }
+
+  const shortCommit = sdkMeta.commit.slice(0, 8);
+
+  return (
+    <Panel className="grid gap-3" data-plugin-sdk-panel="">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-1 min-w-0">
+          <Text size={300} className="text-fui-fg2">
+            {t('plugins.sdk.description')}
+          </Text>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Text font="monospace" size={200} className="text-fui-fg2">
+              {t('plugins.sdk.meta.version', { version: sdkMeta.version })}
+            </Text>
+            <Text size={200} className="text-fui-fg2">
+              {t('plugins.sdk.meta.commit', { commit: shortCommit })}
+            </Text>
+            <Text size={200} className="text-fui-fg2">
+              {t('plugins.sdk.meta.epoch', { epoch: sdkMeta.hostContractEpoch })}
+            </Text>
+            <Text size={200} className="text-fui-fg2">
+              {t('plugins.sdk.meta.size', { size: sdkMeta.sizeBytes })}
+            </Text>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            icon={<CopyRegular />}
+            onClick={() => onCopyPrompt(sdkMeta)}
+          >
+            {t('plugins.sdk.actions.copyAgentPrompt')}
+          </Button>
+          <Button
+            appearance="primary"
+            disabledFocusable={downloading}
+            icon={downloading ? <Spinner size="tiny" /> : <ArrowDownloadRegular />}
+            onClick={() => onDownload(sdkMeta)}
+          >
+            {t('plugins.sdk.actions.download')}
+          </Button>
+        </div>
+      </div>
+    </Panel>
   );
 }
 

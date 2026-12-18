@@ -31,6 +31,8 @@ jobs:
       # validates the emitted browser graph.
       - name: Build web
         run: pnpm run build:web
+      - name: Build plugin SDK bundle
+        run: pnpm run build:plugin-sdk
 
   # Type checking resolves each package's dependencies from their `src` through
   # the workspace export maps — no tsconfig `references`, no build step — so a

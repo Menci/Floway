@@ -65,7 +65,46 @@ jobs:
           file: docker/Dockerfile
           target: server
           platforms: linux/amd64,linux/arm64
+          build-args: |
+            FLOWAY_COMMIT=${{ github.sha }}
           push: true
           tags: ${{ env.TAGS }}
           cache-from: type=gha,scope=server
           cache-to: type=gha,scope=server,mode=max
+
+  plugin-sdk:
+    if: github.event_name != 'schedule'
+    permissions:
+      contents: write
+    name: plugin-sdk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
+      - name: Build plugin SDK bundle
+        run: FLOWAY_COMMIT="${{ github.sha }}" pnpm run build:plugin-sdk
+      - name: Publish plugin SDK release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SDK_DIR="web/app/dist/client/api/plugins/sdk"
+          TARBALL_NAME="$(node -p "JSON.parse(require('fs').readFileSync('${SDK_DIR}/meta.json','utf8')).filename")"
+          VERSION="$(node -p "JSON.parse(require('fs').readFileSync('${SDK_DIR}/meta.json','utf8')).version")"
+          SHA256="$(node -p "JSON.parse(require('fs').readFileSync('${SDK_DIR}/meta.json','utf8')).sha256")"
+          cp "${SDK_DIR}/tarballs/${TARBALL_NAME}" "${SDK_DIR}/floway-plugin-sdk-latest.tgz"
+          NOTES="Self-hosted \`@floway-dev/plugin-sdk\` bundle for commit \`${GITHUB_SHA}\`.\n\n- Version: \`${VERSION}\`\n- Tarball: \`${TARBALL_NAME}\`\n- SHA-256: \`${SHA256}\`"
+          if gh release view sdk-latest >/dev/null 2>&1; then
+            gh release delete sdk-latest --yes --cleanup-tag
+          fi
+          gh release create sdk-latest \
+            "${SDK_DIR}/tarballs/${TARBALL_NAME}" \
+            "${SDK_DIR}/floway-plugin-sdk-latest.tgz" \
+            "${SDK_DIR}/meta.json" \
+            "${SDK_DIR}/skill.md" \
+            --target "${GITHUB_SHA}" \
+            --prerelease \
+            --title "Floway Plugin SDK (${VERSION})" \
+            --notes "$(printf '%b' "$NOTES")"

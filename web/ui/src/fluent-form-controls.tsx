@@ -1,7 +1,23 @@
-import type { ListboxProps } from '@fluentui/react-components';
+import type {
+  CheckboxProps as FluentCheckboxProps,
+  ComboboxProps as FluentComboboxProps,
+  DropdownProps as FluentDropdownProps,
+  ListboxProps,
+  SwitchProps as FluentSwitchProps,
+  TextareaProps as FluentTextareaProps,
+} from '@fluentui/react-components';
 import { ChevronDown12Regular } from '@fluentui/react-icons';
 import { Children, createElement, forwardRef } from 'react';
-import type { ComponentProps, ElementType, MouseEvent, ReactNode, Ref } from 'react';
+import type {
+  ComponentProps,
+  ElementType,
+  ForwardRefExoticComponent,
+  MouseEvent,
+  PropsWithoutRef,
+  ReactNode,
+  Ref,
+  RefAttributes,
+} from 'react';
 
 import { FieldClearIcon } from './field-clear-icon';
 import { useScrollAreaHost } from './scroll-area';
@@ -181,7 +197,13 @@ export const Input = forwardRef<HTMLInputElement, ComponentProps<typeof FluentIn
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L358-L359
 // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-combobox/library/src/components/Combobox/useCombobox.tsx#L216
 // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-combobox/library/src/components/Dropdown/useDropdown.tsx#L165
-export const Combobox = forwardRef<HTMLInputElement, Omit<ComponentProps<typeof FluentCombobox>, 'appearance' | 'listbox'> & ListWidthProp & EmptyMessageProp & ReadOnlyProp & ClearActionProp>(
+export type ComboboxProps = Omit<FluentComboboxProps, 'appearance' | 'listbox'>
+  & ListWidthProp
+  & EmptyMessageProp
+  & ReadOnlyProp
+  & ClearActionProp;
+
+export const Combobox: ForwardRefExoticComponent<PropsWithoutRef<ComboboxProps> & RefAttributes<HTMLInputElement>> = forwardRef<HTMLInputElement, ComboboxProps>(
   ({ className, clearAction, emptyMessage, expandIcon, listWidth, onOptionSelect, positioning, readOnly, ...props }, ref) => (
     <FluentCombobox
       {...props}
@@ -212,7 +234,12 @@ export const Combobox = forwardRef<HTMLInputElement, Omit<ComponentProps<typeof 
   ),
 );
 
-export const Dropdown = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof FluentDropdown>, 'appearance' | 'listbox'> & ListWidthProp & EmptyMessageProp & ReadOnlyProp>(
+export type DropdownProps = Omit<FluentDropdownProps, 'appearance' | 'listbox'>
+  & ListWidthProp
+  & EmptyMessageProp
+  & ReadOnlyProp;
+
+export const Dropdown: ForwardRefExoticComponent<PropsWithoutRef<DropdownProps> & RefAttributes<HTMLButtonElement>> = forwardRef<HTMLButtonElement, DropdownProps>(
   ({ className, emptyMessage, expandIcon, listWidth, onOptionSelect, positioning, readOnly, ...props }, ref) => (
     <FluentDropdown
       {...props}
@@ -246,7 +273,9 @@ export const refuseToggle = (event: MouseEvent<HTMLInputElement>) => event.preve
 // at all.
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/CheckBox_themeresources.xaml#L270-L271
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/CheckBox_themeresources.xaml#L294
-export const Checkbox = forwardRef<HTMLInputElement, Omit<ComponentProps<typeof FluentCheckbox>, 'shape' | 'size'> & ReadOnlyProp>(
+export type CheckboxProps = Omit<FluentCheckboxProps, 'shape' | 'size'> & ReadOnlyProp;
+
+export const Checkbox: ForwardRefExoticComponent<PropsWithoutRef<CheckboxProps> & RefAttributes<HTMLInputElement>> = forwardRef<HTMLInputElement, CheckboxProps>(
   ({ input, onChange, readOnly, ...props }, ref) => (
     <FluentCheckbox
       {...props}
@@ -258,7 +287,9 @@ export const Checkbox = forwardRef<HTMLInputElement, Omit<ComponentProps<typeof 
   ),
 );
 
-export const Switch = forwardRef<HTMLInputElement, ComponentProps<typeof FluentSwitch> & ReadOnlyProp>(
+export type SwitchProps = FluentSwitchProps & ReadOnlyProp;
+
+export const Switch: ForwardRefExoticComponent<PropsWithoutRef<SwitchProps> & RefAttributes<HTMLInputElement>> = forwardRef<HTMLInputElement, SwitchProps>(
   ({ input, onChange, readOnly, ...props }, ref) => (
     <FluentSwitch
       {...props}
@@ -277,7 +308,9 @@ export const Switch = forwardRef<HTMLInputElement, ComponentProps<typeof FluentS
 // with rows.
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/TextBox_themeresources.xaml#L336-L337
 // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-textarea/library/src/components/Textarea/useTextareaStyles.styles.ts#L204-L217
-export const Textarea = forwardRef<HTMLTextAreaElement, Omit<ComponentProps<typeof FluentTextarea>, 'resize'>>(
+export type TextareaProps = Omit<FluentTextareaProps, 'resize'>;
+
+export const Textarea: ForwardRefExoticComponent<PropsWithoutRef<TextareaProps> & RefAttributes<HTMLTextAreaElement>> = forwardRef<HTMLTextAreaElement, TextareaProps>(
   ({ className, ...props }, ref) => (
     <FluentTextarea {...props} className={mergeClasses(className, MIN_WIDTH_CLASS)} ref={ref} />
   ),

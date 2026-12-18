@@ -11,6 +11,10 @@ Plugins ALWAYS adapt to the host; the host may freely break plugin compatibility
 - Keep all server and web code runtime-independent (Web Standard APIs + whitelisted Floway host modules only; never import `node:*` or `cloudflare:*`).
 - Keep `src/web/locales/en.ts` and `src/web/locales/zh-Hans.ts` structurally aligned.
 - Never commit `.env` (keep connection placeholders in `.env.example`).
-- Build and verify before uploading:
+- Keep `@floway-dev/plugin-sdk` synced with your target Floway server via `pnpm run update-sdk` whenever the host upgrades.
+- Verify and deploy with:
+  - `pnpm run typecheck`
   - `pnpm run build`
   - `pnpm run check`
+  - `pnpm run upload:dry-run`
+  - `pnpm run upload` (or `pnpm run upload:upgrade` for an existing plugin)

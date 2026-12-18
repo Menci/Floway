@@ -26,6 +26,12 @@ COPY web ./web
 RUN pnpm install --frozen-lockfile --ignore-scripts --filter @floway-dev/web...
 RUN pnpm run build:web
 
+FROM web-build AS sdk-build
+ARG FLOWAY_COMMIT=00000000
+COPY tools/plugin-sdk ./tools/plugin-sdk
+RUN pnpm install --frozen-lockfile --ignore-scripts --filter @floway-dev/plugin-sdk... --filter @floway-dev/web...
+RUN FLOWAY_COMMIT="$FLOWAY_COMMIT" pnpm run build:plugin-sdk
+
 FROM node:${NODE_VERSION}-trixie-slim AS server
 WORKDIR /app
 
@@ -50,6 +56,7 @@ COPY platforms/node ./platforms/node
 # script (sharp 0.33+ ships prebuilts through optional deps).
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts --filter @floway-dev/platform-node...
 COPY --from=web-build /app/web/app/dist/client ./web/app/dist/client
+COPY --from=sdk-build /app/web/app/dist/client/api/plugins/sdk ./web/app/dist/client/api/plugins/sdk
 # The former nginx dashboard image exposed the repository license at /LICENSE.
 # Keep that public path while the Node static handler owns the web bundle.
 COPY LICENSE ./web/app/dist/client/LICENSE

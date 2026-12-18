@@ -23,6 +23,7 @@
     "@floway-dev/gateway-contracts": "workspace:*",
     "@floway-dev/gateway-dump": "workspace:*",
     "@floway-dev/gateway-plugins": "workspace:*",
+    "@floway-dev/gateway-plugins-shared": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/gateway-runtime": "workspace:*",
     "@floway-dev/gateway-web-search": "workspace:*",
@@ -40,7 +41,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@floway-dev/gateway-plugins-shared": "workspace:*",
     "@floway-dev/test-utils": "workspace:*"
   }
 }

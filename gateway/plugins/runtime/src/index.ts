@@ -1,3 +1,4 @@
+export { HOST_SERVER_IMPORT } from './host-modules.ts';
 export {
   getPluginManager,
   initPluginManager,

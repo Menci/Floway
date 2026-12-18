@@ -7,6 +7,10 @@ import {
   type PluginManager,
 } from '@floway-dev/gateway-plugins';
 import {
+  isValidPluginSdkTarballFilename,
+  parsePluginSdkMeta,
+} from '@floway-dev/gateway-plugins-shared';
+import {
   adminDirectAuthMiddleware,
   gatewayRuntimeBindingsFromContext,
   isPluginsSupported,
@@ -82,13 +86,60 @@ const handlePluginOp = async <T extends Response>(
 };
 
 // Mounted at `/api/plugins` behind `controlPlaneAuthMiddleware`.
-// Web runtime discovery and asset reads are open to every authenticated user;
-// plugin management operations require direct admin authentication.
+// Web runtime discovery and plugin web asset reads are open to every authenticated
+// user; SDK distribution and plugin management routes require direct admin authentication.
 export const createPluginRoutes = (pluginManager: PluginManager) =>
   new Hono<{ Variables: AuthVars }>()
     .get('/web-runtime', async c => {
       const { repo } = gatewayRuntimeBindingsFromContext(c);
       return c.json(await pluginManager.getWebRuntimeResponse(repo), 200);
+    })
+    .get('/sdk/meta.json', adminDirectAuthMiddleware, async c => {
+      const { pluginSdkAssets } = gatewayRuntimeBindingsFromContext(c);
+      const bytes = await pluginSdkAssets?.readAsset('meta.json');
+      if (bytes === null || bytes === undefined) {
+        return c.json({ error: 'Plugin SDK is not available in this deployment.' }, 404);
+      }
+      const meta = parsePluginSdkMeta(JSON.parse(new TextDecoder().decode(bytes)));
+      return c.json(meta, 200, {
+        'cache-control': 'no-cache',
+        'x-content-type-options': 'nosniff',
+      });
+    })
+    .get('/sdk/skill.md', adminDirectAuthMiddleware, async c => {
+      const { pluginSdkAssets } = gatewayRuntimeBindingsFromContext(c);
+      const bytes = await pluginSdkAssets?.readAsset('skill.md');
+      if (bytes === null || bytes === undefined) {
+        return c.json({ error: 'Plugin SDK skill guide is not available in this deployment.' }, 404);
+      }
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          'content-type': 'text/markdown; charset=utf-8',
+          'cache-control': 'no-cache',
+          'x-content-type-options': 'nosniff',
+        },
+      });
+    })
+    .get('/sdk/tarballs/:filename', adminDirectAuthMiddleware, async c => {
+      const filename = c.req.param('filename');
+      if (!isValidPluginSdkTarballFilename(filename)) {
+        return c.json({ error: 'Invalid plugin SDK tarball filename.' }, 400);
+      }
+      const { pluginSdkAssets } = gatewayRuntimeBindingsFromContext(c);
+      const bytes = await pluginSdkAssets?.readAsset(`tarballs/${filename}`);
+      if (bytes === null || bytes === undefined) {
+        return c.json({ error: 'Plugin SDK tarball not found.' }, 404);
+      }
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          'content-type': 'application/gzip',
+          'content-disposition': `attachment; filename="${filename}"`,
+          'cache-control': 'private, max-age=31536000, immutable',
+          'x-content-type-options': 'nosniff',
+        },
+      });
     })
     .get('/:id/:sha256/assets/*', async c => {
       const id = c.req.param('id');

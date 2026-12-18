@@ -64,6 +64,7 @@ export interface InitPluginOptions {
   readonly version?: string;
   readonly kind?: string;
   readonly displayName?: string;
+  readonly sdkTarball?: string;
   readonly force?: boolean;
 }
 
@@ -94,12 +95,18 @@ export const initPluginProject = (
   pluginUpstreamContributionSchema.parse({ kind: upstreamKind, displayName });
   const pascalKind = toPascalIdentifier(upstreamKind);
 
+  const rawSdkTarball = options.sdkTarball?.trim();
+  const sdkDependency = rawSdkTarball && rawSdkTarball.length > 0
+    ? (/^(?:file:|https?:\/\/)/.test(rawSdkTarball) ? rawSdkTarball : `file:${rawSdkTarball}`)
+    : 'file:./.floway/floway-plugin-sdk.tgz';
+
   const vars: Record<string, string> = {
     displayName,
     packageName,
     pascalKind,
     pluginId,
     pluginName,
+    sdkDependency,
     upstreamKind,
     version,
   };

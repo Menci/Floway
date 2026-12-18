@@ -1,6 +1,6 @@
 ---
 name: floway-plugin
-description: Build, validate, and deploy Floway `.flwplg` upstream plugins with `@floway-dev/plugin-sdk`. Covers the factory module contract (`export default (__flowayImport) => ({ setup })`), whitelisted host modules, CSS/SVG/locale bundling, ABI compatibility checks, and live deployment via `/api/plugins`.
+description: Build, validate, update SDK versions, and deploy Floway `.flwplg` upstream plugins with `@floway-dev/plugin-sdk`. Covers the self-hosted SDK tarball workflow, factory module contract (`export default (__flowayImport) => ({ setup })`), whitelisted host modules, CSS/SVG/locale bundling, ABI compatibility checks, and live deployment via `/api/plugins`.
 ---
 
 # Floway Plugin Development Skill
@@ -10,8 +10,43 @@ description: Build, validate, and deploy Floway `.flwplg` upstream plugins with 
 > **Plugins ALWAYS adapt to the host; the host may freely break plugin compatibility at any time without backwards-compatibility shims.**
 
 - Floway never maintains backwards-compatibility shims or legacy plugin adapters.
-- When Floway bumps `HOST_CONTRACT_EPOCH` or changes exported symbol signatures in `HOST_COMPAT_TABLE`, plugin authors update and rebuild their `.flwplg` archive against the target Floway host.
-- Every `.flwplg` manifest records exact per-symbol TypeScript ABI fingerprints (`hostCompat.server` and `hostCompat.web`) for every host symbol the plugin actually imports so the host can diagnose drift or missing symbols precisely.
+- When Floway bumps `HOST_CONTRACT_EPOCH` or changes exported symbol signatures in `HOST_COMPAT_TABLE`, plugin authors run `floway-plugin update-sdk`, adapt to any TypeScript/ABI diagnostics, rebuild, and upload the updated `.flwplg` archive.
+- Every `.flwplg` manifest records exact per-symbol TypeScript ABI fingerprints (`hostCompat.server` and `hostCompat.web`) for every host symbol the plugin actually imports so both the CLI checker and the running Floway host diagnose drift or missing symbols precisely.
+
+## Self-Hosted SDK Bootstrap
+
+Floway does not publish `@floway-dev/plugin-sdk` to npm. Every Floway server hosts its own matching SDK bundle (types, CLI, templates, `SKILL.md`, and `host-compat.json`) behind admin authentication:
+
+- `GET /api/plugins/sdk/meta.json` — version, commit, SHA-256, tarball filename, `hostContractEpoch`
+- `GET /api/plugins/sdk/skill.md` — this skill guide for the running Floway version
+- `GET /api/plugins/sdk/tarballs/<filename>` — self-contained `@floway-dev/plugin-sdk` `.tgz` tarball
+
+Bootstrap a brand-new plugin workspace against a running Floway instance:
+
+```bash
+mkdir -p my-upstream-plugin/.floway && cd my-upstream-plugin
+export FLOWAY_URL="http://127.0.0.1:8788"
+export FLOWAY_ADMIN_KEY="your-admin-key"
+
+# 1. Fetch metadata and download the matching SDK tarball
+TARBALL="$(curl -fsS -H "x-floway-admin-key: $FLOWAY_ADMIN_KEY" "$FLOWAY_URL/api/plugins/sdk/meta.json" | node -e "const m=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(m.filename)")"
+curl -fsS -H "x-floway-admin-key: $FLOWAY_ADMIN_KEY" \
+  "$FLOWAY_URL/api/plugins/sdk/tarballs/$TARBALL" \
+  -o ".floway/$TARBALL"
+
+# 2. Install the SDK tarball and scaffold the workspace
+pnpm init
+pnpm add -D "file:./.floway/$TARBALL" typescript --ignore-scripts
+pnpm exec floway-plugin init . --sdk-tarball "file:./.floway/$TARBALL" --force
+pnpm install --ignore-scripts
+```
+
+Configure `.env` (never commit `.env`; keep `.env.example` committed):
+
+```dotenv
+FLOWAY_URL=http://127.0.0.1:8788
+FLOWAY_ADMIN_KEY=your-admin-key
+```
 
 ## Factory Module Runtime Contract
 
@@ -30,6 +65,7 @@ export default (__flowayImport) => {
 - **Web Standard APIs only**: plugins must never import `node:*` or `cloudflare:*` builtins. Use `fetch`, `crypto`, `URL`, `TextEncoder`, `ReadableStream`, and whitelisted host modules.
 - **Private third-party dependencies** (such as `uuid`, `oauth4webapi`, `@noble/hashes`, or `@fluentui/react-icons`) are bundled directly into the plugin side chunk using runtime-agnostic ESM conditions (`worker`, `browser`, `module`, `import`, `default`).
 - **Non-whitelisted `@floway-dev/*` imports** are rejected at build time.
+- **TypeScript config**: `tsconfig.json` extends `@floway-dev/plugin-sdk/tsconfig.json`, which maps every whitelisted host package to the emitted `.d.ts` declarations bundled inside the SDK tarball.
 
 ## Whitelisted Host Modules
 
@@ -117,52 +153,42 @@ export default defineFlowayPlugin({
 
 ```bash
 # Scaffold a new plugin workspace
-floway-plugin init ./my-upstream-plugin [--id acme.my-upstream] [--name "Acme Upstream"] [--version 0.1.0] [--kind acme-ai] [--display-name "Acme AI"] [--force]
+floway-plugin init ./my-upstream-plugin [--id acme.my-upstream] [--name "Acme Upstream"] [--version 0.1.0] [--kind acme-ai] [--display-name "Acme AI"] [--sdk-tarball <spec>] [--force]
+
+# Update @floway-dev/plugin-sdk from your running Floway server (.env: FLOWAY_URL + FLOWAY_ADMIN_KEY)
+# Downloads + verifies SHA-256, updates package.json, runs pnpm install, syncs SKILL.md,
+# prints breaking host ABI diff, and runs tsc --noEmit.
+floway-plugin update-sdk [--url <url>] [--admin-key <key>] [--force] [--skip-typecheck]
 
 # Build .flwplg archive from floway.plugin.ts
 floway-plugin build [--config ./floway.plugin.ts] [--out ./dist]
 
-# Build one or all Floway built-in upstreams as .flwplg archives (inside the Floway repo)
-floway-plugin build --builtin <vendor|all> [--out ./dist/plugins]
-
-# Validate a .flwplg archive offline against the host ABI table
+# Validate a .flwplg archive offline (syntax audit, ABI table, and sval dry-run)
 floway-plugin check ./dist/acme.my-upstream-0.1.0.flwplg
 
-# Regenerate or verify gateway/plugins/shared/src/host-compat.generated.ts
-floway-plugin generate-host-compat [--check] [--out <path>]
+# Dry-run validate or deploy to your running Floway server (.env: FLOWAY_URL + FLOWAY_ADMIN_KEY)
+floway-plugin upload ./dist/acme.my-upstream-0.1.0.flwplg --dry-run
+floway-plugin upload ./dist/acme.my-upstream-0.1.0.flwplg
+floway-plugin upload ./dist/acme.my-upstream-0.2.0.flwplg --upgrade [--id acme.my-upstream]
 ```
 
-## Deploying to a Running Floway Server
+## Updating When Floway Upgrades
 
-Configure `.env` (never commit `.env`; keep `.env.example` committed):
+1. Run `pnpm run update-sdk` (or `floway-plugin update-sdk`).
+2. Review the printed host ABI diff (epoch bumps, removed packages/symbols, changed signatures) and any `tsc --noEmit` errors.
+3. Update plugin code to match the refreshed `@floway-dev/*` declarations and `SKILL.md`.
+4. Run `pnpm run typecheck && pnpm run build && pnpm run check`.
+5. Run `pnpm run upload:dry-run` and `pnpm run upload:upgrade` (bumping `version` in `floway.plugin.ts` and `package.json`).
 
-```dotenv
-FLOWAY_URL=http://127.0.0.1:8788
-FLOWAY_ADMIN_KEY=your-admin-key
-```
+## Direct HTTP API Reference
 
 Admin plugin endpoints require direct admin authentication via the `x-floway-admin-key` header (or an admin dashboard session). Upload endpoints accept either raw `application/octet-stream` bytes or `multipart/form-data` with a `file` field:
 
-```bash
-source .env
+- `POST /api/plugins/validate` (`?existingPluginId=<id>` for upgrade dry-runs)
+- `POST /api/plugins` — install a new plugin (returns `201` with `PluginRuntimeReport`)
+- `PUT /api/plugins/<id>` — upgrade an installed plugin in place (returns `200` with `PluginRuntimeReport`)
+- `GET /api/plugins` — list installed plugins and compatibility reports
+- `PATCH /api/plugins/<id>` — toggle `{"enabled": true | false}`
+- `DELETE /api/plugins/<id>` — uninstall an unused plugin (blocked with `409` while any upstream uses its `kind`)
 
-# Dry-run validate an archive (pass ?existingPluginId=<id> when checking an upgrade)
-curl -fsS -X POST "$FLOWAY_URL/api/plugins/validate" \
-  -H "x-floway-admin-key: $FLOWAY_ADMIN_KEY" \
-  -H "Content-Type: application/octet-stream" \
-  --data-binary @./dist/acme.my-upstream-0.1.0.flwplg
-
-# Install a new plugin (returns 201 with PluginRuntimeReport)
-curl -fsS -X POST "$FLOWAY_URL/api/plugins" \
-  -H "x-floway-admin-key: $FLOWAY_ADMIN_KEY" \
-  -H "Content-Type: application/octet-stream" \
-  --data-binary @./dist/acme.my-upstream-0.1.0.flwplg
-
-# Upgrade an installed plugin in place (returns 200 with PluginRuntimeReport)
-curl -fsS -X PUT "$FLOWAY_URL/api/plugins/acme.my-upstream" \
-  -H "x-floway-admin-key: $FLOWAY_ADMIN_KEY" \
-  -H "Content-Type: application/octet-stream" \
-  --data-binary @./dist/acme.my-upstream-0.2.0.flwplg
-```
-
-You can also list (`GET /api/plugins`), toggle (`PATCH /api/plugins/<id>` with `{"enabled":true|false}`), or uninstall (`DELETE /api/plugins/<id>`) with the same `x-floway-admin-key` header, or manage archives in the Floway admin dashboard's Plugins page. Verify the returned `PluginRuntimeReport` reports `status: "active"` and `diagnostics: []`.
+Verify the returned `PluginRuntimeReport` reports `status: "active"` and `diagnostics: []`.

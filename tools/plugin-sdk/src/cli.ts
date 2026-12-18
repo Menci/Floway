@@ -1,89 +1,23 @@
 #!/usr/bin/env node
 
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { BUILTIN_UPSTREAM_VENDORS, buildPluginArchive, type BuildPluginResult } from './builder.ts';
+import { BUILTIN_UPSTREAM_VENDORS, buildPluginArchive } from './builder.ts';
 import { checkPluginArchive } from './checker.ts';
+import { formatBuildSummary, runCliCore, type CliStreams, type ExtraCliCommand } from './cli-core.ts';
 import { syncHostCompatFile } from './host-compat-gen.ts';
-import { initPluginProject } from './init.ts';
+import { packSdkDistribution } from './pack-sdk.ts';
 
-const USAGE = `Floway Plugin SDK CLI
+export type { CliStreams } from './cli-core.ts';
 
-Usage:
-  floway-plugin init <dir> [--id <id>] [--name <name>] [--version <version>] [--kind <kind>] [--display-name <name>] [--force]
-  floway-plugin build [--builtin <vendor|all>] [--config <path>] [--out <dir>]
-  floway-plugin check <file.flwplg>
-  floway-plugin generate-host-compat [--check] [--out <path>]
-
-Built-in upstream vendors:
-  ${BUILTIN_UPSTREAM_VENDORS.join(', ')}
-`;
-
-const formatBuildSummary = (built: BuildPluginResult): string =>
-  `Built ${built.manifest.id}@${built.manifest.version} -> ${built.archivePath} `
-  + `(${built.archiveBytes.length} bytes, ${built.files.length} files, ${built.durationMs}ms)`;
-
-export interface CliStreams {
-  readonly stdout: (line: string) => void;
-  readonly stderr: (line: string) => void;
-}
-
-const DEFAULT_STREAMS: CliStreams = {
-  stdout: line => process.stdout.write(`${line}\n`),
-  stderr: line => process.stderr.write(`${line}\n`),
-};
-
-export const runCli = async (
-  argv: readonly string[],
-  streams: CliStreams = DEFAULT_STREAMS,
-): Promise<number> => {
-  const [command, ...rest] = argv;
-  if (!command || command === '--help' || command === '-h') {
-    streams.stdout(USAGE.trimEnd());
-    return 0;
-  }
-
-  try {
-    switch (command) {
-    case 'init': {
+const REPO_EXTRA_COMMANDS: Readonly<Record<string, ExtraCliCommand>> = {
+  build: {
+    usageLine: 'floway-plugin build [--builtin <vendor|all>] [--config <path>] [--out <dir>]',
+    run: async (args, streams) => {
       const parsed = parseArgs({
-        args: [...rest],
-        allowPositionals: true,
-        options: {
-          id: { type: 'string' },
-          name: { type: 'string' },
-          version: { type: 'string' },
-          kind: { type: 'string' },
-          'display-name': { type: 'string' },
-          force: { type: 'boolean', default: false },
-        },
-      });
-      const dir = parsed.positionals[0];
-      if (!dir) {
-        streams.stderr('Missing target directory: floway-plugin init <dir>');
-        return 1;
-      }
-      const result = initPluginProject(dir, {
-        ...(parsed.values.id !== undefined ? { id: parsed.values.id } : {}),
-        ...(parsed.values.name !== undefined ? { name: parsed.values.name } : {}),
-        ...(parsed.values.version !== undefined ? { version: parsed.values.version } : {}),
-        ...(parsed.values.kind !== undefined ? { kind: parsed.values.kind } : {}),
-        ...(parsed.values['display-name'] !== undefined ? { displayName: parsed.values['display-name'] } : {}),
-        force: parsed.values.force,
-      });
-      streams.stdout(`Initialized Floway plugin "${result.pluginId}" in ${result.targetDir}`);
-      for (const file of result.createdFiles) {
-        streams.stdout(`  + ${file}`);
-      }
-      return 0;
-    }
-
-    case 'build': {
-      const parsed = parseArgs({
-        args: [...rest],
+        args: [...args],
         allowPositionals: false,
         options: {
           builtin: { type: 'string' },
@@ -108,41 +42,13 @@ export const runCli = async (
       });
       streams.stdout(formatBuildSummary(built));
       return 0;
-    }
-
-    case 'check': {
+    },
+  },
+  'generate-host-compat': {
+    usageLine: 'floway-plugin generate-host-compat [--check] [--out <path>]',
+    run: (args, streams) => {
       const parsed = parseArgs({
-        args: [...rest],
-        allowPositionals: true,
-        options: {},
-      });
-      const archivePath = parsed.positionals[0];
-      if (!archivePath) {
-        streams.stderr('Missing archive path: floway-plugin check <file.flwplg>');
-        return 1;
-      }
-      const bytes = new Uint8Array(readFileSync(resolve(archivePath)));
-      const result = checkPluginArchive(bytes);
-      if (result.manifest) {
-        streams.stdout(
-          `Checked ${result.manifest.id}@${result.manifest.version} (${result.files.length} files, `
-          + `${result.diagnostics.length} diagnostics, ${result.errors.length} errors)`,
-        );
-      }
-      for (const diag of result.diagnostics) {
-        streams.stderr(`  [${diag.severity.toUpperCase()}][${diag.side}][${diag.code}] ${diag.message}`);
-      }
-      for (const err of result.errors) {
-        if (!result.diagnostics.some(d => d.message === err)) {
-          streams.stderr(`  [ERROR] ${err}`);
-        }
-      }
-      return result.ok ? 0 : 1;
-    }
-
-    case 'generate-host-compat': {
-      const parsed = parseArgs({
-        args: [...rest],
+        args: [...args],
         allowPositionals: false,
         options: {
           check: { type: 'boolean', default: false },
@@ -170,17 +76,42 @@ export const runCli = async (
         + `(${result.packageCount} packages, ${result.symbolCount} symbols).`,
       );
       return 0;
-    }
-
-    default:
-      streams.stderr(`Unknown command "${command}".\n\n${USAGE.trimEnd()}`);
-      return 1;
-    }
-  } catch (error) {
-    streams.stderr(error instanceof Error ? error.message : String(error));
-    return 1;
-  }
+    },
+  },
+  'pack-sdk': {
+    usageLine: 'floway-plugin pack-sdk [--out <dir>] [--commit <sha>]',
+    run: async (args, streams) => {
+      const parsed = parseArgs({
+        args: [...args],
+        allowPositionals: false,
+        options: {
+          out: { type: 'string' },
+          commit: { type: 'string' },
+        },
+      });
+      const result = await packSdkDistribution({
+        ...(parsed.values.out !== undefined ? { outDir: parsed.values.out } : {}),
+        ...(parsed.values.commit !== undefined ? { commit: parsed.values.commit } : {}),
+      });
+      streams.stdout(
+        `Packed @floway-dev/plugin-sdk@${result.meta.version} -> ${result.tarballPath} `
+        + `(${result.meta.sizeBytes} bytes, ${result.entryCount} entries, sha256=${result.meta.sha256.slice(0, 12)}, ${result.durationMs}ms)`,
+      );
+      return 0;
+    },
+  },
 };
+
+export const runCli = (
+  argv: readonly string[],
+  streams?: CliStreams,
+): Promise<number> =>
+  runCliCore(argv, {
+    checkArchive: checkPluginArchive,
+    extraCommands: REPO_EXTRA_COMMANDS,
+    usageFooterLines: ['Built-in upstream vendors:', `  ${BUILTIN_UPSTREAM_VENDORS.join(', ')}`],
+    ...(streams !== undefined ? { streams } : {}),
+  });
 
 const isDirectExecution = (): boolean => {
   const entry = process.argv[1];

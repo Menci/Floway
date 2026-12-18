@@ -17,7 +17,8 @@
     "./cli": {
       "import": "./src/cli.ts",
       "types": "./src/cli.ts"
-    }
+    },
+    "./tsconfig.json": "./tsconfig.json"
   },
   "scripts": {
     "build-plugin": "tsx src/cli.ts build",
@@ -25,7 +26,10 @@
     "check-plugin": "tsx src/cli.ts check",
     "generate-host-compat": "tsx src/cli.ts generate-host-compat",
     "init-plugin": "tsx src/cli.ts init",
-    "typecheck": "tsc --noEmit"
+    "pack-sdk": "tsx src/cli.ts pack-sdk",
+    "typecheck": "tsc --noEmit",
+    "update-sdk": "tsx src/cli.ts update-sdk",
+    "upload-plugin": "tsx src/cli.ts upload"
   },
   "dependencies": {
     "@floway-dev/gateway-plugins": "workspace:*",

@@ -508,4 +508,93 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(finalUninstall.status).toBe(200);
     expect(await finalUninstall.json()).toEqual({ ok: true });
   });
+
+  test('serves /api/plugins/sdk/* behind direct admin auth and validates filenames', async () => {
+    const sampleFilename = 'floway-plugin-sdk-1234abcd-deadbeef.tgz';
+    const sampleMeta = {
+      version: '0.0.0-1234abcd',
+      commit: '1234abcd5678ef90',
+      sha256: 'a'.repeat(64),
+      filename: sampleFilename,
+      hostContractEpoch: HOST_CONTRACT_EPOCH,
+      generatedAt: '2026-12-18T00:00:00.000Z',
+      sizeBytes: 4,
+    };
+    const sampleSkill = '# Floway Plugin Skill\n';
+    const sampleTarball = new Uint8Array([0x1f, 0x8b, 0x08, 0x00]);
+
+    const { adminSession: noStoreSession } = await setupAppTest({ upstream: null });
+    expect((await requestApp('/api/plugins/sdk/meta.json', {
+      headers: { 'x-floway-session': noStoreSession },
+    })).status).toBe(404);
+    expect((await requestApp('/api/plugins/sdk/skill.md', {
+      headers: { 'x-floway-session': noStoreSession },
+    })).status).toBe(404);
+    expect((await requestApp(`/api/plugins/sdk/tarballs/${sampleFilename}`, {
+      headers: { 'x-floway-session': noStoreSession },
+    })).status).toBe(404);
+
+    const assets = new Map<string, Uint8Array>([
+      ['meta.json', utf8.encode(JSON.stringify(sampleMeta))],
+      ['skill.md', utf8.encode(sampleSkill)],
+      [`tarballs/${sampleFilename}`, sampleTarball],
+    ]);
+    const { repo, adminSession, adminKey } = await setupAppTest({
+      upstream: null,
+      pluginSdkAssets: {
+        readAsset: async relPath => assets.get(relPath) ?? null,
+      },
+    });
+    const adminApiKey = 'raw_admin_sdk_key';
+    await repo.apiKeys.save({
+      id: 'key_admin_sdk',
+      userId: 1,
+      name: 'Admin API Key',
+      key: adminApiKey,
+      serverSecret: '22'.repeat(32),
+      createdAt: '2026-03-15T00:00:00.000Z',
+      upstreamIds: null,
+      enabled: true,
+      deletedAt: null,
+      dumpRetentionSeconds: null,
+    });
+
+    expect((await requestApp('/api/plugins/sdk/meta.json', {
+      headers: { 'x-api-key': adminApiKey },
+    })).status).toBe(403);
+
+    const metaRes = await requestApp('/api/plugins/sdk/meta.json', {
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(metaRes.status).toBe(200);
+    expect(metaRes.headers.get('cache-control')).toBe('no-cache');
+    expect(metaRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(await metaRes.json()).toEqual(sampleMeta);
+
+    const skillRes = await requestApp('/api/plugins/sdk/skill.md', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(skillRes.status).toBe(200);
+    expect(skillRes.headers.get('content-type')).toContain('text/markdown');
+    expect(await skillRes.text()).toBe(sampleSkill);
+
+    const tarballRes = await requestApp(`/api/plugins/sdk/tarballs/${sampleFilename}`, {
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(tarballRes.status).toBe(200);
+    expect(tarballRes.headers.get('content-type')).toBe('application/gzip');
+    expect(tarballRes.headers.get('content-disposition')).toBe(`attachment; filename="${sampleFilename}"`);
+    expect(tarballRes.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    expect(new Uint8Array(await tarballRes.arrayBuffer())).toEqual(sampleTarball);
+
+    const badFilenameRes = await requestApp('/api/plugins/sdk/tarballs/evil.tgz', {
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(badFilenameRes.status).toBe(400);
+
+    const missingTarballRes = await requestApp('/api/plugins/sdk/tarballs/floway-plugin-sdk-ffffffff-00000000.tgz', {
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(missingTarballRes.status).toBe(404);
+  });
 });

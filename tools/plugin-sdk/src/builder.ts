@@ -36,8 +36,25 @@ export type BuiltinUpstreamVendor = (typeof BUILTIN_UPSTREAM_VENDORS)[number];
 const BUILTIN_VENDOR_SET: ReadonlySet<string> = new Set(BUILTIN_UPSTREAM_VENDORS);
 const EMPTY_PACKAGE_SET: ReadonlySet<string> = new Set();
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
+const SDK_TSCONFIG_PATH = resolve(fileURLToPath(new URL('../tsconfig.json', import.meta.url)));
 const DETERMINISTIC_ZIP_MTIME = new Date('2020-01-01T00:00:00.000Z');
 const IGNORED_SCAN_DIRS = new Set(['node_modules', 'dist', '__tests__', 'locales', '.git']);
+
+// A freshly scaffolded workspace extends `@floway-dev/plugin-sdk/tsconfig.json`,
+// which only resolves once the SDK is installed in that directory's node_modules.
+// Walk ancestor directories directly so pnpm's inherited NODE_PATH cannot
+// redirect resolution to a repo-side symlink whose relative extends target fails.
+const resolveFallbackTsconfig = (projectRoot: string): string | undefined => {
+  let dir = resolve(projectRoot);
+  while (true) {
+    if (existsSync(join(dir, 'node_modules', '@floway-dev', 'plugin-sdk', 'tsconfig.json'))) {
+      return undefined;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return SDK_TSCONFIG_PATH;
+    dir = parent;
+  }
+};
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -235,7 +252,7 @@ const generatePluginWebCss = async (
   return parts.length > 0 ? `${parts.join('\n')}\n` : '';
 };
 
-const evaluateLocaleFile = async (absPath: string): Promise<Record<string, unknown>> => {
+const evaluateLocaleFile = async (absPath: string, fallbackTsconfig?: string): Promise<Record<string, unknown>> => {
   if (absPath.endsWith('.json')) {
     const parsed: unknown = JSON.parse(readFileSync(absPath, 'utf8'));
     if (!isPlainObject(parsed)) {
@@ -248,6 +265,7 @@ const evaluateLocaleFile = async (absPath: string): Promise<Record<string, unkno
     configFile: false,
     logLevel: 'silent',
     root: dirname(absPath),
+    ...(fallbackTsconfig !== undefined ? { tsconfig: fallbackTsconfig } : {}),
   });
 
   if (isPlainObject(module.default)) {
@@ -274,6 +292,7 @@ const buildPluginSide = async (params: {
   readonly rootDir: string;
   readonly entryId: string;
   readonly virtualEntryCode?: string;
+  readonly fallbackTsconfig?: string;
   readonly allowedBundledFlowayPackages: ReadonlySet<string>;
 }): Promise<BuiltSideOutput> => {
   const { plugin: b2Plugin, capture } = b2FactoryPlugin({
@@ -295,6 +314,7 @@ const buildPluginSide = async (params: {
     logLevel: 'silent',
     mode: 'production',
     root: params.rootDir,
+    ...(params.fallbackTsconfig !== undefined ? { tsconfig: params.fallbackTsconfig } : {}),
     define: {
       'process.env.NODE_ENV': '"production"',
     },
@@ -376,6 +396,7 @@ interface ResolvedBuildSpec {
   readonly homepage?: string;
   readonly contributions: PluginContributions;
   readonly outDir: string;
+  readonly fallbackTsconfig?: string;
   readonly allowedBundledFlowayPackages: ReadonlySet<string>;
   readonly server?: {
     readonly rootDir: string;
@@ -452,6 +473,12 @@ const resolveBuiltinSpec = (
   };
 };
 
+const resolveSdkEntryPath = (): string => {
+  const tsEntry = resolve(fileURLToPath(new URL('./index.ts', import.meta.url)));
+  if (existsSync(tsEntry)) return tsEntry;
+  return resolve(fileURLToPath(new URL('./index.mjs', import.meta.url)));
+};
+
 const resolveConfigSpec = async (
   configPath: string,
   outDirOverride?: string,
@@ -461,11 +488,13 @@ const resolveConfigSpec = async (
     throw new Error(`Plugin config file not found: ${absConfigPath}`);
   }
   const projectRoot = dirname(absConfigPath);
-  const sdkEntryPath = resolve(fileURLToPath(new URL('./index.ts', import.meta.url)));
+  const sdkEntryPath = resolveSdkEntryPath();
+  const fallbackTsconfig = resolveFallbackTsconfig(projectRoot);
   const { module } = await runnerImport<{ default?: unknown }>(absConfigPath, {
     configFile: false,
     logLevel: 'silent',
     root: projectRoot,
+    ...(fallbackTsconfig !== undefined ? { tsconfig: fallbackTsconfig } : {}),
     resolve: {
       alias: {
         '@floway-dev/plugin-sdk': sdkEntryPath,
@@ -506,6 +535,7 @@ const resolveConfigSpec = async (
     ...(config.homepage !== undefined ? { homepage: config.homepage } : {}),
     contributions: config.contributions,
     outDir: resolve(outDirOverride ?? resolve(projectRoot, 'dist')),
+    ...(fallbackTsconfig !== undefined ? { fallbackTsconfig } : {}),
     allowedBundledFlowayPackages: EMPTY_PACKAGE_SET,
     ...(serverSpec !== undefined ? { server: serverSpec } : {}),
     ...(webSpec !== undefined ? { web: webSpec } : {}),
@@ -560,6 +590,7 @@ export const buildPluginArchive = async (
       rootDir: spec.server.rootDir,
       entryId: spec.server.entryId,
       ...(spec.server.virtualEntryCode !== undefined ? { virtualEntryCode: spec.server.virtualEntryCode } : {}),
+      ...(spec.fallbackTsconfig !== undefined ? { fallbackTsconfig: spec.fallbackTsconfig } : {}),
       allowedBundledFlowayPackages: spec.allowedBundledFlowayPackages,
     });
     archiveEntries.set('server/index.mjs', strToU8(serverOut.code));
@@ -572,6 +603,7 @@ export const buildPluginArchive = async (
       rootDir: spec.web.rootDir,
       entryId: spec.web.entryId,
       ...(spec.web.virtualEntryCode !== undefined ? { virtualEntryCode: spec.web.virtualEntryCode } : {}),
+      ...(spec.fallbackTsconfig !== undefined ? { fallbackTsconfig: spec.fallbackTsconfig } : {}),
       allowedBundledFlowayPackages: spec.allowedBundledFlowayPackages,
     });
     archiveEntries.set('web/index.mjs', strToU8(webOut.code));
@@ -588,7 +620,7 @@ export const buildPluginArchive = async (
     if (localeEntries.length > 0) {
       webLocalesManifest = {};
       for (const [lang, localeFilePath] of localeEntries) {
-        const localeObj = await evaluateLocaleFile(localeFilePath);
+        const localeObj = await evaluateLocaleFile(localeFilePath, spec.fallbackTsconfig);
         const archivePath = `web/locales/${lang}.json`;
         archiveEntries.set(archivePath, strToU8(`${JSON.stringify(localeObj, null, 2)}\n`));
         webLocalesManifest[lang] = archivePath;
