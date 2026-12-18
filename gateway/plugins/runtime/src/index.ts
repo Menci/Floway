@@ -3,11 +3,13 @@ export {
   type ContributionSetupSession,
   type ContributionUpdateValidationResult,
   type PluginContributionDriver,
+  type PluginManifestEntry,
 } from './contribution-driver.ts';
 export {
   PluginManager,
   PluginOperationError,
   type InstallOrUpdatePluginResult,
+  type PluginActivationMode,
   type PluginManagerOptions,
   type PluginOperationErrorCode,
   type PluginWebAssetUrlBuilder,

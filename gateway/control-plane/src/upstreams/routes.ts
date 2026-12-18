@@ -15,6 +15,7 @@ import {
   serializeUpstreamFull,
   serializeUpstreamRedacted,
 } from './serialize.ts';
+import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { StoredUpstreamMeta, StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import {
@@ -23,6 +24,7 @@ import {
   type CtxWithJson,
   type CtxWithQuery,
   effectiveUpstreamIdsFromContext,
+  gatewayRuntimeBindingsFromContext,
   getRuntimeLocation,
   shortId,
   userFromContext,
@@ -217,11 +219,26 @@ interface CreateUpstreamBodyFields {
 
 export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
+  pluginManager: PluginManager,
 ) => {
   type RedactedResponse = RedactedResponseForUpstreams<Registrations>;
   type FullResponse = FullResponseForUpstreams<Registrations>;
   type UpstreamResponse = RedactedResponse | FullResponse;
   type BlueprintResponse = BlueprintResponseForUpstreams<Registrations>;
+
+  const withKindLease = <T>(
+    c: Context,
+    kind: string,
+    fn: () => Promise<T>,
+  ): Promise<T> =>
+    pluginManager.withPluginLease(
+      { upstreams: [kind] },
+      () => gatewayRuntimeBindingsFromContext(c),
+      fn,
+    );
+
+  const withKindForContext = (c: Context) =>
+    <T>(kind: string, fn: () => Promise<T>): Promise<T> => withKindLease(c, kind, fn);
 
   const serializeForResponse = async <Response>(
     record: StoredUpstreamRecord,
@@ -284,13 +301,6 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       repo.upstreamModels.countActiveByUpstream(),
     ]);
     const accesses = await resolveUpstreamAccesses(subject, items.map(item => item.id));
-    const visibleManualUpstreamIds = items
-      .filter(item => {
-        const access = accesses.get(item.id)!;
-        return (access.view || access.edit !== 'off') && supportsManualModels(item.kind);
-      })
-      .map(item => item.id);
-    const manualModelsByUpstream = await repo.upstreamModels.listManualModelsByUpstreams(visibleManualUpstreamIds);
 
     const reorderGroups = new Map<string, string | null>();
     let reorderGroup: string | null = null;
@@ -300,28 +310,63 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       if (!full) reorderGroup = null;
       reorderGroups.set(item.id, reorderGroup);
     }
-    return c.json(await Promise.all(items.flatMap(record => {
+
+    const visibleEntries: Array<{
+      readonly index: number;
+      readonly record: StoredUpstreamRecord;
+      readonly access: UpstreamAccess;
+    }> = [];
+    for (const record of items) {
       const access = accesses.get(record.id)!;
-      if (!access.view && access.edit === 'off') return [];
-      const manualModels = manualModelsByUpstream.get(record.id) ?? [];
-      const modelCount = counts.get(record.id) ?? null;
-      return [serializeForResponse<RedactedResponse>(
-        record,
-        manualModels,
-        modelCount,
-        knownProxyIds,
-        (r, models) => serializeUpstreamRedacted(registry, r, models) as SerializedUpstreamRecordBase,
-      ).then(serialized => ({
-        ...(serialized as unknown as Record<string, unknown>),
-        editLevel: access.edit,
-        view: access.view,
-        reorderGroup: reorderGroups.get(record.id)!,
-      }) as RedactedResponse & {
-        editLevel: UpstreamAccess['edit'];
-        view: boolean;
-        reorderGroup: string | null;
-      })];
-    })));
+      if (!access.view && access.edit === 'off') continue;
+      visibleEntries.push({ index: visibleEntries.length, record, access });
+    }
+
+    const manualModelsByUpstream = visibleEntries.length > 0
+      ? await repo.upstreamModels.listManualModelsByUpstreams(visibleEntries.map(entry => entry.record.id))
+      : new Map<string, UpstreamModelConfig[]>();
+
+    const entriesByKind = new Map<UpstreamKind, typeof visibleEntries>();
+    for (const entry of visibleEntries) {
+      let bucket = entriesByKind.get(entry.record.kind);
+      if (bucket === undefined) {
+        bucket = [];
+        entriesByKind.set(entry.record.kind, bucket);
+      }
+      bucket.push(entry);
+    }
+
+    type ListedItem = RedactedResponse & {
+      editLevel: UpstreamAccess['edit'];
+      view: boolean;
+      reorderGroup: string | null;
+    };
+    const results = new Array<ListedItem>(visibleEntries.length);
+
+    for (const [kind, kindEntries] of entriesByKind) {
+      await withKindLease(c, kind, async () => {
+        const includeManualModels = supportsManualModels(kind);
+        await Promise.all(kindEntries.map(async ({ index, record, access }) => {
+          const manualModels = includeManualModels ? (manualModelsByUpstream.get(record.id) ?? []) : [];
+          const modelCount = counts.get(record.id) ?? null;
+          const serialized = await serializeForResponse<RedactedResponse>(
+            record,
+            manualModels,
+            modelCount,
+            knownProxyIds,
+            (r, models) => serializeUpstreamRedacted(registry, r, models) as SerializedUpstreamRecordBase,
+          );
+          results[index] = {
+            ...(serialized as unknown as Record<string, unknown>),
+            editLevel: access.edit,
+            view: access.view,
+            reorderGroup: reorderGroups.get(record.id)!,
+          } as ListedItem;
+        }));
+      });
+    }
+
+    return c.json(results);
   };
 
   const reorderUpstreams = async (c: CtxWithJson<typeof reorderUpstreamsBody>) => {
@@ -388,16 +433,21 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     }));
   };
 
-  const getUpstreamBlueprint = (c: Context) => {
+  const getUpstreamBlueprint = async (c: Context) => {
     const kind = c.req.query('kind');
-    if (typeof kind !== 'string' || registry.find(kind) === undefined) {
+    if (typeof kind !== 'string' || kind.length === 0) {
       return c.json({ error: `kind must be one of: ${registry.kinds().join(', ')}` }, 400);
     }
-    const response = {
-      ...(serializeUpstreamBlueprint(registry, kind) as unknown as Record<string, unknown>),
-      modelsCache: { fetchedAt: null, lastError: null, modelCount: null },
-    } as BlueprintResponse;
-    return c.json(response);
+    return await withKindLease(c, kind, async () => {
+      if (registry.find(kind) === undefined) {
+        return c.json({ error: `kind must be one of: ${registry.kinds().join(', ')}` }, 400);
+      }
+      const response = {
+        ...(serializeUpstreamBlueprint(registry, kind) as unknown as Record<string, unknown>),
+        modelsCache: { fetchedAt: null, lastError: null, modelCount: null },
+      } as BlueprintResponse;
+      return c.json(response);
+    });
   };
 
   const getUpstream = async (c: AuthedContext<'/:id'>) => {
@@ -412,94 +462,102 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       repo.upstreamModels.countActiveByUpstream([id]),
     ]);
     if (!record) return c.json({ error: 'Upstream not found' }, 404);
-    const [manualModels, modelUse] = await Promise.all([
-      supportsManualModels(record.kind) ? repo.upstreamModels.listManualModels(id) : Promise.resolve([]),
-      inspectModelUse(c, subject, [record]).then(projection => projection === null || projection.get(record.id)!.allowed),
-    ]);
-    const cachedModels = modelUse ? await loadCachedModelsForDashboard(registry, record) : null;
-    const serialized = await serializeForAccess(record, manualModels, counts.get(id) ?? null, knownProxyIds, access);
-    return c.json({
-      ...(serialized as unknown as Record<string, unknown>),
-      cachedModels,
-      editLevel: access.edit,
-      view: access.view,
-    } as UpstreamResponse & {
-      cachedModels: ListedUpstreamModel[] | null;
-      editLevel: UpstreamAccess['edit'];
-      view: boolean;
+    return await withKindLease(c, record.kind, async () => {
+      const [manualModels, modelUse] = await Promise.all([
+        supportsManualModels(record.kind) ? repo.upstreamModels.listManualModels(id) : Promise.resolve([]),
+        inspectModelUse(c, subject, [record]).then(projection => projection === null || projection.get(record.id)!.allowed),
+      ]);
+      const cachedModels = modelUse ? await loadCachedModelsForDashboard(registry, record) : null;
+      const serialized = await serializeForAccess(record, manualModels, counts.get(id) ?? null, knownProxyIds, access);
+      return c.json({
+        ...(serialized as unknown as Record<string, unknown>),
+        cachedModels,
+        editLevel: access.edit,
+        view: access.view,
+      } as UpstreamResponse & {
+        cachedModels: ListedUpstreamModel[] | null;
+        editLevel: UpstreamAccess['edit'];
+        view: boolean;
+      });
     });
   };
 
   const createUpstream = async (c: CtxWithJson<CreateUpstreamBodySchema<Registrations>>) => {
     const body = c.req.valid('json') as unknown as CreateUpstreamBodyFields;
-    const registration = registry.get(body.kind);
-
-    const proxyFallbackList = normalizeProxyFallbackList(body.proxy_fallback_list ?? []);
-    const knownProxyIds = await loadKnownProxyIds();
-    const fallbackCheck = validateProxyFallbackList(proxyFallbackList, knownProxyIds);
-    if (!fallbackCheck.ok) return c.json({ error: fallbackCheck.error }, 400);
-
-    const modelPrefixResult = normalizeModelPrefixField(body.model_prefix);
-    if (!modelPrefixResult.ok) return c.json({ error: modelPrefixResult.error }, 400);
-    const modelPrefix = modelPrefixResult.value;
-
-    let manualModels: UpstreamModelConfig[] | undefined;
-    if (registration.validateManualModels !== undefined) {
-      const validated = validateManualModels(registration.validateManualModels, body.manual_models);
-      if (!validated.ok) return c.json({ error: validated.error }, 400);
-      manualModels = validated.value;
-    }
-
-    const now = new Date().toISOString();
-    let validatedState: unknown = null;
-    if (registration.validateCreateState !== undefined) {
-      try {
-        validatedState = registration.validateCreateState(body.state);
-      } catch (err) {
-        return c.json({ error: `Invalid state for ${body.kind}: ${errorMessage(err)}` }, 400);
+    return await withKindLease(c, body.kind, async () => {
+      const registration = registry.find(body.kind);
+      if (registration === undefined) {
+        return c.json({ error: `Plugin for upstream kind "${body.kind}" is unavailable` }, 409);
       }
-    }
 
-    const upstream: UpstreamRecord = {
-      id: shortId('up'),
-      kind: body.kind,
-      name: body.name,
-      enabled: body.enabled ?? true,
-      usageRefreshIntervalMinutes: body.usage_refresh_interval_minutes ?? 0,
-      sortOrder: 0,
-      createdAt: now,
-      updatedAt: now,
-      optionOverrides: body.option_overrides ?? {},
-      disabledPublicModelIds: body.disabled_public_model_ids ?? [],
-      proxyFallbackList,
-      modelPrefix,
-      hue: body.hue,
-      config: body.config,
-      state: validatedState,
-    };
+      const proxyFallbackList = normalizeProxyFallbackList(body.proxy_fallback_list ?? []);
+      const knownProxyIds = await loadKnownProxyIds();
+      const fallbackCheck = validateProxyFallbackList(proxyFallbackList, knownProxyIds);
+      if (!fallbackCheck.ok) return c.json({ error: fallbackCheck.error }, 400);
 
-    const config = normalizeConfig(registration, upstream);
-    if (!config.ok) return c.json({ error: config.error }, 400);
+      const modelPrefixResult = normalizeModelPrefixField(body.model_prefix);
+      if (!modelPrefixResult.ok) return c.json({ error: modelPrefixResult.error }, 400);
+      const modelPrefix = modelPrefixResult.value;
 
-    const record = { ...upstream, config: config.value };
-    const saved = await appendUpstream(record, {
-      ...(manualModels !== undefined ? { manualModels } : {}),
-      refreshContext: {
-        runtimeLocation: getRuntimeLocation(c.req.raw),
-        scheduler: backgroundSchedulerFromContext(c),
-      },
+      let manualModels: UpstreamModelConfig[] | undefined;
+      if (registration.validateManualModels !== undefined) {
+        const validated = validateManualModels(registration.validateManualModels, body.manual_models);
+        if (!validated.ok) return c.json({ error: validated.error }, 400);
+        manualModels = validated.value;
+      }
+
+      const now = new Date().toISOString();
+      let validatedState: unknown = null;
+      if (registration.validateCreateState !== undefined) {
+        try {
+          validatedState = registration.validateCreateState(body.state);
+        } catch (err) {
+          return c.json({ error: `Invalid state for ${body.kind}: ${errorMessage(err)}` }, 400);
+        }
+      }
+
+      const upstream: UpstreamRecord = {
+        id: shortId('up'),
+        kind: body.kind,
+        name: body.name,
+        enabled: body.enabled ?? true,
+        usageRefreshIntervalMinutes: body.usage_refresh_interval_minutes ?? 0,
+        sortOrder: 0,
+        createdAt: now,
+        updatedAt: now,
+        optionOverrides: body.option_overrides ?? {},
+        disabledPublicModelIds: body.disabled_public_model_ids ?? [],
+        proxyFallbackList,
+        modelPrefix,
+        hue: body.hue,
+        config: body.config,
+        state: validatedState,
+      };
+
+      const config = normalizeConfig(registration, upstream);
+      if (!config.ok) return c.json({ error: config.error }, 400);
+
+      const record = { ...upstream, config: config.value };
+      const saved = await appendUpstream(record, {
+        ...(manualModels !== undefined ? { manualModels } : {}),
+        refreshContext: {
+          runtimeLocation: getRuntimeLocation(c.req.raw),
+          scheduler: backgroundSchedulerFromContext(c),
+        },
+        withUpstreamKind: withKindForContext(c),
+      });
+      const counts = await getRepo().upstreamModels.countActiveByUpstream([saved.id]);
+      return c.json(
+        await serializeForResponse<RedactedResponse>(
+          saved,
+          manualModels ?? [],
+          counts.get(saved.id) ?? null,
+          knownProxyIds,
+          (r, models) => serializeUpstreamRedacted(registry, r, models) as SerializedUpstreamRecordBase,
+        ),
+        201,
+      );
     });
-    const counts = await getRepo().upstreamModels.countActiveByUpstream([saved.id]);
-    return c.json(
-      await serializeForResponse<RedactedResponse>(
-        saved,
-        manualModels ?? [],
-        counts.get(saved.id) ?? null,
-        knownProxyIds,
-        (r, models) => serializeUpstreamRedacted(registry, r, models) as SerializedUpstreamRecordBase,
-      ),
-      201,
-    );
   };
 
   const updateUpstream = async (c: CtxWithJson<typeof updateUpstreamBody, '/:id'>) => {
@@ -512,119 +570,121 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     if (!existing) return c.json({ error: 'Upstream not found' }, 404);
 
     const body = c.req.valid('json');
-    const registration = registry.find(existing.kind);
-    if (registration === undefined && (body.config !== undefined || body.manual_models !== undefined)) {
-      return c.json(
-        { error: `Plugin for upstream kind "${existing.kind}" is unavailable; config cannot be edited while the plugin is disabled or missing.` },
-        409,
-      );
-    }
-    if (editLevel === 'models') {
-      const allowedTopLevel = new Set(['disabled_public_model_ids', 'manual_models']);
-      const blockedTopLevel = Object.keys(body).filter(key => !allowedTopLevel.has(key));
-      if (blockedTopLevel.length > 0) {
-        return c.json({ error: `Models-only edit access cannot change: ${blockedTopLevel.join(', ')}` }, 403);
+    return await withKindLease(c, existing.kind, async () => {
+      const registration = registry.find(existing.kind);
+      if (registration === undefined && (body.config !== undefined || body.manual_models !== undefined)) {
+        return c.json(
+          { error: `Plugin for upstream kind "${existing.kind}" is unavailable; config cannot be edited while the plugin is disabled or missing.` },
+          409,
+        );
+      }
+      if (editLevel === 'models') {
+        const allowedTopLevel = new Set(['disabled_public_model_ids', 'manual_models']);
+        const blockedTopLevel = Object.keys(body).filter(key => !allowedTopLevel.has(key));
+        if (blockedTopLevel.length > 0) {
+          return c.json({ error: `Models-only edit access cannot change: ${blockedTopLevel.join(', ')}` }, 403);
+        }
+        if (body.manual_models !== undefined && registration!.validateManualModels === undefined) {
+          return c.json({ error: `Models-only edit access cannot change ${existing.kind} manual models` }, 403);
+        }
+      }
+      if (body.kind !== undefined && body.kind !== existing.kind) {
+        return c.json({ error: 'kind cannot be changed' }, 400);
       }
       if (body.manual_models !== undefined && registration!.validateManualModels === undefined) {
-        return c.json({ error: `Models-only edit access cannot change ${existing.kind} manual models` }, 403);
+        return c.json({ error: `${existing.kind} upstream does not support manual_models` }, 400);
       }
-    }
-    if (body.kind !== undefined && body.kind !== existing.kind) {
-      return c.json({ error: 'kind cannot be changed' }, 400);
-    }
-    if (body.manual_models !== undefined && registration!.validateManualModels === undefined) {
-      return c.json({ error: `${existing.kind} upstream does not support manual_models` }, 400);
-    }
 
-    let mergedConfig: unknown;
-    if (body.config !== undefined) {
-      const merged = mergeConfigPatch(registration!, existing, body.config);
-      if (!merged.ok) return c.json({ error: merged.error }, 400);
-      mergedConfig = merged.value;
-    }
-
-    const [knownProxyIds, existingManualModels] = await Promise.all([
-      loadKnownProxyIds(),
-      registration?.validateManualModels !== undefined ? repo.upstreamModels.listManualModels(id) : Promise.resolve([]),
-    ]);
-
-    let next: UpstreamRecord = {
-      id: existing.id,
-      kind: existing.kind,
-      name: existing.name,
-      enabled: existing.enabled,
-      usageRefreshIntervalMinutes: existing.usageRefreshIntervalMinutes,
-      sortOrder: existing.sortOrder,
-      createdAt: existing.createdAt,
-      updatedAt: new Date().toISOString(),
-      config: existing.config,
-      state: existing.state,
-      optionOverrides: existing.optionOverrides,
-      disabledPublicModelIds: existing.disabledPublicModelIds,
-      proxyFallbackList: existing.proxyFallbackList,
-      modelPrefix: existing.modelPrefix,
-      hue: existing.hue,
-    };
-    if (body.name !== undefined) next = { ...next, name: body.name };
-    if (body.enabled !== undefined) next = { ...next, enabled: body.enabled };
-    if (body.usage_refresh_interval_minutes !== undefined) next = { ...next, usageRefreshIntervalMinutes: body.usage_refresh_interval_minutes };
-    if (body.option_overrides !== undefined) next = { ...next, optionOverrides: body.option_overrides };
-    if (body.disabled_public_model_ids !== undefined) next = { ...next, disabledPublicModelIds: body.disabled_public_model_ids };
-    if (body.proxy_fallback_list !== undefined) {
-      const normalized = normalizeProxyFallbackList(body.proxy_fallback_list);
-      const fallbackCheck = validateProxyFallbackList(normalized, knownProxyIds);
-      if (!fallbackCheck.ok) return c.json({ error: fallbackCheck.error }, 400);
-      next = { ...next, proxyFallbackList: normalized };
-    }
-    if (body.model_prefix !== undefined) {
-      const result = normalizeModelPrefixField(body.model_prefix);
-      if (!result.ok) return c.json({ error: result.error }, 400);
-      next = { ...next, modelPrefix: result.value };
-    }
-    if (body.hue !== undefined) next = { ...next, hue: body.hue };
-
-    let nextManualModels: UpstreamModelConfig[] | undefined;
-    if (body.manual_models !== undefined) {
-      const validated = validateManualModels(registration!.validateManualModels!, body.manual_models);
-      if (!validated.ok) return c.json({ error: validated.error }, 400);
-      nextManualModels = validated.value;
-    }
-    if (registration !== undefined) {
+      let mergedConfig: unknown;
       if (body.config !== undefined) {
-        next = { ...next, config: mergedConfig };
+        const merged = mergeConfigPatch(registration!, existing, body.config);
+        if (!merged.ok) return c.json({ error: merged.error }, 400);
+        mergedConfig = merged.value;
       }
 
-      const config = normalizeConfig(registration, next);
-      if (!config.ok) return c.json({ error: config.error }, 400);
-      next = { ...next, config: config.value };
+      const [knownProxyIds, existingManualModels] = await Promise.all([
+        loadKnownProxyIds(),
+        registration?.validateManualModels !== undefined ? repo.upstreamModels.listManualModels(id) : Promise.resolve([]),
+      ]);
 
-      const stateSurvives = registration.stateSurvivesConfigChange;
-      if (stateSurvives !== undefined && !stateSurvives(existing.config, next.config)) {
-        next = { ...next, state: null };
+      let next: UpstreamRecord = {
+        id: existing.id,
+        kind: existing.kind,
+        name: existing.name,
+        enabled: existing.enabled,
+        usageRefreshIntervalMinutes: existing.usageRefreshIntervalMinutes,
+        sortOrder: existing.sortOrder,
+        createdAt: existing.createdAt,
+        updatedAt: new Date().toISOString(),
+        config: existing.config,
+        state: existing.state,
+        optionOverrides: existing.optionOverrides,
+        disabledPublicModelIds: existing.disabledPublicModelIds,
+        proxyFallbackList: existing.proxyFallbackList,
+        modelPrefix: existing.modelPrefix,
+        hue: existing.hue,
+      };
+      if (body.name !== undefined) next = { ...next, name: body.name };
+      if (body.enabled !== undefined) next = { ...next, enabled: body.enabled };
+      if (body.usage_refresh_interval_minutes !== undefined) next = { ...next, usageRefreshIntervalMinutes: body.usage_refresh_interval_minutes };
+      if (body.option_overrides !== undefined) next = { ...next, optionOverrides: body.option_overrides };
+      if (body.disabled_public_model_ids !== undefined) next = { ...next, disabledPublicModelIds: body.disabled_public_model_ids };
+      if (body.proxy_fallback_list !== undefined) {
+        const normalized = normalizeProxyFallbackList(body.proxy_fallback_list);
+        const fallbackCheck = validateProxyFallbackList(normalized, knownProxyIds);
+        if (!fallbackCheck.ok) return c.json({ error: fallbackCheck.error }, 400);
+        next = { ...next, proxyFallbackList: normalized };
       }
-    }
+      if (body.model_prefix !== undefined) {
+        const result = normalizeModelPrefixField(body.model_prefix);
+        if (!result.ok) return c.json({ error: result.error }, 400);
+        next = { ...next, modelPrefix: result.value };
+      }
+      if (body.hue !== undefined) next = { ...next, hue: body.hue };
 
-    const saved = await saveUpstream({
-      previous: existing,
-      next,
-      ...(nextManualModels !== undefined ? { manualModels: nextManualModels } : {}),
-      refreshContext: {
-        runtimeLocation: getRuntimeLocation(c.req.raw),
-        scheduler: backgroundSchedulerFromContext(c),
-      },
-    });
-    const [access, counts] = await Promise.all([
-      resolveUpstreamAccesses(subject, [id]).then(map => map.get(id)!),
-      repo.upstreamModels.countActiveByUpstream([id]),
-    ]);
-    const serialized = await serializeForAccess(saved, nextManualModels ?? existingManualModels, counts.get(id) ?? null, knownProxyIds, access);
-    return c.json({
-      ...(serialized as unknown as Record<string, unknown>),
-      editLevel,
-      view: access.view,
-    } as UpstreamResponse & {
-      editLevel: UpstreamAccess['edit'];
-      view: boolean;
+      let nextManualModels: UpstreamModelConfig[] | undefined;
+      if (body.manual_models !== undefined) {
+        const validated = validateManualModels(registration!.validateManualModels!, body.manual_models);
+        if (!validated.ok) return c.json({ error: validated.error }, 400);
+        nextManualModels = validated.value;
+      }
+      if (registration !== undefined) {
+        if (body.config !== undefined) {
+          next = { ...next, config: mergedConfig };
+        }
+
+        const config = normalizeConfig(registration, next);
+        if (!config.ok) return c.json({ error: config.error }, 400);
+        next = { ...next, config: config.value };
+
+        const stateSurvives = registration.stateSurvivesConfigChange;
+        if (stateSurvives !== undefined && !stateSurvives(existing.config, next.config)) {
+          next = { ...next, state: null };
+        }
+      }
+
+      const saved = await saveUpstream({
+        previous: existing,
+        next,
+        ...(nextManualModels !== undefined ? { manualModels: nextManualModels } : {}),
+        refreshContext: {
+          runtimeLocation: getRuntimeLocation(c.req.raw),
+          scheduler: backgroundSchedulerFromContext(c),
+        },
+      }, withKindForContext(c));
+      const [access, counts] = await Promise.all([
+        resolveUpstreamAccesses(subject, [id]).then(map => map.get(id)!),
+        repo.upstreamModels.countActiveByUpstream([id]),
+      ]);
+      const serialized = await serializeForAccess(saved, nextManualModels ?? existingManualModels, counts.get(id) ?? null, knownProxyIds, access);
+      return c.json({
+        ...(serialized as unknown as Record<string, unknown>),
+        editLevel,
+        view: access.view,
+      } as UpstreamResponse & {
+        editLevel: UpstreamAccess['edit'];
+        view: boolean;
+      });
     });
   };
 

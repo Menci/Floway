@@ -5,6 +5,7 @@ import {
   filterResponseHeaders,
   serializeBufferedHttpResponseBody,
   toOwnedBytes,
+  type DataPlaneWithUpstreamKind,
   type GatewayAuth,
   type GatewayServices,
   type HostErrorRenderer,
@@ -225,6 +226,7 @@ export const servePipelineHttp = async (
   options: {
     readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
     readonly renderHostError: HostErrorRenderer;
+    readonly withUpstreamKind?: DataPlaneWithUpstreamKind;
   },
 ): Promise<Response> => {
   const startedAt = Date.now();
@@ -261,12 +263,17 @@ export const servePipelineHttp = async (
         },
       );
 
+  const withUpstreamKind = options.withUpstreamKind === undefined
+    ? undefined
+    : <T>(kind: string, fn: () => Promise<T>) => options.withUpstreamKind!(kind, bindings, fn);
+
   const services = createGatewayServices({
     auth,
     startedAt,
     runtimeLocation,
     bindings,
     dump,
+    ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
   });
 
   const inboundSignal = c.req.raw.signal;

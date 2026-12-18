@@ -103,6 +103,40 @@ allowBuilds:
 # observe `onfinish`/`oncancel` without awaiting `finished` (such as
 # `@fluentui/react-motion`) do not raise unhandled AbortError rejections.
 # https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section
+# The sval@0.6.12 patch fixes ES6+ module/streaming runtime defects for
+# Cloudflare Workers while keeping Acorn AST nodes in V8 fast-property mode:
+#   - `async function*` attaches `Symbol.iterator` rather than `Symbol.asyncIterator`
+#     (so `for await` reads `done: undefined` on each Promise and loops indefinitely
+#     yielding `undefined`), and its `hasCatch` queue causes the call after a
+#     rejection to resolve to `undefined` and swallows later rejections.
+#   - `runAsync` checks `awaitValue.then === "function"` (missing `typeof`),
+#     does not unwrap yielded thenables in `async function*`, and resolves
+#     `iterator.return()` immediately without driving `finally { await ... }`.
+#     Per-instance async-generator state is bound unconditionally on every
+#     function scope (preventing lexical leakage into nested synchronous
+#     `function*`), preserves pending `.return(val)` values across `finally`
+#     yields, and lets labeled `break`/`continue`/`return` in `finally` override
+#     abrupt completions.
+#   - `YieldExpression` delegates `yield*` synchronously and ignores
+#     `Symbol.asyncIterator` inside `async function*`; async `yield*` now loops
+#     with unlimited consecutive `.throw()` forwarding, closes iterators and
+#     throws `TypeError` when `.throw` is absent, and forwards `.return(val)`
+#     including inner `finally` yielded cleanup steps.
+#   - `ObjectPattern` and `AssignmentPattern` default `kind` to `"var"` (throwing
+#     `Identifier has already been declared` on destructuring assignments to `let`
+#     bindings), omit non-computed `Literal` keys, `ObjectPattern`/`ArrayPattern`/
+#     `RestElement`/`AssignmentPattern` omit `MemberExpression` assignment targets,
+#     and `TryStatement` catch-clause destructuring binds in the catch scope with
+#     `let`.
+#   - `run()` discards `runAsync`'s Promise in ES2022+ module mode even without
+#     top-level `await`, turning synchronous top-level throws into unhandled
+#     rejections; modules without top-level `await` now execute synchronously.
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/share/async.ts
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/evaluate/expression.ts
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/evaluate/helper.ts
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/evaluate/pattern.ts
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/evaluate/statement.ts
+# https://github.com/Siubaak/sval/blob/6f7af361562edc7e8c2dd386093cb18821c63c6e/src/index.ts
 patchedDependencies:
   'cbor-x@1.6.9': patches/cbor-x@1.6.9.patch
   '@fluentui/react-charts@9.3.30': patches/@fluentui__react-charts@9.3.30.patch
@@ -112,6 +146,7 @@ patchedDependencies:
   'eventsource-parser@4.1.3': patches/eventsource-parser@4.1.3.patch
   'happy-dom@21.0.4': patches/happy-dom@21.0.4.patch
   'monaco-worker-manager@2.0.1': patches/monaco-worker-manager@2.0.1.patch
+  sval@0.6.12: patches/sval@0.6.12.patch
 
 # eventsource-parser drops a line it cannot read as an SSE field. Some upstreams
 # end a stream that already produced events with a bare JSON error body — no

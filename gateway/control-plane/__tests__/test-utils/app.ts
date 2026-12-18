@@ -9,6 +9,7 @@ import {
   PluginManager,
   type ContributionSetupSession,
   type PluginContributionDriver,
+  type PluginManifestEntry,
 } from '@floway-dev/gateway-plugins';
 import {
   createHostImport,
@@ -110,12 +111,36 @@ const createTestUpstreamPluginDriver = (
     return runtimeChanged || cpChanged;
   },
   commitChanges() {},
+  async resolveMatchingPluginIds(
+    records: readonly PluginManifestEntry[],
+    repo: Pick<Repo, 'upstreams'>,
+    requirements?: Readonly<Record<string, readonly string[]>>,
+  ): Promise<readonly string[]> {
+    let targetKinds: ReadonlySet<string>;
+    if (requirements !== undefined) {
+      const requested = requirements[this.type];
+      if (requested === undefined || requested.length === 0) return [];
+      targetKinds = new Set(requested);
+    } else {
+      const upstreams = await repo.upstreams.listMeta();
+      if (upstreams.length === 0) return [];
+      targetKinds = new Set(upstreams.map(upstream => upstream.kind));
+    }
+    const matching: string[] = [];
+    for (const record of records) {
+      const declared = record.manifest.contributions.upstreams ?? [];
+      if (declared.some(entry => targetKinds.has(entry.kind))) {
+        matching.push(record.id);
+      }
+    }
+    return matching;
+  },
 });
 
 const TEST_UPSTREAM_REGISTRATIONS = createMockControlPlaneRegistrations();
 
 export const testUpstreamRegistry = createUpstreamControlPlaneRegistry(TEST_UPSTREAM_REGISTRATIONS);
-const testPluginManager = new PluginManager(
+export const testPluginManager = new PluginManager(
   [createTestUpstreamPluginDriver(testUpstreamRegistry)],
   { hostImport: createHostImport({}) },
 );

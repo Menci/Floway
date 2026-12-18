@@ -68,13 +68,17 @@ describe('evaluateHostCompatSide', () => {
 });
 
 describe('computePluginOverallStatus', () => {
-  test('derives disabled, active, partial, and incompatible overall states including partial contribution errors', () => {
+  test('derives disabled, active, partial, and incompatible overall states including standby and partial contribution errors', () => {
     expect(computePluginOverallStatus(false, 'disabled', 'disabled', false)).toBe('disabled');
     expect(computePluginOverallStatus(true, 'active', 'compatible', false)).toBe('active');
     expect(computePluginOverallStatus(true, 'active', 'warning', false)).toBe('active');
+    expect(computePluginOverallStatus(true, 'standby', 'compatible', false)).toBe('active');
+    expect(computePluginOverallStatus(true, 'standby', 'not-provided', false)).toBe('active');
     expect(computePluginOverallStatus(true, 'active', 'not-provided', false)).toBe('active');
     expect(computePluginOverallStatus(true, 'not-provided', 'compatible', false)).toBe('active');
     expect(computePluginOverallStatus(true, 'active', 'compatible', true)).toBe('partial');
+    expect(computePluginOverallStatus(true, 'standby', 'compatible', true)).toBe('partial');
+    expect(computePluginOverallStatus(true, 'standby', 'incompatible', false)).toBe('partial');
     expect(computePluginOverallStatus(true, 'active', 'incompatible', false)).toBe('partial');
     expect(computePluginOverallStatus(true, 'failed', 'compatible', false)).toBe('partial');
     expect(computePluginOverallStatus(true, 'incompatible', 'incompatible', false)).toBe('incompatible');

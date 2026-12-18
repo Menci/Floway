@@ -20,8 +20,8 @@
     "@floway-dev/gateway-plugins-shared": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
     "@floway-dev/platform": "workspace:*",
-    "fflate": "^0.8.4",
-    "oxc-parser": "^0.163.0"
+    "acorn": "^8.19.2",
+    "fflate": "^0.8.4"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*",

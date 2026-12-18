@@ -3,6 +3,7 @@ import {
   createGatewayServices,
   createOutboundWebSocketSlot,
   toOwnedBytes,
+  type DataPlaneWithUpstreamKind,
   type GatewayWebSocketServices,
   type InboundWebSocketRequest,
   type InboundWebSocketResponse,
@@ -46,6 +47,7 @@ export const servePipelineWebSocket = async (
       InboundWebSocketResponse,
       GatewayWebSocketServices
     >;
+    readonly withUpstreamKind?: DataPlaneWithUpstreamKind;
   },
 ): Promise<Response> => {
   if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') {
@@ -137,6 +139,10 @@ export const servePipelineWebSocket = async (
     }
   };
 
+  const withUpstreamKind = options.withUpstreamKind === undefined
+    ? undefined
+    : <T>(kind: string, fn: () => Promise<T>) => options.withUpstreamKind!(kind, bindings, fn);
+
   const wsServices: GatewayWebSocketServices = {
     reauthenticate: async (): Promise<ReauthenticateResult> => {
       const resolved = await resolveAuthenticatedApiKey(bindings.repo, authenticatedRawKey);
@@ -181,6 +187,7 @@ export const servePipelineWebSocket = async (
         outboundWebSocket: connectionOutboundWebSocket,
         gracefulInterrupt,
         localWebSearch: connectionLocalWebSearch,
+        ...(withUpstreamKind !== undefined ? { withUpstreamKind } : {}),
       });
     },
     persistTurnDump: (dump, status, headers = []) => {

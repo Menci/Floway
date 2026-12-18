@@ -29,7 +29,18 @@ import { createFetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
 import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
-import { type AuthedContext, type AuthVars, controlPlaneAuthMiddleware, getRuntimeInfo, internalErrorResponse, userFromContext, zValidator } from '@floway-dev/gateway-runtime';
+import { getRepo } from '@floway-dev/gateway-repo';
+import {
+  type AuthedContext,
+  type AuthVars,
+  controlPlaneAuthMiddleware,
+  gatewayRuntimeBindingsFromContext,
+  getRuntimeInfo,
+  internalErrorResponse,
+  userFromContext,
+  zValidator,
+} from '@floway-dev/gateway-runtime';
+import { getFileStore } from '@floway-dev/platform';
 import {
   validateCreateUpstreamBody,
   type AnyUpstreamControlPlaneRegistration,
@@ -38,6 +49,7 @@ import {
   type UpstreamControlPlaneRegistry,
   type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
+import { isValidUpstreamKind } from '@floway-dev/upstream-shared';
 
 const UPSTREAMS_API_BASE_PATH = '/api/upstreams';
 
@@ -66,6 +78,7 @@ const upstreamKindBasePath = (kind: string): string => `${UPSTREAMS_API_BASE_PAT
 // Hono instances promptly while retaining static RPC route types.
 const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
+  pluginManager: PluginManager,
   routeDeps: UpstreamControlPlaneRouteDeps,
 ) => {
   const actionRouteCache = new Map<string, CachedUpstreamActionApp>();
@@ -108,46 +121,49 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
     .use('/:kind/*', async (c, next) => {
       const kind = c.req.param('kind');
       const kindPrefix = upstreamKindBasePath(kind);
-      if (c.req.path === kindPrefix || !c.req.path.startsWith(`${kindPrefix}/`)) {
+      if (c.req.path === kindPrefix || !c.req.path.startsWith(`${kindPrefix}/`) || !isValidUpstreamKind(kind)) {
         await next();
         return;
       }
 
-      const entry = getOrCreateUpstreamActionApp(kind);
-      if (entry === null) {
-        await next();
-        return;
-      }
+      const response = await pluginManager.withPluginLease(
+        { upstreams: [kind] },
+        () => gatewayRuntimeBindingsFromContext(c),
+        async () => {
+          const entry = getOrCreateUpstreamActionApp(kind);
+          if (entry === null) return null;
 
-      const subPath = c.req.path.slice(kindPrefix.length);
-      const matchMethod = c.req.method === 'HEAD' ? 'GET' : c.req.method;
-      const [matches] = entry.inner.router.match(matchMethod, subPath);
-      const hasMatchedRoute = matches.some(([[, route]]) => route.method !== 'ALL' || route.path !== '/*');
-      if (!hasMatchedRoute) {
-        await next();
-        return;
-      }
+          const subPath = c.req.path.slice(kindPrefix.length);
+          const matchMethod = c.req.method === 'HEAD' ? 'GET' : c.req.method;
+          const [matches] = entry.inner.router.match(matchMethod, subPath);
+          const hasMatchedRoute = matches.some(([[, route]]) => route.method !== 'ALL' || route.path !== '/*');
+          if (!hasMatchedRoute) return null;
 
-      let executionCtx: ExecutionContext | undefined;
-      try {
-        executionCtx = c.executionCtx;
-      } catch {
-        executionCtx = undefined;
-      }
+          let executionCtx: ExecutionContext | undefined;
+          try {
+            executionCtx = c.executionCtx;
+          } catch {
+            executionCtx = undefined;
+          }
 
-      forwardedAuthVars.set(c.req.raw, {
-        apiKey: c.get('apiKey'),
-        user: c.get('user'),
-        sessionId: c.get('sessionId'),
-        authMethod: c.get('authMethod'),
-        clientSettings: c.get('clientSettings'),
-      });
+          forwardedAuthVars.set(c.req.raw, {
+            apiKey: c.get('apiKey'),
+            user: c.get('user'),
+            sessionId: c.get('sessionId'),
+            authMethod: c.get('authMethod'),
+            clientSettings: c.get('clientSettings'),
+          });
 
-      try {
-        return await entry.subApp.fetch(c.req.raw, c.env, executionCtx);
-      } finally {
-        forwardedAuthVars.delete(c.req.raw);
-      }
+          try {
+            return await entry.subApp.fetch(c.req.raw, c.env, executionCtx);
+          } finally {
+            forwardedAuthVars.delete(c.req.raw);
+          }
+        },
+      );
+
+      if (response !== null) return response;
+      await next();
     });
 
   return upstreamActionRoutes as unknown as Hono<
@@ -167,8 +183,17 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
 ) => {
   const dynamicCreateUpstreamBodyValidator = validator(
     'json',
-    (rawBody: z.input<CreateUpstreamBodySchema<Registrations>>, c) => {
-      const result = validateCreateUpstreamBody(registry, rawBody);
+    async (rawBody: z.input<CreateUpstreamBodySchema<Registrations>>, c) => {
+      const rawKind = (rawBody as unknown as { kind?: unknown } | null)?.kind;
+      const candidateKind = typeof rawKind === 'string' && rawKind.length > 0 ? rawKind : null;
+      const runValidation = () => validateCreateUpstreamBody(registry, rawBody);
+      const result = candidateKind !== null
+        ? await pluginManager.withPluginLease(
+            { upstreams: [candidateKind] },
+            () => gatewayRuntimeBindingsFromContext(c),
+            async () => runValidation(),
+          )
+        : runValidation();
       if (!result.ok) return c.json({ error: result.error }, 400);
       return result.data as unknown as z.output<CreateUpstreamBodySchema<Registrations>>;
     },
@@ -182,11 +207,18 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     createUpstream,
     updateUpstream,
     deleteUpstream,
-  } = createUpstreamRouteHandlers(registry);
-  const fetchSavedModels = createFetchSavedModels(registry);
-  const { exportData, importData } = createDataTransferRoutes(registry);
-  const typedUpstreamActionRoutes = createDynamicUpstreamActionRoutes(registry, {
-    saveUpstream,
+  } = createUpstreamRouteHandlers(registry, pluginManager);
+  const fetchSavedModels = createFetchSavedModels(registry, pluginManager);
+  const { exportData, importData } = createDataTransferRoutes(registry, pluginManager);
+  const typedUpstreamActionRoutes = createDynamicUpstreamActionRoutes(registry, pluginManager, {
+    saveUpstream: change => saveUpstream(
+      change,
+      (kind, fn) => pluginManager.withPluginLease(
+        { upstreams: [kind] },
+        () => ({ repo: getRepo(), fileStore: getFileStore() }),
+        fn,
+      ),
+    ),
     fullUpstreamActionError,
   });
 

@@ -153,7 +153,7 @@ const reconcileStoredServerStatus = (
     };
   }
 
-  return { status: 'failed', diagnostics: liveStaticDiags };
+  return { status: 'standby', diagnostics: liveStaticDiags };
 };
 
 export const buildReport = (
@@ -168,7 +168,8 @@ export const buildReport = (
   },
 ): PluginRuntimeReport => {
   const hasPartialErrors = fields.hasPartialErrors
-    ?? (fields.serverStatus === 'active' && fields.diagnostics.some(item => item.side === 'server' && item.severity === 'error'));
+    ?? ((fields.serverStatus === 'active' || fields.serverStatus === 'standby')
+      && fields.diagnostics.some(item => item.side === 'server' && item.severity === 'error'));
   return {
     id: meta.id,
     name: meta.name,

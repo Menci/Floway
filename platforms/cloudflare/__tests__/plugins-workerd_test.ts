@@ -1,0 +1,193 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+import { parse } from 'jsonc-parser';
+import { describe, expect, test } from 'vitest';
+
+import {
+  buildBuiltinPluginArchive,
+  buildPluginArchive,
+  discoverBuiltinUpstreamVendors,
+  initPluginProject,
+} from '@floway-dev/plugin-sdk';
+
+const execute = promisify(execFile);
+const require = createRequire(import.meta.url);
+const wranglerRequire = createRequire(require.resolve('wrangler/package.json'));
+
+const bundleForWorkerd = async (entryUrl: URL, outFile: string): Promise<void> => {
+  await execute(wranglerRequire.resolve('esbuild/bin/esbuild'), [
+    fileURLToPath(entryUrl),
+    '--bundle',
+    '--format=esm',
+    '--platform=node',
+    '--conditions=workerd,worker,import',
+    '--external:cloudflare:*',
+    '--external:node:*',
+    '--external:crypto',
+    `--outfile=${outFile}`,
+  ]);
+};
+
+describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
+  test('bundles platforms/cloudflare/entry.ts cleanly for workerd without native bindings', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'floway-cf-entry-bundle-'));
+    try {
+      const outFile = join(directory, 'entry.mjs');
+      await bundleForWorkerd(new URL('../entry.ts', import.meta.url), outFile);
+      const bundled = await readFile(outFile, 'utf8');
+      expect(bundled).toContain('ExecutionDO');
+      expect(bundled).toContain('export');
+      expect(bundled).not.toContain('@oxc-parser/binding');
+      expect(bundled).not.toContain('.node"');
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test('executes all built-in and scaffolded third-party .flwplg plugins with streaming and LRU inside workerd', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'floway-plugins-workerd-'));
+    try {
+      const archivesBase64: Record<string, string> = {};
+      const builtinBuilt = await Promise.all(
+        discoverBuiltinUpstreamVendors().map(async vendor => {
+          const built = await buildBuiltinPluginArchive(vendor, {
+            writeArchive: false,
+          });
+          return [vendor, Buffer.from(built.archiveBytes).toString('base64')] as const;
+        }),
+      );
+      for (const [vendor, b64] of builtinBuilt) {
+        archivesBase64[vendor] = b64;
+      }
+
+      const thirdPartySpecs = [
+        { key: 'acme', id: 'example.acme', kind: 'acme', displayName: 'Acme AI' },
+        { key: 'beta', id: 'example.beta', kind: 'beta', displayName: 'Beta AI' },
+        { key: 'gamma', id: 'example.gamma', kind: 'gamma', displayName: 'Gamma AI' },
+        { key: 'delta', id: 'example.delta', kind: 'delta', displayName: 'Delta AI' },
+      ] as const;
+
+      const thirdPartyBuilt = await Promise.all([
+        ...thirdPartySpecs.map(async spec => {
+          const pluginDir = join(directory, `${spec.key}-plugin`);
+          initPluginProject(pluginDir, {
+            id: spec.id,
+            kind: spec.kind,
+            displayName: spec.displayName,
+          });
+          const built = await buildPluginArchive({
+            configPath: join(pluginDir, 'floway.plugin.ts'),
+            writeArchive: false,
+          });
+          return [spec.key, Buffer.from(built.archiveBytes).toString('base64')] as const;
+        }),
+        (async () => {
+          const crasherDir = join(directory, 'crasher-plugin');
+          initPluginProject(crasherDir, {
+            id: 'example.crasher',
+            kind: 'crasher',
+            displayName: 'Crasher AI',
+          });
+          await writeFile(
+            join(crasherDir, 'src/server/index.ts'),
+            `export const setup = (): void => {\n  throw new Error('boom from workerd sval setup');\n};\n`,
+          );
+          const built = await buildPluginArchive({
+            configPath: join(crasherDir, 'floway.plugin.ts'),
+            writeArchive: false,
+          });
+          return ['crasher', Buffer.from(built.archiveBytes).toString('base64')] as const;
+        })(),
+      ]);
+      for (const [key, b64] of thirdPartyBuilt) {
+        archivesBase64[key] = b64;
+      }
+
+      const config = parse(await readFile(new URL('../../../wrangler.example.jsonc', import.meta.url), 'utf8')) as {
+        compatibility_date: string;
+        compatibility_flags: string[];
+      };
+
+      await bundleForWorkerd(
+        new URL('./test-utils/plugins-workerd-worker.ts', import.meta.url),
+        join(directory, 'worker.js'),
+      );
+
+      await writeFile(
+        join(directory, 'archives.json'),
+        JSON.stringify(archivesBase64),
+      );
+      await writeFile(
+        join(directory, 'upstream.js'),
+        'import { upstreamWorker } from "./worker.js"; export default upstreamWorker;\n',
+      );
+      await writeFile(
+        join(directory, 'subject.js'),
+        'import { subjectWorker } from "./worker.js"; export default subjectWorker;\n',
+      );
+      await writeFile(
+        join(directory, 'runner.js'),
+        `export {
+          allBuiltinsLoadAndRollbackInWorkerd,
+          customAndCopilotStreamingAndDynamicRouteInWorkerd,
+          lazyPostAuthFourPluginsNoStarvationInWorkerd,
+          coldIsolatePluginReportsNeverFabricateActiveInWorkerd,
+        } from "./worker.js";\n`,
+      );
+
+      const compat = `compatibilityDate = ${JSON.stringify(config.compatibility_date)},
+    compatibilityFlags = ${JSON.stringify(config.compatibility_flags)},`;
+
+      const configPath = join(directory, 'config.capnp');
+      await writeFile(configPath, `using Workerd = import "/workerd/workerd.capnp";
+const config :Workerd.Config = (
+  services = [
+    (name = "upstream", worker = (
+      ${compat}
+      modules = [
+        (name = "upstream.js", esModule = embed "upstream.js"),
+        (name = "worker.js", esModule = embed "worker.js"),
+      ]
+    )),
+    (name = "subject", worker = (
+      ${compat}
+      bindings = [(name = "UPSTREAM", service = "upstream")],
+      modules = [
+        (name = "subject.js", esModule = embed "subject.js"),
+        (name = "worker.js", esModule = embed "worker.js"),
+      ]
+    )),
+    (name = "runner", worker = (
+      ${compat}
+      bindings = [
+        (name = "SUBJECT", service = "subject"),
+        (name = "ARCHIVES_JSON", text = embed "archives.json"),
+      ],
+      modules = [
+        (name = "runner.js", esModule = embed "runner.js"),
+        (name = "worker.js", esModule = embed "worker.js"),
+      ]
+    )),
+  ]
+);
+`);
+
+      const { stdout, stderr } = await execute(
+        wranglerRequire.resolve('workerd/bin/workerd'),
+        ['test', configPath],
+        { timeout: 60_000 },
+      );
+      const output = stdout + stderr;
+      expect(output, output).not.toContain('[ FAIL ]');
+      expect(output.match(/\[ PASS \]/g), output).toHaveLength(4);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 90_000);
+});

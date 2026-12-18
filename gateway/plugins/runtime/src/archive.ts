@@ -1,5 +1,5 @@
+import { parse as parseJs, type Program } from 'acorn';
 import { unzipSync } from 'fflate';
-import { parseSync, Visitor, type Expression } from 'oxc-parser';
 
 import {
   collectDeclaredWebAssetPaths,
@@ -114,95 +114,156 @@ const extractRawIdentity = (raw: unknown): PluginArchiveRawIdentity | null => {
   };
 };
 
-const readStaticSpecifier = (node: Expression): string | undefined => {
+interface EstreeNodeLike {
+  readonly type: string;
+  readonly [key: string]: unknown;
+}
+
+const isEstreeNode = (value: unknown): value is EstreeNodeLike =>
+  typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string';
+
+const readStaticSpecifier = (node: unknown): string | undefined => {
+  if (!isEstreeNode(node)) return undefined;
   if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
-  if (node.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis.length === 1) {
-    return node.quasis[0].value.cooked ?? undefined;
+  if (node.type === 'TemplateLiteral') {
+    const expressions = node.expressions as readonly unknown[];
+    const quasis = node.quasis as readonly { readonly value: { readonly cooked: string | null } }[];
+    if (expressions.length === 0 && quasis.length === 1) {
+      return quasis[0]!.value.cooked ?? undefined;
+    }
   }
   return undefined;
 };
 
-export const scanPluginEntryModule = (entryPath: string, source: string): PluginEntryScanResult => {
-  const parsed = parseSync(entryPath, source, { lang: 'js', sourceType: 'module' });
-  const syntaxErrors = parsed.errors.map(error => error.message);
-  const disallowedImports: PluginDisallowedImport[] = [];
-  let hasTopLevelAwait = false;
-  let nestedScopeDepth = 0;
+const readStringSourceValue = (node: EstreeNodeLike): string | undefined => {
+  const source = node.source;
+  if (isEstreeNode(source) && source.type === 'Literal' && typeof source.value === 'string') {
+    return source.value;
+  }
+  return undefined;
+};
 
-  if (syntaxErrors.length === 0) {
-    new Visitor({
-      ImportDeclaration(node) {
-        const specifier = node.source.value;
-        disallowedImports.push({
-          kind: 'static-import',
-          specifier,
-          message: `Disallowed static import from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
-        });
-      },
-      ExportAllDeclaration(node) {
-        const specifier = node.source.value;
-        disallowedImports.push({
-          kind: 'export-all',
-          specifier,
-          message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
-        });
-      },
-      ExportNamedDeclaration(node) {
-        if (!node.source) return;
-        const specifier = node.source.value;
+const SKIPPED_TLA_SUBTREE_TYPES = new Set([
+  'FunctionDeclaration',
+  'FunctionExpression',
+  'ArrowFunctionExpression',
+  'StaticBlock',
+]);
+
+const AST_METADATA_KEYS = new Set(['type', 'start', 'end', 'loc', 'range']);
+
+const detectTopLevelAwait = (root: unknown): boolean => {
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!isEstreeNode(current)) continue;
+    if (SKIPPED_TLA_SUBTREE_TYPES.has(current.type)) continue;
+    if (
+      current.type === 'AwaitExpression'
+      || (current.type === 'ForOfStatement' && current.await === true)
+      || (current.type === 'VariableDeclaration' && current.kind === 'await using')
+    ) {
+      return true;
+    }
+    if (current.type === 'PropertyDefinition' || current.type === 'MethodDefinition') {
+      // Computed keys and decorators evaluate at class definition time (module top level);
+      // field initializers and method bodies run in nested scopes.
+      if (current.computed === true) stack.push(current.key);
+      if (Array.isArray(current.decorators)) {
+        for (const decorator of current.decorators) stack.push(decorator);
+      }
+      continue;
+    }
+    for (const [key, child] of Object.entries(current)) {
+      if (AST_METADATA_KEYS.has(key)) continue;
+      if (Array.isArray(child)) {
+        for (const item of child) {
+          if (isEstreeNode(item)) stack.push(item);
+        }
+      } else if (isEstreeNode(child)) {
+        stack.push(child);
+      }
+    }
+  }
+  return false;
+};
+
+const requireStringSourceValue = (node: EstreeNodeLike): string => {
+  const value = readStringSourceValue(node);
+  if (value === undefined) {
+    throw new Error(`Expected string literal source on ${node.type}`);
+  }
+  return value;
+};
+
+export const scanPluginEntryModule = (entryPath: string, source: string): PluginEntryScanResult => {
+  let program: Program;
+  try {
+    program = parseJs(source, { ecmaVersion: 'latest', sourceType: 'module' });
+  } catch (error) {
+    return {
+      syntaxErrors: [errorMessage(error)],
+      disallowedImports: [],
+      hasTopLevelAwait: false,
+      hasDefaultFactory: false,
+    };
+  }
+
+  const disallowedImports: PluginDisallowedImport[] = [];
+  const stack: unknown[] = [...program.body].reverse();
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (Array.isArray(current)) {
+      for (let i = current.length - 1; i >= 0; i -= 1) stack.push(current[i]);
+      continue;
+    }
+    if (!isEstreeNode(current)) continue;
+
+    if (current.type === 'ImportDeclaration') {
+      const specifier = requireStringSourceValue(current);
+      disallowedImports.push({
+        kind: 'static-import',
+        specifier,
+        message: `Disallowed static import from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
+      });
+    } else if (current.type === 'ExportAllDeclaration') {
+      const specifier = requireStringSourceValue(current);
+      disallowedImports.push({
+        kind: 'export-all',
+        specifier,
+        message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
+      });
+    } else if (current.type === 'ExportNamedDeclaration') {
+      const specifier = readStringSourceValue(current);
+      if (specifier !== undefined) {
         disallowedImports.push({
           kind: 'export-named',
           specifier,
           message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
         });
-      },
-      ImportExpression(node) {
-        const specifier = readStaticSpecifier(node.source);
-        disallowedImports.push({
-          kind: 'dynamic-import',
-          ...(specifier !== undefined ? { specifier } : {}),
-          message: specifier !== undefined
-            ? `Disallowed dynamic import("${specifier}") in "${entryPath}". Plugins must not use dynamic import().`
-            : `Disallowed dynamic import() expression in "${entryPath}". Plugins must not use dynamic import().`,
-        });
-      },
-      FunctionDeclaration() {
-        nestedScopeDepth += 1;
-      },
-      'FunctionDeclaration:exit'() {
-        nestedScopeDepth -= 1;
-      },
-      FunctionExpression() {
-        nestedScopeDepth += 1;
-      },
-      'FunctionExpression:exit'() {
-        nestedScopeDepth -= 1;
-      },
-      ArrowFunctionExpression() {
-        nestedScopeDepth += 1;
-      },
-      'ArrowFunctionExpression:exit'() {
-        nestedScopeDepth -= 1;
-      },
-      StaticBlock() {
-        nestedScopeDepth += 1;
-      },
-      'StaticBlock:exit'() {
-        nestedScopeDepth -= 1;
-      },
-      AwaitExpression() {
-        if (nestedScopeDepth === 0) hasTopLevelAwait = true;
-      },
-      ForOfStatement(node) {
-        if (nestedScopeDepth === 0 && node.await) hasTopLevelAwait = true;
-      },
-      VariableDeclaration(node) {
-        if (nestedScopeDepth === 0 && node.kind === 'await using') hasTopLevelAwait = true;
-      },
-    }).visit(parsed.program);
+      }
+    } else if (current.type === 'ImportExpression') {
+      const specifier = readStaticSpecifier(current.source);
+      disallowedImports.push({
+        kind: 'dynamic-import',
+        ...(specifier !== undefined ? { specifier } : {}),
+        message: specifier !== undefined
+          ? `Disallowed dynamic import("${specifier}") in "${entryPath}". Plugins must not use dynamic import().`
+          : `Disallowed dynamic import() expression in "${entryPath}". Plugins must not use dynamic import().`,
+      });
+    }
+
+    const keys = Object.keys(current);
+    for (let i = keys.length - 1; i >= 0; i -= 1) {
+      const child = current[keys[i]!];
+      if (child !== null && typeof child === 'object') stack.push(child);
+    }
   }
 
-  const hasDefaultFactory = syntaxErrors.length === 0 && parsed.program.body.some(statement =>
+  const hasTopLevelAwait = detectTopLevelAwait(program);
+
+  const hasDefaultFactory = program.body.some(statement =>
     statement.type === 'ExportDefaultDeclaration'
     && (
       statement.declaration.type === 'ArrowFunctionExpression'
@@ -212,7 +273,7 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
     && !statement.declaration.async
     && !statement.declaration.generator);
 
-  return { syntaxErrors, disallowedImports, hasTopLevelAwait, hasDefaultFactory };
+  return { syntaxErrors: [], disallowedImports, hasTopLevelAwait, hasDefaultFactory };
 };
 
 export const auditEntryModuleSource = (

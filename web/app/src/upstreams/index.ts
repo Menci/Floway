@@ -69,7 +69,7 @@ const isPluginKindServerAvailable = (
   if (pluginOwner !== null) {
     const entry = state.plugins[pluginOwner];
     if (entry === undefined) return true;
-    if (entry.serverStatus === 'active') return true;
+    if (entry.serverStatus === 'active' || entry.serverStatus === 'standby') return true;
     return upstreamWebRegistry.isBuiltin(kind) && entry.serverStatus === 'not-provided';
   }
   return upstreamWebRegistry.isBuiltin(kind);

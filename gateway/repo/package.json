@@ -15,6 +15,10 @@
     "./testing": {
       "import": "./__tests__/testing.ts",
       "types": "./__tests__/testing.ts"
+    },
+    "./testing/memory": {
+      "import": "./__tests__/memory.ts",
+      "types": "./__tests__/memory.ts"
     }
   },
   "scripts": {

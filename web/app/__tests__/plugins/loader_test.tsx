@@ -449,6 +449,12 @@ describe('syncWebPlugins', () => {
               entryUrl: '/api/plugins/active-plugin/sha-v1/web/index.mjs',
             }),
             makeRuntimeEntry({
+              id: 'standby-plugin',
+              serverStatus: 'standby',
+              contributions: { upstreams: [{ kind: 'standby-kind', displayName: 'Standby Kind' }] },
+              entryUrl: '/api/plugins/standby-plugin/sha-v1/web/index.mjs',
+            }),
+            makeRuntimeEntry({
               id: 'broken-server-plugin',
               serverStatus: 'failed',
               contributions: { upstreams: [{ kind: 'broken-server-kind', displayName: 'Broken Server Kind' }] },
@@ -459,6 +465,9 @@ describe('syncWebPlugins', () => {
       }
       if (url === '/api/plugins/active-plugin/sha-v1/web/index.mjs') {
         return new Response(samplePluginFactory('active-kind', 'Active Kind', 'Active'));
+      }
+      if (url === '/api/plugins/standby-plugin/sha-v1/web/index.mjs') {
+        return new Response(samplePluginFactory('standby-kind', 'Standby Kind', 'Standby'));
       }
       if (url === '/api/plugins/broken-server-plugin/sha-v1/web/index.mjs') {
         return new Response(samplePluginFactory('broken-server-kind', 'Broken Server Kind', 'Broken'));
@@ -474,6 +483,7 @@ describe('syncWebPlugins', () => {
 
     expect(runtimeFetches).toBe(1);
     expect(isUpstreamKindCreatable('active-kind')).toBe(true);
+    expect(isUpstreamKindCreatable('standby-kind')).toBe(true);
     expect(isUpstreamKindCreatable('broken-server-kind')).toBe(false);
     expect(upstreamWebRegistry.isDegraded('broken-server-kind')).toBe(false);
   });

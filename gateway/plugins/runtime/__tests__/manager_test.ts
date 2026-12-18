@@ -5,6 +5,7 @@ import type {
   ContributionActivationSummary,
   ContributionSetupSession,
   PluginContributionDriver,
+  PluginManifestEntry,
 } from '../src/contribution-driver.ts';
 import { PluginManager, PluginOperationError } from '../src/manager.ts';
 import {
@@ -139,6 +140,31 @@ class FakeContributionDriver implements PluginContributionDriver {
     }
     return changed;
   }
+
+  async resolveMatchingPluginIds(
+    records: readonly PluginManifestEntry[],
+    repo: InMemoryRepo,
+    requirements?: Readonly<Record<string, readonly string[]>>,
+  ): Promise<readonly string[]> {
+    let targetKinds: ReadonlySet<string>;
+    if (requirements !== undefined) {
+      const requested = requirements[this.type];
+      if (requested === undefined || requested.length === 0) return [];
+      targetKinds = new Set(requested);
+    } else {
+      const upstreams = await repo.upstreams.listMeta();
+      if (upstreams.length === 0) return [];
+      targetKinds = new Set(upstreams.map(upstream => upstream.kind));
+    }
+    const matching: string[] = [];
+    for (const record of records) {
+      const declared = record.manifest.contributions.upstreams ?? [];
+      if (declared.some(entry => targetKinds.has(entry.kind))) {
+        matching.push(record.id);
+      }
+    }
+    return matching;
+  }
 }
 
 const packArchive = (manifest: PluginManifest, extraFiles: Record<string, string> = {}): Uint8Array => {
@@ -229,6 +255,9 @@ describe('PluginManager', () => {
     manager = new PluginManager([driver], { hostImport: EMPTY_HOST_IMPORT });
     initPluginServerLoader(createInMemoryLoader({
       'acme-plugin': ctx => ctx.registerItem('acme'),
+      'beta-plugin': ctx => ctx.registerItem('beta'),
+      'gamma-plugin': ctx => ctx.registerItem('gamma'),
+      'delta-plugin': ctx => ctx.registerItem('delta'),
       'healthy-plugin': ctx => ctx.registerItem('healthy'),
       'dl-plugin': ctx => ctx.registerItem('acme'),
     }, evictSpy));
@@ -256,7 +285,6 @@ describe('PluginManager', () => {
 
     resetPluginServerLoaderForTesting();
     await expect(manager.installOrUpdate(bytes, repo, fileStore)).rejects.toThrow(/PluginServerLoader not initialized/);
-
     initPluginServerLoader(createInMemoryLoader({
       'acme-plugin': ctx => ctx.registerItem('acme'),
     }, evictSpy));
@@ -396,7 +424,7 @@ describe('PluginManager', () => {
     expect(evictSpy).toHaveBeenCalledWith('acme-plugin', upgraded.sha256);
   });
 
-  test('reports incompatible epoch, missing symbol partial status, warning drift, and persisted server evaluation reconciliation', async () => {
+  test('reports incompatible epoch, missing symbol partial status, warning drift, and persisted server evaluation reconciliation / standby', async () => {
     const customTable: HostCompatTable = {
       hostContractEpoch: 2,
       packages: {
@@ -445,13 +473,15 @@ describe('PluginManager', () => {
     expect(driftReport.status).toBe('active');
     expect(driftReport.diagnostics.filter(d => d.code === 'HOST_SYMBOL_SIGNATURE_CHANGED')).toHaveLength(2);
 
-    const manifest = makeManifest({ id: 'persisted-plugin' });
+    // Persisted server evaluation reconciliation: matching fingerprint uses persisted status;
+    // mismatched fingerprint falls back to 'standby'.
+    const manifest = makeManifest({ id: 'standby-plugin' });
     await repo.plugins.insert({
-      id: 'persisted-plugin',
-      name: 'Persisted Plugin',
+      id: 'standby-plugin',
+      name: 'Standby Plugin',
       version: '1.0.0',
       sha256: 'a'.repeat(64),
-      archiveKey: `plugins/persisted-plugin/${'a'.repeat(64)}.flwplg`,
+      archiveKey: `plugins/standby-plugin/${'a'.repeat(64)}.flwplg`,
       manifestJson: JSON.stringify(manifest),
       enabled: true,
       serverStatus: 'active',
@@ -464,12 +494,12 @@ describe('PluginManager', () => {
     const freshMatching = new PluginManager([new FakeContributionDriver()], { hostImport: EMPTY_HOST_IMPORT });
     expect((await freshMatching.listReports(repo))[0]?.serverStatus).toBe('active');
 
-    await repo.plugins.updateServerEvaluation('persisted-plugin', 'a'.repeat(64), {
+    await repo.plugins.updateServerEvaluation('standby-plugin', 'a'.repeat(64), {
       serverStatus: 'active',
       serverDiagnosticsJson: null,
       serverCompatFingerprint: 'stale-fingerprint',
     });
-    expect((await freshMatching.listReports(repo))[0]?.serverStatus).toBe('failed');
+    expect((await freshMatching.listReports(repo))[0]?.serverStatus).toBe('standby');
   });
 
   test('loadAllEnabled isolates broken plugins, batches driver commits into a single commitChanges call, and persists server evaluations', async () => {
@@ -578,6 +608,129 @@ describe('PluginManager', () => {
 
     expect(byId.get('disabled-plugin')?.status).toBe('disabled');
     expect(driver.activeByKind.has('dormant')).toBe(false);
+  });
+
+  test('withPluginLease fast-paths eager mode, protects concurrent in-flight leases across 4 plugins with maxActiveServerPlugins: 2, and evicts idle excess on release', async () => {
+    // 1. Eager mode fast-path performs zero DB queries and never calls resolveBindings.
+    const listPluginsSpy = vi.spyOn(repo.plugins, 'list');
+    const resolveBindingsSpy = vi.fn(() => ({ repo, fileStore }));
+    const eagerResult = await manager.withPluginLease({ upstreams: ['acme'] }, resolveBindingsSpy, async () => 'eager-ok');
+    expect(eagerResult).toBe('eager-ok');
+    expect(listPluginsSpy).not.toHaveBeenCalled();
+    expect(resolveBindingsSpy).not.toHaveBeenCalled();
+    listPluginsSpy.mockRestore();
+
+    // 2. Lazy mode with maxActiveServerPlugins: 2.
+    const lazyDriver = new FakeContributionDriver();
+    const cappedManager = new PluginManager(
+      [lazyDriver],
+      { hostImport: EMPTY_HOST_IMPORT, activationMode: 'lazy', maxActiveServerPlugins: 2 },
+    );
+
+    const pluginKinds = [
+      { id: 'acme-plugin', kind: 'acme', displayName: 'Acme' },
+      { id: 'beta-plugin', kind: 'beta', displayName: 'Beta' },
+      { id: 'gamma-plugin', kind: 'gamma', displayName: 'Gamma' },
+      { id: 'delta-plugin', kind: 'delta', displayName: 'Delta' },
+    ] as const;
+
+    for (const item of pluginKinds) {
+      const bytes = packArchive(makeManifest({
+        id: item.id,
+        contributions: { upstreams: [{ kind: item.kind, displayName: item.displayName }] },
+      }));
+      const { report } = await cappedManager.installOrUpdate(bytes, repo, fileStore);
+      expect(report.serverStatus).toBe('standby');
+      expect(lazyDriver.activeByKind.has(item.kind)).toBe(false);
+    }
+
+    // Re-enabling in lazy mode persists server evaluation without activating overlay.
+    await cappedManager.setEnabled('acme-plugin', false, repo, fileStore);
+    const reenabled = await cappedManager.setEnabled('acme-plugin', true, repo, fileStore);
+    expect(reenabled.serverStatus).toBe('standby');
+    expect(lazyDriver.activeByKind.has('acme')).toBe(false);
+    expect((await repo.plugins.getById('acme-plugin'))?.serverStatus).toBe('active');
+
+    // Hold concurrent leases on acme while requesting beta, gamma, delta:
+    // acme must NEVER be evicted while its lease is active, and once leases
+    // release, idle excess plugins are evicted immediately down to maxActiveServerPlugins (2).
+    let releaseAcme!: () => void;
+    const acmeBarrier = new Promise<void>(resolve => { releaseAcme = resolve; });
+    let acmeAcquired!: () => void;
+    const acmeReady = new Promise<void>(resolve => { acmeAcquired = resolve; });
+
+    const acmeTask = cappedManager.withPluginLease({ upstreams: ['acme'] }, () => ({ repo, fileStore }), async () => {
+      expect(lazyDriver.activeByKind.has('acme')).toBe(true);
+      acmeAcquired();
+      await acmeBarrier;
+      expect(lazyDriver.activeByKind.has('acme')).toBe(true);
+      return 'acme-done';
+    });
+
+    await acmeReady;
+
+    // Sequentially lease beta, gamma, delta while acme remains leased.
+    for (const kind of ['beta', 'gamma', 'delta'] as const) {
+      await cappedManager.withPluginLease({ upstreams: [kind] }, () => ({ repo, fileStore }), async () => {
+        expect(lazyDriver.activeByKind.has('acme')).toBe(true);
+        expect(lazyDriver.activeByKind.has(kind)).toBe(true);
+      });
+      // After each non-acme lease releases, active plugins never exceed maxActiveServerPlugins (2)
+      // and acme stays protected.
+      expect(cappedManager.getActiveServerPluginIdsForTesting().length).toBeLessThanOrEqual(2);
+      expect(lazyDriver.activeByKind.has('acme')).toBe(true);
+    }
+
+    // Now hold BOTH acme and beta while activating gamma (temporarily 3 active > max 2).
+    let releaseBeta!: () => void;
+    const betaBarrier = new Promise<void>(resolve => { releaseBeta = resolve; });
+    let betaAcquired!: () => void;
+    const betaReady = new Promise<void>(resolve => { betaAcquired = resolve; });
+
+    const betaTask = cappedManager.withPluginLease({ upstreams: ['beta'] }, () => ({ repo, fileStore }), async () => {
+      betaAcquired();
+      await betaBarrier;
+      expect(lazyDriver.activeByKind.has('beta')).toBe(true);
+      return 'beta-done';
+    });
+    await betaReady;
+
+    let releaseGamma!: () => void;
+    const gammaBarrier = new Promise<void>(resolve => { releaseGamma = resolve; });
+    let gammaAcquired!: () => void;
+    const gammaReady = new Promise<void>(resolve => { gammaAcquired = resolve; });
+
+    const gammaTask = cappedManager.withPluginLease({ upstreams: ['gamma'] }, () => ({ repo, fileStore }), async () => {
+      gammaAcquired();
+      await gammaBarrier;
+      expect(lazyDriver.activeByKind.has('gamma')).toBe(true);
+      return 'gamma-done';
+    });
+    await gammaReady;
+
+    expect(cappedManager.getActiveServerPluginIdsForTesting().toSorted()).toEqual([
+      'acme-plugin',
+      'beta-plugin',
+      'gamma-plugin',
+    ]);
+
+    const commitsBeforeRelease = lazyDriver.commitChanges.mock.calls.length;
+    releaseAcme();
+    await expect(acmeTask).resolves.toBe('acme-done');
+    // Releasing acme drops its lease to 0 while size (3) > max (2), evicting acme immediately.
+    expect(cappedManager.getActiveServerPluginIdsForTesting().toSorted()).toEqual([
+      'beta-plugin',
+      'gamma-plugin',
+    ]);
+    expect(lazyDriver.activeByKind.has('acme')).toBe(false);
+    expect(lazyDriver.commitChanges.mock.calls.length).toBeGreaterThan(commitsBeforeRelease);
+
+    releaseBeta();
+    releaseGamma();
+    await expect(betaTask).resolves.toBe('beta-done');
+    await expect(gammaTask).resolves.toBe('gamma-done');
+
+    cappedManager.resetForTesting();
   });
 
   test('readArchive returns stored archive bytes and filename, and validateArchive checks existing plugin upgrades automatically', async () => {

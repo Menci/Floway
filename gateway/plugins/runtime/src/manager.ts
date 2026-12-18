@@ -6,6 +6,7 @@ import {
 import type {
   ContributionSetupSession,
   PluginContributionDriver,
+  PluginManifestEntry,
 } from './contribution-driver.ts';
 import {
   buildArchiveIncompatibleReport,
@@ -68,9 +69,14 @@ export class PluginOperationError extends Error {
   }
 }
 
+export type PluginActivationMode = 'eager' | 'lazy';
+
 export interface PluginManagerOptions {
   readonly hostImport: HostImportFn;
   readonly hostCompatTable?: HostCompatTable;
+  readonly activationMode?: PluginActivationMode;
+  readonly maxActiveServerPlugins?: number;
+  readonly maxCachedWebAssetPlugins?: number;
 }
 
 export interface InstallOrUpdatePluginResult {
@@ -113,6 +119,8 @@ interface ServerEvaluationOutcome {
   readonly dirtyDrivers: ReadonlySet<PluginContributionDriver>;
 }
 
+const EMPTY_PLUGIN_ID_SET: ReadonlySet<string> = new Set();
+
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
@@ -143,12 +151,33 @@ const sameStoredServerEvaluation = (
   && left.serverDiagnosticsJson === right.serverDiagnosticsJson
   && left.serverCompatFingerprint === right.serverCompatFingerprint;
 
+const toStandbyReport = (
+  meta: ReportMetadata,
+  report: PluginRuntimeReport,
+  hasPartialErrors: boolean,
+): PluginRuntimeReport => {
+  if (report.serverStatus !== 'active') return report;
+  return buildReport(meta, {
+    manifest: report.manifest,
+    serverStatus: 'standby',
+    webStatus: report.webStatus,
+    hasPartialErrors,
+    inUse: report.inUse,
+    diagnostics: report.diagnostics,
+  });
+};
+
 export class PluginManager {
   private readonly drivers: readonly PluginContributionDriver[];
   private readonly hostImport: HostImportFn;
   private readonly hostCompatTable: HostCompatTable;
-  private readonly webAssetCache = new PluginWebAssetCache();
+  private readonly activationMode: PluginActivationMode;
+  private readonly maxActiveServerPlugins: number;
+  private readonly webAssetCache: PluginWebAssetCache;
   private readonly reports = new Map<string, PluginRuntimeReport>();
+  // Insertion order reflects recency for LRU server plugin eviction.
+  private readonly activeServerPlugins = new Map<string, string>();
+  private readonly activeLeases = new Map<string, number>();
   private syncChain: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -158,6 +187,9 @@ export class PluginManager {
     this.drivers = [...drivers];
     this.hostImport = options.hostImport;
     this.hostCompatTable = options.hostCompatTable ?? HOST_COMPAT_TABLE;
+    this.activationMode = options.activationMode ?? 'eager';
+    this.maxActiveServerPlugins = options.maxActiveServerPlugins ?? Number.POSITIVE_INFINITY;
+    this.webAssetCache = new PluginWebAssetCache(options.maxCachedWebAssetPlugins);
   }
 
   async loadAllEnabled(
@@ -166,15 +198,7 @@ export class PluginManager {
   ): Promise<readonly PluginRuntimeReport[]> {
     return await this.enqueueSync(async () => {
       const records = await repo.plugins.list();
-      const recordIds = new Set(records.map(record => record.id));
-      const dirtyDrivers = new Set<PluginContributionDriver>();
-      for (const trackedId of [...this.reports.keys()]) {
-        if (!recordIds.has(trackedId)) {
-          this.deactivatePluginAcrossDrivers(trackedId, dirtyDrivers);
-          this.webAssetCache.evictPlugin(trackedId);
-        }
-      }
-      this.reconcileReportsAgainstRecords(records);
+      const dirtyDrivers = this.reconcileRuntimeAgainstRecords(records);
 
       const manifestsById = new Map<string, PluginManifest>();
       for (const record of records) {
@@ -197,6 +221,13 @@ export class PluginManager {
           continue;
         }
 
+        if (this.activationMode === 'lazy') {
+          const report = buildStoredReport(record, this.hostCompatTable, inUse);
+          this.reports.set(record.id, report);
+          results.push(report);
+          continue;
+        }
+
         try {
           const activated = await this.activateStoredRecord(record, inUse, repo, fileStore, {
             deferCommit: true,
@@ -209,6 +240,9 @@ export class PluginManager {
               activatedByDriver.set(driver, list);
             }
             list.push(record.id);
+          }
+          for (const evictedDriver of this.evictUnleasedServerPluginsIfNeeded(new Set([record.id]))) {
+            dirtyDrivers.add(evictedDriver);
           }
           this.reports.set(record.id, activated.report);
           results.push(activated.report);
@@ -260,7 +294,7 @@ export class PluginManager {
       const existing = await repo.plugins.getById(manifest.id);
       const inUse = await this.resolveUsageForCandidate(existing, manifest, repo);
 
-      return await this.preflightArchive({
+      return (await this.preflightArchive({
         id: manifest.id,
         name: manifest.name,
         version: manifest.version,
@@ -268,7 +302,7 @@ export class PluginManager {
         enabled: true,
         createdAt: now,
         updatedAt: now,
-      }, archive, inUse);
+      }, archive, inUse)).report;
     });
   }
 
@@ -343,9 +377,19 @@ export class PluginManager {
           this.deactivatePluginAcrossDrivers(nextRecord.id, dirtyDrivers);
           this.commitDrivers(dirtyDrivers);
           report = buildStoredReport(nextRecord, this.hostCompatTable, inUse);
+        } else if (this.activationMode === 'lazy') {
+          const dirtyDrivers = new Set<PluginContributionDriver>();
+          this.deactivatePluginAcrossDrivers(nextRecord.id, dirtyDrivers);
+          this.commitDrivers(dirtyDrivers);
+
+          const evaluated = await this.preflightArchive(nextRecord, archive, inUse);
+          await repo.plugins.updateServerEvaluation(nextRecord.id, nextRecord.sha256, evaluated.evaluation);
+          report = toStandbyReport(nextRecord, evaluated.report, evaluated.hasPartialErrors);
         } else {
           const evaluated = await this.activateArchive(nextRecord, archive, inUse, false);
           await repo.plugins.updateServerEvaluation(nextRecord.id, nextRecord.sha256, evaluated.evaluation);
+          const evictedDrivers = this.evictUnleasedServerPluginsIfNeeded(new Set([nextRecord.id]));
+          this.commitDrivers(evictedDrivers);
           report = evaluated.report;
         }
       }
@@ -398,9 +442,24 @@ export class PluginManager {
         return report;
       }
 
+      if (this.activationMode === 'lazy') {
+        const dirtyDrivers = new Set<PluginContributionDriver>();
+        this.deactivatePluginAcrossDrivers(pluginId, dirtyDrivers);
+        this.commitDrivers(dirtyDrivers);
+        const evaluated = await this.activateStoredRecord(updated, inUse, repo, fileStore, {
+          deferCommit: false,
+          mode: 'preflight',
+        });
+        this.reports.set(pluginId, evaluated.report);
+        return evaluated.report;
+      }
+
       const activated = await this.activateStoredRecord(updated, inUse, repo, fileStore, {
         deferCommit: false,
+        mode: 'activate',
       });
+      const evictedDrivers = this.evictUnleasedServerPluginsIfNeeded(new Set([pluginId]));
+      this.commitDrivers(evictedDrivers);
       this.reports.set(pluginId, activated.report);
       return activated.report;
     });
@@ -595,9 +654,121 @@ export class PluginManager {
     return assets.get(assetPath)!;
   }
 
+  acquireActiveLease(pluginIds: readonly string[]): void {
+    for (const pluginId of pluginIds) {
+      this.activeLeases.set(pluginId, (this.activeLeases.get(pluginId) ?? 0) + 1);
+      const activeSha = this.activeServerPlugins.get(pluginId);
+      if (activeSha !== undefined) {
+        this.touchActiveServerPlugin(pluginId, activeSha);
+      }
+    }
+  }
+
+  releaseActiveLease(pluginIds: readonly string[]): boolean {
+    let droppedToZero = false;
+    for (const pluginId of pluginIds) {
+      const count = (this.activeLeases.get(pluginId) ?? 0) - 1;
+      if (count <= 0) {
+        this.activeLeases.delete(pluginId);
+        droppedToZero = true;
+      } else {
+        this.activeLeases.set(pluginId, count);
+      }
+    }
+    return droppedToZero;
+  }
+
+  async withPluginLease<T>(
+    requirements: Readonly<Record<string, readonly string[]>> | undefined,
+    resolveBindings: () => { readonly repo: Repo; readonly fileStore: FileStore },
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (this.activationMode === 'eager') {
+      return await fn();
+    }
+
+    const leasedIds = await this.enqueueSync(async () => {
+      const { repo, fileStore } = resolveBindings();
+      const records = await repo.plugins.list();
+      const dirtyDrivers = this.reconcileRuntimeAgainstRecords(records);
+
+      const candidateRecords = new Map<string, StoredPluginRecord>();
+      const entries: PluginManifestEntry[] = [];
+      for (const record of records) {
+        if (!record.enabled) continue;
+        const parsed = parseStoredManifest(record.manifestJson);
+        if (parsed.manifest?.server === undefined) continue;
+        candidateRecords.set(record.id, record);
+        entries.push({ id: record.id, manifest: parsed.manifest });
+      }
+
+      const matchedIdSet = new Set<string>();
+      for (const driver of this.drivers) {
+        const matched = await driver.resolveMatchingPluginIds(entries, repo, requirements);
+        for (const id of matched) matchedIdSet.add(id);
+      }
+
+      const matchedIds = [...matchedIdSet];
+      for (const pluginId of matchedIds) {
+        const record = candidateRecords.get(pluginId);
+        if (record === undefined) continue;
+        if (this.activeServerPlugins.get(pluginId) === record.sha256) {
+          this.touchActiveServerPlugin(pluginId, record.sha256);
+          continue;
+        }
+        try {
+          const activated = await this.activateStoredRecord(record, [], repo, fileStore, {
+            deferCommit: true,
+          });
+          for (const driver of activated.dirtyDrivers) dirtyDrivers.add(driver);
+          this.reports.set(record.id, activated.report);
+        } catch (error) {
+          console.error(`[plugins] unexpected error while activating leased plugin "${record.id}":`, error);
+          this.deactivatePluginAcrossDrivers(record.id, dirtyDrivers);
+          const fallback = this.buildCrashFallbackReport(record, [], error);
+          await this.persistServerEvaluationBestEffort(repo, record, fallback);
+          this.reports.set(record.id, fallback);
+        }
+      }
+
+      const activeMatchedIds = matchedIds.filter(id => this.activeServerPlugins.has(id));
+      for (const evictedDriver of this.evictUnleasedServerPluginsIfNeeded(new Set(activeMatchedIds))) {
+        dirtyDrivers.add(evictedDriver);
+      }
+      if (dirtyDrivers.size > 0) {
+        this.commitDrivers(dirtyDrivers);
+      }
+      this.acquireActiveLease(activeMatchedIds);
+      return activeMatchedIds;
+    });
+
+    try {
+      return await fn();
+    } finally {
+      const droppedToZero = this.releaseActiveLease(leasedIds);
+      if (droppedToZero && this.activeServerPlugins.size > this.maxActiveServerPlugins) {
+        await this.enqueueSync(async () => {
+          const dirtyDrivers = this.evictUnleasedServerPluginsIfNeeded(EMPTY_PLUGIN_ID_SET);
+          if (dirtyDrivers.size > 0) {
+            this.commitDrivers(dirtyDrivers);
+          }
+        });
+      }
+    }
+  }
+
+  getActiveServerPluginIdsForTesting(): readonly string[] {
+    return [...this.activeServerPlugins.keys()];
+  }
+
   resetForTesting(): void {
-    const pluginIds = [...this.reports.keys()];
+    const pluginIds = new Set<string>([
+      ...this.reports.keys(),
+      ...this.activeServerPlugins.keys(),
+    ]);
     this.reports.clear();
+    this.activeServerPlugins.clear();
+    this.activeLeases.clear();
     this.webAssetCache.clear();
     const dirtyDrivers = new Set<PluginContributionDriver>();
     for (const pluginId of pluginIds) {
@@ -612,10 +783,16 @@ export class PluginManager {
     return next;
   }
 
+  private touchActiveServerPlugin(pluginId: string, sha256: string): void {
+    this.activeServerPlugins.delete(pluginId);
+    this.activeServerPlugins.set(pluginId, sha256);
+  }
+
   private deactivatePluginAcrossDrivers(
     pluginId: string,
     dirtyDrivers: Set<PluginContributionDriver>,
   ): void {
+    this.activeServerPlugins.delete(pluginId);
     for (const driver of this.drivers) {
       if (driver.deactivate(pluginId)) {
         dirtyDrivers.add(driver);
@@ -643,6 +820,7 @@ export class PluginManager {
         const affectedIds = new Set(activatedByDriver.get(driver) ?? []);
         for (const pluginId of affectedIds) {
           driver.deactivate(pluginId);
+          this.activeServerPlugins.delete(pluginId);
           const idx = results.findIndex(r => r.id === pluginId);
           if (idx >= 0) {
             const previous = results[idx]!;
@@ -671,6 +849,38 @@ export class PluginManager {
     }
   }
 
+  private evictUnleasedServerPluginsIfNeeded(
+    protectedIds: ReadonlySet<string>,
+  ): Set<PluginContributionDriver> {
+    const dirtyDrivers = new Set<PluginContributionDriver>();
+    if (!Number.isFinite(this.maxActiveServerPlugins)) return dirtyDrivers;
+
+    while (this.activeServerPlugins.size > this.maxActiveServerPlugins) {
+      let victimId: string | null = null;
+      for (const candidateId of this.activeServerPlugins.keys()) {
+        if (protectedIds.has(candidateId)) continue;
+        if ((this.activeLeases.get(candidateId) ?? 0) > 0) continue;
+        victimId = candidateId;
+        break;
+      }
+      if (victimId === null) break;
+
+      this.deactivatePluginAcrossDrivers(victimId, dirtyDrivers);
+      const cached = this.reports.get(victimId);
+      if (cached !== undefined && cached.enabled && cached.serverStatus === 'active') {
+        this.reports.set(victimId, buildReport(cached, {
+          manifest: cached.manifest,
+          serverStatus: 'standby',
+          webStatus: cached.webStatus,
+          inUse: cached.inUse,
+          diagnostics: cached.diagnostics,
+        }));
+      }
+    }
+
+    return dirtyDrivers;
+  }
+
   private reconcileReportsAgainstRecords(records: readonly StoredPluginRecord[]): void {
     const byId = new Map(records.map(record => [record.id, record]));
     for (const [pluginId, cached] of [...this.reports.entries()]) {
@@ -679,6 +889,23 @@ export class PluginManager {
         this.reports.delete(pluginId);
       }
     }
+  }
+
+  private reconcileRuntimeAgainstRecords(
+    records: readonly StoredPluginRecord[],
+  ): Set<PluginContributionDriver> {
+    this.reconcileReportsAgainstRecords(records);
+
+    const byId = new Map(records.map(record => [record.id, record]));
+    const dirtyDrivers = new Set<PluginContributionDriver>();
+    for (const [pluginId, activeSha] of [...this.activeServerPlugins.entries()]) {
+      const record = byId.get(pluginId);
+      if (record === undefined || !record.enabled || record.sha256 !== activeSha) {
+        this.deactivatePluginAcrossDrivers(pluginId, dirtyDrivers);
+        this.webAssetCache.evictPlugin(pluginId);
+      }
+    }
+    return dirtyDrivers;
   }
 
   private async inspectUsageBatch(
@@ -788,7 +1015,7 @@ export class PluginManager {
     inUse: readonly PluginUsageRef[],
     repo: Repo,
     fileStore: FileStore,
-    options: { readonly deferCommit: boolean },
+    options: { readonly deferCommit: boolean; readonly mode?: 'preflight' | 'activate' },
   ): Promise<{
     readonly report: PluginRuntimeReport;
     readonly dirtyDrivers: ReadonlySet<PluginContributionDriver>;
@@ -853,6 +1080,18 @@ export class PluginManager {
 
     if (unpacked.archive.manifest.web !== undefined) {
       this.webAssetCache.populate(record.id, record.sha256, unpacked.archive.manifest, unpacked.archive.entries);
+    }
+
+    const mode = options.mode ?? 'activate';
+    if (mode === 'preflight') {
+      const evaluated = await this.preflightArchive(record, unpacked.archive, inUse);
+      if (!sameStoredServerEvaluation(record, evaluated.evaluation)) {
+        await repo.plugins.updateServerEvaluation(record.id, record.sha256, evaluated.evaluation);
+      }
+      return {
+        report: toStandbyReport(record, evaluated.report, evaluated.hasPartialErrors),
+        dirtyDrivers,
+      };
     }
 
     const evaluated = await this.activateArchive(record, unpacked.archive, inUse, options.deferCommit);
@@ -970,7 +1209,11 @@ export class PluginManager {
     meta: ReportMetadata,
     archive: UnpackedPluginArchive,
     inUse: readonly PluginUsageRef[],
-  ): Promise<PluginRuntimeReport> {
+  ): Promise<{
+    readonly report: PluginRuntimeReport;
+    readonly evaluation: StoredPluginServerEvaluation;
+    readonly hasPartialErrors: boolean;
+  }> {
     const { manifest } = archive;
     const webEval = evaluateWebStatus(true, manifest, this.hostCompatTable);
     const prepared = await this.prepareServerSetupSessions(meta.id, archive);
@@ -988,7 +1231,7 @@ export class PluginManager {
       serverDiagnostics = outcome.diagnostics;
     }
 
-    return buildReport(meta, {
+    const report = buildReport(meta, {
       manifest,
       serverStatus,
       webStatus: webEval.status,
@@ -996,6 +1239,13 @@ export class PluginManager {
       inUse,
       diagnostics: [...webEval.diagnostics, ...serverDiagnostics],
     });
+    const evaluation = buildPersistedEvaluation(
+      manifest,
+      serverStatus,
+      serverDiagnostics,
+      this.hostCompatTable,
+    );
+    return { report, evaluation, hasPartialErrors };
   }
 
   private async activateArchive(
@@ -1025,6 +1275,11 @@ export class PluginManager {
       };
     } else {
       outcome = this.summarizeSessions(prepared.sessions, prepared.serverCompatDiags, true);
+      if (outcome.serverStatus === 'active') {
+        this.touchActiveServerPlugin(record.id, archive.sha256);
+      } else {
+        this.activeServerPlugins.delete(record.id);
+      }
       if (!deferCommit && outcome.dirtyDrivers.size > 0) {
         try {
           this.commitDrivers(outcome.dirtyDrivers);

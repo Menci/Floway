@@ -94,7 +94,7 @@ afterEach(() => {
 });
 
 describe('DashboardAdminPlugins', () => {
-  it('renders one SettingsCard per plugin with plain metadata, surfaces issues accurately (including web-only incompatible), and disables uninstall when in use', async () => {
+  it('renders one SettingsCard per plugin with plain metadata, surfaces issues accurately (including web-only incompatible and standby), and disables uninstall when in use', async () => {
     const activeInUse = makeReport({
       id: 'acme-active',
       name: 'Acme Active',
@@ -130,6 +130,14 @@ describe('DashboardAdminPlugins', () => {
         message: 'Web bundle epoch mismatch.',
       }],
     });
+    const standbyPlugin = makeReport({
+      id: 'standby-healthy',
+      name: 'Standby Healthy',
+      version: '1.0.0',
+      status: 'active',
+      serverStatus: 'standby',
+      webStatus: 'compatible',
+    });
     const incompatiblePlugin = makeReport({
       id: 'gamma-bad',
       name: 'Gamma Incompatible',
@@ -162,9 +170,11 @@ describe('DashboardAdminPlugins', () => {
     });
 
     const { container } = renderPluginsApp({
-      plugins: [activeInUse, partialPlugin, webOnlyIncompatible, incompatiblePlugin, disabledPlugin],
+      plugins: [activeInUse, partialPlugin, webOnlyIncompatible, standbyPlugin, incompatiblePlugin, disabledPlugin],
       error: null,
     });
+
+    expect(screen.getAllByText('.flwplg', { selector: 'code' }).length).toBeGreaterThanOrEqual(1);
 
     const activeCard = container.querySelector<HTMLElement>('[data-plugin-id="acme-active"]')!;
     expect(within(activeCard).getByText('Acme Active')).toBeTruthy();
@@ -183,6 +193,11 @@ describe('DashboardAdminPlugins', () => {
     const webOnlyCard = container.querySelector<HTMLElement>('[data-plugin-id="web-only-bad"]')!;
     expect(within(webOnlyCard).getByText(i18n.t('plugins.issues.incompatible.short'))).toBeTruthy();
     expect(within(webOnlyCard).queryByText(i18n.t('plugins.issues.uiUnavailable.short'))).toBeNull();
+
+    const standbyCard = container.querySelector<HTMLElement>('[data-plugin-id="standby-healthy"]')!;
+    expect(within(standbyCard).queryByText(i18n.t('plugins.issues.incompatible.short'))).toBeNull();
+    expect(within(standbyCard).queryByText(i18n.t('plugins.issues.uiUnavailable.short'))).toBeNull();
+    expect(within(standbyCard).queryByText(i18n.t('plugins.issues.failedToStart.short'))).toBeNull();
 
     const incompatibleCard = container.querySelector<HTMLElement>('[data-plugin-id="gamma-bad"]')!;
     expect(within(incompatibleCard).getByText(i18n.t('plugins.issues.incompatible.short'))).toBeTruthy();

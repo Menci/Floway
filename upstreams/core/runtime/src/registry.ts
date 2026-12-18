@@ -36,12 +36,14 @@ export interface UpstreamRegistration {
 
 export interface UpstreamRegistry extends LayeredUpstreamRegistry<UpstreamRegistration> {
   register(registration: UpstreamRegistration): void;
+  getVersion(): number;
   replaceAllForTesting(registrations: readonly UpstreamRegistration[]): readonly UpstreamRegistration[];
 }
 
 const {
   registry,
   registerBuiltin,
+  getVersion,
   replaceAllBuiltinsForTesting,
 } = createLayeredUpstreamRegistry<UpstreamRegistration>({
   entryLabel: 'Upstream',
@@ -51,6 +53,7 @@ const {
 export const upstreamRegistry: UpstreamRegistry = {
   ...registry,
   register: registerBuiltin,
+  getVersion,
   replaceAllForTesting: replaceAllBuiltinsForTesting,
 };
 

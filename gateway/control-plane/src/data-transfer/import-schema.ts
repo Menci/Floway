@@ -6,6 +6,7 @@ import { PASSWORD_HASH_SCHEME } from '../shared/passwords.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
 import { accessRecordInputSchema } from '@floway-dev/gateway-access-control';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
+import type { WithUpstreamKind } from '@floway-dev/gateway-catalog';
 import {
   CLIENT_SETTINGS_OVERRIDE_SCOPES,
   isWebSearchBackendName,
@@ -557,10 +558,68 @@ const siteSettingsSchema = z.object({
   siteName: z.string().max(64).nullable().transform(value => value == null || value.trim() === '' ? null : value.trim()),
 }).strict();
 
-export const parseImportData = (
+const parseUpstreamsCollection = async (
   value: unknown,
   registry: UpstreamControlPlaneRegistry,
-): ImportDataParseResult => {
+  withUpstreamKind?: WithUpstreamKind,
+): Promise<{ type: 'ok'; records: ImportedUpstream[] } | { type: 'invalid'; error: string }> => {
+  const schema = createUpstreamWireSchema(registry);
+  if (withUpstreamKind === undefined) {
+    return parseCollection('upstreams', schema, value, { arrayError: 'upstreams must be an array' });
+  }
+
+  const array = z.array(z.unknown(), { error: 'upstreams must be an array' }).safeParse(value);
+  if (!array.success) return { type: 'invalid', error: `invalid upstreams: ${array.error.issues[0].message}` };
+
+  const groups = new Map<string | null, Array<{ readonly index: number; readonly item: unknown }>>();
+  for (let index = 0; index < array.data.length; index++) {
+    const item = array.data[index];
+    const kind = isRecord(item) && typeof item.kind === 'string' && isValidUpstreamKind(item.kind)
+      ? item.kind
+      : null;
+    let bucket = groups.get(kind);
+    if (bucket === undefined) {
+      bucket = [];
+      groups.set(kind, bucket);
+    }
+    bucket.push({ index, item });
+  }
+
+  type SlotResult = { readonly ok: true; readonly data: ImportedUpstream } | { readonly ok: false; readonly error: string };
+  const slots = new Array<SlotResult>(array.data.length);
+
+  for (const [kind, entries] of groups) {
+    const parseGroup = (): void => {
+      for (const { index, item } of entries) {
+        const result = schema.safeParse(item);
+        slots[index] = result.success
+          ? { ok: true, data: result.data }
+          : { ok: false, error: result.error.issues[0].message };
+      }
+    };
+    if (kind === null) {
+      parseGroup();
+    } else {
+      await withUpstreamKind(kind, async () => {
+        parseGroup();
+      });
+    }
+  }
+
+  const records: ImportedUpstream[] = [];
+  for (let index = 0; index < slots.length; index++) {
+    const slot = slots[index]!;
+    if (!slot.ok) return { type: 'invalid', error: `invalid upstreams at index ${index}: ${slot.error}` };
+    records.push(slot.data);
+  }
+  return { type: 'ok', records };
+};
+
+export const parseImportData = async (
+  value: unknown,
+  registry: UpstreamControlPlaneRegistry,
+  withUpstreamKind?: WithUpstreamKind,
+): Promise<ImportDataParseResult> => {
   if (!isRecord(value)) return { type: 'invalid', error: 'data is required' };
 
   const apiKeys = parseCollection('apiKeys', apiKeySchema, value.apiKeys, { arrayError: 'apiKeys must be an array' });
@@ -654,7 +713,7 @@ export const parseImportData = (
 
   const usage = parseCollection('usage', usageSchema, value.usage, { arrayError: 'usage must be an array' });
   if (usage.type === 'invalid') return usage;
-  const upstreams = parseCollection('upstreams', createUpstreamWireSchema(registry), value.upstreams, { arrayError: 'upstreams must be an array' });
+  const upstreams = await parseUpstreamsCollection(value.upstreams, registry, withUpstreamKind);
   if (upstreams.type === 'invalid') return upstreams;
   const upstreamIds = new Map<string, number>();
   for (let index = 0; index < upstreams.records.length; index++) {

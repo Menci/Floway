@@ -8,8 +8,10 @@
 // credential-bearing proxy URIs. The endpoint is admin-only; handle the file
 // with the same care as a DB backup.
 
+import type { Context } from 'hono';
+
 import { EXPORT_VERSION, type exportQuery, type importBody } from '../schemas.ts';
-import { saveUpstreams } from '../shared/save-upstreams.ts';
+import { saveUpstream } from '../shared/save-upstreams.ts';
 import { serializeUpstreamForExport } from '../upstreams/serialize.ts';
 import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
 import type { AccessRecordInput } from '@floway-dev/gateway-access-control';
@@ -20,9 +22,16 @@ import type {
   WebSearchUsageRecord,
 } from '@floway-dev/gateway-contracts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
+import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { groupNameKey, getRepo } from '@floway-dev/gateway-repo';
-import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
-import { backgroundSchedulerFromContext, type CtxWithJson, type CtxWithQuery, getRuntimeLocation } from '@floway-dev/gateway-runtime';
+import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, StoredUpstreamRecord, User, UserPreferencesRepo } from '@floway-dev/gateway-repo';
+import {
+  backgroundSchedulerFromContext,
+  gatewayRuntimeBindingsFromContext,
+  getRuntimeLocation,
+  type CtxWithJson,
+  type CtxWithQuery,
+} from '@floway-dev/gateway-runtime';
 import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigDefault, parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
 import { DIRECT_FALLBACK_IDS, type UpstreamRecord } from '@floway-dev/upstream';
@@ -117,7 +126,22 @@ const normalizeUpstreamOrder = (upstreams: readonly ImportedUpstream[]): Importe
 
 export const createDataTransferRoutes = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
+  pluginManager: PluginManager,
 ) => {
+  const withKindLease = <T>(
+    c: Context,
+    kind: string,
+    fn: () => Promise<T>,
+  ): Promise<T> =>
+    pluginManager.withPluginLease(
+      { upstreams: [kind] },
+      () => gatewayRuntimeBindingsFromContext(c),
+      fn,
+    );
+
+  const withKindForContext = (c: Context) =>
+    <T>(kind: string, fn: () => Promise<T>): Promise<T> => withKindLease(c, kind, fn);
+
   const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
     const repo = getRepo();
     const includePerformance = c.req.valid('query').include_performance === '1';
@@ -144,6 +168,30 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       upstreams.map(u => u.id),
     );
 
+    const upstreamsByKind = new Map<string, Array<{ readonly index: number; readonly upstream: StoredUpstreamRecord }>>();
+    for (let index = 0; index < upstreams.length; index++) {
+      const upstream = upstreams[index]!;
+      let bucket = upstreamsByKind.get(upstream.kind);
+      if (bucket === undefined) {
+        bucket = [];
+        upstreamsByKind.set(upstream.kind, bucket);
+      }
+      bucket.push({ index, upstream });
+    }
+
+    const serializedUpstreams = new Array<FullSerializedForUpstreams<Registrations>>(upstreams.length);
+    for (const [kind, entries] of upstreamsByKind) {
+      await withKindLease(c, kind, async () => {
+        for (const { index, upstream } of entries) {
+          serializedUpstreams[index] = serializeUpstreamForExport(
+            registry,
+            upstream,
+            manualModelsByUpstream.get(upstream.id)!,
+          );
+        }
+      });
+    }
+
     const payload: ExportPayload<FullSerializedForUpstreams<Registrations>> = {
       version: EXPORT_VERSION,
       exportedAt: new Date().toISOString(),
@@ -153,7 +201,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
         groups: groups.map(group => ({ ...group, memberIds: memberships.get(group.id) ?? [] })),
         accessRecords: accessRecords.map(({ principal, scope, sortOrder, values }) => ({ principal, scope, sortOrder, values })),
         apiKeys,
-        upstreams: upstreams.map(upstream => serializeUpstreamForExport(registry, upstream, manualModelsByUpstream.get(upstream.id)!)),
+        upstreams: serializedUpstreams,
         proxies: proxies.map(proxy => ({ id: proxy.id, name: proxy.name, url: proxy.url, dial_timeout_seconds: proxy.dialTimeoutSeconds })),
         usage,
         searchUsage: webSearchUsage,
@@ -171,7 +219,8 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
   const importData = async (c: CtxWithJson<typeof importBody>) => {
     const { mode, data: rawData } = c.req.valid('json');
-    const parsed = parseImportData(rawData, registry);
+    const withUpstreamKind = withKindForContext(c);
+    const parsed = await parseImportData(rawData, registry, withUpstreamKind);
     if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
     const { users, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, clientSettings } = parsed.data;
 
@@ -257,12 +306,27 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
       runtimeLocation: getRuntimeLocation(c.req.raw),
       scheduler: backgroundSchedulerFromContext(c),
     };
-    await saveUpstreams(await Promise.all(normalizedUpstreams.map(async entry => ({
-      previous: await repo.upstreams.getById(entry.record.id),
-      next: entry.record,
-      ...(entry.manualModels !== undefined ? { manualModels: entry.manualModels } : {}),
-      refreshContext,
-    }))));
+    const upstreamsByKind = new Map<string, ImportedUpstream[]>();
+    for (const entry of normalizedUpstreams) {
+      let bucket = upstreamsByKind.get(entry.record.kind);
+      if (bucket === undefined) {
+        bucket = [];
+        upstreamsByKind.set(entry.record.kind, bucket);
+      }
+      bucket.push(entry);
+    }
+    for (const [kind, entries] of upstreamsByKind) {
+      await withKindLease(c, kind, async () => {
+        for (const entry of entries) {
+          await saveUpstream({
+            previous: await repo.upstreams.getById(entry.record.id),
+            next: entry.record,
+            ...(entry.manualModels !== undefined ? { manualModels: entry.manualModels } : {}),
+            refreshContext,
+          }, withUpstreamKind);
+        }
+      });
+    }
     for (const record of performance) await repo.performance.set(record);
     await repo.siteSettings.save(siteSettings);
     for (const record of clientSettings) await repo.clientSettings.save(record.scope, record.scopeId, record.settings);
