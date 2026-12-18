@@ -18,8 +18,7 @@ export type PluginDiagnosticCode =
   | 'DISALLOWED_IMPORT'
   | 'LOAD_THROW'
   | 'SETUP_THROW'
-  | 'PIPELINE_COMPILE_FAILED'
-  | 'CONTROL_PLANE_ROUTES_FAILED'
+  | 'CONTRIBUTION_ACTIVATION_FAILED'
   | 'WEB_RENDER_CRASH';
 
 export interface PluginDiagnosticItem {

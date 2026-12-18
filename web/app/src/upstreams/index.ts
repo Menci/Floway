@@ -1,8 +1,22 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 import { authFetch } from '../api/auth-fetch';
-import { createDegradedUpstreamWebRegistration } from '../components/plugins/degraded-upstream';
-import { setDegradedUpstreamWebFactory } from '../plugins/upstream-driver';
+import {
+  createDegradedUpstreamWebRegistration,
+  wrapPluginUpstreamRegistration,
+} from '../components/plugins/degraded-upstream';
+import { useWebPluginClientState } from '../plugins/client-state';
+import {
+  ensureContributionsResolved,
+  registerWebPluginContributionDriver,
+  syncWebPlugins,
+} from '../plugins/loader';
+import {
+  isPluginKindServerAvailable,
+  setDegradedUpstreamWebFactory,
+  setUpstreamSectionWrapperFactory,
+  upstreamContributionDriver,
+} from '../plugins/upstream-driver';
 import { useUserPreferences } from '../stores/use-preferences';
 import { azureWebRegistration } from '@floway-dev/upstream-azure-web';
 import { chatgptWebRegistration } from '@floway-dev/upstream-chatgpt-web';
@@ -40,6 +54,8 @@ initUpstreamWebRuntime({
 
 registerUpstreamWebRegistrations(BUILTIN_UPSTREAM_WEB_REGISTRATIONS);
 setDegradedUpstreamWebFactory(createDegradedUpstreamWebRegistration);
+setUpstreamSectionWrapperFactory(wrapPluginUpstreamRegistration);
+registerWebPluginContributionDriver(upstreamContributionDriver);
 
 const subscribeRegistry = (listener: () => void): (() => void) => upstreamWebRegistry.subscribe(listener);
 
@@ -67,5 +83,31 @@ export const useUpstreamWebRegistration = (
 
 export const useUpstreamWebRegistrations = (): readonly AnyUpstreamWebRegistration[] =>
   useSyncExternalStore(subscribeRegistry, getRegistrationsSnapshot, getRegistrationsSnapshot);
+
+export const isUpstreamKindCreatable = (kind: string): boolean =>
+  upstreamWebRegistry.has(kind)
+  && !upstreamWebRegistry.isDegraded(kind)
+  && isPluginKindServerAvailable(kind);
+
+export const useCreatableUpstreamRegistrations = (): readonly AnyUpstreamWebRegistration[] => {
+  const registrations = useUpstreamWebRegistrations();
+  const pluginClientState = useWebPluginClientState();
+  return useMemo(
+    () => registrations.filter(registration =>
+      !upstreamWebRegistry.isDegraded(registration.kind)
+      && isPluginKindServerAvailable(registration.kind, pluginClientState)),
+    [pluginClientState, registrations],
+  );
+};
+
+export const ensureUpstreamKindsResolved = (kinds: readonly string[]): Promise<void> =>
+  ensureContributionsResolved('upstreams', kinds);
+
+export const ensureUpstreamKindCreatable = async (kind: string): Promise<boolean> => {
+  if (!isUpstreamKindCreatable(kind)) {
+    await syncWebPlugins();
+  }
+  return isUpstreamKindCreatable(kind);
+};
 
 export { upstreamWebRegistry };

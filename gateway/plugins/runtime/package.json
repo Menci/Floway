@@ -19,20 +19,9 @@
   "dependencies": {
     "@floway-dev/gateway-plugins-shared": "workspace:*",
     "@floway-dev/gateway-repo": "workspace:*",
-    "@floway-dev/gateway-runtime": "workspace:*",
-    "@floway-dev/http": "workspace:*",
-    "@floway-dev/json-shared": "workspace:*",
-    "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/platform": "workspace:*",
-    "@floway-dev/pricing": "workspace:*",
-    "@floway-dev/protocols": "workspace:*",
-    "@floway-dev/translate": "workspace:*",
-    "@floway-dev/upstream": "workspace:*",
-    "@floway-dev/upstream-control-plane": "workspace:*",
-    "@floway-dev/upstream-shared": "workspace:*",
     "acorn": "^8.19.2",
     "fflate": "^0.8.4",
-    "hono": "^5.0.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -8,7 +8,6 @@ import type {
   PluginContributionDriver,
   PluginManifestEntry,
 } from './contribution-driver.ts';
-import { HOST_SERVER_IMPORT } from './host-modules.ts';
 import {
   buildReport,
   buildStoredReport,
@@ -19,19 +18,18 @@ import {
 } from './report.ts';
 import { requirePluginServerLoader } from './server-loader.ts';
 import {
-  contentTypeForAssetPath,
-  declaredWebAssetPaths,
   DEFAULT_MAX_CACHED_WEB_ASSET_PLUGINS,
   PluginWebAssetCache,
-  type PluginWebAsset,
 } from './web-assets.ts';
 import {
+  collectDeclaredWebAssetPaths,
   computeServerCompatFingerprint,
   evaluateHostCompatSide,
   HOST_COMPAT_TABLE,
   isValidPluginArchivePath,
   PLUGIN_ARCHIVE_EXTENSION,
   type HostCompatTable,
+  type HostImportFn,
   type PluginBaseContext,
   type PluginDiagnosticItem,
   type PluginManifest,
@@ -76,6 +74,7 @@ export class PluginOperationError extends Error {
 export type PluginActivationMode = 'eager' | 'lazy';
 
 export interface PluginManagerOptions {
+  readonly hostImport: HostImportFn;
   readonly hostCompatTable?: HostCompatTable;
   readonly activationMode?: PluginActivationMode;
   readonly maxActiveServerPlugins?: number;
@@ -130,6 +129,7 @@ const buildPersistedEvaluation = (
 
 export class PluginManager {
   private readonly drivers: readonly PluginContributionDriver[];
+  private readonly hostImport: HostImportFn;
   private readonly hostCompatTable: HostCompatTable;
   private readonly activationMode: PluginActivationMode;
   private readonly maxActiveServerPlugins: number;
@@ -141,10 +141,11 @@ export class PluginManager {
   private syncChain: Promise<unknown> = Promise.resolve();
 
   constructor(
-    drivers: readonly PluginContributionDriver[] = [],
-    options: PluginManagerOptions = {},
+    drivers: readonly PluginContributionDriver[],
+    options: PluginManagerOptions,
   ) {
     this.drivers = [...drivers];
+    this.hostImport = options.hostImport;
     this.hostCompatTable = options.hostCompatTable ?? HOST_COMPAT_TABLE;
     this.activationMode = options.activationMode ?? 'eager';
     this.maxActiveServerPlugins = options.maxActiveServerPlugins ?? Number.POSITIVE_INFINITY;
@@ -175,6 +176,7 @@ export class PluginManager {
         const inUse = usageByPluginId.get(record.id) ?? [];
         if (!record.enabled) {
           this.deactivatePluginAcrossDrivers(record.id, dirtyDrivers);
+          this.webAssetCache.evictPlugin(record.id);
           const report = buildStoredReport(record, this.hostCompatTable, inUse);
           this.reports.set(record.id, report);
           results.push(report);
@@ -617,7 +619,7 @@ export class PluginManager {
     assetPath: string,
     repo: Pick<Repo, 'plugins'>,
     fileStore: FileStore,
-  ): Promise<PluginWebAsset | null> {
+  ): Promise<Uint8Array | null> {
     if (!isValidPluginArchivePath(assetPath)) return null;
 
     const record = await repo.plugins.getById(pluginId);
@@ -632,8 +634,8 @@ export class PluginManager {
       return null;
     }
 
-    const allowedPaths = declaredWebAssetPaths(parsed.manifest);
-    if (!allowedPaths.has(assetPath)) return null;
+    const allowedPaths = collectDeclaredWebAssetPaths(parsed.manifest);
+    if (!allowedPaths.includes(assetPath)) return null;
 
     const cached = this.webAssetCache.get(pluginId, sha256, assetPath);
     if (cached !== null) return cached;
@@ -649,10 +651,7 @@ export class PluginManager {
       throw new Error(`Plugin "${pluginId}" web asset cache is missing declared path "${assetPath}"`);
     }
 
-    return this.webAssetCache.get(pluginId, sha256, assetPath) ?? {
-      bytes,
-      contentType: contentTypeForAssetPath(assetPath),
-    };
+    return bytes;
   }
 
   acquireActiveLease(pluginIds: readonly string[]): void {
@@ -835,7 +834,7 @@ export class PluginManager {
                 {
                   side: 'server',
                   severity: 'error',
-                  code: 'PIPELINE_COMPILE_FAILED',
+                  code: 'CONTRIBUTION_ACTIVATION_FAILED',
                   message: `Failed to commit driver "${driver.type}" for plugin "${pluginId}": ${detail}`,
                   detail,
                 },
@@ -1259,7 +1258,7 @@ export class PluginManager {
         pluginId,
         sha256: archive.sha256,
         source: archive.serverSource,
-        hostImport: HOST_SERVER_IMPORT,
+        hostImport: this.hostImport,
       });
     } catch (error) {
       deactivateIfLive();
@@ -1345,7 +1344,7 @@ export class PluginManager {
             {
               side: 'server',
               severity: 'error',
-              code: 'PIPELINE_COMPILE_FAILED',
+              code: 'CONTRIBUTION_ACTIVATION_FAILED',
               message: `Failed to commit gateway changes for plugin "${pluginId}": ${detail}`,
               detail,
             },

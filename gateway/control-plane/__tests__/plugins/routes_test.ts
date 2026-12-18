@@ -11,11 +11,11 @@ import {
   initPluginServerLoader,
   resetPluginServerLoaderForTesting,
   type PluginServerLoader,
-  type UpstreamServerPluginContext,
 } from '@floway-dev/gateway-plugins';
 import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  type PluginBaseContext,
   type PluginManifest,
   type PluginRuntimeReport,
   type PluginWebRuntimeResponse,
@@ -178,13 +178,17 @@ const packPlugin = (manifest: PluginManifest, versionTag = 'v1'): Uint8Array =>
     'web/locales/en.json': JSON.stringify({ title: `Acme ${versionTag}` }),
   });
 
+interface TestUpstreamPluginContext extends PluginBaseContext {
+  readonly registerUpstream: (registration: AnyUpstreamControlPlaneRegistration) => void;
+}
+
 const installTestLoader = (): void => {
   const loader: PluginServerLoader = {
     loadServerModule({ source }) {
       const versionTag = source.includes('v2') ? 'v2' : 'v1';
       return Promise.resolve({
         setup(ctx) {
-          (ctx as UpstreamServerPluginContext).registerUpstream(makePluginRegistration('acme', versionTag));
+          (ctx as TestUpstreamPluginContext).registerUpstream(makePluginRegistration('acme', versionTag));
         },
       });
     },

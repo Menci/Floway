@@ -491,13 +491,13 @@ export const generateHostCompatTable = (
   const repoRoots = createRepoRootPrefixes(repoRoot);
   const includeTypeOnly = options.includeTypeOnly ?? false;
 
-  // Probe the full server list under `gateway/plugins/runtime` and the full web
-  // list (including shared specifiers) under `web/app` so web-side resolution
+  // Probe the full server list under `gateway/app` and the full web list
+  // (including shared specifiers) under `web/app` so web-side resolution
   // errors or server/web ABI drift are caught immediately.
   const probes: readonly SideProbeSpec[] = [
     {
       label: 'server',
-      baseDir: resolve(repoRoot, 'gateway/plugins/runtime'),
+      baseDir: resolve(repoRoot, 'gateway/app'),
       specifiers: HOST_SERVER_MODULE_SPECIFIERS,
     },
     {

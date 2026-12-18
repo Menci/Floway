@@ -6,8 +6,11 @@ import {
   evaluateServerModuleExportWithSval,
   evaluateServerPluginWithSval,
 } from '../src/plugin-sval-loader.ts';
-import type { UpstreamServerPluginContext } from '@floway-dev/gateway-plugins';
-import { createHostImport } from '@floway-dev/gateway-plugins-shared';
+import { createHostImport, type PluginBaseContext } from '@floway-dev/gateway-plugins-shared';
+
+interface TestPluginContext extends PluginBaseContext {
+  readonly registerUpstream: (registration: unknown) => void;
+}
 
 describe('plugin-sval-loader & patched sval@0.6.12 runtime', () => {
   test('supports ES6+ async function*, yield* delegation, nested control-flow finally await, .throw() forwarding, error recovery, and custom thenables', async () => {
@@ -100,7 +103,7 @@ describe('plugin-sval-loader & patched sval@0.6.12 runtime', () => {
       registerUpstream: reg => {
         registered = reg as unknown as typeof registered;
       },
-    } as UpstreamServerPluginContext);
+    } as TestPluginContext);
     expect(registered).not.toBeNull();
 
     const gen = registered!.stream();
@@ -213,7 +216,7 @@ describe('plugin-sval-loader & patched sval@0.6.12 runtime', () => {
       registerUpstream: reg => {
         registered = reg as unknown as typeof registered;
       },
-    } as UpstreamServerPluginContext);
+    } as TestPluginContext);
 
     const gen = registered!.outer();
     expect(await gen.next()).toEqual({
@@ -372,7 +375,7 @@ describe('plugin-sval-loader & patched sval@0.6.12 runtime', () => {
       registerUpstream: reg => {
         registered = reg as unknown as typeof registered;
       },
-    } as UpstreamServerPluginContext);
+    } as TestPluginContext);
 
     // 3 consecutive .throw() calls through yield*
     const gThrow = registered!.multiCatchOuter();
@@ -482,7 +485,7 @@ describe('plugin-sval-loader & patched sval@0.6.12 runtime', () => {
       registerUpstream: reg => {
         registered = reg as unknown as typeof registered;
       },
-    } as UpstreamServerPluginContext);
+    } as TestPluginContext);
 
     // Interleaved concurrent generator instances keep independent return values across finally yields
     const gA = registered!.yieldInFinally();
@@ -545,7 +548,7 @@ describe('plugin-sval-loader & patched sval@0.6.12 runtime', () => {
       registerUpstream: reg => {
         registered = reg as unknown as typeof registered;
       },
-    } as UpstreamServerPluginContext);
+    } as TestPluginContext);
 
     const gen = registered!.syncGen();
     expect(Symbol.iterator in gen).toBe(true);
@@ -639,7 +642,7 @@ describe('plugin-sval-loader & patched sval@0.6.12 runtime', () => {
       registerUpstream: reg => {
         registered = reg as unknown as typeof registered;
       },
-    } as UpstreamServerPluginContext);
+    } as TestPluginContext);
 
     expect(registered!.runSync()).toEqual({
       host: 'github.com',

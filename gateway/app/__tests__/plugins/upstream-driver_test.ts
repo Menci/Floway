@@ -5,7 +5,7 @@ import { z } from 'zod';
 import {
   UpstreamPluginDriver,
   type UpstreamServerPluginContext,
-} from '../src/upstream-driver.ts';
+} from '../../src/plugins/upstream-driver.ts';
 import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
@@ -318,7 +318,7 @@ describe('UpstreamPluginDriver', () => {
     const partialResult = runDriverSession(driver, 'acme-partial-plugin', partialManifest, [partialReg], 'activate');
     expect(partialResult.hasActiveContributions).toBe(true);
     expect(partialResult.hasErrors).toBe(true);
-    expect(partialResult.diagnostics.some(d => d.code === 'PIPELINE_COMPILE_FAILED')).toBe(true);
+    expect(partialResult.diagnostics.some(d => d.code === 'CONTRIBUTION_ACTIVATION_FAILED')).toBe(true);
     const installed = upstreamRegistry.get('acme-partial');
     expect(installed.pipelines.openaiChatCompletions).toBeDefined();
     expect(installed.pipelines.openaiEmbeddings).toBeUndefined();
@@ -334,24 +334,24 @@ describe('UpstreamPluginDriver', () => {
     const brokenResult = runDriverSession(driver, 'acme-broken-plugin', brokenManifest, [totalBrokenReg], 'activate');
     expect(brokenResult.hasActiveContributions).toBe(false);
     expect(brokenResult.hasErrors).toBe(true);
-    expect(brokenResult.diagnostics.some(d => d.code === 'PIPELINE_COMPILE_FAILED')).toBe(true);
+    expect(brokenResult.diagnostics.some(d => d.code === 'CONTRIBUTION_ACTIVATION_FAILED')).toBe(true);
     expect(upstreamRegistry.has('acme-broken')).toBe(false);
     expect(cpRegistry.has('acme-broken')).toBe(false);
   });
 
-  test('omits throwing createRoutes with CONTROL_PLANE_ROUTES_FAILED while keeping pipelines active', () => {
+  test('omits throwing createRoutes with CONTRIBUTION_ACTIVATION_FAILED while keeping pipelines active', () => {
     const reg = makePluginRegistration({ kind: 'acme-routes', throwOnCreateRoutes: true });
     const manifest = makeManifest([{ kind: 'acme-routes', displayName: 'Acme Routes' }]);
 
     const result = runDriverSession(driver, 'acme-routes-plugin', manifest, [reg], 'activate');
     expect(result.hasActiveContributions).toBe(true);
     expect(result.hasErrors).toBe(true);
-    expect(result.diagnostics.some(d => d.code === 'CONTROL_PLANE_ROUTES_FAILED')).toBe(true);
+    expect(result.diagnostics.some(d => d.code === 'CONTRIBUTION_ACTIVATION_FAILED')).toBe(true);
     expect(upstreamRegistry.has('acme-routes')).toBe(true);
     expect(cpRegistry.get('acme-routes').createRoutes).toBeUndefined();
   });
 
-  test('batches inspectUsage in a single DB query, validates updates, detects conflicts, and resolves matching plugin IDs', async () => {
+  test('batches inspectUsage in a single DB query, validates updates, and detects conflicts', async () => {
     const manifestA = makeManifest([{ kind: 'acme', displayName: 'Acme A' }], 'plugin-a');
     const manifestB = makeManifest([{ kind: 'beta', displayName: 'Beta' }], 'plugin-b');
     const regA = makePluginRegistration({ kind: 'acme' });
@@ -413,12 +413,5 @@ describe('UpstreamPluginDriver', () => {
       usageA,
     );
     expect(keepCheck.ok).toBe(true);
-
-    const entries = [
-      { id: manifestA.id, manifest: manifestA },
-      { id: manifestB.id, manifest: manifestB },
-    ];
-    expect(await driver.resolveMatchingPluginIds(entries, repo, { upstreams: ['beta'] })).toEqual(['plugin-b']);
-    expect(await driver.resolveMatchingPluginIds(entries, repo)).toEqual(['plugin-a']);
   });
 });

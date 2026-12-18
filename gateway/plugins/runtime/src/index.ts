@@ -24,10 +24,3 @@ export {
   type PluginServerLoadInput,
   type ServerPluginModule,
 } from './server-loader.ts';
-export {
-  UpstreamPluginDriver,
-  type UpstreamGatewayPipelineValidator,
-  type UpstreamPluginDriverOptions,
-  type UpstreamServerPluginContext,
-} from './upstream-driver.ts';
-export { type PluginWebAsset } from './web-assets.ts';

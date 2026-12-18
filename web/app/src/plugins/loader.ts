@@ -15,7 +15,6 @@ import type {
   StagedPluginLocales,
   WebPluginContributionDriver,
 } from './contribution-driver';
-import { upstreamContributionDriver } from './upstream-driver';
 import {
   createHostImport,
   instantiatePluginFactory,
@@ -48,9 +47,14 @@ interface TrackedPluginRecord {
 
 const PLUGIN_STYLE_ATTR = 'data-floway-plugin';
 
-const contributionDrivers: readonly WebPluginContributionDriver<any>[] = [
-  upstreamContributionDriver,
-];
+const contributionDrivers: WebPluginContributionDriver<any>[] = [];
+
+export const registerWebPluginContributionDriver = (
+  driver: WebPluginContributionDriver<any>,
+): void => {
+  if (contributionDrivers.some(existing => existing.type === driver.type)) return;
+  contributionDrivers.push(driver);
+};
 
 const defaultEvaluateWebPluginModule: WebPluginEvaluator = async source => {
   const blobUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
@@ -594,7 +598,7 @@ export const ensureWebPluginsSynced = (): Promise<void> => {
   return inFlightSync ?? syncWebPlugins();
 };
 
-const ensureContributionsResolved = async (
+export const ensureContributionsResolved = async (
   driverType: string,
   ids: readonly string[],
 ): Promise<void> => {
@@ -610,9 +614,6 @@ const ensureContributionsResolved = async (
     driver.registerUnknownDegradedFallback(id);
   }
 };
-
-export const ensureUpstreamKindsResolved = (kinds: readonly string[]): Promise<void> =>
-  ensureContributionsResolved('upstreams', kinds);
 
 export const setWebPluginEvaluatorForTesting = (evaluator: WebPluginEvaluator): void => {
   activeEvaluator = evaluator;

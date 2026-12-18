@@ -83,7 +83,7 @@ afterEach(async () => {
 });
 
 describe('Node plugin system end-to-end', () => {
-  test('builds all 8 built-in upstreams into .flwplg, passes checkPluginArchive, loads on Node B2-factory, serves web assets, and rolls back on uninstall', { timeout: 30_000 }, async () => {
+  test('builds all 8 built-in upstreams into .flwplg, passes checkPluginArchive, loads on Node factory module, serves web assets, and rolls back on uninstall', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-builtins-');
     initPluginServerLoader(createNodePluginServerLoader(cacheDir));
     const { adminKey, adminSession } = await harness.setupAppTest({ upstream: null });

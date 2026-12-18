@@ -1,15 +1,15 @@
+import { HOST_SERVER_IMPORT } from './plugins/host-modules.ts';
+import { UpstreamPluginDriver } from './plugins/upstream-driver.ts';
 import { BUILTIN_UPSTREAM_REGISTRATIONS } from './upstreams/index.ts';
 import { createControlPlaneApp } from '@floway-dev/gateway-control-plane';
 import {
   mountDataPlane,
   rebuildCompiledDataPlane,
-  validateUpstreamPipelineForDataPlane,
   type DataPlaneWithUpstreamKind,
 } from '@floway-dev/gateway-data-plane';
 import {
   initPluginManager,
   PluginManager,
-  UpstreamPluginDriver,
   type PluginManagerOptions,
 } from '@floway-dev/gateway-plugins';
 import { controlPlaneAuthMiddleware } from '@floway-dev/gateway-runtime';
@@ -30,7 +30,7 @@ const createBuiltinControlPlaneApp = (
 export type ControlPlaneAppType = ReturnType<typeof createBuiltinControlPlaneApp>;
 
 export interface CreateAppOptions {
-  readonly pluginManagerOptions?: PluginManagerOptions;
+  readonly pluginManagerOptions?: Omit<PluginManagerOptions, 'hostImport'>;
 }
 
 // The data plane is mounted imperatively after the control-plane chain because
@@ -38,14 +38,19 @@ export interface CreateAppOptions {
 // through the Hono RPC client.
 export const createApp = (options?: CreateAppOptions) => {
   const registry = createUpstreamControlPlaneRegistry(BUILTIN_UPSTREAM_REGISTRATIONS);
-  const pluginManager = new PluginManager([
-    new UpstreamPluginDriver(registry, {
-      onUpstreamsChanged: () => {
-        rebuildCompiledDataPlane();
-      },
-      validateGatewayPipeline: validateUpstreamPipelineForDataPlane,
-    }),
-  ], options?.pluginManagerOptions);
+  const pluginManager = new PluginManager(
+    [
+      new UpstreamPluginDriver(registry, {
+        onUpstreamsChanged: () => {
+          rebuildCompiledDataPlane();
+        },
+      }),
+    ],
+    {
+      ...options?.pluginManagerOptions,
+      hostImport: HOST_SERVER_IMPORT,
+    },
+  );
   initPluginManager(pluginManager);
   const honoApp = createBuiltinControlPlaneApp(registry, pluginManager);
   const withUpstreamKind: DataPlaneWithUpstreamKind | undefined =
