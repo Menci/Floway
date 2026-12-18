@@ -237,33 +237,12 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
       headers: { 'x-floway-session': adminSession },
     });
     expect(sessionList.status).toBe(200);
-    expect(await sessionList.json()).toEqual({ supported: true, plugins: [] });
+    expect(await sessionList.json()).toEqual({ plugins: [] });
 
     const adminKeyList = await requestApp('/api/plugins', {
       headers: { 'x-floway-admin-key': adminKey },
     });
     expect(adminKeyList.status).toBe(200);
-  });
-
-  test('reports unsupported when no PluginServerLoader is initialized and returns 501 on install', async () => {
-    const { adminSession } = await setupAppTest({ upstream: null });
-    initPluginServerLoader(null);
-
-    const listRes = await requestApp('/api/plugins', {
-      headers: { 'x-floway-session': adminSession },
-    });
-    expect(listRes.status).toBe(200);
-    expect(await listRes.json()).toEqual({ supported: false, plugins: [] });
-
-    const installRes = await requestApp('/api/plugins', {
-      method: 'POST',
-      headers: {
-        'x-floway-session': adminSession,
-        'content-type': 'application/octet-stream',
-      },
-      body: new Uint8Array(packPlugin(makeManifest())),
-    });
-    expect(installRes.status).toBe(501);
   });
 
   test('supports full plugin install, web asset serving, dynamic upstream CRUD/actions, degraded state, upgrade, and uninstall', async () => {

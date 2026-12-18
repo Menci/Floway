@@ -28,8 +28,6 @@ export { internalErrorResponse } from './middleware/internal-error-response.ts';
 export {
   getRuntimeInfo,
   getRuntimeLocation,
-  initPluginsSupportedResolver,
-  isPluginsSupported,
 } from './runtime-info.ts';
 export { shortId } from './short-id.ts';
 export {

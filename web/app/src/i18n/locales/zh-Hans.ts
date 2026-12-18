@@ -1810,10 +1810,6 @@ const zhHansCN = {
         toggleNamed: '切换 {{name}} 状态',
         actionsNamed: '{{name}} 的更多操作',
       },
-      unsupported: {
-        title: '当前运行时未启用插件支持',
-        description: '当前部署运行时不支持动态插件包。请在 Node.js 运行时上运行 Floway 以安装和管理 `.flwplg` 插件。',
-      },
       install: {
         title: '安装插件',
         description: '从 `.flwplg` 插件包安装或更新',

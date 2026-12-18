@@ -36,7 +36,6 @@ export async function clientLoader() {
 export default function DashboardAdminPluginsDetail({ params }: Route.ComponentProps) {
   const { t } = useTranslation();
   const leaving = useContext(PageLeavingFrameContext);
-  const supported = usePluginsDataStore(state => state.supported);
   const plugins = usePluginsDataStore(state => state.plugins);
   const error = usePluginsDataStore(state => state.error);
 
@@ -75,7 +74,6 @@ export default function DashboardAdminPluginsDetail({ params }: Route.ComponentP
       <PluginDetailPage
         key={activePlugin.id}
         plugin={activePlugin}
-        supported={supported === true}
       />
     </section>
   );

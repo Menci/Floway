@@ -4,7 +4,7 @@ import {
   type UnpackedPluginArchive,
 } from './archive.ts';
 import { HOST_SERVER_IMPORT } from './host-modules.ts';
-import { getPluginServerLoader, type ServerPluginContext } from './server-loader.ts';
+import { getPluginServerLoader, requirePluginServerLoader, type ServerPluginContext } from './server-loader.ts';
 import { computeOverridesBuiltins, UpstreamPluginDriver } from './upstream-driver.ts';
 import {
   collectDeclaredWebAssetPaths,
@@ -438,10 +438,6 @@ export class PluginManager {
     repo: Pick<Repo, 'plugins' | 'upstreams'>,
     fileStore: FileStore,
   ): Promise<PluginRuntimeReport> {
-    if (getPluginServerLoader() === null) {
-      throw new PluginOperationError(501, 'Plugins are not supported on this runtime.');
-    }
-
     const unpacked = await unpackAndAuditPluginArchive(bytes);
     if (!unpacked.ok) {
       throw new PluginOperationError(400, unpacked.error, { diagnostics: unpacked.diagnostics });
@@ -485,10 +481,6 @@ export class PluginManager {
     repo: Pick<Repo, 'plugins' | 'upstreams'>,
     fileStore: FileStore,
   ): Promise<PluginRuntimeReport> {
-    if (getPluginServerLoader() === null) {
-      throw new PluginOperationError(501, 'Plugins are not supported on this runtime.');
-    }
-
     const existing = await repo.plugins.getById(pluginId);
     if (existing === null) {
       throw new PluginOperationError(404, `Plugin "${pluginId}" not found.`);
@@ -555,9 +547,6 @@ export class PluginManager {
     const existing = await repo.plugins.getById(pluginId);
     if (existing === null) {
       throw new PluginOperationError(404, `Plugin "${pluginId}" not found.`);
-    }
-    if (enabled && getPluginServerLoader() === null) {
-      throw new PluginOperationError(501, 'Plugins are not supported on this runtime.');
     }
 
     const now = new Date().toISOString();
@@ -993,23 +982,7 @@ export class PluginManager {
       return { serverStatus: 'incompatible', brokenContributions: [], diagnostics: serverCompatDiags };
     }
 
-    const loader = getPluginServerLoader();
-    if (loader === null) {
-      deactivateIfLive();
-      return {
-        serverStatus: 'failed',
-        brokenContributions: [],
-        diagnostics: [
-          ...serverCompatDiags,
-          {
-            side: 'server',
-            severity: 'error',
-            code: 'LOAD_THROW',
-            message: 'Plugin server runtime is not supported on this platform.',
-          },
-        ],
-      };
-    }
+    const loader = requirePluginServerLoader();
 
     if (archive.serverSource === undefined) {
       throw new Error(`Unpacked plugin archive "${pluginId}" is missing decoded server source`);

@@ -9,7 +9,6 @@ import {
 import {
   adminDirectAuthMiddleware,
   gatewayRuntimeBindingsFromContext,
-  isPluginsSupported,
   zValidator,
   type AuthVars,
 } from '@floway-dev/gateway-runtime';
@@ -114,7 +113,6 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
     .get('/', adminDirectAuthMiddleware, async c => {
       const { repo } = gatewayRuntimeBindingsFromContext(c);
       return c.json({
-        supported: isPluginsSupported(),
         plugins: await pluginManager.listReports(repo),
       }, 200);
     })
@@ -150,9 +148,6 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
       });
     })
     .post('/', adminDirectAuthMiddleware, async c => {
-      if (!isPluginsSupported()) {
-        return c.json({ error: 'Plugins are not supported on this runtime.' }, 501);
-      }
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);
       const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
@@ -160,9 +155,6 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
         c.json(await pluginManager.install(uploaded.bytes, repo, fileStore), 201));
     })
     .put('/:id', adminDirectAuthMiddleware, async c => {
-      if (!isPluginsSupported()) {
-        return c.json({ error: 'Plugins are not supported on this runtime.' }, 501);
-      }
       const id = c.req.param('id');
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);

@@ -46,14 +46,12 @@ const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntime
 
 const renderPluginsApp = (
   snapshot: {
-    supported: boolean | null;
     plugins: readonly PluginRuntimeReport[] | null;
     error: string | null;
   },
   initialPath = '/dashboard/admin/plugins',
 ) => {
   usePluginsDataStore.getState().setSnapshot({
-    supported: snapshot.supported,
     plugins: snapshot.plugins ? [...snapshot.plugins] : null,
     error: snapshot.error,
   });
@@ -153,10 +151,11 @@ describe('DashboardAdminPlugins', () => {
     });
 
     const { container } = renderPluginsApp({
-      supported: true,
       plugins: [activeInUse, partialPlugin, incompatiblePlugin, disabledPlugin],
       error: null,
     });
+
+    expect(screen.getAllByText('.flwplg', { selector: 'code' }).length).toBeGreaterThanOrEqual(1);
 
     const activeCard = container.querySelector<HTMLElement>('[data-plugin-id="acme-active"]')!;
     expect(within(activeCard).getByText('Acme Active')).toBeTruthy();
@@ -208,7 +207,7 @@ describe('DashboardAdminPlugins', () => {
         return Response.json(v2Report, { status: 200 });
       }
       if (path === '/api/plugins' && method === 'GET') {
-        return Response.json({ supported: true, plugins: installedList });
+        return Response.json({ plugins: installedList });
       }
       if (path === '/api/plugins/web-runtime' && method === 'GET') {
         return Response.json({ plugins: [] });
@@ -216,7 +215,7 @@ describe('DashboardAdminPlugins', () => {
       throw new Error(`Unexpected request: ${method} ${path}`);
     }));
 
-    const { container } = renderPluginsApp({ supported: true, plugins: [], error: null });
+    const { container } = renderPluginsApp({ plugins: [], error: null });
 
     const installInput = container.querySelector<HTMLInputElement>('input[data-plugin-install-input]')!;
     const v1Archive = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'new-plugin-1.0.0.flwplg', {
@@ -292,7 +291,7 @@ describe('DashboardAdminPlugins', () => {
         return Response.json({ ok: true });
       }
       if (path === '/api/plugins' && method === 'GET') {
-        return Response.json({ supported: true, plugins: pluginsList });
+        return Response.json({ plugins: pluginsList });
       }
       if (path === '/api/plugins/web-runtime' && method === 'GET') {
         return Response.json({ plugins: [] });
@@ -307,7 +306,7 @@ describe('DashboardAdminPlugins', () => {
       downloads.push({ href: this.href, download: this.download });
     });
 
-    renderPluginsApp({ supported: true, plugins: pluginsList, error: null });
+    renderPluginsApp({ plugins: pluginsList, error: null });
 
     await act(async () => {
       fireEvent.click(screen.getByRole('switch', { name: 'Toggle Manage Me' }));
@@ -345,7 +344,7 @@ describe('DashboardAdminPlugins', () => {
     expect(requests.filter(r => r.path === '/api/plugins/web-runtime')).toHaveLength(2);
   });
 
-  it('renders plugin detail subpage with issue banner, About metadata, and collapsed Technical details', () => {
+  it('renders plugin detail subpage with issue banner, About metadata, and expanded Issues', () => {
     const broken = makeReport({
       id: 'gamma-bad',
       name: 'Gamma Incompatible',
@@ -362,7 +361,7 @@ describe('DashboardAdminPlugins', () => {
       }],
     });
 
-    renderPluginsApp({ supported: true, plugins: [broken], error: null }, '/dashboard/admin/plugins/gamma-bad');
+    renderPluginsApp({ plugins: [broken], error: null }, '/dashboard/admin/plugins/gamma-bad');
 
     expect(screen.getByText(i18n.t('plugins.issues.incompatible.title'))).toBeTruthy();
     expect(screen.getByText(i18n.t('plugins.detail.enabledDescription'))).toBeTruthy();
@@ -376,14 +375,5 @@ describe('DashboardAdminPlugins', () => {
     expect(screen.getAllByText('.flwplg', { selector: 'code' }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Uninstall (in use)')).toBeTruthy();
     expect(screen.getByText('Used by Legacy Delta')).toBeTruthy();
-  });
-
-  it('shows unsupported runtime banner and renders Install plugin card non-interactive when supported is false', () => {
-    renderPluginsApp({ supported: false, plugins: [], error: null });
-
-    expect(screen.getByText(i18n.t('plugins.unsupported.title'))).toBeTruthy();
-    expect(screen.getByText(/Run Floway on the Node\.js runtime/)).toBeTruthy();
-    expect(screen.getAllByText('.flwplg', { selector: 'code' }).length).toBeGreaterThanOrEqual(2);
-    expect(screen.queryByRole('button', { name: i18n.t('plugins.install.title') })).toBeNull();
   });
 });

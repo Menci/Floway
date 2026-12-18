@@ -163,14 +163,8 @@ describe('PluginManager', () => {
     expect(await repo.plugins.list()).toEqual([]);
   });
 
-  test('install rejects 501 when unsupported, 409 on duplicate id, and activates on success', async () => {
+  test('install rejects 409 on duplicate id and activates on success', async () => {
     const bytes = packArchive(makeManifest());
-
-    initPluginServerLoader(null);
-    await expect(manager.install(bytes, repo, fileStore)).rejects.toMatchObject({
-      name: 'PluginOperationError',
-      status: 501,
-    });
 
     initPluginServerLoader(createInMemoryLoader({
       'acme-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),

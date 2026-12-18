@@ -3,7 +3,6 @@ import type {
   PluginContext,
   PluginModule,
 } from '@floway-dev/gateway-plugins-shared';
-import { initPluginsSupportedResolver } from '@floway-dev/gateway-runtime';
 import type { AnyUpstreamControlPlaneRegistration } from '@floway-dev/upstream-control-plane';
 
 export type ServerPluginContext = PluginContext<AnyUpstreamControlPlaneRegistration>;
@@ -29,7 +28,13 @@ let currentLoader: PluginServerLoader | null = null;
 
 export const initPluginServerLoader = (loader: PluginServerLoader | null): void => {
   currentLoader = loader;
-  initPluginsSupportedResolver(() => currentLoader !== null);
 };
 
 export const getPluginServerLoader = (): PluginServerLoader | null => currentLoader;
+
+export const requirePluginServerLoader = (): PluginServerLoader => {
+  if (!currentLoader) {
+    throw new Error('PluginServerLoader not initialized - call initPluginServerLoader() first');
+  }
+  return currentLoader;
+};

@@ -5,7 +5,6 @@ import { sortPluginsByName } from './status';
 import { PLUGIN_ARCHIVE_EXTENSION, type PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 
 export interface PluginsSectionData {
-  supported: boolean | null;
   plugins: PluginRuntimeReport[] | null;
   error: string | null;
 }
@@ -17,7 +16,6 @@ export interface PluginPickerState {
 }
 
 const emptySectionData: PluginsSectionData = {
-  supported: null,
   plugins: null,
   error: null,
 };
@@ -77,23 +75,23 @@ export const loadPluginsSection = async (): Promise<PluginsSectionData> => {
   usePluginsDataStore.getState().resetPicker();
   const result = await callApi(() => api.api.plugins.$get());
   const snapshot: PluginsSectionData = result.error
-    ? { supported: null, plugins: null, error: result.error.message }
-    : { supported: result.data.supported, plugins: sortPluginsByName(result.data.plugins), error: null };
+    ? { plugins: null, error: result.error.message }
+    : { plugins: sortPluginsByName(result.data.plugins), error: null };
   usePluginsDataStore.getState().setSnapshot(snapshot);
   return snapshot;
 };
 
 export const reloadPlugins = async (): Promise<
-  { data: PluginRuntimeReport[]; supported: boolean; error: null }
-  | { data: null; supported: null; error: string }
+  { data: PluginRuntimeReport[]; error: null }
+  | { data: null; error: string }
 > => {
   const result = await callApi(() => api.api.plugins.$get());
   if (result.error) {
-    return { data: null, supported: null, error: result.error.message };
+    return { data: null, error: result.error.message };
   }
   const plugins = sortPluginsByName(result.data.plugins);
-  usePluginsDataStore.setState({ supported: result.data.supported, plugins, error: null });
-  return { data: plugins, supported: result.data.supported, error: null };
+  usePluginsDataStore.setState({ plugins, error: null });
+  return { data: plugins, error: null };
 };
 
 const filenameFromContentDisposition = (header: string | null, fallback: string): string => {

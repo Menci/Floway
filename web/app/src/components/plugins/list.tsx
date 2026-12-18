@@ -115,7 +115,6 @@ export function PluginsList({
   onToggleEnabled,
   onUninstall,
   plugins,
-  supported,
 }: {
   busyIds: ReadonlySet<string>;
   installBusy: boolean;
@@ -124,7 +123,6 @@ export function PluginsList({
   onToggleEnabled: (plugin: PluginRuntimeReport, enabled: boolean) => Promise<void>;
   onUninstall: (plugin: PluginRuntimeReport) => Promise<string | null>;
   plugins: readonly PluginRuntimeReport[];
-  supported: boolean;
 }) {
   const { t } = useTranslation();
   const styles = useStyles();
@@ -137,8 +135,7 @@ export function PluginsList({
         description={<InlineMarkdown>{t('plugins.install.description')}</InlineMarkdown>}
         header={t('plugins.install.title')}
         icon={<Add24Regular />}
-        iconClassName={supported ? undefined : styles.disabledIcon}
-        onClick={supported && !installBusy ? onInstallClick : undefined}
+        onClick={installBusy ? undefined : onInstallClick}
       />
 
       {sortedPlugins.length === 0 ? (
@@ -155,7 +152,6 @@ export function PluginsList({
             onToggleEnabled={onToggleEnabled}
             onUninstall={onUninstall}
             plugin={plugin}
-            supported={supported}
           />
         ))
       )}
@@ -170,7 +166,6 @@ function PluginCardRow({
   onToggleEnabled,
   onUninstall,
   plugin,
-  supported,
 }: {
   busy: boolean;
   clientStatus: WebPluginClientStatus | undefined;
@@ -178,7 +173,6 @@ function PluginCardRow({
   onToggleEnabled: (plugin: PluginRuntimeReport, enabled: boolean) => Promise<void>;
   onUninstall: (plugin: PluginRuntimeReport) => Promise<string | null>;
   plugin: PluginRuntimeReport;
-  supported: boolean;
 }) {
   const { t } = useTranslation();
   const styles = useStyles();
@@ -235,7 +229,7 @@ function PluginCardRow({
             <Switch
               aria-label={t('plugins.actions.toggleNamed', { name: plugin.name })}
               checked={plugin.enabled}
-              disabled={!supported || busy}
+              disabled={busy}
               onChange={(_, data) => void onToggleEnabled(plugin, data.checked)}
             />
             <Menu>

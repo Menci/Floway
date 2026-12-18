@@ -1834,10 +1834,6 @@ const en = {
         toggleNamed: 'Toggle {{name}}',
         actionsNamed: 'Actions for {{name}}',
       },
-      unsupported: {
-        title: 'Plugins are not enabled on this runtime',
-        description: 'This deployment runtime does not support dynamic plugin archives. Run Floway on the Node.js runtime to install and manage `.flwplg` plugins.',
-      },
       install: {
         title: 'Install plugin',
         description: 'Install or update from a `.flwplg` archive',
