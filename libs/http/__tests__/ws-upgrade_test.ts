@@ -603,14 +603,17 @@ describe('wsConnectOnStream', () => {
     await conn.close();
   });
 
-  it('rejects invalid UTF-8 text frames with close code 1007 per RFC 6455 §8.1', async () => {
+  it('fails fast with close code 1007 on invalid UTF-8 mid-frame before remaining bytes arrive per RFC 6455 §8.1', async () => {
     const fake = makeFakeDuplex();
     const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws' });
     await completeConnectHandshake(fake);
     const conn = await connecting;
     const handshakeEnd = fake.written().byteLength;
 
-    fake.respond(buildServerFrame(0x1, new Uint8Array([0xff, 0xfe]), true));
+    // Announce a 10-byte single text frame, send only valid prefix + invalid 0xf4 0x90 (codepoint > U+10FFFF),
+    // and never send the remaining 6 bytes — client must fail immediately without waiting for the rest.
+    fake.respond(new Uint8Array([0x81, 10, 0x61, 0x62, 0xf4]));
+    fake.respond(new Uint8Array([0x90]));
     await expect(conn.readable.getReader().read()).rejects.toMatchObject({
       name: 'HttpProtocolError',
       code: 'BAD_HEADERS',
@@ -622,22 +625,58 @@ describe('wsConnectOnStream', () => {
     expect(conn.isOpen).toBe(false);
   });
 
-  it('treats a 1-byte malformed Close payload as protocol error 1002 per RFC 6455 §5.5.1', async () => {
-    const fake = makeFakeDuplex();
-    const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws' });
-    await completeConnectHandshake(fake);
-    const conn = await connecting;
-    const handshakeEnd = fake.written().byteLength;
+  it('rejects malformed Close payloads (1-byte, invalid status code, invalid UTF-8 reason) and emits wire Close(1002/1009) on protocol errors', async () => {
+    const connectFake = async () => {
+      const fake = makeFakeDuplex();
+      const connecting = wsConnectOnStream(fake, { host: 'h', path: '/ws' });
+      await completeConnectHandshake(fake);
+      const conn = await connecting;
+      return { fake, conn, handshakeEnd: fake.written().byteLength };
+    };
 
-    fake.respond(buildServerFrame(0x8, new Uint8Array([0x03]), true));
-    await expect(conn.readable.getReader().read()).rejects.toMatchObject({
-      name: 'HttpProtocolError',
-      code: 'BAD_HEADERS',
-    });
-    const { frames } = await readClientFrames(fake, handshakeEnd, 1);
-    expect(frames[0]!.opcode).toBe(0x8);
-    expect((frames[0]!.payload[0]! << 8) | frames[0]!.payload[1]!).toBe(1002);
-    expect(await conn.closed).toMatchObject({ code: 1002, wasClean: false });
+    // 1-byte Close payload -> Close(1002).
+    const oneByte = await connectFake();
+    oneByte.fake.respond(buildServerFrame(0x8, new Uint8Array([0x03]), true));
+    await expect(oneByte.conn.readable.getReader().read()).rejects.toMatchObject({ name: 'HttpProtocolError', code: 'BAD_HEADERS' });
+    const f1 = (await readClientFrames(oneByte.fake, oneByte.handshakeEnd, 1)).frames[0]!;
+    expect((f1.payload[0]! << 8) | f1.payload[1]!).toBe(1002);
+    expect(await oneByte.conn.closed).toMatchObject({ code: 1002, wasClean: false });
+
+    // Invalid wire Close status code 1005 -> Close(1002).
+    const badCode = await connectFake();
+    badCode.fake.respond(buildServerFrame(0x8, new Uint8Array([0x03, 0xed]), true));
+    await expect(badCode.conn.readable.getReader().read()).rejects.toMatchObject({ name: 'HttpProtocolError', code: 'BAD_HEADERS' });
+    const f2 = (await readClientFrames(badCode.fake, badCode.handshakeEnd, 1)).frames[0]!;
+    expect((f2.payload[0]! << 8) | f2.payload[1]!).toBe(1002);
+    expect(await badCode.conn.closed).toMatchObject({ code: 1002, wasClean: false });
+
+    // Close frame with invalid UTF-8 reason -> Close(1007).
+    const badReason = await connectFake();
+    badReason.fake.respond(buildServerFrame(0x8, new Uint8Array([0x03, 0xe8, 0xff, 0xfe]), true));
+    await expect(badReason.conn.readable.getReader().read()).rejects.toMatchObject({ name: 'HttpProtocolError', code: 'BAD_HEADERS' });
+    const f3 = (await readClientFrames(badReason.fake, badReason.handshakeEnd, 1)).frames[0]!;
+    expect((f3.payload[0]! << 8) | f3.payload[1]!).toBe(1007);
+    expect(await badReason.conn.closed).toMatchObject({ code: 1007, wasClean: false });
+
+    // Non-zero RSV bit -> wire Close(1002).
+    const badRsv = await connectFake();
+    badRsv.fake.respond(new Uint8Array([0xa1, 0x00]));
+    await expect(badRsv.conn.readable.getReader().read()).rejects.toMatchObject({ name: 'HttpProtocolError', code: 'BAD_HEADERS' });
+    const f4 = (await readClientFrames(badRsv.fake, badRsv.handshakeEnd, 1)).frames[0]!;
+    expect((f4.payload[0]! << 8) | f4.payload[1]!).toBe(1002);
+    expect(await badRsv.conn.closed).toMatchObject({ code: 1002, wasClean: false });
+
+    // Oversized message header (> 64 MiB) -> wire Close(1009).
+    const oversized = await connectFake();
+    const hdr = new Uint8Array(10);
+    hdr[0] = 0x82;
+    hdr[1] = 127;
+    new DataView(hdr.buffer).setBigUint64(2, BigInt(64 * 1024 * 1024 + 1));
+    oversized.fake.respond(hdr);
+    await expect(oversized.conn.readable.getReader().read()).rejects.toMatchObject({ name: 'HttpProtocolError', code: 'WS_MESSAGE_TOO_LARGE' });
+    const f5 = (await readClientFrames(oversized.fake, oversized.handshakeEnd, 1)).frames[0]!;
+    expect((f5.payload[0]! << 8) | f5.payload[1]!).toBe(1009);
+    expect(await oversized.conn.closed).toMatchObject({ code: 1009, wasClean: false });
   });
 
   it('aborts the connection when sendText("") fails on the transport and coalesces concurrent close() calls', async () => {
