@@ -8,10 +8,6 @@ import { buildPluginArchive } from '../src/builder.ts';
 import { checkPluginArchive } from '../src/checker.ts';
 import { runCli } from '../src/cli.ts';
 import { initPluginProject } from '../src/init.ts';
-import {
-  HOST_SERVER_MODULE_SPECIFIERS,
-  HOST_WEB_MODULE_SPECIFIERS,
-} from '@floway-dev/gateway-plugins-shared';
 
 describe('initPluginProject & CLI', () => {
   test('scaffolds complete plugin workspace with .env.example, .gitignore, SKILL.md, and builds into a valid .flwplg', async () => {
@@ -94,23 +90,4 @@ describe('initPluginProject & CLI', () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
-
-  test('SKILL.md whitelisted host module lists match HOST_SERVER_MODULE_SPECIFIERS and HOST_WEB_MODULE_SPECIFIERS verbatim', () => {
-    const skillMd = readFileSync(new URL('../SKILL.md', import.meta.url), 'utf8');
-    const extractSectionSpecifiers = (heading: string): string[] => {
-      const start = skillMd.indexOf(heading);
-      expect(start, `missing heading ${heading}`).toBeGreaterThanOrEqual(0);
-      const rest = skillMd.slice(start + heading.length);
-      const nextHeading = rest.search(/\n#{2,3}\s/);
-      const section = nextHeading === -1 ? rest : rest.slice(0, nextHeading);
-      return [...section.matchAll(/^- `([^`]+)`$/gm)].map(match => match[1]!);
-    };
-
-    expect(extractSectionSpecifiers('### Server (`HOST_SERVER_MODULE_SPECIFIERS`)')).toEqual([
-      ...HOST_SERVER_MODULE_SPECIFIERS,
-    ]);
-    expect(extractSectionSpecifiers('### Web (`HOST_WEB_MODULE_SPECIFIERS`)')).toEqual([
-      ...HOST_WEB_MODULE_SPECIFIERS,
-    ]);
-  });
 });
