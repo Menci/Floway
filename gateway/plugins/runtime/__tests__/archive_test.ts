@@ -199,12 +199,9 @@ describe('unpackAndAuditPluginArchive', () => {
     }));
     expect(invalidUtf8Locale.ok).toBe(false);
     if (!invalidUtf8Locale.ok) {
-      expect(invalidUtf8Locale.kind).toBe('incompatible');
-      expect(invalidUtf8Locale.diagnostics).toContainEqual(expect.objectContaining({
-        side: 'web',
-        code: 'LOAD_THROW',
-        detail: 'web/locales/en.json',
-      }));
+      expect(invalidUtf8Locale.kind).toBe('rejected');
+      expect(invalidUtf8Locale.error).toContain('web/locales/en.json');
+      expect(invalidUtf8Locale.diagnostics).toEqual([]);
     }
   });
 

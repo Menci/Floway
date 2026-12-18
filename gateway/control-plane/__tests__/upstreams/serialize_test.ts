@@ -1,8 +1,10 @@
 import { beforeEach, test } from 'vitest';
 
+import { serializeUpstreamForExport } from '../../src/upstreams/serialize.ts';
 import {
   blueprintUpstreamRecord,
   installTestUpstreamRegistrations,
+  testUpstreamRegistry,
   upstreamRecordToFullJson,
   upstreamRecordToJson,
 } from '../test-utils/app.ts';
@@ -104,4 +106,49 @@ test('serializeUpstreamBlueprint omits hue and delegates kind-specific defaults'
   assertEquals('hue' in localBlueprint, false);
   assertEquals(localBlueprint.kind, 'azure');
   assertEquals(localBlueprint.manual_models, []);
+});
+
+test('degraded and export serialization for unregistered kinds emit option_defaults: null without fabricating defaults', () => {
+  const unregisteredRecord: UpstreamRecord = {
+    ...baseRecord,
+    id: 'up_unregistered',
+    kind: 'offline-plugin',
+    state: { refreshToken: 'rt-secret' },
+  };
+
+  const redacted = upstreamRecordToJson(unregisteredRecord, manualModels) as unknown as Record<string, unknown>;
+  assertEquals(redacted.kind, 'offline-plugin');
+  assertEquals(redacted.option_defaults, null);
+  assertEquals(redacted.pluginUnavailable, true);
+  assertEquals(redacted.config, {});
+  assertEquals(redacted.state, null);
+  assertEquals('manual_models' in redacted, false);
+
+  const full = upstreamRecordToFullJson(unregisteredRecord, manualModels) as unknown as Record<string, unknown>;
+  assertEquals(full.kind, 'offline-plugin');
+  assertEquals(full.option_defaults, null);
+  assertEquals(full.pluginUnavailable, true);
+  assertEquals(full.config, unregisteredRecord.config);
+  assertEquals(full.state, null);
+  assertEquals('manual_models' in full, false);
+
+  const exportedWithManual = serializeUpstreamForExport(
+    testUpstreamRegistry,
+    unregisteredRecord,
+    manualModels,
+  ) as unknown as Record<string, unknown>;
+  assertEquals(exportedWithManual.kind, 'offline-plugin');
+  assertEquals(exportedWithManual.option_defaults, null);
+  assertEquals('pluginUnavailable' in exportedWithManual, false);
+  assertEquals(exportedWithManual.config, unregisteredRecord.config);
+  assertEquals(exportedWithManual.state, unregisteredRecord.state);
+  assertEquals(exportedWithManual.manual_models, manualModels);
+
+  const exportedEmptyManual = serializeUpstreamForExport(
+    testUpstreamRegistry,
+    unregisteredRecord,
+    [],
+  ) as unknown as Record<string, unknown>;
+  assertEquals(exportedEmptyManual.option_defaults, null);
+  assertEquals('manual_models' in exportedEmptyManual, false);
 });

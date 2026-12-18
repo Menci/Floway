@@ -10,9 +10,9 @@ export type WebPluginClientStatus = 'loaded' | 'incompatible' | 'failed';
 
 export interface WebPluginClientEntryState {
   readonly pluginId: string;
-  readonly sha256: string;
+  readonly sha256: string | null;
   readonly status: WebPluginClientStatus;
-  readonly serverStatus: PluginServerStatus;
+  readonly serverStatus: PluginServerStatus | null;
   readonly diagnostics: readonly PluginDiagnosticItem[];
 }
 
@@ -84,9 +84,9 @@ export const recordWebPluginClientDiagnostic = (
       ...currentState.plugins,
       [pluginId]: {
         pluginId,
-        sha256: existing?.sha256 ?? '',
+        sha256: existing?.sha256 ?? null,
         status: nextStatus,
-        serverStatus: existing?.serverStatus ?? 'not-provided',
+        serverStatus: existing?.serverStatus ?? null,
         diagnostics: nextDiagnostics,
       },
     },

@@ -16,6 +16,7 @@ import { PluginDevelopmentSection } from '../components/plugins/development-sect
 import { PluginInstallDialog, type StagedPluginUpload } from '../components/plugins/install-dialog';
 import { PluginsList } from '../components/plugins/list';
 import { useTranslation } from '../i18n/translation';
+import { useWebPluginClientState } from '../plugins/client-state';
 import { syncWebPlugins } from '../plugins/loader';
 import { requireDashboardAdmin } from './guards';
 import {
@@ -31,6 +32,9 @@ import {
   SETTINGS_PAGE_CLASS,
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
+import { fluentComponents } from '@floway-dev/web-winui';
+
+const { MessageBar, MessageBarBody, MessageBarTitle } = fluentComponents;
 
 export async function clientLoader() {
   await requireDashboardAdmin();
@@ -40,6 +44,7 @@ export async function clientLoader() {
 export default function DashboardAdminPlugins() {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
+  const webClientState = useWebPluginClientState();
   const plugins = usePluginsDataStore(state => state.plugins);
   const sdkMeta = usePluginsDataStore(state => state.sdkMeta);
   const sdkError = usePluginsDataStore(state => state.sdkError);
@@ -182,6 +187,15 @@ export default function DashboardAdminPlugins() {
   return (
     <section className="grid gap-3 min-w-0 max-w-[960px]">
       <PageHeader title={t('plugins.title')} />
+
+      {webClientState.syncError !== null && (
+        <MessageBar intent="error">
+          <MessageBarBody>
+            <MessageBarTitle>{t('plugins.syncError.title')}</MessageBarTitle>
+            {t('plugins.syncError.detail', { message: webClientState.syncError })}
+          </MessageBarBody>
+        </MessageBar>
+      )}
 
       {pageError && (
         <OutcomeMessageBar onDismiss={() => setPageError(null)}>{pageError}</OutcomeMessageBar>

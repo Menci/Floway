@@ -17,6 +17,7 @@ import {
   hasUnsavedDiscoveryInputs,
   isPersisted,
   isOAuthUpstream,
+  isPluginConfigReadOnly,
   modelPrefixIsValid,
   modelsEditable,
   updateBody,
@@ -92,8 +93,8 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     if (values.modelPrefix && !modelPrefixIsValid(values.modelPrefix.prefix)) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.prefixInvalid', path: ['modelPrefix'] });
     if (values.modelPrefix?.addressable.length === 0) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.prefix', path: ['modelPrefix'] });
     if (!modelsAreValid(values.manualModels, record.kind)) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.models', path: ['manualModels'] });
-    registration.validateForm?.(values, data.mode, ctx);
-  }), [data.mode, record.kind, registration]);
+    if (!isPluginConfigReadOnly(record)) registration.validateForm?.(values, data.mode, ctx);
+  }), [data.mode, record, registration]);
   const form = useForm<UpstreamEditorValues>({
     defaultValues: initialValues,
     mode: 'onBlur',
@@ -143,7 +144,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
   }, [hasUnsavedChanges]);
 
   const manualModelsDirty = Boolean(formState.dirtyFields.manualModels);
-  const manualOverridesShadowAuto = registration.manualOverridesShadowAuto?.(record.config) === true;
+  const manualOverridesShadowAuto = !isPluginConfigReadOnly(record) && registration.manualOverridesShadowAuto?.(record.config) === true;
   const discoveryInputsDirty = hasUnsavedDiscoveryInputs(formState.dirtyFields)
     || (manualOverridesShadowAuto && manualModelsDirty);
   const oauth = isOAuthUpstream(record);

@@ -93,12 +93,7 @@ const parsePluginWebAssetPath = (
 };
 
 const readUploadedPluginBytes = async (c: Context): Promise<UploadedArchiveResult> => {
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(await c.req.arrayBuffer());
-  } catch {
-    return { ok: false, error: 'Failed to read plugin archive body' };
-  }
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
   if (bytes.byteLength === 0) {
     return { ok: false, error: 'Plugin archive body is empty' };
   }

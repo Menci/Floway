@@ -190,6 +190,7 @@ const zhHansCN = {
         },
         options: {
           inheritedValue: '{{value}}（{{source}}）',
+          defaultUnavailable: '默认值不可用（插件未加载）',
           sources: {
             default: '默认',
             upstream: '上游',
@@ -1899,6 +1900,10 @@ const zhHansCN = {
       errorBoundary: {
         title: '插件界面渲染失败',
         description: '该插件在渲染配置界面时出现异常。已保存的配置在下方以只读方式展示。',
+      },
+      syncError: {
+        title: '插件界面同步失败',
+        detail: '无法从服务端同步插件界面资源：{{message}}',
       },
       development: {
         title: '开发',

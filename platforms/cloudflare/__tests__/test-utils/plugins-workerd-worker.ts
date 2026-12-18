@@ -281,7 +281,9 @@ export const subjectWorker = {
       assert.ok(id);
       const stored = await repo.plugins.getById(id);
       assert.ok(stored);
-      await repo.plugins.updateServerEvaluation(stored.id, stored.sha256, {
+      await repo.plugins.updateEvaluation(stored.id, stored.sha256, {
+        archiveIncompatible: false,
+        archiveDiagnosticsJson: null,
         serverStatus: stored.serverStatus ?? 'active',
         serverDiagnosticsJson: stored.serverDiagnosticsJson,
         serverCompatFingerprint: 'stale-host-compat-fingerprint',

@@ -67,10 +67,10 @@ const isPluginKindServerAvailable = (
 ): boolean => {
   const pluginOwner = upstreamWebRegistry.getPluginOwner(kind);
   if (pluginOwner !== null) {
-    const entry = state.plugins[pluginOwner];
-    if (entry === undefined) return true;
-    if (entry.serverStatus === 'active' || entry.serverStatus === 'standby') return true;
-    return upstreamWebRegistry.isBuiltin(kind) && entry.serverStatus === 'not-provided';
+    const serverStatus = state.plugins[pluginOwner]?.serverStatus ?? null;
+    if (serverStatus === null) return upstreamWebRegistry.isBuiltin(kind);
+    if (serverStatus === 'active' || serverStatus === 'standby') return true;
+    return upstreamWebRegistry.isBuiltin(kind) && serverStatus === 'not-provided';
   }
   return upstreamWebRegistry.isBuiltin(kind);
 };
@@ -118,7 +118,7 @@ export const localizedUpstreamKindLabel = (
 export const useUpstreamWebRegistrations = (): readonly AnyUpstreamWebRegistration[] =>
   useSyncExternalStore(subscribeRegistry, getRegistrationsSnapshot, getRegistrationsSnapshot);
 
-export const isUpstreamKindCreatable = (kind: string): boolean =>
+const isUpstreamKindCreatable = (kind: string): boolean =>
   upstreamWebRegistry.has(kind)
   && !upstreamWebRegistry.isDegraded(kind)
   && isPluginKindServerAvailable(kind);

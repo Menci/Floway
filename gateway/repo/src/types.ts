@@ -677,13 +677,15 @@ export interface UpstreamMetricsRepo {
 
 export type StoredPluginServerStatus = 'active' | 'incompatible' | 'failed' | 'not-provided';
 
-export interface StoredPluginServerEvaluation {
+export interface StoredPluginEvaluation {
+  readonly archiveIncompatible: boolean;
+  readonly archiveDiagnosticsJson: string | null;
   readonly serverStatus: StoredPluginServerStatus | null;
   readonly serverDiagnosticsJson: string | null;
   readonly serverCompatFingerprint: string | null;
 }
 
-export interface StoredPluginRecord extends StoredPluginServerEvaluation {
+export interface StoredPluginRecord extends StoredPluginEvaluation {
   readonly id: string;
   readonly name: string;
   readonly version: string;
@@ -700,7 +702,7 @@ export interface PluginsRepo {
   getById(id: string): Promise<StoredPluginRecord | null>;
   insert(record: StoredPluginRecord): Promise<boolean>;
   update(record: StoredPluginRecord): Promise<boolean>;
-  updateServerEvaluation(id: string, sha256: string, evaluation: StoredPluginServerEvaluation): Promise<boolean>;
+  updateEvaluation(id: string, sha256: string, evaluation: StoredPluginEvaluation): Promise<boolean>;
   setEnabled(id: string, enabled: boolean, updatedAt: string): Promise<boolean>;
   deleteById(id: string): Promise<boolean>;
 }

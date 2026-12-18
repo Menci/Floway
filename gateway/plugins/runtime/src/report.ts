@@ -26,26 +26,10 @@ export interface ReportMetadata {
   readonly updatedAt: string;
 }
 
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
 export const parseStoredManifest = (
   manifestJson: string,
 ): { readonly manifest: PluginManifest | null; readonly diagnostics: readonly PluginDiagnosticItem[] } => {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(manifestJson);
-  } catch (error) {
-    return {
-      manifest: null,
-      diagnostics: [{
-        side: 'server',
-        severity: 'error',
-        code: 'UNSUPPORTED_MANIFEST_SCHEMA',
-        message: `Stored plugin manifest_json is corrupt: ${errorMessage(error)}`,
-      }],
-    };
-  }
+  const raw: unknown = JSON.parse(manifestJson);
 
   const unsupportedVersion = readUnsupportedManifestSchemaVersion(raw);
   if (unsupportedVersion !== null) {
@@ -83,25 +67,20 @@ const isDiagnosticItem = (value: unknown): value is PluginDiagnosticItem => {
   return (item.side === 'server' || item.side === 'web')
     && (item.severity === 'error' || item.severity === 'warning')
     && typeof item.code === 'string'
-    && typeof item.message === 'string';
+    && typeof item.message === 'string'
+    && (item.packageName === undefined || typeof item.packageName === 'string')
+    && (item.symbolName === undefined || typeof item.symbolName === 'string')
+    && (item.detail === undefined || typeof item.detail === 'string');
 };
 
-const parsePersistedDiagnostics = (json: string | null): readonly PluginDiagnosticItem[] => {
+export const parsePersistedDiagnostics = (json: string | null): readonly PluginDiagnosticItem[] => {
   if (json === null) return [];
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isDiagnosticItem);
-  } catch {
-    return [];
+  const parsed: unknown = JSON.parse(json);
+  if (!Array.isArray(parsed) || !parsed.every(isDiagnosticItem)) {
+    throw new Error('Stored plugin diagnostics JSON must be an array of valid PluginDiagnosticItem entries.');
   }
+  return parsed;
 };
-
-// Archive-level unpack/audit failures persist `serverStatus = 'incompatible'`
-// with a `null` host-compat fingerprint so they stay incompatible across
-// restarts regardless of host contract changes.
-export const isArchiveLevelIncompatible = (record: StoredPluginRecord): boolean =>
-  record.serverStatus === 'incompatible' && record.serverCompatFingerprint === null;
 
 export const evaluateWebStatus = (
   enabled: boolean,
@@ -242,13 +221,13 @@ export const buildStoredReport = (
   const parsed = parseStoredManifest(record.manifestJson);
   const { manifest } = parsed;
   if (manifest === null) {
-    const persisted = parsePersistedDiagnostics(record.serverDiagnosticsJson);
+    const persisted = parsePersistedDiagnostics(record.archiveDiagnosticsJson);
     const diagnostics = persisted.length > 0 ? persisted : parsed.diagnostics;
     return buildArchiveIncompatibleReport(record, null, diagnostics, inUse);
   }
 
-  if (isArchiveLevelIncompatible(record)) {
-    const persisted = parsePersistedDiagnostics(record.serverDiagnosticsJson);
+  if (record.archiveIncompatible) {
+    const persisted = parsePersistedDiagnostics(record.archiveDiagnosticsJson);
     const liveWebDiags = manifest.web !== undefined
       ? evaluateHostCompatSide('web', manifest.hostCompat, hostCompatTable)
       : [];

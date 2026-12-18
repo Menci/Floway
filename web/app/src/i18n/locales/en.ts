@@ -194,6 +194,7 @@ const en = {
         },
         options: {
           inheritedValue: '{{value}} ({{source}})',
+          defaultUnavailable: 'Default unavailable (plugin not loaded)',
           sources: {
             default: 'Default',
             upstream: 'Upstream',
@@ -1925,6 +1926,10 @@ const en = {
       errorBoundary: {
         title: 'Plugin UI failed to render',
         description: 'This plugin failed to render its configuration view. Saved configuration is shown read-only below.',
+      },
+      syncError: {
+        title: 'Plugin UI sync failed',
+        detail: 'Could not sync plugin UI bundles from the server: {{message}}',
       },
       development: {
         title: 'Development',

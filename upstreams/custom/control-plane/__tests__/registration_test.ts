@@ -6,7 +6,6 @@ import {
   createUpstreamControlPlaneRegistry,
   validateCreateUpstreamBody,
   type BlueprintUpstreamRecordBase,
-  type SerializedUpstreamRecordBase,
 } from '@floway-dev/upstream-control-plane';
 
 const timestamp = '2026-04-29T00:00:00.000Z';
@@ -45,7 +44,7 @@ const buildCustomRecord = (config: Record<string, unknown>): UpstreamRecord => (
   state: null,
 });
 
-const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => ({
+const serializeBase = (record: UpstreamRecord): BlueprintUpstreamRecordBase & { hue: number } => ({
   id: record.id,
   name: record.name,
   enabled: record.enabled,

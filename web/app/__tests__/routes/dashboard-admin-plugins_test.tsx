@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { usePluginsDataStore } from '../../src/components/plugins/data-store';
 import { i18n } from '../../src/i18n';
-import { recordWebPluginClientDiagnostic } from '../../src/plugins/client-state';
+import {
+  commitWebPluginClientState,
+  recordWebPluginClientDiagnostic,
+} from '../../src/plugins/client-state';
 import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import DashboardAdminPlugins from '../../src/routes/dashboard-admin-plugins';
 import DashboardAdminPluginsDetail from '../../src/routes/dashboard-admin-plugins-detail';
@@ -547,5 +550,30 @@ describe('DashboardAdminPlugins', () => {
       '/dashboard/admin/plugins/acme-plugin',
     );
     expect(screen.queryByText('SDK archive corrupted')).toBeNull();
+  });
+
+  it('renders an error MessageBar when web plugin runtime sync fails', () => {
+    commitWebPluginClientState({ syncError: 'HTTP 503' });
+    renderPluginsApp({ plugins: [], error: null });
+
+    expect(screen.getByText(i18n.t('plugins.syncError.title'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.syncError.detail', { message: 'HTTP 503' }))).toBeTruthy();
+  });
+
+  it('surfaces uncancelled file.arrayBuffer() AbortError failures in the install dialog', async () => {
+    const { container } = renderPluginsApp({ plugins: [], error: null });
+    const installInput = container.querySelector<HTMLInputElement>('input[data-plugin-install-input]')!;
+    const unreadableArchive = new File([new Uint8Array([0x50, 0x4b])], 'broken.flwplg', {
+      type: 'application/octet-stream',
+    });
+    vi.spyOn(unreadableArchive, 'arrayBuffer').mockRejectedValue(
+      new DOMException('File read aborted by OS', 'AbortError'),
+    );
+
+    await act(async () => {
+      fireEvent.change(installInput, { target: { files: [unreadableArchive] } });
+    });
+
+    await waitFor(() => expect(screen.getByText('File read aborted by OS')).toBeTruthy());
   });
 });

@@ -50,7 +50,7 @@ function StatefulOptionsEditor({
   onChangeSpy,
   readOnly = false,
 }: {
-  defaults?: UpstreamOptionDefaults;
+  defaults?: UpstreamOptionDefaults | null;
   inherited?: UpstreamOptionOverrides;
   initialValue?: UpstreamOptionOverrides;
   modelEfforts?: readonly string[];
@@ -141,6 +141,37 @@ describe('UpstreamOptionsEditor', () => {
     expect(screen.queryByRole('option', { name: 'Mistral' })).toBeNull();
     expect(onChangeSpy).not.toHaveBeenCalled();
   });
+
+  it('displays localized defaultUnavailable labels when defaults are null while preserving upstream inherited overrides', () => {
+    const onChangeSpy = vi.fn();
+    renderInApp(
+      <StatefulOptionsEditor
+        defaults={null}
+        inherited={{ vendorDialect: 'deepseek' }}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
+
+    const unavailableLabel = i18n.t('upstreams.editor.options.defaultUnavailable');
+    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor API dialect' });
+    expect(dialectControl.textContent).toContain('DeepSeek (Upstream)');
+
+    const cacheKeyControl = screen.getByRole('combobox', { name: 'General: Remove prompt cache key' });
+    expect(cacheKeyControl.textContent).toContain(unavailableLabel);
+
+    const effortControl = screen.getByRole('combobox', {
+      name: 'OpenAI Responses: Codex persistent mode mapping',
+    }) as HTMLInputElement;
+    expect(effortControl.placeholder).toBe(unavailableLabel);
+
+    fireEvent.click(cacheKeyControl);
+    fireEvent.click(screen.getByRole('option', { name: 'On' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ stripPromptCacheKey: true });
+
+    fireEvent.click(cacheKeyControl);
+    fireEvent.click(screen.getByRole('option', { name: unavailableLabel }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({});
+  });
 });
 
 describe('UpstreamOptionControl input kinds', () => {
@@ -212,6 +243,21 @@ describe('UpstreamOptionControl input kinds', () => {
 
     fireEvent.change(input, { target: { value: '' } });
     expect(stringChanges.at(-1)).toBeUndefined();
+  });
+
+  it('uses defaultUnavailable placeholder for input controls when parent is null', () => {
+    renderInApp(
+      <UpstreamOptionControl
+        ariaLabel="General: Tag"
+        onChange={() => {}}
+        parent={null}
+        spec={{ kind: 'string', minLength: 2, group: 'general' }}
+        value={undefined}
+      />,
+    );
+
+    const input = screen.getByRole('textbox', { name: 'General: Tag' }) as HTMLInputElement;
+    expect(input.placeholder).toBe(i18n.t('upstreams.editor.options.defaultUnavailable'));
   });
 
   it('renders persistent effort combobox with presets only at upstream level and model efforts in monospace at model level', () => {

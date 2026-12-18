@@ -27,7 +27,7 @@ export interface UpstreamWebRecordBase {
   created_at: string;
   updated_at: string;
   option_overrides: UpstreamOptionOverrides;
-  option_defaults: UpstreamOptionDefaults;
+  option_defaults: UpstreamOptionDefaults | null;
   disabled_public_model_ids: string[];
   proxy_fallback_list: ProxyFallbackEntry[];
   model_prefix: ModelPrefixConfig | null;

@@ -5,6 +5,7 @@ import {
   canFetchModelCatalog,
   createBody,
   hasLocalManualCatalog,
+  isPluginConfigReadOnly,
   manualModelsSupported,
   previewRecord,
   updateBody,
@@ -116,9 +117,23 @@ test('catalog capabilities derive from the owning web registration catalogMode',
   });
 });
 
-test('updateBody omits config and manual_models when pluginUnavailable is true or the kind is degraded', () => {
-  const unavailableRecord = { ...record, pluginUnavailable: true } as unknown as UpstreamRecord;
-  const values = valuesFromRecord(record);
+test('pluginUnavailable disables manual models, catalog fetch, prepareFormConfig, and config/manual_models writes even when a web registration is loaded', () => {
+  const { manual_models: _omitted, ...recordWithoutManualModels } = record;
+  const unavailableRecord = {
+    ...recordWithoutManualModels,
+    config: {},
+    state: null,
+    pluginUnavailable: true,
+  } as unknown as UpstreamRecord;
+
+  expect(isPluginConfigReadOnly(record)).toBe(false);
+  expect(isPluginConfigReadOnly(unavailableRecord)).toBe(true);
+  expect(manualModelsSupported(unavailableRecord)).toBe(false);
+  expect(canFetchModelCatalog(unavailableRecord, unavailableRecord.config)).toBe(false);
+
+  const values = valuesFromRecord(unavailableRecord);
+  expect(values.manualModels).toEqual([]);
+  expect(values.config).toEqual({});
 
   const fullBody = updateBody(unavailableRecord, values, 'full') as Record<string, unknown>;
   expect(fullBody).not.toHaveProperty('config');

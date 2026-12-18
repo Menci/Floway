@@ -111,6 +111,8 @@ describe('PluginErrorBoundary', () => {
 
     const entry = getWebPluginClientState().plugins['crash-plugin'];
     expect(entry?.status).toBe('failed');
+    expect(entry?.sha256).toBeNull();
+    expect(entry?.serverStatus).toBeNull();
     expect(entry?.diagnostics.some(item =>
       item.code === 'WEB_RENDER_CRASH' && item.message.includes('ConfigSection render boom'))).toBe(true);
   });

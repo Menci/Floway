@@ -4,16 +4,30 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ListedUpstreamRecord, UpstreamRecord } from '../../src/api/types';
 import { i18n } from '../../src/i18n';
+import { commitWebPluginClientState } from '../../src/plugins/client-state';
+import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import DashboardProvidersUpstreams from '../../src/routes/dashboard-providers-upstreams';
+import { upstreamContributionDriverForTesting } from '../../src/upstreams';
 import { upstreamRecord } from '../api/upstream-fixture';
 import { primeDefaultSession } from '../test-session';
+import type { PluginWebRuntimeEntry } from '@floway-dev/gateway-plugins-shared';
+import type { AnyUpstreamWebRegistration } from '@floway-dev/upstream-web';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 stubLocalStorage();
-beforeEach(() => { primeDefaultSession(); vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1100, 320)); });
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
+beforeEach(() => {
+  primeDefaultSession();
+  resetWebPluginsForTesting();
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1100, 320));
+});
+afterEach(() => {
+  resetWebPluginsForTesting();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 const user = { id: 1, username: 'admin', isAdmin: true, canViewPermissions: true, canViewUpstreams: true };
 const records: UpstreamRecord[] = ['First', 'Second'].map((name, index) => upstreamRecord(name.toLowerCase(), {
@@ -204,4 +218,77 @@ it('formats Vertex and ChatGPT summaries cleanly and labels zero-model fetched u
   expect(within(chatgptRow).queryByText('alice@example.com - ChatGPT Plus')).toBeNull();
   expect(within(chatgptRow).getByLabelText(i18n.t('upstreams.models.unavailable'))).toBeTruthy();
   expect(within(chatgptRow).queryByLabelText(i18n.t('upstreams.cache.ready'))).toBeNull();
+});
+
+it('disables Copy for non-creatable plugin kinds and pluginUnavailable rows while enabling active plugins', async () => {
+  const registerPluginKind = (pluginId: string, kind: string, serverStatus: 'active' | 'failed') => {
+    const entry: PluginWebRuntimeEntry = {
+      id: pluginId,
+      name: pluginId,
+      version: '1.0.0',
+      sha256: 'sha-v1',
+      status: 'compatible',
+      serverStatus,
+      contributions: { upstreams: [{ kind, displayName: kind }] },
+      entryUrl: `/api/plugins/${pluginId}/sha-v1/web/index.mjs`,
+      styleUrls: [],
+      localeUrls: {},
+      diagnostics: [],
+    };
+    const session = upstreamContributionDriverForTesting.createSetupSession(pluginId, entry);
+    (session.contextMethods.registerUpstream as (reg: AnyUpstreamWebRegistration) => void)({
+      kind,
+      catalogMode: 'remote',
+      defaultName: kind,
+      displayName: kind,
+      icon: { kind: 'component', Component: () => <span>icon</span> },
+      formatSummary: () => kind,
+      cloneForCopy: (source, base) => ({ ...base, kind: source.kind, config: {}, state: null }),
+      prepareFormConfig: record => record.config,
+      ConfigSection: () => <div />,
+    });
+    session.commit([]);
+  };
+
+  registerPluginKind('healthy-plugin', 'healthy-vendor', 'active');
+  registerPluginKind('failed-plugin', 'failed-vendor', 'failed');
+  commitWebPluginClientState({
+    synced: true,
+    syncError: null,
+    plugins: {
+      'healthy-plugin': { pluginId: 'healthy-plugin', sha256: 'sha-v1', status: 'loaded', serverStatus: 'active', diagnostics: [] },
+      'failed-plugin': { pluginId: 'failed-plugin', sha256: 'sha-v1', status: 'loaded', serverStatus: 'failed', diagnostics: [] },
+    },
+  });
+
+  const healthyRow = toListed({
+    ...records[0]!,
+    id: 'up_healthy',
+    name: 'Healthy Plugin',
+    kind: 'healthy-vendor',
+  } as unknown as UpstreamRecord);
+  const failedServerRow = toListed({
+    ...records[0]!,
+    id: 'up_failed_server',
+    name: 'Failed Server Plugin',
+    kind: 'failed-vendor',
+  } as unknown as UpstreamRecord);
+  const unavailableRow = toListed({
+    ...records[0]!,
+    id: 'up_unavailable',
+    name: 'Unavailable Plugin',
+    kind: 'healthy-vendor',
+    pluginUnavailable: true,
+  } as unknown as UpstreamRecord);
+
+  renderPage(user, { upstreams: [healthyRow, failedServerRow, unavailableRow], loadError: null });
+
+  const healthyCopy = await screen.findByRole('link', { name: 'Copy upstream Healthy Plugin' });
+  expect(healthyCopy.getAttribute('aria-disabled')).toBeNull();
+
+  const failedCopy = screen.getByRole('link', { name: 'Copy upstream Failed Server Plugin' });
+  expect(failedCopy.getAttribute('aria-disabled')).toBe('true');
+
+  const unavailableCopy = screen.getByRole('link', { name: 'Copy upstream Unavailable Plugin' });
+  expect(unavailableCopy.getAttribute('aria-disabled')).toBe('true');
 });
