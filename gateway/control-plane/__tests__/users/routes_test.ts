@@ -154,3 +154,37 @@ test('PATCH /api/users/me/preferences merges a partial update and clears languag
     foldSmallSeries: true,
   });
 });
+
+test('x-floway-admin-key updates own preferences and revokes all sessions on password reset, while /api/users/me/password remains session-only', async () => {
+  const { adminKey, adminSession, apiKey, repo } = await setupAppTest();
+
+  const prefWithKey = await requestApp('/api/users/me/preferences', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
+    body: JSON.stringify({ language: 'en' }),
+  });
+  assertEquals(prefWithKey.status, 401);
+
+  const prefWithAdminKey = await requestApp('/api/users/me/preferences', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-floway-admin-key': adminKey },
+    body: JSON.stringify({ language: 'zh-Hans' }),
+  });
+  assertEquals(prefWithAdminKey.status, 200);
+  assertEquals((await repo.userPreferences.get(1)).language, 'zh-Hans');
+
+  const ownPwWithAdminKey = await requestApp('/api/users/me/password', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-floway-admin-key': adminKey },
+    body: JSON.stringify({ currentPassword: 'old', newPassword: 'new' }),
+  });
+  assertEquals(ownPwWithAdminKey.status, 401);
+
+  const resetSelf = await requestApp('/api/users/1', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-floway-admin-key': adminKey },
+    body: JSON.stringify({ password: 'new-admin-password' }),
+  });
+  assertEquals(resetSelf.status, 200);
+  expect(await repo.sessions.getByIdAndTouch(adminSession)).toBeNull();
+});

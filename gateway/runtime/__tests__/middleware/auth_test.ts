@@ -1,19 +1,35 @@
 import { Hono } from 'hono';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 
 import {
-  authenticateRequest,
+  authenticateDataPlaneRequest,
+  authMethodFromContext,
   controlPlaneAuthMiddleware,
+  resolveAuthenticatedAdminKey,
   resolveAuthenticatedApiKey,
+  sessionIdFromContext,
+  userFromContext,
   type AuthVars,
 } from '../../src/middleware/auth.ts';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { setupAppTest } from '@floway-dev/gateway-runtime/testing';
+import { initRuntimeKind } from '@floway-dev/platform';
 import { assertEquals } from '@floway-dev/test-utils';
+
+afterEach(() => {
+  initRuntimeKind('node');
+  vi.unstubAllEnvs();
+});
 
 const controlPlaneAuthTestApp = () => {
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', controlPlaneAuthMiddleware);
+  app.get('/inspect', c => c.json({
+    userId: userFromContext(c).id,
+    isAdmin: userFromContext(c).isAdmin,
+    authMethod: authMethodFromContext(c),
+    sessionId: sessionIdFromContext(c) ?? null,
+  }));
   app.all('*', c => c.text('ok'));
   return app;
 };
@@ -21,7 +37,7 @@ const controlPlaneAuthTestApp = () => {
 const apiKeyOnlyAuthTestApp = () => {
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
-    const failure = await authenticateRequest(c, { allowSession: false });
+    const failure = await authenticateDataPlaneRequest(c);
     if (failure !== null) return c.json(failure, failure.status);
     await next();
   });
@@ -35,7 +51,7 @@ test('ADMIN_KEY presented as x-api-key is rejected with login hint', async () =>
   const controlRes = await controlPlaneAuthTestApp().request('/api/keys', { headers: { 'x-api-key': adminKey } });
   assertEquals(controlRes.status, 401);
   expect(await controlRes.json()).toEqual({
-    error: 'ADMIN_KEY is only valid via POST /auth/login (leave username blank).',
+    error: 'ADMIN_KEY is only valid via the x-floway-admin-key header on control-plane routes or POST /auth/login (leave username blank).',
   });
 
   const dataRes = await apiKeyOnlyAuthTestApp().request('/v1/chat/completions', {
@@ -46,7 +62,7 @@ test('ADMIN_KEY presented as x-api-key is rejected with login hint', async () =>
   expect(await dataRes.json()).toEqual({
     status: 401,
     reason: 'admin_key_login_only',
-    message: 'ADMIN_KEY is only valid via POST /auth/login (leave username blank).',
+    message: 'ADMIN_KEY is only valid via the x-floway-admin-key header on control-plane routes or POST /auth/login (leave username blank).',
   });
 });
 
@@ -153,4 +169,100 @@ test('empty x-api-key does not shadow a valid Authorization: Bearer', async () =
   });
   assertEquals(response.status, 200);
   assertEquals(await response.text(), 'ok');
+});
+
+test('x-floway-admin-key authenticates as seed admin on control-plane, rejects mismatches, and is forbidden on data-plane', async () => {
+  const { adminKey, apiKey, repo } = await setupAppTest({ adminKey: 'real-admin' });
+  const session = await repo.sessions.create(1);
+  const app = controlPlaneAuthTestApp();
+
+  const adminRes = await app.request('/inspect', { headers: { 'x-floway-admin-key': adminKey } });
+  assertEquals(adminRes.status, 200);
+  expect(await adminRes.json()).toEqual({
+    userId: 1,
+    isAdmin: true,
+    authMethod: 'admin-key',
+    sessionId: null,
+  });
+
+  const sessionRes = await app.request('/inspect', { headers: { 'x-floway-session': session.id } });
+  assertEquals(sessionRes.status, 200);
+  expect(await sessionRes.json()).toEqual({
+    userId: 1,
+    isAdmin: true,
+    authMethod: 'session',
+    sessionId: session.id,
+  });
+
+  const apiKeyRes = await app.request('/inspect', { headers: { 'x-api-key': apiKey.key } });
+  assertEquals(apiKeyRes.status, 200);
+  expect(await apiKeyRes.json()).toEqual({
+    userId: apiKey.userId,
+    isAdmin: false,
+    authMethod: 'api-key',
+    sessionId: null,
+  });
+
+  const mismatchRes = await app.request('/api/keys', { headers: { 'x-floway-admin-key': 'fake-admin' } });
+  assertEquals(mismatchRes.status, 401);
+
+  const emptyWithKey = await app.request('/api/keys', {
+    headers: { 'x-floway-admin-key': '', 'x-api-key': apiKey.key },
+  });
+  assertEquals(emptyWithKey.status, 401);
+
+  const dataPlaneRes = await apiKeyOnlyAuthTestApp().request('/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'x-floway-admin-key': adminKey },
+  });
+  assertEquals(dataPlaneRes.status, 401);
+  expect(await dataPlaneRes.json()).toMatchObject({ status: 401, reason: 'admin_key_not_allowed' });
+
+  const unauthedApp = new Hono<{ Variables: AuthVars }>();
+  unauthedApp.onError((err, c) => c.text(err.message, 500));
+  unauthedApp.get('/unauthed', c => c.text(authMethodFromContext(c)));
+  assertEquals((await unauthedApp.request('/unauthed')).status, 500);
+});
+
+test('x-floway-admin-key follows dev/prod passwordless rules when ADMIN_KEY is empty or unset', async () => {
+  await setupAppTest({ adminKey: '' });
+  const app = controlPlaneAuthTestApp();
+
+  assertEquals((await app.request('/api/keys')).status, 401);
+
+  const nodeDevRes = await app.request('/inspect', { headers: { 'x-floway-admin-key': '' } });
+  assertEquals(nodeDevRes.status, 200);
+  expect(await nodeDevRes.json()).toMatchObject({ userId: 1, authMethod: 'admin-key' });
+
+  vi.stubEnv('NODE_ENV', 'production');
+  assertEquals((await app.request('/inspect', { headers: { 'x-floway-admin-key': '' } })).status, 401);
+  vi.unstubAllEnvs();
+
+  await setupAppTest({ adminKey: null });
+  initRuntimeKind('cloudflare');
+  const cfDevRes = await app.request('/inspect', { headers: { 'x-floway-admin-key': '' } });
+  assertEquals(cfDevRes.status, 200);
+  expect(await cfDevRes.json()).toMatchObject({ userId: 1, authMethod: 'admin-key' });
+
+  await setupAppTest({ adminKey: '' });
+  initRuntimeKind('cloudflare');
+  const cfProdRes = await app.request('/inspect', {
+    headers: { 'x-floway-admin-key': '', 'cf-ray': '9a1b2c3d4e5f6789-SJC' },
+  });
+  assertEquals(cfProdRes.status, 401);
+});
+
+test('resolveAuthenticatedAdminKey throws when seed admin user is missing', async () => {
+  const { adminKey, repo } = await setupAppTest();
+  await repo.users.softDelete(1);
+
+  const app = new Hono<{ Variables: AuthVars }>();
+  app.onError((err, c) => c.text(err.message, 500));
+  app.get('/check', async c => {
+    await resolveAuthenticatedAdminKey(c, repo, adminKey);
+    return c.text('ok');
+  });
+
+  const res = await app.request('/check');
+  assertEquals(res.status, 500);
 });

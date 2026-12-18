@@ -43,6 +43,7 @@ const TRANSPORT_OWNED_HEADER_NAMES = new Set([
   'upgrade',
   'x-api-key',
   'x-client-ip',
+  'x-floway-admin-key',
   'x-floway-session',
   'x-forwarded-for',
   'x-forwarded-host',

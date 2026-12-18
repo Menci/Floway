@@ -5,7 +5,7 @@ import { userToAdminWire, userToDirectoryWire } from './wire.ts';
 import { defaultUserPreferences, type UserPreferences } from '@floway-dev/gateway-contracts';
 import { notifyDisabledBestEffort } from '@floway-dev/gateway-dump';
 import { generateServerSecret, getRepo, SEED_ADMIN_USER_ID, type ApiKey, type User } from '@floway-dev/gateway-repo';
-import { type AuthedContext, type CtxWithJson, sessionIdFromContext, userFromContext } from '@floway-dev/gateway-runtime';
+import { authMethodFromContext, sessionIdFromContext, userFromContext, type AuthedContext, type CtxWithJson } from '@floway-dev/gateway-runtime';
 
 const parseUserId = (raw: string): number | null => {
   const n = Number(raw);
@@ -144,9 +144,8 @@ export const deleteUser = async (c: AuthedContext) => {
 };
 
 export const updateOwnPreferences = async (c: CtxWithJson<typeof updateOwnPreferencesBody>) => {
-  const sessionId = sessionIdFromContext(c);
-  if (!sessionId) {
-    return c.json({ error: 'Preferences require a signed-in dashboard session' }, 401);
+  if (authMethodFromContext(c) === 'api-key') {
+    return c.json({ error: 'Preferences require a signed-in dashboard session or admin key' }, 401);
   }
   const userId = userFromContext(c).id;
   const repo = getRepo();

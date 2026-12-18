@@ -122,6 +122,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         authorization: 'Bearer secret-key',
         'x-api-key': 'secret-anthropic',
         'x-goog-api-key': 'secret-gemini',
+        'x-floway-admin-key': 'secret-admin-key',
         'x-floway-session': 'secret-session',
         'x-custom-pass': 'kept',
         'content-type': 'application/json',
@@ -133,7 +134,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(await res.text()).toBe('{"ok":true,"id":9007199254740993}');
     await Promise.allSettled(bg);
 
-    for (const authHeader of ['authorization', 'x-api-key', 'x-goog-api-key', 'x-floway-session']) {
+    for (const authHeader of ['authorization', 'x-api-key', 'x-goog-api-key', 'x-floway-admin-key', 'x-floway-session']) {
       expect(observedHeaders.some(([name]) => name.toLowerCase() === authHeader)).toBe(false);
     }
     expect(observedHeaders).toContainEqual(['x-custom-pass', 'kept']);

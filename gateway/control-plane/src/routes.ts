@@ -80,8 +80,8 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     // Public read: the sign-in page renders the site name before authentication.
     .get('/api/site-settings', getSiteSettings)
     // Mount control-plane auth structurally after the public endpoints above so
-    // every remaining /api/* and /auth/* route requires a session or API key
-    // without leaking into the data plane.
+    // every remaining /api/* and /auth/* route requires a session, admin key, or
+    // API key without leaking into the data plane.
     .use('/api/*', controlPlaneAuthMiddleware)
     .use('/auth/*', controlPlaneAuthMiddleware)
     .post('/auth/logout', authLogout)

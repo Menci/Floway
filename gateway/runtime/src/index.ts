@@ -9,13 +9,15 @@ export {
 } from './bindings.ts';
 export {
   apiKeyFromContext,
+  authenticateDataPlaneRequest,
   type AuthedContext,
-  authenticateRequest,
   type AuthFailure,
+  authMethodFromContext,
   type AuthVars,
   clientSettingsFromContext,
   controlPlaneAuthMiddleware,
   effectiveUpstreamIdsFromContext,
+  resolveAuthenticatedAdminKey,
   resolveAuthenticatedApiKey,
   sessionIdFromContext,
   userFromContext,
