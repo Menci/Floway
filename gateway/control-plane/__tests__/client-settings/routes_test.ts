@@ -88,8 +88,8 @@ test('admin writes global client settings and non-admin reads global alongside o
   assertEquals(await cleared.json(), { user: {} });
 });
 
-test('PUT /api/users/me/client-settings requires a dashboard session and rejects invalid payloads', async () => {
-  const { repo, apiKey } = await setupAppTest();
+test('PUT /api/users/me/client-settings allows admin key, rejects API key, and rejects invalid payloads', async () => {
+  const { adminKey, repo, apiKey } = await setupAppTest();
   const userSession = (await repo.sessions.create(apiKey.userId)).id;
 
   const withApiKey = await requestApp('/api/users/me/client-settings', {
@@ -98,6 +98,14 @@ test('PUT /api/users/me/client-settings requires a dashboard session and rejects
     body: JSON.stringify({}),
   });
   assertEquals(withApiKey.status, 401);
+
+  const withAdminKey = await requestApp('/api/users/me/client-settings', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', 'x-floway-admin-key': adminKey },
+    body: JSON.stringify({ randomizeUpstreams: true }),
+  });
+  assertEquals(withAdminKey.status, 200);
+  assertEquals(await withAdminKey.json(), { user: { randomizeUpstreams: true } });
 
   const invalidProtocol = await requestApp('/api/users/me/client-settings', {
     method: 'PUT',

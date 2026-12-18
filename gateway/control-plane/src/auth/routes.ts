@@ -1,13 +1,18 @@
 import { canViewPermissions } from '../access-control/permission-view.ts';
 import { canViewUpstreams } from '../access-control/upstream-edit.ts';
-import { isProductionRequest } from '../is-production-request.ts';
 import type { authLoginBody } from '../schemas.ts';
 import { dummyPasswordHash, verifyPassword } from '../shared/passwords.ts';
 import { type SessionCapabilities, userToSessionWire } from '../users/wire.ts';
-import { getRepo, SEED_ADMIN_USER_ID } from '@floway-dev/gateway-repo';
-import type { User } from '@floway-dev/gateway-repo';
-import { type AuthedContext, type CtxWithJson, sessionIdFromContext, userFromContext } from '@floway-dev/gateway-runtime';
-import { getEnvOptional, timingSafeEqual } from '@floway-dev/platform';
+import { getRepo, type User } from '@floway-dev/gateway-repo';
+import {
+  apiKeyFromContext,
+  authMethodFromContext,
+  resolveAuthenticatedAdminKey,
+  sessionIdFromContext,
+  userFromContext,
+  type AuthedContext,
+  type CtxWithJson,
+} from '@floway-dev/gateway-runtime';
 
 const sessionCapabilities = async (user: User): Promise<SessionCapabilities> => {
   const [canViewPermissionsValue, canViewUpstreamsValue] = await Promise.all([
@@ -25,20 +30,7 @@ const resolveLoginUser = async (c: CtxWithJson<typeof authLoginBody>): Promise<U
   const repo = getRepo();
 
   if (username === '') {
-    const adminKey = getEnvOptional('ADMIN_KEY', '');
-    if (adminKey) {
-      const utf8 = new TextEncoder();
-      if (!timingSafeEqual(utf8.encode(password), utf8.encode(adminKey))) return null;
-    } else if (isProductionRequest(c)) {
-      // Empty ADMIN_KEY grants zero-config passwordless admin login on
-      // dev instances (no .dev.vars needed) but would leave a production
-      // deployment world-open. Refuse when the request signals prod —
-      // per-runtime detection lives in isProductionRequest.
-      return null;
-    }
-    const user = await repo.users.getById(SEED_ADMIN_USER_ID);
-    if (!user) throw new Error('ADMIN_KEY login: seed admin (user 1) is missing');
-    return user;
+    return await resolveAuthenticatedAdminKey(c, repo, password);
   }
 
   const user = await repo.users.findByUsername(username);
@@ -72,15 +64,19 @@ export const authLogout = async (c: AuthedContext) => {
 
 export const authMe = async (c: AuthedContext) => {
   const user = userFromContext(c);
-  const sessionId = sessionIdFromContext(c);
-  const apiKey = c.get('apiKey');
+  const viaApiKey = authMethodFromContext(c) === 'api-key';
+  let apiKey: { id: string; name: string } | null = null;
+  if (viaApiKey) {
+    const { id, name } = apiKeyFromContext(c);
+    apiKey = { id, name };
+  }
   const [capabilities, preferences] = await Promise.all([
     sessionCapabilities(user),
     getRepo().userPreferences.get(user.id),
   ]);
   return c.json({
     user: userToSessionWire(user, capabilities, preferences),
-    viaApiKey: !sessionId,
-    apiKey: apiKey ? { id: apiKey.id, name: apiKey.name } : null,
+    viaApiKey,
+    apiKey,
   });
 };

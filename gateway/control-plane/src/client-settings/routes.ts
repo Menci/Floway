@@ -1,6 +1,6 @@
 import type { clientSettingsOverridesBody } from '../schemas.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { type AuthedContext, type CtxWithJson, sessionIdFromContext, userFromContext } from '@floway-dev/gateway-runtime';
+import { authMethodFromContext, userFromContext, type AuthedContext, type CtxWithJson } from '@floway-dev/gateway-runtime';
 
 export const getClientSettings = async (c: AuthedContext) => {
   const userId = userFromContext(c).id;
@@ -19,9 +19,8 @@ export const putGlobalClientSettings = async (c: CtxWithJson<typeof clientSettin
 };
 
 export const putOwnClientSettings = async (c: CtxWithJson<typeof clientSettingsOverridesBody>) => {
-  const sessionId = sessionIdFromContext(c);
-  if (!sessionId) {
-    return c.json({ error: 'Client settings require a signed-in dashboard session' }, 401);
+  if (authMethodFromContext(c) === 'api-key') {
+    return c.json({ error: 'Client settings require a signed-in dashboard session or admin key' }, 401);
   }
   const userId = userFromContext(c).id;
   const settings = c.req.valid('json');
