@@ -12,7 +12,7 @@ import {
   WebSocketUpgradeRejectedError,
   type NativeWebSocketLike,
   type ReplayableBody,
-  type WebSocketClientMessage,
+  type WebSocketMessage,
 } from '../src/index.ts';
 import { wrapNativeWebSocket, wsConnectOnStream, wsUpgradeAndFrame } from '../src/ws-upgrade.ts';
 import { makeFakeDuplex } from './test-utils.ts';
@@ -501,8 +501,8 @@ describe('wsConnectOnStream', () => {
     const reader = conn.readable.getReader();
     const m1 = await reader.read();
     const m2 = await reader.read();
-    expect(m1.value).toEqual<WebSocketClientMessage>({ kind: 'text', text: 'hi 🚀!' });
-    expect(m2.value).toEqual<WebSocketClientMessage>({ kind: 'binary', bytes: new Uint8Array([1, 2, 3]) });
+    expect(m1.value).toEqual<WebSocketMessage>({ kind: 'text', text: 'hi 🚀!' });
+    expect(m2.value).toEqual<WebSocketMessage>({ kind: 'binary', bytes: new Uint8Array([1, 2, 3]) });
     reader.releaseLock();
 
     await conn.sendText('hello');

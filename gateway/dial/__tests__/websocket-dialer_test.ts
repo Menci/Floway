@@ -10,7 +10,7 @@ import {
   type NativeWebSocketLike,
   type WebSocketClientConnection,
 } from '@floway-dev/http';
-import { initFetch, initRuntimeKind, initSocketDial, type SocketDial } from '@floway-dev/platform';
+import { initFetch, initSocketDial, type SocketDial } from '@floway-dev/platform';
 import { resetSocketDialForTesting } from '@floway-dev/platform/testing';
 import { ProxyDialError, type ProxyConfig } from '@floway-dev/proxy';
 import type { UpstreamRecord } from '@floway-dev/upstream-shared';
@@ -295,17 +295,16 @@ describe('createWebSocketDialer', () => {
 describe('createOnDemandFetcherFactory — webSocketDialer', () => {
   beforeEach(() => {
     initSocketDial(stubSocketDial);
-    initRuntimeKind('cloudflare');
   });
   afterEach(() => {
     resetSocketDialForTesting();
   });
 
-  it('isolates malformed proxy configs to upstreams referencing them and routes direct_fetch through platform fetch on cloudflare', async () => {
+  it('isolates malformed proxy configs to upstreams referencing them and routes direct_fetch through platform webSocketFetch when configured', async () => {
     const repo = new InMemoryRepo();
     await repo.proxies.insert({ id: 'p_bad', name: 'Bad', url: 'not-a-valid-proxy-uri', dialTimeoutSeconds: null });
     const fakeFetch = vi.fn(async () => new Response('denied', { status: 403 }));
-    initFetch(fakeFetch);
+    initFetch(fakeFetch, new Map(), { webSocketFetch: fakeFetch });
 
     const factory = createOnDemandFetcherFactory({ repo, runtimeLocation: 'HKG' });
     const badDialer = factory.webSocketDialer({ id: 'u_bad', proxyFallbackList: [{ id: 'p_bad' }] });

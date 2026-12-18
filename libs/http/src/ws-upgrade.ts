@@ -11,7 +11,7 @@
 import { sha1 } from '@noble/hashes/legacy.js';
 
 import { signalAbortReason } from './abort.ts';
-import { base64EncodeBytes, concat, copy, utf8Bytes } from './bytes.ts';
+import { base64EncodeBytes, concat, concatBoundedChunks, copy, readBoundedBytes, utf8Bytes } from './bytes.ts';
 import { decodeChunked } from './chunked.ts';
 import {
   HttpProtocolError,
@@ -24,8 +24,8 @@ import type {
   DuplexStream,
   HttpHeaderLines,
   WebSocketClientConnection,
-  WebSocketClientMessage,
   WebSocketCloseInfo,
+  WebSocketMessage,
   WebSocketSendOptions,
 } from './types.ts';
 
@@ -347,16 +347,17 @@ interface UpgradeResponseHead {
   readonly remainder: Uint8Array;
 }
 
-const concatBoundedChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
-  if (totalBytes === 0) return EMPTY_BYTES;
-  if (chunks.length === 1) return chunks[0]!;
-  const out = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
+/**
+ * Convert a Web / Workers / Node WebSocket `message` event payload into a
+ * portable {@link WebSocketMessage}.
+ */
+export const toWebSocketMessage = (data: unknown): WebSocketMessage => {
+  if (typeof data === 'string') return { kind: 'text', text: data };
+  if (data instanceof ArrayBuffer) return { kind: 'binary', bytes: new Uint8Array(data) };
+  if (ArrayBuffer.isView(data)) {
+    return { kind: 'binary', bytes: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
   }
-  return out;
+  throw new TypeError(`Unsupported WebSocket message data: ${typeof data}`);
 };
 
 const readBoundedRejectBody = async (
@@ -369,54 +370,16 @@ const readBoundedRejectBody = async (
 
   if (isChunked) {
     const bodyStream = decodeChunked(reader, remainder);
-    const bodyReader = bodyStream.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    try {
-      while (total < WS_REJECT_BODY_CAP) {
-        const { done, value } = await bodyReader.read();
-        if (done) break;
-        const remaining = WS_REJECT_BODY_CAP - total;
-        const slice = value.byteLength <= remaining ? value : value.subarray(0, remaining);
-        chunks.push(slice);
-        total += slice.byteLength;
-        if (value.byteLength > remaining) break;
-      }
-    } catch {
-      // Best-effort error body capture: preserve the HTTP rejection status
-      // even if the server truncates or resets the error body mid-transfer.
-    } finally {
-      try { await bodyReader.cancel(); } catch { /* already closed */ }
-      try { bodyReader.releaseLock(); } catch { /* already released */ }
-    }
-    return concatBoundedChunks(chunks, total);
+    return await readBoundedBytes(bodyStream.getReader(), WS_REJECT_BODY_CAP, { cancelOnDone: true });
   }
 
   const rawCl = headers.get('content-length');
   if (rawCl !== undefined) {
     const expected = Number.parseInt(rawCl, 10);
     if (Number.isFinite(expected) && expected > 0 && String(expected) === rawCl) {
-      const target = Math.min(expected, WS_REJECT_BODY_CAP);
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      if (remainder.byteLength > 0) {
-        const slice = remainder.byteLength <= target ? remainder : remainder.subarray(0, target);
-        chunks.push(slice);
-        total += slice.byteLength;
-      }
-      try {
-        while (total < target) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const remaining = target - total;
-          const slice = value.byteLength <= remaining ? value : value.subarray(0, remaining);
-          chunks.push(slice);
-          total += slice.byteLength;
-        }
-      } catch {
-        // Preserve the HTTP rejection status on truncated error body.
-      }
-      return concatBoundedChunks(chunks, total);
+      return await readBoundedBytes(reader, Math.min(expected, WS_REJECT_BODY_CAP), {
+        initialBytes: remainder,
+      });
     }
     return EMPTY_BYTES;
   }
@@ -574,6 +537,134 @@ const parseClosePayload = (payload: Uint8Array): { readonly code: number; readon
   return { code, reason };
 };
 
+interface InboundFramePumpHooks {
+  readonly isClosed: () => boolean;
+  readonly waitForBackpressure?: () => Promise<void>;
+  readonly onPing: (payload: Uint8Array) => Promise<void>;
+  readonly onCloseFrame: (payload: Uint8Array) => Promise<void>;
+  readonly onMessage: (opcode: 0x1 | 0x2, bytes: Uint8Array) => Promise<void>;
+  readonly onEof: () => void;
+  readonly onError: (error: unknown) => void;
+}
+
+// Shared RFC 6455 inbound frame reader, continuation reassembler, and control
+// frame dispatcher used by both `frameDuplexOnTransport` and
+// `createMessageClientOnTransport`.
+const runInboundFramePump = (
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  initialBytes: Uint8Array,
+  hooks: InboundFramePumpHooks,
+): void => {
+  void (async () => {
+    let buffer: Uint8Array = initialBytes;
+    let messageOpcode: 0x1 | 0x2 | null = null;
+    const messageParts: Uint8Array[] = [];
+    let messageSize = 0;
+
+    try {
+      while (!hooks.isClosed()) {
+        if (hooks.waitForBackpressure !== undefined) {
+          await hooks.waitForBackpressure();
+          if (hooks.isClosed()) return;
+        }
+        const header = tryParseFrameHeader(buffer);
+        if (!header) {
+          const { value, done } = await reader.read();
+          if (done) {
+            hooks.onEof();
+            return;
+          }
+          buffer = concat(buffer, value);
+          continue;
+        }
+        if (header.masked) {
+          throw new HttpProtocolError(
+            'WS frame: server-to-client frame is masked (RFC 6455 §5.1)',
+            'BAD_HEADERS',
+            { rfc: 'RFC 6455 §5.1' },
+          );
+        }
+        // Reject an oversized data frame on its header alone before accumulating
+        // `header.payloadLen` bytes in `buffer`. Control frames (opcode ≥ 0x8)
+        // are already capped at 125 bytes by `tryParseFrameHeader`.
+        if (header.opcode < 0x8 && messageSize + header.payloadLen > WS_MAX_MESSAGE_SIZE) {
+          throw new HttpProtocolError(
+            `WS message exceeded ${WS_MAX_MESSAGE_SIZE} bytes across continuation frames`,
+            'WS_MESSAGE_TOO_LARGE',
+          );
+        }
+        const total = header.headerLen + header.payloadLen;
+        while (buffer.byteLength < total) {
+          const { value, done } = await reader.read();
+          if (done) {
+            throw new HttpProtocolError(
+              `WS frame: unexpected EOF after ${buffer.byteLength}/${total} bytes`,
+              'EOF',
+            );
+          }
+          buffer = concat(buffer, value);
+        }
+        // `buffer` is `concat`'s fresh allocation (or owned `initialBytes`), so
+        // copying only the trailing remainder breaks backing-buffer aliasing
+        // between `payload` and the next read without duplicating the frame.
+        const payload = buffer.subarray(header.headerLen, total);
+        buffer = copy(buffer.subarray(total));
+
+        if (header.opcode === 0x8) {
+          await hooks.onCloseFrame(payload);
+          return;
+        }
+        if (header.opcode === 0x9) {
+          await hooks.onPing(payload);
+          continue;
+        }
+        if (header.opcode === 0xa) {
+          continue;
+        }
+        if (header.opcode === 0x0) {
+          if (messageOpcode === null) {
+            throw new HttpProtocolError(
+              'WS frame: continuation frame with no message in progress',
+              'BAD_HEADERS',
+              { rfc: 'RFC 6455 §5.4' },
+            );
+          }
+        } else if (header.opcode === 0x1 || header.opcode === 0x2) {
+          if (messageOpcode !== null) {
+            throw new HttpProtocolError(
+              `WS frame: new message (opcode ${header.opcode}) started while a previous message was in progress`,
+              'BAD_HEADERS',
+              { rfc: 'RFC 6455 §5.4' },
+            );
+          }
+          messageOpcode = header.opcode;
+        } else {
+          throw new HttpProtocolError(
+            `WS frame: reserved opcode 0x${header.opcode.toString(16)}`,
+            'BAD_HEADERS',
+            { rfc: 'RFC 6455 §5.2' },
+          );
+        }
+
+        messageSize += payload.byteLength;
+        messageParts.push(payload);
+        if (!header.fin) continue;
+
+        const completedOpcode = messageOpcode;
+        const message = concatBoundedChunks(messageParts, messageSize);
+        messageOpcode = null;
+        messageParts.length = 0;
+        messageSize = 0;
+        await hooks.onMessage(completedOpcode, message);
+      }
+    } catch (err) {
+      hooks.onError(err);
+    } finally {
+      try { reader.releaseLock(); } catch { /* lock already released */ }
+    }
+  })();
+};
+
 const frameDuplexOnTransport = (
   transport: DuplexStream,
   reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -618,86 +709,6 @@ const frameDuplexOnTransport = (
     }
   };
 
-  // Reassembly state for fragmented messages. RFC 6455 §5.4 allows a
-  // message to span FIN=0 frames followed by a FIN=1 continuation;
-  // concatenate the parts and only enqueue once the message is whole. Text
-  // and binary opcodes (0x1, 0x2) are reassembled identically — the framer
-  // treats payloads as opaque bytes.
-  let inMessage = false;
-  const messageParts: Uint8Array[] = [];
-  let messageSize = 0;
-
-  const handleFrame = async (
-    fin: boolean,
-    opcode: number,
-    payload: Uint8Array,
-  ): Promise<void> => {
-    if (opcode === 0x8) {
-      // Close frame: respond with our own close, drain reader, signal end-
-      // of-stream upward. RFC 6455 §5.5.1: the server's close payload (if
-      // any) leads with a 2-byte status code followed by UTF-8 reason.
-      await sendCloseFrame(WS_CLOSE_NORMAL, '');
-      closePlain();
-      return;
-    }
-    if (opcode === 0x9) {
-      // Ping: per RFC 6455 §5.5.2 the pong payload echoes the ping payload.
-      try { await writeFrame(frameWriter, 0xa, payload); } catch { /* peer already gone */ }
-      return;
-    }
-    if (opcode === 0xa) {
-      // Pong: we never send pings, so an unsolicited pong is informational
-      // and discardable per RFC 6455 §5.5.3.
-      return;
-    }
-    if (opcode === 0x0) {
-      if (!inMessage) {
-        throw new HttpProtocolError(
-          'WS frame: continuation frame with no message in progress',
-          'BAD_HEADERS',
-          { rfc: 'RFC 6455 §5.4' },
-        );
-      }
-    } else if (opcode === 0x1 || opcode === 0x2) {
-      if (inMessage) {
-        throw new HttpProtocolError(
-          `WS frame: new message (opcode ${opcode}) started while a previous message was in progress`,
-          'BAD_HEADERS',
-          { rfc: 'RFC 6455 §5.4' },
-        );
-      }
-      inMessage = true;
-    } else {
-      throw new HttpProtocolError(
-        `WS frame: reserved opcode 0x${opcode.toString(16)}`,
-        'BAD_HEADERS',
-        { rfc: 'RFC 6455 §5.2' },
-      );
-    }
-    messageSize += payload.byteLength;
-    messageParts.push(payload);
-    if (!fin) return;
-    let message: Uint8Array;
-    if (messageParts.length === 1) {
-      message = messageParts[0]!;
-    } else {
-      message = new Uint8Array(messageSize);
-      let off = 0;
-      for (const p of messageParts) {
-        message.set(p, off);
-        off += p.byteLength;
-      }
-    }
-    inMessage = false;
-    messageParts.length = 0;
-    messageSize = 0;
-    try {
-      plainController.enqueue(message);
-    } catch (err) {
-      closePlain(err);
-    }
-  };
-
   const readable = new ReadableStream<Uint8Array>({
     start(c) { plainController = c; },
     // A non-Error reason is a clean consumer cancel — emit a polite close
@@ -716,67 +727,25 @@ const frameDuplexOnTransport = (
     },
   });
 
-  void (async () => {
-    let buffer: Uint8Array = initialBytes;
-    try {
-      while (!plainClosed) {
-        const header = tryParseFrameHeader(buffer);
-        if (!header) {
-          const { value, done } = await reader.read();
-          if (done) {
-            // Transport hung up without a close frame. Treat as EOF —
-            // the consumer's reader sees a clean end.
-            closePlain();
-            return;
-          }
-          buffer = concat(buffer, value);
-          continue;
-        }
-        if (header.masked) {
-          throw new HttpProtocolError(
-            'WS frame: server-to-client frame is masked (RFC 6455 §5.1)',
-            'BAD_HEADERS',
-            { rfc: 'RFC 6455 §5.1' },
-          );
-        }
-        // Reject an oversized data frame on its header alone, before the
-        // accumulating read below pins `header.payloadLen` bytes in `buffer`.
-        // Control frames (opcode ≥ 0x8) are already capped at 125 bytes by
-        // tryParseFrameHeader and never enter the cross-continuation total.
-        if (header.opcode < 0x8 && messageSize + header.payloadLen > WS_MAX_MESSAGE_SIZE) {
-          throw new HttpProtocolError(
-            `WS message exceeded ${WS_MAX_MESSAGE_SIZE} bytes across continuation frames`,
-            'WS_MESSAGE_TOO_LARGE',
-          );
-        }
-        const total = header.headerLen + header.payloadLen;
-        while (buffer.byteLength < total) {
-          const { value, done } = await reader.read();
-          if (done) {
-            throw new HttpProtocolError(
-              `WS frame: unexpected EOF after ${buffer.byteLength}/${total} bytes`,
-              'EOF',
-            );
-          }
-          buffer = concat(buffer, value);
-        }
-        // `buffer` is `concat`'s fresh allocation (or the owned `initialBytes`
-        // handed in to `frameDuplexOnTransport`, already detached by
-        // `readUpgradeResponse`), so subarrays onto it are already off
-        // transport-pooled memory. Copying just the remainder breaks the
-        // backing-buffer aliasing between `payload` and the next iteration's
-        // `buffer`; an extra `copy` on `payload` would duplicate up to
-        // WS_MAX_MESSAGE_SIZE bytes per frame for no aliasing benefit.
-        const payload = buffer.subarray(header.headerLen, total);
-        buffer = copy(buffer.subarray(total));
-        await handleFrame(header.fin, header.opcode, payload);
+  runInboundFramePump(reader, initialBytes, {
+    isClosed: () => plainClosed,
+    onPing: async payload => {
+      try { await writeFrame(frameWriter, 0xa, payload); } catch { /* peer already gone */ }
+    },
+    onCloseFrame: async () => {
+      await sendCloseFrame(WS_CLOSE_NORMAL, '');
+      closePlain();
+    },
+    onMessage: async (_opcode, bytes) => {
+      try {
+        plainController.enqueue(bytes);
+      } catch (err) {
+        closePlain(err);
       }
-    } catch (err) {
-      closePlain(err);
-    } finally {
-      try { reader.releaseLock(); } catch { /* lock already released */ }
-    }
-  })();
+    },
+    onEof: () => { closePlain(); },
+    onError: err => { closePlain(err); },
+  });
 
   // Outbound: each chunk → one masked binary frame. RFC 6455 §5.3
   // requires every client→server frame to be masked.
@@ -818,7 +787,7 @@ const createMessageClientOnTransport = (
   const frameWriter = transport.writable.getWriter();
   const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
-  let controller!: ReadableStreamDefaultController<WebSocketClientMessage>;
+  let controller!: ReadableStreamDefaultController<WebSocketMessage>;
   let closed = false;
   let closeInfo: WebSocketCloseInfo | null = null;
   let resolveClosed!: (info: WebSocketCloseInfo) => void;
@@ -879,7 +848,7 @@ const createMessageClientOnTransport = (
     else void frameWriter.close().catch(() => {});
   };
 
-  const readable = new ReadableStream<WebSocketClientMessage>({
+  const readable = new ReadableStream<WebSocketMessage>({
     start(c) { controller = c; },
     pull() { wakePull(); },
     cancel(reason) {
@@ -901,144 +870,56 @@ const createMessageClientOnTransport = (
     },
   });
 
-  let messageOpcode: 0x1 | 0x2 | null = null;
-  const messageParts: Uint8Array[] = [];
-  let messageSize = 0;
-
-  const handleFrame = async (
-    fin: boolean,
-    opcode: number,
-    payload: Uint8Array,
-  ): Promise<void> => {
-    if (opcode === 0x8) {
+  runInboundFramePump(reader, initialBytes, {
+    isClosed: () => closed,
+    // Apply backpressure only once unread data messages fill the queue;
+    // when idle (0 queued messages, desiredSize > 0), the loop stays hot
+    // so server Pings are answered and idle Close/EOF is observed immediately.
+    waitForBackpressure: async () => {
+      if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+        await waitForPull();
+      }
+    },
+    onPing: async payload => {
+      try { await writeFrameExclusive(0xa, payload, true); } catch { /* peer already gone */ }
+    },
+    onCloseFrame: async payload => {
       const parsed = parseClosePayload(payload);
       await sendCloseFrame(WS_CLOSE_NORMAL, '');
       finish({ code: parsed.code, reason: parsed.reason, wasClean: true });
-      return;
-    }
-    if (opcode === 0x9) {
-      try { await writeFrameExclusive(0xa, payload, true); } catch { /* peer already gone */ }
-      return;
-    }
-    if (opcode === 0xa) {
-      return;
-    }
-    if (opcode === 0x0) {
-      if (messageOpcode === null) {
-        throw new HttpProtocolError(
-          'WS frame: continuation frame with no message in progress',
-          'BAD_HEADERS',
-          { rfc: 'RFC 6455 §5.4' },
-        );
-      }
-    } else if (opcode === 0x1 || opcode === 0x2) {
-      if (messageOpcode !== null) {
-        throw new HttpProtocolError(
-          `WS frame: new message (opcode ${opcode}) started while a previous message was in progress`,
-          'BAD_HEADERS',
-          { rfc: 'RFC 6455 §5.4' },
-        );
-      }
-      messageOpcode = opcode;
-    } else {
-      throw new HttpProtocolError(
-        `WS frame: reserved opcode 0x${opcode.toString(16)}`,
-        'BAD_HEADERS',
-        { rfc: 'RFC 6455 §5.2' },
-      );
-    }
-
-    messageSize += payload.byteLength;
-    messageParts.push(payload);
-    if (!fin) return;
-
-    const bytes = concatBoundedChunks(messageParts, messageSize);
-    const completedOpcode = messageOpcode;
-    messageOpcode = null;
-    messageParts.length = 0;
-    messageSize = 0;
-
-    let message: WebSocketClientMessage;
-    if (completedOpcode === 0x1) {
-      let text: string;
-      try {
-        text = strictUtf8Decoder.decode(bytes);
-      } catch (cause) {
-        await sendCloseFrame(WS_CLOSE_INVALID_PAYLOAD, 'invalid UTF-8');
-        throw new HttpProtocolError(
-          'WS frame: text message contains invalid UTF-8',
-          'BAD_HEADERS',
-          { cause, rfc: 'RFC 6455 §8.1' },
-        );
-      }
-      message = { kind: 'text', text };
-    } else {
-      message = { kind: 'binary', bytes };
-    }
-
-    try {
-      controller.enqueue(message);
-    } catch (err) {
-      finish({ code: WS_CLOSE_ABNORMAL, reason: err instanceof Error ? err.message : String(err), wasClean: false }, err);
-    }
-  };
-
-  void (async () => {
-    let buffer: Uint8Array = initialBytes;
-    try {
-      while (!closed) {
-        // Apply backpressure only once unread data messages fill the queue;
-        // when idle (0 queued messages, desiredSize > 0), the loop stays hot
-        // so server Pings are answered and idle Close/EOF is observed immediately.
-        if (controller.desiredSize !== null && controller.desiredSize <= 0) {
-          await waitForPull();
-          if (closed) return;
-        }
-        const header = tryParseFrameHeader(buffer);
-        if (!header) {
-          const { value, done } = await reader.read();
-          if (done) {
-            finish({ code: WS_CLOSE_ABNORMAL, reason: 'unexpected EOF', wasClean: false });
-            return;
-          }
-          buffer = concat(buffer, value);
-          continue;
-        }
-        if (header.masked) {
+    },
+    onMessage: async (opcode, bytes) => {
+      let message: WebSocketMessage;
+      if (opcode === 0x1) {
+        let text: string;
+        try {
+          text = strictUtf8Decoder.decode(bytes);
+        } catch (cause) {
+          await sendCloseFrame(WS_CLOSE_INVALID_PAYLOAD, 'invalid UTF-8');
           throw new HttpProtocolError(
-            'WS frame: server-to-client frame is masked (RFC 6455 §5.1)',
+            'WS frame: text message contains invalid UTF-8',
             'BAD_HEADERS',
-            { rfc: 'RFC 6455 §5.1' },
+            { cause, rfc: 'RFC 6455 §8.1' },
           );
         }
-        if (header.opcode < 0x8 && messageSize + header.payloadLen > WS_MAX_MESSAGE_SIZE) {
-          throw new HttpProtocolError(
-            `WS message exceeded ${WS_MAX_MESSAGE_SIZE} bytes across continuation frames`,
-            'WS_MESSAGE_TOO_LARGE',
-          );
-        }
-        const total = header.headerLen + header.payloadLen;
-        while (buffer.byteLength < total) {
-          const { value, done } = await reader.read();
-          if (done) {
-            throw new HttpProtocolError(
-              `WS frame: unexpected EOF after ${buffer.byteLength}/${total} bytes`,
-              'EOF',
-            );
-          }
-          buffer = concat(buffer, value);
-        }
-        const payload = buffer.subarray(header.headerLen, total);
-        buffer = copy(buffer.subarray(total));
-        await handleFrame(header.fin, header.opcode, payload);
+        message = { kind: 'text', text };
+      } else {
+        message = { kind: 'binary', bytes };
       }
-    } catch (err) {
+      try {
+        controller.enqueue(message);
+      } catch (err) {
+        finish({ code: WS_CLOSE_ABNORMAL, reason: err instanceof Error ? err.message : String(err), wasClean: false }, err);
+      }
+    },
+    onEof: () => {
+      finish({ code: WS_CLOSE_ABNORMAL, reason: 'unexpected EOF', wasClean: false });
+    },
+    onError: err => {
       const code = err instanceof HttpProtocolError ? WS_CLOSE_PROTOCOL_ERROR : WS_CLOSE_ABNORMAL;
       finish({ code, reason: err instanceof Error ? err.message : String(err), wasClean: false }, err);
-    } finally {
-      try { reader.releaseLock(); } catch { /* already released */ }
-    }
-  })();
+    },
+  });
 
   const abortConnection = async (reason?: unknown): Promise<void> => {
     const err = reason instanceof Error ? reason : new Error(String(reason ?? 'WebSocket aborted'));
@@ -1253,7 +1134,7 @@ export const wrapNativeWebSocket = (
   ws: NativeWebSocketLike,
   responseHeaders: HttpHeaderLines,
 ): WebSocketClientConnection => {
-  let controller!: ReadableStreamDefaultController<WebSocketClientMessage>;
+  let controller!: ReadableStreamDefaultController<WebSocketMessage>;
   let closed = false;
   let closeInfo: WebSocketCloseInfo | null = null;
   let resolveClosed!: (info: WebSocketCloseInfo) => void;
@@ -1282,18 +1163,13 @@ export const wrapNativeWebSocket = (
 
   const onMessage = (event: { readonly data: unknown }): void => {
     if (closed) return;
-    const raw = event.data;
-    let message: WebSocketClientMessage;
-    if (typeof raw === 'string') {
-      message = { kind: 'text', text: raw };
-    } else if (raw instanceof ArrayBuffer) {
-      message = { kind: 'binary', bytes: new Uint8Array(raw) };
-    } else if (ArrayBuffer.isView(raw)) {
-      message = { kind: 'binary', bytes: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) };
-    } else {
-      const err = new TypeError(`Unsupported native WebSocket message data: ${typeof raw}`);
-      finish({ code: WS_CLOSE_INTERNAL_ERROR, reason: err.message, wasClean: false }, err);
-      try { ws.close(WS_CLOSE_INTERNAL_ERROR, err.message); } catch { /* already closed */ }
+    let message: WebSocketMessage;
+    try {
+      message = toWebSocketMessage(event.data);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      finish({ code: WS_CLOSE_INTERNAL_ERROR, reason, wasClean: false }, err);
+      try { ws.close(WS_CLOSE_INTERNAL_ERROR, reason); } catch { /* already closed */ }
       return;
     }
     try {
@@ -1316,7 +1192,7 @@ export const wrapNativeWebSocket = (
     finish({ code: WS_CLOSE_ABNORMAL, reason: err.message, wasClean: false }, err);
   };
 
-  const readable = new ReadableStream<WebSocketClientMessage>({
+  const readable = new ReadableStream<WebSocketMessage>({
     start(c) {
       controller = c;
       ws.addEventListener('message', onMessage);

@@ -59,3 +59,60 @@ export const findDoubleCrlfFrom = (buf: Uint8Array, from: number): number => {
 export const utf8Bytes = (s: string): Uint8Array => new TextEncoder().encode(s);
 
 export const base64EncodeBytes = (bytes: Uint8Array): string => base64.encode(bytes);
+
+const EMPTY_BYTES = new Uint8Array(0);
+
+export const concatBoundedChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
+  if (totalBytes === 0) return EMPTY_BYTES;
+  if (chunks.length === 1) return chunks[0]!;
+  const out = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+};
+
+/**
+ * Best-effort bounded read from a byte stream reader (up to `maxBytes`),
+ * optionally preceded by already-buffered `initialBytes`. Preserves captured
+ * bytes if the stream errors or truncates mid-read.
+ */
+export const readBoundedBytes = async (
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  maxBytes: number,
+  options: {
+    readonly initialBytes?: Uint8Array;
+    readonly cancelOnDone?: boolean;
+  } = {},
+): Promise<Uint8Array> => {
+  if (maxBytes <= 0) return EMPTY_BYTES;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const initial = options.initialBytes;
+  if (initial !== undefined && initial.byteLength > 0) {
+    const slice = initial.byteLength <= maxBytes ? initial : initial.subarray(0, maxBytes);
+    chunks.push(slice);
+    total += slice.byteLength;
+  }
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const remaining = maxBytes - total;
+      const slice = value.byteLength <= remaining ? value : value.subarray(0, remaining);
+      chunks.push(slice);
+      total += slice.byteLength;
+      if (value.byteLength > remaining) break;
+    }
+  } catch {
+    // Best-effort capture: preserve already-buffered bytes on mid-body error.
+  } finally {
+    if (options.cancelOnDone === true) {
+      try { await reader.cancel(); } catch { /* already closed */ }
+      try { reader.releaseLock(); } catch { /* already released */ }
+    }
+  }
+  return concatBoundedChunks(chunks, total);
+};

@@ -5,7 +5,7 @@ import { createWebSocketDialer } from './websocket-dialer.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { ProxyRecord, Repo } from '@floway-dev/gateway-repo';
 import type { Fetcher, WebSocketDialer } from '@floway-dev/http';
-import { getFetch, getHttpContentDecoders, getRuntimeKind, getSocketDial } from '@floway-dev/platform';
+import { getFetch, getHttpContentDecoders, getSocketDial, getWebSocketFetch } from '@floway-dev/platform';
 import {
   parseProxyUri,
   runDirectConnectRequest,
@@ -94,9 +94,6 @@ interface OnDemandFetcherFactory {
   readonly sharedProxyCatalog: SharedProxyCatalog;
 }
 
-const directWebSocketFetchForRuntime = (): Fetcher | undefined =>
-  getRuntimeKind() === 'cloudflare' ? getFetch() : undefined;
-
 export const createOnDemandFetcherFactory = (
   options: OnDemandFetcherFactoryOptions,
 ): OnDemandFetcherFactory => {
@@ -170,7 +167,7 @@ export const createOnDemandFetcherFactory = (
   const webSocketDialer = createLazyUpstreamClient<WebSocketDialer>(
     cachedWsByUpstreamId,
     (upstream, proxyById) => {
-      const directFetch = directWebSocketFetchForRuntime();
+      const directFetch = getWebSocketFetch();
       return createWebSocketDialer({
         repo: options.repo,
         upstreamId: upstream.id,
