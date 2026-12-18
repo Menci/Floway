@@ -5,6 +5,7 @@ import type { UpstreamRecord } from '../api/types';
 import { loadEditorAux } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
 import { i18n } from '../i18n';
+import { ensureDegradedFallbackForKind, ensureWebPluginsSynced } from '../plugins/loader';
 import { upstreamWebRegistry } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-copy';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
@@ -52,6 +53,10 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   if (sourceResult.error) throw new Error(sourceResult.error.message);
   if (upstreamsResult.error) throw new Error(upstreamsResult.error.message);
   const source = sourceResult.data;
+  if (typeof source.kind === 'string' && source.kind.length > 0 && !upstreamWebRegistry.has(source.kind)) {
+    await ensureWebPluginsSynced();
+    ensureDegradedFallbackForKind(source.kind);
+  }
   const record = copyableRecord(
     source,
     withoutUiTextEditorMarkers(() => i18n.t('upstreams.copy.nameSuffix', { name: source.name })),

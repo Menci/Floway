@@ -30,6 +30,7 @@ import {
 import {
   isDirectFallbackId,
   normalizeProxyFallbackList,
+  upstreamRegistry,
   type ProxyFallbackEntry,
   type UpstreamKind,
   type UpstreamModelConfig,
@@ -179,6 +180,9 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
   type UpstreamResponse = RedactedResponse | FullResponse;
   type BlueprintResponse = BlueprintResponseForUpstreams<Registrations>;
 
+  const isKindAvailable = (kind: string): boolean =>
+    registry.has(kind) && upstreamRegistry.has(kind);
+
   const serializeForResponse = async <Response>(
     record: StoredUpstreamRecord,
     manualModels: readonly UpstreamModelConfig[],
@@ -187,8 +191,8 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     baseSerialize: (r: UpstreamRecord, models?: readonly UpstreamModelConfig[]) => SerializedUpstreamRecordBase,
     includeQuota = true,
   ): Promise<Response> => {
-    const registration = registry.get(record.kind);
-    const projection = registration.projectResponse !== undefined
+    const registration = isKindAvailable(record.kind) ? registry.get(record.kind) : null;
+    const projection = registration?.projectResponse !== undefined
       ? await registration.projectResponse(record, { includeQuota })
       : {};
     const serialized = baseSerialize(record, manualModels);
@@ -229,6 +233,9 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
   };
 
   const normalizeConfig = (record: UpstreamRecord): ValidationResult<unknown> => {
+    if (!isKindAvailable(record.kind)) {
+      return { ok: false, error: `Plugin for upstream kind "${record.kind}" is unavailable` };
+    }
     try {
       return { ok: true, value: registry.get(record.kind).normalizeConfig(record) };
     } catch (error) {
@@ -238,6 +245,9 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
 
   const mergeConfigPatch = (existing: UpstreamRecord, patch: unknown): ValidationResult<unknown> => {
     if (!isRecord(patch)) return { ok: false, error: 'config must be an object' };
+    if (!isKindAvailable(existing.kind)) {
+      return { ok: false, error: `Plugin for upstream kind "${existing.kind}" is unavailable` };
+    }
     const registration = registry.get(existing.kind);
     if (registration.mergeConfigPatch !== undefined) {
       try {
@@ -259,6 +269,9 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     kind: UpstreamKind,
     rawManualModels: unknown,
   ): ValidationResult<UpstreamModelConfig[]> => {
+    if (!isKindAvailable(kind)) {
+      return { ok: false, error: `Plugin for upstream kind "${kind}" is unavailable` };
+    }
     const validator = registry.get(kind).validateManualModels;
     if (validator === undefined) {
       return { ok: false, error: `${kind} upstream does not support manual_models` };
@@ -271,7 +284,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
   };
 
   const supportsManualModels = (kind: UpstreamKind): boolean =>
-    registry.get(kind).validateManualModels !== undefined;
+    isKindAvailable(kind) && registry.get(kind).validateManualModels !== undefined;
 
   const listUpstreams = async (c: AuthedContext) => {
     const subject = userFromContext(c);
@@ -315,6 +328,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
         view: access.view,
         reorderGroup: reorderGroups.get(record.id)!,
       }) as RedactedResponse & {
+        pluginUnavailable?: boolean;
         editLevel: UpstreamAccess['edit'];
         view: boolean;
         reorderGroup: string | null;
@@ -388,7 +402,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
 
   const getUpstreamBlueprint = (c: Context) => {
     const kind = c.req.query('kind');
-    if (typeof kind !== 'string' || !registry.has(kind)) {
+    if (typeof kind !== 'string' || !isKindAvailable(kind)) {
       return c.json({ error: `kind must be one of: ${registry.kinds().join(', ')}` }, 400);
     }
     const response = {
@@ -422,6 +436,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       editLevel: access.edit,
       view: access.view,
     } as UpstreamResponse & {
+      pluginUnavailable?: boolean;
       cachedModels: ListedUpstreamModel[] | null;
       editLevel: UpstreamAccess['edit'];
       view: boolean;
@@ -523,12 +538,20 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
     if (body.kind !== undefined && body.kind !== existing.kind) {
       return c.json({ error: 'kind cannot be changed' }, 400);
     }
-    if (body.manual_models !== undefined && !supportsManualModels(existing.kind)) {
+    const kindAvailable = isKindAvailable(existing.kind);
+    if (!kindAvailable) {
+      if (body.config !== undefined || body.manual_models !== undefined) {
+        return c.json(
+          { error: `Plugin for upstream kind "${existing.kind}" is unavailable; config cannot be edited while the plugin is disabled or missing.` },
+          409,
+        );
+      }
+    } else if (body.manual_models !== undefined && !supportsManualModels(existing.kind)) {
       return c.json({ error: `${existing.kind} upstream does not support manual_models` }, 400);
     }
 
     let mergedConfig: unknown;
-    if (body.config !== undefined) {
+    if (kindAvailable && body.config !== undefined) {
       const merged = mergeConfigPatch(existing, body.config);
       if (!merged.ok) return c.json({ error: merged.error }, 400);
       mergedConfig = merged.value;
@@ -580,17 +603,19 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       if (!validated.ok) return c.json({ error: validated.error }, 400);
       nextManualModels = validated.value;
     }
-    if (body.config !== undefined) {
-      next = { ...next, config: mergedConfig };
-    }
+    if (kindAvailable) {
+      if (body.config !== undefined) {
+        next = { ...next, config: mergedConfig };
+      }
 
-    const config = normalizeConfig(next);
-    if (!config.ok) return c.json({ error: config.error }, 400);
-    next = { ...next, config: config.value };
+      const config = normalizeConfig(next);
+      if (!config.ok) return c.json({ error: config.error }, 400);
+      next = { ...next, config: config.value };
 
-    const stateSurvives = registry.get(next.kind).stateSurvivesConfigChange;
-    if (stateSurvives !== undefined && !stateSurvives(existing.config, next.config)) {
-      next = { ...next, state: null };
+      const stateSurvives = registry.get(next.kind).stateSurvivesConfigChange;
+      if (stateSurvives !== undefined && !stateSurvives(existing.config, next.config)) {
+        next = { ...next, state: null };
+      }
     }
 
     const saved = await saveUpstream({
@@ -612,6 +637,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       editLevel,
       view: access.view,
     } as UpstreamResponse & {
+      pluginUnavailable?: boolean;
       editLevel: UpstreamAccess['edit'];
       view: boolean;
     });

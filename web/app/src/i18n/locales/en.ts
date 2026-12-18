@@ -1805,6 +1805,111 @@ const en = {
       confirmTitle: 'Confirm import',
       confirmMessage: 'All existing data will be deleted first.',
     },
+    plugins: {
+      title: 'Plugins',
+      empty: 'No plugins installed.',
+      actions: {
+        refresh: 'Refresh plugins',
+        upload: 'Upload .flwplg',
+        install: 'Install plugin',
+        cancel: 'Cancel',
+        upgrade: 'Upgrade',
+        upgradeNamed: 'Upgrade plugin {{name}}',
+        uninstall: 'Uninstall',
+        uninstallNamed: 'Uninstall plugin {{name}}',
+        toggleNamed: 'Toggle plugin {{name}}',
+      },
+      unsupported: {
+        title: 'Plugins are not enabled on this runtime',
+        description: 'This deployment runtime does not support dynamic plugin archives. Run Floway on the Node.js runtime to install and manage .flwplg plugins.',
+      },
+      install: {
+        heading: 'Install plugin',
+        description: 'Select a .flwplg plugin archive to inspect compatibility and diagnostics before installing.',
+        validating: 'Validating {{name}}…',
+        selectedFile: '{{name}} ({{size, bytes}})',
+        validatedTitle: 'Validation result',
+        toast: {
+          pending: 'Installing plugin {{name}}',
+          success: 'Installed plugin {{name}}',
+        },
+      },
+      installed: {
+        heading: 'Installed plugins',
+      },
+      status: {
+        overall: {
+          active: 'Active',
+          partial: 'Partial',
+          incompatible: 'Incompatible',
+          disabled: 'Disabled',
+        },
+        server: {
+          active: 'Server: Active',
+          disabled: 'Server: Disabled',
+          incompatible: 'Server: Incompatible',
+          failed: 'Server: Failed',
+          'not-provided': 'Server: Not provided',
+        },
+        web: {
+          compatible: 'Web: Compatible',
+          warning: 'Web: Warning',
+          incompatible: 'Web: Incompatible',
+          failed: 'Web: Failed',
+          disabled: 'Web: Disabled',
+          'not-provided': 'Web: Not provided',
+        },
+      },
+      badges: {
+        overridesBuiltins: 'Overrides built-in: {{kinds}}',
+        inUse: 'In use: {{upstreams}}',
+      },
+      inUse: {
+        uninstallBlocked: 'Referenced by {{upstreams}}. Remove or replace those upstreams before uninstalling.',
+      },
+      diagnostics: {
+        title: 'Diagnostics',
+        severity: {
+          error: 'Error',
+          warning: 'Warning',
+        },
+        side: {
+          server: 'Server',
+          web: 'Web',
+        },
+      },
+      toast: {
+        toggle: {
+          pending: 'Updating plugin {{name}}',
+          enabled: 'Enabled plugin {{name}}',
+          disabled: 'Disabled plugin {{name}}',
+        },
+        upgrade: {
+          pending: 'Upgrading plugin {{name}}',
+          success: 'Upgraded plugin {{name}}',
+        },
+        uninstall: {
+          pending: 'Uninstalling plugin {{name}}',
+          success: 'Uninstalled plugin {{name}}',
+        },
+      },
+      uninstallDialog: {
+        title: 'Uninstall plugin',
+        message: 'Uninstall {{name}} ({{id}})? Its archive and runtime assets will be removed.',
+      },
+      degraded: {
+        upstreamSummary: 'Plugin unavailable',
+        bannerTitle: 'Plugin for {{name}} is unavailable',
+        bannerDescription: 'The plugin providing upstream kind “{{kind}}” is disabled, missing, or failed to load. You can inspect its stored configuration below, toggle its state, or delete it.',
+        configPreview: 'Stored configuration (read-only)',
+      },
+      errorBoundary: {
+        title: 'Plugin UI failed to render',
+        description: 'Plugin “{{pluginId}}” threw an error while rendering the “{{kind}}” configuration view. The rest of the dashboard remains unaffected.',
+        stackLabel: 'Error details',
+        configPreview: 'Stored configuration (read-only)',
+      },
+    },
     settings: {
       account: {
         title: 'Settings',

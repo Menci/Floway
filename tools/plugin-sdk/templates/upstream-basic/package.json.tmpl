@@ -1,0 +1,15 @@
+{
+  "name": "{{packageName}}",
+  "private": true,
+  "version": "{{version}}",
+  "type": "module",
+  "scripts": {
+    "build": "floway-plugin build --config ./floway.plugin.ts --out ./dist",
+    "check": "floway-plugin check ./dist/{{pluginId}}-{{version}}.flwplg",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@floway-dev/plugin-sdk": "latest",
+    "typescript": "^7.0.2"
+  }
+}

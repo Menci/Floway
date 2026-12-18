@@ -1781,6 +1781,111 @@ const zhHansCN = {
       confirmTitle: '确认导入',
       confirmMessage: '将首先删除所有现有数据。',
     },
+    plugins: {
+      title: '插件',
+      empty: '尚未安装插件。',
+      actions: {
+        refresh: '刷新插件列表',
+        upload: '上传 .flwplg',
+        install: '安装插件',
+        cancel: '取消',
+        upgrade: '升级',
+        upgradeNamed: '升级插件 {{name}}',
+        uninstall: '卸载',
+        uninstallNamed: '卸载插件 {{name}}',
+        toggleNamed: '切换插件 {{name}} 状态',
+      },
+      unsupported: {
+        title: '当前运行时未启用插件支持',
+        description: '当前部署运行时不支持动态插件包。请在 Node.js 运行时上运行 Floway 以安装和管理 .flwplg 插件。',
+      },
+      install: {
+        heading: '安装插件',
+        description: '选择 .flwplg 插件包，安装前将检查兼容性与诊断信息。',
+        validating: '正在校验 {{name}}…',
+        selectedFile: '{{name}}（{{size, bytes}}）',
+        validatedTitle: '校验结果',
+        toast: {
+          pending: '正在安装插件 {{name}}',
+          success: '已安装插件 {{name}}',
+        },
+      },
+      installed: {
+        heading: '已安装插件',
+      },
+      status: {
+        overall: {
+          active: '已启用',
+          partial: '部分可用',
+          incompatible: '不兼容',
+          disabled: '已禁用',
+        },
+        server: {
+          active: '服务端：正常',
+          disabled: '服务端：已禁用',
+          incompatible: '服务端：不兼容',
+          failed: '服务端：加载失败',
+          'not-provided': '服务端：未提供',
+        },
+        web: {
+          compatible: '前端：兼容',
+          warning: '前端：警告',
+          incompatible: '前端：不兼容',
+          failed: '前端：加载失败',
+          disabled: '前端：已禁用',
+          'not-provided': '前端：未提供',
+        },
+      },
+      badges: {
+        overridesBuiltins: '覆盖内置实现：{{kinds}}',
+        inUse: '使用中：{{upstreams}}',
+      },
+      inUse: {
+        uninstallBlocked: '正被 {{upstreams}} 引用。请先移除或替换这些上游后再卸载。',
+      },
+      diagnostics: {
+        title: '诊断信息',
+        severity: {
+          error: '错误',
+          warning: '警告',
+        },
+        side: {
+          server: '服务端',
+          web: '前端',
+        },
+      },
+      toast: {
+        toggle: {
+          pending: '正在更新插件 {{name}}',
+          enabled: '已启用插件 {{name}}',
+          disabled: '已禁用插件 {{name}}',
+        },
+        upgrade: {
+          pending: '正在升级插件 {{name}}',
+          success: '已升级插件 {{name}}',
+        },
+        uninstall: {
+          pending: '正在卸载插件 {{name}}',
+          success: '已卸载插件 {{name}}',
+        },
+      },
+      uninstallDialog: {
+        title: '卸载插件',
+        message: '确定要卸载 {{name}}（{{id}}）吗？其插件包与运行时资源将被移除。',
+      },
+      degraded: {
+        upstreamSummary: '插件不可用',
+        bannerTitle: '{{name}} 对应的插件不可用',
+        bannerDescription: '提供上游类型“{{kind}}”的插件已禁用、缺失或加载失败。你可以在下方查看已保存的只读配置，也可以切换启用状态或删除该上游。',
+        configPreview: '已保存配置（只读）',
+      },
+      errorBoundary: {
+        title: '插件界面渲染失败',
+        description: '插件“{{pluginId}}”在渲染“{{kind}}”配置界面时抛出异常，控制台其余部分不受影响。',
+        stackLabel: '错误详情',
+        configPreview: '已保存配置（只读）',
+      },
+    },
     settings: {
       account: {
         title: '设置',

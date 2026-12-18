@@ -8,5 +8,6 @@ export const servesChatFor = (model: ControlPlaneModel, upstreamId: string) =>
 
 export const eligibleSearchUpstreams = (upstreams: readonly UpstreamRecord[], models: readonly ControlPlaneModel[]) =>
   upstreams.filter(upstream => upstream.enabled
+    && upstreamWebRegistry.has(upstream.kind)
     && upstreamWebRegistry.get(upstream.kind).supportsExternalWebSearch === true
     && models.some(model => servesChatFor(model, upstream.id)));

@@ -3,6 +3,8 @@ import { redirect } from 'react-router';
 import { api, callApi } from '../api/client';
 import { loadEditorAux } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
+import { ensureDegradedFallbackForKind, ensureWebPluginsSynced } from '../plugins/loader';
+import { upstreamWebRegistry } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-edit';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardUser } from './guards';
@@ -18,6 +20,11 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   }
   if (recordResult.error) throw new Error(recordResult.error.message);
   if (recordResult.data.editLevel === 'off' && !recordResult.data.view) throw redirect('/dashboard/providers/upstreams');
+  const recordKind = recordResult.data.kind;
+  if (typeof recordKind === 'string' && recordKind.length > 0 && !upstreamWebRegistry.has(recordKind)) {
+    await ensureWebPluginsSynced();
+    ensureDegradedFallbackForKind(recordKind);
+  }
   const aux = await loadEditorAux(params.id);
   return {
     ...aux,

@@ -3,7 +3,7 @@ import { modelsCacheStatus, reshapeModelForDashboard } from './models-cache-proj
 import { isModelsRefreshConfigurationError, modelsRefreshErrorMessage, refreshModelsExplicit } from '@floway-dev/gateway-catalog';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { type AuthedContext, getRuntimeLocation, userFromContext } from '@floway-dev/gateway-runtime';
-import { UpstreamModelsUnavailableError } from '@floway-dev/upstream';
+import { UpstreamModelsUnavailableError, upstreamRegistry } from '@floway-dev/upstream';
 import { upstreamErrorMessage as errorMessage } from '@floway-dev/upstream-control-plane';
 
 const MODEL_LISTING_FAILURE_CODE = 'upstream_model_listing_failed';
@@ -19,6 +19,9 @@ export const fetchSavedModels = async (c: AuthedContext<'/:id/list-models'>) => 
   const repo = getRepo();
   const record = await repo.upstreams.getById(id);
   if (record === null) return c.json({ error: 'Upstream not found' }, 404);
+  if (!upstreamRegistry.has(record.kind)) {
+    return c.json({ error: `Plugin for upstream kind "${record.kind}" is unavailable` }, 409);
+  }
   const target = { upstreamId: record.id, version: record.version };
   const runtimeLocation = getRuntimeLocation(c.req.raw);
 

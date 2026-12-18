@@ -10,7 +10,8 @@ export type { SaveRefreshContext, UpstreamChange };
 
 const getUpstreamRegistration = (kind: UpstreamKind) => upstreamRegistry.get(kind);
 const optionDefaultsForKind = (kind: UpstreamKind) => upstreamRegistry.get(kind).defaultOptions;
-const supportsManualModelsForKind = (kind: UpstreamKind) => getUpstreamRegistration(kind).catalogMode !== 'remote';
+const supportsManualModelsForKind = (kind: UpstreamKind) =>
+  upstreamRegistry.has(kind) && getUpstreamRegistration(kind).catalogMode !== 'remote';
 
 const projectManualEntries = (
   record: UpstreamRecord,
@@ -56,6 +57,9 @@ const planReplaceModelsWrite = async (
   readonly modelsWrite?: UpstreamModelsWritePayload;
   readonly needsBackgroundRefresh: boolean;
 }> => {
+  if (!upstreamRegistry.has(next.kind)) {
+    return { needsBackgroundRefresh: false };
+  }
   const repo = getRepo();
   const kindChanged = previous.kind !== next.kind;
   const configChanged = serializeStoredConfig(previous.config) !== serializeStoredConfig(next.config);

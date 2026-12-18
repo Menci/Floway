@@ -3,6 +3,7 @@ import {
   type ProxyFallbackEntry,
   type UpstreamKind,
   type UpstreamModelConfig,
+  type UpstreamOptionDefaults,
   type UpstreamOptionOverrides,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
@@ -16,6 +17,32 @@ import {
   type SerializedUpstreamRecordBase,
   type UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
+import { UPSTREAM_OPTION_SPECS, type UpstreamOptionSpec } from '@floway-dev/upstream-shared';
+
+const defaultValueForSpec = (spec: UpstreamOptionSpec): unknown => {
+  switch (spec.kind) {
+  case 'boolean':
+    return false;
+  case 'enum':
+    return spec.values[0];
+  case 'number':
+    return spec.min ?? 0;
+  case 'string':
+    return '';
+  case 'presetOrString':
+    return { preset: spec.presets[0] };
+  }
+};
+
+const buildDegradedOptionDefaults = (): UpstreamOptionDefaults => {
+  const defaults: Record<string, unknown> = {};
+  for (const [id, spec] of Object.entries(UPSTREAM_OPTION_SPECS)) {
+    defaults[id] = defaultValueForSpec(spec);
+  }
+  return Object.freeze(defaults) as UpstreamOptionDefaults;
+};
+
+const DEGRADED_OPTION_DEFAULTS = buildDegradedOptionDefaults();
 
 const serializeBase = (upstream: UpstreamRecord): SerializedUpstreamRecordBase => ({
   id: upstream.id,
@@ -26,7 +53,9 @@ const serializeBase = (upstream: UpstreamRecord): SerializedUpstreamRecordBase =
   created_at: upstream.createdAt,
   updated_at: upstream.updatedAt,
   option_overrides: { ...upstream.optionOverrides },
-  option_defaults: upstreamRegistry.get(upstream.kind).defaultOptions,
+  option_defaults: upstreamRegistry.has(upstream.kind)
+    ? upstreamRegistry.get(upstream.kind).defaultOptions
+    : DEGRADED_OPTION_DEFAULTS,
   disabled_public_model_ids: [...upstream.disabledPublicModelIds],
   proxy_fallback_list: upstream.proxyFallbackList.map(entry => entry.colos === undefined
     ? { id: entry.id }
@@ -54,15 +83,35 @@ export const serializeUpstreamRedacted = <Registrations extends readonly AnyUpst
   registry: UpstreamControlPlaneRegistry<Registrations>,
   upstream: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[] = [],
-): RedactedSerializedForUpstreams<Registrations> =>
-  registry.get(upstream.kind).serializeRedacted(serializeBase(upstream), upstream, manualModels);
+): RedactedSerializedForUpstreams<Registrations> & { pluginUnavailable?: boolean } => {
+  if (!registry.has(upstream.kind) || !upstreamRegistry.has(upstream.kind)) {
+    return {
+      ...serializeBase(upstream),
+      kind: upstream.kind,
+      config: {},
+      state: null,
+      pluginUnavailable: true,
+    } as unknown as RedactedSerializedForUpstreams<Registrations> & { pluginUnavailable?: boolean };
+  }
+  return registry.get(upstream.kind).serializeRedacted(serializeBase(upstream), upstream, manualModels);
+};
 
 export const serializeUpstreamFull = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
   upstream: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[] = [],
-): FullSerializedForUpstreams<Registrations> =>
-  registry.get(upstream.kind).serializeFull(serializeBase(upstream), upstream, manualModels);
+): FullSerializedForUpstreams<Registrations> & { pluginUnavailable?: boolean } => {
+  if (!registry.has(upstream.kind) || !upstreamRegistry.has(upstream.kind)) {
+    return {
+      ...serializeBase(upstream),
+      kind: upstream.kind,
+      config: cloneValue(upstream.config),
+      state: null,
+      pluginUnavailable: true,
+    } as unknown as FullSerializedForUpstreams<Registrations> & { pluginUnavailable?: boolean };
+  }
+  return registry.get(upstream.kind).serializeFull(serializeBase(upstream), upstream, manualModels);
+};
 
 export const serializeUpstreamBlueprint = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,

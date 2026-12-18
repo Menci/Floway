@@ -141,7 +141,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
     ]);
 
     const manualModelsByUpstream = await repo.upstreamModels.listManualModelsByUpstreams(
-      upstreams.filter(u => registry.get(u.kind).validateManualModels !== undefined).map(u => u.id),
+      upstreams.filter(u => registry.has(u.kind) && registry.get(u.kind).validateManualModels !== undefined).map(u => u.id),
     );
 
     const payload: ExportPayload<FullSerializedForUpstreams<Registrations>> = {

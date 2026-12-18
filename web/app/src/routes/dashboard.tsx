@@ -1,5 +1,5 @@
 import { NavigationRegular } from '@fluentui/react-icons';
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Navigate,
   redirect,
@@ -15,6 +15,7 @@ import { FlowayLogo } from '../components/logo';
 import { pageFrameTransitionClass, usePageFrames } from '../components/page-frames';
 import { Sidebar } from '../components/sidebar/nav';
 import { useTranslation } from '../i18n/translation';
+import { syncWebPlugins } from '../plugins/loader';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard';
 import { isDashboardWorkspaceHandle, readDashboardSubpageRoot } from './dashboard-route-handle';
@@ -89,6 +90,9 @@ function DashboardShell({ user }: { user: AuthUser }) {
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
   const headerHostContext = useMemo<PageHeaderHost>(() => ({ host: headerHost }), [headerHost]);
+  useEffect(() => {
+    void syncWebPlugins();
+  }, [user.id]);
   // The entrance is started on the element, not declared in the sheet;
   // ../winui/page-transition.css.ts says why. React state and a deliberate
   // one-turn wait both put frames between the page appearing and it moving.

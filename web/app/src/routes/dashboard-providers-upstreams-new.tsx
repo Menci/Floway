@@ -6,6 +6,8 @@ import {
   upstreamDefaultNameFor,
 } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
+import { isDegradedUpstreamWebRegistration } from '../plugins/degraded-upstream';
+import { ensureWebPluginsSynced } from '../plugins/loader';
 import { upstreamWebRegistry } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-new';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
@@ -19,6 +21,9 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   await requireDashboardAdmin();
   const candidate = params.kind;
   if (!upstreamWebRegistry.has(candidate)) {
+    await ensureWebPluginsSynced();
+  }
+  if (!upstreamWebRegistry.has(candidate) || isDegradedUpstreamWebRegistration(upstreamWebRegistry.get(candidate))) {
     throw redirect('/dashboard/providers/upstreams');
   }
   const kind = candidate;

@@ -1,4 +1,7 @@
-import { Hono, type Next } from 'hono';
+import { Hono, type ExecutionContext, type Next } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { validator } from 'hono/validator';
+import type { z } from 'zod';
 
 import { createAccessRecord, deleteAccessRecord, getPermissionsData, listAccessRecords, reorderAccessRecords, resolveAccess, updateAccessRecord } from './access-control/routes.ts';
 import { fullUpstreamActionError } from './access-control/upstream-edit.ts';
@@ -12,6 +15,7 @@ import { createGroup, deleteGroup, listGroups, setGroupMember, updateGroup } fro
 import { createAlias, deleteAlias, listAliases, updateAlias } from './model-aliases/routes.ts';
 import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
+import { createPluginRoutes } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
 import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
@@ -24,11 +28,13 @@ import { upstreamMetrics } from './upstream-metrics/routes.ts';
 import { fetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
 import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
-import { type AuthedContext, type AuthVars, controlPlaneAuthMiddleware, getRuntimeInfo, userFromContext, zValidator } from '@floway-dev/gateway-runtime';
+import { initPluginManager, PluginManager } from '@floway-dev/gateway-plugins';
+import { type AuthedContext, type AuthVars, controlPlaneAuthMiddleware, getRuntimeInfo, internalErrorResponse, userFromContext, zValidator } from '@floway-dev/gateway-runtime';
 import {
-  buildCreateUpstreamBodySchema,
   createUpstreamControlPlaneRegistry,
+  validateCreateUpstreamBody,
   type AnyUpstreamControlPlaneRegistration,
+  type CreateUpstreamBodySchema,
   type MergeUpstreamControlPlaneRoutesSchema,
 } from '@floway-dev/upstream-control-plane';
 
@@ -48,7 +54,17 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
   registrations: Registrations,
 ) => {
   const registry = createUpstreamControlPlaneRegistry(registrations);
-  const createUpstreamBody = buildCreateUpstreamBodySchema(registrations);
+  const pluginManager = new PluginManager(registry);
+  initPluginManager(pluginManager);
+
+  const dynamicCreateUpstreamBodyValidator = validator(
+    'json',
+    (rawBody: z.input<CreateUpstreamBodySchema<Registrations>>, c) => {
+      const result = validateCreateUpstreamBody(registry, rawBody);
+      if (!result.ok) return c.json({ error: result.error }, 400);
+      return result.data as unknown as z.output<CreateUpstreamBodySchema<Registrations>>;
+    },
+  );
   const {
     listUpstreams,
     reorderUpstreams,
@@ -61,13 +77,104 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
   } = createUpstreamRouteHandlers(registry);
   const { exportData, importData } = createDataTransferRoutes(registry);
 
-  const upstreamActionRoutes = new Hono<{ Variables: AuthVars }>();
-  for (const registration of registrations) {
-    if (registration.createRoutes !== undefined) {
-      upstreamActionRoutes.route(`/${registration.kind}`, registration.createRoutes({ saveUpstream, fullUpstreamActionError }));
+  const routeDeps = { saveUpstream, fullUpstreamActionError };
+  const actionRouteCache = new Map<string, Hono<{ Variables: AuthVars }>>();
+  let actionRouteCacheVersion = -1;
+  const forwardedAuthVars = new WeakMap<Request, AuthVars>();
+  const unmatchedActionRequests = new WeakSet<Request>();
+
+  const getOrCreateUpstreamActionApp = (kind: string): Hono<{ Variables: AuthVars }> | null => {
+    if (!registry.has(kind)) return null;
+    const registration = registry.get(kind);
+    if (registration.createRoutes === undefined) return null;
+
+    const version = registry.getVersion();
+    if (version !== actionRouteCacheVersion) {
+      actionRouteCache.clear();
+      actionRouteCacheVersion = version;
     }
-  }
-  const typedUpstreamActionRoutes = upstreamActionRoutes as Hono<
+
+    const cached = actionRouteCache.get(kind);
+    if (cached !== undefined) return cached;
+
+    const subApp = new Hono<{ Variables: AuthVars }>()
+      .onError((error, subC) => error instanceof HTTPException
+        ? subC.json({ error: error.message }, error.status)
+        : internalErrorResponse(error, subC))
+      .notFound(subC => {
+        unmatchedActionRequests.add(subC.req.raw);
+        return subC.body(null, 404);
+      })
+      .use('*', async (subC, next) => {
+        const vars = forwardedAuthVars.get(subC.req.raw);
+        if (vars !== undefined) {
+          subC.set('apiKey', vars.apiKey);
+          subC.set('user', vars.user);
+          subC.set('sessionId', vars.sessionId);
+          subC.set('authMethod', vars.authMethod);
+          subC.set('clientSettings', vars.clientSettings);
+        }
+        await next();
+      })
+      .route(`/api/upstreams/${kind}`, registration.createRoutes(routeDeps));
+
+    actionRouteCache.set(kind, subApp);
+    return subApp;
+  };
+
+  // Dynamic per-kind action dispatcher keyed by `(kind, registry.getVersion())`
+  // so plugin-provided and plugin-overridden upstream routes take effect
+  // immediately on install/upgrade/toggle while preserving the static built-in
+  // Hono RPC schema for frontend type inference.
+  const upstreamActionRoutes = new Hono<{ Variables: AuthVars }>()
+    .use('/:kind/*', async (c, next) => {
+      const kind = c.req.param('kind');
+      if (c.req.path === `/api/upstreams/${kind}`) {
+        await next();
+        return;
+      }
+
+      let subApp: Hono<{ Variables: AuthVars }> | null;
+      try {
+        subApp = getOrCreateUpstreamActionApp(kind);
+      } catch (error) {
+        return internalErrorResponse(error instanceof Error ? error : new Error(String(error)), c);
+      }
+      if (subApp === null) {
+        await next();
+        return;
+      }
+
+      let executionCtx: ExecutionContext | undefined;
+      try {
+        executionCtx = c.executionCtx;
+      } catch {
+        executionCtx = undefined;
+      }
+
+      forwardedAuthVars.set(c.req.raw, {
+        apiKey: c.get('apiKey'),
+        user: c.get('user'),
+        sessionId: c.get('sessionId'),
+        authMethod: c.get('authMethod'),
+        clientSettings: c.get('clientSettings'),
+      });
+      try {
+        const response = await subApp.fetch(c.req.raw, c.env, executionCtx);
+        if (unmatchedActionRequests.delete(c.req.raw)) {
+          await next();
+          return;
+        }
+        return response;
+      } catch (error) {
+        return internalErrorResponse(error instanceof Error ? error : new Error(String(error)), c);
+      } finally {
+        forwardedAuthVars.delete(c.req.raw);
+        unmatchedActionRequests.delete(c.req.raw);
+      }
+    });
+
+  const typedUpstreamActionRoutes = upstreamActionRoutes as unknown as Hono<
     { Variables: AuthVars },
     MergeUpstreamControlPlaneRoutesSchema<Registrations>,
     '/'
@@ -87,6 +194,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .post('/auth/logout', authLogout)
     .get('/auth/me', authMe)
     .get('/api/runtime-info', c => c.json(getRuntimeInfo(c.req.raw)))
+    .route('/api/plugins', createPluginRoutes(pluginManager))
     .get('/api/client-settings', getClientSettings)
     .get('/api/keys', listKeys)
     .post('/api/keys', zValidator('json', createKeyBody), createKey)
@@ -145,7 +253,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       .delete('/access-records/:id', deleteAccessRecord)
       .put('/groups/:id/members/:userId', setGroupMember(true))
       .delete('/groups/:id/members/:userId', setGroupMember(false))
-      .post('/upstreams', zValidator('json', createUpstreamBody), createUpstream)
+      .post('/upstreams', dynamicCreateUpstreamBodyValidator, createUpstream)
       .delete('/upstreams/:id', deleteUpstream)
       // Proxies. Literal `/proxies/backoffs` is registered before any `/:id`
       // route so Hono matches the literal segment first.

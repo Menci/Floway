@@ -1,11 +1,15 @@
+import { join } from 'node:path';
+
 import { serve, upgradeWebSocket } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 
 import { bootstrapNodePlatform } from './src/bootstrap.ts';
 import { applyMigrations } from './src/migrate.ts';
+import { createNodePluginServerLoader } from './src/plugin-server-loader.ts';
 import { startScheduledMaintenance } from './src/scheduled-maintenance.ts';
 import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
 import { createApp } from '@floway-dev/gateway';
+import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
   initBackgroundSchedulerResolver,
@@ -61,7 +65,10 @@ const runtimeBindings: GatewayRuntimeBindings = {
 };
 initGatewayRuntimeBindingsResolver(() => runtimeBindings);
 
+initPluginServerLoader(createNodePluginServerLoader(join(platform.filesDir, '.plugins-runtime')));
+
 const app = createApp();
+await getPluginManager().loadAllEnabled(repo, platform.fileStore);
 
 const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 

@@ -17,6 +17,7 @@ export const reshapeModelForDashboard = (model: UpstreamModel): ListedUpstreamMo
 });
 
 export const loadCachedModelsForDashboard = async (record: StoredUpstreamRecord): Promise<UpstreamModelConfig[] | null> => {
+  if (!upstreamRegistry.has(record.kind)) return [];
   if (record.modelsCache.fetchedAt === null) return null;
   if (upstreamRegistry.get(record.kind).catalogMode === 'local-manual') return [];
   const rows = await getRepo().upstreamModels.listByUpstream(record.id, { source: 'auto' });
@@ -26,10 +27,19 @@ export const loadCachedModelsForDashboard = async (record: StoredUpstreamRecord)
 export const modelsCacheStatus = (
   record: StoredUpstreamRecord,
   modelCount: number | null,
-): ModelsCacheStatus => ({
-  fetchedAt: record.modelsCache.fetchedAt,
-  lastError: record.modelsCache.lastError
-    ? { message: record.modelsCache.lastError.message, at: record.modelsCache.lastError.at }
-    : null,
-  modelCount,
-});
+): ModelsCacheStatus => {
+  if (!upstreamRegistry.has(record.kind)) {
+    return {
+      fetchedAt: null,
+      lastError: null,
+      modelCount: null,
+    };
+  }
+  return {
+    fetchedAt: record.modelsCache.fetchedAt,
+    lastError: record.modelsCache.lastError
+      ? { message: record.modelsCache.lastError.message, at: record.modelsCache.lastError.at }
+      : null,
+    modelCount,
+  };
+};

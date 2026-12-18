@@ -1,0 +1,93 @@
+// Core Floway plugin architecture invariant:
+// Plugins ALWAYS adapt to the host; the host may freely break plugin
+// compatibility at any time without backwards-compatibility shims.
+
+import { Controller, useFormContext } from 'react-hook-form';
+
+import type { {{pascalKind}}DashboardRecord } from '../server/index.ts';
+import type { localeEn } from './locales/en.ts';
+import {
+  ApiKeySecretField,
+  defineUpstreamWebRegistration,
+  trimApiKeyConfig,
+  withApiKeyField,
+  type UpstreamConfigSectionProps,
+  type UpstreamEditorValues,
+} from '@floway-dev/upstream-web';
+import { createTypedTranslation, type FlattenCatalog } from '@floway-dev/web-i18n';
+import { Input } from '@floway-dev/web-ui';
+import { fluentComponents } from '@floway-dev/web-winui';
+
+const { Field } = fluentComponents;
+
+type Texts = FlattenCatalog<{
+  upstreamVendors: { '{{upstreamKind}}': typeof localeEn };
+}>;
+
+const { useTranslation } = createTypedTranslation<Texts>();
+
+type FormValues = UpstreamEditorValues<
+  {{pascalKind}}DashboardRecord['config'],
+  {{pascalKind}}DashboardRecord['state']
+>;
+
+const {{pascalKind}}Icon = ({ className }: { readonly className?: string }) => (
+  <svg className={className} fill="none" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+    <rect height="16" rx="4" stroke="currentColor" strokeWidth="2" width="16" x="4" y="4" />
+    <circle cx="12" cy="12" fill="currentColor" r="3" />
+  </svg>
+);
+
+const {{pascalKind}}Config = ({ readOnly }: UpstreamConfigSectionProps<{{pascalKind}}DashboardRecord>) => {
+  const { t } = useTranslation();
+  const { control } = useFormContext<FormValues>();
+
+  return (
+    <div className="grid gap-4">
+      <Field label={t('upstreamVendors.{{upstreamKind}}.editor.baseUrl')}>
+        <Controller
+          control={control}
+          name="config.baseUrl"
+          render={({ field }) => (
+            <Input
+              className="font-mono"
+              name={field.name}
+              onBlur={field.onBlur}
+              onChange={(_, data) => field.onChange(data.value)}
+              placeholder="https://api.example.com/v1"
+              readOnly={readOnly}
+              ref={field.ref}
+              value={field.value}
+            />
+          )}
+        />
+      </Field>
+      <ApiKeySecretField readOnly={readOnly} />
+    </div>
+  );
+};
+
+export const webRegistration = defineUpstreamWebRegistration<{{pascalKind}}DashboardRecord>()({
+  kind: '{{upstreamKind}}',
+  catalogMode: 'local-manual',
+  defaultName: '{{displayName}}',
+  displayName: '{{displayName}}',
+  icon: { kind: 'component', Component: {{pascalKind}}Icon },
+  formatSummary: record => record.config.baseUrl,
+  cloneForCopy: (source, base) => ({
+    ...base,
+    kind: '{{upstreamKind}}',
+    config: structuredClone(source.config),
+    manual_models: structuredClone(source.manual_models),
+    state: null,
+  }),
+  prepareFormConfig: record => withApiKeyField(record.config),
+  normalizeSubmitConfig: trimApiKeyConfig,
+  ConfigSection: {{pascalKind}}Config,
+});
+
+export default {
+  setup(ctx: { registerUpstream: (reg: unknown) => void }) {
+    ctx.registerUpstream(webRegistration);
+  },
+};

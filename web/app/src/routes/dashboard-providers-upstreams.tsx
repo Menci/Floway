@@ -8,7 +8,7 @@ import {
   ProhibitedRegular,
   WarningRegular,
 } from '@fluentui/react-icons';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router';
 
@@ -20,6 +20,9 @@ import { UpstreamSignals } from '../components/upstreams/signals';
 import { UpstreamBadge } from '../components/upstreams/upstream-kind-badge';
 import { createUsageOverviewLoader } from '../components/usage/data';
 import { type TFunction, useTranslation } from '../i18n/translation';
+import { isDegradedUpstreamWebRegistration } from '../plugins/degraded-upstream';
+import { ensureDegradedFallbackForKind, ensureWebPluginsSynced } from '../plugins/loader';
+import { useUpstreamWebRegistrations } from '../plugins/use-upstream-web-registry';
 import { upstreamWebRegistry } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams';
 import { useDashboardOutletContext } from './dashboard';
@@ -154,8 +157,6 @@ interface ReorderPlan {
   next: ListedUpstreamRecord[];
 }
 
-const providers = upstreamWebRegistry.kinds();
-
 // Both affordances that open a record — the row's name and its edit button —
 // address it from here, so the two cannot come apart.
 const upstreamEditorPath = (record: ListedUpstreamRecord) => `/dashboard/providers/upstreams/${encodeURIComponent(record.id)}`;
@@ -163,8 +164,21 @@ const upstreamCopyPath = (record: ListedUpstreamRecord) => `/dashboard/providers
 
 const loadPageData = async (signal?: AbortSignal): Promise<LoaderData> => {
   const upstreamsResult = await callApi(() => api.api.upstreams.$get(undefined, abortOptions(signal)));
+  const upstreams = upstreamsResult.data?.sort(compareUpstreams) ?? null;
+  if (upstreams !== null) {
+    const hasUnregisteredKind = upstreams.some(record =>
+      typeof record.kind === 'string' && record.kind.length > 0 && !upstreamWebRegistry.has(record.kind));
+    if (hasUnregisteredKind) {
+      await ensureWebPluginsSynced();
+      for (const record of upstreams) {
+        if (typeof record.kind === 'string' && record.kind.length > 0) {
+          ensureDegradedFallbackForKind(record.kind);
+        }
+      }
+    }
+  }
   return {
-    upstreams: upstreamsResult.data?.sort(compareUpstreams) ?? null,
+    upstreams,
     loadError: upstreamsResult.error?.message ?? null,
   };
 };
@@ -181,6 +195,11 @@ export const shouldRevalidate = revalidateOnPathnameChange;
 export default function DashboardProvidersUpstreams({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const { user } = useDashboardOutletContext();
+  const registrations = useUpstreamWebRegistrations();
+  const creatableProviders = useMemo(
+    () => registrations.filter(registration => !isDegradedUpstreamWebRegistration(registration)),
+    [registrations],
+  );
   const [initialQuery] = useState<UpstreamMetricsQuery>({ upstreamId: null, range: 'today', groupBy: 'model', filters: { model: [], upstream: [], userId: [], keyId: [] } });
   const queryRef = useRef(initialQuery);
   const loadedQueryRef = useRef(initialQuery);
@@ -416,19 +435,22 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
               <MenuTrigger disableButtonEnhancement>{button}</MenuTrigger>
               <MenuPopover>
                 <MenuList>
-                  {providers.map(kind => (
-                    <RouteMenuItem
-                      icon={{
-                        children: <UpstreamKindIcon kind={kind} className="h-5 w-5" />,
-                        className: 'self-center',
-                      }}
-                      key={kind}
-                      subText={t(`upstreamVendors.${kind}.kind.description`)}
-                      to={`/dashboard/providers/upstreams/new/${kind}`}
-                    >
-                      {t(`upstreamVendors.${kind}.kind.label`)}
-                    </RouteMenuItem>
-                  ))}
+                  {creatableProviders.map(registration => {
+                    const description = t(`upstreamVendors.${registration.kind}.kind.description`, '');
+                    return (
+                      <RouteMenuItem
+                        icon={{
+                          children: <UpstreamKindIcon kind={registration.kind} className="h-5 w-5" />,
+                          className: 'self-center',
+                        }}
+                        key={registration.kind}
+                        subText={description || undefined}
+                        to={`/dashboard/providers/upstreams/new/${registration.kind}`}
+                      >
+                        {t(`upstreamVendors.${registration.kind}.kind.label`, registration.displayName)}
+                      </RouteMenuItem>
+                    );
+                  })}
                 </MenuList>
               </MenuPopover>
             </Menu>

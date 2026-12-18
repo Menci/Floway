@@ -1,0 +1,512 @@
+import { crc32 } from 'node:zlib';
+
+import { Hono } from 'hono';
+import { afterEach, describe, expect, test } from 'vitest';
+import { z } from 'zod';
+
+import { MOCKED_FETCH_EGRESS, requestApp, setupAppTest } from '../test-utils/app.ts';
+import { initPluginServerLoader, type PluginServerLoader } from '@floway-dev/gateway-plugins';
+import {
+  HOST_CONTRACT_EPOCH,
+  PLUGIN_MANIFEST_SCHEMA_VERSION,
+  type PluginManifest,
+  type PluginRuntimeReport,
+  type PluginWebRuntimeResponse,
+} from '@floway-dev/gateway-plugins-shared';
+import { userFromContext, type AuthVars } from '@floway-dev/gateway-runtime';
+import type { UpstreamRecord } from '@floway-dev/upstream';
+import { createMockUpstreamRegistration } from '@floway-dev/upstream/testing';
+import {
+  defineUpstreamControlPlaneRegistration,
+  type AnyUpstreamControlPlaneRegistration,
+  type BlueprintUpstreamRecordBase,
+  type DashboardUpstreamRecordBase,
+  type SerializedUpstreamRecordBase,
+} from '@floway-dev/upstream-control-plane';
+
+const utf8 = new TextEncoder();
+
+// Minimal STORE-mode ZIP archive builder so control-plane tests stay free of
+// extra ZIP dependencies while producing spec-compliant `.flwplg` archives.
+const buildZipArchive = (entries: Readonly<Record<string, string>>): Uint8Array => {
+  const localChunks: Uint8Array[] = [];
+  const centralChunks: Uint8Array[] = [];
+  let offset = 0;
+  let entryCount = 0;
+
+  for (const [name, text] of Object.entries(entries)) {
+    const nameBytes = utf8.encode(name);
+    const dataBytes = utf8.encode(text);
+    const checksum = crc32(dataBytes) >>> 0;
+
+    const localHeader = new ArrayBuffer(30 + nameBytes.byteLength);
+    const lv = new DataView(localHeader);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint32(14, checksum, true);
+    lv.setUint32(18, dataBytes.byteLength, true);
+    lv.setUint32(22, dataBytes.byteLength, true);
+    lv.setUint16(26, nameBytes.byteLength, true);
+    new Uint8Array(localHeader, 30).set(nameBytes);
+
+    const centralHeader = new ArrayBuffer(46 + nameBytes.byteLength);
+    const cv = new DataView(centralHeader);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint32(16, checksum, true);
+    cv.setUint32(20, dataBytes.byteLength, true);
+    cv.setUint32(24, dataBytes.byteLength, true);
+    cv.setUint16(28, nameBytes.byteLength, true);
+    cv.setUint32(42, offset, true);
+    new Uint8Array(centralHeader, 46).set(nameBytes);
+
+    localChunks.push(new Uint8Array(localHeader), dataBytes);
+    centralChunks.push(new Uint8Array(centralHeader));
+    offset += 30 + nameBytes.byteLength + dataBytes.byteLength;
+    entryCount += 1;
+  }
+
+  const centralSize = centralChunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  const eocd = new ArrayBuffer(22);
+  const ev = new DataView(eocd);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entryCount, true);
+  ev.setUint16(10, entryCount, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+
+  const totalSize = offset + centralSize + 22;
+  const output = new Uint8Array(totalSize);
+  let cursor = 0;
+  for (const chunk of [...localChunks, ...centralChunks, new Uint8Array(eocd)]) {
+    output.set(chunk, cursor);
+    cursor += chunk.byteLength;
+  }
+  return output;
+};
+
+const makePluginRegistration = (kind: string, versionTag: string): AnyUpstreamControlPlaneRegistration => {
+  type Shape = DashboardUpstreamRecordBase & {
+    kind: string;
+    config: { baseUrl: string; secretSet?: boolean; secret?: string };
+    state: null;
+  };
+  return defineUpstreamControlPlaneRegistration<Shape>()({
+    kind,
+    runtime: createMockUpstreamRegistration({ kind, catalogMode: 'remote' }),
+    createBodyFields: {
+      config: z.object({
+        baseUrl: z.string().min(1),
+        secret: z.string().optional(),
+      }),
+    },
+    normalizeConfig: (record: UpstreamRecord) => record.config,
+    serializeRedacted: (base: SerializedUpstreamRecordBase, record: UpstreamRecord) => {
+      const cfg = record.config as { baseUrl?: string; secret?: string };
+      return {
+        ...base,
+        kind,
+        config: { baseUrl: cfg.baseUrl ?? '', secretSet: Boolean(cfg.secret) },
+        state: null,
+      };
+    },
+    serializeFull: (base: SerializedUpstreamRecordBase, record: UpstreamRecord) => {
+      const cfg = record.config as { baseUrl?: string; secret?: string };
+      return {
+        ...base,
+        kind,
+        config: { baseUrl: cfg.baseUrl ?? '', secret: cfg.secret ?? '' },
+        state: null,
+      };
+    },
+    serializeBlueprint: (base: BlueprintUpstreamRecordBase) => ({
+      ...base,
+      kind,
+      config: { baseUrl: 'https://acme.example.com', secret: '' },
+      state: null,
+    }),
+    createRoutes: () =>
+      new Hono<{ Variables: AuthVars }>()
+        .post('/echo', async c => {
+          const user = userFromContext(c);
+          const body = await c.req.json() as { msg?: string };
+          return c.json({ ok: true, version: versionTag, username: user.username, msg: body.msg ?? null });
+        })
+        .post('/crash', () => {
+          throw new Error('plugin action boom');
+        }),
+  });
+};
+
+const makeManifest = (overrides: Partial<PluginManifest> = {}): PluginManifest => ({
+  schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+  id: 'acme-plugin',
+  name: 'Acme Plugin',
+  version: '1.0.0',
+  hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
+  contributions: {
+    upstreams: [{ kind: 'acme', displayName: 'Acme' }],
+  },
+  server: { entry: 'server/index.mjs' },
+  web: {
+    entry: 'web/index.mjs',
+    styles: ['web/styles.css'],
+    locales: { en: 'web/locales/en.json' },
+  },
+  ...overrides,
+});
+
+const packPlugin = (manifest: PluginManifest, versionTag = 'v1'): Uint8Array =>
+  buildZipArchive({
+    'manifest.json': JSON.stringify(manifest),
+    'server/index.mjs': `export default () => ({ setup() { /* ${versionTag} */ } });`,
+    'web/index.mjs': `export default () => ({ version: ${JSON.stringify(versionTag)} });`,
+    'web/styles.css': `.acme { content: "${versionTag}"; }`,
+    'web/locales/en.json': JSON.stringify({ title: `Acme ${versionTag}` }),
+  });
+
+const installTestLoader = (): void => {
+  const loader: PluginServerLoader = {
+    runtimeKind: 'node',
+    loadServerModule({ source }) {
+      const versionTag = source.includes('v2') ? 'v2' : 'v1';
+      return Promise.resolve({
+        setup(ctx) {
+          ctx.registerUpstream(makePluginRegistration('acme', versionTag));
+        },
+      });
+    },
+  };
+  initPluginServerLoader(loader);
+};
+
+afterEach(() => {
+  initPluginServerLoader(null);
+});
+
+describe('/api/plugins control-plane routes & degraded upstream lifecycle', () => {
+  test('enforces direct admin auth (session / x-floway-admin-key allowed; admin API key & non-admin rejected 403)', async () => {
+    const { repo, adminSession, adminKey } = await setupAppTest({ upstream: null });
+    installTestLoader();
+
+    // Create a session for non-admin user 2 (`tester`).
+    const nonAdminSession = (await repo.sessions.create(2)).id;
+    // Create an API key owned by seed admin user 1.
+    const adminApiKey = 'raw_admin_api_key_secret';
+    await repo.apiKeys.save({
+      id: 'key_admin_1',
+      userId: 1,
+      name: 'Admin Key',
+      key: adminApiKey,
+      serverSecret: '11'.repeat(32),
+      createdAt: '2026-03-15T00:00:00.000Z',
+      upstreamIds: null,
+      enabled: true,
+      deletedAt: null,
+      dumpRetentionSeconds: null,
+    });
+
+    // Unauthenticated rejected 401 on every endpoint.
+    expect((await requestApp('/api/plugins', {})).status).toBe(401);
+    expect((await requestApp('/api/plugins/web-runtime', {})).status).toBe(401);
+
+    // Non-admin user can read /web-runtime but cannot manage plugins.
+    expect((await requestApp('/api/plugins/web-runtime', {
+      headers: { 'x-floway-session': nonAdminSession },
+    })).status).toBe(200);
+    expect((await requestApp('/api/plugins', {
+      headers: { 'x-floway-session': nonAdminSession },
+    })).status).toBe(403);
+    expect((await requestApp('/api/plugins', {
+      method: 'POST',
+      headers: { 'x-floway-session': nonAdminSession, 'content-type': 'application/octet-stream' },
+      body: new Uint8Array([1, 2, 3]),
+    })).status).toBe(403);
+
+    // Admin API key can read /web-runtime but is rejected 403 on direct admin endpoints!
+    expect((await requestApp('/api/plugins/web-runtime', {
+      headers: { 'x-api-key': adminApiKey },
+    })).status).toBe(200);
+    const apiKeyAdminList = await requestApp('/api/plugins', {
+      headers: { 'x-api-key': adminApiKey },
+    });
+    expect(apiKeyAdminList.status).toBe(403);
+    expect(((await apiKeyAdminList.json()) as { error: string }).error).toContain('Direct admin authentication');
+
+    // Admin session & x-floway-admin-key are both allowed.
+    const sessionList = await requestApp('/api/plugins', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(sessionList.status).toBe(200);
+    expect(await sessionList.json()).toEqual({ supported: true, plugins: [] });
+
+    const adminKeyList = await requestApp('/api/plugins', {
+      headers: { 'x-floway-admin-key': adminKey },
+    });
+    expect(adminKeyList.status).toBe(200);
+  });
+
+  test('reports unsupported when no PluginServerLoader is initialized and returns 501 on install', async () => {
+    const { adminSession } = await setupAppTest({ upstream: null });
+    initPluginServerLoader(null);
+
+    const listRes = await requestApp('/api/plugins', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(listRes.status).toBe(200);
+    expect(await listRes.json()).toEqual({ supported: false, plugins: [] });
+
+    const installRes = await requestApp('/api/plugins', {
+      method: 'POST',
+      headers: {
+        'x-floway-session': adminSession,
+        'content-type': 'application/octet-stream',
+      },
+      body: new Uint8Array(packPlugin(makeManifest())),
+    });
+    expect(installRes.status).toBe(501);
+  });
+
+  test('supports full plugin install, web asset serving, dynamic upstream CRUD/actions, degraded state, upgrade, and uninstall', async () => {
+    const { adminSession } = await setupAppTest({ upstream: null });
+    installTestLoader();
+
+    const archiveV1 = packPlugin(makeManifest({ version: '1.0.0' }), 'v1');
+
+    // 1. Validate via multipart/form-data (dry-run).
+    const validateForm = new FormData();
+    validateForm.append('file', new File([new Uint8Array(archiveV1)], 'acme.flwplg', { type: 'application/octet-stream' }));
+    const validateRes = await requestApp('/api/plugins/validate', {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession },
+      body: validateForm,
+    });
+    expect(validateRes.status).toBe(200);
+    const validated = (await validateRes.json()) as PluginRuntimeReport;
+    expect(validated.id).toBe('acme-plugin');
+    expect(validated.status).toBe('active');
+
+    // 2. Install via raw application/octet-stream.
+    const installRes = await requestApp('/api/plugins', {
+      method: 'POST',
+      headers: {
+        'x-floway-session': adminSession,
+        'content-type': 'application/octet-stream',
+      },
+      body: new Uint8Array(archiveV1),
+    });
+    expect(installRes.status).toBe(201);
+    const installed = (await installRes.json()) as PluginRuntimeReport;
+    expect(installed.id).toBe('acme-plugin');
+    expect(installed.status).toBe('active');
+
+    // Duplicate install -> 409.
+    const dupRes = await requestApp('/api/plugins', {
+      method: 'POST',
+      headers: {
+        'x-floway-session': adminSession,
+        'content-type': 'application/octet-stream',
+      },
+      body: new Uint8Array(archiveV1),
+    });
+    expect(dupRes.status).toBe(409);
+
+    // 3. Web runtime & immutable web asset serving (blocks server/* & manifest.json).
+    const webRuntimeRes = await requestApp('/api/plugins/web-runtime', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(webRuntimeRes.status).toBe(200);
+    const webRuntime = (await webRuntimeRes.json()) as PluginWebRuntimeResponse;
+    expect(webRuntime.plugins).toHaveLength(1);
+    const entryUrl = webRuntime.plugins[0]!.entryUrl!;
+    const assetRes = await requestApp(entryUrl, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(assetRes.status).toBe(200);
+    expect(assetRes.headers.get('content-type')).toContain('text/javascript');
+    expect(assetRes.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    expect(await assetRes.text()).toContain('"v1"');
+
+    const serverLeakRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/web/server/index.mjs`, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(serverLeakRes.status).toBe(404);
+    const manifestLeakRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/web/manifest.json`, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(manifestLeakRes.status).toBe(404);
+
+    // 4. Dynamic POST /api/upstreams + dynamic /api/upstreams/acme/* action route + crash isolation.
+    const createUpstreamRes = await requestApp('/api/upstreams', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-floway-session': adminSession,
+      },
+      body: JSON.stringify({
+        kind: 'acme',
+        name: 'Acme Prod',
+        hue: 180,
+        config: { baseUrl: 'https://acme.example.com', secret: 'top-secret' },
+        proxy_fallback_list: MOCKED_FETCH_EGRESS,
+      }),
+    });
+    expect(createUpstreamRes.status).toBe(201);
+    const createdUpstream = (await createUpstreamRes.json()) as { id: string; kind: string; config: { secretSet: boolean } };
+    expect(createdUpstream.kind).toBe('acme');
+    expect(createdUpstream.config.secretSet).toBe(true);
+
+    const echoRes = await requestApp('/api/upstreams/acme/echo', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-floway-session': adminSession,
+      },
+      body: JSON.stringify({ msg: 'hello' }),
+    });
+    expect(echoRes.status).toBe(200);
+    expect(await echoRes.json()).toEqual({ ok: true, version: 'v1', username: 'admin', msg: 'hello' });
+
+    const crashRes = await requestApp('/api/upstreams/acme/crash', {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(crashRes.status).toBe(500);
+    const crashBody = (await crashRes.json()) as { error: { type: string; message: string } };
+    expect(crashBody.error.type).toBe('internal_error');
+    expect(crashBody.error.message).toBe('plugin action boom');
+
+    // 5. Upgrade plugin to v2 -> live action route cache invalidates immediately.
+    const archiveV2 = packPlugin(makeManifest({ version: '2.0.0' }), 'v2');
+    const upgradeRes = await requestApp('/api/plugins/acme-plugin', {
+      method: 'PUT',
+      headers: {
+        'x-floway-session': adminSession,
+        'content-type': 'application/octet-stream',
+      },
+      body: new Uint8Array(archiveV2),
+    });
+    expect(upgradeRes.status).toBe(200);
+    expect(((await upgradeRes.json()) as PluginRuntimeReport).version).toBe('2.0.0');
+
+    const echoV2Res = await requestApp('/api/upstreams/acme/echo', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-floway-session': adminSession,
+      },
+      body: JSON.stringify({ msg: 'after-upgrade' }),
+    });
+    expect(echoV2Res.status).toBe(200);
+    expect(await echoV2Res.json()).toEqual({ ok: true, version: 'v2', username: 'admin', msg: 'after-upgrade' });
+
+    // 6. Disable plugin -> existing upstream degrades gracefully without crashing list/get/export/patch/delete!
+    const disableRes = await requestApp('/api/plugins/acme-plugin', {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        'x-floway-session': adminSession,
+      },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(disableRes.status).toBe(200);
+    expect(((await disableRes.json()) as PluginRuntimeReport).status).toBe('disabled');
+
+    const degradedListRes = await requestApp('/api/upstreams', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(degradedListRes.status).toBe(200);
+    const degradedList = (await degradedListRes.json()) as Array<{
+      id: string;
+      kind: string;
+      pluginUnavailable?: boolean;
+      config: Record<string, unknown>;
+      state: unknown;
+      modelsCache: { fetchedAt: number | null; lastError: unknown; modelCount: number | null };
+    }>;
+    expect(degradedList).toHaveLength(1);
+    expect(degradedList[0]!.pluginUnavailable).toBe(true);
+    expect(degradedList[0]!.config).toEqual({});
+    expect(degradedList[0]!.state).toBeNull();
+    expect(degradedList[0]!.modelsCache).toEqual({ fetchedAt: null, lastError: null, modelCount: null });
+
+    const degradedGetRes = await requestApp(`/api/upstreams/${createdUpstream.id}`, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(degradedGetRes.status).toBe(200);
+    const degradedSingle = (await degradedGetRes.json()) as {
+      pluginUnavailable?: boolean;
+      cachedModels: unknown[];
+      config: Record<string, unknown>;
+    };
+    expect(degradedSingle.pluginUnavailable).toBe(true);
+    expect(degradedSingle.cachedModels).toEqual([]);
+    // Admin full-edit GET uses serializeUpstreamFull (raw clone of stored config),
+    // while list/redacted views return `{}` so secrets are never leaked.
+    expect(degradedSingle.config).toEqual({ baseUrl: 'https://acme.example.com', secret: 'top-secret' });
+
+    const exportRes = await requestApp('/api/export', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(exportRes.status).toBe(200);
+    const exported = (await exportRes.json()) as { data: { upstreams: Array<{ pluginUnavailable?: boolean; config: { secret?: string } }> } };
+    expect(exported.data.upstreams[0]!.pluginUnavailable).toBe(true);
+    expect(exported.data.upstreams[0]!.config.secret).toBe('top-secret');
+
+    // PATCH allows toggling enabled/name on degraded upstream, rejects config edits with 409.
+    const patchMetaRes = await requestApp(`/api/upstreams/${createdUpstream.id}`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        'x-floway-session': adminSession,
+      },
+      body: JSON.stringify({ enabled: false, name: 'Acme Offline' }),
+    });
+    expect(patchMetaRes.status).toBe(200);
+    expect(((await patchMetaRes.json()) as { name: string; enabled: boolean }).name).toBe('Acme Offline');
+
+    const patchConfigRes = await requestApp(`/api/upstreams/${createdUpstream.id}`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        'x-floway-session': adminSession,
+      },
+      body: JSON.stringify({ config: { baseUrl: 'https://blocked.example.com' } }),
+    });
+    expect(patchConfigRes.status).toBe(409);
+
+    const listModelsRes = await requestApp(`/api/upstreams/${createdUpstream.id}/list-models`, {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(listModelsRes.status).toBe(409);
+
+    // 7. DELETE /api/plugins/:id blocked with 409 + inUse until orphaned upstream is deleted.
+    const blockedUninstall = await requestApp('/api/plugins/acme-plugin', {
+      method: 'DELETE',
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(blockedUninstall.status).toBe(409);
+    const blockedBody = (await blockedUninstall.json()) as { error: string; inUse: Array<{ upstreamId: string }> };
+    expect(blockedBody.inUse).toHaveLength(1);
+    expect(blockedBody.inUse[0]!.upstreamId).toBe(createdUpstream.id);
+
+    const deleteUpstreamRes = await requestApp(`/api/upstreams/${createdUpstream.id}`, {
+      method: 'DELETE',
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(deleteUpstreamRes.status).toBe(200);
+
+    const finalUninstall = await requestApp('/api/plugins/acme-plugin', {
+      method: 'DELETE',
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(finalUninstall.status).toBe(200);
+    expect(await finalUninstall.json()).toEqual({ ok: true });
+  });
+});

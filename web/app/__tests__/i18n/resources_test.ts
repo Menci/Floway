@@ -58,6 +58,7 @@ describe('translation resources', () => {
       'directory',
       'permissions',
       'backupRestore',
+      'plugins',
       'settings',
     ]);
   });
