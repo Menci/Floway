@@ -1,8 +1,5 @@
-import { monoCss } from '@floway-dev/web-winui/css';
-
-// WinUI 3 surfaces for the in-context UI text editor overlay, hosted inside a
-// native manual top-layer popover that re-promotes when editor surfaces open.
-export const uiTextEditorCss = `
+/* WinUI 3 surfaces for the in-context UI text editor overlay, hosted inside a
+   native manual top-layer popover that re-promotes when editor surfaces open. */
 .floway-ui-text-editor-layer {
   position: fixed;
   inset: 0;
@@ -77,7 +74,9 @@ export const uiTextEditorCss = `
   background-color: var(--winui-acrylic-in-app-fill-default);
   color: var(--winui-text-fill-primary);
   box-shadow: 0 4px 12px var(--winui-tooltip-shadow-color);
-  ${monoCss(200)}
+  font-family: var(--fontFamilyMonospace);
+  font-size: var(--floway-font-size-mono-200);
+  line-height: var(--floway-line-height-mono-200);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -220,7 +219,9 @@ export const uiTextEditorCss = `
 }
 
 .floway-ui-text-editor-header-key {
-  ${monoCss(300)}
+  font-family: var(--fontFamilyMonospace);
+  font-size: var(--floway-font-size-mono-300);
+  line-height: var(--floway-line-height-mono-300);
   font-weight: 500;
   color: var(--winui-text-fill-primary);
   overflow: hidden;
@@ -301,7 +302,9 @@ export const uiTextEditorCss = `
 
 .floway-ui-text-editor-key-option-key {
   width: 100%;
-  ${monoCss(200)}
+  font-family: var(--fontFamilyMonospace);
+  font-size: var(--floway-font-size-mono-200);
+  line-height: var(--floway-line-height-mono-200);
   color: var(--winui-text-fill-secondary);
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -373,7 +376,6 @@ export const uiTextEditorCss = `
 .floway-ui-text-editor-field-header .fui-Button {
   margin-inline-end: -4px;
 }
-
 
 .floway-ui-text-editor-meta {
   font-size: 12px;
@@ -499,7 +501,9 @@ export const uiTextEditorCss = `
 }
 
 .floway-ui-text-editor-entry-key {
-  ${monoCss(300)}
+  font-family: var(--fontFamilyMonospace);
+  font-size: var(--floway-font-size-mono-300);
+  line-height: var(--floway-line-height-mono-300);
   color: var(--winui-text-fill-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -563,7 +567,9 @@ export const uiTextEditorCss = `
 }
 
 .floway-ui-text-editor-session-key {
-  ${monoCss(200)}
+  font-family: var(--fontFamilyMonospace);
+  font-size: var(--floway-font-size-mono-200);
+  line-height: var(--floway-line-height-mono-200);
   color: var(--winui-text-fill-tertiary);
   margin-inline-start: 8px;
 }
@@ -643,4 +649,3 @@ export const uiTextEditorCss = `
     transition-duration: var(--winui-reduced-motion-duration);
   }
 }
-`;

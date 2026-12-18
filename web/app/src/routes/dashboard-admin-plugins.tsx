@@ -32,9 +32,7 @@ import {
   SETTINGS_PAGE_CLASS,
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { MessageBar, MessageBarBody, MessageBarTitle } = fluentComponents;
+import { MessageBar, MessageBarBody, MessageBarTitle } from '@floway-dev/web-winui';
 
 export async function clientLoader() {
   await requireDashboardAdmin();

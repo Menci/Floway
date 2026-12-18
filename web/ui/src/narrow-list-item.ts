@@ -1,6 +1,4 @@
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles } = fluentComponents;
+import { makeStyles } from '@floway-dev/web-winui';
 
 // The row of a list that stands in for a table at a narrow width. Only what
 // ../../winui/controls/list.css.ts has no ListViewItem counterpart for: a

@@ -1,8 +1,6 @@
 import type { CardProps } from '@fluentui/react-components';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Card, mergeClasses } = fluentComponents;
+import { Card, mergeClasses } from '@floway-dev/web-winui';
 
 // A panel's own inset, exported for the bodies a flush panel wraps: a scrolling
 // region has to reach the panel's edges, so its content states the inset the

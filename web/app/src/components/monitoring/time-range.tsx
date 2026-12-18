@@ -3,10 +3,10 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from '../../i18n/translation';
 import { sameDashboardRange, type DashboardPreset, type DashboardRange } from './dashboard-time';
 import { calendarDate, parseCalendarDate, numericDate } from '@floway-dev/web-lib';
-import { CalendarRange, type CalendarRangeSelection, ChoiceGroup } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Popover, PopoverSurface } = fluentComponents;
+import { ChoiceGroup } from '@floway-dev/web-ui';
+import { CalendarRange, type CalendarRangeSelection } from '@floway-dev/web-ui/calendar-range';
+import { Popover, PopoverSurface } from '@floway-dev/web-winui';
+import './time-range.css';
 
 export function MonitoringTimeRange({ addressOf, ariaLabel, loadedAt, onChange, onEditingChange, range }: {
   addressOf: ((range: DashboardRange) => string) | null;

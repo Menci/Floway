@@ -8,9 +8,16 @@ import { OAuthCallbackImport, type UpstreamEditorValues } from '@floway-dev/upst
 import { useLocale } from '@floway-dev/web-i18n';
 import { callApi, dateTime, errorMessage } from '@floway-dev/web-lib';
 import { Input, OutcomeMessageBar, SecretInput, StatusBadge, Textarea } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Field, Radio, RadioGroup, Spinner, Tab, TabList, Text } = fluentComponents;
+import {
+  Button,
+  Field,
+  Radio,
+  RadioGroup,
+  Spinner,
+  Tab,
+  TabList,
+  Text,
+} from '@floway-dev/web-winui';
 
 type PreviewCandidate = Awaited<ReturnType<typeof previewJson>>['candidates'][number];
 

@@ -1,6 +1,4 @@
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles } = fluentComponents;
+import { makeStyles } from '@floway-dev/web-winui';
 
 export const usePluginSharedStyles = makeStyles({
   disabledIcon: {

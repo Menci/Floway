@@ -20,9 +20,15 @@ import {
   TooltipIconButton,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, makeStyles } = fluentComponents;
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableHeaderCell,
+  TableRow,
+  makeStyles,
+} from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   table: {

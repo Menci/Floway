@@ -19,9 +19,7 @@ import {
 import { ProxyForm, type ProxyTestResult } from './form';
 import type { ProxyConfig } from '@floway-dev/proxy-shared';
 import { DialogShell, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, DialogActions, DialogTitle } = fluentComponents;
+import { Button, DialogActions, DialogTitle } from '@floway-dev/web-winui';
 
 const proxyDialogDefaults = (record: ProxyRecord | null): ProxyFormValues => {
   if (record === null) {

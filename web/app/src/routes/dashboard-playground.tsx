@@ -6,7 +6,7 @@ import {
   EditRegular,
   SettingsRegular,
 } from '@fluentui/react-icons';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, callApi } from '../api/client';
 import type { ApiKey, ControlPlaneModel } from '../api/types';
@@ -35,7 +35,7 @@ import type { Route } from './+types/dashboard-playground';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
 import { sortApiKeysByName } from '@floway-dev/gateway-contracts';
-import { errorMessage, isAbortError, prefersReducedMotion, useMediaQuery } from '@floway-dev/web-lib';
+import { errorMessage, isAbortError, useMediaQuery } from '@floway-dev/web-lib';
 import {
   PageHeader,
   EmptyState,
@@ -51,11 +51,7 @@ import {
   useDialogInvocation,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-export const handle = dashboardWorkspaceHandle;
-
-const {
+import {
   Button,
   DrawerBody,
   DrawerHeader,
@@ -66,7 +62,9 @@ const {
   buttonClassNames,
   makeStyles,
   tokens,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
+
+export const handle = dashboardWorkspaceHandle;
 
 // Fluent paints a Button's icon slot from a descendant rule of its own once the
 // pointer is on it, so a colour stated on the root reaches the label and leaves
@@ -146,6 +144,154 @@ const useStyles = makeStyles({
 });
 
 const randomId = () => crypto.randomUUID();
+const EMPTY_EFFORT_OPTIONS: readonly string[] = [];
+const STICKY_BOTTOM_THRESHOLD_PX = 24;
+const MemoPlaygroundComposer = memo(PlaygroundComposer);
+
+const isAtBottom = (element: HTMLElement): boolean =>
+  element.scrollHeight - element.scrollTop - element.clientHeight <= STICKY_BOTTOM_THRESHOLD_PX;
+
+interface PlaygroundSettingsProps {
+  cap: readonly string[] | null;
+  catalog: ReturnType<typeof indexCatalog>;
+  customDraft: string;
+  customError: string | null;
+  effortOptions: readonly string[];
+  keyId: string;
+  matchingModels: readonly ControlPlaneModel[];
+  modelQuery: string | null;
+  onApiChange: (api: PlaygroundApi) => void;
+  onCustomDraftChange: (value: string) => void;
+  onKeyChange: (keyId: string) => void;
+  onModelQueryChange: (query: string | null) => void;
+  onModelSelect: (modelId: string) => void;
+  onReasoningEffortChange: (value: string) => void;
+  playgroundApi: PlaygroundApi;
+  reasoningEffort: string;
+  selectedKey: ApiKey | null;
+  selectedModel: ControlPlaneModel | null;
+  sortedKeys: readonly ApiKey[] | null;
+}
+
+const PlaygroundSettings = memo(function PlaygroundSettings({
+  cap,
+  catalog,
+  customDraft,
+  customError,
+  effortOptions,
+  keyId,
+  matchingModels,
+  modelQuery,
+  onApiChange,
+  onCustomDraftChange,
+  onKeyChange,
+  onModelQueryChange,
+  onModelSelect,
+  onReasoningEffortChange,
+  playgroundApi,
+  reasoningEffort,
+  selectedKey,
+  selectedModel,
+  sortedKeys,
+}: PlaygroundSettingsProps) {
+  const { t } = useTranslation();
+
+  return (
+    <ScrollArea axes="vertical" className="h-full min-h-0" contentClassName="p-4 grid content-start gap-5" noTabIndex>
+      <SettingsSection title={t('playground.settings.connection')}>
+        <Field
+          hint={sortedKeys?.length === 0 ? t('playground.noKey') : undefined}
+          label={t('playground.key')}
+        >
+          <Dropdown
+            disabled={!sortedKeys?.length}
+            selectedOptions={[keyId]}
+            value={selectedKey ? `${selectedKey.name} (${selectedKey.key.slice(-4)})` : t('playground.noKeyOption')}
+            onOptionSelect={(_, data) => data.optionValue !== undefined && onKeyChange(data.optionValue)}
+          >
+            {sortedKeys?.map(key => <Option key={key.id} text={`${key.name} (${key.key.slice(-4)})`} value={key.id}>{key.name} ({key.key.slice(-4)})</Option>)}
+          </Dropdown>
+        </Field>
+        <Field label={t('playground.api')}>
+          <Dropdown
+            selectedOptions={[playgroundApi]}
+            value={t(`playground.apis.${playgroundApi}`)}
+            onOptionSelect={(_, data) => data.optionValue !== undefined && onApiChange(data.optionValue as PlaygroundApi)}
+          >
+            {playgroundApis.map(value => <Option key={value} value={value}>{t(`playground.apis.${value}`)}</Option>)}
+          </Dropdown>
+        </Field>
+        <Field label={t('playground.model')}>
+          <Combobox
+            value={modelQuery ?? selectedModel?.display_name ?? ''}
+            selectedOptions={selectedModel ? [selectedModel.id] : []}
+            placeholder={t('playground.modelPlaceholder')}
+            onChange={event => onModelQueryChange(event.target.value)}
+            onOptionSelect={(_, data) => {
+              if (!data.optionValue) return;
+              onModelSelect(data.optionValue);
+            }}
+            onOpenChange={(_, data) => onModelQueryChange(data.open ? '' : null)}
+          >
+            {matchingModels.map(model => <Option key={model.id} value={model.id} text={model.display_name}><div className="min-w-0 grid gap-1"><div className="truncate leading-[var(--lineHeightBase300)]">{model.display_name}</div><div className="text-fui-fg2 truncate font-mono">{model.id}</div></div></Option>)}
+          </Combobox>
+        </Field>
+        {selectedModel && <ModelInfoBadges cap={cap} catalog={catalog} model={selectedModel} />}
+      </SettingsSection>
+      <SettingsSection title={t('playground.settings.generation')}>
+        <Field label={t('playground.generation.reasoningEffort')}>
+          <Combobox freeform placeholder={t('playground.generation.upstreamDefault')} value={reasoningEffort} onChange={event => onReasoningEffortChange(event.target.value)} onOptionSelect={(_, data) => onReasoningEffortChange(data.optionText ?? '')}>
+            {effortOptions.map(effort => <Option key={effort}>{effort}</Option>)}
+          </Combobox>
+        </Field>
+      </SettingsSection>
+      <SettingsSection title={t('playground.settings.customJson')}>
+        <Field validationState={customError ? 'error' : 'none'} validationMessage={customError ?? undefined} hint={t('playground.customJsonHint')}>
+          <Textarea aria-label={t('playground.settings.customJson')} className="font-mono" rows={9} value={customDraft} onChange={(_, data) => onCustomDraftChange(data.value)} />
+        </Field>
+      </SettingsSection>
+    </ScrollArea>
+  );
+});
+
+interface PlaygroundMessageRowProps {
+  brandIconActionClassName: string;
+  message: PlaygroundMessage;
+  messageActionsClassName: string;
+  messageRowClassName: string;
+  onDelete: (id: string) => void;
+  onEdit: (message: PlaygroundMessage) => void;
+  streaming: boolean;
+}
+
+const PlaygroundMessageRow = memo(function PlaygroundMessageRow({
+  brandIconActionClassName,
+  message,
+  messageActionsClassName,
+  messageRowClassName,
+  onDelete,
+  onEdit,
+  streaming,
+}: PlaygroundMessageRowProps) {
+  const { t } = useTranslation();
+
+  return (
+    <div className={`flex min-w-0 ${message.role === 'user' ? 'justify-end' : 'justify-start'} ${messageRowClassName}`}>
+      <div className="max-w-[78%] min-w-0">
+        <PlaygroundMessageBubble role={message.role}>
+          {message.imageUrl && <a className={`block text-fui-base200 break-all mb-2 ${message.role === 'user' ? 'text-inherit' : 'text-fui-fg2'}`} href={message.imageUrl} target="_blank" rel="noopener noreferrer">{message.imageUrl}</a>}
+          {message.role === 'assistant'
+            ? <PlaygroundMarkdown content={message.text} streaming={streaming} />
+            : <span className="whitespace-pre-wrap break-words">{message.text}</span>}
+        </PlaygroundMessageBubble>
+        <div className={`playground-message-actions flex justify-end gap-1 mt-1 ${messageActionsClassName}`}>
+          <TooltipIconButton className={brandIconActionClassName} label={t('playground.actions.edit')} icon={<EditRegular />} onClick={() => onEdit(message)} />
+          <TooltipIconButton className={brandIconActionClassName} label={t('playground.actions.delete')} icon={<DeleteRegular />} onClick={() => onDelete(message.id)} />
+        </div>
+      </div>
+    </div>
+  );
+});
 
 export default function DashboardPlayground({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
@@ -174,21 +320,37 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
   const [reasoningEffort, setReasoningEffort] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const editDialog = useDialogInvocation<PlaygroundMessage>();
+  const { close: closeEditDialog, open: openEditDialog } = editDialog;
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const stickyBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
   const narrow = useMediaQuery('(max-width: 1100px)');
 
-  const selectedKey = sortedKeys?.find(key => key.id === keyId) ?? null;
+  const selectedKey = useMemo(
+    () => sortedKeys?.find(key => key.id === keyId) ?? null,
+    [keyId, sortedKeys],
+  );
   const cap = selectedKey?.upstream_ids ?? null;
   const catalog = useMemo(() => indexCatalog(loaderData.models), [loaderData.models]);
-  const models = reachableModels(loaderData.models ?? [], cap, model => playgroundApisFor(model).length > 0);
-  const selectedModel = models.find(model => model.id === publicModelId) ?? models[0] ?? null;
+  const models = useMemo(
+    () => reachableModels(loaderData.models ?? [], cap, model => playgroundApisFor(model).length > 0),
+    [cap, loaderData.models],
+  );
+  const selectedModel = useMemo(
+    () => models.find(model => model.id === publicModelId) ?? models[0] ?? null,
+    [models, publicModelId],
+  );
   const imageEnabled = supportsImageInput(selectedModel);
-  const effortOptions = selectedModel?.chat?.reasoning?.effort?.supported ?? [];
-  const matchingModels = models.filter(model => {
+  const effortOptions = useMemo(
+    () => selectedModel?.chat?.reasoning?.effort?.supported ?? EMPTY_EFFORT_OPTIONS,
+    [selectedModel],
+  );
+  const matchingModels = useMemo(() => {
     const query = (modelQuery ?? '').trim().toLowerCase();
-    return !query || model.id.toLowerCase().includes(query) || model.display_name.toLowerCase().includes(query);
-  });
+    if (!query) return models;
+    return models.filter(model => model.id.toLowerCase().includes(query) || model.display_name.toLowerCase().includes(query));
+  }, [modelQuery, models]);
   const sendTarget = selectedKey && selectedModel && (draft.trim() || imageUrl.trim())
     ? { apiKey: selectedKey, model: selectedModel }
     : null;
@@ -207,20 +369,56 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
   }
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({
-      top: scrollRef.current.scrollHeight,
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-    });
+    const element = scrollRef.current;
+    if (!element) return;
+    const onScroll = () => {
+      const currentTop = element.scrollTop;
+      if (isAtBottom(element)) stickyBottomRef.current = true;
+      else if (currentTop < lastScrollTopRef.current) stickyBottomRef.current = false;
+      lastScrollTopRef.current = currentTop;
+    };
+    element.addEventListener('scroll', onScroll, { passive: true });
+    return () => element.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element || !stickyBottomRef.current) return;
+    element.scrollTop = element.scrollHeight;
+    lastScrollTopRef.current = element.scrollTop;
   }, [messages, sending]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const changeContext = (change: () => void) => {
+  const changeContext = useCallback((change: () => void) => {
     stop();
     setRequestError(null);
     setCustomError(null);
     change();
-  };
+  }, [stop]);
+
+  const handleKeyChange = useCallback((nextKeyId: string) => {
+    changeContext(() => setKeyId(nextKeyId));
+  }, [changeContext]);
+
+  const handleApiChange = useCallback((nextApi: PlaygroundApi) => {
+    changeContext(() => setPlaygroundApi(nextApi));
+  }, [changeContext]);
+
+  const handleModelSelect = useCallback((nextModelId: string) => {
+    changeContext(() => {
+      stickyBottomRef.current = true;
+      setPublicModelId(nextModelId);
+      setModelQuery(null);
+      setMessages([]);
+      closeEditDialog();
+    });
+  }, [changeContext, closeEditDialog]);
+
+  const handleCustomDraftChange = useCallback((value: string) => {
+    setCustomDraft(value);
+    setCustomError(null);
+  }, []);
 
   const send = async () => {
     const text = draft.trim();
@@ -247,6 +445,7 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
       return;
     }
 
+    stickyBottomRef.current = true;
     const userMessage: PlaygroundMessage = { id: randomId(), role: 'user', text, ...(image && { imageUrl: image }) };
     const context = [...messages, userMessage];
     setMessages(context);
@@ -316,19 +515,28 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
     }
   };
 
-  const clearMessages = () => {
+  const sendRef = useRef(send);
+  useEffect(() => {
+    sendRef.current = send;
+  });
+  const handleSend = useCallback(() => {
+    void sendRef.current();
+  }, []);
+
+  const clearMessages = useCallback(() => {
     stop();
+    stickyBottomRef.current = true;
     setMessages([]);
-    editDialog.close();
+    closeEditDialog();
     setRequestError(null);
-  };
+  }, [closeEditDialog, stop]);
 
-  const beginEdit = (message: PlaygroundMessage) => {
+  const beginEdit = useCallback((message: PlaygroundMessage) => {
     stop();
-    editDialog.open(message);
-  };
+    openEditDialog(message);
+  }, [openEditDialog, stop]);
 
-  const saveEdit = (id: string, draft: PlaygroundMessageDraft) => {
+  const saveEdit = useCallback((id: string, draft: PlaygroundMessageDraft) => {
     setMessages(current => {
       const index = current.findIndex(message => message.id === id);
       if (index < 0) return current;
@@ -339,72 +547,45 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
         return { ...kept, text: draft.text.trim(), ...(imageUrl ? { imageUrl } : {}) };
       });
     });
-    editDialog.close();
-  };
+    closeEditDialog();
+  }, [closeEditDialog]);
 
-  const removeMessage = (id: string) => {
+  const removeMessage = useCallback((id: string) => {
     stop();
     setMessages(current => current.slice(0, current.findIndex(message => message.id === id)));
-    editDialog.close();
-  };
+    closeEditDialog();
+  }, [closeEditDialog, stop]);
+
+  const handleToggleImage = useCallback(() => {
+    if (showImage) setImageUrl('');
+    setShowImage(value => !value);
+  }, [showImage]);
 
   const lastMessageId = messages.length === 0 ? null : messages[messages.length - 1]!.id;
 
-  const settingsContent = <ScrollArea axes="vertical" className="h-full min-h-0" contentClassName="p-4 grid content-start gap-5" noTabIndex>
-    <SettingsSection title={t('playground.settings.connection')}>
-      <Field
-        hint={sortedKeys?.length === 0 ? t('playground.noKey') : undefined}
-        label={t('playground.key')}
-      >
-        <Dropdown
-          disabled={!sortedKeys?.length}
-          selectedOptions={[keyId]}
-          value={selectedKey ? `${selectedKey.name} (${selectedKey.key.slice(-4)})` : t('playground.noKeyOption')}
-          onOptionSelect={(_, data) => data.optionValue !== undefined && changeContext(() => setKeyId(data.optionValue!))}
-        >
-          {sortedKeys?.map(key => <Option key={key.id} text={`${key.name} (${key.key.slice(-4)})`} value={key.id}>{key.name} ({key.key.slice(-4)})</Option>)}
-        </Dropdown>
-      </Field>
-      <Field label={t('playground.api')}>
-        <Dropdown
-          selectedOptions={[playgroundApi]}
-          value={t(`playground.apis.${playgroundApi}`)}
-          onOptionSelect={(_, data) => data.optionValue !== undefined && changeContext(() => setPlaygroundApi(data.optionValue as PlaygroundApi))}
-        >
-          {playgroundApis.map(value => <Option key={value} value={value}>{t(`playground.apis.${value}`)}</Option>)}
-        </Dropdown>
-      </Field>
-      <Field label={t('playground.model')}>
-        <Combobox value={modelQuery ?? selectedModel?.display_name ?? ''} selectedOptions={selectedModel ? [selectedModel.id] : []} placeholder={t('playground.modelPlaceholder')} onChange={event => setModelQuery(event.target.value)} onOptionSelect={(_, data) => {
-          if (!data.optionValue) return;
-          changeContext(() => {
-            setPublicModelId(data.optionValue!);
-            setModelQuery(null);
-            setMessages([]);
-            editDialog.close();
-          });
-        }} onOpenChange={(_, data) => setModelQuery(data.open ? '' : null)}>
-          {matchingModels.map(model => <Option key={model.id} value={model.id} text={model.display_name}><div className="min-w-0 grid gap-1"><div className="truncate leading-[var(--lineHeightBase300)]">{model.display_name}</div><div className="text-fui-fg2 truncate font-mono">{model.id}</div></div></Option>)}
-        </Combobox>
-      </Field>
-      {selectedModel && <ModelInfoBadges cap={cap} catalog={catalog} model={selectedModel} />}
-    </SettingsSection>
-    <SettingsSection title={t('playground.settings.generation')}>
-      <Field label={t('playground.generation.reasoningEffort')}>
-        <Combobox freeform placeholder={t('playground.generation.upstreamDefault')} value={reasoningEffort} onChange={event => setReasoningEffort(event.target.value)} onOptionSelect={(_, data) => setReasoningEffort(data.optionText ?? '')}>
-          {effortOptions.map(effort => <Option key={effort}>{effort}</Option>)}
-        </Combobox>
-      </Field>
-    </SettingsSection>
-    <SettingsSection title={t('playground.settings.customJson')}>
-      <Field validationState={customError ? 'error' : 'none'} validationMessage={customError ?? undefined} hint={t('playground.customJsonHint')}>
-        <Textarea aria-label={t('playground.settings.customJson')} className="font-mono" rows={9} value={customDraft} onChange={(_, data) => {
-          setCustomDraft(data.value);
-          setCustomError(null);
-        }} />
-      </Field>
-    </SettingsSection>
-  </ScrollArea>;
+  const settingsContent = (
+    <PlaygroundSettings
+      cap={cap}
+      catalog={catalog}
+      customDraft={customDraft}
+      customError={customError}
+      effortOptions={effortOptions}
+      keyId={keyId}
+      matchingModels={matchingModels}
+      modelQuery={modelQuery}
+      onApiChange={handleApiChange}
+      onCustomDraftChange={handleCustomDraftChange}
+      onKeyChange={handleKeyChange}
+      onModelQueryChange={setModelQuery}
+      onModelSelect={handleModelSelect}
+      onReasoningEffortChange={setReasoningEffort}
+      playgroundApi={playgroundApi}
+      reasoningEffort={reasoningEffort}
+      selectedKey={selectedKey}
+      selectedModel={selectedModel}
+      sortedKeys={sortedKeys}
+    />
+  );
 
   return (
     <>
@@ -445,24 +626,20 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
                 : null}
             <div className="mt-auto grid gap-3">
               {messages.map(message => (
-                <div key={message.id} className={`flex min-w-0 ${message.role === 'user' ? 'justify-end' : 'justify-start'} ${s.messageRow}`}>
-                  <div className="max-w-[78%] min-w-0">
-                    <PlaygroundMessageBubble role={message.role}>
-                      {message.imageUrl && <a className={`block text-fui-base200 break-all mb-2 ${message.role === 'user' ? 'text-inherit' : 'text-fui-fg2'}`} href={message.imageUrl} target="_blank" rel="noopener noreferrer">{message.imageUrl}</a>}
-                      {message.role === 'assistant'
-                        ? <PlaygroundMarkdown content={message.text} streaming={sending && message.id === lastMessageId} />
-                        : <span className="whitespace-pre-wrap break-words">{message.text}</span>}
-                    </PlaygroundMessageBubble>
-                    <div className={`playground-message-actions flex justify-end gap-1 mt-1 ${s.messageActions}`}>
-                      <TooltipIconButton className={s.brandIconAction} label={t('playground.actions.edit')} icon={<EditRegular />} onClick={() => beginEdit(message)} />
-                      <TooltipIconButton className={s.brandIconAction} label={t('playground.actions.delete')} icon={<DeleteRegular />} onClick={() => removeMessage(message.id)} />
-                    </div>
-                  </div>
-                </div>
+                <PlaygroundMessageRow
+                  key={message.id}
+                  brandIconActionClassName={s.brandIconAction}
+                  message={message}
+                  messageActionsClassName={s.messageActions}
+                  messageRowClassName={s.messageRow}
+                  onDelete={removeMessage}
+                  onEdit={beginEdit}
+                  streaming={sending && message.role === 'assistant' && message.id === lastMessageId}
+                />
               ))}
             </div>
           </ScrollArea>
-          <PlaygroundComposer
+          <MemoPlaygroundComposer
             canSend={sendTarget !== null}
             cancelLabel={t('ui.cancel')}
             draft={draft}
@@ -481,12 +658,9 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
             onDraftChange={setDraft}
             onImageUrlChange={setImageUrl}
             onNewTopic={clearMessages}
-            onSend={() => void send()}
+            onSend={handleSend}
             onStop={stop}
-            onToggleImage={() => {
-              if (showImage) setImageUrl('');
-              setShowImage(value => !value);
-            }}
+            onToggleImage={handleToggleImage}
           />
         </div>
 
@@ -501,7 +675,7 @@ export default function DashboardPlayground({ loaderData }: Route.ComponentProps
         imageEnabled={imageEnabled}
         message={editDialog.invocation.value}
         open={editDialog.isOpen}
-        onOpenChange={open => { if (!open) editDialog.close(); }}
+        onOpenChange={open => { if (!open) closeEditDialog(); }}
         onSave={draft => saveEdit(editDialog.invocation!.value.id, draft)}
       />}
     </>

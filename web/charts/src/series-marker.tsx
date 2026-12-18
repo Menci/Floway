@@ -1,6 +1,4 @@
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { mergeClasses } = fluentComponents;
+import { mergeClasses } from '@floway-dev/web-winui';
 
 // WinUI ships no chart control, so 10px is ours, taken under Fluent's own 12px
 // swatch, which reads heavy beside the 11-12px text it stands next to.

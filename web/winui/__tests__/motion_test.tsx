@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { StrictMode, useCallback, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { fluentComponents } from '../src/fluent';
+import { Button, Input, Popover, PopoverSurface, PopoverTrigger } from '../src/fluent';
 import { NavSelectionIndicator } from '../src/winui/nav-selection-indicator';
 import { renderInApp } from './testing/render';
 import { stubMatchMedia } from '@floway-dev/web-lib/testing';
@@ -119,8 +119,6 @@ describe('nav selection indicator', () => {
 
 describe('winui popover surface reachability', () => {
   stubMatchMedia(() => false);
-
-  const { Button, Input, Popover, PopoverSurface, PopoverTrigger } = fluentComponents;
 
   // happy-dom lays nothing out, and tabster treats a body that measures zero as
   // hidden -- the same answer it gives inside a hidden iframe -- so nothing is

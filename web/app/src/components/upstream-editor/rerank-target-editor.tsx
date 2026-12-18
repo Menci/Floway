@@ -2,9 +2,7 @@ import { useTranslation } from '../../i18n/translation';
 import { DEFAULT_RERANK_PATHS, type RerankProtocol } from '@floway-dev/protocols/rerank';
 import type { RerankTarget } from '@floway-dev/upstream-shared';
 import { Dropdown, Input, TWO_COLUMN_FORM_CLASS } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Field, Option } = fluentComponents;
+import { Field, Option } from '@floway-dev/web-winui';
 
 const RERANK_PROTOCOLS: readonly RerankProtocol[] = [
   'cohere-v1',

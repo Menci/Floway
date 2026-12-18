@@ -101,4 +101,18 @@ describe('dump subscription key switch', () => {
     expect(screen.getAllByText('/v1/key-a-2')).toHaveLength(1);
     expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['/v1/key-a-2', '/v1/key-a-1']);
   });
+
+  it('caps the SSE records buffer at 2,000 entries by evicting the oldest records', () => {
+    const seed = Array.from({ length: 2_000 }, (_, i) => record(`key-a-${String(2_000 - i).padStart(4, '0')}`));
+    renderSubscription('key-a', seed);
+    const live = stream.liveSource();
+    live.emit('appended', JSON.stringify(record('key-a-2001')));
+    live.emit('appended', JSON.stringify(record('key-a-2002')));
+
+    const items = screen.getAllByRole('listitem');
+    expect(items).toHaveLength(2_000);
+    expect(items[0]?.textContent).toBe('/v1/key-a-2002');
+    expect(items[1]?.textContent).toBe('/v1/key-a-2001');
+    expect(items.at(-1)?.textContent).toBe('/v1/key-a-0003');
+  });
 });

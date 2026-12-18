@@ -13,9 +13,7 @@ import {
 } from '@floway-dev/upstream-web';
 import { callApi } from '@floway-dev/web-lib';
 import { OutcomeMessageBar } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Spinner } = fluentComponents;
+import { Button, Spinner } from '@floway-dev/web-winui';
 
 export function ChatGPTConfig({
   buildPreviewRecord,

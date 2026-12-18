@@ -1,9 +1,7 @@
 import type { DragEventHandler, ReactNode } from 'react';
 
 import { TIGHT_STACK_CLASS } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text, makeStyles, mergeClasses } = fluentComponents;
+import { Text, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 // Full-bleed interactive secondary dropzone band seated directly inside an
 // OperationSurface: shares the secondary card fill and 1px top card stroke

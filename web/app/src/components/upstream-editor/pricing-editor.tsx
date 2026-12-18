@@ -23,9 +23,14 @@ import {
 import { type BillingMetric, type ModelPricing, type ModelPricingIssue, PRICING_AXES } from '@floway-dev/pricing';
 import type { ModelKind } from '@floway-dev/upstream-shared';
 import { EmptyState, Dropdown, Input, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS, OutcomeMessageBar, SectionHeader, TooltipIconButton, TruncationTooltip } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Field, List, ListItem, Option, Text } = fluentComponents;
+import {
+  Button,
+  Field,
+  List,
+  ListItem,
+  Option,
+  Text,
+} from '@floway-dev/web-winui';
 
 // Rates stay raw text: parsing to a number here would round sub-cent rates
 // before they ever reached the protocol.

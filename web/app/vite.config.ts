@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { isBuiltin } from 'node:module';
 import { resolve } from 'node:path';
 
@@ -39,17 +38,7 @@ const virtualStylesheets = {
   'virtual:floway-winui.css': { exportName: 'winuiCss', module: './src/winui.css.ts' },
 } as const;
 
-// `?url` is a build-time contract: `vite:css` turns it into an emitted asset
-// only while bundling, and both the asset and the CSS plugins skip the query
-// otherwise. The dev server therefore serves the URL form from a path of this
-// plugin's own, so that the document carries the same `<link>` in the same
-// place in both modes rather than a style element in one and a link in the
-// other.
-const DEV_STYLESHEET_PATH = '/@floway/stylesheet/';
-
 const typescriptStylesheets = (): Plugin => {
-  const rendered = new Map<string, string>();
-
   const specifierOf = (id: string) => (id.startsWith('\0') ? id.slice(1) : id).split('?', 1)[0]!;
   const sourceOf = (id: string): { exportName: string; module: string } | undefined =>
     virtualStylesheets[specifierOf(id) as keyof typeof virtualStylesheets];
@@ -58,7 +47,7 @@ const typescriptStylesheets = (): Plugin => {
     name: 'floway-typescript-stylesheets',
     resolveId(id) {
       // The resolved id keeps whatever query it arrived with, so `vite:css`
-      // still sees `?url` and `?inline` on an id that ends in `.css`.
+      // still sees `?inline` on an id that ends in `.css`.
       return sourceOf(id) ? `\0${id.startsWith('\0') ? id.slice(1) : id}` : undefined;
     },
     async load(id) {
@@ -72,29 +61,34 @@ const typescriptStylesheets = (): Plugin => {
       // watcher treat them as inputs.
       this.addWatchFile(entry);
       for (const file of dependencies) this.addWatchFile(file);
-      const css = module[source.exportName]!;
-      if (this.environment.mode !== 'dev' || !/[?&]url\b/.test(id)) return css;
-      const specifier = specifierOf(id);
-      rendered.set(specifier, css);
-      // The query is what makes an edit visible: the module reloads, the element
-      // re-renders with a new href, and the browser fetches the sheet again
-      // instead of answering from its own cache. It is a hash of the sheet
-      // rather than a clock, because the document is rendered twice -- once to
-      // prerender and once to hydrate -- and a clock reads differently each
-      // time, which is a hydration mismatch on an element React owns.
-      const version = createHash('sha256').update(css).digest('hex').slice(0, 8);
-      return `export default ${JSON.stringify(`${DEV_STYLESHEET_PATH}${specifier}?v=${version}`)}`;
-    },
-    configureServer(server) {
-      server.middlewares.use(DEV_STYLESHEET_PATH, (request, response, next) => {
-        const css = rendered.get(decodeURIComponent(request.url!.slice(1).split('?', 1)[0]!));
-        if (css === undefined) return next();
-        response.setHeader('content-type', 'text/css');
-        response.end(css);
-      });
+      return module[source.exportName]!;
     },
   };
 };
+
+// `monaco-editor/esm/vs/internal/common/workers.js` executes 74 bare
+// side-effect imports of every editor contrib (including diff, multi-diff,
+// inline-completions, semantic tokens, snippet controller, unicode highlighter,
+// color picker, etc.) before exporting `createWebWorker`. `monaco-yaml` imports
+// `createWebWorker` from `monaco-editor/esm/vs/editor/editor.api.js`, which
+// reaches `workers.js` via `editor.worker.js` and drags ~1.18 MiB of unused
+// editor contribs and 88 KiB of CSS into the bundle even when the app imports
+// `editor.api` + curated contribs explicitly in `web/ui/src/monaco.ts`.
+// https://github.com/microsoft/monaco-editor/blob/v0.58.0/out/monaco-editor/esm/vs/internal/common/workers.js
+const MONACO_WORKERS_SUFFIX = '/monaco-editor/esm/vs/internal/common/workers.js';
+const MONACO_BARE_CONTRIB_IMPORT_RE = /^import '\.\.\/\.\.\/[^']+';\r?\n/gm;
+
+const monacoSlimWorkers = (): Plugin => ({
+  name: 'floway-monaco-slim-workers',
+  enforce: 'pre',
+  transform(code, id) {
+    const path = id.split('?', 1)[0]!.replaceAll('\\', '/');
+    if (!path.endsWith(MONACO_WORKERS_SUFFIX)) return;
+    const stripped = code.replace(MONACO_BARE_CONTRIB_IMPORT_RE, '');
+    if (stripped === code) return;
+    return { code: stripped, map: null };
+  },
+});
 
 // Prism ships its language components as scripts that mutate a global `Prism`
 // rather than as modules. Prepending the import supplies that required binding:
@@ -226,6 +220,40 @@ const browserBundleAssertions = (): Plugin => ({
       throw new Error(`Monaco is preloaded by the application shell: ${preloadedMonaco.map(chunk => chunk.fileName).join(', ')}`);
     }
     if (monacoChunks.length === 0) throw new Error('The client build contains no lazy Monaco chunk');
+
+    const bootForbiddenModules = [
+      { label: 'charts', pattern: /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?@fluentui\/react-charts\//u },
+      { label: 'react-hook-form', pattern: /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?react-hook-form\//u },
+      { label: 'zod', pattern: /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?zod\//u },
+      { label: 'react-markdown', pattern: /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?react-markdown\//u },
+      { label: 'prismjs', pattern: /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?prismjs\//u },
+      { label: 'dashboard Fluent controls', pattern: /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?@fluentui\/react-(?:table|nav|drawer|dialog|menu|combobox|toast|accordion|color-picker|tag-picker)\//u },
+    ];
+    const bootPaths = new Map<string, string[]>();
+    const recordBootPath = (chunk: (typeof chunks)[number], path: string[]): void => {
+      if (bootPaths.has(chunk.fileName)) return;
+      const nextPath = [...path, chunk.fileName];
+      bootPaths.set(chunk.fileName, nextPath);
+      for (const imported of chunk.imports) {
+        const importedChunk = chunksByFile.get(imported);
+        if (importedChunk) recordBootPath(importedChunk, nextPath);
+      }
+    };
+    for (const chunk of chunks) {
+      if (moduleIds(chunk).some(id => id.endsWith('/src/entry.client.tsx') || id.endsWith('/src/root.tsx') || id.endsWith('/src/routes/home.tsx'))) {
+        recordBootPath(chunk, []);
+      }
+    }
+    for (const { label, pattern } of bootForbiddenModules) {
+      const leaked = chunks.filter(chunk => bootPaths.has(chunk.fileName) && moduleIds(chunk).some(id => pattern.test(id)));
+      if (leaked.length > 0) {
+        const details = leaked.map(chunk => {
+          const path = bootPaths.get(chunk.fileName) ?? [chunk.fileName];
+          return path.join(' -> ');
+        }).join('; ');
+        throw new Error(`${label} reached the application shell or login route: ${details}`);
+      }
+    }
   },
 });
 
@@ -271,6 +299,7 @@ export default defineConfig({
     browserSafeGraph(),
     browserBundleAssertions(),
     browserCssCompatibility(),
+    monacoSlimWorkers(),
     prismComponentsEsm(),
     typescriptStylesheets(),
     reactRouter(),
@@ -335,36 +364,88 @@ export default defineConfig({
             ...sourceMapOutput,
             codeSplitting: {
               groups: [
-                // The charts are excluded because they are the one part of
-                // Fluent this app reaches without going through
-                // `@fluentui/react-components`: the two monitor routes import
-                // `@fluentui/react-charts` by name, so leaving it out of the
-                // group lets it and its d3 dependencies settle into a chunk
-                // those routes pull in, instead of riding the shell to every
-                // page. Measured against the login payload: 2298.7 -> 2111.6
-                // KiB raw, 492.8 -> 445.1 KiB brotli. The two chart routes pay
-                // 4.1 KiB brotli for the extra chunk boundary.
-                //
-                // Nothing else separates the same way while web/winui/src/fluent.ts
-                // imports the component barrel as a namespace, because that
-                // makes every package behind the barrel reachable from the
-                // root route.
-                {
-                  name: 'fluent',
-                  test: /node_modules[\\/](?:\.pnpm[\\/])?(?:@fluentui\+(?!react-charts|chart-utilities)|@griffel\+|tabster@|@fluentui[\\/](?!react-charts|chart-utilities)|@griffel[\\/]|tabster[\\/])/,
-                  priority: 30,
-                },
-                // Above the Fluent group: at a lower priority React's core,
-                // its jsx-runtime, the scheduler and react-dom are emitted
-                // into the Fluent chunk instead (read off the chunk
-                // sourcemaps), which erases the cache boundary this group
-                // exists to draw -- a Fluent bump would rehash React and the
-                // other way round. Both chunks are shell-loaded either way, so
-                // the split costs no request.
+                // Keep React's runtime in its own shell chunk so UI or app
+                // edits never invalidate React's cache entry.
                 {
                   name: 'react-runtime',
                   test: /node_modules[\\/](?:\.pnpm[\\/])?(?:react(?:-dom|-router)?@|scheduler@|react(?:-dom|-router)?[\\/]|scheduler[\\/])/,
+                  priority: 50,
+                },
+                // Keep i18next / react-i18next together in one stable boot chunk.
+                {
+                  name: 'i18n-runtime',
+                  test: /node_modules[\\/](?:\.pnpm[\\/])?(?:i18next|react-i18next|html-parse-stringify)(?:@|[\\/])/,
+                  priority: 45,
+                },
+                // Boot + login Fluent primitives (Griffel, Tabster, provider,
+                // spinner, button, card, input, field, label, text, message-bar,
+                // link, tooltip, positioning, portal, motion, utilities, theme,
+                // aria). Isolating this core keeps ~450 KiB of dashboard-only
+                // Fluent packages off the login route.
+                {
+                  name: 'fluent-core',
+                  test: /node_modules[\\/](?:\.pnpm[\\/])?(?:@griffel[+/]|tabster(?:@|[\\/])|@floating-ui[+/]|@fluentui[+/](?:react-(?:utilities|shared-contexts|theme|aria|jsx-runtime|tabster|provider|spinner|button|card|input|field|label|text|message-bar|link|tooltip|positioning|portal|motion(?:-components-preview)?)|tokens|keyboard-keys|priority-overflow))/,
                   priority: 40,
+                },
+                // Remaining Fluent v9 dashboard controls (tables, nav/overlay
+                // drawers, dialogs, menus, popovers, combobox, toast, switch,
+                // tabs, tag-picker, accordion, color-picker). Loaded only once
+                // entering `/dashboard`.
+                {
+                  name: 'fluent-dashboard',
+                  test: /node_modules[\\/](?:\.pnpm[\\/])?@fluentui[+/](?!react-charts|chart-utilities|react-icons)/,
+                  priority: 35,
+                },
+                // Charting stack (`@fluentui/react-charts` + d3). Stays off
+                // the shell and login routes, verified by browserBundleAssertions.
+                {
+                  name: 'charts',
+                  test: /node_modules[\\/](?:\.pnpm[\\/])?(?:@fluentui[+/](?:react-charts|chart-utilities)|d3-[^@/\\]+|internmap)/,
+                  priority: 32,
+                },
+                // Markdown rendering stack (`react-markdown`, GFM parse-only
+                // extensions, unified/mdast/hast/micromark, `remend`).
+                {
+                  name: 'markdown',
+                  test: /node_modules[\\/](?:\.pnpm[\\/])?(?:react-markdown|remend|unified|remark-|rehype-|mdast-|hast-|micromark|unist-|vfile|bail|trough|property-information|comma-separated-tokens|space-separated-tokens|html-url-attributes|devlop|character-entities|decode-named-character-reference|trim-lines|zwitch|longest-streak|ccount|escape-string-regexp|markdown-table)/,
+                  priority: 30,
+                },
+                // Prism core + grammars stay together in one feature chunk.
+                {
+                  name: 'prism',
+                  test: /node_modules[\\/](?:\.pnpm[\\/])?prismjs(?:@|[\\/])/,
+                  priority: 28,
+                },
+                // Form runtime (`react-hook-form` + `@hookform`). Keeping `zod`
+                // outside this group lets Rolldown keep the 63 `zod/v4/locales/*`
+                // files (~290 KiB, referenced only via `import * as zod` in lazy
+                // `host-modules`) out of form routes.
+                {
+                  name: 'forms',
+                  test: /node_modules[\\/](?:\.pnpm[\\/])?(?:react-hook-form|@hookform[+/])/,
+                  priority: 25,
+                },
+                // Pure leaf boot/runtime modules that never import the
+                // `@floway-dev/web-ui` or `@floway-dev/web-winui` barrels
+                // (whose `index.ts` namespaces are referenced by lazy
+                // `host-modules`). Grouping only leaf modules avoids
+                // Rolldown's recursive dependency walk pulling dashboard UI
+                // into the boot shell while consolidating ~15 tiny boot files.
+                {
+                  name: 'boot-runtime',
+                  test(id) {
+                    const normalized = id.replaceAll('\\', '/');
+                    if (/\/src\/(?:i18n\/)?locales\/[^/]+\.ts$/.test(normalized)) return false;
+                    return (
+                      /\/node_modules\/(?:\.pnpm\/)?(?:hono|zustand)(?:@|\/)/.test(normalized)
+                      || /\/web\/app\/src\/(?:auth\/|api\/(?:auth|auth-fetch|client|site-settings)|stores\/(?:auth-store|site-settings-store)|i18n\/(?:index|resources|translation)|components\/(?:gradient-background|language-sync|logo|sidebar\/page-labels)|routes\/(?:guards|revalidation|dashboard-context|dashboard-route-handle))\./.test(normalized)
+                      || /\/web\/i18n\/src\/(?!index\.ts$).+/.test(normalized)
+                      || normalized.includes('/web/ui/src/layout.')
+                      || normalized.includes('/web/winui/src/winui/empty-theme.')
+                      || /\/web\/ui-text-editor\/src\/(?:core\/(?:preference|markers)|adapters\/i18next|mirror|markers)\./.test(normalized)
+                    );
+                  },
+                  priority: 20,
                 },
               ],
             },

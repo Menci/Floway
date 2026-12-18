@@ -6,10 +6,7 @@
 // focus restoration and update semantics while the surface, the motion and the
 // countdown are ours. The card and the title are wrapped here too, because the
 // context carrying a toast's intent is exported by this package alone.
-//
-// This is the app's only value import of `@fluentui/react-toast`. The runtime
-// bindings still arrive as an argument, so ../fluent.ts stays the one place a
-// Fluent component surface is resolved and wrapped.
+import { Portal, useFluent, useFocusableGroup } from '@fluentui/react-components';
 import {
   ToastContainerContextProvider,
   toastContainerClassNames,
@@ -35,7 +32,7 @@ import { severityMark, winuiIntentAttribute } from './appearance';
 import { createToastPresence } from './presence';
 import { createReposition } from './reposition';
 import { wrapFluent } from './wrap';
-import type { FluentComponents, PropCarrier } from './wrap';
+import type { PropCarrier } from './wrap';
 
 type Politeness = ToastAnnounceOptions['politeness'];
 
@@ -137,8 +134,8 @@ const Countdown = ({ onTimeout, running, timeout }: CountdownProps) => (timeout 
   style={{ animationDuration: `${timeout}ms`, animationPlayState: running ? 'running' : 'paused' }}
 />);
 
-const createToastContainer = (components: FluentComponents) => {
-  const ToastPresence = createToastPresence(components);
+const createToastContainer = () => {
+  const ToastPresence = createToastPresence();
 
   const WinuiToastContainer = (props: ToastContainerProps) => {
     const state = useToastContainer_unstable(props, null);
@@ -261,9 +258,14 @@ const useTitleSeverityProps = (props: { media?: unknown }) => {
   return { ...props, media: props.media === undefined ? severityMark(intent) : props.media };
 };
 
-export const withWinuiToaster = (components: FluentComponents): FluentComponents => {
-  const { Portal, useFluent, useFocusableGroup } = components;
-  const ToastContainer = createToastContainer(components);
+export const wrapToast = <Component,>(Toast: Component): Component =>
+  wrapFluent(Toast, useCardIntentProps);
+
+export const wrapToastTitle = <Component,>(ToastTitle: Component): Component =>
+  wrapFluent(ToastTitle, useTitleSeverityProps);
+
+export const createWinuiToaster = (): React.FC<ToasterProps> => {
+  const ToastContainer = createToastContainer();
 
   interface StackProps {
     announce: ToastAnnounce;
@@ -360,7 +362,7 @@ export const withWinuiToaster = (components: FluentComponents): FluentComponents
     </div>;
   };
 
-  const WinuiToaster = (props: ToasterProps) => {
+  const WinuiToaster: React.FC<ToasterProps> = (props: ToasterProps) => {
     const {
       announce: announceProp,
       inline = false,
@@ -423,11 +425,5 @@ export const withWinuiToaster = (components: FluentComponents): FluentComponents
   };
 
   WinuiToaster.displayName = 'Toaster';
-
-  return {
-    ...components,
-    Toast: wrapFluent(components.Toast, useCardIntentProps),
-    Toaster: WinuiToaster,
-    ToastTitle: wrapFluent(components.ToastTitle, useTitleSeverityProps),
-  };
+  return WinuiToaster;
 };

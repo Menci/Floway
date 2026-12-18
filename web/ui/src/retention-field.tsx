@@ -4,20 +4,12 @@ import type { ReactNode } from 'react';
 import { useDangerTextClass } from './danger';
 import { RetentionCombobox, type RetentionComboboxValue, type RetentionPreset } from './retention-combobox';
 import type { DurationUnit } from './retention-mask';
+import type { RetentionValue } from './retention-value';
 import { SettingsCard } from './settings-card';
 import { useTranslation } from './translation';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { Text } from '@floway-dev/web-winui';
 
-const { Text } = fluentComponents;
-
-// `null` and `0` both mean "off" depending on the field; the gateway
-// distinguishes them, so the caller says which one this control emits.
-export type RetentionValue = number | null | 'invalid';
-
-export const parsedRetention = <T extends number | null>(value: T | 'invalid'): T => {
-  if (value === 'invalid') throw new TypeError('Unparseable retention reached the request body');
-  return value;
-};
+export type { RetentionValue };
 
 const comboboxValueFor = (value: RetentionValue, offValue: 0 | null): RetentionComboboxValue => {
   if (value === offValue) return 'off';

@@ -1,8 +1,6 @@
 import type { ComponentProps, CSSProperties, ReactElement, ReactNode, Ref } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Tag, makeStyles, mergeClasses } = fluentComponents;
+import { Tag, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   // Fluent sizes the chip to its content, so a long label carries the chip

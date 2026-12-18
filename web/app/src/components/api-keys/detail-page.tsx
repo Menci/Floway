@@ -49,9 +49,7 @@ import {
   useOutcomeToasts,
   type RetentionValue,
 } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Field } = fluentComponents;
+import { Button, Field } from '@floway-dev/web-winui';
 
 interface KeyFormValues {
   enabled: boolean;

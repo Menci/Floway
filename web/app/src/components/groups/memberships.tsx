@@ -5,9 +5,8 @@ import { useTranslation } from '../../i18n/translation';
 import { GroupIdentity, GroupIdentityLink } from './identity';
 import { visibleGroupCount } from './overflow';
 import { IdentityAvatar } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Popover, PopoverSurface, PopoverTrigger, Tooltip, makeStyles } = fluentComponents;
+import { Popover, PopoverSurface, PopoverTrigger, Tooltip, makeStyles } from '@floway-dev/web-winui';
+import './group-avatar.css';
 
 const useStyles = makeStyles({
   // Membership visibility must not change the column's intrinsic width and feed

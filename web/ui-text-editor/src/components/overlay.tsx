@@ -31,17 +31,18 @@ import { EditorFlyout } from './editor-flyout';
 import { UiTextEditorPortalContext } from './editor-icon-button';
 import { EditsPanel } from './edits-panel';
 import { useEditorTranslation } from './use-editor-t';
+import '../overlay.css';
 import { refreshTranslations, setLanguage, supportedLanguages, type SupportedLanguage } from '@floway-dev/web-i18n';
 import { copyToClipboard, LocalLanguageZiIcon } from '@floway-dev/web-ui';
 import {
+  Button,
+  FluentProvider,
+  Tooltip,
+  EMPTY_THEME,
   FloatingFreezeExemptContext,
-  fluentComponents,
   setFloatingSurfaceFreeze,
   setOptionTextNormalizer,
-  winuiLightTheme,
 } from '@floway-dev/web-winui';
-
-const { Button, FluentProvider, Tooltip } = fluentComponents;
 
 // Fluent v9's `elementContains` and Tabster's `getParent` walk `_virtual.parent`
 // across portals, so attaching the top-layer overlay to the clicked element or
@@ -229,7 +230,7 @@ function HighlightShape({
   );
 }
 
-export default function UiTextEditorOverlay({ theme = winuiLightTheme }: { theme?: Theme | undefined }) {
+export default function UiTextEditorOverlay({ theme = EMPTY_THEME }: { theme?: Theme | undefined }) {
   const { t, i18n } = useEditorTranslation();
   const ensureInitialized = useUiTextEditorStore(state => state.ensureInitialized);
   const entries = useUiTextEditorStore(state => state.entries);

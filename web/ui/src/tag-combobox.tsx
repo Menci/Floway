@@ -2,9 +2,14 @@ import { ChevronDown12Regular } from '@fluentui/react-icons';
 import { useState, type ReactNode } from 'react';
 
 import { listboxRenderer, LISTBOX_POSITIONING, type ListboxRenderFunction } from './fluent-form-controls';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { TagPicker, TagPickerControl, TagPickerGroup, TagPickerInput, TagPickerList, TagPickerOption } = fluentComponents;
+import {
+  TagPicker,
+  TagPickerControl,
+  TagPickerGroup,
+  TagPickerInput,
+  TagPickerList,
+  TagPickerOption,
+} from '@floway-dev/web-winui';
 
 export interface TagComboboxOption { value: string; label: string }
 

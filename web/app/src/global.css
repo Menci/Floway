@@ -3,8 +3,8 @@
 
    Order is load-bearing: the utilities come after the font so a utility can
    override a face, and before the app's own rules so those can override a
-   utility. The WinUI layer arrives later still, as the stylesheet ./root.tsx
-   links by hand, and Griffel later than that at runtime. */
+   utility. The WinUI layer follows in the same root stylesheet right after this
+   file, and Griffel arrives later than that at runtime. */
 
 /* Segoe UI Variable is the typeface Fluent's type ramp is drawn for.
    https://learn.microsoft.com/en-us/typography/font-list/segoe-ui-variable

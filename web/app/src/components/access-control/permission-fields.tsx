@@ -5,9 +5,15 @@ import type { ComponentProps, Ref } from 'react';
 import { useTranslation } from '../../i18n/translation';
 import { permissionState, permissionValueLabel } from './values';
 import type { AccessPermission, AccessValues, UpstreamEditLevel } from '@floway-dev/gateway-access-control';
-import { fluentComponents } from '@floway-dev/web-winui';
+import {
+  Label,
+  Radio,
+  RadioGroup,
+  Tooltip,
+  makeStyles,
+  tokens,
+} from '@floway-dev/web-winui';
 
-const { Label, Radio, RadioGroup, Tooltip, makeStyles, tokens } = fluentComponents;
 type Value = boolean | UpstreamEditLevel | undefined;
 type Choice = 'on' | 'off' | 'models' | 'full';
 

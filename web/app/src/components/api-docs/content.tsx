@@ -15,9 +15,7 @@ import {
 } from '@floway-dev/web-ui';
 import { CodeBlock } from '@floway-dev/web-ui/code-block';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Link,
   Table,
   TableBody,
@@ -26,7 +24,7 @@ const {
   TableHeaderCell,
   TableRow,
   Text,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 // `SECTION_STACK_CLASS` restated so it beats `Card`'s own display and gap.
 // Named apart from the exported `PANEL_STACK_CLASS`, which every other panel in

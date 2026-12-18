@@ -13,9 +13,7 @@ import {
 } from '@floway-dev/upstream-web';
 import { callApi } from '@floway-dev/web-lib';
 import { Input, OutcomeMessageBar, infoLabelSlot } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Field, Link, Spinner, Text } = fluentComponents;
+import { Button, Field, Link, Spinner, Text } from '@floway-dev/web-winui';
 
 // OAuth 2.0 device flow slow_down increases the current polling interval by five seconds.
 // https://www.rfc-editor.org/rfc/rfc8628#section-3.5

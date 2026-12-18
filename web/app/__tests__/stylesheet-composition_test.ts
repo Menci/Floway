@@ -6,7 +6,8 @@ import UnoCSS from '@unocss/postcss';
 import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 
-import { assertMonospaceCss } from '../css-compatibility';
+import { assertLegacyCss, assertMonospaceCss } from '../css-compatibility';
+import postCssConfig from '../postcss.config';
 import { criticalCss } from '../src/critical.css';
 import { winuiCss } from '../src/winui.css';
 
@@ -71,11 +72,59 @@ describe('the stylesheet layers', () => {
     expect(result.css).toContain('.mx-\\[4px\\]{');
     expect(result.css).toContain('.w-\\[min\\(320px\\,calc\\(100vw-32px\\)\\)\\]{');
     expect(result.css).toContain('.tracking-\\[0\\.25em\\]{');
-    // Comment prose from `.css.ts` modules must stay excluded.
+    // Comment prose, Griffel makeStyles values, and non-class identifiers must
+    // stay excluded by the AST class extractor.
     expect(result.css).not.toContain('shrink-to-fit');
+    expect(result.css).not.toContain('.p50{');
+    expect(result.css).not.toContain('.table{');
+    expect(result.css).not.toContain('.-border{');
+    expect(result.css).not.toContain('.\\!truncate{');
+    expect(result.css).not.toContain('--un-rotate');
+    // Direct single-declaration rules replace presetWind3's `--un-*` composites.
+    expect(result.css).toContain('.tabular-nums{font-variant-numeric:tabular-nums;}');
+    expect(result.css).toContain('.proportional-nums{font-variant-numeric:proportional-nums;}');
+    expect(result.css).toContain('.rotate-180{transform:rotate(180deg);}');
     // `.font-mono` belongs to winuiCss rather than UnoCSS.
     expect(result.css).not.toContain('.font-mono{');
     expect(() => assertMonospaceCss('global.css', result.css)).not.toThrow();
+  });
+
+  it('keeps co-located feature CSS stylesheets compliant with legacy and monospace invariants', async () => {
+    const featureCssFiles = [
+      resolve(webAppDir, 'src/components/access-control/scope-expression.css'),
+      resolve(webAppDir, 'src/components/monitoring/time-range.css'),
+      resolve(webAppDir, 'src/components/groups/group-avatar.css'),
+      resolve(webAppDir, '../ui/src/calendar-range.css'),
+      resolve(webAppDir, '../ui-text-editor/src/overlay.css'),
+    ];
+    for (const filePath of featureCssFiles) {
+      const raw = readFileSync(filePath, 'utf8');
+      const processed = await postcss(postCssConfig.plugins).process(raw, { from: filePath });
+      await assertLegacyCss(filePath, processed.css);
+      assertMonospaceCss(filePath, processed.css);
+    }
+  });
+
+  it('consolidates :root and dark-scheme custom property blocks through PostCSS without duplicating light values', async () => {
+    const processed = await postcss(postCssConfig.plugins).process(winuiCss, { from: resolve(webAppDir, 'src/winui.css.ts') });
+    await assertLegacyCss('winui.css', processed.css);
+    assertMonospaceCss('winui.css', processed.css);
+    const root = postcss.parse(processed.css);
+    let topLevelCustomPropRoots = 0;
+    let darkCustomPropRoots = 0;
+    root.each(node => {
+      if (node.type === 'rule' && node.selector.trim() === ':root') {
+        const allCustom = node.nodes.every(n => n.type === 'comment' || (n.type === 'decl' && n.prop.startsWith('--')));
+        if (allCustom) topLevelCustomPropRoots++;
+      }
+      if (node.type === 'atrule' && node.name === 'media' && node.params.includes('prefers-color-scheme: dark')) {
+        if (node.nodes?.length === 1 && node.nodes[0]?.type === 'rule' && node.nodes[0].selector.trim() === ':root') {
+          darkCustomPropRoots++;
+        }
+      }
+    });
+    expect(topLevelCustomPropRoots).toBe(1);
+    expect(darkCustomPropRoots).toBe(1);
   });
 
   it('passes assertMonospaceCss on winuiCss and rejects raw unreduced monospace rules', () => {

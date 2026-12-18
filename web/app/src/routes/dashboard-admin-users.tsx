@@ -15,12 +15,10 @@ import { UsersTable } from '../components/users/table';
 import { useTranslation } from '../i18n/translation';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard-admin-users';
-import { useDashboardOutletContext } from './dashboard';
+import { useDashboardOutletContext } from './dashboard-context';
 import { requireDashboardAdmin } from './guards';
 import { ConfirmDialog, PageHeader, EmptyStateLine, Input, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Tab, TabList, Text } = fluentComponents;
+import { Button, Tab, TabList, Text } from '@floway-dev/web-winui';
 
 // `null` is a failed fetch, not an empty deployment: a gateway always has a user.
 interface LoaderData {

@@ -3,9 +3,7 @@ import { formatSummaryMetric } from './format';
 import { metricConfig, summaryMetrics } from './metrics';
 import type { TokenSummary, UsageMetric } from './types';
 import { useLocale } from '@floway-dev/web-i18n';
-import { fluentComponents } from '@floway-dev/web-winui';
-const { Text, ToggleButton, makeStyles, mergeClasses } = fluentComponents;
-
+import { Text, ToggleButton, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 // A metric tile is one of a set, so it is styled as a WinUI ListViewItem
 // rather than as a checked ToggleButton.
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ListViewItem_themeresources.xaml#L20-L22

@@ -26,6 +26,11 @@ export const loadingCss = `
   .floway-loading-app {
     min-height: 100dvh;
   }
+  /* Keep (0, 2, 0) specificity so Griffel's (0, 1, 0) atomic Spinner rules
+     injected during hydration cannot override animation-name and reset the
+     boot spinner mid-rotation. Links follows criticalCss in root.tsx, so
+     WinUI's (0, 2, 0) progress.css.ts rules still win by source order once
+     the unified stylesheet loads. */
   .floway-loading .fui-Spinner {
     align-items: center;
     display: flex;

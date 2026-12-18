@@ -4,9 +4,7 @@ import { useTranslation } from '../../i18n/translation';
 import { MonitoringGroupByField, type MonitoringDimension } from '../monitoring/dimension-controls';
 import type { UsageGroupBy } from './types';
 import { CONTROL_ROW_CLASS } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Tooltip } = fluentComponents;
+import { Button, Tooltip } from '@floway-dev/web-winui';
 
 export function UsageGrouping({ disabled, dimensions, groupBy, onChange }: {
   disabled: boolean;

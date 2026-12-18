@@ -18,9 +18,7 @@ import {
 import { useLocale } from '@floway-dev/web-i18n';
 import { useNow } from '@floway-dev/web-lib';
 import { ProgressRing } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text, Tooltip, makeStyles, mergeClasses } = fluentComponents;
+import { Text, Tooltip, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   // The reading and the window it covers are two steps of the same line, and

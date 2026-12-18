@@ -2,9 +2,7 @@ import { useId, type ReactNode } from 'react';
 
 import { monitoringDimensionExcludedByGroup } from './filter-state';
 import { Dropdown, MultiselectCombobox, type MultiselectOption } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Field, Option } = fluentComponents;
+import { Field, Option } from '@floway-dev/web-winui';
 
 export interface MonitoringDimension<Key extends string> {
   key: Key;

@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement, type RefCallback } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Tooltip } = fluentComponents;
+import { Tooltip } from '@floway-dev/web-winui';
 
 // `scrollWidth` and `clientWidth` are integers, so a box whose layout lands on
 // a fraction can report scrollable overflow while every glyph is painted.
@@ -34,53 +32,50 @@ const hidesContent = (node: HTMLElement, content: string) =>
  * clip reports no overflow and the tooltip never appears.
  */
 export const useTruncation = (content: string, relationship: 'description' | 'label') => {
-  const [truncated, setTruncated] = useState(false);
   const [visible, setVisible] = useState(false);
   const nodeRef = useRef<HTMLElement | null>(null);
-  const contentRef = useRef(content);
 
-  const measure = useCallback(() => {
-    const node = nodeRef.current;
-    if (!node) return;
-    const hides = hidesContent(node, contentRef.current);
-    setTruncated(hides);
-    // A trigger that grows while its tooltip is open now shows the string
-    // itself, and the tooltip has become the repetition it exists to avoid.
-    if (!hides) setVisible(false);
-  }, []);
-
-  // A resize is the element's own; a text swap that keeps the box changes no
-  // size at all, and a webfont arriving after first paint re-measures every
-  // glyph. None of the three is observable through the other two.
   const measureRef = useCallback<RefCallback<HTMLElement>>(node => {
     nodeRef.current = node;
-    if (!node) return;
-    measure();
-    const resizeObserver = new ResizeObserver(measure);
-    resizeObserver.observe(node);
-    const mutationObserver = new MutationObserver(measure);
-    mutationObserver.observe(node, { characterData: true, childList: true, subtree: true });
     return () => {
-      resizeObserver.disconnect();
-      mutationObserver.disconnect();
       nodeRef.current = null;
     };
-  }, [measure]);
+  }, []);
 
+  // Only watch for layout or text changes while the tooltip is open, so closed
+  // triggers pay no ResizeObserver, MutationObserver, or layout-reflow cost.
   useEffect(() => {
-    contentRef.current = content;
-    measure();
-  }, [content, measure]);
-
-  useEffect(() => {
-    let mounted = true;
-    void document.fonts.ready.then(() => {
-      if (mounted) measure();
+    if (!visible) return;
+    const node = nodeRef.current;
+    if (!node) return;
+    let active = true;
+    const closeIfFits = () => {
+      const current = nodeRef.current;
+      if (!current || !hidesContent(current, content)) setVisible(false);
+    };
+    const resizeObserver = new ResizeObserver(closeIfFits);
+    resizeObserver.observe(node);
+    const mutationObserver = new MutationObserver(closeIfFits);
+    mutationObserver.observe(node, { characterData: true, childList: true, subtree: true });
+    // Re-check after a prop change to `content` that does not mutate `node`.
+    void Promise.resolve().then(() => {
+      if (active) closeIfFits();
     });
     return () => {
-      mounted = false;
+      active = false;
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
     };
-  }, [measure]);
+  }, [content, visible]);
+
+  const onVisibleChange = useCallback((_: unknown, data: { visible: boolean }) => {
+    if (!data.visible) {
+      setVisible(false);
+      return;
+    }
+    const node = nodeRef.current;
+    setVisible(node !== null && hidesContent(node, content));
+  }, [content]);
 
   // Fluent owns the delays and the pointer and focus handling; what it asks for
   // is answered here, so a request to open on a trigger that hides nothing
@@ -92,7 +87,7 @@ export const useTruncation = (content: string, relationship: 'description' | 'la
       content,
       relationship,
       visible,
-      onVisibleChange: (_: unknown, data: { visible: boolean }) => setVisible(data.visible && truncated),
+      onVisibleChange,
     },
   };
 };

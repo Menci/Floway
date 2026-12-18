@@ -1,11 +1,9 @@
 import { fireEvent } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { fluentComponents } from '../src/fluent';
+import { Checkbox } from '../src/fluent';
 import { winuiCheckedAttribute } from '../src/winui/appearance';
 import { renderInApp } from './testing/render';
-
-const { Checkbox } = fluentComponents;
 
 describe('the checked axis the WinUI rules read', () => {
   // The WinUI mixed rules cannot read :indeterminate, because the browser clears

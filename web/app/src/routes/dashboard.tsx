@@ -7,7 +7,6 @@ import {
   useMatches,
   useNavigationType,
   useOutlet,
-  useOutletContext,
 } from 'react-router';
 
 import type { AuthUser } from '../api/auth';
@@ -19,6 +18,7 @@ import { ensureWebPluginsSynced } from '../plugins/loader';
 import '../upstreams';
 import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard';
+import type { DashboardOutletContext } from './dashboard-context';
 import { isDashboardWorkspaceHandle, readDashboardSubpageRoot } from './dashboard-route-handle';
 import { requireDashboardSession } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
@@ -32,9 +32,14 @@ import {
   type PageHeaderHost,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents, PAGE_ENTER_EASING, PAGE_ENTER_MS, PAGE_ENTER_OFFSET_PX } from '@floway-dev/web-winui';
-
-const { Button, DrawerBody, OverlayDrawer } = fluentComponents;
+import {
+  Button,
+  DrawerBody,
+  OverlayDrawer,
+  PAGE_ENTER_EASING,
+  PAGE_ENTER_MS,
+  PAGE_ENTER_OFFSET_PX,
+} from '@floway-dev/web-winui';
 
 const subpageDepth = (pathname: string, rootPath: string): number => {
   const normalizedRoot = rootPath.replace(/\/+$/, '');
@@ -63,17 +68,15 @@ export const resolveDashboardTransition = ({
   return 'entrance';
 };
 
-export interface DashboardOutletContext {
-  user: AuthUser;
-}
-
 export async function clientLoader() {
   requireDashboardSession();
+  const pluginsPromise = ensureWebPluginsSynced();
   const user = await useAuthStore.getState().refresh();
   if (user) {
-    await ensureWebPluginsSynced();
+    await pluginsPromise;
     return null;
   }
+  pluginsPromise.catch(() => {});
   const error = useAuthStore.getState().error;
   if (error) throw new Error(error.message, { cause: error });
   throw redirect('/');
@@ -170,7 +173,7 @@ function DashboardShell({ user }: { user: AuthUser }) {
     <OutcomeToastProvider>
       <PageHeaderHostContext.Provider value={headerHostContext}>
         <a
-          className="fixed left-3 top-3 z-[100000] -translate-y-20 rounded-md bg-fui-bg1 px-3 py-2 text-fui-fg1 shadow-lg focus:translate-y-0"
+          className="fixed left-3 top-3 z-[100000] [transform:translateY(-5rem)] rounded-md bg-fui-bg1 px-3 py-2 text-fui-fg1 [box-shadow:0_10px_15px_-3px_rgba(0,0,0,0.1),0_4px_6px_-4px_rgba(0,0,0,0.1)] focus:[transform:translateY(0)]"
           href="#dashboard-main"
         >
           {t('app.navigation.skip')}
@@ -227,8 +230,6 @@ function DashboardShell({ user }: { user: AuthUser }) {
     </OutcomeToastProvider>
   );
 }
-
-export const useDashboardOutletContext = (): DashboardOutletContext => useOutletContext<DashboardOutletContext>();
 
 function DashboardPageScroller({ children, workspace }: { children: ReactNode; workspace: boolean }) {
   const location = useLocation();

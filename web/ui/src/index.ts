@@ -1,7 +1,6 @@
 export { avatarColorForHue } from './avatar-hue';
 export { BackNavigationButton } from './back-navigation-button';
 export { useBadgeHue } from './badge-hue';
-export { CalendarRange, type CalendarRangeSelection } from './calendar-range';
 export { Chip } from './chip';
 export { ChoiceGroup } from './choice-group';
 export { ConfirmDialog } from './confirm-dialog';
@@ -16,11 +15,11 @@ export {
   Checkbox,
   Combobox,
   Dropdown,
-  Input,
   LISTBOX_POSITIONING,
   Switch,
   Textarea,
 } from './fluent-form-controls';
+export { Input } from './input';
 export { HttpMethodBadge, HttpStatusBadge } from './http-badge';
 export { IdentityAvatar } from './identity-avatar';
 export { infoLabelSlot } from './info-label';
@@ -58,7 +57,6 @@ export {
 } from './page-header';
 export { Panel, PANEL_BAND_CLASS, PANEL_INSET_CLASS } from './panel';
 export { ProgressRing } from './progress-ring';
-export { RegexInput, type RegexInputProps } from './regex-input';
 export {
   moveItem,
   ReorderHandle,
@@ -80,16 +78,16 @@ export {
 export {
   RetentionDurationControl,
   RetentionField,
-  parsedRetention,
-  type RetentionValue,
 } from './retention-field';
 export {
-  MaskedRetention,
-  durationPartsForSeconds,
-  type DurationUnit,
-  type FormatDuration,
-  type MaskedRetentionOptions,
-  type MaskedRetentionValue,
+  parsedRetention,
+  type RetentionValue,
+} from './retention-value';
+export type {
+  DurationUnit,
+  FormatDuration,
+  MaskedRetentionOptions,
+  MaskedRetentionValue,
 } from './retention-mask';
 export { RouteLink, useRouteAddress } from './route-link';
 export { RouteMenuItem } from './route-menu-item';

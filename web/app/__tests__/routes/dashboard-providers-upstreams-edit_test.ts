@@ -1,6 +1,11 @@
+import { createElement, Suspense } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { FormProvider, useForm } from 'react-hook-form';
 import { beforeEach, expect, test, vi } from 'vitest';
 
+import { i18nReady } from '../../src/i18n';
 import { clientLoader } from '../../src/routes/dashboard-providers-upstreams-edit';
+import { upstreamWebRegistry } from '../../src/upstreams';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), listModels: vi.fn(), loadAux: vi.fn() }));
 
@@ -38,4 +43,34 @@ test('opening a saved upstream reads cached model rows without fetching models',
   expect(loaded.discovered?.map(model => model.upstreamModelId)).toEqual(['cached-model']);
   expect(mocks.get).toHaveBeenCalledTimes(1);
   expect(mocks.listModels).not.toHaveBeenCalled();
+});
+
+test('clientLoader preloads the built-in upstream editor section so initial render does not suspend', async () => {
+  await i18nReady;
+  mocks.get.mockResolvedValue({
+    data: {
+      id: 'up_custom',
+      kind: 'custom',
+      editLevel: 'full',
+      modelsCache: { fetchedAt: 100, lastError: null, modelCount: 0 },
+      cachedModels: [],
+    }, error: null,
+  });
+
+  await clientLoader({ params: { id: 'up_custom' } } as Parameters<typeof clientLoader>[0]);
+  const ApiPaths = upstreamWebRegistry.get('custom').ApiPathsSection!;
+  const Harness = () => {
+    const form = useForm<Record<string, unknown>>({ defaultValues: { config: { endpoints: {}, pathOverrides: {} } } });
+    return createElement(FormProvider, { ...form, children: createElement(ApiPaths, { readOnly: true }) });
+  };
+  // Rendering the preloaded section inside Suspense must not suspend on first
+  // paint (which would emit the fallback spinner instead of the section UI).
+  const html = renderToStaticMarkup(
+    createElement(
+      Suspense,
+      { fallback: createElement('div', null, 'FALLBACK_SPINNER') },
+      createElement(Harness),
+    ),
+  );
+  expect(html).not.toContain('FALLBACK_SPINNER');
 });

@@ -1,9 +1,7 @@
 import { createContext, useCallback, useContext, useId, useMemo, useRef } from 'react';
 import type { PropsWithChildren } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Spinner, Toast, Toaster, ToastTitle, useToastController } = fluentComponents;
+import { Spinner, Toast, Toaster, ToastTitle, useToastController } from '@floway-dev/web-winui';
 
 const TOAST_DISMISS_MS = 3000;
 const ERROR_TOAST_DISMISS_MS = 5000;

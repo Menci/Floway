@@ -3,7 +3,6 @@ import { avatarCss } from './controls/avatar.css';
 import { badgeTagCss } from './controls/badge-tag.css';
 import { breadcrumbCss } from './controls/breadcrumb.css';
 import { buttonCss } from './controls/button.css';
-import { calendarRangeCss } from './controls/calendar-range.css';
 import { cardCss } from './controls/card.css';
 import { choiceCss } from './controls/choice.css';
 import { colorPickerCss } from './controls/color-picker.css';
@@ -33,10 +32,12 @@ import { tooltipCss } from './controls/tooltip.css';
 import { focusRectCss } from './focus-rect.css';
 import { pageTransitionCss } from './page-transition.css';
 import { winuiResetCss } from './reset.css';
+import { fluentThemeCss } from './theme-css';
 import { winuiTokenCss } from './tokens';
 
 export const winuiCss = [
   winuiResetCss,
+  fluentThemeCss,
   winuiTokenCss,
   pageTransitionCss,
   focusRectCss,
@@ -46,7 +47,6 @@ export const winuiCss = [
   breadcrumbCss,
   buttonCss,
   cardCss,
-  calendarRangeCss,
   choiceCss,
   colorPickerCss,
   dialogCss,

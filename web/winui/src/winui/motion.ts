@@ -145,3 +145,16 @@ export const SLIDE_ENTER_EASING = 'cubic-bezier(0.1, 0.9, 0.2, 1)';
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/dxaml/lib/FlyoutBase_partial.cpp#L64-L68
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/dxaml/lib/FlyoutBase_partial.cpp#L2028-L2050
 export const FLYOUT_ENTRANCE_OFFSET_PX = 50;
+
+// The leave-leg animation names that own how long each outgoing frame stays
+// mounted: web/app/src/components/page-frames.tsx drops a leaving frame when
+// its own leave animation finishes.
+export const PAGE_LEAVE_ANIMATION = 'floway-page-leave';
+export const SLIDE_FORWARD_LEAVE_ANIMATION = 'floway-slide-forward-leave';
+export const SLIDE_BACK_LEAVE_ANIMATION = 'floway-slide-back-leave';
+
+export const PAGE_LEAVE_ANIMATIONS: ReadonlySet<string> = new Set([
+  PAGE_LEAVE_ANIMATION,
+  SLIDE_FORWARD_LEAVE_ANIMATION,
+  SLIDE_BACK_LEAVE_ANIMATION,
+]);

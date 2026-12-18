@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react';
 
 import { SeriesMarker } from './series-marker';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { Text } from '@floway-dev/web-winui';
 
-const { Text } = fluentComponents;
 // Header matches the axis labels' Caption size and the value rows sit under it,
 // against the ramp's leadings — so neither pair is one WinUI's ramp states.
 const headerTextStyle = { fontSize: '12px', lineHeight: '16px' } as const;

@@ -6,6 +6,7 @@
 // forbids `as`, so a presence component reaches it through the slot's render
 // function rather than by being named.
 // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-motion/library/src/slots/presenceMotionSlot.tsx#L13-L19
+import { createPresenceComponent } from '@fluentui/react-components';
 import * as React from 'react';
 
 import {
@@ -29,7 +30,7 @@ import {
   POP_IN_OFFSET_PX,
 } from './motion';
 import { wrapFluent } from './wrap';
-import type { FluentComponents, PropCarrier } from './wrap';
+import type { PropCarrier } from './wrap';
 
 interface MotionSlotProps { children?: unknown; visible?: boolean }
 
@@ -48,6 +49,11 @@ const motionSlot = <Component>(component: Component, slot: string, ours: PropCar
     ...props,
     [slot]: resolveMotionSlot(ours, props[slot] as PropCarrier | null | undefined),
   }));
+
+const runMotion = <Component>(component: Component, slot: string, Motion: React.ElementType): Component =>
+  motionSlot(component, slot, {
+    children: (_: unknown, motionProps: MotionSlotProps) => React.createElement(Motion, motionProps),
+  });
 
 // Filled in both directions: several opacity legs finish well before the
 // transform they accompany, and their final value has to hold until the whole
@@ -77,7 +83,7 @@ const closedDrawerTransform = ({ dir, position }: DrawerMotionParams): string =>
 // and the departure is that fade alone, with nothing to move a dismissed card
 // across the stack it is leaving. The offset is stated on the horizontal because
 // that is where the platform's own default puts it.
-export const createToastPresence = (components: FluentComponents) => components.createPresenceComponent({
+export const createToastPresence = () => createPresenceComponent({
   enter: [
     {
       keyframes: [{ transform: `translateX(${POP_IN_OFFSET_PX}px)` }, { transform: 'none' }],
@@ -107,7 +113,7 @@ export const createToastPresence = (components: FluentComponents) => components.
 // https://github.com/microsoft/fluentui/blob/a4b871ca80c1f16f35ab4229def4fe02be7f30ea/packages/react-components/react-popover/library/src/components/Popover/renderPopover.tsx#L14-L21
 // https://github.com/microsoft/fluentui/blob/a4b871ca80c1f16f35ab4229def4fe02be7f30ea/packages/react-components/react-popover/library/src/components/Popover/usePopover.ts#L161-L183
 // https://github.com/microsoft/fluentui/blob/a4b871ca80c1f16f35ab4229def4fe02be7f30ea/packages/react-components/react-context-selector/src/createContext.ts#L20-L32
-const PopoverSurfaceOpen = React.createContext<boolean | undefined>(undefined);
+const PopoverSurfaceOpen = /*#__PURE__*/ React.createContext<boolean | undefined>(undefined);
 
 // A dismissed surface still paints its exit motion for another frame or two,
 // and leaves the accessibility tree at the dismissal rather than at the unmount
@@ -121,10 +127,10 @@ const useDismissedSurface = (props: PropCarrier) => dismissedSurfaceProps(React.
 // Only the complete attached flyout enters; its descendants remain static.
 // https://github.com/microsoft/fluentui/blob/a4b871ca80c1f16f35ab4229def4fe02be7f30ea/packages/react-components/react-popover/library/src/components/Popover/PopoverSurfaceMotion.ts#L18-L34
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/dxaml/lib/FlyoutBase_partial.cpp#L2028-L2050
-export const createFlyoutPresence = (components: FluentComponents) => components.createPresenceComponent({
+export const createFlyoutPresence = () => createPresenceComponent({
   enter: [
     {
-      keyframes: [{ translate: `calc(var(--fui-positioning-slide-direction-x, 0px) * ${  FLYOUT_ENTRANCE_OFFSET_PX  }) calc(var(--fui-positioning-slide-direction-y, 0px) * ${  FLYOUT_ENTRANCE_OFFSET_PX  })` }, { translate: '0px 0px' }],
+      keyframes: [{ translate: `calc(var(--fui-positioning-slide-direction-x, 0px) * ${FLYOUT_ENTRANCE_OFFSET_PX}) calc(var(--fui-positioning-slide-direction-y, 0px) * ${FLYOUT_ENTRANCE_OFFSET_PX})` }, { translate: '0px 0px' }],
       duration: POPUP_SLIDE_MS,
       easing: POPUP_SLIDE_EASING,
       composite: 'accumulate',
@@ -135,13 +141,31 @@ export const createFlyoutPresence = (components: FluentComponents) => components
   exit: { keyframes: [{ opacity: 1 }, { opacity: 0 }], duration: POPUP_HIDE_MS, easing: 'linear', fill: 'both' },
 });
 
-export const withWinuiMotion = (components: FluentComponents): FluentComponents => {
-  // ContentDialog settles down from 1.05 rather than growing in from below 1,
-  // and its fade is a separate, much shorter animation, so the surface is fully
-  // opaque while it is still moving; Fluent's own motion disagrees on both.
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L97-L113
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L74-L94
-  const DialogSurfaceMotion = components.createPresenceComponent({
+// WinUI's Expander slides its content region open and never touches its
+// opacity: all four expand storyboards animate ExpanderContent's Visibility
+// and TranslateY alone, and the template carries no opacity animation at all.
+// Fluent's Collapse fades the panel with the height, which takes the card's
+// own fill and stroke transparent mid-animation, so the fade atom is switched
+// off.
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/Expander/Expander.xaml#L33-L90
+// https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-accordion/library/src/components/AccordionPanel/useAccordionPanel.ts#L42-L48
+// https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-motion-components-preview/library/src/components/Collapse/Collapse.ts#L30-L48
+export const wrapAccordionPanelMotion = <Component>(component: Component): Component =>
+  motionSlot(component, 'collapseMotion', {
+    animateOpacity: false,
+    duration: EXPAND_ANIMATION_MS,
+    exitDuration: COLLAPSE_ANIMATION_MS,
+    easing: CONTROL_FAST_OUT_SLOW_IN_EASING,
+    exitEasing: CONTROL_FAST_OUT_SLOW_IN_EASING,
+  });
+
+// ContentDialog settles down from 1.05 rather than growing in from below 1,
+// and its fade is a separate, much shorter animation, so the surface is fully
+// opaque while it is still moving; Fluent's own motion disagrees on both.
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L97-L113
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L74-L94
+export const wrapDialogMotion = <Component>(component: Component): Component => {
+  const DialogSurfaceMotion = createPresenceComponent({
     enter: [
       {
         keyframes: [{ scale: 1.05 }, { scale: 1 }],
@@ -159,47 +183,71 @@ export const withWinuiMotion = (components: FluentComponents): FluentComponents 
       fadeOut,
     ],
   });
+  return runMotion(component, 'surfaceMotion', DialogSurfaceMotion);
+};
 
-  // ContentDialog gives the scale to the dialog's own background element and
-  // the opacity to LayoutRoot, which is what the dim rides, so the backdrop
-  // never moves. Fluent's default here is FadeRelaxed at durationGentle, 250ms.
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L82-L93
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L101-L112
-  // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-dialog/library/src/components/DialogBackdropMotion.ts#L1-L3
-  // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-motion-components-preview/library/src/components/Fade/Fade.ts#L46
-  // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-motion/library/src/motions/motionTokens.ts#L9
-  const DialogBackdropMotion = components.createPresenceComponent({
+// ContentDialog gives the scale to the dialog's own background element and
+// the opacity to LayoutRoot, which is what the dim rides, so the backdrop
+// never moves. Fluent's default here is FadeRelaxed at durationGentle, 250ms.
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L82-L93
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L101-L112
+// https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-dialog/library/src/components/DialogBackdropMotion.ts#L1-L3
+export const wrapDialogSurfaceMotion = <Component>(component: Component): Component => {
+  const DialogBackdropMotion = createPresenceComponent({
     enter: fadeIn,
     exit: fadeOut,
   });
+  return runMotion(component, 'backdropMotion', DialogBackdropMotion);
+};
 
-  // MenuFlyout's close, and only its close: the open is a CSS animation in
-  // ./controls/menu.css, because its direction comes from the placement
-  // attribute and that attribute is written after this factory has already run.
-  // The close needs a presence component to hold the surface mounted while it
-  // runs, since Fluent mounts a menu with `unmountOnExit`. WinUI's close carries
-  // no transform -- the clip keyframes it registers hold one constant value at
-  // both ends, pinning an interrupted open rather than animating.
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/543310634592831f8f2638301ece05d2d2dbea39/src/dxaml/xcp/dxaml/lib/MenuPopupThemeTransition_Partial.h#L24-L25
-  const MenuSurfaceMotion = components.createPresenceComponent({
+// MenuFlyout's close, and only its close: the open is a CSS animation in
+// ./controls/menu.css, because its direction comes from the placement
+// attribute and that attribute is written after this factory has already run.
+// https://github.com/microsoft/microsoft-ui-xaml/blob/543310634592831f8f2638301ece05d2d2dbea39/src/dxaml/xcp/dxaml/lib/MenuPopupThemeTransition_Partial.h#L24-L25
+export const wrapMenuMotion = <Component>(component: Component): Component => {
+  const MenuSurfaceMotion = createPresenceComponent({
     enter: [],
     exit: fadeOut,
   });
+  return runMotion(component, 'surfaceMotion', MenuSurfaceMotion);
+};
 
-  // A drawer is SplitView's overlaying pane, which only travels: WinUI puts no
-  // opacity and no shadow key frame on the pane itself, and NavigationView's
-  // depth comes from a separate ShadowCaster element on the same spline, which
-  // this layer does not transcribe -- see the tooltip note in ./tokens.ts for
-  // how far WinUI depth is carried here. Fluent instead fades the surface in
-  // and ramps shadow64 alongside the slide over a size-dependent duration, and
-  // since it is the only shadow the drawer has, dropping the term leaves the
-  // open surface flat.
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView.xaml#L96-L107
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/SplitView/SplitView_themeresources.xaml#L185-L190
-  // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-drawer/library/src/shared/drawerMotions.ts#L14-L19
-  // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-drawer/library/src/shared/drawerMotions.ts#L85-L116
-  // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-drawer/library/src/components/OverlayDrawer/useOverlayDrawerStyles.styles.ts#L20-L26
-  const DrawerSurfaceMotion = components.createPresenceComponent<DrawerMotionParams>(params => {
+export const wrapPopoverMotion = <Component>(component: Component): Component => {
+  const FlyoutPresence = createFlyoutPresence();
+  const flyoutMotion = {
+    children: (_: unknown, { children, ...motionProps }: MotionSlotProps & { children: React.ReactElement }) => React.createElement(
+      PopoverSurfaceOpen.Provider,
+      { value: motionProps.visible === true },
+      React.createElement(FlyoutPresence, { ...motionProps, children }),
+    ),
+  };
+  return motionSlot(component, 'surfaceMotion', flyoutMotion);
+};
+
+export const wrapPopoverSurfaceDismiss = <Component>(component: Component): Component =>
+  wrapFluent(component, useDismissedSurface);
+
+// A nav category's chevron is the same AnimatedIcon as the Expander's, so it
+// turns on the same timing rather than Fluent's Rotate variant at
+// durationFast on curveEasyEase.
+// https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-nav/library/src/components/NavCategoryItem/useNavCategoryItem.tsx#L18-L24
+export const wrapNavCategoryItemMotion = <Component>(component: Component): Component => {
+  const chevronCollapsed = { rotate: '0deg' };
+  const chevronExpanded = { rotate: '180deg' };
+  const ChevronTurnMotion = createPresenceComponent({
+    enter: { keyframes: [chevronCollapsed, chevronExpanded], duration: CHEVRON_TURN_MS, easing: CHEVRON_TURN_EASING },
+    exit: { keyframes: [chevronExpanded, chevronCollapsed], duration: CHEVRON_TURN_MS, easing: CHEVRON_TURN_EASING },
+  });
+  return runMotion(component, 'expandIconMotion', ChevronTurnMotion);
+};
+
+// A drawer is SplitView's overlaying pane, which only travels: WinUI puts no
+// opacity and no shadow key frame on the pane itself.
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/NavigationView/NavigationView.xaml#L96-L107
+// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/SplitView/SplitView_themeresources.xaml#L185-L190
+// https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-drawer/library/src/shared/drawerMotions.ts#L14-L19
+export const wrapOverlayDrawerMotion = <Component>(component: Component): Component => {
+  const DrawerSurfaceMotion = createPresenceComponent<DrawerMotionParams>(params => {
     const closed = { transform: closedDrawerTransform(params) };
     const open = { transform: 'translate3d(0, 0, 0)' };
 
@@ -208,82 +256,13 @@ export const withWinuiMotion = (components: FluentComponents): FluentComponents 
       exit: { keyframes: [open, closed], duration: PANE_SLIDE_OUT_MS, easing: PANE_SLIDE_EASING },
     };
   });
-
-  // A nav category's chevron is the same AnimatedIcon as the Expander's, so it
-  // turns on the same timing rather than Fluent's Rotate variant at
-  // durationFast on curveEasyEase. The angles are Fluent's, and only the
-  // rotation is animated -- the WinUI icon keeps its opacity throughout, which
-  // is what Fluent's own `animateOpacity: false` already expresses.
-  // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-nav/library/src/components/NavCategoryItem/useNavCategoryItem.tsx#L18-L24
-  const chevronCollapsed = { rotate: '0deg' };
-  const chevronExpanded = { rotate: '180deg' };
-  const ChevronTurnMotion = components.createPresenceComponent({
-    enter: { keyframes: [chevronCollapsed, chevronExpanded], duration: CHEVRON_TURN_MS, easing: CHEVRON_TURN_EASING },
-    exit: { keyframes: [chevronExpanded, chevronCollapsed], duration: CHEVRON_TURN_MS, easing: CHEVRON_TURN_EASING },
-  });
-
-  const runMotion = <Component>(component: Component, slot: string, Motion: React.ElementType): Component =>
-    motionSlot(component, slot, {
-      children: (_: unknown, motionProps: MotionSlotProps) => React.createElement(Motion, motionProps),
-    });
-
-  // The surface reads the flyout's own `visible` in the same frame; asking the
-  // popover answers a layout effect late, after autofocus has already looked.
-  // The presence component is built once, because a fresh component type on
-  // each render would remount the surface and drop its exit motion.
-  const FlyoutPresence = createFlyoutPresence(components);
-  const flyoutMotion = {
-    children: (_: unknown, { children, ...motionProps }: MotionSlotProps & { children: React.ReactElement }) => React.createElement(
-      PopoverSurfaceOpen.Provider,
-      { value: motionProps.visible === true },
-      React.createElement(FlyoutPresence, { ...motionProps, children }),
-    ),
-  };
-
-  // WinUI's Expander slides its content region open and never touches its
-  // opacity: all four expand storyboards animate ExpanderContent's Visibility
-  // and TranslateY alone, and the template carries no opacity animation at all.
-  // Fluent's Collapse fades the panel with the height, which takes the card's
-  // own fill and stroke transparent mid-animation, so the fade atom is switched
-  // off.
-  //
-  // The size animation then runs on the pair of durations those storyboards
-  // state, 333ms opening and 167ms closing, read from ./motion so this and the
-  // SettingsExpander cannot drift apart. What travels is the panel's own size
-  // rather than the clipped translate WinUI animates -- the SettingsExpander's
-  // simplification too -- and on that geometry both directions take the opening
-  // KeySpline; nothing sources the substitution for the close, which upstream
-  // states as cubic-bezier(1, 1, 0, 1).
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/Expander/Expander.xaml#L33-L90
-  // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-accordion/library/src/components/AccordionPanel/useAccordionPanel.ts#L42-L48
-  // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-motion-components-preview/library/src/components/Collapse/Collapse.ts#L30-L48
-  const panelCollapse = {
-    animateOpacity: false,
-    duration: EXPAND_ANIMATION_MS,
-    exitDuration: COLLAPSE_ANIMATION_MS,
-    easing: CONTROL_FAST_OUT_SLOW_IN_EASING,
-    exitEasing: CONTROL_FAST_OUT_SLOW_IN_EASING,
-  };
-
-  return {
-    ...components,
-    AccordionPanel: motionSlot(components.AccordionPanel, 'collapseMotion', panelCollapse),
-    Dialog: runMotion(components.Dialog, 'surfaceMotion', DialogSurfaceMotion),
-    DialogSurface: runMotion(components.DialogSurface, 'backdropMotion', DialogBackdropMotion),
-    Menu: runMotion(components.Menu, 'surfaceMotion', MenuSurfaceMotion),
-    Popover: motionSlot(components.Popover, 'surfaceMotion', flyoutMotion),
-    PopoverSurface: wrapFluent(components.PopoverSurface, useDismissedSurface),
-    NavCategoryItem: runMotion(components.NavCategoryItem, 'expandIconMotion', ChevronTurnMotion),
-    OverlayDrawer: runMotion(components.OverlayDrawer, 'surfaceMotion', DrawerSurfaceMotion),
-    // Fluent runs the indeterminate ProgressBar from the Web Animations API
-    // rather than a stylesheet -- one 33 per cent segment sweeping across in 3s,
-    // or a full-width opacity pulse under a reduced-motion preference -- so no
-    // rule can retime or reshape it. Its motion slot is documented as nullable,
-    // and emptying it here is what hands the state to
-    // ./progress-indeterminate.css, whose transcription of WinUI's own
-    // storyboard is the only shape this control has.
-    // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-progress/library/src/components/ProgressBar/progressBarMotions.ts#L8-L23
-    // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-progress/library/src/components/ProgressBar/ProgressBar.types.ts#L13-L16
-    ProgressBar: motionSlot(components.ProgressBar, 'indeterminateMotion', null),
-  };
+  return runMotion(component, 'surfaceMotion', DrawerSurfaceMotion);
 };
+
+// Fluent runs the indeterminate ProgressBar from the Web Animations API
+// rather than a stylesheet; emptying its motion slot hands the state to
+// ./progress-indeterminate.css.
+// https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-progress/library/src/components/ProgressBar/progressBarMotions.ts#L8-L23
+// https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-progress/library/src/components/ProgressBar/ProgressBar.types.ts#L13-L16
+export const wrapProgressBarMotion = <Component>(component: Component): Component =>
+  motionSlot(component, 'indeterminateMotion', null);

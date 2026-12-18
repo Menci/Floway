@@ -4,9 +4,7 @@ import { useMemo } from 'react';
 import { useTranslation } from '../../i18n/translation';
 import { savePreferenceInBackground, useUserPreferences } from '../../stores/use-preferences';
 import { useOutcomeToasts } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Menu,
   MenuItemCheckbox,
   MenuList,
@@ -14,7 +12,7 @@ const {
   MenuTrigger,
   ToolbarButton,
   Tooltip,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 export function MonitoringDisplayOptionsMenu({
   onMergeModelVariantsChange,

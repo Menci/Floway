@@ -31,3 +31,4 @@ export {
 export { areaSeries, lineSeries } from './series-plot';
 export { visibleSeriesData } from './series-selection';
 export { chartTickValues, formatAxisDate, formatCalloutTitle } from './time';
+export { TimeSeriesPlot, type TimeSeriesAxis, type TimeSeriesPlotSeries } from './time-series-plot';

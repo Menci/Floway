@@ -4,9 +4,7 @@ import { PluginIssuesExpander } from './issues-expander';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import { DialogShell, OutcomeMessageBar } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Button,
   DialogActions,
   DialogTitle,
@@ -15,7 +13,7 @@ const {
   MessageBarTitle,
   Spinner,
   Text,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 export type StagedPluginUpload =
   | { readonly phase: 'validating'; readonly fileName: string }

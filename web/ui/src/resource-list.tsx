@@ -3,9 +3,7 @@ import type { CSSProperties, ReactElement, ReactNode } from 'react';
 
 import { EmptyStateLine } from './empty-state';
 import { Panel, type PanelProps } from './panel';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Spinner, Tooltip, makeStyles, mergeClasses } = fluentComponents;
+import { Button, Spinner, Tooltip, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 // Scoped to this panel rather than the table layer: here the table is the
 // card's only content and reaches its edges, so it carries the inset itself.

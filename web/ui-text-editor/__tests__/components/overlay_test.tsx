@@ -6,10 +6,15 @@ import { defaultKeyMarkerChannel } from '../../src/core/markers';
 import { __testing as storeTesting, useUiTextEditorStore } from '../../src/store';
 import { i18n, setLanguage } from '@floway-dev/web-i18n';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
-import { fluentComponents } from '@floway-dev/web-winui';
+import {
+  Button,
+  Dropdown,
+  Option,
+  Popover,
+  PopoverSurface,
+  PopoverTrigger,
+} from '@floway-dev/web-winui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
-
-const { Button, Dropdown, Option, Popover, PopoverSurface, PopoverTrigger } = fluentComponents;
 
 const wrapWithKeyMarkers = defaultKeyMarkerChannel.wrap;
 

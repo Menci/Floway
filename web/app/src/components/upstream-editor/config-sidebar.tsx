@@ -23,9 +23,15 @@ import {
   TooltipIconButton,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Checkbox, Field, MessageBar, MessageBarBody, Option, Text } = fluentComponents;
+import {
+  Button,
+  Checkbox,
+  Field,
+  MessageBar,
+  MessageBarBody,
+  Option,
+  Text,
+} from '@floway-dev/web-winui';
 
 const COMMON_COLO_LOCATIONS = [
   'HKG', 'NRT', 'KIX', 'TPE', 'ICN', 'SIN', 'BKK', 'KUL',
@@ -192,12 +198,16 @@ function DisabledModelsCombobox({ catalogAvailable, discovered, readOnly }: { ca
     () => buildDisabledModelOptions(discovered, manual, disabled, catalogAvailable),
     [catalogAvailable, disabled, discovered, manual],
   );
-  const missing = options.filter(option => option.missing).map(option => option.id);
+  const { comboboxOptions, missing, missingSet } = useMemo(() => {
+    const comboboxOptions = options.map(option => ({ value: option.id, label: option.label }));
+    const missing = options.filter(option => option.missing).map(option => option.id);
+    return { comboboxOptions, missing, missingSet: new Set(missing) };
+  }, [options]);
   return <div className="grid gap-3">
     <MultiselectCombobox
       ariaLabel={t('upstreams.editor.sections.disabledModels')}
       onChange={next => setValue('disabledPublicModelIds', next, { shouldDirty: true })}
-      options={options.map(option => ({ value: option.id, label: option.label }))}
+      options={comboboxOptions}
       readOnly={readOnly}
       placeholder={disabled.length === 0
         ? t('upstreams.editor.disabledModelsPlaceholder')
@@ -207,7 +217,7 @@ function DisabledModelsCombobox({ catalogAvailable, discovered, readOnly }: { ca
           <span className="truncate">{label}</span>
           {label !== value && <span className="font-mono text-fui-fg2 truncate">{value}</span>}
         </span>
-        {missing.includes(value) && <StatusBadge tone="warning">{t('upstreams.editor.disabledModelsUnavailable')}</StatusBadge>}
+        {missingSet.has(value) && <StatusBadge tone="warning">{t('upstreams.editor.disabledModelsUnavailable')}</StatusBadge>}
       </span>}
       value={disabled}
     />

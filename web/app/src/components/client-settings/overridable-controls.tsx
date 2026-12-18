@@ -14,9 +14,7 @@ import {
   SettingsExpander,
   SettingsExpanderItem,
 } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Option } = fluentComponents;
+import { Option } from '@floway-dev/web-winui';
 
 const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
 

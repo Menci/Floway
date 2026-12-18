@@ -107,7 +107,15 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     onQueryCommit,
   );
   const [editingRange, setEditingRange] = useState(false);
-  useMonitoringPolling(poll, loadedQuery.range, !editingRange && !refreshing);
+  const refreshingRef = useRef(refreshing);
+  useEffect(() => {
+    refreshingRef.current = refreshing;
+  }, [refreshing]);
+  const pollIfIdle = useCallback(async (options: { background: boolean }) => {
+    if (refreshingRef.current) return;
+    await poll(options);
+  }, [poll]);
+  useMonitoringPolling(pollIfIdle, loadedQuery.range, !editingRange);
 
   const urlState = useMemo<UsageUrlState>(
     () => ({ ...loadedQuery, metric, hidden: [...hiddenSeries], hiddenSearch: [...hiddenSearch] }),

@@ -76,13 +76,11 @@ export const chartPointerOffset = (pointer: ChartHoverPointer, rect: DOMRect): {
 });
 
 // A hover is a position, not a time: every chart answers the pointer's own
-// share of the plot with the point nearest that position. Both plot libraries
-// pick the nearest point on the axis -- Fluent bisects the series and keeps the
-// nearer of the straddling pair, Recharts walks the ticks and stops at the
-// midpoint -- and both keep the earlier of two equidistant points, so the two
-// agree on which point a position selects.
+// share of the plot with the point nearest that position. Fluent bisects the
+// series and keeps the nearer of the straddling pair (breaking ties toward the
+// earlier point), so matching that tie-break keeps linked charts aligned on
+// which point a position selects.
 // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/charts/react-charts/library/src/components/AreaChart/AreaChart.tsx#L192-L227
-// https://github.com/recharts/recharts/blob/v3.10.1/src/util/getActiveCoordinate.ts#L180-L207
 export const nearestChartPoint = <T,>(points: readonly T[], position: number, at: (point: T) => number): T | null => {
   let nearest: T | null = null;
   let distance = Number.POSITIVE_INFINITY;

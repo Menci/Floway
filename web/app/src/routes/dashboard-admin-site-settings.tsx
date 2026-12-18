@@ -16,12 +16,7 @@ import type { Route } from './+types/dashboard-admin-site-settings';
 import { requireDashboardAdmin } from './guards';
 import { resolveClientSettings, type ClientSettingsOverrides } from '@floway-dev/gateway-contracts';
 import { PageHeader, Input, SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS, OutcomeMessageBar, useOutcomeToasts, SectionHeader, SettingsCard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
-  Button,
-  Field,
-} = fluentComponents;
+import { Button, Field } from '@floway-dev/web-winui';
 
 // The gateway's siteSettingsBody and the site_settings column both enforce this
 // bound; a client that accepted more would only surface the server's rejection

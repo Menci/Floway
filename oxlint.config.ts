@@ -323,7 +323,7 @@ const WEB_TEST_RESTRICTED_IMPORT_PATTERNS = [
 
 const WEB_FLUENT_COMPONENTS_SYNTAX_RULE = {
   selector: 'ImportDeclaration[importKind!="type"][source.value="@fluentui/react-components"]',
-  message: 'Import Fluent values through @floway-dev/web-winui (`fluentComponents`) so WinUI appearance, motion, and decorators reach every instance. Use `import type` when only types are needed.',
+  message: 'Import Fluent values through @floway-dev/web-winui so WinUI appearance, motion, and decorators reach every instance. Use `import type` when only types are needed.',
 };
 
 const WEB_FLUENT_TOAST_SYNTAX_RULE = {
@@ -981,7 +981,14 @@ export default defineConfig({
       },
     },
     {
-      files: ['web/winui/src/fluent.ts', 'web/winui/src/theme.ts'],
+      files: [
+        'web/winui/src/fluent*.ts',
+        'web/winui/src/gallery.ts',
+        'web/winui/src/theme.ts',
+        'web/winui/src/winui/appearance.ts',
+        'web/winui/src/winui/presence.ts',
+        'web/winui/src/winui/switch-drag.tsx',
+      ],
       rules: {
         'eslint-js/no-restricted-syntax': [
           'error',
@@ -996,7 +1003,6 @@ export default defineConfig({
         'eslint-js/no-restricted-syntax': [
           'error',
           ...WEB_COMMON_SYNTAX_RULES,
-          WEB_FLUENT_COMPONENTS_SYNTAX_RULE,
         ],
       },
     },

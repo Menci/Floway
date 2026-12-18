@@ -23,9 +23,15 @@ import { type PiThinkingLevel, piThinkingLevelMap, piThinkingLevels } from '@flo
 import { Combobox, Dropdown, Input, infoLabelSlot, PANE_GAP_CLASS, SECTION_STACK_CLASS, TWO_COLUMN_FORM_CLASS, OutcomeMessageBar, SectionHeader, SwitchSetting } from '@floway-dev/web-ui';
 import type { ClipboardCopy } from '@floway-dev/web-ui';
 import { CodeBlock } from '@floway-dev/web-ui/code-block';
-import { fluentComponents } from '@floway-dev/web-winui';
+import {
+  Button,
+  Field,
+  Option,
+  Tab,
+  TabList,
+  Text,
+} from '@floway-dev/web-winui';
 
-const { Button, Field, Option, Tab, TabList, Text } = fluentComponents;
 type Agent = 'claude' | 'codex' | 'pi' | 'omp';
 type Platform = AgentSetupPlatform;
 // The option that stands for no override. Model overrides reject NUL at the

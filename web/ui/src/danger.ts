@@ -1,6 +1,4 @@
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { buttonClassNames, makeStyles } = fluentComponents;
+import { buttonClassNames, makeStyles } from '@floway-dev/web-winui';
 
 // WinUI's SystemFillColorCritical, the same brush the validation message and
 // the error message bar read.

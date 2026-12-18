@@ -26,9 +26,14 @@ import { supportedLanguages } from '@floway-dev/web-i18n';
 import { dateTime, relativeTime, shortDate, useNow } from '@floway-dev/web-lib';
 import { copyToClipboard, useCopyToClipboard } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Popover, PopoverSurface, PopoverTrigger, Text, Tooltip } = fluentComponents;
+import {
+  Button,
+  Popover,
+  PopoverSurface,
+  PopoverTrigger,
+  Text,
+  Tooltip,
+} from '@floway-dev/web-winui';
 
 const MAX_HISTORY_PREVIEW_ROWS = 2;
 

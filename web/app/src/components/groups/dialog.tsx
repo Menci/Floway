@@ -9,9 +9,8 @@ import { useTranslation } from '../../i18n/translation';
 import { GroupIdentity } from './identity';
 import { HUE_RAIL_GRADIENT, pickDistinctHue } from '@floway-dev/web-lib';
 import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { Button, ColorSlider, DialogActions, DialogTitle, Field } from '@floway-dev/web-winui';
 
-const { Button, ColorSlider, DialogActions, DialogTitle, Field } = fluentComponents;
 interface GroupForm { name: string; hue: number }
 
 export function GroupDialog({ group, groups, onOpenChange, onSaved, open }: {

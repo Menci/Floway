@@ -2,9 +2,7 @@ import type { AriaAttributes, MouseEvent, ReactElement } from 'react';
 
 import { useDangerActionClasses } from './danger';
 import { useRouteAddress } from './route-link';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Tooltip, mergeClasses } = fluentComponents;
+import { Button, Tooltip, mergeClasses } from '@floway-dev/web-winui';
 
 interface IconButtonProps extends Pick<AriaAttributes, 'aria-expanded' | 'aria-controls'> {
   className?: string | undefined;

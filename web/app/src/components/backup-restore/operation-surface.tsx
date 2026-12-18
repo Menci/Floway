@@ -1,8 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text, makeStyles, mergeClasses, shorthands } = fluentComponents;
+import { Text, makeStyles, mergeClasses, shorthands } from '@floway-dev/web-winui';
 
 // An always-open two-tier operation surface built from WinUI 3's card and
 // expander surface vocabulary without a disclosure control: a backup or

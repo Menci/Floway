@@ -1,4 +1,3 @@
-export const calendarRangeCss = `
 /* Syncfusion.Calendar.WinUI 35.1.39 original Themes/calendar.xaml,
    calendarheader.xaml, navigationbutton.xaml and calendaritem.xaml; Core's
    Standard density supplies the 40px minimum slots. The range presenter keeps
@@ -78,4 +77,3 @@ export const calendarRangeCss = `
   .floway-range-cell[data-endpoint] .floway-range-circle { stroke: Highlight; }
   .floway-range-band { fill: ButtonFace; }
 }
-`;

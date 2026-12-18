@@ -16,9 +16,17 @@ import {
 } from '@floway-dev/web-ui';
 import { CodeBlock } from '@floway-dev/web-ui/code-block';
 import { useScrollAreaHost } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Menu, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, Text, mergeClasses } = fluentComponents;
+import {
+  Button,
+  Menu,
+  MenuItem,
+  MenuItemCheckbox,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
+  Text,
+  mergeClasses,
+} from '@floway-dev/web-winui';
 
 type IndexedEvent = RenderedStreamEvent & { index: number };
 interface EventRowProps {

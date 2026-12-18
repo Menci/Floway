@@ -6,9 +6,7 @@ import { PluginConfigPreview } from './config-preview';
 import { PluginIssuesExpander } from './issues-expander';
 import type { PluginDiagnosticItem } from '@floway-dev/gateway-plugins-shared';
 import { SETTINGS_PAGE_CLASS } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { MessageBar, MessageBarBody, MessageBarTitle } = fluentComponents;
+import { MessageBar, MessageBarBody, MessageBarTitle } from '@floway-dev/web-winui';
 
 interface PluginErrorBoundaryProps {
   readonly pluginId: string;

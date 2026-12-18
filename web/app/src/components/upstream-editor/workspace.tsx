@@ -22,7 +22,6 @@ import { canFetchModelCatalog, hasLocalManualCatalog, isPluginConfigReadOnly, ma
 import { shapeForKind } from './endpoints';
 import { ModelDetail } from './model-detail';
 import { modelValidationIssues } from './model-validation';
-import { parseModels, serializeModels } from './models-yaml';
 import { UpstreamOptionsEditor } from './options';
 import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { useLocale } from '@floway-dev/web-i18n';
@@ -56,9 +55,7 @@ import {
   useNarrowListItemClass,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Button,
   List,
   ListItem,
@@ -73,7 +70,7 @@ const {
   TableRow,
   Text,
   Tooltip,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 type ModelView = 'list' | 'detail' | 'yaml';
 type WorkspaceTab = 'config' | 'models' | 'options';
@@ -130,7 +127,23 @@ const workspaceTab = (params: URLSearchParams, sectioned: boolean): WorkspaceTab
 // to a list, as the API key table does at the same width.
 const MODEL_LIST_QUERY = '(max-width: 760px)';
 
-const ModelsYamlEditor = lazy(() => import('./models-yaml-editor'));
+const ModelsYamlEditor = lazy(async () => {
+  const [{ default: Editor }, { serializeModels }] = await Promise.all([
+    import('./models-yaml-editor'),
+    import('./models-yaml'),
+  ]);
+  return {
+    default: function ModelsYamlEditorWithBaseline({ manual, onDraftChange, yamlDraft }: {
+      manual: UpstreamModelConfig[];
+      onDraftChange: (draft: ModelsYamlDraft | null) => void;
+      yamlDraft: ModelsYamlDraft | null;
+    }) {
+      const baseline = yamlDraft?.baseline ?? serializeModels(manual);
+      const text = yamlDraft?.text ?? baseline;
+      return <Editor value={text} onChange={value => onDraftChange({ baseline, text: value, error: null })} />;
+    },
+  };
+});
 
 export function UpstreamWorkspace({
   configPane,
@@ -428,11 +441,12 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   />;
 
   if (view === 'yaml') {
-    const baseline = yamlDraft?.baseline ?? serializeModels(manual);
-    const text = yamlDraft?.text ?? baseline;
     // A failed apply keeps the text as the draft, so the message stays attached
     // to the buffer that produced it.
-    const applyAndLeave = () => {
+    const applyAndLeave = async () => {
+      const { parseModels, serializeModels } = await import('./models-yaml');
+      const baseline = yamlDraft?.baseline ?? serializeModels(manual);
+      const text = yamlDraft?.text ?? baseline;
       const parsed = parseModels(text, record.kind);
       if (!parsed.ok) { onYamlDraftChange({ baseline, text, error: parsed.message }); return; }
       replace(parsed.models);
@@ -444,13 +458,13 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
         description={t('models.editor.yamlHint')}
         level={2}
         title={t('models.editor.yamlTitle')}
-        actions={<Button className="!min-w-[160px]" icon={<CheckmarkCircleRegular />} onClick={applyAndLeave}>
+        actions={<Button className="!min-w-[160px]" icon={<CheckmarkCircleRegular />} onClick={() => void applyAndLeave()}>
           {t('models.editor.editWithUi')}
         </Button>}
       />
       <Panel className="h-full min-h-0 overflow-hidden" padding="flush">
         <Suspense fallback={<ContentLoadingScreen label={t('common.loading')} />}>
-          <ModelsYamlEditor value={text} onChange={value => onYamlDraftChange({ baseline, text: value, error: null })} />
+          <ModelsYamlEditor manual={manual} onDraftChange={onYamlDraftChange} yamlDraft={yamlDraft} />
         </Suspense>
       </Panel>
       {yamlDraft?.error && <OutcomeMessageBar>{yamlDraft.error}</OutcomeMessageBar>}

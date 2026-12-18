@@ -1,9 +1,7 @@
 import type { AvatarProps, SlotRenderFunction } from '@fluentui/react-components';
 import type { ComponentProps, ReactNode } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Avatar } = fluentComponents;
+import { Avatar } from '@floway-dev/web-winui';
 
 const Initials = ({ children }: { children: ReactNode }) => <span className="floway-avatar-initials">{children}</span>;
 

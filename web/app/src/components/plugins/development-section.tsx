@@ -20,9 +20,7 @@ import {
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Text, makeStyles } = fluentComponents;
+import { Button, Text, makeStyles } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   mutedIcon: {

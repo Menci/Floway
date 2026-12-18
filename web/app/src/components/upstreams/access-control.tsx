@@ -6,9 +6,7 @@ import { useTranslation } from '../../i18n/translation';
 import { UpstreamBadge } from './upstream-kind-badge';
 import { moveItem, ReorderHandle, type ReorderList, useReorderList, SettingsExpander, SettingsSwitch, TableColumns } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Checkbox,
   MessageBar,
   MessageBarBody,
@@ -18,7 +16,7 @@ const {
   TableHeader,
   TableHeaderCell,
   TableRow,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 interface UpstreamAccessRow {
   id: string;

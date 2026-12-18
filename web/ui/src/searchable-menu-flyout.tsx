@@ -16,9 +16,14 @@ import {
 import { FieldClearIcon } from './field-clear-icon';
 import { useScrollAreaHost } from './scroll-area';
 import { useTruncation } from './truncation-tooltip';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Popover, PopoverSurface, PopoverTrigger, Tooltip, mergeClasses, useMergedRefs } = fluentComponents;
+import {
+  Popover,
+  PopoverSurface,
+  PopoverTrigger,
+  Tooltip,
+  mergeClasses,
+  useMergedRefs,
+} from '@floway-dev/web-winui';
 
 const WORD_BOUNDARY_RE = /[\s\-_/.—–]+/u;
 const VIEWPORT_ITEM_PADDING_PX = 4;

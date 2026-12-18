@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { createElement, lazy, useCallback, useMemo, useSyncExternalStore } from 'react';
 
 import { authFetch } from '../api/auth-fetch';
 import {
@@ -18,15 +18,15 @@ import {
 } from '../plugins/loader';
 import { createUpstreamContributionDriver } from '../plugins/upstream-driver';
 import { useUserPreferences } from '../stores/use-preferences';
-import { azureWebRegistration } from '@floway-dev/upstream-azure-web';
-import { chatgptWebRegistration } from '@floway-dev/upstream-chatgpt-web';
-import { claudeCodeWebRegistration } from '@floway-dev/upstream-claude-code-web';
-import { copilotWebRegistration } from '@floway-dev/upstream-copilot-web';
-import { customWebRegistration } from '@floway-dev/upstream-custom-web';
-import { kimiCodeWebRegistration } from '@floway-dev/upstream-kimi-code-web';
-import { ollamaWebRegistration } from '@floway-dev/upstream-ollama-web';
+import { azureWebMeta } from '@floway-dev/upstream-azure-web/meta';
+import { chatgptWebMeta } from '@floway-dev/upstream-chatgpt-web/meta';
+import { claudeCodeWebMeta } from '@floway-dev/upstream-claude-code-web/meta';
+import { copilotWebMeta } from '@floway-dev/upstream-copilot-web/meta';
+import { customWebMeta } from '@floway-dev/upstream-custom-web/meta';
+import { kimiCodeWebMeta } from '@floway-dev/upstream-kimi-code-web/meta';
+import { ollamaWebMeta } from '@floway-dev/upstream-ollama-web/meta';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
-import { vertexWebRegistration } from '@floway-dev/upstream-vertex-web';
+import { vertexWebMeta } from '@floway-dev/upstream-vertex-web/meta';
 import {
   initUpstreamWebRuntime,
   registerUpstreamWebRegistrations,
@@ -34,18 +34,144 @@ import {
   type AnyUpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
 
+type ConfigSectionComponent = AnyUpstreamWebRegistration['ConfigSection'];
+type ApiPathsSectionComponent = NonNullable<AnyUpstreamWebRegistration['ApiPathsSection']>;
+
+interface LoadedBuiltinEditorSections {
+  readonly ConfigSection: ConfigSectionComponent;
+  readonly ApiPathsSection?: ApiPathsSectionComponent;
+}
+
+interface PreloadableBuiltinEditor {
+  readonly sections: {
+    readonly ConfigSection: ConfigSectionComponent;
+    readonly ApiPathsSection?: ApiPathsSectionComponent;
+  };
+  readonly preload: () => Promise<void>;
+}
+
+// Route loaders preload the active vendor's editor chunk before rendering so
+// navigation never flashes a Suspense spinner. Rendering through `loaded` once
+// resolved avoids `React.lazy`'s first-render uninitialized suspension even
+// when the underlying dynamic import is already settled.
+const createPreloadableBuiltinEditor = (
+  loadModule: () => Promise<LoadedBuiltinEditorSections>,
+  options?: { readonly hasApiPaths?: boolean },
+): PreloadableBuiltinEditor => {
+  let loaded: LoadedBuiltinEditorSections | null = null;
+  let pending: Promise<LoadedBuiltinEditorSections> | null = null;
+
+  const ensureLoaded = (): Promise<LoadedBuiltinEditorSections> => {
+    pending ??= loadModule().then(
+      sections => {
+        loaded = sections;
+        return sections;
+      },
+      (error: unknown) => {
+        pending = null;
+        throw error;
+      },
+    );
+    return pending;
+  };
+
+  const LazyConfigSection = lazy(() => ensureLoaded().then(sections => ({ default: sections.ConfigSection })));
+  const ConfigSection: ConfigSectionComponent = props => {
+    const Resolved = loaded?.ConfigSection ?? null;
+    return Resolved !== null ? createElement(Resolved, props) : createElement(LazyConfigSection, props);
+  };
+
+  let ApiPathsSection: ApiPathsSectionComponent | undefined;
+  if (options?.hasApiPaths === true) {
+    const LazyApiPathsSection = lazy(() => ensureLoaded().then(sections => {
+      if (sections.ApiPathsSection === undefined) {
+        throw new Error('Built-in upstream editor module did not export ApiPathsSection.');
+      }
+      return { default: sections.ApiPathsSection };
+    }));
+    ApiPathsSection = props => {
+      const Resolved = loaded?.ApiPathsSection ?? null;
+      return Resolved !== null ? createElement(Resolved, props) : createElement(LazyApiPathsSection, props);
+    };
+  }
+
+  return {
+    sections: {
+      ConfigSection,
+      ...(ApiPathsSection !== undefined ? { ApiPathsSection } : {}),
+    },
+    preload: async () => {
+      await ensureLoaded();
+    },
+  };
+};
+
+const customEditor = createPreloadableBuiltinEditor(
+  () => import('@floway-dev/upstream-custom-web/config-section').then(module => ({
+    ConfigSection: module.CustomConfig as ConfigSectionComponent,
+    ApiPathsSection: module.CustomApiPaths,
+  })),
+  { hasApiPaths: true },
+);
+const azureEditor = createPreloadableBuiltinEditor(
+  () => import('@floway-dev/upstream-azure-web/config-section').then(module => ({
+    ConfigSection: module.AzureConfig as ConfigSectionComponent,
+  })),
+);
+const vertexEditor = createPreloadableBuiltinEditor(
+  () => import('@floway-dev/upstream-vertex-web/config-section').then(module => ({
+    ConfigSection: module.VertexConfig as ConfigSectionComponent,
+  })),
+);
+const copilotEditor = createPreloadableBuiltinEditor(
+  () => import('@floway-dev/upstream-copilot-web/config-section').then(module => ({
+    ConfigSection: module.CopilotConfig as ConfigSectionComponent,
+  })),
+);
+const chatgptEditor = createPreloadableBuiltinEditor(
+  () => import('@floway-dev/upstream-chatgpt-web/config-section').then(module => ({
+    ConfigSection: module.ChatGPTConfig as ConfigSectionComponent,
+  })),
+);
+const claudeCodeEditor = createPreloadableBuiltinEditor(
+  () => import('@floway-dev/upstream-claude-code-web/config-section').then(module => ({
+    ConfigSection: module.ClaudeCodeConfig as ConfigSectionComponent,
+  })),
+);
+const kimiCodeEditor = createPreloadableBuiltinEditor(
+  () => import('@floway-dev/upstream-kimi-code-web/config-section').then(module => ({
+    ConfigSection: module.KimiCodeConfig as ConfigSectionComponent,
+  })),
+);
+const ollamaEditor = createPreloadableBuiltinEditor(
+  () => import('@floway-dev/upstream-ollama-web/config-section').then(module => ({
+    ConfigSection: module.OllamaConfig as ConfigSectionComponent,
+  })),
+);
+
+const BUILTIN_EDITOR_PRELOADERS: Readonly<Record<string, () => Promise<void>>> = {
+  [customWebMeta.kind]: customEditor.preload,
+  [azureWebMeta.kind]: azureEditor.preload,
+  [vertexWebMeta.kind]: vertexEditor.preload,
+  [copilotWebMeta.kind]: copilotEditor.preload,
+  [chatgptWebMeta.kind]: chatgptEditor.preload,
+  [claudeCodeWebMeta.kind]: claudeCodeEditor.preload,
+  [kimiCodeWebMeta.kind]: kimiCodeEditor.preload,
+  [ollamaWebMeta.kind]: ollamaEditor.preload,
+};
+
 // Single frontend registration manifest for all built-in upstreams. Order here
 // governs the New Upstream picker order across the dashboard.
-const BUILTIN_UPSTREAM_WEB_REGISTRATIONS = [
-  customWebRegistration,
-  azureWebRegistration,
-  vertexWebRegistration,
-  copilotWebRegistration,
-  chatgptWebRegistration,
-  claudeCodeWebRegistration,
-  kimiCodeWebRegistration,
-  ollamaWebRegistration,
-] as const;
+const BUILTIN_UPSTREAM_WEB_REGISTRATIONS: readonly AnyUpstreamWebRegistration[] = [
+  { ...customWebMeta, ...customEditor.sections },
+  { ...azureWebMeta, ...azureEditor.sections },
+  { ...vertexWebMeta, ...vertexEditor.sections },
+  { ...copilotWebMeta, ...copilotEditor.sections },
+  { ...chatgptWebMeta, ...chatgptEditor.sections },
+  { ...claudeCodeWebMeta, ...claudeCodeEditor.sections },
+  { ...kimiCodeWebMeta, ...kimiCodeEditor.sections },
+  { ...ollamaWebMeta, ...ollamaEditor.sections },
+];
 
 initUpstreamWebRuntime({
   fetch: authFetch,
@@ -136,6 +262,11 @@ export const useCreatableUpstreamRegistrations = (): readonly AnyUpstreamWebRegi
 
 export const ensureUpstreamKindsResolved = (kinds: readonly string[]): Promise<void> =>
   ensureContributionsResolved('upstreams', kinds);
+
+export const preloadUpstreamKindEditor = (kind: string): Promise<void> => {
+  const preload = BUILTIN_EDITOR_PRELOADERS[kind];
+  return preload ? preload() : Promise.resolve();
+};
 
 export const ensureUpstreamKindCreatable = async (kind: string): Promise<boolean> => {
   if (!isUpstreamKindCreatable(kind)) {

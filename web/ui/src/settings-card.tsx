@@ -7,9 +7,7 @@ import { Switch } from './fluent-form-controls';
 import { useRouteAddress } from './route-link';
 import { useTranslation } from './translation';
 import { pageNavigation, prefersReducedMotion } from '@floway-dev/web-lib';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text, makeStyles, mergeClasses, shorthands } = fluentComponents;
+import { Text, makeStyles, mergeClasses, shorthands } from '@floway-dev/web-winui';
 
 // Metrics transcribed from the Community Toolkit's SettingsCard and
 // SettingsExpander, not microsoft-ui-xaml; brushes are resolved through the

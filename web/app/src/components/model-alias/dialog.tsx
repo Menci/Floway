@@ -18,9 +18,14 @@ import type { ModelAlias } from '@floway-dev/gateway-contracts';
 import { MODEL_KINDS, type ModelKind } from '@floway-dev/upstream-shared';
 import { issuesFromErrors } from '@floway-dev/web-lib';
 import { ChoiceGroup, useDangerTextClass, DialogShell, Dropdown, Input, TWO_COLUMN_FORM_CLASS, OutcomeMessageBar, useOutcomeToasts, useReorderList, SectionHeader, SettingsCard, SettingsExpander, SettingsSwitch, useDiscardGuard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, DialogActions, DialogTitle, Field, Option, Text } = fluentComponents;
+import {
+  Button,
+  DialogActions,
+  DialogTitle,
+  Field,
+  Option,
+  Text,
+} from '@floway-dev/web-winui';
 
 export function AliasDialog({ aliases, mode, models, onOpenChange, open, onSaved, record }: {
   aliases: readonly ModelAlias[];

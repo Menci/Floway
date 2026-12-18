@@ -7,6 +7,7 @@ import { UpstreamEditorPage } from '../components/upstream-editor/page';
 import { i18n } from '../i18n';
 import {
   ensureUpstreamKindCreatable,
+  preloadUpstreamKindEditor,
   upstreamWebRegistry,
 } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-copy';
@@ -55,7 +56,14 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   if (sourceResult.error) throw new Error(sourceResult.error.message);
   if (upstreamsResult.error) throw new Error(upstreamsResult.error.message);
   const source = sourceResult.data;
-  if (source.pluginUnavailable === true || !(await ensureUpstreamKindCreatable(source.kind))) {
+  if (source.pluginUnavailable === true) {
+    throw redirect('/dashboard/providers/upstreams');
+  }
+  const [creatable] = await Promise.all([
+    ensureUpstreamKindCreatable(source.kind),
+    preloadUpstreamKindEditor(source.kind),
+  ]);
+  if (!creatable) {
     throw redirect('/dashboard/providers/upstreams');
   }
   const record = copyableRecord(

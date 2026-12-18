@@ -42,7 +42,7 @@
 | Cross-package imports | Reach runtime code through declared package exports and keep platform-target apps isolated from one another. | Oxlint |
 | Runtime composition | Keep deployment-specific implementations and entrypoints in `platforms/*` and portable contracts in `libs/platform`. | Package manifests and typecheck |
 | Browser boundary | Keep browser-shared workspace packages free of server modules and Node builtins, and import `@floway-dev/gateway/app-type` and `@floway-dev/upstream-*-control-plane` only as types. | Oxlint and web build |
-| Fluent boundary | Import Fluent values through `@floway-dev/web-winui` (`fluentComponents`), place generic controls in `web/ui`, and keep domain imports outside those controls. | Oxlint and component tests |
+| Fluent boundary | Import Fluent values through `@floway-dev/web-winui`, place generic controls in `web/ui`, and keep domain imports outside those controls. | Oxlint and component tests |
 | WinUI derivation | Ground WinUI values and intentional departures in permalinks at their owning rules. | UI source review |
 | Localization | Route user-visible strings through the typed i18n boundary and keep `en` and `zh-Hans` resources structurally equivalent. | Oxlint and locale tests |
 | Cloudflare deployment | Load and follow `$deploy-to-cloudflare` whenever the user mentions a Cloudflare deployment. | `.agents/skills/deploy-to-cloudflare/SKILL.md` |

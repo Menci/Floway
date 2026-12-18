@@ -1,8 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { mergeClasses } = fluentComponents;
+import { mergeClasses } from '@floway-dev/web-winui';
 
 // A row's own name, whether it navigates or opens the row in place. It is not a
 // link: WinUI's HyperlinkButton is accent-foreground at rest, pointer-over and

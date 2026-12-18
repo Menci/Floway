@@ -5,9 +5,7 @@ import { useTranslation } from './translation';
 import { KimiCodeUsageCard } from './usage-card';
 import { ApiKeySecretField, type UpstreamConfigSectionProps, type UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { ChoiceGroup } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text } = fluentComponents;
+import { Text } from '@floway-dev/web-winui';
 
 type KimiCodeFormValues = UpstreamEditorValues<KimiCodeRecord['config'], KimiCodeRecord['state']>;
 

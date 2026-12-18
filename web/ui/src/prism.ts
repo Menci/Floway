@@ -14,9 +14,7 @@ import 'prismjs/components/prism-powershell';
 import 'prismjs/components/prism-toml';
 import 'prismjs/components/prism-typescript';
 
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { tokens } = fluentComponents;
+import { tokens } from '@floway-dev/web-winui';
 
 // Every grammar the dashboard can render is registered above, so this module
 // is the whole of Prism as far as the app is concerned. A language it does not

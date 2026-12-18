@@ -1,9 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { TIGHT_STACK_CLASS } from './layout';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text, mergeClasses } = fluentComponents;
+import { Text, mergeClasses } from '@floway-dev/web-winui';
 
 // Centring rather than stretching: a stretched grid item hands the slack to its
 // own rows, and the title, the line under it and the action drift to opposite

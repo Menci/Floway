@@ -1,6 +1,4 @@
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Spinner } = fluentComponents;
+import { Spinner } from '@floway-dev/web-winui';
 
 export function AppLoadingScreen({ label }: { label: string }) {
   return <main className="floway-loading floway-loading-app"><Spinner label={label} /></main>;

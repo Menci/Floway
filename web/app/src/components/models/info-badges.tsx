@@ -8,9 +8,7 @@ import type { CatalogIndex } from './catalog-index';
 import type { AliasRuleBadgeField } from '@floway-dev/gateway-contracts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { Chip } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text } = fluentComponents;
+import { Text } from '@floway-dev/web-winui';
 
 // The badge builder gives this field a token count; the surrounding union is
 // wide enough to hold the string-valued rules too, so the number is asserted

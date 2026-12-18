@@ -1,8 +1,8 @@
 import { DismissRegular } from '@fluentui/react-icons';
-import { useCallback, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useSearchParams, type ShouldRevalidateFunctionArgs } from 'react-router';
 
-import { api, callApi } from '../api/client';
+import { abortOptions, api, callApi } from '../api/client';
 import type { ApiKey } from '../api/types';
 import { RequestDetailPanel } from '../components/requests/detail';
 import { refreshRequestKeys } from '../components/requests/key-refresh';
@@ -16,26 +16,82 @@ import { requireDashboardSession } from './guards';
 import { sortApiKeysByName, type DumpMetadata, type DumpRecord } from '@floway-dev/gateway-contracts';
 import { useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import { PageHeader, EmptyState, EmptyStateLine, PANE_GAP_CLASS, OpenLinkLabel, OutcomeMessageBar, Panel, RouteLink, usePollWhileVisible, useRefresh } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { Button, DrawerBody, DrawerHeader, DrawerHeaderTitle, OverlayDrawer } from '@floway-dev/web-winui';
 
 export const handle = dashboardWorkspaceHandle;
 
-const { Button, DrawerBody, DrawerHeader, DrawerHeaderTitle, OverlayDrawer } = fluentComponents;
+interface LoadedRecordDetail {
+  collected: CollectedStream | null;
+  upstreamCollected: CollectedStream | null;
+  record: DumpRecord | null;
+  recordError: string | null;
+}
+
+const EMPTY_RECORD_DETAIL: LoadedRecordDetail = {
+  collected: null,
+  upstreamCollected: null,
+  record: null,
+  recordError: null,
+};
+
+interface DetailState extends LoadedRecordDetail {
+  recordId: string | null;
+  source: LoaderData;
+}
 
 // `null` is a fetch that failed, distinct from an account that genuinely holds
 // no key with dump retention: an empty list sends the operator off to create a
 // key they may already have.
-interface LoaderData {
-  collected: CollectedStream | null;
-  upstreamCollected: CollectedStream | null;
+interface LoaderData extends LoadedRecordDetail {
   error: string | null;
   keys: ApiKey[] | null;
-  record: DumpRecord | null;
-  recordError: string | null;
+  loadedRecordId?: string | null;
   records: DumpMetadata[];
   recordsError: string | null;
   selectedKeyId: string | null;
 }
+
+const loadRecordDetail = async (
+  keyId: string,
+  recordId: string,
+  signal?: AbortSignal,
+): Promise<LoadedRecordDetail> => {
+  const recordResult = await callApi(() => api.api.dump.keys[':keyId'].records[':recordId'].$get(
+    { param: { keyId, recordId } },
+    abortOptions(signal),
+  ));
+  if (signal?.aborted) return EMPTY_RECORD_DETAIL;
+  const record = recordResult.data ?? null;
+  const collectKind = record ? detectCollectKind(record.meta.path) : null;
+  const streamEvents = record?.response.body.type === 'stream' ? record.response.body.events : [];
+  const collected = collectKind && streamEvents.length ? await collectStream(collectKind, streamEvents) : null;
+  // The pre-translation upstream view: dispatched by `meta.targetApi` (the
+  // target protocol) rather than `meta.path` (the source protocol). Only
+  // translated turns carry an upstream body.
+  const upstreamCollectKind = record?.meta.targetApi ? collectKindFromTargetApi(record.meta.targetApi) : null;
+  const upstreamStreamEvents = record?.response.upstream?.body.type === 'stream' ? record.response.upstream.body.events : [];
+  const upstreamCollected = upstreamCollectKind && upstreamStreamEvents.length ? await collectStream(upstreamCollectKind, upstreamStreamEvents) : null;
+  return {
+    collected,
+    upstreamCollected,
+    record,
+    recordError: recordResult.error?.message ?? null,
+  };
+};
+
+// Selecting or closing a record changes only `?record=...`; skip re-running
+// `clientLoader` so row clicks do not refetch `/api/keys` and the records page.
+export const shouldRevalidate = ({
+  currentUrl,
+  defaultShouldRevalidate,
+  nextUrl,
+}: ShouldRevalidateFunctionArgs): boolean => {
+  if (currentUrl.pathname !== nextUrl.pathname) return defaultShouldRevalidate;
+  if (currentUrl.searchParams.get('key') !== nextUrl.searchParams.get('key')) return defaultShouldRevalidate;
+  if ((currentUrl.searchParams.get('q') ?? '') !== (nextUrl.searchParams.get('q') ?? '')) return defaultShouldRevalidate;
+  if ((currentUrl.searchParams.get('failures') === 'true') !== (nextUrl.searchParams.get('failures') === 'true')) return defaultShouldRevalidate;
+  return false;
+};
 
 export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
   requireDashboardSession();
@@ -50,31 +106,19 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
     : keys.some(key => key.id === requestedKeyId) ? requestedKeyId : keys[0]?.id ?? null;
   const recordId = url.searchParams.get('record');
   if (!selectedKeyId) {
-    return { collected: null, upstreamCollected: null, error: keysResult.error?.message ?? null, keys, record: null, recordError: null, records: [], recordsError: null, selectedKeyId };
+    return { ...EMPTY_RECORD_DETAIL, error: keysResult.error?.message ?? null, keys, loadedRecordId: null, records: [], recordsError: null, selectedKeyId };
   }
-  const [recordsResult, recordResult] = await Promise.all([
+  const [recordsResult, detail] = await Promise.all([
     callApi(() => api.api.dump.keys[':keyId'].records.$get({ param: { keyId: selectedKeyId }, query: { limit: '100', q: url.searchParams.get('q') ?? '', failures: url.searchParams.get('failures') === 'true' ? 'true' : 'false' } })),
     recordId
-      ? callApi(() => api.api.dump.keys[':keyId'].records[':recordId'].$get({ param: { keyId: selectedKeyId, recordId } }))
-      : Promise.resolve(null),
+      ? loadRecordDetail(selectedKeyId, recordId, request.signal)
+      : Promise.resolve(EMPTY_RECORD_DETAIL),
   ]);
-  const record = recordResult?.data ?? null;
-  const collectKind = record ? detectCollectKind(record.meta.path) : null;
-  const streamEvents = record?.response.body.type === 'stream' ? record.response.body.events : [];
-  const collected = collectKind && streamEvents.length ? await collectStream(collectKind, streamEvents) : null;
-  // The pre-translation upstream view: dispatched by `meta.targetApi` (the
-  // target protocol) rather than `meta.path` (the source protocol). Only
-  // translated turns carry an upstream body.
-  const upstreamCollectKind = record?.meta.targetApi ? collectKindFromTargetApi(record.meta.targetApi) : null;
-  const upstreamStreamEvents = record?.response.upstream?.body.type === 'stream' ? record.response.upstream.body.events : [];
-  const upstreamCollected = upstreamCollectKind && upstreamStreamEvents.length ? await collectStream(upstreamCollectKind, upstreamStreamEvents) : null;
   return {
-    collected,
-    upstreamCollected,
+    ...detail,
     error: keysResult.error?.message ?? null,
     keys,
-    record,
-    recordError: recordResult?.error?.message ?? null,
+    loadedRecordId: recordId,
     records: recordsResult.data?.records ?? [],
     recordsError: recordsResult.error?.message ?? null,
     selectedKeyId,
@@ -102,24 +146,59 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
     : { source: loaderData, keys: loaderData.keys, keysError: loaderData.error, recordsError: loaderData.recordsError };
   const { keys, keysError } = shown;
   const narrow = useMediaQuery('(max-width: 1200px)');
+  const [detailState, setDetailState] = useState<DetailState | null>(null);
   const selectedRecordId = searchParams.get('record');
   const selectedKeyId = loaderData.selectedKeyId;
   const q = searchParams.get('q') ?? '';
   const failures = searchParams.get('failures') === 'true';
+
+  const hasLoaderDetail = loaderData.record !== null || loaderData.recordError !== null;
+  if (selectedRecordId === null && (detailState !== null || hasLoaderDetail) && (detailState?.source !== loaderData || detailState.recordId !== null)) {
+    setDetailState({ ...EMPTY_RECORD_DETAIL, recordId: null, source: loaderData });
+  }
+
+  const loaderRecordId = loaderData.loadedRecordId ?? loaderData.record?.meta.id ?? null;
+  const matchingDetailState = detailState?.source === loaderData ? detailState : null;
+  const hasLoadedSelectedRecord =
+    selectedRecordId === null
+    || selectedRecordId === loaderRecordId
+    || matchingDetailState?.recordId === selectedRecordId;
+
+  useEffect(() => {
+    if (!selectedKeyId || !selectedRecordId || hasLoadedSelectedRecord) return;
+    const controller = new AbortController();
+    void loadRecordDetail(selectedKeyId, selectedRecordId, controller.signal).then(loaded => {
+      if (controller.signal.aborted) return;
+      setDetailState({ ...loaded, recordId: selectedRecordId, source: loaderData });
+    });
+    return () => controller.abort();
+  }, [hasLoadedSelectedRecord, loaderData, selectedKeyId, selectedRecordId]);
+
+  const activeDetail: LoadedRecordDetail =
+    selectedRecordId === null
+      ? EMPTY_RECORD_DETAIL
+      : matchingDetailState?.recordId === selectedRecordId
+        ? matchingDetailState
+        : selectedRecordId === loaderRecordId
+          ? loaderData
+          : matchingDetailState ?? loaderData;
+
   const subscription = useDumpSubscription(selectedKeyId, loaderData.records, q, failures);
-  const changeFilter = (query: string, onlyFailures: boolean) => {
+  const { loadOlder } = subscription;
+  const changeFilter = useCallback((query: string, onlyFailures: boolean) => {
     if (!selectedKeyId) return;
     const next = selectionSearch(selectedKeyId);
     if (query) next.set('q', query);
     if (onlyFailures) next.set('failures', 'true');
     setSearchParams(next, rewrite);
-  };
-  const recordSearch = (recordId?: string | null) => {
+  }, [rewrite, selectedKeyId, setSearchParams]);
+
+  const addressOfRecord = useCallback((recordId: string) => {
     const next = selectionSearch(selectedKeyId!, recordId);
     if (q) next.set('q', q);
     if (failures) next.set('failures', 'true');
-    return next;
-  };
+    return `?${next}`;
+  }, [failures, q, selectedKeyId]);
 
   const updateSelection = useCallback((keyId: string, recordId?: string | null) => {
     const next = selectionSearch(keyId, recordId);
@@ -129,6 +208,14 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
     }
     setSearchParams(next, rewrite);
   }, [failures, q, rewrite, selectedKeyId, setSearchParams]);
+
+  const onKeyChange = useCallback((keyId: string) => updateSelection(keyId), [updateSelection]);
+  const onRecordChange = useCallback((recordId: string) => {
+    if (selectedKeyId) updateSelection(selectedKeyId, recordId);
+  }, [selectedKeyId, updateSelection]);
+  const onLoadOlder = useCallback(() => {
+    void loadOlder();
+  }, [loadOlder]);
 
   const reloadKeys = useCallback((signal: AbortSignal) => refreshRequestKeys({
     currentKeys: keys,
@@ -179,14 +266,14 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
           <RequestListPanel
             key={selectedKeyId}
             q={q} failures={failures} onFilterChange={changeFilter}
-            addressOfRecord={recordId => `?${recordSearch(recordId)}`}
+            addressOfRecord={addressOfRecord}
             apiKeys={keys}
             error={subscription.error ?? shown.recordsError ?? keysError}
             hasOlder={subscription.hasOlder}
             onDismissError={dismissListError}
-            onKeyChange={keyId => updateSelection(keyId)}
-            onLoadOlder={() => void subscription.loadOlder()}
-            onRecordChange={recordId => updateSelection(selectedKeyId, recordId)}
+            onKeyChange={onKeyChange}
+            onLoadOlder={onLoadOlder}
+            onRecordChange={onRecordChange}
             records={subscription.records}
             selectedKeyId={selectedKeyId}
             selectedRecordId={selectedRecordId}
@@ -206,27 +293,27 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
           </DrawerHeader>
           <DrawerBody className="!p-0 min-h-0">
             <div className="h-full min-h-0" inert={selectedRecordId === null}>
-              <RequestDetailPanel collected={loaderData.collected} upstreamCollected={loaderData.upstreamCollected} error={loaderData.recordError} record={loaderData.record} recordId={selectedRecordId} retainLastRecord />
+              <RequestDetailPanel collected={activeDetail.collected} upstreamCollected={activeDetail.upstreamCollected} error={activeDetail.recordError} record={activeDetail.record} recordId={selectedRecordId} retainLastRecord />
             </div>
           </DrawerBody>
         </OverlayDrawer>
       </> : (
         <div className={`flex-1 min-h-0 min-w-0 grid grid-cols-[minmax(0,1fr)_420px] ${PANE_GAP_CLASS}`}>
           <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
-            <RequestDetailPanel collected={loaderData.collected} upstreamCollected={loaderData.upstreamCollected} error={loaderData.recordError} record={loaderData.record} recordId={selectedRecordId} retainLastRecord={false} />
+            <RequestDetailPanel collected={activeDetail.collected} upstreamCollected={activeDetail.upstreamCollected} error={activeDetail.recordError} record={activeDetail.record} recordId={selectedRecordId} retainLastRecord={false} />
           </Panel>
           <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
             <RequestListPanel
               key={selectedKeyId}
               q={q} failures={failures} onFilterChange={changeFilter}
-              addressOfRecord={recordId => `?${recordSearch(recordId)}`}
+              addressOfRecord={addressOfRecord}
               apiKeys={keys}
               error={subscription.error ?? shown.recordsError ?? keysError}
               hasOlder={subscription.hasOlder}
               onDismissError={dismissListError}
-              onKeyChange={keyId => updateSelection(keyId)}
-              onLoadOlder={() => void subscription.loadOlder()}
-              onRecordChange={recordId => updateSelection(selectedKeyId, recordId)}
+              onKeyChange={onKeyChange}
+              onLoadOlder={onLoadOlder}
+              onRecordChange={onRecordChange}
               records={subscription.records}
               selectedKeyId={selectedKeyId}
               selectedRecordId={selectedRecordId}

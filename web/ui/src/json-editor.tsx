@@ -1,7 +1,7 @@
-import * as monaco from 'monaco-editor';
-import './monaco-workers';
+import 'monaco-editor/languages/features/json/register';
 import { useLayoutEffect, useRef } from 'react';
 
+import * as monaco from './monaco';
 import { DARK_SCHEME_QUERY, useMediaQuery } from '@floway-dev/web-lib';
 import { monoEditorFont } from '@floway-dev/web-winui';
 

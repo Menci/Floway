@@ -7,12 +7,19 @@ import type { VertexDashboardUpstreamRecord } from '@floway-dev/upstream-vertex-
 import type { UpstreamConfigSectionProps, UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { errorMessage } from '@floway-dev/web-lib';
 import { Input, OutcomeMessageBar, SecretInput, Textarea, infoLabelSlot } from '@floway-dev/web-ui';
-import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Field } = fluentComponents;
+import { Button, Field } from '@floway-dev/web-winui';
 
 type VertexFormValues = UpstreamEditorValues<VertexDashboardUpstreamRecord['config'], VertexDashboardUpstreamRecord['state']>;
+
+function InlineCodeText({ children }: { children: string }) {
+  return (
+    <>
+      {children.split(/`([^`]+)`/g).map((part, index) => (
+        index % 2 === 1 ? <code key={index}>{part}</code> : part
+      ))}
+    </>
+  );
+}
 
 function VertexConfigInner({ readOnly, record }: {
   readOnly: boolean;
@@ -35,13 +42,13 @@ function VertexConfigInner({ readOnly, record }: {
     }
   };
   return <div className="grid gap-4">
-    <Field label={{ children: infoLabelSlot(t('upstreamVendors.vertex.editor.projectId'), <InlineMarkdown>{t('upstreamVendors.vertex.editor.projectIdHint')}</InlineMarkdown>) }}>
+    <Field label={{ children: infoLabelSlot(t('upstreamVendors.vertex.editor.projectId'), <InlineCodeText>{t('upstreamVendors.vertex.editor.projectIdHint')}</InlineCodeText>) }}>
       <Controller control={control} name="config.projectId" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="my-project" readOnly={readOnly} ref={field.ref} value={field.value} />} />
     </Field>
-    <Field label={{ children: infoLabelSlot(t('upstreamVendors.vertex.editor.location'), <InlineMarkdown>{t('upstreamVendors.vertex.editor.locationHint')}</InlineMarkdown>) }}>
+    <Field label={{ children: infoLabelSlot(t('upstreamVendors.vertex.editor.location'), <InlineCodeText>{t('upstreamVendors.vertex.editor.locationHint')}</InlineCodeText>) }}>
       <Controller control={control} name="config.location" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="global" readOnly={readOnly} ref={field.ref} value={field.value} />} />
     </Field>
-    <Field label={{ children: infoLabelSlot(t('upstreamVendors.vertex.editor.credentials'), <InlineMarkdown>{t('upstreamVendors.vertex.editor.credentialsHint')}</InlineMarkdown>) }}>
+    <Field label={{ children: infoLabelSlot(t('upstreamVendors.vertex.editor.credentials'), <InlineCodeText>{t('upstreamVendors.vertex.editor.credentialsHint')}</InlineCodeText>) }}>
       <Controller
         control={control}
         name="config.credentials"

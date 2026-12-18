@@ -2,10 +2,8 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { describe, expect, it } from 'vitest';
 
-import { fluentComponents } from '../src/fluent';
+import { Toast, Toaster, ToastTitle, useToastController } from '../src/fluent';
 import { renderInApp } from './testing/render';
-
-const { Toast, Toaster, ToastTitle, useToastController } = fluentComponents;
 
 const TOASTER_ID = 'toast-queue-suite';
 const LIMIT = 1;

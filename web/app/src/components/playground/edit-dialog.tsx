@@ -3,9 +3,7 @@ import { useCallback, useState } from 'react';
 import { useTranslation } from '../../i18n/translation';
 import type { PlaygroundMessage } from './request';
 import { DialogShell, Input, Textarea, useDiscardGuard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, DialogActions, DialogTitle, Field } = fluentComponents;
+import { Button, DialogActions, DialogTitle, Field } from '@floway-dev/web-winui';
 
 export interface PlaygroundMessageDraft {
   imageUrl: string;

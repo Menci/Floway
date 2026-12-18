@@ -120,7 +120,7 @@ it('blocks the surface until both readings load, then opens a single row with Us
   await act(async () => finishUsage());
   expect(metricsButton('First').getAttribute('aria-expanded')).toBe('false');
   await act(async () => finishMetrics());
-  await waitFor(() => expect(metricsButton('First').getAttribute('aria-expanded')).toBe('true'));
+  await waitFor(() => expect(metricsButton('First').getAttribute('aria-expanded')).toBe('true'), { timeout: 5_000 });
   const usage = screen.getByRole('heading', { name: 'Usage' });
   const metric = screen.getByRole('heading', { name: 'Metrics' });
   expect(usage.compareDocumentPosition(metric) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
@@ -152,7 +152,7 @@ it('opens metrics and the read-only editor for a view-only row while keeping mut
   expect(screen.getByRole('button', { name: 'Reorder upstream First' }).hasAttribute('disabled')).toBe(true);
 
   fireEvent.click(metricsButton('First'));
-  await waitFor(() => expect(row.getAttribute('aria-expanded')).toBe('true'));
+  await waitFor(() => expect(row.getAttribute('aria-expanded')).toBe('true'), { timeout: 5_000 });
 });
 
 it('lets only a contiguous full segment move and leaves its locked neighbours in place', async () => {

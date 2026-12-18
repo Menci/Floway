@@ -1,4 +1,3 @@
-export const groupAvatarCss = `
 /* Group pictures use Fluent's Medium square-Avatar radius, one step above
    the native size-24 Small radius. Their painted surface is inset 2% on every
    edge to balance circular user pictures without scaling the initials.
@@ -14,4 +13,3 @@ export const groupAvatarCss = `
   width: 96%;
   height: 96%;
 }
-`;

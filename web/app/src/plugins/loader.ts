@@ -433,78 +433,73 @@ const runSyncWebPlugins = async (): Promise<void> => {
     }
   }
 
-  const nextClientPlugins: Record<string, WebPluginClientEntryState> = {};
+  const resolvedEntries = await Promise.all(
+    payload.plugins.map(async (entry): Promise<WebPluginClientEntryState> => {
+      if (!isLoadableWebEntry(entry)) {
+        const previous = trackedPlugins.get(entry.id);
+        const unchangedIncompatible =
+          previous?.status === 'incompatible'
+          && previous.sha256 === entry.sha256
+          && previous.serverStatus === entry.serverStatus
+          && arePluginDiagnosticsEqual(previous.diagnostics, entry.diagnostics);
 
-  for (const entry of payload.plugins) {
-    if (!isLoadableWebEntry(entry)) {
-      const previous = trackedPlugins.get(entry.id);
-      const unchangedIncompatible =
-        previous?.status === 'incompatible'
-        && previous.sha256 === entry.sha256
-        && previous.serverStatus === entry.serverStatus
-        && arePluginDiagnosticsEqual(previous.diagnostics, entry.diagnostics);
-
-      const clientEntry: WebPluginClientEntryState = {
-        pluginId: entry.id,
-        sha256: entry.sha256,
-        status: 'incompatible',
-        serverStatus: entry.serverStatus,
-        diagnostics: entry.diagnostics,
-      };
-      if (!unchangedIncompatible) {
-        clearPluginRuntime(entry.id);
-        commitWebPluginClientState({
-          plugins: {
-            ...getWebPluginClientState().plugins,
-            [entry.id]: clientEntry,
-          },
-        });
-        for (const driver of contributionDrivers) {
-          driver.markDegraded(entry.id, entry, entry.diagnostics);
-        }
-        trackedPlugins.set(entry.id, {
-          status: 'incompatible',
+        const clientEntry: WebPluginClientEntryState = {
+          pluginId: entry.id,
           sha256: entry.sha256,
+          status: 'incompatible',
           serverStatus: entry.serverStatus,
           diagnostics: entry.diagnostics,
-        });
+        };
+        if (!unchangedIncompatible) {
+          clearPluginRuntime(entry.id);
+          commitWebPluginClientState({
+            plugins: {
+              ...getWebPluginClientState().plugins,
+              [entry.id]: clientEntry,
+            },
+          });
+          for (const driver of contributionDrivers) {
+            driver.markDegraded(entry.id, entry, entry.diagnostics);
+          }
+          trackedPlugins.set(entry.id, {
+            status: 'incompatible',
+            sha256: entry.sha256,
+            serverStatus: entry.serverStatus,
+            diagnostics: entry.diagnostics,
+          });
+        }
+
+        return clientEntry;
       }
 
-      nextClientPlugins[entry.id] = clientEntry;
-      if (!isSameClientEntry(previousClientPlugins[entry.id], clientEntry)) {
-        pluginsChanged = true;
+      if (!needsRuntimeLoad(entry)) {
+        await ensureTrackedPluginLocale(entry.id, i18n.language);
+
+        const latestClientEntry = getWebPluginClientState().plugins[entry.id];
+        const mergedDiagnostics = mergePluginDiagnostics(
+          entry.diagnostics,
+          latestClientEntry.diagnostics,
+        );
+        const preservedStatus: WebPluginClientStatus =
+          latestClientEntry.status === 'failed' ? 'failed' : 'loaded';
+
+        return {
+          pluginId: entry.id,
+          sha256: entry.sha256,
+          status: preservedStatus,
+          serverStatus: entry.serverStatus,
+          diagnostics: mergedDiagnostics,
+        };
       }
-      continue;
-    }
 
-    if (!needsRuntimeLoad(entry)) {
-      await ensureTrackedPluginLocale(entry.id, i18n.language);
+      return await loadSingleWebPlugin(entry);
+    }),
+  );
 
-      const latestClientEntry = getWebPluginClientState().plugins[entry.id];
-      const mergedDiagnostics = mergePluginDiagnostics(
-        entry.diagnostics,
-        latestClientEntry.diagnostics,
-      );
-      const preservedStatus: WebPluginClientStatus =
-        latestClientEntry.status === 'failed' ? 'failed' : 'loaded';
-
-      const clientEntry: WebPluginClientEntryState = {
-        pluginId: entry.id,
-        sha256: entry.sha256,
-        status: preservedStatus,
-        serverStatus: entry.serverStatus,
-        diagnostics: mergedDiagnostics,
-      };
-      nextClientPlugins[entry.id] = clientEntry;
-      if (!isSameClientEntry(previousClientPlugins[entry.id], clientEntry)) {
-        pluginsChanged = true;
-      }
-      continue;
-    }
-
-    const loadedEntry = await loadSingleWebPlugin(entry);
-    nextClientPlugins[entry.id] = loadedEntry;
-    if (!isSameClientEntry(previousClientPlugins[entry.id], loadedEntry)) {
+  const nextClientPlugins: Record<string, WebPluginClientEntryState> = {};
+  for (const clientEntry of resolvedEntries) {
+    nextClientPlugins[clientEntry.pluginId] = clientEntry;
+    if (!isSameClientEntry(previousClientPlugins[clientEntry.pluginId], clientEntry)) {
       pluginsChanged = true;
     }
   }

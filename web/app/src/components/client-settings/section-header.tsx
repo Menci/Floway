@@ -6,9 +6,7 @@ import {
   type ClientSettingsOverrideScope,
 } from '@floway-dev/gateway-contracts';
 import { SectionHeader, SETTINGS_SECTION_HEADER_CLASS } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Text, Tooltip, makeStyles, mergeClasses } = fluentComponents;
+import { Button, Text, Tooltip, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 const TOOLTIP_POSITIONING = { position: 'after', align: 'top' } as const;
 

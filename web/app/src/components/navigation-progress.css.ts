@@ -1,10 +1,7 @@
 // The router's in-flight indicator, drawn as WinUI 3's ProgressBar held in its
-// Indeterminate state.
-//
-// This module is part of the inlined critical block, whose other members spell
-// their literals out because ../winui/tokens.ts only arrives with the linked
-// stylesheet. The strip may name --winui-* anyway: a router navigation is the
-// only thing that shows it, so it cannot paint before hydration.
+// Indeterminate state. Ships in the cached WinUI stylesheet alongside
+// `progress.css.ts` (which defines the shared `@keyframes`), since a router
+// navigation cannot paint before hydration.
 import { progressIndeterminateCss } from '@floway-dev/web-winui/css';
 
 export const navigationProgressCss = `
@@ -51,7 +48,7 @@ export const navigationProgressCss = `
     inset: 0 auto 0 0;
     position: absolute;
   }
-${progressIndeterminateCss('.floway-navigation-progress::before', '.floway-navigation-progress::after')}
+${progressIndeterminateCss('.floway-navigation-progress::before', '.floway-navigation-progress::after', { includeKeyframes: false })}
   /* Paused rather than unanimated while idle, which is what makes the fade out
      a fade: an animation hung on the active state is removed when that state
      goes, snapping each indicator back off the left edge in one frame with

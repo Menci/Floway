@@ -9,9 +9,7 @@ import { ScopeExpression, type ScopeExpressionData } from './scope-expression';
 import { permissionState, permissionTone, permissionValueLabel } from './values';
 import { ACCESS_PERMISSIONS, accessScopeKey, type AccessPermission, type AccessValues, type PermissionDecisions } from '@floway-dev/gateway-access-control';
 import { useStatusHue } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Tag, Tooltip, makeStyles, mergeClasses, tokens, webLightTheme } = fluentComponents;
+import { Tag, Tooltip, makeStyles, mergeClasses, tokens } from '@floway-dev/web-winui';
 
 // SVG path.getBBox() in Dismiss12Regular's native 12-unit viewBox supplies these
 // bounds. At 12px, offset the canvas into this shared slot so labels align.
@@ -126,13 +124,13 @@ function PermissionToken({ emphasis = 'normal', permission, value }: { emphasis?
       // Keep Fluent's 6px Large radius; our WinUI theme maps Large to 8px.
       // https://github.com/microsoft/fluentui/blob/3e77c7d37f628ab997da534ff1cdd8a71d583eda/packages/tokens/src/global/borderRadius.ts#L3-L9
       // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/CornerRadius_themeresources.xaml#L4-L6
-      borderRadius: webLightTheme.borderRadiusLarge,
+      borderRadius: '6px',
       position: 'relative',
       ...(emphasis === 'overridden' ? { opacity: 0.5 } : {}),
     }}
   >{content}{state === 'on' || state === 'off' ? <span className="sr-only"> {permissionValueLabel(value, t)}</span> : null}
     {emphasis !== 'normal' && <span className="sr-only"> {t(emphasis === 'effective' ? 'permissions.effective.activeAssignment' : 'permissions.overridden.label')}</span>}
-    {emphasis === 'overridden' && <span aria-hidden className="absolute inset-0 overflow-hidden pointer-events-none" data-permission-strike="" style={{ borderRadius: webLightTheme.borderRadiusLarge }}>
+    {emphasis === 'overridden' && <span aria-hidden className="absolute inset-0 overflow-hidden pointer-events-none" data-permission-strike="" style={{ borderRadius: '6px' }}>
       <svg className="block w-full h-full" preserveAspectRatio="none" viewBox="0 0 100 100">
         <line stroke="currentColor" strokeOpacity={0.6} style={{ strokeWidth: 'var(--strokeWidthThin)' }} vectorEffect="non-scaling-stroke" x1="0" x2="100" y1="0" y2="100" />
       </svg>

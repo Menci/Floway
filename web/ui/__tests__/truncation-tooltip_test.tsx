@@ -77,4 +77,63 @@ describe('a tooltip restoring text its trigger cannot show', () => {
 
     expect(screen.getByRole('tooltip').textContent).toBe('Claude Code on a long account');
   });
+
+  it('attaches observers only while open and auto-closes when the trigger fits', async () => {
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[]; disconnected: boolean }> = [];
+    class SpyResizeObserver {
+      private readonly record: { callback: ResizeObserverCallback; targets: Element[]; disconnected: boolean };
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, targets: [], disconnected: false };
+        observers.push(this.record);
+      }
+      observe(target: Element) { this.record.targets.push(target); }
+      unobserve() {}
+      disconnect() { this.record.disconnected = true; }
+    }
+    const originalResizeObserver = globalThis.ResizeObserver;
+    // @fluentui/react-positioning overwrites `window.ResizeObserver` with a
+    // no-op class under NODE_ENV=test when a Tooltip mounts; ignore that write
+    // so this test observes our own ResizeObserver lifecycle.
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      configurable: true,
+      get: () => SpyResizeObserver,
+      set: () => {},
+    });
+    try {
+      const view = renderInApp(<Trigger clientWidth={120} content="Claude Code on a long account" scrollWidth={420} />);
+      await settle();
+
+      const trigger = screen.getByText('Claude Code on a long account');
+      const triggerObservers = () => observers.filter(entry => entry.targets.includes(trigger));
+      expect(triggerObservers()).toHaveLength(0);
+
+      await hover(trigger);
+      expect(screen.getByRole('tooltip').textContent).toBe('Claude Code on a long account');
+      const openObservers = triggerObservers();
+      expect(openObservers.length).toBeGreaterThanOrEqual(1);
+
+      // Trigger widens while the tooltip is open: observer closes it and disconnects.
+      trigger.dataset.clientWidth = '420';
+      for (const observer of openObservers) observer.callback([], {} as ResizeObserver);
+      await settle();
+
+      expect(screen.queryByRole('tooltip')).toBeNull();
+      expect(openObservers.every(observer => observer.disconnected)).toBe(true);
+
+      // Re-open on a truncated label, then shorten `content` to fit.
+      trigger.dataset.clientWidth = '120';
+      await hover(trigger);
+      expect(screen.getByRole('tooltip').textContent).toBe('Claude Code on a long account');
+
+      view.rerender(<Trigger clientWidth={120} content="Short" scrollWidth={80} />);
+      await settle();
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, 'ResizeObserver', {
+        configurable: true,
+        writable: true,
+        value: originalResizeObserver,
+      });
+    }
+  });
 });

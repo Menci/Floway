@@ -2,9 +2,7 @@ import { Code24Regular } from '@fluentui/react-icons';
 
 import { useTranslation } from '../../i18n/translation';
 import { SettingsExpander } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text, makeStyles } = fluentComponents;
+import { Text, makeStyles } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
   preScrollbox: {

@@ -1,6 +1,4 @@
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles } = fluentComponents;
+import { makeStyles } from '@floway-dev/web-winui';
 
 // Axis labels use Caption, the floor of WinUI's type ramp.
 // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/TextBlock_themeresources.xaml#L3
@@ -36,16 +34,15 @@ export const useChartFrame = makeStyles({
     // Axis readings are a column of values, and the one an axis ticks into
     // changes width as the range moves; tabular figures keep the labels on
     // their gridlines instead of letting a narrower `1` drift them.
-    '& .tick text, & .recharts-cartesian-axis-tick text': {
+    '& .tick text': {
       fontVariantNumeric: 'tabular-nums',
       fontSize: chartTickStyle.fontSize,
       fontWeight: chartTickStyle.fontWeight,
     },
-    // Both chart renderers centre their outermost ticks on the plot edges. The
-    // shared anchors keep the labels inside the frame and align their visible
-    // edges even though Fluent Charts and Recharts emit different SVG trees.
-    '& .fui-cart__xAxis .tick:first-of-type text, & .recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-label:first-of-type text': { textAnchor: 'start' },
-    '& .fui-cart__xAxis .tick:last-of-type text, & .recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-label:last-of-type text': { textAnchor: 'end' },
+    // Fluent Charts centres its outermost X ticks on the plot edges; anchoring
+    // them inward keeps the labels inside the frame, matching TimeSeriesPlot.
+    '& .fui-cart__xAxis .tick:first-of-type text': { textAnchor: 'start' },
+    '& .fui-cart__xAxis .tick:last-of-type text': { textAnchor: 'end' },
     // Fluent answers a null custom callout by falling back to its own built-in
     // stack callout rather than by closing the popover. Our callouts are
     // tables, so the absence of one identifies that fallback.

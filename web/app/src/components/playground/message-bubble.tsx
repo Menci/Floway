@@ -2,9 +2,7 @@ import type { PropsWithChildren } from 'react';
 
 import { bingAccentGradient, bingCardShadow, bingElevation4, bingMessageRadius, bingOnAccentForeground } from './bing-chat-tokens';
 import type { PlaygroundMessage } from './request';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { makeStyles, tokens } = fluentComponents;
+import { makeStyles, tokens } from '@floway-dev/web-winui';
 
 // Bing's `.text-message` and its user half, built as an element of this app's
 // own rather than as a restyled Fluent surface.

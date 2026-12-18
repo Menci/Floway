@@ -1,9 +1,7 @@
 import { ReOrderDotsVerticalRegular } from '@fluentui/react-icons';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 
-import { fluentComponents, REPOSITION_ANIMATION_MS, REPOSITION_EASING } from '@floway-dev/web-winui';
-
-const { Button, makeStyles, mergeClasses } = fluentComponents;
+import { Button, makeStyles, mergeClasses, REPOSITION_ANIMATION_MS, REPOSITION_EASING } from '@floway-dev/web-winui';
 
 // ListView reorders by drag when CanReorderItems is set. The item under the
 // pointer states that it is in flight by opacity alone, and the items it

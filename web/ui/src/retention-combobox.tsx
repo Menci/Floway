@@ -12,9 +12,7 @@ import {
   type MaskedRetentionOptions,
 } from './retention-mask';
 import { useTranslation } from './translation';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Option } = fluentComponents;
+import { Option } from '@floway-dev/web-winui';
 
 type UiTFunction = ReturnType<typeof useTranslation>['t'];
 

@@ -14,9 +14,14 @@ import type { AliasTarget } from '@floway-dev/gateway-contracts';
 import type { ModelKind } from '@floway-dev/upstream-shared';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import { useDangerTextClass, Combobox, Dropdown, Input, TWO_COLUMN_FORM_CLASS, TooltipIconButton, ReorderHandle, type ReorderHandleProps } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, Field, Option, Text, Tooltip, mergeClasses } = fluentComponents;
+import {
+  Button,
+  Field,
+  Option,
+  Text,
+  Tooltip,
+  mergeClasses,
+} from '@floway-dev/web-winui';
 
 const suggestions = {
   effort: ['none', 'low', 'medium', 'high', 'xhigh'],

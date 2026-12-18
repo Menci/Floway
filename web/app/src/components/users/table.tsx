@@ -15,9 +15,7 @@ import {
   TooltipIconButton,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
+import {
   Table,
   TableBody,
   TableCell,
@@ -25,7 +23,7 @@ const {
   TableHeaderCell,
   TableRow,
   Tooltip,
-} = fluentComponents;
+} from '@floway-dev/web-winui';
 
 export function UsersTable({
   actorId,

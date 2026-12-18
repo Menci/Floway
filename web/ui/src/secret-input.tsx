@@ -1,6 +1,6 @@
 import { useState, type ComponentProps } from 'react';
 
-import { Input } from './fluent-form-controls';
+import { Input } from './input';
 
 type InputProps = ComponentProps<typeof Input>;
 

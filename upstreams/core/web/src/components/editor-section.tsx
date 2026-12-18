@@ -3,9 +3,7 @@ import { useId } from 'react';
 import type { ReactNode } from 'react';
 
 import { useDangerTextClass, SECTION_STACK_CLASS, SectionHeader } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text } = fluentComponents;
+import { Text } from '@floway-dev/web-winui';
 
 // A titled block of the upstream editor. What it holds -- a hue rail, a
 // credential flow, a proxy list, a row of endpoint checkboxes -- is a composite

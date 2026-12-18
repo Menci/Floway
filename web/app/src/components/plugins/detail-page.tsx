@@ -45,14 +45,7 @@ import {
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
-  MessageBar,
-  MessageBarBody,
-  MessageBarTitle,
-  Text,
-} = fluentComponents;
+import { MessageBar, MessageBarBody, MessageBarTitle, Text } from '@floway-dev/web-winui';
 
 const pluginUsedBySummary = (plugin: PluginRuntimeReport, t: TFunction): string | null => {
   if (plugin.inUse.length === 0) return null;

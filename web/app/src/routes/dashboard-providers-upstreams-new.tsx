@@ -6,7 +6,7 @@ import {
   upstreamDefaultNameFor,
 } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
-import { ensureUpstreamKindCreatable } from '../upstreams';
+import { ensureUpstreamKindCreatable, preloadUpstreamKindEditor } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-new';
 import { dashboardWorkspaceSubpageHandle } from './dashboard-route-handle';
 import { requireDashboardAdmin } from './guards';
@@ -27,6 +27,7 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
       api.api.upstreams.blueprint.$get({ query: { kind } })),
     loadEditorAux(),
     callApi(() => api.api.upstreams.$get()),
+    preloadUpstreamKindEditor(kind),
   ]);
   if (recordResult.error) throw new Error(recordResult.error.message);
   if (upstreamsResult.error) throw new Error(upstreamsResult.error.message);

@@ -4,9 +4,7 @@ import { quotaBarColor } from '../lib/subscription-quota';
 import { useTranslation } from '../translation';
 import type { QuotaDisplay } from '@floway-dev/upstream-shared';
 import { clampPercent, percentText } from '@floway-dev/web-lib';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { ProgressBar, Text } = fluentComponents;
+import { ProgressBar, Text } from '@floway-dev/web-winui';
 
 export function QuotaProgressRow({ footer, label, percent, quotaDisplay, right }: {
   footer?: ReactNode | undefined;

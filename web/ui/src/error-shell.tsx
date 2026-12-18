@@ -1,9 +1,6 @@
 import type { PropsWithChildren, ReactNode } from 'react';
 
-import { ScrollArea } from './scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Text } = fluentComponents;
+import { Text } from '@floway-dev/web-winui';
 
 export function ErrorShell({ action, children, message, title }: PropsWithChildren<{
   action?: ReactNode;
@@ -15,10 +12,7 @@ export function ErrorShell({ action, children, message, title }: PropsWithChildr
   title: string;
 }>) {
   return (
-    <ScrollArea axes="vertical" className="floway-error-shell-viewport" contentClassName="h-full">
-      {/* Fills the scroller, not the window: the viewport is shorter than the
-          window whenever a scrollbar takes width, so a window-measured child
-          never lets the bar retract. */}
+    <div className="floway-error-shell-viewport overflow-y-auto overflow-x-hidden">
       <main className="floway-error-shell">
         <div className="floway-error-shell-stack">
           {/* `align` rather than a rule of our own: Fluent's Text emits a
@@ -30,17 +24,14 @@ export function ErrorShell({ action, children, message, title }: PropsWithChildr
         {children}
         {action !== undefined && <div className="floway-error-shell-actions">{action}</div>}
       </main>
-    </ScrollArea>
+    </div>
   );
 }
 
 export function ErrorStack({ children }: PropsWithChildren) {
   return (
-    <ScrollArea
-      axes="horizontal"
-      className="winui-focus-rect-within w-full min-w-0 rounded-[var(--winui-overlay-corner-radius,8px)] border border-solid border-fui-stroke1 bg-fui-bg2 text-left"
-    >
+    <div className="winui-focus-rect-within w-full min-w-0 overflow-x-auto overflow-y-hidden rounded-[var(--winui-overlay-corner-radius,8px)] border border-solid border-fui-stroke1 bg-fui-bg2 text-left">
       <pre className="m-0 w-max min-w-full p-4 font-mono"><code>{children}</code></pre>
-    </ScrollArea>
+    </div>
   );
 }

@@ -1,13 +1,9 @@
-import { groupAvatarCss } from './styles/group-avatar.css';
-import { monitoringRangeCss } from './styles/monitoring-range.css';
-import { scopeExpressionCss } from './styles/scope-expression.css';
-import { uiTextEditorCss } from '@floway-dev/web-ui-text-editor/css';
+import { navigationProgressCss } from './components/navigation-progress.css';
+import { errorShellCss } from '@floway-dev/web-ui/critical-css';
 import { winuiCss as baseWinuiCss } from '@floway-dev/web-winui/css';
 
 export const winuiCss = [
   baseWinuiCss,
-  uiTextEditorCss,
-  groupAvatarCss,
-  scopeExpressionCss,
-  monitoringRangeCss,
+  errorShellCss,
+  navigationProgressCss,
 ].join('\n');

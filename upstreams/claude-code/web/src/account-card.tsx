@@ -15,12 +15,18 @@ import { QuotaProgressRow, shortAccountId, UpstreamKindIcon, useQuotaDisplay, WA
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, relativeTime, useNow } from '@floway-dev/web-lib';
 import { StatusBadge, TruncationTooltip } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const {
-  Accordion, AccordionHeader, AccordionItem, AccordionPanel, Button,
-  MessageBar, MessageBarBody, Spinner, Text, Tooltip,
-} = fluentComponents;
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  Button,
+  MessageBar,
+  MessageBarBody,
+  Spinner,
+  Text,
+  Tooltip,
+} from '@floway-dev/web-winui';
 
 const windowStatusLabel = (status: string | null, t: TFunction): string | null => {
   if (status === null || status === 'allowed') return null;
