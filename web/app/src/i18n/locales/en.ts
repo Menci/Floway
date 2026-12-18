@@ -361,6 +361,16 @@ const en = {
                 'force-false': 'Force false',
               },
             },
+            openaiResponsesPersistentEffort: {
+              label: 'Codex persistent mode mapping',
+              description: 'Expose Codex’s `persistent` reasoning preset for non-native models and choose the mapped effort',
+              details: 'Codex’s Persistent mode sends `reasoning.effort: "disabled"` on the OpenAI Responses wire. Models that natively support Persistent always pass it through unchanged and are unaffected by this option.\nFor non-native models, **Disabled** hides Persistent from Codex’s catalog and leaves requests untouched. **Native** exposes Persistent and maps `"disabled"` to the model’s default effort (or omits effort when none is declared). **Highest thinking effort** maps `"disabled"` to the highest real thinking effort declared on the model. Choosing or entering a specific effort rewrites `"disabled"` to that effort across Responses, Chat Completions, Anthropic Messages, and Gemini.',
+              values: {
+                off: 'Disabled',
+                default: 'Native',
+                highest: 'Highest thinking effort',
+              },
+            },
             anthropicMessagesWebSearch: {
               label: 'Web search',
               description: 'Let the upstream run web search tools or run them via Floway’s search backend',

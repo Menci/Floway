@@ -20,6 +20,7 @@ export const VERTEX_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesStandaloneToolOutput: 'native',
   openaiResponsesNullUnresolvedFunctionCallNamespace: true,
   openaiResponsesStore: 'preserve',
+  openaiResponsesPersistentEffort: { preset: 'off' },
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   geminiGenerateContentWebSearch: 'native',

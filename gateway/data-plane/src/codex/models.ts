@@ -13,6 +13,7 @@
 // metadata indexed across the client catalog, Floway's catalog/upstream model
 // metadata, and resolved client capabilities (see synthesize.ts).
 
+import { readChatGPTSupportsDisabledReasoning } from '../pipelines/chat/openai-responses/lib/persistent-effort.ts';
 import { bundledModelBySlug, resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizeCatalogEntry } from './synthesize.ts';
 import {
@@ -23,15 +24,6 @@ import {
 } from '@floway-dev/gateway-catalog';
 import { selectCodexAutoApprovalModel } from '@floway-dev/gateway-contracts';
 import type { User } from '@floway-dev/gateway-repo';
-
-// The live catalog can differ from the client snapshot. A matching slug
-// alone cannot establish that a route accepts Persistent's disabled effort.
-// https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L36-L37
-const supportsDisabledReasoning = (data: unknown): boolean | undefined => {
-  if (typeof data !== 'object' || data === null || !('supportsDisabledReasoning' in data)) return undefined;
-  if (typeof data.supportsDisabledReasoning !== 'boolean') throw new TypeError('Invalid supportsDisabledReasoning flag');
-  return data.supportsDisabledReasoning;
-};
 
 // Pure transformation: client catalog + addressable entries →
 // codex-shaped catalog (drops unlisted alternates and non-chat kinds).
@@ -82,7 +74,8 @@ export const assembleCodexCatalog = (
         upstreamModelId: model.upstreamModelId,
         endpoints: model.endpoints,
         chat: model.chat,
-        supportsDisabledReasoning: upstream.kind === 'chatgpt' ? supportsDisabledReasoning(model.upstreamData) : undefined,
+        supportsDisabledReasoning: readChatGPTSupportsDisabledReasoning(upstream.kind, model.upstreamData),
+        persistentEffort: model.options.openaiResponsesPersistentEffort,
       }));
     // A prefix or rename can hide the catalog slug. Only use an underlying
     // model ID when every candidate points to the same model.

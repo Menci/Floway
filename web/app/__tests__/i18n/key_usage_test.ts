@@ -160,7 +160,7 @@ describe('translation key usage', () => {
         `${id}.label`,
         `${id}.description`,
         `${id}.details`,
-        ...(spec.kind === 'enum' ? spec.values.map(choice => `${id}.values.${choice}`) : []),
+        ...(spec.kind === 'enum' ? spec.values.map(choice => `${id}.values.${choice}`) : spec.kind === 'presetOrString' ? spec.presets.map(choice => `${id}.values.${choice}`) : []),
       ];
     })],
     ['upstreamVendors', ALL_UPSTREAM_KINDS.flatMap(kind => [`${kind}.kind.label`, `${kind}.kind.description`])],
