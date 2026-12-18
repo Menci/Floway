@@ -41,6 +41,7 @@ export const ollamaWebMeta = {
   displayName: 'Ollama',
   icon: { kind: 'svg', url: ollamaIconUrl, maskSize: '86% 86%' },
   supportsUsageRefresh: true,
+  decisionTarget: { mode: 'fixed', target: { protocol: 'typesafe-systemone' } },
   // A cloud key belongs to an account, and that account says more than the one
   // endpoint every cloud upstream shares. A self-hosted daemon has no account,
   // so its address is the whole identity.

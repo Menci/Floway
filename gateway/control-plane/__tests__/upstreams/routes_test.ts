@@ -207,6 +207,53 @@ test('GET /api/upstreams/:id exposes cached editor rows without an upstream requ
   );
 });
 
+test('GET /api/upstreams/:id preserves decisionTarget and rerankTarget on cachedModels', async () => {
+  const { repo, adminSession } = await setupAppTest({ upstream: null });
+  const createdResponse = await withMockedFetch(
+    () => new Response('unavailable', { status: 503 }),
+    async () => {
+      const res = await requestApp('/api/upstreams', authed(adminSession, createBody({
+        kind: 'copilot',
+        name: 'Decision Cache',
+      })));
+      await flushBackground();
+      return res;
+    },
+  );
+  assertEquals(createdResponse.status, 201);
+  const created = (await createdResponse.json()) as { id: string };
+  const stored = await getRecord(repo, created.id);
+  await seedModelsCache(repo.upstreams, created.id, {
+    version: stored.version,
+    revision: MODEL_CATALOG_REVISION,
+    fetchedAt: 1_700_000_000_000,
+    models: [
+      stubUpstreamModel({
+        id: 'microsoft-decision-1-1',
+        upstreamModelId: 'microsoft-decision-1-1',
+        kind: 'decision',
+        endpoints: { decision: {} },
+        decisionTarget: { protocol: 'typesafe-systemone' },
+      }),
+      stubUpstreamModel({
+        id: 'rerank-auto',
+        upstreamModelId: 'rerank-auto',
+        kind: 'rerank',
+        endpoints: { rerank: {} },
+        rerankTarget: { protocol: 'cohere-v2', path: '/v2/rerank' },
+      }),
+    ],
+  });
+
+  const response = await requestApp(`/api/upstreams/${created.id}`, { headers: { 'x-floway-session': adminSession } });
+  assertEquals(response.status, 200);
+  const body = (await response.json()) as JsonObject;
+  const decision = body.cachedModels.find((model: { publicModelId: string }) => model.publicModelId === 'microsoft-decision-1-1');
+  const rerank = body.cachedModels.find((model: { publicModelId: string }) => model.publicModelId === 'rerank-auto');
+  assertEquals(decision.decisionTarget, { protocol: 'typesafe-systemone' });
+  assertEquals(rerank.rerankTarget, { protocol: 'cohere-v2', path: '/v2/rerank' });
+});
+
 test('POST /api/upstreams/:id/list-models reads the saved config and publishes a fresh snapshot', async () => {
   const { repo, adminSession } = await setupAppTest({ upstream: null });
   const savedRecord: UpstreamRecord = buildMockUpstreamRecord({

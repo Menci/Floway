@@ -10,12 +10,14 @@ const PROTOCOL_LABELS: Record<DecisionProtocol, string> = {
   'gemini-decisions': 'Gemini Decisions',
 };
 
-export function DecisionTargetEditor({ onChange, readOnly, value }: {
+export function DecisionTargetEditor({ onChange, readOnly, showPath = true, value }: {
   readOnly: boolean;
+  showPath?: boolean;
   onChange: (target: DecisionTarget) => void;
   value: DecisionTarget;
 }) {
   const { t } = useTranslation();
+  const effectivePath = value.path ?? DEFAULT_DECISION_PATHS[value.protocol];
   return <div className="grid gap-3">
     <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
       <Field className="min-w-0" label={t('models.editor.decisionProtocol')}>
@@ -31,13 +33,18 @@ export function DecisionTargetEditor({ onChange, readOnly, value }: {
         </Dropdown>
       </Field>
 
-      <Field className="min-w-0" label={t('models.editor.decisionPath')} hint={t('models.editor.decisionPathHint')}>
+      {showPath && <Field
+        className="min-w-0"
+        label={t(readOnly ? 'models.editor.decisionPathReadOnly' : 'models.editor.decisionPath')}
+        hint={readOnly ? undefined : t('models.editor.decisionPathHint')}
+      >
         <Input
           className="!w-full font-mono"
           readOnly={readOnly}
-          placeholder={DEFAULT_DECISION_PATHS[value.protocol]}
-          value={value.path ?? ''}
+          placeholder={readOnly ? undefined : DEFAULT_DECISION_PATHS[value.protocol]}
+          value={readOnly ? effectivePath : (value.path ?? '')}
           onChange={(_, data) => {
+            if (readOnly) return;
             const path = data.value.trim();
             // "Use the protocol default" is the absence of the field; the other
             // target fields keep their value when it is cleared.
@@ -45,7 +52,7 @@ export function DecisionTargetEditor({ onChange, readOnly, value }: {
             onChange(path === '' ? rest : { ...rest, path });
           }}
         />
-      </Field>
+      </Field>}
     </div>
   </div>;
 }

@@ -340,13 +340,16 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // https://github.com/anomalyco/models.dev/blob/d6f89810f3c6e55bc21b7aeb72fbe5819df598b2/providers/github-copilot/models/mai-code-2-flash.toml
   ['mai-code-2', tokenBasePricing({ input_tokens: '0.5', input_cache_read_tokens: '0.025', output_tokens: '2.5' })],
   ['mai-code-2-flash', tokenBasePricing({ input_tokens: '0.05', input_cache_read_tokens: '0.005', output_tokens: '0.25' })],
-  // Copilot's catalog omits token metrics for Microsoft-Decision-1 and
-  // GitHub's billing page does not list it. Microsoft sells the model in
-  // Foundry at a single Global Standard input rate of $0.042 / 1M tokens
-  // with output tokens included at no charge and no separate cache meter.
+  // Copilot's catalog reports zero token prices for Microsoft-Decision-1 and
+  // Microsoft-Decision-1.1 (`microsoft-decision-1-1`) and GitHub's billing page
+  // does not list either. Microsoft sells both in Foundry at a single Global
+  // Standard input rate of $0.042 / 1M tokens (`Microsoft Decision 1 1M Tokens`
+  // and `Decision 1.1 Gl 1M Tokens`) with output tokens included at no charge
+  // and no separate cache meter.
   // https://prices.azure.com/api/retail/prices?$filter=productName%20eq%20%27Microsoft%20Decision%20Models%27
   // https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/introducing-microsoft-decision-1-1-build-faster-more-efficient-ai-applications-w/4573877
   ['microsoft-decision-1', tokenBasePricing({ input_tokens: '0.042' })],
+  ['microsoft-decision-1-1', tokenBasePricing({ input_tokens: '0.042' })],
   // GPT Image 2.5 Flare is a preview-gated image model. OpenAI bills its text
   // and image input separately and prices output only in image tokens; the
   // cached image rate has no `BILLING_METRICS` member, so the entry records

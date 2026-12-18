@@ -85,10 +85,15 @@ export const parseHttpRequestBody = async (
         }).formData();
         const parts: HttpMultipartPart[] = [];
         for (const [name, value] of form.entries()) {
-          parts.push({
-            name,
-            value: value instanceof File ? await fileToUploadedFile(value) : value,
-          });
+          if (value instanceof File) {
+            parts.push({
+              name,
+              ...(value.type ? { contentType: value.type } : {}),
+              value: await fileToUploadedFile(value),
+            });
+          } else {
+            parts.push({ name, value });
+          }
         }
         return { kind: 'multipart', parts };
       } catch {

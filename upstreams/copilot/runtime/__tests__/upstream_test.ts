@@ -951,6 +951,7 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
         return jsonResponse(
           copilotModels([
             { id: 'microsoft-decision-1', supported_endpoints: ['/v1/systemone'] },
+            { id: 'microsoft-decision-1-1', capabilitiesType: 'decisions', supported_endpoints: ['/v1/systemone'] },
             { id: 'gpt-6-luna-decisions', capabilitiesType: 'decisions', supported_endpoints: ['/v1/decisions'] },
           ]),
         );
@@ -980,6 +981,12 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
       assertEquals(systemOne.endpoints, { decision: {} });
       assertEquals(systemOne.decisionTarget, { protocol: 'typesafe-systemone' });
       assertEquals(systemOne.pricing !== undefined, true);
+
+      const systemOne11 = models.find(model => model.id === 'microsoft-decision-1-1')!;
+      assertEquals(systemOne11.kind, 'decision');
+      assertEquals(systemOne11.endpoints, { decision: {} });
+      assertEquals(systemOne11.decisionTarget, { protocol: 'typesafe-systemone' });
+      assertEquals(systemOne11.pricing !== undefined, true);
 
       const parsedSysOne = parseDecisionRequest('typesafe-systemone', {
         model: 'microsoft-decision-1',

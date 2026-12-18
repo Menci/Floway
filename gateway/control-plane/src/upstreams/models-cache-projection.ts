@@ -16,6 +16,8 @@ export const reshapeModelForDashboard = (model: UpstreamModel): ListedUpstreamMo
   ...(Object.keys(model.limits).length > 0 ? { limits: model.limits } : {}),
   ...(model.pricing ? { pricing: model.pricing } : {}),
   ...(model.chat ? { chat: model.chat } : {}),
+  ...(model.rerankTarget ? { rerankTarget: model.rerankTarget } : {}),
+  ...(model.decisionTarget ? { decisionTarget: model.decisionTarget } : {}),
   opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope,
   ...(model.optionOverrides ? { optionOverrides: model.optionOverrides } : {}),
 });
