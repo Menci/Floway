@@ -17,7 +17,7 @@ const isStructuredOpenAIResponsesEvent = (event: { type: string }): boolean =>
   && event.type !== 'response.created'
   && event.type !== 'response.in_progress'
   && event.type !== 'error'
-  && !isOpenAIResponsesTerminalEvent(event as OpenAIResponsesStreamEventEx);
+  && !isOpenAIResponsesTerminalEvent(event);
 
 // Some OpenAI Responses upstreams emit the event type only via the SSE `event:`
 // header and leave it off the JSON body; re-attach it so downstream sees a

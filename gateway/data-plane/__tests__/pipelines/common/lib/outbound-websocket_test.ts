@@ -2,10 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import { createOutboundWebSocketSlot } from '../../../../src/pipelines/common/lib/outbound-websocket.ts';
 import { createGatewayServices } from '../../../../src/pipelines/common/services.ts';
-import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
-import type { GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
+import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from '../test-fixtures.ts';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import type { WebSocketClientConnection, WebSocketCloseInfo } from '@floway-dev/http';
-import { MemoryFileStore } from '@floway-dev/test-utils';
 import { stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 const makeMockConnection = (id: string) => {
@@ -164,42 +163,17 @@ describe('createOutboundWebSocketSlot', () => {
     const slot = createOutboundWebSocketSlot({
       webSocketDialer: () => async () => makeMockConnection('unused').connection,
     });
-    const repo = new InMemoryRepo();
-    const bindings: GatewayRuntimeBindings = {
-      repo,
-      fileStore: new MemoryFileStore(),
-      imageProcessor: {
-        resize: async () => { throw new Error('unused'); },
-        getSize: () => { throw new Error('unused'); },
-      } as unknown as GatewayRuntimeBindings['imageProcessor'],
-      externalResourceFetcher: {
-        fetch: async () => { throw new Error('unused'); },
-      } as unknown as GatewayRuntimeBindings['externalResourceFetcher'],
-      dumpStore: {} as GatewayRuntimeBindings['dumpStore'],
-      dumpBroker: {} as GatewayRuntimeBindings['dumpBroker'],
-    };
-
+    const env = createTestPipelineEnv();
     const parent = createGatewayServices({
       auth: {
-        user: { id: 1, username: 'u', role: 'admin', enabled: true, createdAt: '', updatedAt: '' } as unknown as Parameters<typeof createGatewayServices>[0]['auth']['user'],
-        apiKey: {
-          id: 'k1',
-          userId: 'u1',
-          name: 'key',
-          key: 'sk-test',
-          enabled: true,
-          upstreamIds: null,
-          dumpRetentionSeconds: null,
-          serverSecret: 'secret',
-          createdAt: '',
-          updatedAt: '',
-        } as unknown as Parameters<typeof createGatewayServices>[0]['auth']['apiKey'],
+        user: makeTestUser(),
+        apiKey: makeTestApiKey(),
         upstreamIds: null,
-        clientSettings: {} as unknown as Parameters<typeof createGatewayServices>[0]['auth']['clientSettings'],
+        clientSettings: resolveClientSettings({}),
       },
       startedAt: Date.now(),
       runtimeLocation: 'TEST',
-      bindings,
+      bindings: env.bindings,
       dump: null,
       ws: slot.service,
       wsDispatch: slot.dispatch,

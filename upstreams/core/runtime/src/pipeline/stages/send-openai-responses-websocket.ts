@@ -55,9 +55,7 @@ import {
   required,
   service,
   type HttpHeaders,
-  type OptionalSlot,
   type PickTypedSpec,
-  type RequiredSlot,
   type Result,
   type StageScope,
   type Stream,
@@ -65,6 +63,7 @@ import {
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
+  isOpenAIResponsesStreamEvent,
   normalizeOpenAIResponsesStreamEvents,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesStreamEventEx,
@@ -157,7 +156,7 @@ const createOpenAIResponsesWebSocketEventStream = (
 
       let reachedTerminal = false;
       let discardedByAbort = false;
-      let upstreamResponseId = extractUpstreamResponseId(firstFrame.event as unknown as Record<string, unknown>);
+      let upstreamResponseId = extractUpstreamResponseId(firstFrame.event);
       let unregisterGracefulInterrupt: (() => void) | null = null;
       const interruptState: {
         callbacks: GracefulInterruptCallbacks | null;
@@ -370,6 +369,18 @@ const createOpenAIResponsesWebSocketEventStream = (
 
           if (controlEventHandler?.(parsed) === true) continue;
 
+          if (!isOpenAIResponsesStreamEvent(parsed)) {
+            const missingTypeMessage = 'Malformed upstream OpenAI Responses WebSocket event: missing string "type"';
+            recorderTerminated = true;
+            recorder?.fail(new Error(missingTypeMessage));
+            yield err({
+              kind: 'parse',
+              message: missingTypeMessage,
+              raw: message.text,
+            });
+            return;
+          }
+
           if (recorder !== undefined) {
             recorder.recordChunk(utf8Encoder.encode(`${message.text}\n`));
           }
@@ -382,7 +393,7 @@ const createOpenAIResponsesWebSocketEventStream = (
             recorder?.finish();
           }
           yield ok({
-            event: parsed as unknown as OpenAIResponsesStreamEventEx,
+            event: parsed,
             raw: message.text,
           });
           if (isTerminal) return;
@@ -438,14 +449,6 @@ const readFirstMessageWithAbort = async (
   }
 };
 
-type SendOpenAIResponsesWebSocketBaseNeeds = {
-  readonly upstream: RequiredSlot<UpstreamSnapshot>;
-  readonly model: RequiredSlot<UpstreamModel>;
-  readonly payload: RequiredSlot<CanonicalOpenAIResponsesPayload<TextValue>>;
-  readonly 'outbound.http.headers': OptionalSlot<HttpHeaders>;
-  readonly 'outbound.ws.connectionKey': RequiredSlot<string>;
-};
-
 // Protocol-owned OpenAI Responses WebSocket turn terminal.
 // Drives the opaque `UpstreamServices.ws` slot directly through the OpenAI
 // Responses half-duplex turn state machine (1 `response.create` frame -> event
@@ -464,10 +467,10 @@ export const createSendOpenAIResponsesWebSocketStage = <
     payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
     'outbound.http.headers': optional<HttpHeaders>(),
     'outbound.ws.connectionKey': required<string>(),
-  } as unknown as SendOpenAIResponsesWebSocketBaseNeeds;
+  };
   const needs = (options.needs === undefined
     ? baseNeeds
-    : { ...baseNeeds, ...options.needs }) as unknown as SendOpenAIResponsesWebSocketBaseNeeds & ExtraNeeds;
+    : { ...baseNeeds, ...options.needs }) as typeof baseNeeds & ExtraNeeds;
 
   return defineTerminal({
     name: stageName,
@@ -797,6 +800,20 @@ export const createSendOpenAIResponsesWebSocketStage = <
             continue;
           }
 
+          if (!isOpenAIResponsesStreamEvent(parsed)) {
+            releaseReader();
+            const contractErr = new UpstreamContractError(
+              'Malformed upstream OpenAI Responses WebSocket event: missing string "type"',
+              { status: 200, contentType: 'application/json', bodySnippet: message.text.slice(0, 1024), headers: [] },
+            );
+            recorder?.fail(contractErr);
+            await handle.discard(contractErr).catch(() => {});
+            return {
+              response: transportError(contractErr),
+              'outbound.dialStartedAt': dialStartedAt,
+            };
+          }
+
           // First protocol stream event arrived: transfer `reader` custody
           // into the event stream.
           const head: HttpResponseHead = {
@@ -813,7 +830,7 @@ export const createSendOpenAIResponsesWebSocketStage = <
             handle,
             reader,
             {
-              event: parsed as unknown as OpenAIResponsesStreamEventEx,
+              event: parsed,
               raw: message.text,
             },
             firstIsTerminal,
