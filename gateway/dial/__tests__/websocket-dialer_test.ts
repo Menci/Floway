@@ -176,14 +176,13 @@ describe('createWebSocketDialer', () => {
         calls.push(`direct_fetch:${url}`);
         expect(init.headers).toContainEqual(['Upgrade', 'websocket']);
         expect(init.headers).toContainEqual(['Authorization', 'Bearer tok']);
-        const res = {
+        return {
           status: 101,
           statusText: 'Switching Protocols',
           headers: new Headers([['x-cf-ws', 'ok']]),
           body: null,
           webSocket: fakeNativeWs,
         };
-        return res as unknown as Response;
       },
       socketDial: () => cloudflareDial,
     });

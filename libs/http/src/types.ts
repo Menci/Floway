@@ -137,6 +137,28 @@ export interface WebSocketConnectInit {
   readonly signal?: AbortSignal | undefined;
 }
 
+export interface NativeWebSocketLike {
+  readonly readyState: number;
+  send(data: string | ArrayBuffer | ArrayBufferView<ArrayBuffer>): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
+  addEventListener(type: 'close', listener: (event: { readonly code?: number; readonly reason?: string; readonly wasClean?: boolean }) => void): void;
+  addEventListener(type: 'error', listener: (event: unknown) => void): void;
+  removeEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
+  removeEventListener(type: 'close', listener: (event: { readonly code?: number; readonly reason?: string; readonly wasClean?: boolean }) => void): void;
+  removeEventListener(type: 'error', listener: (event: unknown) => void): void;
+}
+
+export interface WebSocketUpgradeResponse {
+  readonly status: number;
+  readonly statusText: string;
+  readonly headers: Headers;
+  readonly body: ReadableStream<Uint8Array> | null;
+  readonly webSocket?: (NativeWebSocketLike & { accept(): void }) | null | undefined;
+}
+
+export type WebSocketUpgradeFetcher = (url: string, init: FetchInit) => Promise<WebSocketUpgradeResponse>;
+
 export type WebSocketDialer = (
   url: string,
   init?: WebSocketConnectInit,

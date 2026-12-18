@@ -23,6 +23,7 @@ import { isReplayableBody } from './request-body.ts';
 import type {
   DuplexStream,
   HttpHeaderLines,
+  NativeWebSocketLike,
   WebSocketClientConnection,
   WebSocketCloseInfo,
   WebSocketMessage,
@@ -67,18 +68,6 @@ export interface WsConnectOptions {
 
 // Structural subset of Web / Cloudflare Workers WebSocket so `libs/http`
 // stays runtime-independent without importing workerd or DOM types.
-export interface NativeWebSocketLike {
-  readonly readyState: number;
-  send(data: string | ArrayBuffer | ArrayBufferView): void;
-  close(code?: number, reason?: string): void;
-  addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
-  addEventListener(type: 'close', listener: (event: { readonly code?: number; readonly reason?: string; readonly wasClean?: boolean }) => void): void;
-  addEventListener(type: 'error', listener: (event: unknown) => void): void;
-  removeEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
-  removeEventListener(type: 'close', listener: (event: { readonly code?: number; readonly reason?: string; readonly wasClean?: boolean }) => void): void;
-  removeEventListener(type: 'error', listener: (event: unknown) => void): void;
-}
-
 // RFC 6455 §1.3 GUID concatenated with the client key to derive the
 // Sec-WebSocket-Accept value.
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -1225,7 +1214,11 @@ export const wrapNativeWebSocket = (
     },
     async sendBinary(payload, options?: WebSocketSendOptions): Promise<void> {
       assertOpenForSend(options?.signal);
-      ws.send(payload);
+      ws.send(
+        payload.buffer instanceof ArrayBuffer
+          ? new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength)
+          : copy(payload),
+      );
     },
     get isOpen() {
       return !closed && ws.readyState === 1;
