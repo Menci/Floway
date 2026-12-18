@@ -4,6 +4,7 @@ import {
   CopyRegular,
   DeleteRegular,
   DataTrendingRegular,
+  DismissCircleRegular,
   EditRegular,
   ProhibitedRegular,
   WarningRegular,
@@ -709,7 +710,7 @@ function UpstreamSegment({
           <TableActions leading={<TooltipIconButton aria-controls={canView ? `upstream-metrics-${encodeURIComponent(record.id)}` : undefined} aria-expanded={canView ? expandedId === record.id : undefined}
             disabled={reorderBusy || !canView} icon={<DataTrendingRegular />} label={t('upstreams.actions.metricsNamed', { name: record.name })} onClick={() => onMetrics(record)} />}>
             <TooltipIconButton disabled={busy} icon={<EditRegular />} label={t('upstreams.actions.editNamed', { name: record.name })} to={upstreamEditorPath(record)} />
-            {administrator && <TooltipIconButton disabled={busy} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
+            {administrator && <TooltipIconButton disabled={busy || record.pluginUnavailable === true} icon={<CopyRegular />} label={t('upstreams.actions.copyNamed', { name: record.name })} to={upstreamCopyPath(record)} />}
             {administrator && <TooltipIconButton danger disabled={busy && !deleting} disabledFocusable={deleting} icon={deleting ? <Spinner size="tiny" /> : <DeleteRegular />}
               label={t('upstreams.actions.deleteNamed', { name: record.name })} onClick={() => onDelete(record)} />}
           </TableActions>
@@ -731,6 +732,28 @@ function ModelStatus({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
+  if (record.pluginUnavailable === true) {
+    const unavailableDetail = t('plugins.degraded.upstreamTooltip');
+    const detail = record.enabled
+      ? unavailableDetail
+      : t('upstreams.cache.disabledDetail', { detail: unavailableDetail });
+    return (
+      <Tooltip content={detail} relationship="description">
+        <span className="winui-focus-rect inline-flex items-center gap-1.5 min-w-0 w-fit max-w-full" tabIndex={0}>
+          {record.enabled
+            ? <DismissCircleRegular className="block flex-none text-[var(--winui-system-fill-critical)]" fontSize={18} aria-label={t('plugins.degraded.upstreamSummary')} />
+            : <ProhibitedRegular className="block flex-none text-fui-fg2" fontSize={18} aria-label={t('upstreams.cache.disabled')} />}
+          <Text
+            size={300}
+            className={record.enabled ? 'text-[var(--winui-system-fill-critical)]' : 'text-fui-fg2'}
+            wrap={false}
+          >
+            {t('plugins.degraded.modelsUnavailable')}
+          </Text>
+        </span>
+      </Tooltip>
+    );
+  }
   const healthy = count !== null && count > 0 && !record.modelsCache.lastError;
   const warningLabel = record.modelsCache.lastError
     ? t('upstreams.cache.failed')
@@ -803,5 +826,9 @@ export const planReorder = (snapshot: readonly ListedUpstreamRecord[], from: num
 
 // Who the upstream connects as. A subscription names an account; an endpoint
 // the operator configured names itself.
-const upstreamSummary = (record: ListedUpstreamRecord, t: TFunction): string =>
-  upstreamWebRegistry.get(record.kind).formatSummary(record, t as unknown as UpstreamTranslator);
+const upstreamSummary = (record: ListedUpstreamRecord, t: TFunction): string => {
+  if (record.pluginUnavailable === true) return t('plugins.degraded.upstreamSummary');
+  return upstreamWebRegistry.has(record.kind)
+    ? upstreamWebRegistry.get(record.kind).formatSummary(record, t as unknown as UpstreamTranslator)
+    : '';
+};

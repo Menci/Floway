@@ -79,4 +79,13 @@ describe('models refresh scheduling', () => {
       'up_stale_rev',
     ]);
   });
+
+  test('skips upstreams whose kind is not registered in upstreamRegistry', async () => {
+    const repo = new InMemoryRepo();
+    await saveUpstreamForTest(repo.upstreams, { ...record, id: 'up_unknown_plugin', kind: 'unloaded-plugin' });
+    await saveUpstreamForTest(repo.upstreams, { ...record, id: 'up_known', kind: 'copilot' });
+
+    const due = await listDueModelsRefresh(repo, 1_800_000_000_000);
+    expect(due.map(item => item.id)).toEqual(['up_known']);
+  });
 });

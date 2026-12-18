@@ -99,7 +99,7 @@ describe('PluginErrorBoundary', () => {
     expect(screen.getByTestId('host-sibling').textContent).toBe('Still healthy');
     expect(screen.getByText('Plugin UI failed to render')).toBeTruthy();
     expect(screen.getByText(/ApiPathsSection render boom/)).toBeTruthy();
-    expect(screen.queryByText('Stored configuration (read-only)')).toBeNull();
+    expect(screen.queryByText('Saved configuration')).toBeNull();
   });
 
   it('renders children normally when no render error is thrown', () => {

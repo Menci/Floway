@@ -1,11 +1,25 @@
+import { DismissCircle24Regular } from '@fluentui/react-icons';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 import { useTranslation } from '../i18n/translation';
 import { recordWebPluginClientDiagnostic } from './client-state';
 import { PluginConfigPreview } from './config-preview';
+import { SETTINGS_PAGE_CLASS, SettingsExpander } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
-const { MessageBar, MessageBarBody, MessageBarTitle, Text } = fluentComponents;
+const { MessageBar, MessageBarBody, MessageBarTitle, Text, makeStyles } = fluentComponents;
+
+const useStyles = makeStyles({
+  stack: {
+    margin: 0,
+    maxHeight: '180px',
+    overflow: 'auto',
+    padding: '12px 16px',
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+    color: 'var(--winui-text-fill-secondary)',
+  },
+});
 
 interface PluginErrorBoundaryProps {
   readonly pluginId: string;
@@ -21,37 +35,31 @@ interface PluginErrorBoundaryState {
 function PluginRenderCrashFallback({
   configPreview,
   error,
-  kind,
-  pluginId,
 }: {
   configPreview?: unknown;
   error: Error;
-  kind: string;
-  pluginId: string;
 }) {
   const { t } = useTranslation();
+  const styles = useStyles();
 
   return (
     <div className="grid gap-3">
-      <MessageBar intent="error" layout="multiline">
+      <MessageBar intent="error">
         <MessageBarBody>
           <MessageBarTitle>{t('plugins.errorBoundary.title')}</MessageBarTitle>
-          {t('plugins.errorBoundary.description', { kind, pluginId })}
+          {t('plugins.errorBoundary.description')}
         </MessageBarBody>
       </MessageBar>
-      <div className="grid gap-1">
-        <Text size={200} weight="semibold" className="text-fui-fg2">
-          {t('plugins.errorBoundary.stackLabel')}
-        </Text>
-        <div className="text-[12px]">
-          <pre className="m-0 overflow-auto max-h-[180px] rounded-[var(--winui-control-corner-radius)] border border-solid border-fui-divider bg-fui-bg2 p-2.5 text-fui-fg2 whitespace-pre-wrap break-all">
+      <div className={SETTINGS_PAGE_CLASS}>
+        <SettingsExpander contentFlush defaultOpen header={t('plugins.detail.issues')} icon={<DismissCircle24Regular />}>
+          <Text as="pre" block className={styles.stack} font="monospace" size={200}>
             {error.stack ?? error.message}
-          </pre>
-        </div>
+          </Text>
+        </SettingsExpander>
+        {configPreview !== undefined && (
+          <PluginConfigPreview label={t('plugins.errorBoundary.configPreview')} value={configPreview} />
+        )}
       </div>
-      {configPreview !== undefined && (
-        <PluginConfigPreview label={t('plugins.errorBoundary.configPreview')} value={configPreview} />
-      )}
     </div>
   );
 }
@@ -84,8 +92,6 @@ export class PluginErrorBoundary extends Component<PluginErrorBoundaryProps, Plu
         <PluginRenderCrashFallback
           configPreview={this.props.configPreview}
           error={this.state.error}
-          kind={this.props.kind}
-          pluginId={this.props.pluginId}
         />
       );
     }

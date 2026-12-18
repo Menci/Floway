@@ -380,4 +380,42 @@ describe('PluginManager', () => {
     expect(byId.get('disabled-plugin')?.status).toBe('disabled');
     expect(upstreamRegistry.has('dormant')).toBe(false);
   });
+
+  test('readArchive returns stored archive bytes and filename, and validateArchive checks existing plugin upgrades automatically', async () => {
+    const v1Manifest = makeManifest({ id: 'dl-plugin', version: '1.2.3' });
+    const v1Bytes = packArchive(v1Manifest);
+    await manager.install(v1Bytes, repo, fileStore);
+
+    const downloaded = await manager.readArchive('dl-plugin', repo, fileStore);
+    expect(downloaded).not.toBeNull();
+    expect(downloaded?.filename).toBe('dl-plugin-1.2.3.flwplg');
+    expect(downloaded?.bytes).toEqual(v1Bytes);
+    expect(await manager.readArchive('missing-plugin', repo, fileStore)).toBeNull();
+
+    await saveUpstreamForTest(repo.upstreams, {
+      id: 'up_dl',
+      kind: 'acme',
+      name: 'Acme In Use',
+      enabled: true,
+      usageRefreshIntervalMinutes: 0,
+      sortOrder: 0,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      optionOverrides: {},
+      disabledPublicModelIds: [],
+      proxyFallbackList: [],
+      modelPrefix: null,
+      hue: 100,
+      config: { baseUrl: 'https://acme.example.com' },
+      state: null,
+    });
+
+    const droppedKindManifest = makeManifest({
+      id: 'dl-plugin',
+      version: '2.0.0',
+      contributions: { upstreams: [{ kind: 'other-kind', displayName: 'Other' }] },
+    });
+    const droppedKindBytes = packArchive(droppedKindManifest);
+    await expect(manager.validateArchive(droppedKindBytes, repo)).rejects.toMatchObject({ status: 409 });
+  });
 });

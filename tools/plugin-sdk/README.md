@@ -22,7 +22,7 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, and V
   - Generates scoped UnoCSS utilities (`web/style.css`) with `@floway-dev/web-winui/unocss-config` and `preflights: false`.
   - Inlines `.svg` and `.svg?no-inline` imports as base64 data URIs.
   - Evaluates TypeScript/JSON locale modules into `web/locales/<lang>.json`.
-  - Emits validated `manifest.json` and deterministic `fflate` ZIP archives (`<id>-<version>.flwplg`).
+  - Emits validated `manifest.json` and deterministic `fflate` ZIP archives (`<id>-<version>.flwplg`). Keep `description` in `floway.plugin.ts` very short (half a line to one line) since Floway renders `version | author | description` inline on each plugin card.
 - **Offline Archive Checker (`src/checker.ts`)**: Unpacks `.flwplg`, validates `manifest.json` and archive paths, verifies all declared files and locale JSONs exist, audits JS bundles via `scanPluginEntryModule`, and runs `evaluateHostCompatSide` against `HOST_COMPAT_TABLE`.
 - **Project Scaffolder (`src/init.ts`)**: Creates a ready-to-build plugin workspace with `.env`, `.env.example`, `.gitignore`, `floway.plugin.ts`, server and web entries, `en`/`zh-Hans` locales, `AGENTS.md`, and `.agents/skills/floway-plugin/SKILL.md`.
 

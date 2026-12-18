@@ -118,6 +118,23 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
         plugins: await pluginManager.listReports(repo),
       }, 200);
     })
+    .get('/:id/archive', adminDirectAuthMiddleware, async c => {
+      const id = c.req.param('id');
+      const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
+      const archive = await pluginManager.readArchive(id, repo, fileStore);
+      if (archive === null) {
+        return c.json({ error: `Plugin "${id}" archive not found.` }, 404);
+      }
+      return new Response(new Uint8Array(archive.bytes), {
+        status: 200,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-disposition': `attachment; filename="${archive.filename}"`,
+          'cache-control': 'private, no-store',
+          'x-content-type-options': 'nosniff',
+        },
+      });
+    })
     .post('/validate', adminDirectAuthMiddleware, async c => {
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);
