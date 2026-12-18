@@ -18,8 +18,7 @@ export type PluginDiagnosticCode =
   | 'DISALLOWED_IMPORT'
   | 'LOAD_THROW'
   | 'SETUP_THROW'
-  | 'PIPELINE_COMPILE_FAILED'
-  | 'CONTROL_PLANE_ROUTES_FAILED'
+  | 'CONTRIBUTION_ACTIVATION_FAILED'
   | 'WEB_RENDER_CRASH';
 
 export interface PluginDiagnosticItem {
@@ -41,7 +40,6 @@ export interface PluginUsageRef {
 
 export type PluginServerStatus =
   | 'active'
-  | 'standby'
   | 'disabled'
   | 'incompatible'
   | 'failed'
@@ -213,7 +211,7 @@ export const computePluginOverallStatus = (
   if (!enabled) return 'disabled';
   const serverProvided = serverStatus !== 'not-provided';
   const webProvided = webStatus !== 'not-provided';
-  const serverHealthy = serverStatus === 'active' || serverStatus === 'standby';
+  const serverHealthy = serverStatus === 'active';
   const webHealthy = webStatus === 'compatible' || webStatus === 'warning';
 
   const healthyCount = (serverProvided && serverHealthy ? 1 : 0) + (webProvided && webHealthy ? 1 : 0);

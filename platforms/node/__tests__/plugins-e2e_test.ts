@@ -8,7 +8,11 @@ import { afterEach, describe, expect, test } from 'vitest';
 
 import { createNodePluginServerLoader } from '../src/plugin-server-loader.ts';
 import { createApp } from '@floway-dev/gateway';
-import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
+import {
+  getPluginManager,
+  initPluginServerLoader,
+  resetPluginServerLoaderForTesting,
+} from '@floway-dev/gateway-plugins';
 import type { PluginRuntimeReport, PluginWebRuntimeResponse } from '@floway-dev/gateway-plugins-shared';
 import {
   createAppTestHarness,
@@ -71,7 +75,7 @@ const uploadPluginOctetStream = (
 
 afterEach(async () => {
   getPluginManager().resetForTesting();
-  initPluginServerLoader(null);
+  resetPluginServerLoaderForTesting();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await rm(dir, { recursive: true, force: true });
@@ -79,7 +83,7 @@ afterEach(async () => {
 });
 
 describe('Node plugin system end-to-end', () => {
-  test('builds all 8 built-in upstreams into .flwplg, passes checkPluginArchive, loads on Node B2-factory, serves web assets, and rolls back on uninstall', { timeout: 30_000 }, async () => {
+  test('builds all 8 built-in upstreams into .flwplg, passes checkPluginArchive, loads on Node factory module, serves web assets, and rolls back on uninstall', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-builtins-');
     initPluginServerLoader(createNodePluginServerLoader(cacheDir));
     const { adminKey, adminSession } = await harness.setupAppTest({ upstream: null });

@@ -188,7 +188,7 @@ export const reconcileStoredServerStatus = (
     };
   }
 
-  return { serverStatus: 'standby', diagnostics: liveStaticDiags };
+  return { serverStatus: 'failed', diagnostics: liveStaticDiags };
 };
 
 export const buildReport = (

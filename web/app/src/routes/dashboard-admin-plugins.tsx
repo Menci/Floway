@@ -29,10 +29,6 @@ import {
   Panel,
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
-import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { MessageBar, MessageBarBody, MessageBarTitle } = fluentComponents;
 
 export async function clientLoader() {
   await requireDashboardAdmin();
@@ -42,7 +38,6 @@ export async function clientLoader() {
 export default function DashboardAdminPlugins() {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
-  const supported = usePluginsDataStore(state => state.supported);
   const plugins = usePluginsDataStore(state => state.plugins);
   const pageError = usePluginsDataStore(state => state.error);
   const setPageError = usePluginsDataStore(state => state.setError);
@@ -189,15 +184,6 @@ export default function DashboardAdminPlugins() {
         <OutcomeMessageBar onDismiss={() => setPageError(null)}>{pageError}</OutcomeMessageBar>
       )}
 
-      {supported === false && (
-        <MessageBar intent="info">
-          <MessageBarBody>
-            <MessageBarTitle>{t('plugins.unsupported.title')}</MessageBarTitle>
-            <InlineMarkdown>{t('plugins.unsupported.description')}</InlineMarkdown>
-          </MessageBarBody>
-        </MessageBar>
-      )}
-
       {plugins === null ? (
         <Panel>
           <EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine>
@@ -211,7 +197,6 @@ export default function DashboardAdminPlugins() {
           onToggleEnabled={handleToggleEnabled}
           onUninstall={handleUninstall}
           plugins={plugins}
-          supported={supported === true}
         />
       )}
 
@@ -233,7 +218,6 @@ export default function DashboardAdminPlugins() {
         onCommit={() => void handleCommitInstall()}
         onDismissCommitError={() => setCommitError(null)}
         staged={stagedUpload}
-        supported={supported === true}
       />
     </section>
   );

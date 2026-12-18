@@ -64,10 +64,8 @@ const useStyles = makeStyles({
 
 export function PluginDetailPage({
   plugin,
-  supported,
 }: {
   plugin: PluginRuntimeReport;
-  supported: boolean;
 }) {
   const { t } = useTranslation();
   const styles = useStyles();
@@ -181,15 +179,6 @@ export function PluginDetailPage({
         <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>
       )}
 
-      {!supported && (
-        <MessageBar intent="info">
-          <MessageBarBody>
-            <MessageBarTitle>{t('plugins.unsupported.title')}</MessageBarTitle>
-            <InlineMarkdown>{t('plugins.unsupported.description')}</InlineMarkdown>
-          </MessageBarBody>
-        </MessageBar>
-      )}
-
       {issue !== null && (
         <MessageBar intent={issue.tone === 'critical' ? 'error' : 'warning'}>
           <MessageBarBody>
@@ -204,7 +193,7 @@ export function PluginDetailPage({
           action={
             <SettingsSwitch
               checked={plugin.enabled}
-              disabled={!supported || busy}
+              disabled={busy}
               label={t('plugins.detail.enabled')}
               onChange={checked => void handleToggleEnabled(checked)}
             />

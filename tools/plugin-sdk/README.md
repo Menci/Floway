@@ -10,23 +10,23 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, and V
 
 ## Layout
 
-- **`src/sdk/`** — published SDK core (independent of monorepo layout):
+- **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
   - `factory-bundle-plugin.ts`: Vite 8 / Rolldown plugin (`pluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `scanPluginEntryModule`.
   - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
   - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility, optional server runtime smoke checks, and `./dist/*.flwplg` auto-discovery.
-  - `init.ts`: `initPluginProject` scaffolder preserving existing `.env`, seeding `FLOWAY_URL`, auto-detecting `.floway/floway-plugin-sdk-*.tgz`, and safely escaping interpolated values.
+  - `init.ts`: `initPluginProject` scaffolder generating `floway.plugin.ts`, `package.json`, `tsconfig.json`, `.gitignore`, `src/server/index.ts`, `src/web/index.tsx`, and `src/web/locales/{en,zh-Hans}.ts` with safe TypeScript literal escaping.
   - `cli-commands.ts`: declarative subcommand registry with lazy command loading, `--help` / `help [command]`, and `--version`.
 - **`src/repo/`** — monorepo-only tooling:
   - `builtin-builder.ts`: dynamically discovers built-in upstreams under `upstreams/*` (excluding `core`) and packages them with `buildBuiltinPluginArchive`.
-  - `host-compat-gen.ts`: TypeScript 7 Compiler API (`typescript/unstable/sync`) fingerprint generator (`generateHostCompatTable`, `checkHostCompatFile`, `writeHostCompatFile`) probing both `gateway/plugins/runtime` and `web/app`.
+  - `host-compat-gen.ts`: TypeScript 7 Compiler API (`typescript/unstable/sync`) fingerprint generator (`generateHostCompatTable`, `checkHostCompatFile`, `writeHostCompatFile`) probing both `gateway/app` and `web/app`.
   - `cli.ts`: monorepo CLI entry composing SDK commands with `--builtin` builds and `generate-host-compat`.
 
 ## CLI Usage
 
 ```bash
 # Scaffold a new plugin workspace
-floway-plugin init ./my-plugin [--id acme.my-plugin] [--name "My Plugin"] [--version 0.1.0] [--kind my-plugin] [--display-name "My Plugin"] [--url http://127.0.0.1:8788] [--sdk-tarball <path|spec>] [--force]
+floway-plugin init ./my-plugin [--id acme.my-plugin] [--name "My Plugin"] [--version 0.1.0] [--kind my-plugin] [--display-name "My Plugin"] [--force]
 
 # Build from floway.plugin.ts
 floway-plugin build [--config ./floway.plugin.ts] [--out ./dist]
@@ -61,5 +61,3 @@ import {
   type UpstreamPluginContext,
 } from '@floway-dev/plugin-sdk';
 ```
-
-See [SKILL.md](./SKILL.md) for the complete plugin authoring guide.

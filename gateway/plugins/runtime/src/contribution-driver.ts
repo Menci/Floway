@@ -31,11 +31,6 @@ export interface ContributionSetupSession {
   activate(): ContributionActivationSummary;
 }
 
-export interface PluginManifestEntry {
-  readonly id: string;
-  readonly manifest: PluginManifest;
-}
-
 export interface PluginContributionDriver<TRepo = Repo> {
   readonly type: string;
   inspectUsage(
@@ -53,9 +48,4 @@ export interface PluginContributionDriver<TRepo = Repo> {
   ): ContributionSetupSession;
   deactivate(pluginId: string): boolean;
   commitChanges(): void;
-  resolveMatchingPluginIds(
-    records: readonly PluginManifestEntry[],
-    repo: TRepo,
-    requirements?: Readonly<Record<string, readonly string[]>>,
-  ): Promise<readonly string[]>;
 }

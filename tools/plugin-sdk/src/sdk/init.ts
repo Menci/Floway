@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -9,17 +9,11 @@ import {
 
 const SDK_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const TEMPLATE_DIR = resolve(SDK_ROOT, 'templates/upstream-basic');
-const SKILL_MD_PATH = resolve(SDK_ROOT, 'SKILL.md');
 
-const DEFAULT_FLOWAY_URL = 'http://127.0.0.1:8788';
 const SAFE_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
-const NON_PATH_DEPENDENCY_SCHEME_PATTERN = /^(?:file|workspace|npm|catalog|link|portal|patch|git|git\+https|git\+ssh|github|https?):/i;
-const SDK_TARBALL_FILENAME_PATTERN = /^floway-plugin-sdk-.*\.tgz$/;
 
 const TEMPLATE_MAPPINGS: readonly (readonly [templateRel: string, outputRel: string])[] = [
-  ['.env.example.tmpl', '.env.example'],
   ['.gitignore.tmpl', '.gitignore'],
-  ['AGENTS.md.tmpl', 'AGENTS.md'],
   ['package.json.tmpl', 'package.json'],
   ['tsconfig.json.tmpl', 'tsconfig.json'],
   ['floway.plugin.ts.tmpl', 'floway.plugin.ts'],
@@ -30,8 +24,6 @@ const TEMPLATE_MAPPINGS: readonly (readonly [templateRel: string, outputRel: str
 ];
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-const toPosixPath = (value: string): string => value.replaceAll('\\', '/');
 
 const toSlug = (raw: string): string => {
   const cleaned = raw
@@ -79,111 +71,6 @@ const validateVersion = (version: string): string => {
   return version;
 };
 
-const resolveFlowayUrl = (explicitUrl?: string): string => {
-  const envUrl = process.env.FLOWAY_URL?.trim();
-  const raw = explicitUrl !== undefined
-    ? explicitUrl.trim()
-    : (envUrl !== undefined && envUrl.length > 0 ? envUrl : DEFAULT_FLOWAY_URL);
-
-  if (raw.length === 0 || /[\r\n]/.test(raw)) {
-    throw new Error(`Invalid Floway URL "${explicitUrl ?? raw}". Expected an http:// or https:// URL.`);
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error(`Invalid Floway URL "${raw}". Expected an http:// or https:// URL.`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`Invalid Floway URL "${raw}". Expected an http:// or https:// URL.`);
-  }
-  return raw;
-};
-
-const looksLikeFilePath = (spec: string): boolean =>
-  spec.startsWith('.')
-  || spec.startsWith('/')
-  || /^[A-Za-z]:[\\/]/.test(spec)
-  || spec.includes('/')
-  || spec.includes('\\')
-  || spec.endsWith('.tgz')
-  || spec.endsWith('.tar.gz');
-
-const formatRelativeFileSpec = (relPath: string): string => {
-  const posix = toPosixPath(relPath);
-  if (posix.startsWith('../') || posix.startsWith('/')) {
-    return `file:${posix}`;
-  }
-  const stripped = posix.startsWith('./') ? posix.slice(2) : posix;
-  return `file:./${stripped}`;
-};
-
-const normalizeSdkDependencySpec = (rawSpec: string, absTargetDir: string): string => {
-  const trimmed = rawSpec.trim();
-  if (trimmed.length === 0) {
-    throw new Error('Option --sdk-tarball must be a non-empty file path or dependency specifier.');
-  }
-  if (NON_PATH_DEPENDENCY_SCHEME_PATTERN.test(trimmed) || !looksLikeFilePath(trimmed)) {
-    return trimmed;
-  }
-
-  if (isAbsolute(trimmed)) {
-    const rel = relative(absTargetDir, trimmed);
-    if (rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)) {
-      return formatRelativeFileSpec(rel);
-    }
-    return `file:${toPosixPath(trimmed)}`;
-  }
-
-  const resolvedFromTarget = resolve(absTargetDir, trimmed);
-  if (existsSync(resolvedFromTarget)) {
-    return formatRelativeFileSpec(relative(absTargetDir, resolvedFromTarget));
-  }
-  const resolvedFromCwd = resolve(trimmed);
-  if (existsSync(resolvedFromCwd)) {
-    return formatRelativeFileSpec(relative(absTargetDir, resolvedFromCwd));
-  }
-  return formatRelativeFileSpec(trimmed);
-};
-
-const findBundledSdkTarball = (absTargetDir: string): string | null => {
-  const flowayDir = join(absTargetDir, '.floway');
-  if (!existsSync(flowayDir)) return null;
-  const matches = readdirSync(flowayDir, { withFileTypes: true })
-    .filter(entry => entry.isFile() && SDK_TARBALL_FILENAME_PATTERN.test(entry.name))
-    .map(entry => entry.name)
-    .sort((a, b) => compareCodeUnits(b, a));
-  return matches.length > 0 ? `file:./.floway/${matches[0]!}` : null;
-};
-
-const readExistingPackageSdkSpec = (absTargetDir: string): string | null => {
-  const pkgPath = join(absTargetDir, 'package.json');
-  if (!existsSync(pkgPath)) return null;
-  const raw = readFileSync(pkgPath, 'utf8');
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
-  const pkg = parsed as {
-    readonly devDependencies?: Record<string, unknown>;
-    readonly dependencies?: Record<string, unknown>;
-  };
-  const candidate = pkg.devDependencies?.['@floway-dev/plugin-sdk']
-    ?? pkg.dependencies?.['@floway-dev/plugin-sdk'];
-  return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : null;
-};
-
-const resolveSdkDependencySpec = (absTargetDir: string, explicitSpec?: string): string => {
-  if (explicitSpec !== undefined) {
-    return normalizeSdkDependencySpec(explicitSpec, absTargetDir);
-  }
-  return findBundledSdkTarball(absTargetDir) ?? readExistingPackageSdkSpec(absTargetDir) ?? 'latest';
-};
-
 const renderTemplate = (content: string, vars: Readonly<Record<string, string>>): string =>
   content.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_match, key: string) => {
     if (!Object.hasOwn(vars, key)) {
@@ -198,8 +85,6 @@ export interface InitPluginOptions {
   readonly version?: string;
   readonly kind?: string;
   readonly displayName?: string;
-  readonly url?: string;
-  readonly sdkTarball?: string;
   readonly force?: boolean;
 }
 
@@ -222,7 +107,6 @@ export const initPluginProject = (
   const displayName = options.displayName ?? toTitleCase(upstreamKind);
   const pluginName = options.name ?? `${displayName} Upstream Plugin`;
   const version = validateVersion(options.version ?? '0.1.0');
-  const flowayUrl = resolveFlowayUrl(options.url);
   const packageName = toSlug(pluginId);
 
   if (!PLUGIN_ID_PATTERN.test(pluginId)) {
@@ -230,7 +114,6 @@ export const initPluginProject = (
   }
   pluginUpstreamContributionSchema.parse({ kind: upstreamKind, displayName });
   const pascalKind = toPascalIdentifier(upstreamKind);
-  const sdkDependencySpec = resolveSdkDependencySpec(absTargetDir, options.sdkTarball);
 
   const vars: Record<string, string> = {
     descriptionTs: toTsStringLiteral(`${displayName} upstream provider`),
@@ -241,7 +124,6 @@ export const initPluginProject = (
     pluginIdTs: toTsStringLiteral(pluginId),
     pluginName,
     pluginNameTs: toTsStringLiteral(pluginName),
-    sdkSpecJson: JSON.stringify(sdkDependencySpec),
     upstreamKind,
     upstreamKindTs: toTsStringLiteral(upstreamKind),
     versionJson: JSON.stringify(version),
@@ -250,20 +132,10 @@ export const initPluginProject = (
   };
 
   const outputs: Array<{ readonly relPath: string; readonly content: string }> = [];
-  if (!existsSync(join(absTargetDir, '.env'))) {
-    outputs.push({
-      relPath: '.env',
-      content: `FLOWAY_URL=${flowayUrl}\nFLOWAY_ADMIN_KEY=\n`,
-    });
-  }
   for (const [templateRel, outputRel] of TEMPLATE_MAPPINGS) {
     const raw = readFileSync(join(TEMPLATE_DIR, templateRel), 'utf8');
     outputs.push({ relPath: outputRel, content: renderTemplate(raw, vars) });
   }
-  outputs.push({
-    relPath: '.agents/skills/floway-plugin/SKILL.md',
-    content: readFileSync(SKILL_MD_PATH, 'utf8'),
-  });
 
   if (!options.force) {
     const conflicts = outputs

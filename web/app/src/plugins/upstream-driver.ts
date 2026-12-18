@@ -24,6 +24,12 @@ export type DegradedUpstreamWebFactory = (
   diagnostics: readonly PluginDiagnosticItem[],
 ) => AnyUpstreamWebRegistration;
 
+export type UpstreamSectionWrapperFactory = (
+  pluginId: string,
+  sha256: string,
+  registration: AnyUpstreamWebRegistration,
+) => AnyUpstreamWebRegistration;
+
 interface AppliedLocaleOverlay {
   readonly bundle: Readonly<Record<string, unknown>>;
   readonly overwrite: boolean;
@@ -37,6 +43,7 @@ interface TrackedUpstreamPluginState {
 }
 
 let degradedFactory: DegradedUpstreamWebFactory | null = null;
+let sectionWrapperFactory: UpstreamSectionWrapperFactory | null = null;
 
 // Built-in `upstreamVendors.<kind>` snapshots keyed by language -> kind.
 // `null` records that no built-in bundle existed before a plugin created it.
@@ -46,6 +53,23 @@ const declaredServerStatusByKind = new Map<string, PluginServerStatus>();
 
 export const setDegradedUpstreamWebFactory = (factory: DegradedUpstreamWebFactory): void => {
   degradedFactory = factory;
+};
+
+export const setUpstreamSectionWrapperFactory = (factory: UpstreamSectionWrapperFactory): void => {
+  sectionWrapperFactory = factory;
+};
+
+const wrapRegistration = (
+  pluginId: string,
+  sha256: string,
+  registration: AnyUpstreamWebRegistration,
+): AnyUpstreamWebRegistration => {
+  if (sectionWrapperFactory === null) {
+    throw new Error(
+      'Upstream section wrapper factory is not initialized. Import web/app/src/upstreams before syncing web plugins.',
+    );
+  }
+  return sectionWrapperFactory(pluginId, sha256, registration);
 };
 
 const createDegradedRegistration = (
@@ -189,7 +213,7 @@ const clearDeclaredServerStatus = (pluginId: string, kinds: readonly string[]): 
 };
 
 const isServerStatusHealthy = (status: PluginServerStatus): boolean =>
-  status === 'active' || status === 'standby';
+  status === 'active';
 
 export const isPluginKindServerAvailable = (
   kind: string,
@@ -233,7 +257,8 @@ export const upstreamContributionDriver: WebPluginContributionDriver<AnyUpstream
       upstreamWebRegistry.clearDegradedFallback(registration.kind);
     }
 
-    upstreamWebRegistry.setPluginOverlay(pluginId, staged);
+    const wrapped = staged.map(registration => wrapRegistration(pluginId, entry.sha256, registration));
+    upstreamWebRegistry.setPluginOverlay(pluginId, wrapped);
 
     // Revert prior locale overlays from an older version of this plugin before
     // applying the new version's staged bundles so removed keys never linger.

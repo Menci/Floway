@@ -1,7 +1,9 @@
 import { PuzzlePieceRegular } from '@fluentui/react-icons';
 
 import { useTranslation } from '../../i18n/translation';
+import { useWebPluginClientState } from '../../plugins/client-state';
 import { PluginConfigPreview } from './config-preview';
+import { PluginErrorBoundary } from './error-boundary';
 import { PluginIssuesExpander } from './issues-expander';
 import type { PluginDiagnosticItem } from '@floway-dev/gateway-plugins-shared';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
@@ -76,5 +78,58 @@ export const createDegradedUpstreamWebRegistration = (
     },
     prepareFormConfig: record => structuredClone(record.config),
     ConfigSection,
+  };
+};
+
+export const wrapPluginUpstreamRegistration = (
+  pluginId: string,
+  sha256: string,
+  registration: AnyUpstreamWebRegistration,
+): AnyUpstreamWebRegistration => {
+  const InnerConfigSection = registration.ConfigSection;
+  const WrappedConfigSection = (props: UpstreamConfigSectionProps) => {
+    const clientEntry = useWebPluginClientState().plugins[pluginId];
+    if ((props.record as { pluginUnavailable?: boolean }).pluginUnavailable === true) {
+      return (
+        <DegradedConfigView
+          config={props.record.config}
+          diagnostics={clientEntry?.diagnostics ?? []}
+          displayName={registration.displayName}
+          serverUnavailable
+        />
+      );
+    }
+    const activeSha = clientEntry?.sha256 ?? sha256;
+    return (
+      <PluginErrorBoundary
+        configPreview={props.record.config}
+        key={`${pluginId}:${activeSha}:${registration.kind}:${props.record.id}:config`}
+        pluginId={pluginId}
+      >
+        <InnerConfigSection {...props} />
+      </PluginErrorBoundary>
+    );
+  };
+
+  const InnerApiPathsSection = registration.ApiPathsSection;
+  const WrappedApiPathsSection = InnerApiPathsSection === undefined
+    ? undefined
+    : (props: { readonly readOnly: boolean }) => {
+        const clientEntry = useWebPluginClientState().plugins[pluginId];
+        const activeSha = clientEntry?.sha256 ?? sha256;
+        return (
+          <PluginErrorBoundary
+            key={`${pluginId}:${activeSha}:${registration.kind}:api-paths`}
+            pluginId={pluginId}
+          >
+            <InnerApiPathsSection {...props} />
+          </PluginErrorBoundary>
+        );
+      };
+
+  return {
+    ...registration,
+    ConfigSection: WrappedConfigSection,
+    ...(WrappedApiPathsSection !== undefined ? { ApiPathsSection: WrappedApiPathsSection } : {}),
   };
 };

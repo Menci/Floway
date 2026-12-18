@@ -44,14 +44,12 @@ const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntime
 
 const renderPluginsApp = (
   snapshot: {
-    supported: boolean | null;
     plugins: readonly PluginRuntimeReport[] | null;
     error: string | null;
   },
   initialPath = '/dashboard/admin/plugins',
 ) => {
   usePluginsDataStore.getState().setSnapshot({
-    supported: snapshot.supported,
     plugins: snapshot.plugins ? [...snapshot.plugins] : null,
     error: snapshot.error,
   });
@@ -96,7 +94,7 @@ afterEach(() => {
 });
 
 describe('DashboardAdminPlugins', () => {
-  it('renders one SettingsCard per plugin with plain metadata, surfaces issues accurately (including web-only incompatible and standby), and disables uninstall when in use', async () => {
+  it('renders one SettingsCard per plugin with plain metadata, surfaces issues accurately (including web-only incompatible), and disables uninstall when in use', async () => {
     const activeInUse = makeReport({
       id: 'acme-active',
       name: 'Acme Active',
@@ -132,14 +130,6 @@ describe('DashboardAdminPlugins', () => {
         message: 'Web bundle epoch mismatch.',
       }],
     });
-    const standbyPlugin = makeReport({
-      id: 'standby-healthy',
-      name: 'Standby Healthy',
-      version: '1.0.0',
-      status: 'active',
-      serverStatus: 'standby',
-      webStatus: 'compatible',
-    });
     const incompatiblePlugin = makeReport({
       id: 'gamma-bad',
       name: 'Gamma Incompatible',
@@ -172,8 +162,7 @@ describe('DashboardAdminPlugins', () => {
     });
 
     const { container } = renderPluginsApp({
-      supported: true,
-      plugins: [activeInUse, partialPlugin, webOnlyIncompatible, standbyPlugin, incompatiblePlugin, disabledPlugin],
+      plugins: [activeInUse, partialPlugin, webOnlyIncompatible, incompatiblePlugin, disabledPlugin],
       error: null,
     });
 
@@ -196,11 +185,6 @@ describe('DashboardAdminPlugins', () => {
     const webOnlyCard = container.querySelector<HTMLElement>('[data-plugin-id="web-only-bad"]')!;
     expect(within(webOnlyCard).getByText(i18n.t('plugins.issues.incompatible.short'))).toBeTruthy();
     expect(within(webOnlyCard).queryByText(i18n.t('plugins.issues.uiUnavailable.short'))).toBeNull();
-
-    const standbyCard = container.querySelector<HTMLElement>('[data-plugin-id="standby-healthy"]')!;
-    expect(within(standbyCard).queryByText(i18n.t('plugins.issues.incompatible.short'))).toBeNull();
-    expect(within(standbyCard).queryByText(i18n.t('plugins.issues.uiUnavailable.short'))).toBeNull();
-    expect(within(standbyCard).queryByText(i18n.t('plugins.issues.failedToStart.short'))).toBeNull();
 
     const incompatibleCard = container.querySelector<HTMLElement>('[data-plugin-id="gamma-bad"]')!;
     expect(within(incompatibleCard).getByText(i18n.t('plugins.issues.incompatible.short'))).toBeTruthy();
@@ -238,7 +222,7 @@ describe('DashboardAdminPlugins', () => {
         return Response.json(v2Report, { status: 200 });
       }
       if (path === '/api/plugins' && method === 'GET') {
-        return Response.json({ supported: true, plugins: installedList });
+        return Response.json({ plugins: installedList });
       }
       if (path === '/api/plugins/web-runtime' && method === 'GET') {
         return Response.json({ plugins: [] });
@@ -246,7 +230,7 @@ describe('DashboardAdminPlugins', () => {
       throw new Error(`Unexpected request: ${method} ${path}`);
     }));
 
-    const { container } = renderPluginsApp({ supported: true, plugins: [], error: null });
+    const { container } = renderPluginsApp({ plugins: [], error: null });
 
     const installInput = container.querySelector<HTMLInputElement>('input[data-plugin-install-input]')!;
     const v1Archive = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'new-plugin-1.0.0.flwplg', {
@@ -310,7 +294,7 @@ describe('DashboardAdminPlugins', () => {
       throw new Error(`Unexpected request: ${path}`);
     }));
 
-    const { container } = renderPluginsApp({ supported: true, plugins: [], error: null });
+    const { container } = renderPluginsApp({ plugins: [], error: null });
     const installInput = container.querySelector<HTMLInputElement>('input[data-plugin-install-input]')!;
     const archive = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'slow.flwplg', {
       type: 'application/octet-stream',
@@ -362,7 +346,7 @@ describe('DashboardAdminPlugins', () => {
         return Response.json({ ok: true });
       }
       if (path === '/api/plugins' && method === 'GET') {
-        return Response.json({ supported: true, plugins: pluginsList });
+        return Response.json({ plugins: pluginsList });
       }
       if (path === '/api/plugins/web-runtime' && method === 'GET') {
         return Response.json({ plugins: [] });
@@ -377,7 +361,7 @@ describe('DashboardAdminPlugins', () => {
       downloads.push({ href: this.href, download: this.download });
     });
 
-    renderPluginsApp({ supported: true, plugins: pluginsList, error: null });
+    renderPluginsApp({ plugins: pluginsList, error: null });
 
     await act(async () => {
       fireEvent.click(screen.getByRole('switch', { name: 'Toggle Manage Me' }));
@@ -432,7 +416,7 @@ describe('DashboardAdminPlugins', () => {
       }],
     });
 
-    renderPluginsApp({ supported: true, plugins: [broken], error: null }, '/dashboard/admin/plugins/gamma-bad');
+    renderPluginsApp({ plugins: [broken], error: null }, '/dashboard/admin/plugins/gamma-bad');
 
     expect(screen.getByText(i18n.t('plugins.issues.incompatible.title'))).toBeTruthy();
     expect(screen.getByText(i18n.t('plugins.detail.enabledDescription'))).toBeTruthy();
@@ -446,14 +430,5 @@ describe('DashboardAdminPlugins', () => {
     expect(screen.getAllByText('.flwplg', { selector: 'code' }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Uninstall (in use)')).toBeTruthy();
     expect(screen.getByText('Used by Legacy Delta')).toBeTruthy();
-  });
-
-  it('shows unsupported runtime banner and renders Install plugin card non-interactive when supported is false', () => {
-    renderPluginsApp({ supported: false, plugins: [], error: null });
-
-    expect(screen.getByText(i18n.t('plugins.unsupported.title'))).toBeTruthy();
-    expect(screen.getByText(/Run Floway on the Node\.js runtime/)).toBeTruthy();
-    expect(screen.getAllByText('.flwplg', { selector: 'code' }).length).toBeGreaterThanOrEqual(2);
-    expect(screen.queryByRole('button', { name: i18n.t('plugins.install.title') })).toBeNull();
   });
 });

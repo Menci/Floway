@@ -100,10 +100,7 @@ export {
   createCollectStreamStage,
   type StreamCollector,
 } from './stages/collect-stream.ts';
-export {
-  createDispatchUpstreamStage,
-  withPreflightUpstreamPipeline,
-} from './stages/dispatch-upstream.ts';
+export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export {
   createEarlyStreamStage,
   createInboundEarlyStreamStage,

@@ -36,7 +36,6 @@ export function PluginInstallDialog({
   onCommit,
   onDismissCommitError,
   staged,
-  supported,
 }: {
   commitError: string | null;
   committing: boolean;
@@ -46,7 +45,6 @@ export function PluginInstallDialog({
   onCommit: () => void;
   onDismissCommitError: () => void;
   staged: StagedPluginUpload | null;
-  supported: boolean;
 }) {
   const { t } = useTranslation();
   const isUpdate = existingPlugin !== null;
@@ -69,7 +67,6 @@ export function PluginInstallDialog({
           {staged?.phase === 'ready' && (
             <Button
               appearance="primary"
-              disabled={!supported}
               disabledFocusable={committing}
               icon={committing ? <Spinner size="tiny" /> : undefined}
               type="submit"
@@ -83,7 +80,7 @@ export function PluginInstallDialog({
         if (!data.open && !committing) onClose();
       }}
       onSubmit={() => {
-        if (staged?.phase === 'ready' && supported && !committing) onCommit();
+        if (staged?.phase === 'ready' && !committing) onCommit();
       }}
       open={staged !== null}
       title={

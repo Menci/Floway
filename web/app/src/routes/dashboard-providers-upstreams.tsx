@@ -9,7 +9,7 @@ import {
   ProhibitedRegular,
   WarningRegular,
 } from '@fluentui/react-icons';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router';
 
@@ -21,13 +21,11 @@ import { UpstreamSignals } from '../components/upstreams/signals';
 import { UpstreamBadge } from '../components/upstreams/upstream-kind-badge';
 import { createUsageOverviewLoader } from '../components/usage/data';
 import { useTranslation } from '../i18n/translation';
-import { useWebPluginClientState } from '../plugins/client-state';
-import { ensureUpstreamKindsResolved } from '../plugins/loader';
-import { isPluginKindServerAvailable } from '../plugins/upstream-driver';
 import {
+  ensureUpstreamKindsResolved,
   upstreamWebRegistry,
+  useCreatableUpstreamRegistrations,
   useUpstreamWebRegistration,
-  useUpstreamWebRegistrations,
 } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams';
 import { useDashboardOutletContext } from './dashboard';
@@ -191,14 +189,7 @@ export const shouldRevalidate = revalidateOnPathnameChange;
 export default function DashboardProvidersUpstreams({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const { user } = useDashboardOutletContext();
-  const registrations = useUpstreamWebRegistrations();
-  const pluginClientState = useWebPluginClientState();
-  const creatableProviders = useMemo(
-    () => registrations.filter(registration =>
-      !upstreamWebRegistry.isDegraded(registration.kind)
-      && isPluginKindServerAvailable(registration.kind, pluginClientState)),
-    [pluginClientState, registrations],
-  );
+  const creatableProviders = useCreatableUpstreamRegistrations();
   const [initialQuery] = useState<UpstreamMetricsQuery>({ upstreamId: null, range: 'today', groupBy: 'model', filters: { model: [], upstream: [], userId: [], keyId: [] } });
   const queryRef = useRef(initialQuery);
   const loadedQueryRef = useRef(initialQuery);

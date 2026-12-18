@@ -5,8 +5,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 
 import { createNodePluginServerLoader } from '../src/plugin-server-loader.ts';
-import type { UpstreamServerPluginContext } from '@floway-dev/gateway-plugins';
-import { createHostImport } from '@floway-dev/gateway-plugins-shared';
+import { createHostImport, type PluginBaseContext } from '@floway-dev/gateway-plugins-shared';
+
+interface TestPluginContext extends PluginBaseContext {
+  readonly registerUpstream: (registration: unknown) => void;
+}
 
 const tempDirs: string[] = [];
 
@@ -51,7 +54,7 @@ export default (__flowayImport) => {
     });
 
     const registeredV1: unknown[] = [];
-    const ctxV1: UpstreamServerPluginContext = {
+    const ctxV1: TestPluginContext = {
       pluginId: 'acme-node',
       registerUpstream: reg => { registeredV1.push(reg); },
     };
@@ -90,7 +93,7 @@ export default (__flowayImport) => {
     });
 
     const registeredV2: unknown[] = [];
-    const ctxV2: UpstreamServerPluginContext = {
+    const ctxV2: TestPluginContext = {
       pluginId: 'acme-node',
       registerUpstream: reg => { registeredV2.push(reg); },
     };

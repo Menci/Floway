@@ -8,12 +8,23 @@ import {
 import {
   adminDirectAuthMiddleware,
   gatewayRuntimeBindingsFromContext,
-  isPluginsSupported,
   zValidator,
   type AuthVars,
 } from '@floway-dev/gateway-runtime';
 
 const PLUGINS_API_BASE_PATH = '/api/plugins';
+
+const contentTypeForAssetPath = (assetPath: string): string => {
+  const lower = assetPath.toLowerCase();
+  if (lower.endsWith('.mjs') || lower.endsWith('.js')) return 'text/javascript; charset=utf-8';
+  if (lower.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (lower.endsWith('.json')) return 'application/json; charset=utf-8';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.woff2')) return 'font/woff2';
+  return 'application/octet-stream';
+};
 
 const updatePluginBody = z.object({
   enabled: z.boolean(),
@@ -105,14 +116,14 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
         return c.json({ error: 'Plugin asset not found' }, 404);
       }
       const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
-      const asset = await pluginManager.readWebAsset(id, sha256, assetPath, repo, fileStore);
-      if (asset === null) {
+      const bytes = await pluginManager.readWebAsset(id, sha256, assetPath, repo, fileStore);
+      if (bytes === null) {
         return c.json({ error: 'Plugin asset not found' }, 404);
       }
-      return new Response(new Uint8Array(asset.bytes), {
+      return new Response(new Uint8Array(bytes), {
         status: 200,
         headers: {
-          'content-type': asset.contentType,
+          'content-type': contentTypeForAssetPath(assetPath),
           'cache-control': 'private, max-age=31536000, immutable',
           'x-content-type-options': 'nosniff',
         },
@@ -121,7 +132,6 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
     .get('/', adminDirectAuthMiddleware, async c => {
       const { repo } = gatewayRuntimeBindingsFromContext(c);
       return c.json({
-        supported: isPluginsSupported(),
         plugins: await pluginManager.listReports(repo),
       }, 200);
     })
@@ -150,9 +160,6 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
         c.json(await pluginManager.validateArchive(uploaded.bytes, repo), 200));
     })
     .post('/', adminDirectAuthMiddleware, async c => {
-      if (!isPluginsSupported()) {
-        return c.json({ error: 'Plugins are not supported on this runtime.' }, 501);
-      }
       const uploaded = await readUploadedPluginBytes(c);
       if (!uploaded.ok) return c.json({ error: uploaded.error }, 400);
       const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);

@@ -295,9 +295,36 @@ importers:
       '@floway-dev/gateway-plugins':
         specifier: workspace:*
         version: link:../plugins/runtime
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
+      '@floway-dev/gateway-repo':
+        specifier: workspace:*
+        version: link:../repo
       '@floway-dev/gateway-runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../../libs/http
+      '@floway-dev/json-shared':
+        specifier: workspace:*
+        version: link:../../libs/json/shared
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../../libs/pipeline
+      '@floway-dev/platform':
+        specifier: workspace:*
+        version: link:../../libs/platform
+      '@floway-dev/pricing':
+        specifier: workspace:*
+        version: link:../../libs/pricing
+      '@floway-dev/protocols':
+        specifier: workspace:*
+        version: link:../../libs/protocols
+      '@floway-dev/translate':
+        specifier: workspace:*
+        version: link:../../libs/translate
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
@@ -325,19 +352,22 @@ importers:
       '@floway-dev/upstream-ollama-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/ollama/control-plane
+      '@floway-dev/upstream-shared':
+        specifier: workspace:*
+        version: link:../../upstreams/core/shared
       '@floway-dev/upstream-vertex-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/vertex/control-plane
+      hono:
+        specifier: ^5.0.3
+        version: 5.0.3
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@floway-dev/gateway-catalog':
         specifier: workspace:*
         version: link:../catalog
-      '@floway-dev/gateway-repo':
-        specifier: workspace:*
-        version: link:../repo
-      '@floway-dev/platform':
-        specifier: workspace:*
-        version: link:../../libs/platform
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils
@@ -613,45 +643,12 @@ importers:
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../../repo
-      '@floway-dev/gateway-runtime':
-        specifier: workspace:*
-        version: link:../../runtime
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../../../libs/http
-      '@floway-dev/json-shared':
-        specifier: workspace:*
-        version: link:../../../libs/json/shared
-      '@floway-dev/pipeline':
-        specifier: workspace:*
-        version: link:../../../libs/pipeline
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../../libs/platform
-      '@floway-dev/pricing':
-        specifier: workspace:*
-        version: link:../../../libs/pricing
-      '@floway-dev/protocols':
-        specifier: workspace:*
-        version: link:../../../libs/protocols
-      '@floway-dev/translate':
-        specifier: workspace:*
-        version: link:../../../libs/translate
-      '@floway-dev/upstream':
-        specifier: workspace:*
-        version: link:../../../upstreams/core/runtime
-      '@floway-dev/upstream-control-plane':
-        specifier: workspace:*
-        version: link:../../../upstreams/core/control-plane
-      '@floway-dev/upstream-shared':
-        specifier: workspace:*
-        version: link:../../../upstreams/core/shared
       fflate:
         specifier: ^0.8.4
         version: 0.8.4
-      hono:
-        specifier: ^5.0.3
-        version: 5.0.3
       oxc-parser:
         specifier: ^0.163.0
         version: 0.163.0

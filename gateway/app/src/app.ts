@@ -1,14 +1,14 @@
+import { HOST_SERVER_IMPORT } from './plugins/host-modules.ts';
+import { UpstreamPluginDriver } from './plugins/upstream-driver.ts';
 import { BUILTIN_UPSTREAM_REGISTRATIONS } from './upstreams/index.ts';
 import { createControlPlaneApp } from '@floway-dev/gateway-control-plane';
 import {
   mountDataPlane,
   rebuildCompiledDataPlane,
-  validateUpstreamPipelineForDataPlane,
 } from '@floway-dev/gateway-data-plane';
 import {
   initPluginManager,
   PluginManager,
-  UpstreamPluginDriver,
 } from '@floway-dev/gateway-plugins';
 import { controlPlaneAuthMiddleware } from '@floway-dev/gateway-runtime';
 import {
@@ -32,14 +32,16 @@ export type ControlPlaneAppType = ReturnType<typeof createBuiltinControlPlaneApp
 // through the Hono RPC client.
 export const createApp = () => {
   const registry = createUpstreamControlPlaneRegistry(BUILTIN_UPSTREAM_REGISTRATIONS);
-  const pluginManager = new PluginManager([
-    new UpstreamPluginDriver(registry, {
-      onUpstreamsChanged: () => {
-        rebuildCompiledDataPlane();
-      },
-      validateGatewayPipeline: validateUpstreamPipelineForDataPlane,
-    }),
-  ]);
+  const pluginManager = new PluginManager(
+    [
+      new UpstreamPluginDriver(registry, {
+        onUpstreamsChanged: () => {
+          rebuildCompiledDataPlane();
+        },
+      }),
+    ],
+    { hostImport: HOST_SERVER_IMPORT },
+  );
   initPluginManager(pluginManager);
   const honoApp = createBuiltinControlPlaneApp(registry, pluginManager);
   mountDataPlane(honoApp);

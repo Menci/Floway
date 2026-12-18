@@ -1,66 +1,158 @@
-import { strToU8, zipSync } from 'fflate';
+import { strFromU8, strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { z } from 'zod';
 
+import type {
+  ContributionActivationSummary,
+  ContributionSetupSession,
+  PluginContributionDriver,
+} from '../src/contribution-driver.ts';
 import { PluginManager, PluginOperationError } from '../src/manager.ts';
-import { initPluginServerLoader, type PluginServerLoader } from '../src/server-loader.ts';
 import {
-  UpstreamPluginDriver,
-  type UpstreamServerPluginContext,
-} from '../src/upstream-driver.ts';
+  initPluginServerLoader,
+  resetPluginServerLoaderForTesting,
+  type PluginServerLoader,
+} from '../src/server-loader.ts';
 import {
   computeServerCompatFingerprint,
+  createHostImport,
   HOST_COMPAT_TABLE,
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type HostCompatTable,
+  type PluginBaseContext,
   type PluginManifest,
+  type PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { MemoryFileStore } from '@floway-dev/test-utils';
-import { upstreamRegistry, type UpstreamRecord } from '@floway-dev/upstream';
-import {
-  createMockUpstreamRegistration,
-  installMockUpstreamRegistrations,
-} from '@floway-dev/upstream/testing';
-import {
-  createUpstreamControlPlaneRegistry,
-  defineUpstreamControlPlaneRegistration,
-  type AnyUpstreamControlPlaneRegistration,
-  type BlueprintUpstreamRecordBase,
-  type DashboardUpstreamRecordBase,
-  type SerializedUpstreamRecordBase,
-  type UpstreamControlPlaneRegistry,
-} from '@floway-dev/upstream-control-plane';
-import { createMockControlPlaneRegistrations } from '@floway-dev/upstream-control-plane/testing';
 
-const makeRegistration = (kind: string, label = kind): AnyUpstreamControlPlaneRegistration => {
-  type Shape = DashboardUpstreamRecordBase & { kind: string; config: { baseUrl: string }; state: null };
-  return defineUpstreamControlPlaneRegistration<Shape>()({
-    kind,
-    runtime: createMockUpstreamRegistration({ kind, catalogMode: 'remote' }),
-    createBodyFields: { config: z.object({ baseUrl: z.string().min(1) }) },
-    normalizeConfig: (record: UpstreamRecord) => record.config,
-    serializeRedacted: (base: SerializedUpstreamRecordBase, record: UpstreamRecord) => ({
-      ...base,
-      kind,
-      config: { baseUrl: String((record.config as { baseUrl?: unknown })?.baseUrl ?? label) },
-      state: null,
-    }),
-    serializeFull: (base: SerializedUpstreamRecordBase, record: UpstreamRecord) => ({
-      ...base,
-      kind,
-      config: { baseUrl: String((record.config as { baseUrl?: unknown })?.baseUrl ?? label) },
-      state: null,
-    }),
-    serializeBlueprint: (base: BlueprintUpstreamRecordBase) => ({
-      ...base,
-      kind,
-      config: { baseUrl: `https://${label}.example.com` },
-      state: null,
-    }),
-  });
-};
+interface FakePluginContext extends PluginBaseContext {
+  readonly registerItem: (kind: string) => void;
+}
+
+class FakeContributionDriver implements PluginContributionDriver {
+  readonly type = 'upstreams' as const;
+  readonly activeByKind = new Map<string, string>();
+  readonly commitChanges = vi.fn<() => void>();
+
+  async inspectUsage(
+    manifests: ReadonlyMap<string, PluginManifest>,
+    repo: InMemoryRepo,
+  ): Promise<ReadonlyMap<string, readonly PluginUsageRef[]>> {
+    const usageByPluginId = new Map<string, PluginUsageRef[]>();
+    const pluginIdsByKind = new Map<string, string[]>();
+    for (const [pluginId, manifest] of manifests) {
+      usageByPluginId.set(pluginId, []);
+      for (const entry of manifest.contributions.upstreams ?? []) {
+        let owners = pluginIdsByKind.get(entry.kind);
+        if (owners === undefined) {
+          owners = [];
+          pluginIdsByKind.set(entry.kind, owners);
+        }
+        owners.push(pluginId);
+      }
+    }
+
+    if (pluginIdsByKind.size === 0) return usageByPluginId;
+
+    const upstreams = await repo.upstreams.listMeta();
+    for (const upstream of upstreams) {
+      const owners = pluginIdsByKind.get(upstream.kind);
+      if (owners === undefined) continue;
+      const ref: PluginUsageRef = {
+        contributionType: 'upstream',
+        contributionId: upstream.kind,
+        resourceId: upstream.id,
+        resourceName: upstream.name,
+      };
+      for (const pluginId of owners) {
+        usageByPluginId.get(pluginId)!.push(ref);
+      }
+    }
+    return usageByPluginId;
+  }
+
+  validateUpdate(
+    _previousManifest: PluginManifest,
+    nextManifest: PluginManifest,
+    usage: readonly PluginUsageRef[],
+  ) {
+    const nextKinds = new Set((nextManifest.contributions.upstreams ?? []).map(entry => entry.kind));
+    const orphaned = usage.filter(ref => ref.contributionType === 'upstream' && !nextKinds.has(ref.contributionId));
+    if (orphaned.length === 0) return { ok: true as const };
+    return {
+      ok: false as const,
+      error: `Update removes upstream kind(s) still in use: ${orphaned.map(ref => ref.contributionId).join(', ')}`,
+      inUse: orphaned,
+    };
+  }
+
+  createSetupSession(pluginId: string, manifest: PluginManifest): ContributionSetupSession {
+    const registered: string[] = [];
+    const declaredKinds = (manifest.contributions.upstreams ?? []).map(entry => entry.kind);
+    let summary: ContributionActivationSummary = {
+      hasDeclaredContributions: declaredKinds.length > 0,
+      hasActiveContributions: false,
+      hasErrors: false,
+      overlayChanged: false,
+      diagnostics: [],
+    };
+
+    const buildSummary = (apply: boolean): ContributionActivationSummary => {
+      const valid = registered.filter(kind => declaredKinds.includes(kind));
+      const diagnostics = declaredKinds
+        .filter(kind => !valid.includes(kind))
+        .map(kind => ({
+          side: 'server' as const,
+          severity: 'error' as const,
+          code: 'SETUP_THROW' as const,
+          message: `Missing registration for "${kind}"`,
+          detail: kind,
+        }));
+      let overlayChanged = false;
+      if (apply) {
+        overlayChanged = this.deactivate(pluginId);
+        for (const kind of valid) {
+          this.activeByKind.set(kind, pluginId);
+          overlayChanged = true;
+        }
+      }
+      summary = {
+        hasDeclaredContributions: declaredKinds.length > 0,
+        hasActiveContributions: valid.length > 0,
+        hasErrors: diagnostics.length > 0,
+        overlayChanged,
+        diagnostics,
+      };
+      return summary;
+    };
+
+    return {
+      get hasDeclaredContributions() { return summary.hasDeclaredContributions; },
+      get hasActiveContributions() { return summary.hasActiveContributions; },
+      get hasErrors() { return summary.hasErrors; },
+      get diagnostics() { return summary.diagnostics; },
+      attachContext(ctx) {
+        ctx.registerItem = (kind: string) => {
+          registered.push(kind);
+        };
+      },
+      preflight: () => buildSummary(false),
+      activate: () => buildSummary(true),
+    };
+  }
+
+  deactivate(pluginId: string): boolean {
+    let changed = false;
+    for (const [kind, owner] of [...this.activeByKind.entries()]) {
+      if (owner === pluginId) {
+        this.activeByKind.delete(kind);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}
 
 const packArchive = (manifest: PluginManifest, extraFiles: Record<string, string> = {}): Uint8Array => {
   const files: Record<string, Uint8Array> = {
@@ -109,7 +201,7 @@ const makeManifest = (overrides: Partial<PluginManifest> = {}): PluginManifest =
 });
 
 const createInMemoryLoader = (
-  handlers: Readonly<Record<string, (ctx: UpstreamServerPluginContext) => void>>,
+  handlers: Readonly<Record<string, (ctx: FakePluginContext) => void>>,
   evictSpy?: (pluginId: string, sha256: string) => void,
 ): PluginServerLoader => ({
   loadServerModule({ pluginId, source }) {
@@ -123,12 +215,14 @@ const createInMemoryLoader = (
     const handler = handlers[pluginId];
     return Promise.resolve({
       setup(ctx) {
-        handler?.(ctx as UpstreamServerPluginContext);
+        handler?.(ctx as FakePluginContext);
       },
     });
   },
   ...(evictSpy !== undefined ? { evictServerModule: evictSpy } : {}),
 });
+
+const EMPTY_HOST_IMPORT = createHostImport({});
 
 const buildTestAssetUrl = (pluginId: string, sha256: string, assetPath: string): string =>
   `/assets/${pluginId}/${sha256}/${assetPath}`;
@@ -136,34 +230,30 @@ const buildTestAssetUrl = (pluginId: string, sha256: string, assetPath: string):
 describe('PluginManager', () => {
   let repo: InMemoryRepo;
   let fileStore: MemoryFileStore;
-  let cpRegistry: UpstreamControlPlaneRegistry;
-  let onUpstreamsChanged: ReturnType<typeof vi.fn<() => void>>;
+  let driver: FakeContributionDriver;
   let evictSpy: ReturnType<typeof vi.fn<(pluginId: string, sha256: string) => void>>;
   let manager: PluginManager;
 
   beforeEach(() => {
-    const builtins = createMockControlPlaneRegistrations();
-    installMockUpstreamRegistrations(builtins.map(r => r.runtime));
-    cpRegistry = createUpstreamControlPlaneRegistry(builtins);
-    onUpstreamsChanged = vi.fn<() => void>();
+    driver = new FakeContributionDriver();
     evictSpy = vi.fn<(pluginId: string, sha256: string) => void>();
     repo = new InMemoryRepo();
     fileStore = new MemoryFileStore();
-    manager = new PluginManager([new UpstreamPluginDriver(cpRegistry, { onUpstreamsChanged })]);
+    manager = new PluginManager([driver], { hostImport: EMPTY_HOST_IMPORT });
     initPluginServerLoader(createInMemoryLoader({
-      'acme-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),
-      'beta-plugin': ctx => ctx.registerUpstream(makeRegistration('beta')),
-      'healthy-plugin': ctx => ctx.registerUpstream(makeRegistration('healthy')),
-      'dl-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),
+      'acme-plugin': ctx => ctx.registerItem('acme'),
+      'beta-plugin': ctx => ctx.registerItem('beta'),
+      'healthy-plugin': ctx => ctx.registerItem('healthy'),
+      'dl-plugin': ctx => ctx.registerItem('acme'),
     }, evictSpy));
   });
 
   afterEach(() => {
     manager.resetForTesting();
-    initPluginServerLoader(null);
+    resetPluginServerLoaderForTesting();
   });
 
-  test('validateArchive runs dry-run preflight without mutating live registries or DB', async () => {
+  test('validateArchive runs dry-run preflight without mutating live driver state or DB', async () => {
     const bytes = packArchive(makeManifest());
     const report = await manager.validateArchive(bytes, repo);
 
@@ -171,29 +261,24 @@ describe('PluginManager', () => {
     expect(report.status).toBe('active');
     expect(report.serverStatus).toBe('active');
     expect(report.webStatus).toBe('compatible');
-    expect(upstreamRegistry.has('acme')).toBe(false);
-    expect(cpRegistry.has('acme')).toBe(false);
+    expect(driver.activeByKind.has('acme')).toBe(false);
     expect(await repo.plugins.list()).toEqual([]);
   });
 
-  test('installOrUpdate rejects 501 when unsupported, handles idempotent create/update, web runtime without upstreams query, and gates disabled/incompatible assets', async () => {
+  test('installOrUpdate throws loudly when server loader is uninitialized, handles idempotent create/update, web runtime without upstreams query, and gates disabled/incompatible assets', async () => {
     const bytes = packArchive(makeManifest());
 
-    initPluginServerLoader(null);
-    await expect(manager.installOrUpdate(bytes, repo, fileStore)).rejects.toMatchObject({
-      name: 'PluginOperationError',
-      status: 501,
-    });
+    resetPluginServerLoaderForTesting();
+    await expect(manager.installOrUpdate(bytes, repo, fileStore)).rejects.toThrow(/PluginServerLoader not initialized/);
 
     initPluginServerLoader(createInMemoryLoader({
-      'acme-plugin': ctx => ctx.registerUpstream(makeRegistration('acme')),
+      'acme-plugin': ctx => ctx.registerItem('acme'),
     }, evictSpy));
 
     const first = await manager.installOrUpdate(bytes, repo, fileStore);
     expect(first.created).toBe(true);
     expect(first.report.status).toBe('active');
-    expect(upstreamRegistry.has('acme')).toBe(true);
-    expect(cpRegistry.has('acme')).toBe(true);
+    expect(driver.activeByKind.get('acme')).toBe('acme-plugin');
 
     // Re-uploading the same archive is idempotent and returns created: false.
     const second = await manager.installOrUpdate(bytes, repo, fileStore);
@@ -214,7 +299,8 @@ describe('PluginManager', () => {
     });
 
     const webEntry = await manager.readWebAsset('acme-plugin', first.report.sha256, 'web/index.mjs', repo, fileStore);
-    expect(webEntry?.contentType).toBe('text/javascript; charset=utf-8');
+    expect(webEntry).not.toBeNull();
+    expect(strFromU8(webEntry!)).toContain('export default');
     expect(await manager.readWebAsset('acme-plugin', first.report.sha256, 'server/index.mjs', repo, fileStore)).toBeNull();
     expect(await manager.readWebAsset('acme-plugin', first.report.sha256, 'manifest.json', repo, fileStore)).toBeNull();
     expect(await manager.readWebAsset('acme-plugin', '0'.repeat(64), 'web/index.mjs', repo, fileStore)).toBeNull();
@@ -249,7 +335,7 @@ describe('PluginManager', () => {
     expect(await manager.readWebAsset('bad-import-plugin', tier2.report.sha256, 'web/index.mjs', repo, fileStore)).toBeNull();
 
     // Fresh manager (cold cache) still reports Tier 2 archive as incompatible.
-    const coldManager = new PluginManager([new UpstreamPluginDriver(cpRegistry)]);
+    const coldManager = new PluginManager([new FakeContributionDriver()], { hostImport: EMPTY_HOST_IMPORT });
     const coldReports = await coldManager.listReports(repo);
     expect(coldReports[0]?.serverStatus).toBe('incompatible');
     expect(coldReports[0]?.webStatus).toBe('incompatible');
@@ -315,20 +401,20 @@ describe('PluginManager', () => {
 
     const disabled = await manager.setEnabled('acme-plugin', false, repo, fileStore);
     expect(disabled.status).toBe('disabled');
-    expect(upstreamRegistry.has('acme')).toBe(false);
+    expect(driver.activeByKind.has('acme')).toBe(false);
 
     const reenabled = await manager.setEnabled('acme-plugin', true, repo, fileStore);
     expect(reenabled.status).toBe('active');
-    expect(upstreamRegistry.has('acme')).toBe(true);
+    expect(driver.activeByKind.get('acme')).toBe('acme-plugin');
 
     await repo.upstreams.delete('up_acme');
     await manager.uninstall('acme-plugin', repo, fileStore);
-    expect(upstreamRegistry.has('acme')).toBe(false);
+    expect(driver.activeByKind.has('acme')).toBe(false);
     expect(await repo.plugins.getById('acme-plugin')).toBeNull();
     expect(evictSpy).toHaveBeenCalledWith('acme-plugin', upgraded.sha256);
   });
 
-  test('reports incompatible epoch, missing symbol partial status, warning drift, and persisted server evaluation reconciliation / standby', async () => {
+  test('reports incompatible epoch, missing symbol partial status, warning drift, and persisted server evaluation reconciliation', async () => {
     const customTable: HostCompatTable = {
       hostContractEpoch: 2,
       packages: {
@@ -337,8 +423,8 @@ describe('PluginManager', () => {
       },
     };
     const compatManager = new PluginManager(
-      [new UpstreamPluginDriver(cpRegistry)],
-      { hostCompatTable: customTable },
+      [new FakeContributionDriver()],
+      { hostImport: EMPTY_HOST_IMPORT, hostCompatTable: customTable },
     );
 
     const wrongEpoch = packArchive(makeManifest({
@@ -377,15 +463,15 @@ describe('PluginManager', () => {
     expect(driftReport.status).toBe('active');
     expect(driftReport.diagnostics.filter(d => d.code === 'HOST_SYMBOL_SIGNATURE_CHANGED')).toHaveLength(2);
 
-    // Persisted server evaluation reconciliation: matching fingerprint uses persisted status,
-    // mismatched fingerprint falls back to 'standby'.
-    const manifest = makeManifest({ id: 'standby-plugin' });
+    // Persisted server evaluation reconciliation: matching fingerprint uses persisted status;
+    // stale or missing evaluation falls back to 'failed'.
+    const manifest = makeManifest({ id: 'persisted-plugin' });
     await repo.plugins.insert({
-      id: 'standby-plugin',
-      name: 'Standby Plugin',
+      id: 'persisted-plugin',
+      name: 'Persisted Plugin',
       version: '1.0.0',
       sha256: 'a'.repeat(64),
-      archiveKey: `plugins/standby-plugin/${'a'.repeat(64)}.flwplg`,
+      archiveKey: `plugins/persisted-plugin/${'a'.repeat(64)}.flwplg`,
       manifestJson: JSON.stringify(manifest),
       enabled: true,
       serverStatus: 'active',
@@ -395,15 +481,15 @@ describe('PluginManager', () => {
       updatedAt: '2026-01-01T00:00:00.000Z',
     });
 
-    const freshMatching = new PluginManager([new UpstreamPluginDriver(cpRegistry)]);
+    const freshMatching = new PluginManager([new FakeContributionDriver()], { hostImport: EMPTY_HOST_IMPORT });
     expect((await freshMatching.listReports(repo))[0]?.serverStatus).toBe('active');
 
-    await repo.plugins.updateServerEvaluation('standby-plugin', 'a'.repeat(64), {
+    await repo.plugins.updateServerEvaluation('persisted-plugin', 'a'.repeat(64), {
       serverStatus: 'active',
       serverDiagnosticsJson: null,
       serverCompatFingerprint: 'stale-fingerprint',
     });
-    expect((await freshMatching.listReports(repo))[0]?.serverStatus).toBe('standby');
+    expect((await freshMatching.listReports(repo))[0]?.serverStatus).toBe('failed');
   });
 
   test('loadAllEnabled isolates broken plugins, batches driver commits into a single commitChanges call, and persists server evaluations', async () => {
@@ -495,63 +581,23 @@ describe('PluginManager', () => {
     const listMetaSpy = vi.spyOn(repo.upstreams, 'listMeta');
     const reports = await manager.loadAllEnabled(repo, fileStore);
     expect(reports).toHaveLength(4);
-    expect(onUpstreamsChanged).toHaveBeenCalledTimes(1);
+    expect(driver.commitChanges).toHaveBeenCalledTimes(1);
     expect(listMetaSpy).toHaveBeenCalledTimes(1);
 
     const byId = new Map(reports.map(r => [r.id, r]));
     expect(byId.get('healthy-plugin')?.status).toBe('active');
     expect(byId.get('acme-plugin')?.status).toBe('active');
-    expect(upstreamRegistry.has('healthy')).toBe(true);
-    expect(upstreamRegistry.has('acme')).toBe(true);
+    expect(driver.activeByKind.get('healthy')).toBe('healthy-plugin');
+    expect(driver.activeByKind.get('acme')).toBe('acme-plugin');
 
     expect(byId.get('crashing-plugin')?.serverStatus).toBe('failed');
     expect(byId.get('crashing-plugin')?.diagnostics.some(d => d.code === 'SETUP_THROW')).toBe(true);
-    expect(upstreamRegistry.has('crasher')).toBe(false);
+    expect(driver.activeByKind.has('crasher')).toBe(false);
     expect((await repo.plugins.getById('crashing-plugin'))?.serverStatus).toBe('failed');
     expect((await repo.plugins.getById('healthy-plugin'))?.serverStatus).toBe('active');
 
     expect(byId.get('disabled-plugin')?.status).toBe('disabled');
-    expect(upstreamRegistry.has('dormant')).toBe(false);
-  });
-
-  test('withPluginLease protects leased plugins from maxActiveServerPlugins LRU eviction', async () => {
-    const cappedManager = new PluginManager(
-      [new UpstreamPluginDriver(cpRegistry)],
-      { activationMode: 'lazy', maxActiveServerPlugins: 1 },
-    );
-
-    const acmeBytes = packArchive(makeManifest({
-      id: 'acme-plugin',
-      contributions: { upstreams: [{ kind: 'acme', displayName: 'Acme' }] },
-    }));
-    const betaBytes = packArchive(makeManifest({
-      id: 'beta-plugin',
-      contributions: { upstreams: [{ kind: 'beta', displayName: 'Beta' }] },
-    }));
-
-    const { report: acmeInstall } = await cappedManager.installOrUpdate(acmeBytes, repo, fileStore);
-    const { report: betaInstall } = await cappedManager.installOrUpdate(betaBytes, repo, fileStore);
-    expect(acmeInstall.serverStatus).toBe('standby');
-    expect(betaInstall.serverStatus).toBe('standby');
-    expect(upstreamRegistry.has('acme')).toBe(false);
-    expect(upstreamRegistry.has('beta')).toBe(false);
-
-    // While acme holds an active lease, leasing beta must NOT evict acme.
-    await cappedManager.withPluginLease({ upstreams: ['acme'] }, () => ({ repo, fileStore }), async () => {
-      expect(upstreamRegistry.has('acme')).toBe(true);
-      await cappedManager.withPluginLease({ upstreams: ['beta'] }, () => ({ repo, fileStore }), async () => {
-        expect(upstreamRegistry.has('acme')).toBe(true);
-        expect(upstreamRegistry.has('beta')).toBe(true);
-      });
-    });
-
-    // After acme lease is released, activating beta again evicts unleased acme.
-    await cappedManager.withPluginLease({ upstreams: ['beta'] }, () => ({ repo, fileStore }), async () => {
-      expect(upstreamRegistry.has('beta')).toBe(true);
-      expect(upstreamRegistry.has('acme')).toBe(false);
-    });
-
-    cappedManager.resetForTesting();
+    expect(driver.activeByKind.has('dormant')).toBe(false);
   });
 
   test('readArchive returns stored archive bytes and filename, and validateArchive checks existing plugin upgrades automatically', async () => {

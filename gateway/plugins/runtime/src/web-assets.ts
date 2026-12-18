@@ -3,30 +3,7 @@ import {
   type PluginManifest,
 } from '@floway-dev/gateway-plugins-shared';
 
-export interface PluginWebAsset {
-  readonly bytes: Uint8Array;
-  readonly contentType: string;
-}
-
 export const DEFAULT_MAX_CACHED_WEB_ASSET_PLUGINS = 64;
-
-export const contentTypeForAssetPath = (assetPath: string): string => {
-  const lower = assetPath.toLowerCase();
-  if (lower.endsWith('.mjs') || lower.endsWith('.js')) return 'text/javascript; charset=utf-8';
-  if (lower.endsWith('.css')) return 'text/css; charset=utf-8';
-  if (lower.endsWith('.json')) return 'application/json; charset=utf-8';
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.woff2')) return 'font/woff2';
-  return 'application/octet-stream';
-};
-
-export const declaredWebAssetPaths = (manifest: PluginManifest): ReadonlySet<string> => {
-  const paths = new Set(collectDeclaredWebAssetPaths(manifest));
-  if (manifest.server !== undefined) paths.delete(manifest.server.entry);
-  return paths;
-};
 
 interface CachedPluginAssets {
   readonly pluginId: string;
@@ -49,7 +26,7 @@ export class PluginWebAssetCache {
     return this.cache.size;
   }
 
-  get(pluginId: string, sha256: string, assetPath: string): PluginWebAsset | null {
+  get(pluginId: string, sha256: string, assetPath: string): Uint8Array | null {
     const key = cacheKeyFor(pluginId, sha256);
     const entry = this.cache.get(key);
     if (entry === undefined) return null;
@@ -58,12 +35,7 @@ export class PluginWebAssetCache {
     this.cache.delete(key);
     this.cache.set(key, entry);
 
-    const bytes = entry.assets.get(assetPath);
-    if (bytes === undefined) return null;
-    return {
-      bytes,
-      contentType: contentTypeForAssetPath(assetPath),
-    };
+    return entry.assets.get(assetPath) ?? null;
   }
 
   has(pluginId: string, sha256: string): boolean {
@@ -76,7 +48,7 @@ export class PluginWebAssetCache {
     manifest: PluginManifest,
     entries: ReadonlyMap<string, Uint8Array>,
   ): ReadonlyMap<string, Uint8Array> {
-    const allowed = declaredWebAssetPaths(manifest);
+    const allowed = collectDeclaredWebAssetPaths(manifest);
     const assets = new Map<string, Uint8Array>();
     for (const path of allowed) {
       const entry = entries.get(path);

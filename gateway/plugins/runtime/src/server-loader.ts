@@ -3,7 +3,6 @@ import type {
   PluginBaseContext,
   PluginModule,
 } from '@floway-dev/gateway-plugins-shared';
-import { initPluginsSupportedResolver } from '@floway-dev/gateway-runtime';
 
 export type ServerPluginModule<TContext extends PluginBaseContext = PluginBaseContext> = PluginModule<TContext>;
 
@@ -23,16 +22,17 @@ export interface PluginServerLoader {
 
 let currentLoader: PluginServerLoader | null = null;
 
-export const initPluginServerLoader = (loader: PluginServerLoader | null): void => {
+export const initPluginServerLoader = (loader: PluginServerLoader): void => {
   currentLoader = loader;
-  initPluginsSupportedResolver(() => currentLoader !== null);
 };
-
-export const getPluginServerLoader = (): PluginServerLoader | null => currentLoader;
 
 export const requirePluginServerLoader = (): PluginServerLoader => {
   if (currentLoader === null) {
     throw new Error('PluginServerLoader not initialized — call initPluginServerLoader() first');
   }
   return currentLoader;
+};
+
+export const resetPluginServerLoaderForTesting = (): void => {
+  currentLoader = null;
 };

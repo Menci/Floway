@@ -1,12 +1,12 @@
 import { z } from 'zod';
 
+import { validateUpstreamPipelineForDataPlane } from '@floway-dev/gateway-data-plane';
 import type {
   ContributionActivationSummary,
   ContributionSetupSession,
   ContributionUpdateValidationResult,
   PluginContributionDriver,
-  PluginManifestEntry,
-} from './contribution-driver.ts';
+} from '@floway-dev/gateway-plugins';
 import type {
   PluginBaseContext,
   PluginDiagnosticItem,
@@ -14,7 +14,7 @@ import type {
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 import type { Repo } from '@floway-dev/gateway-repo';
-import { compile, type Pipeline } from '@floway-dev/pipeline';
+import type { Pipeline } from '@floway-dev/pipeline';
 import {
   PROTOCOL_OPS,
   upstreamRegistry,
@@ -164,7 +164,7 @@ const validateUpstreamPipelines = (
       diagnostics.push({
         side: 'server',
         severity: 'error',
-        code: 'PIPELINE_COMPILE_FAILED',
+        code: 'CONTRIBUTION_ACTIVATION_FAILED',
         message: `Upstream "${kind}" declared unknown protocol op "${op}".`,
         detail: op,
       });
@@ -180,7 +180,7 @@ const validateUpstreamPipelines = (
       diagnostics.push({
         side: 'server',
         severity: 'error',
-        code: 'PIPELINE_COMPILE_FAILED',
+        code: 'CONTRIBUTION_ACTIVATION_FAILED',
         message: `Upstream "${kind}" pipeline "${op}" failed compilation: ${detail}`,
         detail,
       });
@@ -216,7 +216,7 @@ const validateUpstreamRoutes = (
       diagnostic: {
         side: 'server',
         severity: 'error',
-        code: 'CONTROL_PLANE_ROUTES_FAILED',
+        code: 'CONTRIBUTION_ACTIVATION_FAILED',
         message: `Upstream "${kind}" control-plane routes failed initialization: ${detail}`,
         detail,
       },
@@ -388,9 +388,7 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
     options: UpstreamPluginDriverOptions = {},
   ) {
     this.onUpstreamsChanged = options.onUpstreamsChanged;
-    this.validateGatewayPipeline = options.validateGatewayPipeline ?? ((_op, pipeline) => {
-      compile(pipeline);
-    });
+    this.validateGatewayPipeline = options.validateGatewayPipeline ?? validateUpstreamPipelineForDataPlane;
   }
 
   async inspectUsage(
@@ -547,31 +545,5 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
 
   commitChanges(): void {
     this.onUpstreamsChanged?.();
-  }
-
-  async resolveMatchingPluginIds(
-    records: readonly PluginManifestEntry[],
-    repo: Pick<Repo, 'upstreams'>,
-    requirements?: Readonly<Record<string, readonly string[]>>,
-  ): Promise<readonly string[]> {
-    let targetKinds: ReadonlySet<string>;
-    if (requirements !== undefined) {
-      const requested = requirements[this.type];
-      if (requested === undefined || requested.length === 0) return [];
-      targetKinds = new Set(requested);
-    } else {
-      const upstreams = await repo.upstreams.listMeta();
-      if (upstreams.length === 0) return [];
-      targetKinds = new Set(upstreams.map(upstream => upstream.kind));
-    }
-
-    const matching: string[] = [];
-    for (const record of records) {
-      const declared = record.manifest.contributions.upstreams ?? [];
-      if (declared.some(entry => targetKinds.has(entry.kind))) {
-        matching.push(record.id);
-      }
-    }
-    return matching;
   }
 }

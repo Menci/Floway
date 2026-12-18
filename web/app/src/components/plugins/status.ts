@@ -27,7 +27,7 @@ const classifyPluginIssue = (
 
   // Check overall incompatibility (including web-only incompatible plugins
   // where serverStatus is 'not-provided') before uiUnavailable, which assumes
-  // a running server side ('active' or 'standby').
+  // an active server side.
   if (plugin.status === 'incompatible') return 'incompatible';
   if (plugin.serverStatus === 'not-provided' && displayedWebStatus === 'failed') {
     return 'failedToStart';

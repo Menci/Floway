@@ -186,9 +186,7 @@ export const initCommand: CliCommandSpec = {
     version: { type: 'string', argLabel: 'version', description: 'Initial plugin version (default: 0.1.0)' },
     kind: { type: 'string', argLabel: 'kind', description: 'Contributed upstream kind slug' },
     'display-name': { type: 'string', argLabel: 'name', description: 'Contributed upstream display name' },
-    url: { type: 'string', argLabel: 'url', description: 'Seed FLOWAY_URL in newly created .env' },
-    'sdk-tarball': { type: 'string', argLabel: 'path|spec', description: 'Path or dependency specifier for @floway-dev/plugin-sdk' },
-    force: { type: 'boolean', default: false, description: 'Overwrite existing template files (preserves .env)' },
+    force: { type: 'boolean', default: false, description: 'Overwrite existing template files' },
   },
   async run({ values, positionals, streams }) {
     const { initPluginProject } = await import('./init.ts');
@@ -198,8 +196,6 @@ export const initCommand: CliCommandSpec = {
     const version = stringOption(values, 'version');
     const kind = stringOption(values, 'kind');
     const displayName = stringOption(values, 'display-name');
-    const url = stringOption(values, 'url');
-    const sdkTarball = stringOption(values, 'sdk-tarball');
 
     const result = initPluginProject(dir, {
       ...(id !== undefined ? { id } : {}),
@@ -207,8 +203,6 @@ export const initCommand: CliCommandSpec = {
       ...(version !== undefined ? { version } : {}),
       ...(kind !== undefined ? { kind } : {}),
       ...(displayName !== undefined ? { displayName } : {}),
-      ...(url !== undefined ? { url } : {}),
-      ...(sdkTarball !== undefined ? { sdkTarball } : {}),
       force: booleanOption(values, 'force'),
     });
 

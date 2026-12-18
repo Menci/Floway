@@ -5,7 +5,6 @@ import { syncWebPlugins } from '../../plugins/loader';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 
 export interface PluginsSectionData {
-  supported: boolean | null;
   plugins: PluginRuntimeReport[] | null;
   error: string | null;
 }
@@ -20,7 +19,6 @@ const sortPluginsByName = (plugins: readonly PluginRuntimeReport[]): PluginRunti
   [...plugins].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 
 const emptySectionData: PluginsSectionData = {
-  supported: null,
   plugins: null,
   error: null,
 };
@@ -83,29 +81,27 @@ export const loadPluginsSection = async (): Promise<PluginsSectionData> => {
   void syncWebPlugins();
   const result = await callApi(() => api.api.plugins.$get());
   const snapshot: PluginsSectionData = result.error
-    ? { supported: null, plugins: null, error: result.error.message }
-    : { supported: result.data.supported, plugins: result.data.plugins, error: null };
+    ? { plugins: null, error: result.error.message }
+    : { plugins: result.data.plugins, error: null };
   usePluginsDataStore.getState().setSnapshot(snapshot);
-  const { supported, plugins, error } = usePluginsDataStore.getState();
-  return { supported, plugins, error };
+  const { plugins, error } = usePluginsDataStore.getState();
+  return { plugins, error };
 };
 
 export const reloadPlugins = async (): Promise<
-  { data: PluginRuntimeReport[]; supported: boolean; error: null }
-  | { data: null; supported: null; error: string }
+  { data: PluginRuntimeReport[]; error: null }
+  | { data: null; error: string }
 > => {
   const result = await callApi(() => api.api.plugins.$get());
   if (result.error) {
-    return { data: null, supported: null, error: result.error.message };
+    return { data: null, error: result.error.message };
   }
   usePluginsDataStore.getState().setSnapshot({
-    supported: result.data.supported,
     plugins: result.data.plugins,
     error: null,
   });
   return {
     data: usePluginsDataStore.getState().plugins!,
-    supported: result.data.supported,
     error: null,
   };
 };

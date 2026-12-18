@@ -9,12 +9,13 @@ import { buildPluginWebAssetUrl, parsePluginWebAssetPath } from '../../src/plugi
 import { MOCKED_FETCH_EGRESS, requestApp, setupAppTest } from '../test-utils/app.ts';
 import {
   initPluginServerLoader,
+  resetPluginServerLoaderForTesting,
   type PluginServerLoader,
-  type UpstreamServerPluginContext,
 } from '@floway-dev/gateway-plugins';
 import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  type PluginBaseContext,
   type PluginManifest,
   type PluginRuntimeReport,
   type PluginWebRuntimeResponse,
@@ -177,13 +178,17 @@ const packPlugin = (manifest: PluginManifest, versionTag = 'v1'): Uint8Array =>
     'web/locales/en.json': JSON.stringify({ title: `Acme ${versionTag}` }),
   });
 
+interface TestUpstreamPluginContext extends PluginBaseContext {
+  readonly registerUpstream: (registration: AnyUpstreamControlPlaneRegistration) => void;
+}
+
 const installTestLoader = (): void => {
   const loader: PluginServerLoader = {
     loadServerModule({ source }) {
       const versionTag = source.includes('v2') ? 'v2' : 'v1';
       return Promise.resolve({
         setup(ctx) {
-          (ctx as UpstreamServerPluginContext).registerUpstream(makePluginRegistration('acme', versionTag));
+          (ctx as TestUpstreamPluginContext).registerUpstream(makePluginRegistration('acme', versionTag));
         },
       });
     },
@@ -192,7 +197,7 @@ const installTestLoader = (): void => {
 };
 
 afterEach(() => {
-  initPluginServerLoader(null);
+  resetPluginServerLoaderForTesting();
 });
 
 describe('/api/plugins control-plane routes & degraded upstream lifecycle', () => {
@@ -252,33 +257,12 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
       headers: { 'x-floway-session': adminSession },
     });
     expect(sessionList.status).toBe(200);
-    expect(await sessionList.json()).toEqual({ supported: true, plugins: [] });
+    expect(await sessionList.json()).toEqual({ plugins: [] });
 
     const adminKeyList = await requestApp('/api/plugins', {
       headers: { 'x-floway-admin-key': adminKey },
     });
     expect(adminKeyList.status).toBe(200);
-  });
-
-  test('reports unsupported when no PluginServerLoader is initialized and returns 501 on install', async () => {
-    const { adminSession } = await setupAppTest({ upstream: null });
-    initPluginServerLoader(null);
-
-    const listRes = await requestApp('/api/plugins', {
-      headers: { 'x-floway-session': adminSession },
-    });
-    expect(listRes.status).toBe(200);
-    expect(await listRes.json()).toEqual({ supported: false, plugins: [] });
-
-    const installRes = await requestApp('/api/plugins', {
-      method: 'POST',
-      headers: {
-        'x-floway-session': adminSession,
-        'content-type': 'application/octet-stream',
-      },
-      body: new Uint8Array(packPlugin(makeManifest())),
-    });
-    expect(installRes.status).toBe(501);
   });
 
   test('supports unified idempotent install/update, web asset serving, dynamic upstream CRUD/actions, degraded state, models-only 409 precedence, lossless export, and uninstall', async () => {
