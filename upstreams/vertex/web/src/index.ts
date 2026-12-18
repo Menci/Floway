@@ -13,6 +13,7 @@ export const vertexWebRegistration = defineUpstreamWebRegistration<VertexDashboa
   icon: { kind: 'svg', url: vertexIconUrl, maskSize: '80% 80%' },
   chatEndpointKeys: VERTEX_CHAT_ENDPOINT_KEYS,
   supportedModelKinds: ['chat', 'decision'],
+  decisionTarget: { mode: 'fixed', target: { protocol: 'gemini-decisions' }, showPath: false },
   formatSummary: record => `${record.config.projectId}/${record.config.location}`,
   cloneForCopy: (source, base) => ({
     ...base,

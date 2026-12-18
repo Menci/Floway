@@ -15,7 +15,7 @@ export const customWebRegistration = defineUpstreamWebRegistration<CustomDashboa
   icon: { kind: 'component', Component: ServerRegular },
   supportsExternalWebSearch: true,
   supportedModelKinds: ['chat', 'embedding', 'image', 'transcription', 'rerank', 'decision'],
-  supportsDecisionTarget: true,
+  decisionTarget: { mode: 'configurable' },
   formatSummary: record => record.config.baseUrl,
   canFetchModelCatalog: config => Boolean(config.baseUrl) && config.modelsFetch.enabled,
   autoFetchEnabled: config => config.modelsFetch.enabled,

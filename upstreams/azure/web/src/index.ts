@@ -9,6 +9,7 @@ export const azureWebRegistration = defineUpstreamWebRegistration<AzureDashboard
   defaultName: 'Azure AI',
   displayName: 'Azure',
   icon: { kind: 'svg', url: azureIconUrl, maskSize: '85% 85%' },
+  decisionTarget: { mode: 'fixed', target: { protocol: 'typesafe-systemone' } },
   upstreamIdField: {
     labelKey: 'upstreamVendors.azure.modelsEditor.deployment',
     placeholderKey: 'upstreamVendors.azure.modelsEditor.deploymentPlaceholder',

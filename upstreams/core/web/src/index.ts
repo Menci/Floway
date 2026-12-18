@@ -23,6 +23,7 @@ export {
   registerUpstreamWebRegistrations,
   upstreamWebRegistry,
   type AnyUpstreamWebRegistration,
+  type UpstreamDecisionTargetSpec,
   type UpstreamWebRegistration,
   type UpstreamWebRegistry,
 } from './registration';

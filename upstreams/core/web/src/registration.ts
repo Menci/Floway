@@ -15,6 +15,7 @@ import type {
 import {
   assertUpstreamKind,
   createLayeredUpstreamRegistry,
+  type DecisionTarget,
   type LayeredUpstreamRegistry,
   type ModelKind,
   type UpstreamCatalogMode,
@@ -40,6 +41,10 @@ export interface UpstreamIdFieldSpec {
   readonly placeholderKey?: string;
 }
 
+export type UpstreamDecisionTargetSpec =
+  | { readonly mode: 'configurable' }
+  | { readonly mode: 'fixed'; readonly target: DecisionTarget; readonly showPath?: boolean };
+
 export interface UpstreamWebRegistration<
   Kind extends UpstreamKind = UpstreamKind,
   TRecord extends UpstreamWebRecordBase & { kind: Kind } = UpstreamWebRecordBase & { kind: Kind },
@@ -58,7 +63,7 @@ export interface UpstreamWebRegistration<
   readonly upstreamIdField?: UpstreamIdFieldSpec;
   readonly chatEndpointKeys?: readonly ChatEndpointKey[];
   readonly supportedModelKinds?: readonly ModelKind[];
-  readonly supportsDecisionTarget?: boolean;
+  readonly decisionTarget?: UpstreamDecisionTargetSpec;
   readonly formatSummary: (record: TRecord, t: UpstreamTranslator) => string;
   readonly formatPlanLabel?: (record: TRecord) => string | null;
   readonly buildSignals?: (record: TRecord, ctx: UpstreamSignalBuildContext) => UpstreamSignal[];

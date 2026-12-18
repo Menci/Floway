@@ -625,10 +625,12 @@ const en = {
         },
         decisionPath: 'Path override',
         decisionPathHint: 'Leave blank to use the protocol default.',
+        decisionPathReadOnly: 'API path',
         decisionProtocol: 'Decision protocol',
         decisionTarget: 'Decision target',
         rerankPath: 'Path override',
         rerankPathHint: 'Leave blank to use the protocol default.',
+        rerankPathReadOnly: 'API path',
         rerankProtocol: 'Rerank protocol',
         rerankProtocols: {
           'cohere-v1': 'Cohere v1',
