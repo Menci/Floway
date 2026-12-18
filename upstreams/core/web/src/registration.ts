@@ -12,13 +12,15 @@ import type {
   UpstreamTranslator,
   UpstreamWebRecordBase,
 } from './types';
-import type {
-  ModelKind,
-  UpstreamKind,
-  UpstreamMetricDisplayOptions,
-  UpstreamMetricDisplaySeries,
-  UpstreamMetricSample,
-  UpstreamModelConfig,
+import {
+  assertUpstreamKind,
+  type ModelKind,
+  type UpstreamCatalogMode,
+  type UpstreamKind,
+  type UpstreamMetricDisplayOptions,
+  type UpstreamMetricDisplaySeries,
+  type UpstreamMetricSample,
+  type UpstreamModelConfig,
 } from '@floway-dev/upstream-shared';
 
 export type UpstreamKindIconSpec =
@@ -43,6 +45,7 @@ export interface UpstreamWebRegistration<
   TState = TRecord['state'],
 > {
   readonly kind: Kind;
+  readonly catalogMode: UpstreamCatalogMode;
   readonly defaultName: string;
   readonly defaultNameKey?: string;
   readonly displayName: string;
@@ -96,24 +99,30 @@ export const defineUpstreamWebRegistration = <
 export interface UpstreamWebRegistry {
   register(registration: AnyUpstreamWebRegistration): void;
   get(kind: UpstreamKind): AnyUpstreamWebRegistration;
-  has(kind: string): kind is UpstreamKind;
+  has(kind: string): boolean;
   list(): readonly AnyUpstreamWebRegistration[];
   kinds(): readonly UpstreamKind[];
 }
 
 const byKind = new Map<UpstreamKind, AnyUpstreamWebRegistration>();
 
-const register = (registration: AnyUpstreamWebRegistration): void => {
-  const existing = byKind.get(registration.kind);
+const insertRegistration = (
+  target: Map<UpstreamKind, AnyUpstreamWebRegistration>,
+  registration: AnyUpstreamWebRegistration,
+): void => {
+  assertUpstreamKind(registration.kind);
+  const existing = target.get(registration.kind);
   if (existing === registration) return;
   if (existing !== undefined) {
     throw new Error(`Upstream web registration "${registration.kind}" is already registered`);
   }
-  byKind.set(registration.kind, registration);
+  target.set(registration.kind, registration);
 };
 
 export const upstreamWebRegistry: UpstreamWebRegistry = {
-  register,
+  register(registration) {
+    insertRegistration(byKind, registration);
+  },
   get(kind) {
     const registration = byKind.get(kind);
     if (registration === undefined) {
@@ -121,8 +130,8 @@ export const upstreamWebRegistry: UpstreamWebRegistry = {
     }
     return registration;
   },
-  has(kind): kind is UpstreamKind {
-    return byKind.has(kind as UpstreamKind);
+  has(kind) {
+    return byKind.has(kind);
   },
   list() {
     return [...byKind.values()];
@@ -141,6 +150,8 @@ export const snapshotUpstreamWebRegistryForTesting = (): readonly AnyUpstreamWeb
 export const replaceUpstreamWebRegistrationsForTesting = (
   registrations: readonly AnyUpstreamWebRegistration[],
 ): void => {
+  const next = new Map<UpstreamKind, AnyUpstreamWebRegistration>();
+  for (const registration of registrations) insertRegistration(next, registration);
   byKind.clear();
-  for (const registration of registrations) byKind.set(registration.kind, registration);
+  for (const [kind, registration] of next) byKind.set(kind, registration);
 };

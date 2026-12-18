@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import en from '../../src/i18n/locales/en';
+import { upstreamWebRegistry } from '../../src/upstreams';
 import { CLIENT_SETTINGS_OVERRIDE_SCOPES } from '@floway-dev/gateway-contracts';
 import { BILLING_METRICS } from '@floway-dev/pricing';
 import {
-  ALL_UPSTREAM_KINDS,
   MODEL_KINDS,
   UPSTREAM_OPTION_GROUPS,
   UPSTREAM_OPTION_IDS,
@@ -147,9 +147,9 @@ describe('translation key usage', () => {
   });
 
   // A template key (`t(`a.b.${x}`)`) is unresolvable from the source in
-  // general, but where `x` ranges over a shared enum the whole family is
-  // knowable — and those enums are exactly what grows when a provider kind,
-  // model kind, billing metric, or feature flag is added.
+  // general, but where `x` ranges over a shared enum or registry the whole
+  // family is knowable — and those sets grow whenever a registered upstream
+  // kind, model kind, billing metric, or upstream option is added.
   it.each([
     ['models.aliases.kind', MODEL_KINDS],
     ['models.editor.pricingMetrics', BILLING_METRICS],
@@ -163,7 +163,7 @@ describe('translation key usage', () => {
         ...(spec.kind === 'enum' ? spec.values.map(choice => `${id}.values.${choice}`) : []),
       ];
     })],
-    ['upstreamVendors', ALL_UPSTREAM_KINDS.flatMap(kind => [`${kind}.kind.label`, `${kind}.kind.description`])],
+    ['upstreamVendors', upstreamWebRegistry.kinds().flatMap(kind => [`${kind}.kind.label`, `${kind}.kind.description`])],
     // The badge's own union. Reached only as `i18nKey={`…badges.${badge.limit}`}`,
     // so no literal spells these and neither direction of the scan above can see
     // them -- deleting all three once passed every check and shipped three raw

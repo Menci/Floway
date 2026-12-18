@@ -10,6 +10,14 @@ t('models.badges.aliasOfCount', { count: 2 });
 declare const dynamicKey: string;
 t(dynamicKey, { upstreamValue: true });
 
+declare const upstreamKind: string;
+t(`upstreamVendors.${upstreamKind}.kind.label`);
+t(`upstreamVendors.${upstreamKind}.kind.label`, 'Fallback');
+// @ts-expect-error -- An open template key whose static parts match no catalogue entry is rejected as a typo.
+t(`upstreamVendors.${upstreamKind}.kind.labell`);
+// @ts-expect-error -- An open template key still rejects values when none of its matching catalogue entries take placeholders.
+t(`upstreamVendors.${upstreamKind}.kind.label`, {});
+
 declare const mixedInterpolationKey: 'ui.cancel' | 'apiKeys.delete.message';
 t(mixedInterpolationKey, { name: 'key' });
 

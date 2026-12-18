@@ -4,12 +4,17 @@ import type { UpstreamRecord } from '../../../src/api/types';
 import {
   canFetchModelCatalog,
   createBody,
+  hasLocalManualCatalog,
   manualModelsSupported,
   previewRecord,
   updateBody,
   valuesFromRecord,
 } from '../../../src/components/upstream-editor/data';
 import { upstreamRecord } from '../../api/upstream-fixture';
+import {
+  createMockUpstreamWebRegistration,
+  withMockUpstreamWebRegistrations,
+} from '@floway-dev/upstream-web/testing';
 
 type CustomRecord = Extract<UpstreamRecord, { kind: 'custom' }>;
 
@@ -81,4 +86,30 @@ test('Custom editor round-trips openaiResponsesRetentionSeconds and rejects inva
 
   (values.config as Record<string, unknown>).openaiResponsesRetentionSeconds = 'invalid';
   expect(() => createBody(customWithRetention, values)).toThrow(TypeError);
+});
+
+test('catalog capabilities derive from the owning web registration catalogMode', () => {
+  const registrations = [
+    createMockUpstreamWebRegistration('acme-remote', { catalogMode: 'remote' }),
+    createMockUpstreamWebRegistration('acme-local', { catalogMode: 'local-manual' }),
+    createMockUpstreamWebRegistration('acme-hybrid', { catalogMode: 'hybrid' }),
+  ];
+  const makeRecord = (kind: string) => ({ ...record, kind }) as unknown as UpstreamRecord;
+
+  withMockUpstreamWebRegistrations(registrations, () => {
+    const remote = makeRecord('acme-remote');
+    expect(hasLocalManualCatalog(remote)).toBe(false);
+    expect(manualModelsSupported(remote)).toBe(false);
+    expect(canFetchModelCatalog(remote, remote.config)).toBe(true);
+
+    const local = makeRecord('acme-local');
+    expect(hasLocalManualCatalog(local)).toBe(true);
+    expect(manualModelsSupported(local)).toBe(true);
+    expect(canFetchModelCatalog(local, local.config)).toBe(false);
+
+    const hybrid = makeRecord('acme-hybrid');
+    expect(hasLocalManualCatalog(hybrid)).toBe(false);
+    expect(manualModelsSupported(hybrid)).toBe(true);
+    expect(canFetchModelCatalog(hybrid, hybrid.config)).toBe(true);
+  });
 });

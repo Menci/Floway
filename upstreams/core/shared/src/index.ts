@@ -79,13 +79,13 @@ export {
   type ProxyFallbackEntry,
 } from './proxy-fallback-list.ts';
 export {
-  ALL_UPSTREAM_KINDS,
   assertUpstreamKind,
   createSnapshotConfigReader,
-  hasLocalManualCatalog,
-  supportsManualModels,
+  isValidUpstreamKind,
   toUpstreamSnapshot,
+  UPSTREAM_KIND_PATTERN,
   UpstreamGoneError,
+  type UpstreamCatalogMode,
   type UpstreamKind,
   type UpstreamRecord,
   type UpstreamSnapshot,

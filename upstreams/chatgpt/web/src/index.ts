@@ -28,6 +28,7 @@ const CHATGPT_METRIC_LABEL_KEYS = [
 
 export const chatgptWebRegistration = defineUpstreamWebRegistration<ChatGPTRecord>()({
   kind: 'chatgpt',
+  catalogMode: 'remote',
   defaultName: 'ChatGPT',
   displayName: 'ChatGPT',
   icon: { kind: 'svg', url: openaiIconUrl, maskSize: '80% 80%' },

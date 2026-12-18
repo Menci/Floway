@@ -29,6 +29,7 @@ const CLAUDE_CODE_METRIC_LABEL_KEYS = [
 
 export const claudeCodeWebRegistration = defineUpstreamWebRegistration<ClaudeCodeRecord>()({
   kind: 'claude-code',
+  catalogMode: 'remote',
   defaultName: 'Claude Code',
   displayName: 'Claude Code',
   icon: { kind: 'svg', url: claudeIconUrl, maskSize: '80% 80%' },

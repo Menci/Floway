@@ -8,6 +8,7 @@ import { parsedRetention, type RetentionValue } from '@floway-dev/web-ui';
 
 export const customWebRegistration = defineUpstreamWebRegistration<CustomDashboardUpstreamRecord>()({
   kind: 'custom',
+  catalogMode: 'hybrid',
   defaultName: 'Custom upstream',
   defaultNameKey: 'upstreamVendors.custom.defaultName',
   displayName: 'Custom',

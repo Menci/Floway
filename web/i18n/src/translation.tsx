@@ -68,41 +68,49 @@ type ValuesForTexts<Texts extends Record<string, string>, K> = K extends keyof T
 
 // Schema and server messages can carry a key whose type is only `string`. Its
 // resource and values are unknowable here, so that genuinely dynamic boundary
-// remains permissive. A non-catalogue literal is still rejected as a typo.
+// remains permissive. Template-literal keys with an open string segment (such
+// as `section.${string}.label`) are accepted when every member of `K` matches
+// at least one catalogue entry, with their placeholder contract checked across
+// every matching entry. A non-catalogue literal or mismatched template is
+// still rejected as a typo.
 type IsDynamicKey<K> = string extends K ? true : false;
 type AcceptedKey<AllKeys extends string, K extends string> = K extends AllKeys
   ? K
-  : IsDynamicKey<K> extends true ? K : never;
+  : IsDynamicKey<K> extends true
+    ? K
+    : [Extract<AllKeys, K>] extends [never] ? never : K;
 
 type UnionToIntersection<U> = (
   U extends unknown ? (value: U) => void : never
 ) extends (value: infer I) => void ? I : never;
 
-// A template key whose expression is a union of literals resolves to a union of
-// keys, and the strings behind them need not agree on what they interpolate.
-// A caller cannot correlate two separate function arguments, so the values
-// object satisfies every possible member. A branch with no placeholders adds
-// an empty object; incompatible requirements correctly make the call
-// impossible until the caller narrows the key.
-type ValuesArgument<Texts extends Record<string, string>, K> =
-  UnionToIntersection<K extends unknown ? ValuesForTexts<Texts, K> : never>;
-type RequiresValues<Texts extends Record<string, string>, K> =
-  keyof ValuesArgument<Texts, K> extends never ? false : true;
+type MatchedKeys<AllKeys extends string, K> = K extends AllKeys ? K : Extract<AllKeys, K>;
+
+// A template key whose expression is a union of literals or an open segment
+// resolves to the matching catalogue keys, and the strings behind them need not
+// agree on what they interpolate. A caller cannot correlate two separate
+// function arguments, so the values object satisfies every possible member. A
+// branch with no placeholders adds an empty object; incompatible requirements
+// correctly make the call impossible until the caller narrows the key.
+type ValuesArgument<Texts extends Record<string, string>, AllKeys extends string, K> =
+  UnionToIntersection<ValuesForTexts<Texts, MatchedKeys<AllKeys, K>>>;
+type RequiresValues<Texts extends Record<string, string>, AllKeys extends string, K> =
+  keyof ValuesArgument<Texts, AllKeys, K> extends never ? false : true;
 
 // i18next also accepts a plain string second argument as the fallback text for
 // a key with no string behind it. It is only offered where the key needs no
 // values, since the two cannot be passed together.
-type Arguments<Texts extends Record<string, string>, K> = IsDynamicKey<K> extends true
+type Arguments<Texts extends Record<string, string>, AllKeys extends string, K> = IsDynamicKey<K> extends true
   ? [values?: Record<string, unknown> | string]
-  : RequiresValues<Texts, K> extends true
-    ? [values: ValuesArgument<Texts, K>]
+  : RequiresValues<Texts, AllKeys, K> extends true
+    ? [values: ValuesArgument<Texts, AllKeys, K>]
     : [values?: string];
 
 export interface CatalogTFunction<
   Texts extends Record<string, string>,
   AllKeys extends string = CatalogTranslationKey<Texts>,
 > {
-  <const K extends string>(key: AcceptedKey<AllKeys, K>, ...values: Arguments<Texts, K>): string;
+  <const K extends string>(key: AcceptedKey<AllKeys, K>, ...values: Arguments<Texts, AllKeys, K>): string;
 }
 
 type TransMemberValues<Texts extends Record<string, string>, PluralKey extends string, K> =

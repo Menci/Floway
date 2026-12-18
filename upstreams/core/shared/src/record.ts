@@ -2,24 +2,28 @@ import type { ModelPrefixConfig } from './model-prefix.ts';
 import type { UpstreamOptionOverrides } from './options.ts';
 import type { ProxyFallbackEntry } from './proxy-fallback-list.ts';
 
-export const ALL_UPSTREAM_KINDS = ['copilot', 'custom', 'azure', 'vertex', 'chatgpt', 'claude-code', 'kimi-code', 'ollama'] as const;
-export type UpstreamKind = typeof ALL_UPSTREAM_KINDS[number];
+// Open slug identifying an upstream kind (validated against
+// `UPSTREAM_KIND_PATTERN`). Registrations supply their own literal kinds;
+// the registries decide which kinds a deployment supports.
+export type UpstreamKind = string;
+
+// Describes how an upstream produces its model catalog:
+// - `'remote'`: models are discovered exclusively from the upstream API.
+// - `'local-manual'`: models come solely from operator-defined manual models.
+// - `'hybrid'`: operator manual models overlay remote discovery.
+export type UpstreamCatalogMode = 'remote' | 'local-manual' | 'hybrid';
+
+export const UPSTREAM_KIND_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+
+export const isValidUpstreamKind = (kind: string): boolean => UPSTREAM_KIND_PATTERN.test(kind);
 
 // `upstreams.kind` only enforces `length(kind) > 0` in SQLite, so valid
-// `UpstreamKind` values are enforced in application code at every wire/DB
-// boundary.
+// `UpstreamKind` slug syntax is enforced in application code at every wire/DB
+// boundary; registered-kind checks belong to the owning registry.
 export const assertUpstreamKind = (kind: string): UpstreamKind => {
-  if ((ALL_UPSTREAM_KINDS as readonly string[]).includes(kind)) return kind as UpstreamKind;
+  if (isValidUpstreamKind(kind)) return kind;
   throw new TypeError(`Invalid upstream kind: ${kind}`);
 };
-
-// Kinds whose catalog is exactly the operator's manual models: nothing is
-// listed upstream, so the catalog materializes locally and never goes stale.
-export const hasLocalManualCatalog = (kind: UpstreamKind): kind is 'azure' | 'vertex' =>
-  kind === 'azure' || kind === 'vertex';
-
-export const supportsManualModels = (kind: UpstreamKind): kind is 'custom' | 'azure' | 'vertex' | 'ollama' =>
-  kind === 'custom' || kind === 'ollama' || hasLocalManualCatalog(kind);
 
 // One upstream's persisted record. `config` is a per-upstream opaque payload;
 // `state` is gateway-managed runtime data.

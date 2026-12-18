@@ -21,6 +21,7 @@ const KIMI_CODE_METRIC_LABEL_KEYS = [
 
 export const kimiCodeWebRegistration = defineUpstreamWebRegistration<KimiCodeRecord>()({
   kind: 'kimi-code',
+  catalogMode: 'remote',
   defaultName: 'Kimi Code',
   displayName: 'Kimi Code',
   icon: { kind: 'svg', url: kimiIconUrl, maskSize: '85% 85%' },

@@ -155,7 +155,6 @@ export type {
 } from './registry.ts';
 
 export {
-  ALL_UPSTREAM_KINDS,
   assertUpstreamKind,
   createSnapshotConfigReader,
   DIRECT_FALLBACK_IDS,
@@ -168,7 +167,13 @@ export {
   UPSTREAM_HUE_DEGREES,
   UpstreamGoneError,
 } from '@floway-dev/upstream-shared';
-export type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream-shared';
+export type {
+  ProxyFallbackEntry,
+  UpstreamCatalogMode,
+  UpstreamKind,
+  UpstreamRecord,
+  UpstreamSnapshot,
+} from '@floway-dev/upstream-shared';
 
 export { createUpstreamRuntimeRepo } from './repo.ts';
 export type { UpstreamRuntimeRepo, UpstreamStateRepo } from './repo.ts';

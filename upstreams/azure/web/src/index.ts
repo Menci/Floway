@@ -5,6 +5,7 @@ import { defineUpstreamWebRegistration, trimApiKeyConfig, withApiKeyField } from
 
 export const azureWebRegistration = defineUpstreamWebRegistration<AzureDashboardUpstreamRecord>()({
   kind: 'azure',
+  catalogMode: 'local-manual',
   defaultName: 'Azure AI',
   displayName: 'Azure',
   icon: { kind: 'svg', url: azureIconUrl, maskSize: '85% 85%' },

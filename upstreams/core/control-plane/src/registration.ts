@@ -6,14 +6,15 @@ import { upstreamBaseFields } from './schemas.ts';
 import type { StoredUpstreamRecord, User } from '@floway-dev/gateway-repo';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import type {
-  ProxyFallbackEntry,
-  UpstreamKind,
-  UpstreamModelConfig,
-  UpstreamOptionDefaults,
-  UpstreamOptionOverrides,
-  UpstreamRecord,
-  UpstreamRegistration,
+import {
+  assertUpstreamKind,
+  type ProxyFallbackEntry,
+  type UpstreamKind,
+  type UpstreamModelConfig,
+  type UpstreamOptionDefaults,
+  type UpstreamOptionOverrides,
+  type UpstreamRecord,
+  type UpstreamRegistration,
 } from '@floway-dev/upstream';
 import type { ModelEndpoints, ModelPrefixConfig } from '@floway-dev/upstream-shared';
 
@@ -265,7 +266,7 @@ export interface UpstreamControlPlaneRegistry<
 > {
   readonly registrations: Registrations;
   get(kind: UpstreamKind): AnyUpstreamControlPlaneRegistration;
-  has(kind: string): kind is UpstreamKind;
+  has(kind: string): boolean;
   list(): readonly AnyUpstreamControlPlaneRegistration[];
   kinds(): readonly UpstreamKind[];
 }
@@ -277,6 +278,7 @@ export const createUpstreamControlPlaneRegistry = <
 ): UpstreamControlPlaneRegistry<Registrations> => {
   const byKind = new Map<UpstreamKind, AnyUpstreamControlPlaneRegistration>();
   for (const registration of registrations) {
+    assertUpstreamKind(registration.kind);
     if (byKind.has(registration.kind)) {
       throw new Error(`Upstream control-plane registration "${registration.kind}" is already registered`);
     }
@@ -292,8 +294,8 @@ export const createUpstreamControlPlaneRegistry = <
       }
       return registration;
     },
-    has(kind): kind is UpstreamKind {
-      return byKind.has(kind as UpstreamKind);
+    has(kind) {
+      return byKind.has(kind);
     },
     list() {
       return registrations;
