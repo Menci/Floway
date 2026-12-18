@@ -19,7 +19,7 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-
   - `compat-diff.ts`: `parseHostCompatTable`, `diffHostCompatTables`, and `formatHostCompatDiff` for reporting ABI changes across SDK updates.
   - `env.ts`: `loadFlowayUrl`, `loadFlowayAdminConfig`, `buildAdminAuthHeaders`, and `readHttpErrorMessage`.
   - `init.ts`: `initPluginProject` scaffolder preserving existing `.env`, seeding `FLOWAY_URL`, auto-detecting `.floway/floway-plugin-sdk-*.tgz`, and safely escaping interpolated values.
-  - `update-sdk.ts`: atomic self-hosted SDK sync (`meta.json` -> tarball SHA-256 verification -> `pnpm install --ignore-scripts` with rollback -> `SKILL.md` refresh -> ABI diff -> `tsc --noEmit`).
+  - `update-sdk.ts`: atomic self-hosted SDK sync (`meta.json` -> tarball SHA-256 verification -> `pnpm install --ignore-scripts --no-frozen-lockfile` with rollback -> `SKILL.md` refresh -> ABI diff -> `tsc --noEmit`).
   - `upload.ts`: unified idempotent `POST /api/plugins` install/update and `POST /api/plugins/validate` (`--dry-run`) archive uploader.
   - `cli-commands.ts`: declarative subcommand registry with lazy command loading, `--help` / `help [command]`, and `--version`.
   - `standalone-index.ts` & `standalone-bin.ts`: minimal published library surface and thin CLI shim bundled into `dist/index.mjs` and `dist/cli.mjs`.

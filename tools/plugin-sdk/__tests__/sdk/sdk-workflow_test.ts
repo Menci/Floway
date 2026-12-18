@@ -168,7 +168,7 @@ describe('updatePluginSdk', () => {
     expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).devDependencies['@floway-dev/plugin-sdk']).toBe(
       `file:./.floway/${newFilename}`,
     );
-    expect(commands).toEqual(['pnpm install --ignore-scripts', 'pnpm exec tsc --noEmit']);
+    expect(commands).toEqual(['pnpm install --ignore-scripts --no-frozen-lockfile', 'pnpm exec tsc --noEmit']);
     expect(requests).toEqual([
       { url: 'https://floway.example.com/api/plugins/sdk/meta.json', adminKey: null },
       { url: `https://floway.example.com/api/plugins/sdk/tarballs/${newFilename}`, adminKey: null },

@@ -174,7 +174,8 @@ export const updatePluginSdk = async (
   const runCommand = options.runCommand ?? DEFAULT_COMMAND_RUNNER;
   let installRes: CommandRunResult;
   try {
-    installRes = runCommand('pnpm', ['install', '--ignore-scripts'], projectDir);
+    // package.json was just updated to the new tarball, so refresh pnpm-lock.yaml even under CI=true.
+    installRes = runCommand('pnpm', ['install', '--ignore-scripts', '--no-frozen-lockfile'], projectDir);
   } catch (error) {
     rollback();
     throw error;
