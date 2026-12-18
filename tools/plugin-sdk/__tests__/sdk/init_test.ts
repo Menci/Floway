@@ -4,15 +4,11 @@ import { join } from 'node:path';
 
 import { describe, expect, test } from 'vitest';
 
-import {
-  buildPluginArchive,
-  checkPluginArchive,
-  discoverSinglePluginArchive,
-  initPluginProject,
-  runCli,
-  runSdkCli,
-  type CliStreams,
-} from '../src/index.ts';
+import { runRepoCli } from '../../src/repo/cli.ts';
+import { buildPluginArchive } from '../../src/sdk/builder.ts';
+import { checkPluginArchive, discoverSinglePluginArchive } from '../../src/sdk/checker.ts';
+import { runSdkCli, type CliStreams } from '../../src/sdk/cli-commands.ts';
+import { initPluginProject } from '../../src/sdk/init.ts';
 
 const createCapturedStreams = (): {
   readonly stdout: string[];
@@ -121,7 +117,7 @@ describe('initPluginProject & CLI', () => {
       process.chdir(pluginDir);
       try {
         const cap = createCapturedStreams();
-        expect(await runCli(['check'], cap.streams)).toBe(0);
+        expect(await runRepoCli(['check'], cap.streams)).toBe(0);
         expect(cap.stderr).toEqual([]);
         expect(cap.stdout.some(line => line.includes('acme.oreilly-ai@0.1.0'))).toBe(true);
       } finally {
@@ -146,21 +142,29 @@ describe('initPluginProject & CLI', () => {
 
       process.env.FLOWAY_URL = 'http://127.0.0.1:9999';
       const wsDir = join(root, 'ws-plugin');
-      initPluginProject(wsDir, { sdkTarball: 'workspace:*' });
+      initPluginProject(wsDir, { version: '0.1.0', sdkTarball: 'workspace:*' });
       expect(readFileSync(join(wsDir, '.env'), 'utf8')).toBe('FLOWAY_URL=http://127.0.0.1:9999\nFLOWAY_ADMIN_KEY=\n');
       const wsPkg = JSON.parse(readFileSync(join(wsDir, 'package.json'), 'utf8')) as {
+        readonly version: string;
         readonly devDependencies: Record<string, string>;
       };
+      expect(wsPkg.version).toBe('0.1.0');
       expect(wsPkg.devDependencies['@floway-dev/plugin-sdk']).toBe('workspace:*');
 
       const customEnv = 'FLOWAY_URL=https://prod.example.com\nFLOWAY_ADMIN_KEY=super-secret-key\n';
       writeFileSync(join(wsDir, '.env'), customEnv, 'utf8');
-      const forcedResult = initPluginProject(wsDir, { force: true, url: 'http://127.0.0.1:1234' });
+      const forcedResult = initPluginProject(wsDir, {
+        version: '0.2.0',
+        force: true,
+        url: 'http://127.0.0.1:1234',
+      });
       expect(forcedResult.createdFiles).not.toContain('.env');
       expect(readFileSync(join(wsDir, '.env'), 'utf8')).toBe(customEnv);
       const wsPkgAfterForce = JSON.parse(readFileSync(join(wsDir, 'package.json'), 'utf8')) as {
+        readonly version: string;
         readonly devDependencies: Record<string, string>;
       };
+      expect(wsPkgAfterForce.version).toBe('0.2.0');
       expect(wsPkgAfterForce.devDependencies['@floway-dev/plugin-sdk']).toBe('workspace:*');
 
       const tarballDir = join(root, 'tarball-plugin');
@@ -205,7 +209,7 @@ describe('initPluginProject & CLI', () => {
       ['--version'],
     ]) {
       const cap = createCapturedStreams();
-      expect(await runCli(args, cap.streams), `args: ${args.join(' ')}`).toBe(0);
+      expect(await runRepoCli(args, cap.streams), `args: ${args.join(' ')}`).toBe(0);
       expect(cap.stderr).toEqual([]);
       expect(cap.stdout.join('\n').length).toBeGreaterThan(0);
     }
@@ -231,20 +235,20 @@ describe('initPluginProject & CLI', () => {
 
     // Mutually exclusive --builtin and --config.
     const mutexCap = createCapturedStreams();
-    expect(await runCli(['build', '--builtin', 'azure', '--config', './floway.plugin.ts'], mutexCap.streams)).toBe(1);
+    expect(await runRepoCli(['build', '--builtin', 'azure', '--config', './floway.plugin.ts'], mutexCap.streams)).toBe(1);
     expect(mutexCap.stderr.join('\n')).toContain('cannot be used together');
 
     // Unexpected extra positional argument on init, check, and upload.
     const extraInitCap = createCapturedStreams();
-    expect(await runCli(['init', './a', './b'], extraInitCap.streams)).toBe(1);
+    expect(await runRepoCli(['init', './a', './b'], extraInitCap.streams)).toBe(1);
     expect(extraInitCap.stderr.join('\n')).toContain('Unexpected extra argument');
 
     const extraCheckCap = createCapturedStreams();
-    expect(await runCli(['check', './a.flwplg', './b.flwplg'], extraCheckCap.streams)).toBe(1);
+    expect(await runRepoCli(['check', './a.flwplg', './b.flwplg'], extraCheckCap.streams)).toBe(1);
     expect(extraCheckCap.stderr.join('\n')).toContain('Unexpected extra argument');
 
     const extraUploadCap = createCapturedStreams();
-    expect(await runCli(['upload', './a.flwplg', './b.flwplg'], extraUploadCap.streams)).toBe(1);
+    expect(await runRepoCli(['upload', './a.flwplg', './b.flwplg'], extraUploadCap.streams)).toBe(1);
     expect(extraUploadCap.stderr.join('\n')).toContain('Unexpected extra argument');
 
     // generate-host-compat --out + --check --out round-trip.
@@ -252,11 +256,11 @@ describe('initPluginProject & CLI', () => {
     try {
       const outPath = join(tempDir, 'host-compat.generated.ts');
       const writeCap = createCapturedStreams();
-      expect(await runCli(['generate-host-compat', '--out', outPath], writeCap.streams)).toBe(0);
+      expect(await runRepoCli(['generate-host-compat', '--out', outPath], writeCap.streams)).toBe(0);
       expect(writeCap.stdout.join('\n')).toContain('Updated');
 
       const checkCap = createCapturedStreams();
-      expect(await runCli(['generate-host-compat', '--check', '--out', outPath], checkCap.streams)).toBe(0);
+      expect(await runRepoCli(['generate-host-compat', '--check', '--out', outPath], checkCap.streams)).toBe(0);
       expect(checkCap.stdout.join('\n')).toContain('up to date');
     } finally {
       rmSync(tempDir, { recursive: true, force: true });

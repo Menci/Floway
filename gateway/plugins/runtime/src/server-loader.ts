@@ -1,10 +1,7 @@
 import type {
   HostImportFn,
-  PluginBaseContext,
   PluginModule,
 } from '@floway-dev/gateway-plugins-shared';
-
-export type ServerPluginModule<TContext extends PluginBaseContext = PluginBaseContext> = PluginModule<TContext>;
 
 export interface PluginServerLoadInput {
   readonly pluginId: string;
@@ -16,8 +13,8 @@ export interface PluginServerLoadInput {
 // Runtime-injected server module loader keeping `gateway/plugins/runtime`
 // free of deployment-specific imports.
 export interface PluginServerLoader {
-  loadServerModule(input: PluginServerLoadInput): Promise<ServerPluginModule>;
-  evictServerModule?(pluginId: string, sha256: string): Promise<void> | void;
+  loadServerModule(input: PluginServerLoadInput): Promise<PluginModule>;
+  evictServerModule(pluginId: string, sha256: string): Promise<void> | void;
 }
 
 let currentLoader: PluginServerLoader | null = null;
@@ -26,7 +23,7 @@ export const initPluginServerLoader = (loader: PluginServerLoader): void => {
   currentLoader = loader;
 };
 
-export const requirePluginServerLoader = (): PluginServerLoader => {
+export const getPluginServerLoader = (): PluginServerLoader => {
   if (currentLoader === null) {
     throw new Error('PluginServerLoader not initialized — call initPluginServerLoader() first');
   }

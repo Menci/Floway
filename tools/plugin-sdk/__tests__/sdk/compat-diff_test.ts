@@ -4,7 +4,7 @@ import {
   diffHostCompatTables,
   formatHostCompatDiff,
   parseHostCompatTable,
-} from '../src/sdk/compat-diff.ts';
+} from '../../src/sdk/compat-diff.ts';
 import type { HostCompatTable } from '@floway-dev/gateway-plugins-shared';
 
 describe('compat-diff & parseHostCompatTable', () => {

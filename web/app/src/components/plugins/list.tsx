@@ -12,7 +12,7 @@ import { useWebPluginClientState, type WebPluginClientStatus } from '../../plugi
 import {
   describePluginIssue,
   pluginProvidesText,
-} from './status';
+} from './format';
 import { usePluginSharedStyles } from './styles';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import { slideForwardNavigation } from '@floway-dev/web-lib';
@@ -169,9 +169,9 @@ function PluginCardRow({
   const iconClassName = !plugin.enabled
     ? sharedStyles.disabledIcon
     : issue?.tone === 'critical'
-      ? sharedStyles.criticalIcon
+      ? sharedStyles.criticalTone
       : issue?.tone === 'caution'
-        ? sharedStyles.cautionIcon
+        ? sharedStyles.cautionTone
         : undefined;
 
   const parts: Array<{ key: string; node: ReactNode; fixed?: boolean }> = [];
@@ -180,7 +180,7 @@ function PluginCardRow({
       key: 'issue',
       fixed: true,
       node: (
-        <span className={issue.tone === 'critical' ? sharedStyles.criticalText : sharedStyles.cautionText}>
+        <span className={issue.tone === 'critical' ? sharedStyles.criticalTone : sharedStyles.cautionTone}>
           {issue.shortLabel}
         </span>
       ),

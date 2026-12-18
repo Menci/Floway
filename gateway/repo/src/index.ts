@@ -53,7 +53,6 @@ export type {
   ModelAliasesRepo,
   ModelAliasRecord,
   PerformanceSliceQuery,
-  PluginsRepo,
   ProxyDialBackoffPolicy,
   ProxyRecord,
   Repo,

@@ -13,6 +13,7 @@ import {
 import { getDefaultHostCompatTable } from './host-compat-default.ts';
 import { resolveSdkPackageRoot } from './sdk-root.ts';
 import {
+  formatPluginArchiveFilename,
   parsePluginManifest,
   PLUGIN_ARCHIVE_EXTENSION,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
@@ -41,12 +42,6 @@ const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ?
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const sanitizeArchiveVersion = (version: string): string =>
-  version.replace(/[^a-zA-Z0-9._-]+/g, '_');
-
-const formatArchiveFilename = (pluginId: string, version: string): string =>
-  `${pluginId}-${sanitizeArchiveVersion(version)}${PLUGIN_ARCHIVE_EXTENSION}`;
-
 // A freshly scaffolded workspace extends `@floway-dev/plugin-sdk/tsconfig.json`,
 // which only resolves once the SDK is installed in that directory's node_modules.
 // Walk ancestor directories directly so pnpm's inherited NODE_PATH cannot
@@ -62,7 +57,6 @@ const resolveFallbackTsconfig = (projectRoot: string): string | undefined => {
     dir = parent;
   }
 };
-
 const PLUGIN_SDK_CONFIG_STUB_PLUGIN: Plugin = {
   name: 'floway-plugin-sdk-config-stub',
   enforce: 'pre',
@@ -464,7 +458,7 @@ export const compilePluginSpec = async (spec: PluginBuildSpec): Promise<BuildPlu
   }
 
   const archiveBytes = zipSync(zipInput);
-  const archiveFilename = formatArchiveFilename(manifest.id, manifest.version);
+  const archiveFilename = formatPluginArchiveFilename(manifest.id, manifest.version);
   const archivePath = join(spec.outDir, archiveFilename);
 
   if (spec.writeArchive !== false) {

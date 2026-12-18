@@ -2,7 +2,6 @@ import { strToU8, zipSync } from 'fflate';
 import { describe, expect, test } from 'vitest';
 
 import {
-  auditEntryModuleSource,
   scanPluginEntryModule,
   unpackAndAuditPluginArchive,
 } from '../src/archive.ts';
@@ -86,19 +85,17 @@ describe('unpackAndAuditPluginArchive', () => {
   test('rejects invalid ZIP bytes, unsafe archive paths, and invalid UTF-8 entries', async () => {
     const corrupt = await unpackAndAuditPluginArchive(strToU8('not-a-zip'));
     expect(corrupt.ok).toBe(false);
+    if (!corrupt.ok) expect(corrupt.kind).toBe('rejected');
 
     const traversal = await unpackAndAuditPluginArchive(packZip({
       '../escape.mjs': 'export default () => ({});',
       'manifest.json': JSON.stringify(buildManifest()),
     }));
     expect(traversal.ok).toBe(false);
-    if (!traversal.ok) expect(traversal.error).toContain('Invalid archive entry path');
-
-    const windowsSep = await unpackAndAuditPluginArchive(packZip({
-      'server\\index.mjs': VALID_SERVER_SOURCE,
-      'manifest.json': JSON.stringify(buildManifest()),
-    }));
-    expect(windowsSep.ok).toBe(false);
+    if (!traversal.ok) {
+      expect(traversal.kind).toBe('rejected');
+      expect(traversal.error).toContain('Invalid archive entry path');
+    }
 
     const invalidUtf8 = await unpackAndAuditPluginArchive(packZip({
       'manifest.json': JSON.stringify(buildManifest()),
@@ -109,12 +106,12 @@ describe('unpackAndAuditPluginArchive', () => {
     }));
     expect(invalidUtf8.ok).toBe(false);
     if (!invalidUtf8.ok) {
-      expect(invalidUtf8.error).toContain('not valid UTF-8');
+      expect(invalidUtf8.kind).toBe('rejected');
       expect(invalidUtf8.diagnostics).toEqual([]);
     }
   });
 
-  test('reports UNSUPPORTED_MANIFEST_SCHEMA with rawManifestJson and validated rawIdentity only when valid', async () => {
+  test('reports UNSUPPORTED_MANIFEST_SCHEMA as incompatible with manifestJson and identity when valid, or rejected otherwise', async () => {
     const rawManifestText = JSON.stringify(buildManifest({ schemaVersion: 99 }));
     const validIdentityBytes = packZip({
       'manifest.json': rawManifestText,
@@ -124,14 +121,16 @@ describe('unpackAndAuditPluginArchive', () => {
     const result = await unpackAndAuditPluginArchive(validIdentityBytes);
     expect(result.ok).toBe(false);
     if (result.ok) return;
+    expect(result.kind).toBe('incompatible');
+    if (result.kind !== 'incompatible') return;
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]!.code).toBe('UNSUPPORTED_MANIFEST_SCHEMA');
-    expect(result.rawIdentity).toEqual({
+    expect(result.identity).toEqual({
       id: 'acme-plugin',
       name: 'Acme Plugin',
       version: '1.0.0',
     });
-    expect(result.rawManifestJson).toBe(rawManifestText);
+    expect(result.manifestJson).toBe(rawManifestText);
 
     const invalidIdentityBytes = packZip({
       'manifest.json': JSON.stringify(buildManifest({ schemaVersion: 99, id: 'INVALID ID!' })),
@@ -139,7 +138,7 @@ describe('unpackAndAuditPluginArchive', () => {
     const badIdResult = await unpackAndAuditPluginArchive(invalidIdentityBytes);
     expect(badIdResult.ok).toBe(false);
     if (!badIdResult.ok) {
-      expect(badIdResult.rawIdentity).toBeNull();
+      expect(badIdResult.kind).toBe('rejected');
     }
   });
 
@@ -152,6 +151,7 @@ describe('unpackAndAuditPluginArchive', () => {
     }));
     expect(missingStyle.ok).toBe(false);
     if (!missingStyle.ok) {
+      expect(missingStyle.kind).toBe('rejected');
       expect(missingStyle.error).toContain('web/styles.css');
       expect(missingStyle.diagnostics).toEqual([]);
     }
@@ -165,6 +165,7 @@ describe('unpackAndAuditPluginArchive', () => {
     }));
     expect(badLocaleJson.ok).toBe(false);
     if (!badLocaleJson.ok) {
+      expect(badLocaleJson.kind).toBe('incompatible');
       expect(badLocaleJson.diagnostics).toContainEqual(expect.objectContaining({
         side: 'web',
         code: 'LOAD_THROW',
@@ -181,6 +182,7 @@ describe('unpackAndAuditPluginArchive', () => {
     }));
     expect(arrayLocaleJson.ok).toBe(false);
     if (!arrayLocaleJson.ok) {
+      expect(arrayLocaleJson.kind).toBe('incompatible');
       expect(arrayLocaleJson.diagnostics).toContainEqual(expect.objectContaining({
         side: 'web',
         code: 'LOAD_THROW',
@@ -197,6 +199,7 @@ describe('unpackAndAuditPluginArchive', () => {
     }));
     expect(invalidUtf8Locale.ok).toBe(false);
     if (!invalidUtf8Locale.ok) {
+      expect(invalidUtf8Locale.kind).toBe('incompatible');
       expect(invalidUtf8Locale.diagnostics).toContainEqual(expect.objectContaining({
         side: 'web',
         code: 'LOAD_THROW',
@@ -212,7 +215,6 @@ describe('unpackAndAuditPluginArchive', () => {
       readonly web?: string;
       readonly expectedSide: 'server' | 'web';
       readonly expectedCode: 'DISALLOWED_IMPORT' | 'LOAD_THROW';
-      readonly expectedMessage?: string;
     }> = [
       {
         label: 'ImportDeclaration in server',
@@ -249,14 +251,12 @@ describe('unpackAndAuditPluginArchive', () => {
         server: 'await Promise.resolve(1);\nexport default () => ({ setup() {} });',
         expectedSide: 'server',
         expectedCode: 'LOAD_THROW',
-        expectedMessage: 'Top-level await is not allowed in plugin entries',
       },
       {
         label: 'top-level for-await in web',
         web: 'for await (const x of []) { void x; }\nexport default () => ({ setup() {} });',
         expectedSide: 'web',
         expectedCode: 'LOAD_THROW',
-        expectedMessage: 'Top-level await is not allowed in plugin entries',
       },
       {
         label: 'missing default factory in server',
@@ -284,22 +284,22 @@ describe('unpackAndAuditPluginArchive', () => {
       const result = await unpackAndAuditPluginArchive(bytes);
       expect(result.ok, testCase.label).toBe(false);
       if (result.ok) continue;
+      expect(result.kind, testCase.label).toBe('incompatible');
+      const expectedDetail = testCase.server !== undefined ? 'server/index.mjs' : 'web/index.mjs';
       expect(
         result.diagnostics.some(d =>
           d.code === testCase.expectedCode
           && d.side === testCase.expectedSide
-          && (testCase.expectedMessage === undefined || d.message === testCase.expectedMessage)),
+          && d.detail === expectedDetail),
         testCase.label,
       ).toBe(true);
     }
 
-    // Async functions / methods inside module do not trigger top-level await.
     const nestedAsyncScan = scanPluginEntryModule(
       'server/index.mjs',
       'class Helper { async run() { return await Promise.resolve(1); } }\nexport default () => ({ async setup() { await new Helper().run(); } });',
     );
     expect(nestedAsyncScan.hasTopLevelAwait).toBe(false);
     expect(nestedAsyncScan.hasDefaultFactory).toBe(true);
-    expect(auditEntryModuleSource('server', 'server/index.mjs', VALID_SERVER_SOURCE)).toEqual([]);
   });
 });

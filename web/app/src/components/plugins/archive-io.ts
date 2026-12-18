@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import {
-  PLUGIN_ARCHIVE_EXTENSION,
+  formatPluginArchiveFilename,
   type PluginRuntimeReport,
   type PluginSdkMeta,
 } from '@floway-dev/gateway-plugins-shared';
@@ -17,7 +17,7 @@ export const archiveUploadOptions = (bytes: ArrayBuffer, signal?: AbortSignal) =
   init: { body: bytes, ...(signal !== undefined ? { signal } : {}) },
 });
 
-export const downloadBlobResponse = async (
+const downloadBlobResponse = async (
   request: () => Promise<Response>,
   fallbackFilename: string,
 ): Promise<string | null> => {
@@ -62,7 +62,7 @@ export const downloadBlobResponse = async (
 export const downloadPluginArchive = (plugin: PluginRuntimeReport): Promise<string | null> =>
   downloadBlobResponse(
     () => api.api.plugins[':id'].archive.$get({ param: { id: plugin.id } }),
-    `${plugin.id}-${plugin.version}${PLUGIN_ARCHIVE_EXTENSION}`,
+    formatPluginArchiveFilename(plugin.id, plugin.version),
   );
 
 export const downloadPluginSdkTarball = (sdkMeta: PluginSdkMeta): Promise<string | null> =>

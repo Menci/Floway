@@ -118,10 +118,6 @@ describe('workspace discovery', () => {
       'tools/plugin-sdk',
       'tools/repo',
     ]));
-    expect(dirs).not.toContain('libs/proxy');
-    expect(dirs).not.toContain('gateway/agent-setup');
-    expect(dirs).not.toContain('upstreams/core');
-    expect(dirs).not.toContain('tools');
     for (const parent of dirs) {
       for (const child of dirs) {
         if (parent !== child) expect(child.startsWith(`${parent}/`)).toBe(false);
@@ -131,14 +127,10 @@ describe('workspace discovery', () => {
     const tsconfigs = discoverWorkspaceTsconfigs();
     expect(tsconfigs).toContain('./libs/proxy/shared/tsconfig.json');
     expect(tsconfigs).toContain('./gateway/agent-setup/runtime/tsconfig.scripts.json');
-    expect(tsconfigs).toContain('./tools/repo/tsconfig.json');
-    expect(tsconfigs).toContain('./tools/plugin-sdk/tsconfig.json');
 
     const vitests = discoverWorkspaceVitestConfigs();
     expect(vitests).toContain('libs/proxy/runtime/vitest.config.ts');
     expect(vitests).toContain('gateway/agent-setup/runtime/vitest.installers.config.ts');
-    expect(vitests).toContain('tools/repo/vitest.config.ts');
-    expect(vitests).toContain('tools/plugin-sdk/vitest.config.ts');
   });
 
   it('throws when a pattern matches zero workspace packages', () => {

@@ -6,7 +6,6 @@ import { PluginDetailPage } from '../components/plugins/detail-page';
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-admin-plugins-detail';
 import { requireDashboardAdmin } from './guards';
-import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import {
   EmptyStateLine,
   OutcomeMessageBar,
@@ -14,19 +13,6 @@ import {
   PageLeavingFrameContext,
   Panel,
 } from '@floway-dev/web-ui';
-
-interface DetailEntry {
-  readonly paramPluginId: string | undefined;
-  readonly snapshot: PluginRuntimeReport | null;
-}
-
-const buildDetailEntry = (
-  paramPluginId: string | undefined,
-  plugins: readonly PluginRuntimeReport[] | null,
-): DetailEntry => ({
-  paramPluginId,
-  snapshot: plugins?.find(item => item.id === paramPluginId) ?? null,
-});
 
 export async function clientLoader() {
   await requireDashboardAdmin();
@@ -39,10 +25,14 @@ export default function DashboardAdminPluginsDetail({ params }: Route.ComponentP
   const plugins = usePluginsDataStore(state => state.plugins);
   const error = usePluginsDataStore(state => state.error);
 
-  // Preserve the last snapshot while a leaving transition frame animates out
-  // after uninstall so the exiting page does not redirect mid-exit.
-  const [entry, setEntry] = useState<DetailEntry>(() => buildDetailEntry(params.pluginId, plugins));
   const livePlugin = plugins?.find(item => item.id === params.pluginId) ?? null;
+  // Preserve the last snapshot after uninstall so the detail route neither
+  // triggers `<Navigate replace>` before `slideBackNavigation` nor blanks to
+  // `null` while the leaving transition frame animates out.
+  const [entry, setEntry] = useState(() => ({
+    paramPluginId: params.pluginId,
+    snapshot: livePlugin,
+  }));
   if (!leaving && (params.pluginId !== entry.paramPluginId || (livePlugin !== null && livePlugin !== entry.snapshot))) {
     setEntry({ paramPluginId: params.pluginId, snapshot: livePlugin });
   }
@@ -74,6 +64,7 @@ export default function DashboardAdminPluginsDetail({ params }: Route.ComponentP
       <PluginDetailPage
         key={activePlugin.id}
         plugin={activePlugin}
+        plugins={plugins}
       />
     </section>
   );

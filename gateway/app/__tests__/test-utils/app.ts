@@ -1,7 +1,6 @@
 import { createApp } from '../../src/app.ts';
 import { BUILTIN_UPSTREAM_REGISTRATIONS } from '../../src/upstreams/index.ts';
 import { refreshModels } from '@floway-dev/gateway-catalog';
-import { resetControlPlanePluginsForTesting } from '@floway-dev/gateway-control-plane/testing';
 import { resetCompiledDataPlaneForTesting } from '@floway-dev/gateway-data-plane/testing';
 import {
   buildMockUpstreamRecord,
@@ -31,11 +30,13 @@ export const buildCustomUpstreamRecord = (overrides: Partial<UpstreamRecord> = {
     ...overrides,
   });
 
+const { app, pluginManager } = createApp();
+
 const harness = createAppTestHarness({
-  app: createApp(),
+  app,
   installDefaultMocks: false,
   onReset: () => {
-    resetControlPlanePluginsForTesting();
+    pluginManager.resetForTesting();
     upstreamRegistry.replaceAllForTesting(BUILTIN_UPSTREAM_REGISTRATIONS.map(registration => registration.runtime));
     resetCompiledDataPlaneForTesting();
   },

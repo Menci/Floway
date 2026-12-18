@@ -10,7 +10,7 @@ import { createSvalPluginServerLoader } from './src/plugin-sval-loader.ts';
 import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
 import { upgradeCloudflareWebSocket } from './src/websocket.ts';
 import { createApp } from '@floway-dev/gateway';
-import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
+import { initPluginServerLoader } from '@floway-dev/gateway-plugins';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
   initBackgroundSchedulerResolver,
@@ -39,7 +39,7 @@ initGatewayRuntimeBindingsResolver(c => {
 // Lazy post-auth kind-scoped activation with bounded LRU caches keeps Workers
 // isolates well within the 128 MB per-isolate memory limit.
 // https://developers.cloudflare.com/workers/platform/limits/#memory
-const app = createApp({
+const { app, pluginManager } = createApp({
   pluginManagerOptions: {
     activationMode: 'lazy',
     maxActiveServerPlugins: 3,
@@ -68,7 +68,7 @@ export default {
     const repo = new SqlRepo(db, fileStore);
     initRepo(repo);
     const withUpstreamKind = <T>(kind: string, fn: () => Promise<T>): Promise<T> =>
-      getPluginManager().withPluginLease({ upstreams: [kind] }, () => ({ repo, fileStore }), fn);
+      pluginManager.withPluginLease({ upstreams: [kind] }, () => ({ repo, fileStore }), fn);
     ctx.waitUntil((async () => {
       const runtimeLocation = await resolveScheduledRuntimeLocation();
       await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise), withUpstreamKind);

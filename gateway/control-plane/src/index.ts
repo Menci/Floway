@@ -11,6 +11,8 @@ import type {
   UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
 
+export { createUpstreamBlueprintBase } from './upstreams/serialize.ts';
+
 // Builds the control-plane Hono instance as a single chained expression so its
 // inferred return type carries the full path/method map Hono RPC needs without
 // pulling the data plane into frontend type checking.

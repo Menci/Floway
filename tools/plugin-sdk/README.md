@@ -10,9 +10,10 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-
 
 ## Layout
 
-- **`src/sdk/`** — published SDK core (independent of monorepo layout):
+- **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
-  - `factory-bundle-plugin.ts`: Vite 8 / Rolldown plugin (`pluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `scanPluginEntryModule`.
+  - `context.ts`: `UpstreamPluginContext` type extending `PluginBaseContext`.
+  - `factory-bundle-plugin.ts`: Vite 8 / Rolldown plugin (`pluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, and audits emitted JS with `auditEntryModuleSource`.
   - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
   - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility, optional server runtime smoke checks, and `./dist/*.flwplg` auto-discovery.
   - `compat-diff.ts`: `parseHostCompatTable`, `diffHostCompatTables`, and `formatHostCompatDiff` for reporting ABI changes across SDK updates.
@@ -24,7 +25,7 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-
   - `standalone-index.ts` & `standalone-bin.ts`: minimal published library surface and thin CLI shim bundled into `dist/index.mjs` and `dist/cli.mjs`.
 - **`src/repo/`** — monorepo-only tooling:
   - `builtin-builder.ts`: dynamically discovers built-in upstreams under `upstreams/*` (excluding `core`) and packages them with `buildBuiltinPluginArchive`.
-  - `host-compat-gen.ts`: TypeScript 7 Compiler API (`typescript/unstable/sync`) fingerprint generator (`generateHostCompatTable`, `checkHostCompatFile`, `writeHostCompatFile`) probing both `gateway/plugins/runtime` and `web/app`.
+  - `host-compat-gen.ts`: TypeScript 7 Compiler API (`typescript/unstable/sync`) fingerprint generator (`generateHostCompatTable`, `checkHostCompatFile`, `writeHostCompatFile`) probing both `gateway/app` and `web/app`.
   - `pack-sdk.ts` & `tar.ts`: packages the deterministic self-hosted `@floway-dev/plugin-sdk` tarball, `meta.json`, and `skill.md` into `web/app/dist/client/api/plugins/sdk/`, rewriting internal `.d.ts` references so `tsconfig.json` exposes only whitelisted host modules.
   - `cli.ts`: monorepo CLI entry composing SDK commands with `--builtin` builds, `generate-host-compat`, and `pack-sdk`.
 
@@ -32,7 +33,7 @@ SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-
 
 ```bash
 # Scaffold a new plugin workspace
-floway-plugin init ./my-plugin [--id acme.my-plugin] [--name "My Plugin"] [--version 0.1.0] [--kind my-plugin] [--display-name "My Plugin"] [--url http://127.0.0.1:8788] [--sdk-tarball <path|spec>] [--force]
+floway-plugin init ./my-plugin [--id acme.my-plugin] [--name "My Plugin"] [--version 0.1.0] [--kind my-plugin] [--display-name "My Plugin"] [--force]
 
 # Build from floway.plugin.ts
 floway-plugin build [--config ./floway.plugin.ts] [--out ./dist]
@@ -69,13 +70,14 @@ import {
   loadFlowayAdminConfig,
   loadFlowayUrl,
   parseHostCompatTable,
+  pluginFactoryBundler,
+  runRepoCli,
   runSdkCli,
   updatePluginSdk,
   uploadPluginArchive,
+  writeHostCompatFile,
   type PluginBaseContext,
   type PluginModule,
   type UpstreamPluginContext,
 } from '@floway-dev/plugin-sdk';
 ```
-
-See [SKILL.md](./SKILL.md) for the complete plugin authoring guide.

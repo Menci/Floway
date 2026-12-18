@@ -1,21 +1,7 @@
-// Shared Floway UnoCSS design-token configuration consumed both by the main
-// dashboard (`web/app/uno.config.ts`) and by `@floway-dev/plugin-sdk` when
-// building plugin web CSS bundles so plugins emit the exact same utility rules
-// and respect the same monospace blocklist.
+// Shared Floway UnoCSS design-token configuration so every CSS build emits the
+// same utility rules and enforces the same monospace blocklist.
 
-interface FlowayUnoConfigBase {
-  theme: {
-    fontFamily: {
-      sans: string;
-    };
-    fontSize: Record<string, string>;
-  };
-  shortcuts: Record<string, string>;
-  rules: Array<[string, Record<string, string>]>;
-  blocklist: Array<string | RegExp>;
-}
-
-export const flowayUnoConfigBase: FlowayUnoConfigBase = {
+export const flowayUnoConfigBase = {
   theme: {
     fontFamily: {
       sans: 'var(--fontFamilyBase)',
@@ -54,7 +40,7 @@ export const flowayUnoConfigBase: FlowayUnoConfigBase = {
   rules: [
     ['font-fui-regular', { 'font-weight': 'var(--fontWeightRegular)' }],
     ['font-fui-semibold', { 'font-weight': 'var(--fontWeightSemibold)' }],
-  ],
+  ] satisfies Array<[string, Record<string, string>]>,
   // `font-mono` belongs to web/winui's monospace stylesheet, not UnoCSS: it
   // scales 1px below the surrounding or stamped type-ramp step and reaches
   // nested form controls. Block arbitrary monospace font-family utilities too

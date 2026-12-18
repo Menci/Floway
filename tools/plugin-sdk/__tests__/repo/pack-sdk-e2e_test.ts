@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 
 import { afterEach, describe, expect, test } from 'vitest';
 
-import { checkPluginArchive, packSdkDistribution } from '../src/index.ts';
+import { checkPluginArchive, packSdkDistribution } from '../../src/index.ts';
 import {
   HOST_COMPAT_TABLE,
   HOST_SERVER_MODULE_SPECIFIERS,
@@ -20,7 +20,7 @@ import {
 } from '@floway-dev/gateway-plugins-shared';
 
 const execFileAsync = promisify(execFile);
-const REPO_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
+const REPO_ROOT = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
 const INSTALLED_TS_VERSION = (JSON.parse(
   readFileSync(resolve(REPO_ROOT, 'node_modules/typescript/package.json'), 'utf8'),
 ) as { version: string }).version;

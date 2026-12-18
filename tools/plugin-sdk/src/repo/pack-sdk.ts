@@ -145,7 +145,7 @@ const PACKAGED_SDK_EXTERNAL_DEPS: readonly ExternalPackageSpec[] = [
   { pkgName: '@fluentui/react-components', searchBase: 'web/app' },
   { pkgName: '@types/react', searchBase: 'web/app' },
   { pkgName: '@types/react-dom', searchBase: 'web/app' },
-  { pkgName: 'hono', searchBase: 'gateway/plugins/runtime' },
+  { pkgName: 'hono', searchBase: 'gateway/app' },
   { pkgName: 'i18next', searchBase: 'web/app' },
   { pkgName: 'imask', searchBase: 'web/ui' },
   { pkgName: 'react', searchBase: 'web/app' },

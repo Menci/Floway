@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   booleanOption,
+  buildCommand,
   checkCommand,
   formatBuildSummary,
   initCommand,
@@ -29,40 +30,28 @@ const repoBuildCommand: CliCommandSpec = {
       argLabel: 'vendor|all',
       description: 'Build one or all built-in upstreams discovered under upstreams/*',
     },
-    config: {
-      type: 'string',
-      argLabel: 'path',
-      description: 'Path to floway.plugin.ts (default: ./floway.plugin.ts)',
-    },
+    config: buildCommand.options.config!,
     out: {
       type: 'string',
       argLabel: 'dir',
       description: 'Output directory for the .flwplg archive(s)',
     },
   },
-  async run({ values, streams }) {
-    const builtin = stringOption(values, 'builtin');
-    const outDir = stringOption(values, 'out');
-
-    if (builtin !== undefined) {
-      const { buildBuiltinPluginArchive, discoverBuiltinUpstreamVendors } = await import('./builtin-builder.ts');
-      const vendors = builtin === 'all' ? discoverBuiltinUpstreamVendors() : [builtin];
-      for (const vendor of vendors) {
-        const built = await buildBuiltinPluginArchive(vendor, {
-          ...(outDir !== undefined ? { outDir } : {}),
-        });
-        streams.stdout(formatBuildSummary(built));
-      }
-      return 0;
+  async run(ctx) {
+    const builtin = stringOption(ctx.values, 'builtin');
+    if (builtin === undefined) {
+      return await buildCommand.run(ctx);
     }
 
-    const { buildPluginArchive } = await import('../sdk/builder.ts');
-    const configPath = stringOption(values, 'config');
-    const built = await buildPluginArchive({
-      ...(configPath !== undefined ? { configPath } : {}),
-      ...(outDir !== undefined ? { outDir } : {}),
-    });
-    streams.stdout(formatBuildSummary(built));
+    const outDir = stringOption(ctx.values, 'out');
+    const { buildBuiltinPluginArchive, discoverBuiltinUpstreamVendors } = await import('./builtin-builder.ts');
+    const vendors = builtin === 'all' ? discoverBuiltinUpstreamVendors() : [builtin];
+    for (const vendor of vendors) {
+      const built = await buildBuiltinPluginArchive(vendor, {
+        ...(outDir !== undefined ? { outDir } : {}),
+      });
+      ctx.streams.stdout(formatBuildSummary(built));
+    }
     return 0;
   },
 };
@@ -155,16 +144,11 @@ const REPO_CLI_COMMANDS: readonly CliCommandSpec[] = [
   packSdkCommand,
 ];
 
-export const runCli = async (
+export const runRepoCli = async (
   argv: readonly string[],
   streams?: CliStreams,
 ): Promise<number> =>
-  await runCliWithCommands(
-    argv,
-    REPO_CLI_COMMANDS,
-    { title: 'Floway Plugin SDK CLI', binName: 'floway-plugin' },
-    streams,
-  );
+  await runCliWithCommands(argv, REPO_CLI_COMMANDS, streams);
 
 const safeRealpath = (filePath: string): string => {
   try {
@@ -181,6 +165,6 @@ const isDirectExecution = (): boolean => {
 };
 
 if (isDirectExecution()) {
-  const exitCode = await runCli(process.argv.slice(2));
+  const exitCode = await runRepoCli(process.argv.slice(2));
   process.exitCode = exitCode;
 }

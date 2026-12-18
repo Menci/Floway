@@ -158,6 +158,50 @@ const validateProxyFallbackList = (
 const sameIds = (left: readonly string[], right: readonly string[]): boolean =>
   left.length === right.length && left.every((id, index) => id === right[index]);
 
+const normalizeConfig = (
+  registration: AnyUpstreamControlPlaneRegistration,
+  record: UpstreamRecord,
+): ValidationResult<unknown> => {
+  try {
+    return { ok: true, value: registration.normalizeConfig(record) };
+  } catch (error) {
+    return { ok: false, error: errorMessage(error) };
+  }
+};
+
+const mergeConfigPatch = (
+  registration: AnyUpstreamControlPlaneRegistration,
+  existing: UpstreamRecord,
+  patch: unknown,
+): ValidationResult<unknown> => {
+  if (!isRecord(patch)) return { ok: false, error: 'config must be an object' };
+  if (registration.mergeConfigPatch !== undefined) {
+    try {
+      return { ok: true, value: registration.mergeConfigPatch(existing, patch) };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+  return {
+    ok: true,
+    value: {
+      ...(isRecord(existing.config) ? structuredClone(existing.config) : {}),
+      ...structuredClone(patch),
+    },
+  };
+};
+
+const validateManualModels = (
+  validator: NonNullable<AnyUpstreamControlPlaneRegistration['validateManualModels']>,
+  rawManualModels: unknown,
+): ValidationResult<UpstreamModelConfig[]> => {
+  try {
+    return { ok: true, value: validator(rawManualModels) };
+  } catch (error) {
+    return { ok: false, error: errorMessage(error) };
+  }
+};
+
 interface CreateUpstreamBodyFields {
   kind: UpstreamKind;
   name: string;
@@ -243,48 +287,6 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       (r, models) => serializeUpstreamRedacted(registry, r, models) as SerializedUpstreamRecordBase,
       includeQuota,
     );
-  };
-
-  const normalizeConfig = (record: UpstreamRecord): ValidationResult<unknown> => {
-    try {
-      return { ok: true, value: registry.get(record.kind).normalizeConfig(record) };
-    } catch (error) {
-      return { ok: false, error: errorMessage(error) };
-    }
-  };
-
-  const mergeConfigPatch = (existing: UpstreamRecord, patch: unknown): ValidationResult<unknown> => {
-    if (!isRecord(patch)) return { ok: false, error: 'config must be an object' };
-    const registration = registry.get(existing.kind);
-    if (registration.mergeConfigPatch !== undefined) {
-      try {
-        return { ok: true, value: registration.mergeConfigPatch(existing, patch) };
-      } catch (error) {
-        return { ok: false, error: errorMessage(error) };
-      }
-    }
-    return {
-      ok: true,
-      value: {
-        ...(isRecord(existing.config) ? structuredClone(existing.config) : {}),
-        ...structuredClone(patch),
-      },
-    };
-  };
-
-  const validateManualModelsForKind = (
-    kind: UpstreamKind,
-    rawManualModels: unknown,
-  ): ValidationResult<UpstreamModelConfig[]> => {
-    const validator = registry.get(kind).validateManualModels;
-    if (validator === undefined) {
-      return { ok: false, error: `${kind} upstream does not support manual_models` };
-    }
-    try {
-      return { ok: true, value: validator(rawManualModels) };
-    } catch (error) {
-      return { ok: false, error: errorMessage(error) };
-    }
   };
 
   const supportsManualModels = (kind: UpstreamKind): boolean =>
@@ -499,7 +501,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
 
       let manualModels: UpstreamModelConfig[] | undefined;
       if (registration.validateManualModels !== undefined) {
-        const validated = validateManualModelsForKind(body.kind, body.manual_models);
+        const validated = validateManualModels(registration.validateManualModels, body.manual_models);
         if (!validated.ok) return c.json({ error: validated.error }, 400);
         manualModels = validated.value;
       }
@@ -532,7 +534,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
         state: validatedState,
       };
 
-      const config = normalizeConfig(upstream);
+      const config = normalizeConfig(registration, upstream);
       if (!config.ok) return c.json({ error: config.error }, 400);
 
       const record = { ...upstream, config: config.value };
@@ -582,20 +584,20 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
         if (blockedTopLevel.length > 0) {
           return c.json({ error: `Models-only edit access cannot change: ${blockedTopLevel.join(', ')}` }, 403);
         }
-        if (body.manual_models !== undefined && registration?.validateManualModels === undefined) {
+        if (body.manual_models !== undefined && registration!.validateManualModels === undefined) {
           return c.json({ error: `Models-only edit access cannot change ${existing.kind} manual models` }, 403);
         }
       }
       if (body.kind !== undefined && body.kind !== existing.kind) {
         return c.json({ error: 'kind cannot be changed' }, 400);
       }
-      if (registration !== undefined && body.manual_models !== undefined && registration.validateManualModels === undefined) {
+      if (body.manual_models !== undefined && registration!.validateManualModels === undefined) {
         return c.json({ error: `${existing.kind} upstream does not support manual_models` }, 400);
       }
 
       let mergedConfig: unknown;
-      if (registration !== undefined && body.config !== undefined) {
-        const merged = mergeConfigPatch(existing, body.config);
+      if (body.config !== undefined) {
+        const merged = mergeConfigPatch(registration!, existing, body.config);
         if (!merged.ok) return c.json({ error: merged.error }, 400);
         mergedConfig = merged.value;
       }
@@ -641,8 +643,8 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
       if (body.hue !== undefined) next = { ...next, hue: body.hue };
 
       let nextManualModels: UpstreamModelConfig[] | undefined;
-      if (body.manual_models !== undefined && registration?.validateManualModels !== undefined) {
-        const validated = validateManualModelsForKind(existing.kind, body.manual_models);
+      if (body.manual_models !== undefined) {
+        const validated = validateManualModels(registration!.validateManualModels!, body.manual_models);
         if (!validated.ok) return c.json({ error: validated.error }, 400);
         nextManualModels = validated.value;
       }
@@ -651,7 +653,7 @@ export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUp
           next = { ...next, config: mergedConfig };
         }
 
-        const config = normalizeConfig(next);
+        const config = normalizeConfig(registration, next);
         if (!config.ok) return c.json({ error: config.error }, 400);
         next = { ...next, config: config.value };
 

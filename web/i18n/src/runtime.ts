@@ -20,6 +20,8 @@ export interface InitI18nOptions {
   bindI18nStore?: string;
 }
 
+type I18nExtensionOptions = Pick<InitI18nOptions, 'postProcessor' | 'postProcessNames' | 'bindI18nStore'>;
+
 let activeLocaleLoader: LocaleLoader | null = null;
 const loaded = new Set<SupportedLanguage>();
 let languageListenerAttached = false;
@@ -41,24 +43,6 @@ const attachLanguageListener = (): void => {
   });
 };
 
-// Translation data is the larger part of what the dashboard has to load before
-// it can paint, and half of that again is a language the visitor is not
-// reading, so each locale is fetched on its own. That makes the strings
-// asynchronous, and the caller awaits this rather than handing out a promise:
-// everything that renders reaches i18next through here, so React cannot mount
-// -- and the prerendered boot screen cannot be replaced -- before the bundle is
-// in hand, and no render can meet a missing key.
-//
-// Hydration is the one render that cannot be in the visitor's language: it has
-// to reproduce index.html, which was prerendered in the default language. So
-// the active language starts as the default with only ./shell's strings behind
-// it, while `fallbackLng` names the language the visitor will read -- the
-// browser language, until a signed-in account's stored preference replaces it --
-// and carries the bundle loaded here. Every key outside the shell resolves
-// through that fallback, which puts whatever renders between hydration and
-// LanguageSync in the visitor's language rather than briefly in English.
-type I18nExtensionOptions = Pick<InitI18nOptions, 'postProcessor' | 'postProcessNames' | 'bindI18nStore'>;
-
 const buildInitExtensions = (options?: I18nExtensionOptions) => ({
   ...(options?.postProcessNames && options.postProcessNames.length > 0
     ? {
@@ -76,6 +60,22 @@ const buildInitExtensions = (options?: I18nExtensionOptions) => ({
     : {}),
 });
 
+// Translation data is the larger part of what the dashboard has to load before
+// it can paint, and half of that again is a language the visitor is not
+// reading, so each locale is fetched on its own. That makes the strings
+// asynchronous, and the caller awaits this rather than handing out a promise:
+// everything that renders reaches i18next through here, so React cannot mount
+// -- and the prerendered boot screen cannot be replaced -- before the bundle is
+// in hand, and no render can meet a missing key.
+//
+// Hydration is the one render that cannot be in the visitor's language: it has
+// to reproduce index.html, which was prerendered in the default language. So
+// the active language starts as the default with only ./shell's strings behind
+// it, while `fallbackLng` names the language the visitor will read -- the
+// browser language, until a signed-in account's stored preference replaces it --
+// and carries the bundle loaded here. Every key outside the shell resolves
+// through that fallback, which puts whatever renders between hydration and
+// LanguageSync in the visitor's language rather than briefly in English.
 export const initI18n = async (options: InitI18nOptions): Promise<typeof i18n> => {
   activeLocaleLoader = options.loadLocale;
   const language = browserLanguage();

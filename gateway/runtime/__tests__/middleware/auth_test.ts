@@ -2,7 +2,6 @@ import { Hono } from 'hono';
 import { afterEach, expect, test, vi } from 'vitest';
 
 import {
-  adminDirectAuthMiddleware,
   authenticateDataPlaneRequest,
   authMethodFromContext,
   controlPlaneAuthMiddleware,
@@ -266,37 +265,4 @@ test('resolveAuthenticatedAdminKey throws when seed admin user is missing', asyn
 
   const res = await app.request('/check');
   assertEquals(res.status, 500);
-});
-
-test('adminDirectAuthMiddleware allows admin session and x-floway-admin-key, rejects admin API key and non-admin callers', async () => {
-  const { adminKey, apiKey, repo } = await setupAppTest({ adminKey: 'real-admin' });
-  const adminSession = await repo.sessions.create(1);
-  await repo.users.save({
-    id: 2,
-    username: 'bob',
-    passwordHash: null,
-    isAdmin: false,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    deletedAt: null,
-  });
-  const nonAdminSession = await repo.sessions.create(2);
-  await repo.apiKeys.save({
-    ...apiKey,
-    id: 'key_admin',
-    userId: 1,
-    key: 'raw_admin_key',
-    enabled: true,
-    deletedAt: null,
-  });
-
-  const app = new Hono<{ Variables: AuthVars }>();
-  app.use('*', controlPlaneAuthMiddleware);
-  app.use('/admin-direct/*', adminDirectAuthMiddleware);
-  app.get('/admin-direct/check', c => c.json({ ok: true }));
-
-  assertEquals((await app.request('/admin-direct/check', { headers: { 'x-floway-session': adminSession.id } })).status, 200);
-  assertEquals((await app.request('/admin-direct/check', { headers: { 'x-floway-admin-key': adminKey } })).status, 200);
-  assertEquals((await app.request('/admin-direct/check', { headers: { 'x-api-key': 'raw_admin_key' } })).status, 403);
-  assertEquals((await app.request('/admin-direct/check', { headers: { 'x-floway-session': nonAdminSession.id } })).status, 403);
-  assertEquals((await app.request('/admin-direct/check', { headers: { 'x-api-key': apiKey.key } })).status, 403);
 });

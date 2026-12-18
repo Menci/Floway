@@ -1,23 +1,54 @@
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type Next } from 'hono';
 import { z } from 'zod';
 
 import {
   PluginOperationError,
   type PluginManager,
+  type PluginOperationErrorCode,
 } from '@floway-dev/gateway-plugins';
 import {
   isValidPluginSdkTarballFilename,
   parsePluginSdkMeta,
 } from '@floway-dev/gateway-plugins-shared';
 import {
-  adminDirectAuthMiddleware,
+  authMethodFromContext,
   gatewayRuntimeBindingsFromContext,
+  userFromContext,
   zValidator,
+  type AuthedContext,
   type AuthVars,
 } from '@floway-dev/gateway-runtime';
 import { sha256Hex } from '@floway-dev/platform';
 
-const PLUGINS_API_BASE_PATH = '/api/plugins';
+export const PLUGINS_API_BASE_PATH = '/api/plugins';
+
+const PLUGIN_OP_ERROR_STATUS: Readonly<Record<PluginOperationErrorCode, 400 | 404 | 409>> = {
+  'invalid-archive': 400,
+  'not-found': 404,
+  conflict: 409,
+};
+
+const adminDirectAuthMiddleware = async (c: AuthedContext, next: Next) => {
+  if (!userFromContext(c).isAdmin) {
+    return c.json({ error: 'Admin privileges required' }, 403);
+  }
+  if (authMethodFromContext(c) === 'api-key') {
+    return c.json({ error: 'Direct admin authentication (session or x-floway-admin-key) is required' }, 403);
+  }
+  await next();
+};
+
+const contentTypeForAssetPath = (assetPath: string): string => {
+  const lower = assetPath.toLowerCase();
+  if (lower.endsWith('.mjs') || lower.endsWith('.js')) return 'text/javascript; charset=utf-8';
+  if (lower.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (lower.endsWith('.json')) return 'application/json; charset=utf-8';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.woff2')) return 'font/woff2';
+  return 'application/octet-stream';
+};
 
 const updatePluginBody = z.object({
   enabled: z.boolean(),
@@ -27,7 +58,7 @@ type UploadedArchiveResult =
   | { readonly ok: true; readonly bytes: Uint8Array }
   | { readonly ok: false; readonly error: string };
 
-export const buildPluginWebAssetUrl = (
+const buildPluginWebAssetUrl = (
   pluginId: string,
   sha256: string,
   assetPath: string,
@@ -36,7 +67,7 @@ export const buildPluginWebAssetUrl = (
   return `${PLUGINS_API_BASE_PATH}/${encodeURIComponent(pluginId)}/${encodeURIComponent(sha256)}/assets/${encodedPath}`;
 };
 
-export const parsePluginWebAssetPath = (
+const parsePluginWebAssetPath = (
   fullPath: string,
   pluginId: string,
   sha256: string,
@@ -86,7 +117,7 @@ const handlePluginOp = async <T extends Response>(
         error: error.message,
         ...(error.inUse !== undefined ? { inUse: error.inUse } : {}),
         ...(error.diagnostics !== undefined ? { diagnostics: error.diagnostics } : {}),
-      }, error.status);
+      }, PLUGIN_OP_ERROR_STATUS[error.code]);
     }
     throw error;
   }
@@ -195,14 +226,14 @@ export const createPluginRoutes = (pluginManager: PluginManager) =>
         return c.json({ error: 'Plugin asset not found' }, 404);
       }
       const { repo, fileStore } = gatewayRuntimeBindingsFromContext(c);
-      const asset = await pluginManager.readWebAsset(id, sha256, assetPath, repo, fileStore);
-      if (asset === null) {
+      const bytes = await pluginManager.readWebAsset(id, sha256, assetPath, repo, fileStore);
+      if (bytes === null) {
         return c.json({ error: 'Plugin asset not found' }, 404);
       }
-      return new Response(toResponseBody(asset.bytes), {
+      return new Response(toResponseBody(bytes), {
         status: 200,
         headers: {
-          'content-type': asset.contentType,
+          'content-type': contentTypeForAssetPath(assetPath),
           'cache-control': 'private, max-age=31536000, immutable',
           'x-content-type-options': 'nosniff',
         },

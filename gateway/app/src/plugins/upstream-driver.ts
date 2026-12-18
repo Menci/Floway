@@ -1,20 +1,23 @@
 import { z } from 'zod';
 
+import { createUpstreamBlueprintBase } from '@floway-dev/gateway-control-plane';
+import {
+  rebuildCompiledDataPlane,
+  validateUpstreamPipelineForDataPlane,
+} from '@floway-dev/gateway-data-plane';
 import type {
   ContributionActivationSummary,
   ContributionSetupSession,
   ContributionUpdateValidationResult,
   PluginContributionDriver,
   PluginManifestEntry,
-} from './contribution-driver.ts';
+} from '@floway-dev/gateway-plugins';
 import type {
-  PluginBaseContext,
   PluginDiagnosticItem,
   PluginManifest,
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 import type { Repo } from '@floway-dev/gateway-repo';
-import { compile, type Pipeline } from '@floway-dev/pipeline';
 import {
   PROTOCOL_OPS,
   upstreamRegistry,
@@ -23,26 +26,13 @@ import {
   type UpstreamPipelineMap,
   type UpstreamRegistration,
 } from '@floway-dev/upstream';
-import type {
-  AnyUpstreamControlPlaneRegistration,
-  BlueprintUpstreamRecordBase,
-  UpstreamControlPlaneRegistry,
-  UpstreamControlPlaneRouteDeps,
+import {
+  isRecord,
+  upstreamErrorMessage as errorMessage,
+  type AnyUpstreamControlPlaneRegistration,
+  type UpstreamControlPlaneRegistry,
+  type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
-
-export interface UpstreamServerPluginContext extends PluginBaseContext {
-  readonly registerUpstream: (registration: AnyUpstreamControlPlaneRegistration) => void;
-}
-
-export type UpstreamGatewayPipelineValidator = (
-  op: ProtocolOp,
-  pipeline: Pipeline<any, any, any>,
-) => void;
-
-export interface UpstreamPluginDriverOptions {
-  readonly onUpstreamsChanged?: () => void;
-  readonly validateGatewayPipeline?: UpstreamGatewayPipelineValidator;
-}
 
 const VALID_CATALOG_MODES: ReadonlySet<UpstreamCatalogMode> = new Set([
   'remote',
@@ -54,27 +44,6 @@ const SMOKE_ROUTE_DEPS: UpstreamControlPlaneRouteDeps = {
   fullUpstreamActionError: () => Promise.reject(new Error('Route smoke test must not invoke fullUpstreamActionError during setup')),
   saveUpstream: () => Promise.reject(new Error('Route smoke test must not invoke saveUpstream during setup')),
 };
-
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const buildSmokeBlueprintBase = (runtime: UpstreamRegistration): BlueprintUpstreamRecordBase => ({
-  id: '',
-  name: '',
-  enabled: false,
-  usage_refresh_interval_minutes: 0,
-  sort_order: 0,
-  created_at: '',
-  updated_at: '',
-  option_overrides: {},
-  option_defaults: runtime.defaultOptions,
-  disabled_public_model_ids: [],
-  proxy_fallback_list: [],
-  model_prefix: null,
-});
 
 const isConstructibleCreateBodyFields = (
   kind: string,
@@ -95,10 +64,10 @@ const isConstructibleCreateBodyFields = (
 };
 
 const isValidRegistrationShape = (value: unknown): value is AnyUpstreamControlPlaneRegistration => {
-  if (!isPlainObject(value)) return false;
+  if (!isRecord(value)) return false;
   const reg = value as Partial<AnyUpstreamControlPlaneRegistration>;
   if (typeof reg.kind !== 'string' || reg.kind.length === 0) return false;
-  if (!isPlainObject(reg.runtime)) return false;
+  if (!isRecord(reg.runtime)) return false;
   if (reg.runtime.kind !== reg.kind) return false;
   if (
     typeof reg.runtime.catalogMode !== 'string'
@@ -106,10 +75,10 @@ const isValidRegistrationShape = (value: unknown): value is AnyUpstreamControlPl
   ) {
     return false;
   }
-  if (!isPlainObject(reg.runtime.pipelines)) return false;
+  if (!isRecord(reg.runtime.pipelines)) return false;
   if (typeof reg.runtime.getModels !== 'function') return false;
-  if (!isPlainObject(reg.runtime.defaultOptions)) return false;
-  if (!isPlainObject(reg.createBodyFields)) return false;
+  if (!isRecord(reg.runtime.defaultOptions)) return false;
+  if (!isRecord(reg.createBodyFields)) return false;
   if (!isConstructibleCreateBodyFields(reg.kind, reg.createBodyFields)) return false;
   if (typeof reg.normalizeConfig !== 'function') return false;
   if (typeof reg.serializeRedacted !== 'function') return false;
@@ -120,7 +89,7 @@ const isValidRegistrationShape = (value: unknown): value is AnyUpstreamControlPl
 
 const validateBlueprintSmoke = (reg: AnyUpstreamControlPlaneRegistration): PluginDiagnosticItem | null => {
   try {
-    const blueprint = reg.serializeBlueprint(buildSmokeBlueprintBase(reg.runtime)) as { kind?: unknown } | null;
+    const blueprint = reg.serializeBlueprint(createUpstreamBlueprintBase(reg.runtime.defaultOptions)) as { kind?: unknown } | null;
     if (typeof blueprint !== 'object' || blueprint === null || blueprint.kind !== reg.kind) {
       throw new Error(`serializeBlueprint() must return an object with kind="${reg.kind}"`);
     }
@@ -149,7 +118,6 @@ interface ValidatedUpstreamPipelines {
 const validateUpstreamPipelines = (
   kind: string,
   pipelines: UpstreamPipelineMap,
-  validateGatewayPipeline: UpstreamGatewayPipelineValidator,
 ): ValidatedUpstreamPipelines => {
   const healthyPipelines: Record<string, unknown> = {};
   const diagnostics: PluginDiagnosticItem[] = [];
@@ -164,7 +132,7 @@ const validateUpstreamPipelines = (
       diagnostics.push({
         side: 'server',
         severity: 'error',
-        code: 'PIPELINE_COMPILE_FAILED',
+        code: 'CONTRIBUTION_ACTIVATION_FAILED',
         message: `Upstream "${kind}" declared unknown protocol op "${op}".`,
         detail: op,
       });
@@ -172,7 +140,7 @@ const validateUpstreamPipelines = (
     }
 
     try {
-      validateGatewayPipeline(op as ProtocolOp, pipeline as Pipeline<any, any, any>);
+      validateUpstreamPipelineForDataPlane(op as ProtocolOp, pipeline);
       healthyPipelines[op as ProtocolOp] = pipeline;
       healthyOpCount += 1;
     } catch (error) {
@@ -180,7 +148,7 @@ const validateUpstreamPipelines = (
       diagnostics.push({
         side: 'server',
         severity: 'error',
-        code: 'PIPELINE_COMPILE_FAILED',
+        code: 'CONTRIBUTION_ACTIVATION_FAILED',
         message: `Upstream "${kind}" pipeline "${op}" failed compilation: ${detail}`,
         detail,
       });
@@ -195,39 +163,32 @@ const validateUpstreamPipelines = (
   };
 };
 
-// Omit failing custom routes rather than rejecting data-plane pipelines and CRUD.
+// Omit failing custom routes so data-plane pipelines and CRUD stay active.
 const validateUpstreamRoutes = (
   kind: string,
-  createRoutes: AnyUpstreamControlPlaneRegistration['createRoutes'],
-): { readonly includeRoutes: boolean; readonly diagnostic: PluginDiagnosticItem | null } => {
-  if (createRoutes === undefined) {
-    return { includeRoutes: false, diagnostic: null };
-  }
+  createRoutes: NonNullable<AnyUpstreamControlPlaneRegistration['createRoutes']>,
+): PluginDiagnosticItem | null => {
   try {
     const subApp = createRoutes(SMOKE_ROUTE_DEPS);
     if (typeof subApp?.fetch !== 'function') {
       throw new Error('createRoutes() must return a Hono instance');
     }
-    return { includeRoutes: true, diagnostic: null };
+    return null;
   } catch (error) {
     const detail = errorMessage(error);
     return {
-      includeRoutes: false,
-      diagnostic: {
-        side: 'server',
-        severity: 'error',
-        code: 'CONTROL_PLANE_ROUTES_FAILED',
-        message: `Upstream "${kind}" control-plane routes failed initialization: ${detail}`,
-        detail,
-      },
+      side: 'server',
+      severity: 'error',
+      code: 'CONTRIBUTION_ACTIVATION_FAILED',
+      message: `Upstream "${kind}" control-plane routes failed initialization: ${detail}`,
+      detail,
     };
   }
 };
 
 interface StagedSingleRegistration {
   readonly diagnostics: readonly PluginDiagnosticItem[];
-  readonly runtime?: UpstreamRegistration;
-  readonly controlPlane?: AnyUpstreamControlPlaneRegistration;
+  readonly registration?: AnyUpstreamControlPlaneRegistration;
 }
 
 const stageSingleRegistration = (
@@ -235,7 +196,6 @@ const stageSingleRegistration = (
   rawReg: unknown,
   declaredKinds: ReadonlySet<string>,
   seenKinds: Set<string>,
-  validateGatewayPipeline: UpstreamGatewayPipelineValidator,
 ): StagedSingleRegistration => {
   if (!isValidRegistrationShape(rawReg)) {
     const candidateKind = typeof (rawReg as { kind?: unknown } | null)?.kind === 'string'
@@ -296,7 +256,7 @@ const stageSingleRegistration = (
     return { diagnostics: [blueprintDiag] };
   }
 
-  const pipelineCheck = validateUpstreamPipelines(kind, rawReg.runtime.pipelines, validateGatewayPipeline);
+  const pipelineCheck = validateUpstreamPipelines(kind, rawReg.runtime.pipelines);
   if (pipelineCheck.declaredOpCount > 0 && pipelineCheck.healthyOpCount === 0) {
     return { diagnostics: pipelineCheck.diagnostics };
   }
@@ -305,57 +265,39 @@ const stageSingleRegistration = (
     ...rawReg.runtime,
     pipelines: pipelineCheck.healthyPipelines,
   };
-  const routesCheck = validateUpstreamRoutes(kind, rawReg.createRoutes);
+  const { createRoutes: origCreateRoutes, ...restCp } = rawReg;
+  const routesDiagnostic = origCreateRoutes !== undefined
+    ? validateUpstreamRoutes(kind, origCreateRoutes)
+    : null;
   const diagnostics: PluginDiagnosticItem[] = [
     ...pipelineCheck.diagnostics,
-    ...(routesCheck.diagnostic !== null ? [routesCheck.diagnostic] : []),
+    ...(routesDiagnostic !== null ? [routesDiagnostic] : []),
   ];
 
-  const { createRoutes: origCreateRoutes, ...restCp } = rawReg;
-  const sanitizedCpReg: AnyUpstreamControlPlaneRegistration = routesCheck.includeRoutes && origCreateRoutes !== undefined
+  const registration: AnyUpstreamControlPlaneRegistration = origCreateRoutes !== undefined && routesDiagnostic === null
     ? { ...restCp, runtime: sanitizedRuntime, createRoutes: origCreateRoutes }
     : { ...restCp, runtime: sanitizedRuntime };
 
-  return {
-    diagnostics,
-    runtime: sanitizedRuntime,
-    controlPlane: sanitizedCpReg,
-  };
+  return { diagnostics, registration };
 };
-
-interface StagedPluginUpstreams {
-  readonly declaredCount: number;
-  readonly diagnostics: readonly PluginDiagnosticItem[];
-  readonly healthyRuntimeRegs: readonly UpstreamRegistration[];
-  readonly healthyCpRegs: readonly AnyUpstreamControlPlaneRegistration[];
-}
 
 const stagePluginUpstreams = (
   pluginId: string,
   manifest: PluginManifest,
   registrations: readonly AnyUpstreamControlPlaneRegistration[],
-  validateGatewayPipeline: UpstreamGatewayPipelineValidator,
-): StagedPluginUpstreams => {
+) => {
   const declaredUpstreams = manifest.contributions.upstreams ?? [];
   const declaredKinds = new Set(declaredUpstreams.map(entry => entry.kind));
 
   const diagnostics: PluginDiagnosticItem[] = [];
-  const healthyRuntimeRegs: UpstreamRegistration[] = [];
-  const healthyCpRegs: AnyUpstreamControlPlaneRegistration[] = [];
+  const healthyRegistrations: AnyUpstreamControlPlaneRegistration[] = [];
   const seenKinds = new Set<string>();
 
   for (const rawReg of registrations) {
-    const staged = stageSingleRegistration(
-      pluginId,
-      rawReg,
-      declaredKinds,
-      seenKinds,
-      validateGatewayPipeline,
-    );
+    const staged = stageSingleRegistration(pluginId, rawReg, declaredKinds, seenKinds);
     diagnostics.push(...staged.diagnostics);
-    if (staged.runtime !== undefined && staged.controlPlane !== undefined) {
-      healthyRuntimeRegs.push(staged.runtime);
-      healthyCpRegs.push(staged.controlPlane);
+    if (staged.registration !== undefined) {
+      healthyRegistrations.push(staged.registration);
     }
   }
 
@@ -373,25 +315,14 @@ const stagePluginUpstreams = (
   return {
     declaredCount: declaredUpstreams.length,
     diagnostics,
-    healthyRuntimeRegs,
-    healthyCpRegs,
+    healthyRegistrations,
   };
 };
 
 export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo, 'upstreams'>> {
   readonly type = 'upstreams' as const;
-  private readonly onUpstreamsChanged: (() => void) | undefined;
-  private readonly validateGatewayPipeline: UpstreamGatewayPipelineValidator;
 
-  constructor(
-    private readonly controlPlaneRegistry: UpstreamControlPlaneRegistry,
-    options: UpstreamPluginDriverOptions = {},
-  ) {
-    this.onUpstreamsChanged = options.onUpstreamsChanged;
-    this.validateGatewayPipeline = options.validateGatewayPipeline ?? ((_op, pipeline) => {
-      compile(pipeline);
-    });
-  }
+  constructor(private readonly controlPlaneRegistry: UpstreamControlPlaneRegistry) {}
 
   async inspectUsage(
     manifests: ReadonlyMap<string, PluginManifest>,
@@ -436,7 +367,6 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
   }
 
   validateUpdate(
-    _previousManifest: PluginManifest,
     nextManifest: PluginManifest,
     usage: readonly PluginUsageRef[],
   ): ContributionUpdateValidationResult {
@@ -456,85 +386,38 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
 
   createSetupSession(pluginId: string, manifest: PluginManifest): ContributionSetupSession {
     const registrations: AnyUpstreamControlPlaneRegistration[] = [];
-    const validateGatewayPipeline = this.validateGatewayPipeline;
     const controlPlaneRegistry = this.controlPlaneRegistry;
 
-    let summary: ContributionActivationSummary = {
-      hasDeclaredContributions: (manifest.contributions.upstreams?.length ?? 0) > 0,
-      hasActiveContributions: false,
-      hasErrors: false,
-      overlayChanged: false,
-      diagnostics: [],
-    };
-
-    const runStage = (): StagedPluginUpstreams =>
-      stagePluginUpstreams(pluginId, manifest, registrations, validateGatewayPipeline);
-
     return {
-      get hasDeclaredContributions() {
-        return summary.hasDeclaredContributions;
-      },
-      get hasActiveContributions() {
-        return summary.hasActiveContributions;
-      },
-      get hasErrors() {
-        return summary.hasErrors;
-      },
-      get diagnostics() {
-        return summary.diagnostics;
-      },
       attachContext(ctx) {
         ctx.registerUpstream = (registration: AnyUpstreamControlPlaneRegistration) => {
           registrations.push(registration);
         };
       },
       preflight(): ContributionActivationSummary {
-        const staged = runStage();
-        summary = {
+        const staged = stagePluginUpstreams(pluginId, manifest, registrations);
+        return {
           hasDeclaredContributions: staged.declaredCount > 0,
-          hasActiveContributions: staged.healthyCpRegs.length > 0,
+          hasActiveContributions: staged.healthyRegistrations.length > 0,
           hasErrors: staged.diagnostics.some(item => item.severity === 'error'),
           overlayChanged: false,
           diagnostics: staged.diagnostics,
         };
-        return summary;
       },
       activate(): ContributionActivationSummary {
-        const staged = runStage();
-        try {
-          const runtimeChanged = upstreamRegistry.setPluginOverlay(pluginId, staged.healthyRuntimeRegs);
-          const cpChanged = controlPlaneRegistry.setPluginOverlay(pluginId, staged.healthyCpRegs);
-          summary = {
-            hasDeclaredContributions: staged.declaredCount > 0,
-            hasActiveContributions: staged.healthyCpRegs.length > 0,
-            hasErrors: staged.diagnostics.some(item => item.severity === 'error'),
-            overlayChanged: runtimeChanged || cpChanged,
-            diagnostics: staged.diagnostics,
-          };
-          return summary;
-        } catch (error) {
-          const runtimeCleared = upstreamRegistry.clearPluginOverlay(pluginId);
-          const cpCleared = controlPlaneRegistry.clearPluginOverlay(pluginId);
-          const detail = errorMessage(error);
-          const diagnostics: PluginDiagnosticItem[] = [
-            ...staged.diagnostics,
-            {
-              side: 'server',
-              severity: 'error',
-              code: 'SETUP_THROW',
-              message: `Failed to activate upstream overlays for plugin "${pluginId}": ${detail}`,
-              detail,
-            },
-          ];
-          summary = {
-            hasDeclaredContributions: staged.declaredCount > 0,
-            hasActiveContributions: false,
-            hasErrors: true,
-            overlayChanged: runtimeCleared || cpCleared,
-            diagnostics,
-          };
-          return summary;
-        }
+        const staged = stagePluginUpstreams(pluginId, manifest, registrations);
+        const runtimeChanged = upstreamRegistry.setPluginOverlay(
+          pluginId,
+          staged.healthyRegistrations.map(reg => reg.runtime),
+        );
+        const cpChanged = controlPlaneRegistry.setPluginOverlay(pluginId, staged.healthyRegistrations);
+        return {
+          hasDeclaredContributions: staged.declaredCount > 0,
+          hasActiveContributions: staged.healthyRegistrations.length > 0,
+          hasErrors: staged.diagnostics.some(item => item.severity === 'error'),
+          overlayChanged: runtimeChanged || cpChanged,
+          diagnostics: staged.diagnostics,
+        };
       },
     };
   }
@@ -546,7 +429,7 @@ export class UpstreamPluginDriver implements PluginContributionDriver<Pick<Repo,
   }
 
   commitChanges(): void {
-    this.onUpstreamsChanged?.();
+    rebuildCompiledDataPlane();
   }
 
   async resolveMatchingPluginIds(

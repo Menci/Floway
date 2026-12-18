@@ -15,7 +15,7 @@ import { useSearchParams } from 'react-router';
 
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { useUpstreamWebRegistration } from '../../upstreams';
+import { useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { MODEL_ERROR_EDITOR_LENGTH, modelErrorExcerpt } from '../upstreams/model-error';
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
 import { canFetchModelCatalog, hasLocalManualCatalog, manualModelsSupported, modelsEditable, publicModelId } from './data';
@@ -155,7 +155,7 @@ export function UpstreamWorkspace({
   record: UpstreamRecord;
 }) {
   const { t } = useTranslation();
-  useUpstreamWebRegistration(record.kind);
+  const registration = useRequiredUpstreamWebRegistration(record.kind);
   const dangerText = useDangerTextClass();
   const { formState: { errors, submitCount }, getValues } = useFormContext<UpstreamEditorValues>();
   const [params, setParams] = useSearchParams();
@@ -180,7 +180,7 @@ export function UpstreamWorkspace({
   // not addressable either — a typed `?view=yaml` lands on the list rather than
   // on an editable buffer the upstream would never store. The same applies to
   // a view-only editor, which may read the list but not edit it.
-  const editableCatalog = manualModelsSupported(record);
+  const editableCatalog = manualModelsSupported(record, registration);
   const editableModels = modelsEditable(editLevel);
   const modelView: ModelView = selectedUpstreamModelId !== null
     ? 'detail'
@@ -324,8 +324,8 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const copyLabel = useCopyLabel();
   const listLayout = useMediaQuery(MODEL_LIST_QUERY);
   const narrowItem = useNarrowListItemClass();
-  const registration = useUpstreamWebRegistration(record.kind);
-  const autoFetchCheck = registration?.autoFetchEnabled;
+  const registration = useRequiredUpstreamWebRegistration(record.kind);
+  const autoFetchCheck = registration.autoFetchEnabled;
   const autoFetchEnabled = autoFetchCheck === undefined ? true : autoFetchCheck(config);
   const canFetch = canFetchModelCatalog(record, config);
   const rows = useMemo<ModelRow[]>(() => {

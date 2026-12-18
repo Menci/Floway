@@ -700,7 +700,6 @@ export interface PluginsRepo {
   getById(id: string): Promise<StoredPluginRecord | null>;
   insert(record: StoredPluginRecord): Promise<boolean>;
   update(record: StoredPluginRecord): Promise<boolean>;
-  upsert(record: StoredPluginRecord): Promise<void>;
   updateServerEvaluation(id: string, sha256: string, evaluation: StoredPluginServerEvaluation): Promise<boolean>;
   setEnabled(id: string, enabled: boolean, updatedAt: string): Promise<boolean>;
   deleteById(id: string): Promise<boolean>;

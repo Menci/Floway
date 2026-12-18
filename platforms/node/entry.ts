@@ -12,7 +12,7 @@ import { createNodePluginServerLoader } from './src/plugin-server-loader.ts';
 import { startScheduledMaintenance } from './src/scheduled-maintenance.ts';
 import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
 import { createApp } from '@floway-dev/gateway';
-import { getPluginManager, initPluginServerLoader } from '@floway-dev/gateway-plugins';
+import { initPluginServerLoader } from '@floway-dev/gateway-plugins';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
   initBackgroundSchedulerResolver,
@@ -82,8 +82,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 initPluginServerLoader(createNodePluginServerLoader(pluginCacheDir));
 
-const app = createApp();
-await getPluginManager().loadAllEnabled(repo, platform.fileStore);
+const { app, pluginManager } = createApp();
+await pluginManager.loadAllEnabled(repo, platform.fileStore);
 
 const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 

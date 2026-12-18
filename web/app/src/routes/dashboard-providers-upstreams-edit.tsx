@@ -3,7 +3,7 @@ import { redirect } from 'react-router';
 import { api, callApi } from '../api/client';
 import { loadEditorAux } from '../components/upstream-editor/data';
 import { UpstreamEditorPage } from '../components/upstream-editor/page';
-import { ensureUpstreamKindsResolved } from '../plugins/loader';
+import { ensureUpstreamKindsResolved } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-edit';
 import { dashboardWorkspaceHandle } from './dashboard-route-handle';
 import { requireDashboardUser } from './guards';

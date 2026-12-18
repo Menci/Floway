@@ -3,40 +3,15 @@ import {
   type PluginManifest,
 } from '@floway-dev/gateway-plugins-shared';
 
-export interface PluginWebAsset {
-  readonly bytes: Uint8Array;
-  readonly contentType: string;
-}
-
-export const DEFAULT_MAX_CACHED_WEB_ASSET_PLUGINS = 64;
-
-export const contentTypeForAssetPath = (assetPath: string): string => {
-  const lower = assetPath.toLowerCase();
-  if (lower.endsWith('.mjs') || lower.endsWith('.js')) return 'text/javascript; charset=utf-8';
-  if (lower.endsWith('.css')) return 'text/css; charset=utf-8';
-  if (lower.endsWith('.json')) return 'application/json; charset=utf-8';
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.woff2')) return 'font/woff2';
-  return 'application/octet-stream';
-};
-
-export const declaredWebAssetPaths = (manifest: PluginManifest): ReadonlySet<string> => {
-  const paths = new Set(collectDeclaredWebAssetPaths(manifest));
-  if (manifest.server !== undefined) paths.delete(manifest.server.entry);
-  return paths;
-};
+const DEFAULT_MAX_CACHED_WEB_ASSET_PLUGINS = 64;
 
 interface CachedPluginAssets {
   readonly pluginId: string;
-  readonly sha256: string;
   readonly assets: ReadonlyMap<string, Uint8Array>;
 }
 
 const cacheKeyFor = (pluginId: string, sha256: string): string => `${pluginId}:${sha256}`;
 
-// Bounded LRU cache of extracted web assets keyed strictly by archive-relative paths.
 export class PluginWebAssetCache {
   private readonly cache = new Map<string, CachedPluginAssets>();
   private readonly maxCachedPlugins: number;
@@ -45,11 +20,7 @@ export class PluginWebAssetCache {
     this.maxCachedPlugins = maxCachedPlugins;
   }
 
-  get size(): number {
-    return this.cache.size;
-  }
-
-  get(pluginId: string, sha256: string, assetPath: string): PluginWebAsset | null {
+  get(pluginId: string, sha256: string, assetPath: string): Uint8Array | null {
     const key = cacheKeyFor(pluginId, sha256);
     const entry = this.cache.get(key);
     if (entry === undefined) return null;
@@ -58,16 +29,7 @@ export class PluginWebAssetCache {
     this.cache.delete(key);
     this.cache.set(key, entry);
 
-    const bytes = entry.assets.get(assetPath);
-    if (bytes === undefined) return null;
-    return {
-      bytes,
-      contentType: contentTypeForAssetPath(assetPath),
-    };
-  }
-
-  has(pluginId: string, sha256: string): boolean {
-    return this.cache.has(cacheKeyFor(pluginId, sha256));
+    return entry.assets.get(assetPath) ?? null;
   }
 
   populate(
@@ -76,7 +38,7 @@ export class PluginWebAssetCache {
     manifest: PluginManifest,
     entries: ReadonlyMap<string, Uint8Array>,
   ): ReadonlyMap<string, Uint8Array> {
-    const allowed = declaredWebAssetPaths(manifest);
+    const allowed = collectDeclaredWebAssetPaths(manifest);
     const assets = new Map<string, Uint8Array>();
     for (const path of allowed) {
       const entry = entries.get(path);
@@ -94,7 +56,7 @@ export class PluginWebAssetCache {
         if (oldestKey === undefined) break;
         this.cache.delete(oldestKey);
       }
-      this.cache.set(key, { pluginId, sha256, assets });
+      this.cache.set(key, { pluginId, assets });
     }
 
     return assets;

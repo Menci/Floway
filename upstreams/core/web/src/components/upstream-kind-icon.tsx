@@ -1,5 +1,5 @@
 import { PuzzlePieceRegular, ServerRegular } from '@fluentui/react-icons';
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import { upstreamWebRegistry } from '../registration';
 import type { UpstreamKind } from '@floway-dev/upstream-shared';
@@ -7,9 +7,6 @@ import { MaskedIcon } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
 
 const { makeStyles } = fluentComponents;
-
-const subscribeRegistry = (listener: () => void): (() => void) => upstreamWebRegistry.subscribe(listener);
-const getRegistryVersion = (): number => upstreamWebRegistry.getVersion();
 
 const useStyles = makeStyles({
   // A mask over a background-color disappears under forced colours; opting the
@@ -32,12 +29,15 @@ export function UpstreamKindIcon({
   kind: UpstreamKind | null;
   className: string;
 }) {
-  useSyncExternalStore(subscribeRegistry, getRegistryVersion);
+  const getRegistration = useCallback(
+    () => (kind === null ? undefined : upstreamWebRegistry.find(kind)),
+    [kind],
+  );
+  const registration = useSyncExternalStore(upstreamWebRegistry.subscribe, getRegistration, getRegistration);
   const styles = useStyles();
   if (kind === null) {
     return <ServerRegular className={`block flex-none ${className}`} />;
   }
-  const registration = upstreamWebRegistry.find(kind);
   if (registration === undefined) {
     return <PuzzlePieceRegular className={`block flex-none ${className}`} />;
   }

@@ -33,12 +33,16 @@ export interface UpstreamWebRecordBase {
   model_prefix: ModelPrefixConfig | null;
   hue: number;
   modelsCache: ModelsCacheStatus;
+  pluginUnavailable?: boolean;
   config: unknown;
   state: unknown;
   manual_models?: UpstreamModelConfig[];
 }
 
-export type CopyableUpstreamBase = Omit<UpstreamWebRecordBase, 'kind' | 'config' | 'state' | 'manual_models'>;
+export type CopyableUpstreamBase = Omit<
+  UpstreamWebRecordBase,
+  'kind' | 'config' | 'state' | 'manual_models' | 'pluginUnavailable'
+>;
 
 export interface UpstreamEditorValues<TConfig = unknown, TState = unknown> {
   name: string;

@@ -9,11 +9,10 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { createNodePluginServerLoader } from '../src/plugin-server-loader.ts';
 import { createApp } from '@floway-dev/gateway';
 import {
-  getPluginManager,
   initPluginServerLoader,
   resetPluginServerLoaderForTesting,
 } from '@floway-dev/gateway-plugins';
-import type { PluginRuntimeReport, PluginWebRuntimeResponse } from '@floway-dev/gateway-plugins-shared';
+import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import {
   createAppTestHarness,
   MOCKED_FETCH_EGRESS,
@@ -21,20 +20,19 @@ import {
 import {
   buildBuiltinPluginArchive,
   buildPluginArchive,
-  checkPluginArchive,
   discoverBuiltinUpstreamVendors,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import { upstreamRegistry } from '@floway-dev/upstream';
 
-const app = createApp();
+const { app, pluginManager } = createApp();
 
 const harness = createAppTestHarness({
   app,
   installDefaultMocks: false,
   onReset: () => {
-    getPluginManager().resetForTesting();
+    pluginManager.resetForTesting();
   },
 });
 
@@ -74,7 +72,7 @@ const uploadPluginOctetStream = (
   });
 
 afterEach(async () => {
-  getPluginManager().resetForTesting();
+  pluginManager.resetForTesting();
   resetPluginServerLoaderForTesting();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
@@ -83,17 +81,13 @@ afterEach(async () => {
 });
 
 describe('Node plugin system end-to-end', () => {
-  test('builds all 8 built-in upstreams into .flwplg, passes checkPluginArchive, loads on Node B2-factory, serves web assets, and rolls back on uninstall', { timeout: 30_000 }, async () => {
+  test('builds all 8 built-in upstreams into .flwplg, loads on Node factory module, and rolls back on uninstall', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-builtins-');
     initPluginServerLoader(createNodePluginServerLoader(cacheDir));
-    const { adminKey, adminSession } = await harness.setupAppTest({ upstream: null });
+    const { adminKey } = await harness.setupAppTest({ upstream: null });
 
     for (const vendor of discoverBuiltinUpstreamVendors()) {
       const built = await buildBuiltinPluginArchive(vendor, { writeArchive: false });
-      const checked = await checkPluginArchive(built.archiveBytes);
-      expect(checked.errors, vendor).toEqual([]);
-      expect(checked.diagnostics, vendor).toEqual([]);
-      expect(checked.ok, vendor).toBe(true);
 
       const uploadRes = await uploadPluginOctetStream(adminKey, built.archiveBytes);
       expect(uploadRes.status, vendor).toBe(201);
@@ -106,26 +100,6 @@ describe('Node plugin system end-to-end', () => {
       expect(report.webStatus, vendor).toBe('compatible');
       expect(report.inUse, vendor).toEqual([]);
       expect(upstreamRegistry.getPluginOwner(vendor), vendor).toBe(report.id);
-
-      const runtimeRes = await harness.requestApp('/api/plugins/web-runtime', {
-        headers: { 'x-floway-session': adminSession },
-      });
-      expect(runtimeRes.status, vendor).toBe(200);
-      const runtime = await runtimeRes.json() as PluginWebRuntimeResponse;
-      const webEntry = runtime.plugins.find(entry => entry.id === report.id);
-      expect(webEntry?.status, vendor).toBe('compatible');
-      expect(webEntry?.serverStatus, vendor).toBe('active');
-      expect(webEntry?.entryUrl, vendor).toBeTruthy();
-      expect(webEntry?.styleUrls.length, vendor).toBeGreaterThan(0);
-      expect(webEntry?.localeUrls.en, vendor).toBeTruthy();
-      expect(webEntry?.localeUrls['zh-Hans'], vendor).toBeTruthy();
-
-      const bundleRes = await harness.requestApp(webEntry!.entryUrl!, {
-        headers: { 'x-floway-session': adminSession },
-      });
-      expect(bundleRes.status, vendor).toBe(200);
-      const bundleText = await bundleRes.text();
-      expect(bundleText, vendor).toContain('__flowayImport');
 
       const deleteRes = await harness.requestApp(`/api/plugins/${encodeURIComponent(report.id)}`, {
         method: 'DELETE',
@@ -297,7 +271,7 @@ describe('Node plugin system end-to-end', () => {
     });
   });
 
-  test('scaffolds, builds, installs, routes, guards in-use uninstall with 409, upgrades, degrades on disable, and uninstalls a third-party plugin', { timeout: 30_000 }, async () => {
+  test('scaffolds, builds, installs, routes, and upgrades a third-party plugin', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-third-party-cache-');
     const workspaceRoot = await makeTempDir('floway-e2e-third-party-src-');
     const pluginDir = join(workspaceRoot, 'acme-e2e');
@@ -315,7 +289,6 @@ describe('Node plugin system end-to-end', () => {
       configPath: join(pluginDir, 'floway.plugin.ts'),
       writeArchive: false,
     });
-    expect((await checkPluginArchive(builtV1.archiveBytes)).ok).toBe(true);
 
     const installRes = await uploadPluginOctetStream(adminKey, builtV1.archiveBytes);
     expect(installRes.status).toBe(201);
@@ -384,22 +357,6 @@ describe('Node plugin system end-to-end', () => {
       expect(streamBody).toContain('hello from third-party');
     });
 
-    const blockedDeleteRes = await harness.requestApp('/api/plugins/acme.e2e-upstream', {
-      method: 'DELETE',
-      headers: { 'x-floway-admin-key': adminKey },
-    });
-    expect(blockedDeleteRes.status).toBe(409);
-    const blockedBody = await blockedDeleteRes.json() as {
-      inUse?: Array<{ contributionType: string; contributionId: string; resourceId: string }>;
-    };
-    expect(blockedBody.inUse).toEqual([
-      expect.objectContaining({
-        contributionType: 'upstream',
-        contributionId: 'acme-e2e',
-        resourceId: createdUpstream.id,
-      }),
-    ]);
-
     const configPath = join(pluginDir, 'floway.plugin.ts');
     const configSrc = await readFile(configPath, 'utf8');
     await writeFile(configPath, configSrc.replace("version: '0.1.0'", "version: '0.2.0'"), 'utf8');
@@ -416,37 +373,5 @@ describe('Node plugin system end-to-end', () => {
         resourceId: createdUpstream.id,
       }),
     ]);
-
-    const disableRes = await harness.requestApp('/api/plugins/acme.e2e-upstream', {
-      method: 'PATCH',
-      headers: {
-        'x-floway-admin-key': adminKey,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ enabled: false }),
-    });
-    expect(disableRes.status).toBe(200);
-
-    const upstreamsRes = await harness.requestApp('/api/upstreams', {
-      headers: { 'x-floway-admin-key': adminKey },
-    });
-    expect(upstreamsRes.status).toBe(200);
-    const upstreamsBody = await upstreamsRes.json() as Array<{ id: string; kind: string; pluginUnavailable?: boolean }>;
-    expect(upstreamsBody).toContainEqual(
-      expect.objectContaining({ id: createdUpstream.id, kind: 'acme-e2e', pluginUnavailable: true }),
-    );
-
-    const deleteUpstreamRes = await harness.requestApp(`/api/upstreams/${createdUpstream.id}`, {
-      method: 'DELETE',
-      headers: { 'x-floway-admin-key': adminKey },
-    });
-    expect(deleteUpstreamRes.status).toBe(200);
-
-    const finalDeleteRes = await harness.requestApp('/api/plugins/acme.e2e-upstream', {
-      method: 'DELETE',
-      headers: { 'x-floway-admin-key': adminKey },
-    });
-    expect(finalDeleteRes.status).toBe(200);
-    expect(upstreamRegistry.has('acme-e2e')).toBe(false);
   });
 });

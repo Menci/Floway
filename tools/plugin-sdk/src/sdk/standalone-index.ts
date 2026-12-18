@@ -35,8 +35,8 @@ export {
   type FlowayPluginConfig,
   type FlowayPluginServerConfig,
   type FlowayPluginWebConfig,
-  type UpstreamPluginContext,
 } from './config.ts';
+export type { UpstreamPluginContext } from './context.ts';
 export {
   buildAdminAuthHeaders,
   loadFlowayAdminConfig,

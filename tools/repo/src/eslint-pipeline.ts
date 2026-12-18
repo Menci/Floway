@@ -118,10 +118,9 @@ export const DEFINE_SPACE_ALLOWLIST: Readonly<Record<string, DefineSpaceAllowlis
  * ============================================================================
  *
  * Production pipelines follow a single-point static compilation model:
- * production data-plane pipelines are compiled in
+ * every production pipeline is compiled in
  * `gateway/data-plane/src/pipelines/compiled.ts` (and retrieved via
- * `getCompiledDataPlane()`), with `gateway/plugins/runtime/src/upstream-driver.ts`
- * allowlisted strictly for per-op preflight validation of uploaded plugins.
+ * `getCompiledDataPlane()`).
  *
  * Never add ad-hoc `compile(...)` calls in route modules, stages, upstream
  * packages, or HTTP handlers: lazy per-request or scattered compilation hides
@@ -130,8 +129,6 @@ export const DEFINE_SPACE_ALLOWLIST: Readonly<Record<string, DefineSpaceAllowlis
  */
 export const COMPILE_ALLOWLIST: ReadonlySet<string> = new Set([
   'gateway/data-plane/src/pipelines/compiled.ts',
-  // Per-op preflight validation of uploaded plugin pipelines before updating `upstreamRegistry`.
-  'gateway/plugins/runtime/src/upstream-driver.ts',
 ]);
 
 /*
@@ -530,11 +527,11 @@ const compileAllowlistRule = {
   meta: {
     type: 'problem' as const,
     docs: {
-      description: 'Restrict compile() to the allowlisted compilation modules and require a non-empty name on every compose() call.',
+      description: 'Restrict compile() to the single-point static compilation module and require a non-empty name on every compose() call.',
     },
     schema: [],
     messages: {
-      compileNotAllowlisted: 'compile() from @floway-dev/pipeline is only permitted in gateway/data-plane/src/pipelines/compiled.ts or gateway/plugins/runtime/src/upstream-driver.ts (found in "{{file}}"). Register production pipelines in compiled.ts and read them through getCompiledDataPlane(); see the STOP! allowlist in tools/repo/src/eslint-pipeline.ts.',
+      compileNotAllowlisted: 'compile() from @floway-dev/pipeline is only permitted in gateway/data-plane/src/pipelines/compiled.ts (found in "{{file}}"). Register production pipelines in compiled.ts and read them through getCompiledDataPlane(); see the STOP! allowlist in tools/repo/src/eslint-pipeline.ts.',
       missingComposeName: 'compose() must pass an options object with a non-empty static `name` property (string literal or template literal with non-empty text).',
     },
   },

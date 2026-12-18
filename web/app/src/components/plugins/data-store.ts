@@ -46,9 +46,8 @@ interface PluginsDataStore extends PluginsSectionData, PluginPickerState {
   resetForTesting: () => void;
 }
 
-// Holds loaded plugin reports (kept sorted by name) and breadcrumb switcher
-// filter/scroll state across the list and detail subpages so drilling into a
-// plugin or switching between plugins avoids redundant refetches.
+// Shared across the list and detail subpages so drilling into or switching
+// plugins avoids refetches and keeps breadcrumb switcher filter/scroll intact.
 export const usePluginsDataStore = create<PluginsDataStore>(set => ({
   ...emptySectionData,
   ...emptyPickerState,
@@ -83,7 +82,7 @@ export const usePluginsDataStore = create<PluginsDataStore>(set => ({
 export const loadPluginsSection = async (): Promise<PluginsSectionData> => {
   usePluginsDataStore.getState().resetPicker();
   // Reconcile the browser runtime with server state whenever an operator enters
-  // the Plugins section so out-of-band CLI or multi-tab changes are reflected.
+  // the Plugins section so out-of-band API or multi-tab changes are reflected.
   void syncWebPlugins();
   const [pluginsResult, sdkResult] = await Promise.all([
     callApi(() => api.api.plugins.$get()),

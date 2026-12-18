@@ -1006,13 +1006,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       })],
     });
 
-    // Works even when upstreamRegistry is empty and never mutates it.
     withUpstreamRegistrations([], () => {
       expect(() => validateUpstreamPipelineForDataPlane('openaiEmbeddings', validPipeline)).not.toThrow();
+      expect(upstreamRegistry.list()).toEqual([]);
     });
 
-    // A pipeline that compiles in isolation but requires a slot not provided by
-    // the gateway's dispatch-upstream edge must fail data-plane preflight.
     const extraSlotSpace = defineSpace<{ readonly nonexistentGatewaySlot: string }, Record<never, never>>();
     const incompatiblePipeline = compose({
       name: 'test:edge-mismatch-embeddings',

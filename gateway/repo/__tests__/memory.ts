@@ -2066,15 +2066,6 @@ class MemoryPluginsRepo implements PluginsRepo {
     return Promise.resolve(true);
   }
 
-  upsert(record: StoredPluginRecord): Promise<void> {
-    const existing = this.store.get(record.id);
-    this.store.set(record.id, {
-      ...record,
-      createdAt: existing ? existing.createdAt : record.createdAt,
-    });
-    return Promise.resolve();
-  }
-
   updateServerEvaluation(
     id: string,
     sha256: string,

@@ -173,18 +173,6 @@ export const controlPlaneAuthMiddleware = async (c: AuthedContext, next: Next) =
   await next();
 };
 
-// Rejects admin-owned API keys in addition to non-admins so plugin management
-// requires an interactive session or the host admin key.
-export const adminDirectAuthMiddleware = async (c: AuthedContext, next: Next) => {
-  if (!userFromContext(c).isAdmin) {
-    return c.json({ error: 'Admin privileges required' }, 403);
-  }
-  if (authMethodFromContext(c) === 'api-key') {
-    return c.json({ error: 'Direct admin authentication (session or x-floway-admin-key) is required' }, 403);
-  }
-  await next();
-};
-
 // Re-resolving the presented credential at each logical WebSocket request
 // revokes rotated/deleted/disabled keys and applies current key and user
 // policies and effective client settings.

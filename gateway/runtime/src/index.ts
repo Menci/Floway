@@ -9,7 +9,6 @@ export {
   type PluginSdkAssetStore,
 } from './bindings.ts';
 export {
-  adminDirectAuthMiddleware,
   apiKeyFromContext,
   authenticateDataPlaneRequest,
   type AuthedContext,
@@ -26,10 +25,7 @@ export {
 } from './middleware/auth.ts';
 export { encodedJsonResponse, negotiateContentEncoding } from './encoded-json-response.ts';
 export { internalErrorResponse } from './middleware/internal-error-response.ts';
-export {
-  getRuntimeInfo,
-  getRuntimeLocation,
-} from './runtime-info.ts';
+export { getRuntimeInfo, getRuntimeLocation } from './runtime-info.ts';
 export { shortId } from './short-id.ts';
 export {
   initWebSocketUpgradeResolver,

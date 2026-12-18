@@ -227,16 +227,6 @@ describe('pipeline/* ESLint architecture guardrails', () => {
         messageContains: 'compiled.ts',
       },
       {
-        filePath: 'gateway/plugins/runtime/src/manager.ts',
-        code: `
-          import { compile } from '@floway-dev/pipeline';
-          export const run = (p: any) => compile(p);
-        `,
-        ruleId: 'pipeline/compile-allowlist',
-        messageId: 'compileNotAllowlisted',
-        messageContains: 'gateway/plugins/runtime/src/upstream-driver.ts',
-      },
-      {
         filePath: stageFixture,
         code: `
           import { compose } from '@floway-dev/pipeline';
@@ -602,20 +592,6 @@ describe('pipeline/* ESLint architecture guardrails', () => {
           import { compile, compose } from '@floway-dev/pipeline';
           export const compiled = compile(compose({
             name: 'gateway:test',
-            spaces: [],
-            request: {},
-            response: {},
-            stages: [],
-          }));
-        `,
-      },
-      // Allowlisted plugin preflight compilation in upstream-driver.ts
-      {
-        filePath: 'gateway/plugins/runtime/src/upstream-driver.ts',
-        code: `
-          import { compile, compose } from '@floway-dev/pipeline';
-          export const compiled = compile(compose({
-            name: 'plugin:preflight',
             spaces: [],
             request: {},
             response: {},

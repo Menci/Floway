@@ -15,7 +15,11 @@ import {
   type UpstreamKind,
   type UpstreamModelConfig,
 } from '@floway-dev/upstream-shared';
-import { withRegisteredKey, type UpstreamEditorValues as CoreUpstreamEditorValues } from '@floway-dev/upstream-web';
+import {
+  withRegisteredKey,
+  type AnyUpstreamWebRegistration,
+  type UpstreamEditorValues as CoreUpstreamEditorValues,
+} from '@floway-dev/upstream-web';
 
 type CreateUpstreamBody = InferRequestType<typeof api.api.upstreams.$post>['json'];
 type UpdateUpstreamBody = InferRequestType<typeof api.api.upstreams[':id']['$patch']>['json'];
@@ -115,8 +119,11 @@ export const modelsEditable = (editLevel: UpstreamEditLevel): boolean => editLev
 
 // For other kinds the catalog is the provider's, and the editor can only
 // enable and disable what it lists.
-export const manualModelsSupported = (record: UpstreamRecord): record is Extract<UpstreamRecord, { manual_models: UpstreamModelConfig[] }> =>
-  upstreamWebRegistry.get(record.kind).catalogMode !== 'remote';
+export const manualModelsSupported = (
+  record: UpstreamRecord,
+  registration: AnyUpstreamWebRegistration = upstreamWebRegistry.get(record.kind),
+): record is Extract<UpstreamRecord, { manual_models: UpstreamModelConfig[] }> =>
+  registration.catalogMode !== 'remote';
 
 export interface ModelCatalogFetch {
   /** Null when the request produced no new catalog. */

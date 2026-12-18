@@ -13,7 +13,7 @@ import {
   runSdkCli,
   updatePluginSdk,
   uploadPluginArchive,
-} from '../src/index.ts';
+} from '../../src/index.ts';
 import { HOST_CONTRACT_EPOCH } from '@floway-dev/gateway-plugins-shared';
 
 const tempDirs: string[] = [];

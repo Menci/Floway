@@ -16,17 +16,17 @@ const SAFE_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
 const NON_PATH_DEPENDENCY_SCHEME_PATTERN = /^(?:file|workspace|npm|catalog|link|portal|patch|git|git\+https|git\+ssh|github|https?):/i;
 const SDK_TARBALL_FILENAME_PATTERN = /^floway-plugin-sdk-.*\.tgz$/;
 
-const TEMPLATE_MAPPINGS: readonly (readonly [templateRel: string, outputRel: string])[] = [
-  ['.env.example.tmpl', '.env.example'],
-  ['.gitignore.tmpl', '.gitignore'],
-  ['AGENTS.md.tmpl', 'AGENTS.md'],
-  ['package.json.tmpl', 'package.json'],
-  ['tsconfig.json.tmpl', 'tsconfig.json'],
-  ['floway.plugin.ts.tmpl', 'floway.plugin.ts'],
-  ['src/server/index.ts.tmpl', 'src/server/index.ts'],
-  ['src/web/index.tsx.tmpl', 'src/web/index.tsx'],
-  ['src/web/locales/en.ts.tmpl', 'src/web/locales/en.ts'],
-  ['src/web/locales/zh-Hans.ts.tmpl', 'src/web/locales/zh-Hans.ts'],
+const TEMPLATE_FILES: readonly string[] = [
+  '.env.example',
+  '.gitignore',
+  'AGENTS.md',
+  'package.json',
+  'tsconfig.json',
+  'floway.plugin.ts',
+  'src/server/index.ts',
+  'src/web/index.tsx',
+  'src/web/locales/en.ts',
+  'src/web/locales/zh-Hans.ts',
 ];
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -256,9 +256,9 @@ export const initPluginProject = (
       content: `FLOWAY_URL=${flowayUrl}\nFLOWAY_ADMIN_KEY=\n`,
     });
   }
-  for (const [templateRel, outputRel] of TEMPLATE_MAPPINGS) {
-    const raw = readFileSync(join(TEMPLATE_DIR, templateRel), 'utf8');
-    outputs.push({ relPath: outputRel, content: renderTemplate(raw, vars) });
+  for (const relPath of TEMPLATE_FILES) {
+    const raw = readFileSync(join(TEMPLATE_DIR, `${relPath}.tmpl`), 'utf8');
+    outputs.push({ relPath, content: renderTemplate(raw, vars) });
   }
   outputs.push({
     relPath: '.agents/skills/floway-plugin/SKILL.md',

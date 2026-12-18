@@ -10,6 +10,7 @@ import {
   readUnsupportedManifestSchemaVersion,
   type PluginDiagnosticItem,
   type PluginManifest,
+  type PluginServerEntry,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
 import { sha256Hex } from '@floway-dev/platform';
@@ -35,26 +36,45 @@ export interface PluginArchiveRawIdentity {
   readonly version: string;
 }
 
-export interface UnpackedPluginArchive {
-  readonly sha256: string;
-  readonly manifest: PluginManifest;
-  readonly entries: ReadonlyMap<string, Uint8Array>;
-  readonly serverSource?: string;
-}
+export type UnpackedPluginArchive =
+  | {
+    readonly sha256: string;
+    readonly manifest: PluginManifest & { readonly server: PluginServerEntry };
+    readonly entries: ReadonlyMap<string, Uint8Array>;
+    readonly serverSource: string;
+  }
+  | {
+    readonly sha256: string;
+    readonly manifest: Omit<PluginManifest, 'server'> & { readonly server?: never };
+    readonly entries: ReadonlyMap<string, Uint8Array>;
+    readonly serverSource?: never;
+  };
 
 export type UnpackPluginArchiveEntriesResult =
   | { readonly ok: true; readonly entries: Map<string, Uint8Array> }
   | { readonly ok: false; readonly error: string };
 
 export type UnpackAndAuditPluginArchiveResult =
-  | { readonly ok: true; readonly archive: UnpackedPluginArchive }
+  | {
+    readonly ok: true;
+    readonly archive: UnpackedPluginArchive;
+  }
   | {
     readonly ok: false;
+    readonly kind: 'rejected';
     readonly error: string;
     readonly sha256: string;
-    readonly manifest?: PluginManifest | null;
-    readonly rawIdentity?: PluginArchiveRawIdentity | null;
-    readonly rawManifestJson?: string;
+    readonly manifest: PluginManifest | null;
+    readonly diagnostics: readonly PluginDiagnosticItem[];
+  }
+  | {
+    readonly ok: false;
+    readonly kind: 'incompatible';
+    readonly error: string;
+    readonly sha256: string;
+    readonly manifest: PluginManifest | null;
+    readonly identity: PluginArchiveRawIdentity;
+    readonly manifestJson: string;
     readonly diagnostics: readonly PluginDiagnosticItem[];
   };
 
@@ -342,18 +362,18 @@ export const unpackAndAuditPluginArchive = async (
 
   const unpacked = unpackPluginArchiveEntries(bytes);
   if (!unpacked.ok) {
-    return { ok: false, error: unpacked.error, sha256, diagnostics: [] };
+    return { ok: false, kind: 'rejected', error: unpacked.error, sha256, manifest: null, diagnostics: [] };
   }
   const { entries } = unpacked;
 
   const manifestBytes = entries.get('manifest.json');
   if (manifestBytes === undefined) {
-    return { ok: false, error: 'Plugin archive is missing "manifest.json"', sha256, diagnostics: [] };
+    return { ok: false, kind: 'rejected', error: 'Plugin archive is missing "manifest.json"', sha256, manifest: null, diagnostics: [] };
   }
 
   const decodedManifest = decodeUtf8(manifestBytes, 'manifest.json');
   if (!decodedManifest.ok) {
-    return { ok: false, error: decodedManifest.error, sha256, diagnostics: [] };
+    return { ok: false, kind: 'rejected', error: decodedManifest.error, sha256, manifest: null, diagnostics: [] };
   }
 
   let rawManifest: unknown;
@@ -362,8 +382,10 @@ export const unpackAndAuditPluginArchive = async (
   } catch (error) {
     return {
       ok: false,
+      kind: 'rejected',
       error: `Plugin manifest.json is not valid JSON: ${errorMessage(error)}`,
       sha256,
+      manifest: null,
       diagnostics: [],
     };
   }
@@ -371,27 +393,40 @@ export const unpackAndAuditPluginArchive = async (
   const unsupportedSchemaVersion = readUnsupportedManifestSchemaVersion(rawManifest);
   if (unsupportedSchemaVersion !== null) {
     const message = `Unsupported plugin manifest schemaVersion ${unsupportedSchemaVersion}; host requires schemaVersion ${PLUGIN_MANIFEST_SCHEMA_VERSION}.`;
+    const diagnostics: readonly PluginDiagnosticItem[] = [{
+      side: 'server',
+      severity: 'error',
+      code: 'UNSUPPORTED_MANIFEST_SCHEMA',
+      message,
+      detail: `schemaVersion=${unsupportedSchemaVersion}`,
+    }];
+    const identity = extractRawIdentity(rawManifest);
+    if (identity === null) {
+      return {
+        ok: false,
+        kind: 'rejected',
+        error: message,
+        sha256,
+        manifest: null,
+        diagnostics,
+      };
+    }
     return {
       ok: false,
+      kind: 'incompatible',
       error: message,
       sha256,
       manifest: null,
-      rawIdentity: extractRawIdentity(rawManifest),
-      rawManifestJson: decodedManifest.text,
-      diagnostics: [{
-        side: 'server',
-        severity: 'error',
-        code: 'UNSUPPORTED_MANIFEST_SCHEMA',
-        message,
-        detail: `schemaVersion=${unsupportedSchemaVersion}`,
-      }],
+      identity,
+      manifestJson: decodedManifest.text,
+      diagnostics,
     };
   }
 
   const parsedManifest = pluginManifestSchema.safeParse(rawManifest);
   if (!parsedManifest.success) {
-    const message = `Invalid plugin manifest.json: ${parsedManifest.error.issues[0]?.message ?? parsedManifest.error.message}`;
-    return { ok: false, error: message, sha256, diagnostics: [] };
+    const message = `Invalid plugin manifest.json: ${parsedManifest.error.issues[0].message}`;
+    return { ok: false, kind: 'rejected', error: message, sha256, manifest: null, diagnostics: [] };
   }
   const manifest: PluginManifest = parsedManifest.data;
 
@@ -404,6 +439,7 @@ export const unpackAndAuditPluginArchive = async (
     if (!entries.has(path)) {
       return {
         ok: false,
+        kind: 'rejected',
         error: `Plugin archive is missing declared file "${path}"`,
         sha256,
         manifest,
@@ -423,7 +459,7 @@ export const unpackAndAuditPluginArchive = async (
   for (const { side, entryPath } of entryTargets) {
     const decoded = decodeUtf8(entries.get(entryPath)!, entryPath);
     if (!decoded.ok) {
-      return { ok: false, error: decoded.error, sha256, manifest, diagnostics: [] };
+      return { ok: false, kind: 'rejected', error: decoded.error, sha256, manifest, diagnostics: [] };
     }
     if (side === 'server') serverSource = decoded.text;
     auditDiagnostics.push(...auditEntryModuleSource(side, entryPath, decoded.text));
@@ -470,20 +506,39 @@ export const unpackAndAuditPluginArchive = async (
   if (auditDiagnostics.length > 0) {
     return {
       ok: false,
+      kind: 'incompatible',
       error: auditDiagnostics[0]!.message,
       sha256,
       manifest,
+      identity: {
+        id: manifest.id,
+        name: manifest.name,
+        version: manifest.version,
+      },
+      manifestJson: JSON.stringify(manifest),
       diagnostics: auditDiagnostics,
     };
   }
 
+  if (manifest.server !== undefined) {
+    return {
+      ok: true,
+      archive: {
+        sha256,
+        manifest: { ...manifest, server: manifest.server },
+        entries,
+        serverSource: serverSource!,
+      },
+    };
+  }
+
+  const { server: _omittedServer, ...webOnlyManifest } = manifest;
   return {
     ok: true,
     archive: {
       sha256,
-      manifest,
+      manifest: webOnlyManifest,
       entries,
-      ...(serverSource !== undefined ? { serverSource } : {}),
     },
   };
 };

@@ -105,7 +105,6 @@ export {
   createDispatchUpstreamStage,
   createUpstreamBranchDispatchStage,
   setDynamicUpstreamBranchResolver,
-  withPreflightUpstreamPipeline,
   type CompiledUpstreamBranch,
   type DynamicUpstreamBranchResolver,
   type UpstreamBranchRequest,

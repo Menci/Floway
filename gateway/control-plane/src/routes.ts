@@ -15,7 +15,7 @@ import { createGroup, deleteGroup, listGroups, setGroupMember, updateGroup } fro
 import { createAlias, deleteAlias, listAliases, updateAlias } from './model-aliases/routes.ts';
 import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
-import { createPluginRoutes, createPluginSdkRoutes } from './plugins/routes.ts';
+import { createPluginRoutes, createPluginSdkRoutes, PLUGINS_API_BASE_PATH } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
 import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
@@ -174,10 +174,9 @@ const createDynamicUpstreamActionRoutes = <Registrations extends readonly AnyUps
 };
 
 // Builds the control-plane route tree for an injected registry and plugin
-// manager. Chained route registration flows every core path and every
-// registration's `/api/upstreams/<kind>/*` sub-app schema into the returned
-// Hono type so RPC clients retain full path/method/payload inference without
-// enumerating vendors inside `@floway-dev/gateway-control-plane`.
+// manager. `Registrations` supplies the static Hono RPC route schema for core
+// paths and `/api/upstreams/<kind>/*` sub-apps while runtime dispatch resolves
+// active built-in and plugin registrations from `registry`.
 export const createControlPlaneRoutes = <const Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
   registry: UpstreamControlPlaneRegistry<Registrations>,
   pluginManager: PluginManager,
@@ -241,7 +240,7 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .post('/auth/logout', authLogout)
     .get('/auth/me', authMe)
     .get('/api/runtime-info', c => c.json(getRuntimeInfo(c.req.raw)))
-    .route('/api/plugins', createPluginRoutes(pluginManager))
+    .route(PLUGINS_API_BASE_PATH, createPluginRoutes(pluginManager))
     .get('/api/client-settings', getClientSettings)
     .get('/api/keys', listKeys)
     .post('/api/keys', zValidator('json', createKeyBody), createKey)

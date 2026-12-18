@@ -16,7 +16,8 @@ import {
   type UpstreamRegistration,
 } from '@floway-dev/upstream';
 import {
-  createLayeredUpstreamStore,
+  createLayeredUpstreamRegistry,
+  type LayeredUpstreamRegistry,
   type ModelEndpoints,
   type ModelPrefixConfig,
 } from '@floway-dev/upstream-shared';
@@ -59,12 +60,11 @@ export interface SerializedUpstreamRecordBase {
   proxy_fallback_list: ProxyFallbackEntry[];
   model_prefix: ModelPrefixConfig | null;
   hue: number;
-  pluginUnavailable?: boolean;
 }
 
 // A blueprint is an unsaved upstream, so it carries no hue: the dashboard
 // picks one distinct from the hues already in use and sends it on create.
-export type BlueprintUpstreamRecordBase = Omit<SerializedUpstreamRecordBase, 'hue' | 'pluginUnavailable'>;
+export type BlueprintUpstreamRecordBase = Omit<SerializedUpstreamRecordBase, 'hue'>;
 
 export interface ModelsCacheStatus {
   fetchedAt: number | null;
@@ -76,6 +76,7 @@ export interface ModelsCacheStatus {
 
 export interface DashboardUpstreamRecordBase extends SerializedUpstreamRecordBase {
   modelsCache: ModelsCacheStatus;
+  pluginUnavailable?: boolean;
 }
 
 export interface ListedUpstreamModel extends UpstreamModelConfig {
@@ -224,14 +225,14 @@ export type BlueprintSerializedForUpstreams<Registrations extends readonly AnyUp
 export type RedactedResponseForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
   Registrations[number] extends infer R
     ? R extends UpstreamControlPlaneRegistration<any, any, infer Redacted, any, any, infer Projection, any, any>
-      ? Redacted & { modelsCache: ModelsCacheStatus } & Projection
+      ? Redacted & { modelsCache: ModelsCacheStatus; pluginUnavailable?: boolean } & Projection
       : never
     : never;
 
 export type FullResponseForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
   Registrations[number] extends infer R
     ? R extends UpstreamControlPlaneRegistration<any, any, any, infer Full, any, infer Projection, any, any>
-      ? Full & { modelsCache: ModelsCacheStatus } & Projection
+      ? Full & { modelsCache: ModelsCacheStatus; pluginUnavailable?: boolean } & Projection
       : never
     : never;
 
@@ -267,21 +268,10 @@ export type MergeUpstreamControlPlaneRoutesSchema<Registrations extends readonly
 
 export interface UpstreamControlPlaneRegistry<
   Registrations extends readonly AnyUpstreamControlPlaneRegistration[] = readonly AnyUpstreamControlPlaneRegistration[],
-> {
+> extends LayeredUpstreamRegistry<AnyUpstreamControlPlaneRegistration> {
   // Type-only carrier so generic route and serializer helpers infer `Registrations`.
   readonly __registrations?: Registrations;
-  find(kind: UpstreamKind): AnyUpstreamControlPlaneRegistration | undefined;
-  get(kind: UpstreamKind): AnyUpstreamControlPlaneRegistration;
-  has(kind: string): boolean;
-  isBuiltin(kind: string): boolean;
-  list(): readonly AnyUpstreamControlPlaneRegistration[];
-  kinds(): readonly UpstreamKind[];
-  setPluginOverlay(pluginId: string, registrations: readonly AnyUpstreamControlPlaneRegistration[]): boolean;
-  clearPluginOverlay(pluginId: string): boolean;
-  clearPluginOverlaysForTesting(): boolean;
-  getPluginOwner(kind: string): string | null;
   subscribe(listener: () => void): () => void;
-  getVersion(): number;
 }
 
 export const createUpstreamControlPlaneRegistry = <
@@ -289,27 +279,17 @@ export const createUpstreamControlPlaneRegistry = <
 >(
   registrations: Registrations,
 ): UpstreamControlPlaneRegistry<Registrations> => {
-  const store = createLayeredUpstreamStore<AnyUpstreamControlPlaneRegistration>({
+  const { registry, registerBuiltin, subscribe } = createLayeredUpstreamRegistry<AnyUpstreamControlPlaneRegistration>({
     entryLabel: 'Upstream control-plane registration',
-    storeLabel: 'control-plane registry',
+    registryLabel: 'UpstreamControlPlaneRegistry',
   });
   for (const registration of registrations) {
-    store.registerBuiltin(registration);
+    registerBuiltin(registration);
   }
 
   return {
-    find: kind => store.get(kind),
-    get: kind => store.require(kind),
-    has: kind => store.has(kind),
-    isBuiltin: kind => store.isBuiltin(kind),
-    list: () => store.list(),
-    kinds: () => store.kinds(),
-    setPluginOverlay: (pluginId, pluginRegistrations) => store.setPluginOverlay(pluginId, pluginRegistrations),
-    clearPluginOverlay: pluginId => store.clearPluginOverlay(pluginId),
-    clearPluginOverlaysForTesting: () => store.clearOverlays(),
-    getPluginOwner: kind => store.getPluginOwner(kind),
-    subscribe: listener => store.subscribe(listener),
-    getVersion: () => store.getVersion(),
+    ...registry,
+    subscribe,
   };
 };
 
@@ -336,8 +316,7 @@ export const validateCreateUpstreamBody = (
   });
   const parsed = schema.safeParse(rawBody);
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    return { ok: false, error: issue?.message ?? 'Invalid input' };
+    return { ok: false, error: parsed.error.issues[0].message };
   }
   return { ok: true, data: parsed.data as Record<string, unknown> & { readonly kind: UpstreamKind } };
 };

@@ -186,7 +186,7 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
           serializedUpstreams[index] = serializeUpstreamForExport(
             registry,
             upstream,
-            manualModelsByUpstream.get(upstream.id) ?? [],
+            manualModelsByUpstream.get(upstream.id)!,
           );
         }
       });

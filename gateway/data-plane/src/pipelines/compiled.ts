@@ -1,41 +1,31 @@
-// Because `gateway/data-plane` stays statically decoupled from concrete
-// `@floway-dev/upstream-*` packages, `dispatch-upstream` reads
-// `upstreamRegistry` lazily at `compile()` time rather than during module
-// evaluation. Keep static compilation centralized in this file
-// (`getCompiledDataPlane()` for reads, `rebuildCompiledDataPlane()` when
-// plugins update `upstreamRegistry`) instead of adding ad-hoc `compile(...)`
-// calls in route modules, stages, or `mountDataPlane()`.
+// `dispatch-upstream` reads `upstreamRegistry` at `compile()` time so
+// `gateway/data-plane` stays statically decoupled from concrete upstream
+// packages. All production pipeline compilation lives here
+// (`getCompiledDataPlane()` for reads and `rebuildCompiledDataPlane()` when
+// plugins update `upstreamRegistry`).
 
 import { openaiAudioTranscriptionsRoute } from './audio/openai-audio-transcriptions/index.ts';
 import {
   anthropicMessagesCountTokensRoute,
   anthropicMessagesRoute,
 } from './chat/anthropic-messages/index.ts';
-import {
-  anthropicMessagesCountTokensTarget,
-  anthropicMessagesTarget,
-} from './chat/anthropic-messages/target.ts';
 import { geminiGenerateContentRoute } from './chat/gemini-generate-content/index.ts';
-import {
-  geminiGenerateContentCountTokensTarget,
-  geminiGenerateContentTarget,
-} from './chat/gemini-generate-content/target.ts';
 import { openaiChatCompletionsRoute } from './chat/openai-chat-completions/index.ts';
-import { openaiChatCompletionsTarget } from './chat/openai-chat-completions/target.ts';
 import {
   openaiResponsesCompactRoute,
   openaiResponsesRoute,
 } from './chat/openai-responses/index.ts';
-import { openaiResponsesTarget } from './chat/openai-responses/target.ts';
 import { openaiResponsesWebSocketPipeline } from './chat/openai-responses/websocket/index.ts';
 import { openaiResponsesWebSocketTurnPipeline } from './chat/openai-responses/websocket/lib/turn.ts';
 import {
   createUpstreamBranchDispatchStage,
+  GATEWAY_TARGET_REQUEST,
+  gatewaySpace,
   setDynamicUpstreamBranchResolver,
-  withPreflightUpstreamPipeline,
   type CompiledGatewayHttpRoute,
   type CompiledUpstreamBranch,
   type GatewayHttpRoute,
+  type GatewayServices,
   type UpstreamBranchRequest,
 } from './common/index.ts';
 import { openaiCompletionsRoute } from './completions/openai-completions/index.ts';
@@ -52,10 +42,6 @@ import {
   openaiImagesGenerationsSubRequestPipeline,
 } from './image/openai-images/index.ts';
 import {
-  openaiImagesEditsTarget,
-  openaiImagesGenerationsTarget,
-} from './image/openai-images/target.ts';
-import {
   cohereV1RerankRoute,
   cohereV2RerankRoute,
   jinaV1RerankRoute,
@@ -65,9 +51,10 @@ import {
   alphaSearchRoute,
   alphaSearchSubRequestPipeline,
 } from './search/alpha-search/index.ts';
-import { compile, compose, required, type Pipeline } from '@floway-dev/pipeline';
+import { compile, compose, required, type Pipeline, type Space } from '@floway-dev/pipeline';
 import {
   OPERATION_RESPONSE,
+  PROTOCOL_OPS,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPENAI_RESPONSES_REQUEST,
@@ -76,45 +63,53 @@ import {
   upstreamSpace,
   type OperationResponse,
   type ProtocolOp,
-  type UpstreamPipeline,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
 export type { CompiledUpstreamBranch };
 
-const PREFLIGHT_PIPELINES_BY_OP: Readonly<Record<ProtocolOp, Pipeline<any, any, any>>> = {
-  openaiChatCompletions: openaiChatCompletionsTarget,
-  openaiResponses: openaiResponsesTarget,
-  anthropicMessages: anthropicMessagesTarget,
-  anthropicMessagesCountTokens: anthropicMessagesCountTokensTarget,
-  geminiGenerateContent: geminiGenerateContentTarget,
-  geminiGenerateContentCountTokens: geminiGenerateContentCountTokensTarget,
-  openaiCompletions: openaiCompletionsRoute.pipeline,
-  openaiEmbeddings: openaiEmbeddingsRoute.pipeline,
-  openaiImagesGenerations: openaiImagesGenerationsTarget,
-  openaiImagesEdits: openaiImagesEditsTarget,
-  openaiAudioTranscriptions: openaiAudioTranscriptionsRoute.pipeline,
-  rerank: cohereV1RerankRoute.pipeline,
-  decision: openAiDecisionsRoute.pipeline,
-  alphaSearch: alphaSearchSubRequestPipeline,
+type PreflightOpSpace = Space<
+  { readonly payload: unknown; readonly action: unknown; readonly anthropicBeta: unknown },
+  { readonly response: unknown }
+>;
+
+type PreflightRequestSpec =
+  | typeof GATEWAY_TARGET_REQUEST
+  | (typeof GATEWAY_TARGET_REQUEST & { readonly action: typeof required })
+  | (typeof GATEWAY_TARGET_REQUEST & { readonly anthropicBeta: typeof required });
+
+const PREFLIGHT_REQUEST_SPECS: Readonly<Record<ProtocolOp, PreflightRequestSpec>> = {
+  openaiChatCompletions: GATEWAY_TARGET_REQUEST,
+  openaiResponses: { ...GATEWAY_TARGET_REQUEST, action: required },
+  anthropicMessages: { ...GATEWAY_TARGET_REQUEST, anthropicBeta: required },
+  anthropicMessagesCountTokens: { ...GATEWAY_TARGET_REQUEST, anthropicBeta: required },
+  geminiGenerateContent: GATEWAY_TARGET_REQUEST,
+  geminiGenerateContentCountTokens: GATEWAY_TARGET_REQUEST,
+  openaiCompletions: GATEWAY_TARGET_REQUEST,
+  openaiEmbeddings: GATEWAY_TARGET_REQUEST,
+  openaiImagesGenerations: GATEWAY_TARGET_REQUEST,
+  openaiImagesEdits: GATEWAY_TARGET_REQUEST,
+  openaiAudioTranscriptions: GATEWAY_TARGET_REQUEST,
+  rerank: GATEWAY_TARGET_REQUEST,
+  decision: GATEWAY_TARGET_REQUEST,
+  alphaSearch: GATEWAY_TARGET_REQUEST,
 };
 
-// Compiles the real gateway pipeline for `op` against a single candidate
-// upstream pipeline so plugin preflight verifies both internal pipeline
-// soundness and `dispatch-upstream` branch edge compatibility without mutating
-// `upstreamRegistry`.
+// Compiles `pipeline` standalone and inside a minimal gateway wrapper matching
+// the `dispatch-upstream` request/response boundary for `op`, verifying both
+// internal soundness and edge compatibility without mutating `upstreamRegistry`.
 export const validateUpstreamPipelineForDataPlane = (
   op: ProtocolOp,
   pipeline: Pipeline<any, any, any>,
 ): void => {
-  const gatewayPipeline = PREFLIGHT_PIPELINES_BY_OP[op];
-  withPreflightUpstreamPipeline(
-    op,
-    pipeline as UpstreamPipeline<ProtocolOp, UpstreamServices>,
-    () => {
-      compile(gatewayPipeline);
-    },
-  );
+  compile(pipeline);
+  compile(compose({
+    name: `gateway:${PROTOCOL_OPS[op].slug}:preflight`,
+    spaces: [gatewaySpace, protocolOpSpaces[op] as PreflightOpSpace],
+    request: PREFLIGHT_REQUEST_SPECS[op],
+    response: OPERATION_RESPONSE,
+    stages: [pipeline as Pipeline<Record<never, never>, { readonly response: unknown }, GatewayServices>],
+  }));
 };
 
 const compileHttpRoute = (route: GatewayHttpRoute): CompiledGatewayHttpRoute => ({

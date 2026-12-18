@@ -6,11 +6,9 @@
 // Plugins ALWAYS adapt to the host; only the specifiers explicitly listed here
 // are exposed to plugins, and the host may change or remove symbols freely.
 
-import type { PluginSide } from './compat.ts';
+import type { PluginSide } from './report.ts';
 
 export type HostImportFn = (specifier: string) => Readonly<Record<string, unknown>>;
-
-type PluginFactory<TModule = unknown> = (hostImport: HostImportFn) => TModule;
 
 export interface PluginBaseContext {
   readonly pluginId: string;
@@ -19,6 +17,16 @@ export interface PluginBaseContext {
 export interface PluginModule<TContext extends PluginBaseContext = PluginBaseContext> {
   readonly setup: (ctx: TContext) => void | Promise<void>;
 }
+
+export const freezeHostModules = <Specifier extends string>(
+  modules: Readonly<Record<Specifier, Readonly<Record<string, unknown>>>>,
+): Readonly<Record<Specifier, Readonly<Record<string, unknown>>>> => {
+  const frozen = {} as Record<Specifier, Readonly<Record<string, unknown>>>;
+  for (const key of Object.keys(modules) as Specifier[]) {
+    frozen[key] = Object.freeze({ ...modules[key] });
+  }
+  return Object.freeze(frozen);
+};
 
 export const createHostImport = (
   modules: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
@@ -39,7 +47,7 @@ export const instantiatePluginFactory = <TContext extends PluginBaseContext = Pl
   if (typeof factory !== 'function') {
     throw new Error(`Plugin "${pluginId}" ${side} entry must default-export a factory function`);
   }
-  const pluginModule = (factory as PluginFactory<unknown>)(hostImport);
+  const pluginModule = (factory as (hostImport: HostImportFn) => unknown)(hostImport);
   if (
     typeof pluginModule !== 'object'
     || pluginModule === null
@@ -85,8 +93,6 @@ export const HOST_SERVER_MODULE_SPECIFIERS = [
 
 export type HostServerModuleSpecifier = (typeof HOST_SERVER_MODULE_SPECIFIERS)[number];
 
-export const HOST_SERVER_MODULE_SPECIFIER_SET: ReadonlySet<string> = new Set(HOST_SERVER_MODULE_SPECIFIERS);
-
 export const HOST_WEB_MODULE_SPECIFIERS = [
   '@floway-dev/pricing',
   '@floway-dev/upstream-shared',
@@ -105,5 +111,3 @@ export const HOST_WEB_MODULE_SPECIFIERS = [
 ] as const;
 
 export type HostWebModuleSpecifier = (typeof HOST_WEB_MODULE_SPECIFIERS)[number];
-
-export const HOST_WEB_MODULE_SPECIFIER_SET: ReadonlySet<string> = new Set(HOST_WEB_MODULE_SPECIFIERS);
